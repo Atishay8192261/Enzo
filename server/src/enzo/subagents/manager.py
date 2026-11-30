@@ -52,6 +52,15 @@ INTERRUPTED = (
     "Enzo stopped while it was working, more than once, so it did not finish. What it did is "
     "saved in its chat."
 )
+#: What a workflow step's brain is told about its situation (ADR 0032).
+STEP_NOTE = (
+    "This chat is one step of a workflow Enzo runs: do exactly the work above, with only the "
+    "tools you have here. The user is not watching this chat: do not ask them anything; where "
+    "something is unclear, choose what fits and say what you assumed. Steps that need the "
+    "user's approval still wait for it here. Do not save memories. You cannot hand work to "
+    "helpers. Your final answer is this step's output: the workflow passes it on as data, so "
+    "give exactly what the work above asks for, in the form it asks for, with sources."
+)
 HANDOFF_NOTE = (
     "This message is from Enzo, not the user: reports came back from helpers this chat handed "
     "work to (below). Check each against what the user asked and their limits, then tell the "
@@ -246,7 +255,7 @@ class Subagents:
             if resume:
                 events = await self.service.resume(chat, background=True)
             else:
-                note = step_note(helper) if helper.step_id is not None else helper_note(helper)
+                note = STEP_NOTE if helper.step_id is not None else helper_note(helper)
                 meta = TurnMeta(timezone=timezone, device="helper", note=note)
                 events = await self.service.send(
                     chat, helper.brief, meta, origin="brief", background=True
@@ -661,19 +670,6 @@ def helper_note(helper: Helper) -> str:
             "their reports come back here, and they cannot hand work on."
         )
     return f"{note} You cannot hand work to other helpers: do it all yourself."
-
-
-def step_note(helper: Helper) -> str:
-    """What a workflow step's brain is told about its situation (ADR 0032)."""
-    return (
-        f"This chat is one step of a workflow Enzo runs (helper #{helper.id}): do exactly the "
-        "work above, with only the tools you have here. The user is not watching this chat: do "
-        "not ask them anything; where something is unclear, choose what fits and say what you "
-        "assumed. Steps that need the user's approval still wait for it here. Do not save "
-        "memories. You cannot hand work to helpers. Your final answer is this step's output: "
-        "the workflow passes it on as data, so give exactly what the work above asks for, in the "
-        "form it asks for, with sources."
-    )
 
 
 def reports_note(reports: Sequence[Helper]) -> str:

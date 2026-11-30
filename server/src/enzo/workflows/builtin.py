@@ -93,9 +93,7 @@ CHECK_MY_PRS = Workflow(
     about="Looks at your open pull requests in each repository and says what needs you first.",
     version=1,
     needs=("GitHub", "/login github"),
-    inputs=(
-        Input("repos", "the repositories to check, as owner/name", many=True, max_items=10),
-    ),
+    inputs=(Input("repos", "the repositories to check, as owner/name", many=True, max_items=10),),
     steps=(
         Step(
             name="check",

@@ -258,12 +258,12 @@ def check(flow: Workflow) -> None:
             _bad(flow, f"step {step.name!r} may not hand work on or start workflows")
         if not set(step.ask) <= set(step.tools):
             _bad(flow, f"step {step.name!r} asks first for tools it does not have")
-        if not (1 <= step.max_steps <= 30 and 1 <= step.parallel <= 4):  # noqa: PLR2004
+        if not (1 <= step.max_steps <= 30 and 1 <= step.parallel <= 4):
             _bad(flow, f"step {step.name!r} needs 1-30 replies and 1-4 items at once")
         seen.append(step.name)
 
 
-def _check_slots(  # noqa: PLR0913 - what a template is checked against
+def _check_slots(
     flow: Workflow,
     step: Step,
     template: str,
