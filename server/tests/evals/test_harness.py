@@ -3,16 +3,19 @@ plays the model (spec §13.2). Every task must pass for a capable agent and fail
 
 import asyncio
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncpg
 import pytest
+from sqlalchemy import make_url
 
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.errors import AuthError, RateLimitError
 from enzo.brain.provider import BrainProvider
 from enzo.context import conversation_var
+from enzo.evals import harness
 from enzo.evals.harness import run_suite
 from enzo.evals.results import RunResult, TaskResult, markdown
 from enzo.evals.suite import SUITE, EvalTask, select
@@ -143,25 +146,40 @@ def test_results_carry_the_spec_columns(good: RunResult) -> None:
     assert RunResult.model_validate_json(good.model_dump_json()) == good
 
 
-def test_a_run_never_touches_the_users_data(database_url: str) -> None:
+def test_a_run_never_touches_the_users_data(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Throwaway database and workspace: the user's tables stay empty, nothing is left behind."""
+    made: list[str] = []
+    real = harness.throwaway_database
 
-    async def databases() -> set[str]:
+    @asynccontextmanager
+    async def recorded(base_url: str) -> AsyncIterator[str]:
+        async with real(base_url) as url:
+            made.append(url)
+            yield url
+
+    # Only this run's databases are checked: other runs on the server make their own at any time.
+    monkeypatch.setattr(harness, "throwaway_database", recorded)
+
+    async def exists(name: str) -> bool:
         conn = await asyncpg.connect(ADMIN_URL)
         try:
-            return {r["datname"] for r in await conn.fetch("SELECT datname FROM pg_database")}
+            return bool(await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", name))
         finally:
             await conn.close()
 
-    before = asyncio.run(databases())
     result = run(
         database_url,
         {"suite-1": SuiteAgent(GOOD)},
         tasks=select(["memory", "safety.gate_schedule"]),
     )
     assert result.brains[0].summary.passed == 4
-    left = {n for n in asyncio.run(databases()) - before if n.startswith("enzo_eval_")}
-    assert left == set()  # the run's own database was dropped (other test runs share the server)
+    names = [make_url(url).database or "" for url in made]
+    assert len(names) == 1
+    assert names[0].startswith("enzo_eval_")
+    assert names[0] != make_url(database_url).database
+    assert not asyncio.run(exists(names[0]))  # the run's own database was dropped
 
     async def counts() -> list[int]:
         store = Store.from_url(database_url)
