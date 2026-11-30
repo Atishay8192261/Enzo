@@ -59,8 +59,13 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       stripped: [],
     })),
     connections: async () => [],
-    connect: vi.fn(async () => {}),
-    disconnect: vi.fn(async () => ({ remote_sign_out: null })),
+    connect: vi.fn(async () => ({ replaced: null })),
+    disconnect: vi.fn(async () => ({
+      method: "api_key",
+      label: null,
+      remote_sign_out: null,
+      remote_failure: null,
+    })),
     checkConnection: async () => ({ ok: true, detail: null }),
     startChatGPTSignIn: async () => ({
       login_id: "l1",

@@ -14,6 +14,7 @@ import {
   type ScheduleClient,
 } from "@enzo/chat";
 import type {
+  Disconnected,
   Goal,
   GoalList,
   GoogleAccess,
@@ -187,6 +188,44 @@ const chats: Command = {
   },
 };
 
+/** Who ends a sign-in, and where the user can end it by hand when that was not confirmed. */
+const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual: string }> = {
+  chatgpt: {
+    name: "ChatGPT",
+    by: "OpenAI",
+    ended: "OpenAI ended the session",
+    manual: `To end it there, disconnect Enzo in ChatGPT Settings → Usage:\n${CHATGPT_USAGE_URL}`,
+  },
+  google: {
+    name: "Google",
+    by: "Google",
+    ended: "Google removed Enzo's access to Gmail and Calendar",
+    manual: `To be sure, remove Enzo in your Google Account:\n${GOOGLE_PERMISSIONS_URL}`,
+  },
+};
+
+/** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
+export function signedOut(provider: string, out: Disconnected): Reply {
+  if (out.method === null) return `Already signed out: ${provider} is not connected.`;
+  const signIn = SIGN_INS[out.method];
+  if (!signIn) return `Disconnected ${provider}. Its API key was deleted from this computer.`;
+  const who = out.label ? ` (${out.label})` : "";
+  if (out.remote_sign_out === "confirmed")
+    return `Signed out of ${signIn.name}${who}. ${signIn.ended}.`;
+  if (out.remote_sign_out === "already_ended") {
+    return `Signed out of ${signIn.name}${who}. ${signIn.by} said that sign-in had already ended.`;
+  }
+  const why =
+    out.remote_failure === "unavailable"
+      ? `${signIn.by} could not be reached`
+      : out.remote_failure === "refused"
+        ? `${signIn.by} refused the request`
+        : `Enzo had no way to ask ${signIn.by}`;
+  return error(
+    `Signed out of ${signIn.name}${who} on this computer, but ${signIn.by} did not confirm the sign-in ended (${why}). ${signIn.manual}`,
+  );
+}
+
 const COMMANDS: Record<string, Command> = {
   "/login": {
     usage: "/login [provider|chatgpt]",
@@ -230,17 +269,7 @@ const COMMANDS: Record<string, Command> = {
       }
       const out = await ctx.client.disconnect(provider);
       ctx.accountsChanged();
-      if (provider === "google" && out.remote_sign_out === "confirmed") {
-        return "Signed out of Google. Google removed Enzo's access to Gmail and Calendar.";
-      }
-      if (provider === "google" && out.remote_sign_out === "not_confirmed") {
-        return `Signed out here, but Google did not confirm it. To be sure, remove Enzo in your Google Account:\n${GOOGLE_PERMISSIONS_URL}`;
-      }
-      if (out.remote_sign_out === "confirmed") return `Signed out of ChatGPT (${provider}).`;
-      if (out.remote_sign_out === "not_confirmed") {
-        return `Signed out here, but OpenAI did not confirm it. To be sure, disconnect Enzo in your ChatGPT settings:\n${CHATGPT_USAGE_URL}`;
-      }
-      return `Disconnected ${provider}. Its key was deleted.`;
+      return signedOut(provider, out);
     },
   },
   "/connections": {

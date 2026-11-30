@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
+import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { act } from "react";
 import { COMMAND_LIST } from "./commands.ts";
 import { Picker } from "./Picker.tsx";
@@ -201,7 +202,7 @@ describe("accounts", () => {
   const KEY = "fake-xai-000000000000";
 
   it("logs in at a hidden prompt: the key is never drawn", async () => {
-    const connect = mock(async () => {});
+    const connect = mock(async () => ({ replaced: null }));
     await using s = await screen(fakeClient({ connect }));
     await enter(s, "/login xai");
     await until(s, "Paste your xai API key (hidden)");
@@ -217,7 +218,7 @@ describe("accounts", () => {
   });
 
   it("takes a bracketed paste of a key and trims the newline", async () => {
-    const connect = mock(async () => {});
+    const connect = mock(async () => ({ replaced: null }));
     await using s = await screen(fakeClient({ connect }));
     await enter(s, "/login xai");
     await until(s, "(hidden)");
@@ -231,7 +232,7 @@ describe("accounts", () => {
   });
 
   it("Esc or Ctrl+C cancels a login without saving", async () => {
-    const connect = mock(async () => {});
+    const connect = mock(async () => ({ replaced: null }));
     const onQuit = mock(() => {});
     await using s = await screen(fakeClient({ connect }), { onQuit });
     await enter(s, "/login xai");
@@ -317,21 +318,32 @@ describe("accounts", () => {
   });
 
   it("/logout google says whether Google removed Enzo's access", async () => {
-    let answer: "confirmed" | "not_confirmed" = "confirmed";
-    const disconnect = mock(async () => ({ remote_sign_out: answer }));
-    await using s = await screen(fakeClient({ disconnect }), { width: 120 });
+    let answer: Disconnected["remote_sign_out"] = "confirmed";
+    const disconnect = mock(async () => ({
+      method: "google",
+      label: "ada@example.com",
+      remote_sign_out: answer,
+      remote_failure: answer === "not_confirmed" ? ("refused" as const) : null,
+    }));
+    await using s = await screen(fakeClient({ disconnect }), { width: 160 });
     await enter(s, "/logout google");
-    await until(s, "Signed out of Google. Google removed Enzo's access to Gmail and Calendar.");
+    await until(
+      s,
+      "Signed out of Google (ada@example.com). Google removed Enzo's access to Gmail and Calendar.",
+    );
+    answer = "already_ended";
+    await enter(s, "/logout google");
+    await until(s, "Google said that sign-in had already ended.");
     answer = "not_confirmed";
     await enter(s, "/logout google");
-    const frame = await until(s, "Google did not confirm it");
+    const frame = await until(s, "refused the request). To be sure");
     expect(lines(frame).some((l) => l.includes("│ https://myaccount.google.com/connections"))).toBe(
       true,
     );
   });
 
   it("refuses keys typed on the command line and unknown providers", async () => {
-    const connect = mock(async () => {});
+    const connect = mock(async () => ({ replaced: null }));
     await using s = await screen(fakeClient({ connect }));
     await enter(s, `/login xai ${KEY}`);
     const frame = await until(s, "Never type a key on the command line");
@@ -415,16 +427,59 @@ describe("accounts", () => {
     await until(s, "sign-in was cancelled", 5000);
   });
 
-  it("signing out of ChatGPT says whether OpenAI confirmed it, with the link whole", async () => {
-    const disconnect = mock(async () => ({ remote_sign_out: "not_confirmed" as const }));
-    await using s = await screen(fakeClient({ disconnect }));
+  it("signing out of ChatGPT says whether OpenAI ended the session, with the link whole", async () => {
+    let answer: Disconnected = {
+      method: "chatgpt",
+      label: "ada@example.com",
+      remote_sign_out: "confirmed",
+      remote_failure: null,
+    };
+    const disconnect = mock(async () => answer);
+    await using s = await screen(fakeClient({ disconnect }), { width: 120 });
     await enter(s, "/logout openai");
-    const frame = await until(s, "OpenAI did not confirm it");
+    await until(s, "Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
+    answer = { ...answer, remote_sign_out: "not_confirmed", remote_failure: "unavailable" };
+    await enter(s, "/logout openai");
+    const frame = await until(s, "(OpenAI could not be reached)");
+    expect(frame).not.toContain("key was deleted"); // #47: there was no key
     expect(lines(frame).some((l) => l.includes("│ https://chatgpt.com/settings/usage"))).toBe(true);
+    answer = { method: null, label: null, remote_sign_out: null, remote_failure: null };
+    await enter(s, "/logout openai");
+    await until(s, "Already signed out: openai is not connected.");
+  });
+
+  it("a key that replaces the ChatGPT sign-in says how that sign-in ended", async () => {
+    const connect = mock(async () => ({
+      replaced: {
+        method: "chatgpt",
+        label: "ada@example.com",
+        remote_sign_out: "confirmed" as const,
+        remote_failure: null,
+      },
+    }));
+    const openai = {
+      ...CONNECTIONS[0],
+      provider: "openai",
+      method: "chatgpt",
+      methods: ["chatgpt", "api_key"],
+      label: "ada@example.com",
+    } as ProviderConnection;
+    const connections = async () => [...CONNECTIONS, openai];
+    await using s = await screen(fakeClient({ connect, connections }), { width: 120 });
+    await enter(s, "/login openai");
+    await until(s, "(hidden)");
+    await type(s, "fake-key-000000000000");
+    await press(s, "RETURN");
+    await until(s, "Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
   });
 
   it("lists, checks and disconnects", async () => {
-    const disconnect = mock(async () => ({ remote_sign_out: null }));
+    const disconnect = mock(async () => ({
+      method: "api_key",
+      label: null,
+      remote_sign_out: null,
+      remote_failure: null,
+    }));
     const checkConnection = mock(async () => ({ ok: false, detail: "xai rejected this key" }));
     await using s = await screen(fakeClient({ disconnect, checkConnection }), { height: 50 });
     await enter(s, "/connections");
@@ -433,7 +488,7 @@ describe("accounts", () => {
     await enter(s, "/check xai");
     await until(s, "xai: xai rejected this key");
     await enter(s, "/logout xai");
-    await until(s, "Disconnected xai. Its key was deleted.");
+    await until(s, "Disconnected xai. Its API key was deleted from this computer.");
     expect(disconnect).toHaveBeenCalledWith("xai");
   });
 

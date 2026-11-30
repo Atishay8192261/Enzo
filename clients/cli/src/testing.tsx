@@ -186,8 +186,13 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
   const usage: ConversationUsage = { total: NONE, turns: [] };
   return {
     connections: async () => CONNECTIONS,
-    connect: mock(async () => {}),
-    disconnect: mock(async () => ({ remote_sign_out: null })),
+    connect: mock(async () => ({ replaced: null })),
+    disconnect: mock(async () => ({
+      method: "api_key",
+      label: null,
+      remote_sign_out: null,
+      remote_failure: null,
+    })),
     checkConnection: async () => ({ ok: true, detail: null }),
     startChatGPTSignIn: mock(async () => ({
       login_id: "l1",

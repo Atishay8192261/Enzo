@@ -36,6 +36,7 @@ import httpx2
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from enzo.accounts.revoke import REQUEST_TIMEOUT, Revocation, revoke
 from enzo.accounts.store import CredentialStore, GoogleCredential
 from enzo.brain.errors import (
     AuthError,
@@ -235,8 +236,7 @@ class GoogleSignIn:
         client = parse_client(text.strip())
         current = self.credential()
         if current is not None and current.client_id != client.client_id:
-            await self.sign_out()
-            self._store.disconnect(PROVIDER)
+            await self.sign_out()  # also forgets its tokens here
             self._on_change()
         self._store.keep_record(_RECORD, client.secret_json())
         return client
@@ -524,19 +524,25 @@ class GoogleSignIn:
         self._store.disconnect(PROVIDER)
         self._on_change()
 
-    async def sign_out(self) -> bool:
-        """Revoke Enzo's access at Google. True when Google confirmed it. The caller then forgets
-        the tokens either way."""
-        credential = self.credential()
-        if credential is None:
-            return True
-        try:
-            response = await self._http.post(
-                REVOKE_URL, data={"token": credential.refresh_token.get_secret_value()}
-            )
-        except httpx2.HTTPError:
-            return False
-        return response.status_code == httpx2.codes.OK
+    async def sign_out(self) -> Revocation:
+        """Revoke Enzo's access at Google, then forget the tokens here whatever it said. Holds
+        the renewal lock, so no renewal swaps the token while it is being revoked."""
+        async with self._renewing:
+            credential = self.credential()
+            if credential is None:  # no token here to revoke the access with
+                result = Revocation("not_confirmed")
+            else:
+                token = credential.refresh_token.get_secret_value()
+                result = await revoke(
+                    lambda: self._http.post(
+                        REVOKE_URL, data={"token": token}, timeout=REQUEST_TIMEOUT
+                    ),
+                    log=log,
+                    what="google",
+                    already_ended=lambda r: _oauth_error(r) == "invalid_token",
+                )
+            self._store.disconnect(PROVIDER)
+        return result
 
 
 def _with_secret(client: GoogleClient, data: dict[str, str]) -> dict[str, str]:

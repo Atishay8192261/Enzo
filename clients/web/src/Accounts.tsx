@@ -6,7 +6,7 @@ import {
   signInWithChatGPT,
   signInWithGoogle,
 } from "@enzo/chat";
-import type { ProviderConnection } from "@enzo/sdk";
+import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 interface Notice {
@@ -194,27 +194,7 @@ export function Accounts({
                     disabled={busy !== null}
                     onClick={() =>
                       void run(c.provider, async () => {
-                        const out = await client.disconnect(c.provider);
-                        if (c.method === "google") {
-                          return out.remote_sign_out === "confirmed"
-                            ? { text: "Signed out of Google. Google removed Enzo's access." }
-                            : {
-                                text: "Signed out here, but Google did not confirm it. To be sure, remove Enzo in your Google Account.",
-                                error: true,
-                                link: { href: GOOGLE_PERMISSIONS_URL, label: "Google Account" },
-                              };
-                        }
-                        if (out.remote_sign_out === "confirmed") {
-                          return { text: "Signed out of ChatGPT." };
-                        }
-                        if (out.remote_sign_out === "not_confirmed") {
-                          return {
-                            text: "Signed out here, but OpenAI did not confirm it. To be sure, remove Enzo in your ChatGPT settings.",
-                            error: true,
-                            link: { href: CHATGPT_USAGE_URL, label: "ChatGPT settings" },
-                          };
-                        }
-                        return { text: `Disconnected ${c.provider}. Its key was deleted.` };
+                        return signedOut(c.provider, await client.disconnect(c.provider));
                       })
                     }
                   >
@@ -258,8 +238,10 @@ export function Accounts({
                     disabled={busy !== null}
                     onSubmit={(key) =>
                       run(c.provider, async () => {
-                        await client.connect(c.provider, key);
-                        return { text: `Connected ${c.provider}.` };
+                        const out = await client.connect(c.provider, key);
+                        if (!out.replaced) return { text: `Connected ${c.provider}.` };
+                        const ended = signedOut(c.provider, out.replaced);
+                        return { ...ended, text: `Connected ${c.provider}. ${ended.text}` };
                       })
                     }
                   />
@@ -271,6 +253,55 @@ export function Accounts({
       )}
     </section>
   );
+}
+
+/** Who ends a sign-in, and where the user can end it by hand when that was not confirmed. */
+const SIGN_INS: Record<
+  string,
+  { name: string; by: string; ended: string; manual: string; link: { href: string; label: string } }
+> = {
+  chatgpt: {
+    name: "ChatGPT",
+    by: "OpenAI",
+    ended: "OpenAI ended the session.",
+    manual: "To end it there, disconnect Enzo in ChatGPT Settings → Usage.",
+    link: { href: CHATGPT_USAGE_URL, label: "ChatGPT Settings → Usage" },
+  },
+  google: {
+    name: "Google",
+    by: "Google",
+    ended: "Google removed Enzo's access to Gmail and Calendar.",
+    manual: "To be sure, remove Enzo in your Google Account.",
+    link: { href: GOOGLE_PERMISSIONS_URL, label: "Google Account" },
+  },
+};
+
+/** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
+export function signedOut(provider: string, out: Disconnected): Notice {
+  if (out.method === null) return { text: `Already signed out: ${provider} is not connected.` };
+  const signIn = SIGN_INS[out.method];
+  if (!signIn)
+    return { text: `Disconnected ${provider}. Its API key was deleted from this computer.` };
+  const who = out.label ? ` (${out.label})` : "";
+  if (out.remote_sign_out === "confirmed") {
+    return { text: `Signed out of ${signIn.name}${who}. ${signIn.ended}` };
+  }
+  if (out.remote_sign_out === "already_ended") {
+    return {
+      text: `Signed out of ${signIn.name}${who}. ${signIn.by} said that sign-in had already ended.`,
+    };
+  }
+  const why =
+    out.remote_failure === "unavailable"
+      ? `${signIn.by} could not be reached`
+      : out.remote_failure === "refused"
+        ? `${signIn.by} refused the request`
+        : `Enzo had no way to ask ${signIn.by}`;
+  return {
+    text: `Signed out of ${signIn.name}${who} on this computer, but ${signIn.by} did not confirm the sign-in ended (${why}). ${signIn.manual}`,
+    error: true,
+    link: signIn.link,
+  };
 }
 
 function KeyForm({

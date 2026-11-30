@@ -44,6 +44,10 @@ Use your ChatGPT plan instead of an API key. Nothing to set up first.
    OpenAI also asks which workspace it is for.
 4. The tab says "Signed in to Enzo" and the app says which account is connected.
 
+OpenAI's page may say "OpenAI has not verified this agent or its name." That is expected: Enzo is
+an open-source app each person runs on their own computer, and OpenAI registers a client for it on
+your first sign-in. Nothing is wrong with your account.
+
 What to know:
 
 - **Usage:** GPT replies count toward your plan. Review or limit Enzo's share at
@@ -55,8 +59,12 @@ What to know:
   "Sign in again: /login chatgpt".
 - **Another account:** `/login chatgpt new` registers a different ChatGPT account and replaces the
   current one. Signing in again normally reuses the account Enzo knows.
-- **Sign out:** `/logout openai` (web: Sign out). Enzo ends the session with OpenAI and forgets the
-  tokens. If OpenAI could not confirm it, disconnect Enzo in your ChatGPT settings.
+- **Sign out:** `/logout openai` (web: Sign out). Enzo asks OpenAI to end the session (retrying a
+  network failure or server error, up to about 20 seconds), then forgets the tokens whatever OpenAI
+  said. The app says which happened: "Signed out of ChatGPT (you@…). OpenAI ended the session.", or
+  that OpenAI did not confirm it (could not be reached, or refused) with the link to disconnect Enzo
+  in ChatGPT Settings → Usage. Signing out again says "Already signed out". The log has one
+  `chatgpt sign-out` line with the outcome (never a token).
 - **Where it works:** on the computer running Enzo. The browser comes back to the gateway on
   `127.0.0.1`, and `auth.openai.com` and `api.openai.com` must be reachable.
 - **Switching to a key:** connecting an OpenAI API key replaces the ChatGPT sign-in (and ends its
@@ -66,7 +74,9 @@ What to know:
 
 - **Terminal:** `/login <provider>` opens a hidden prompt: paste the key (only dots are drawn),
   Enter saves, Esc cancels. `/connections` lists providers, `/check <provider>` tests a saved key,
-  `/logout <provider>` deletes it. A key typed on the command line itself is refused.
+  `/logout <provider>` deletes it from this computer ("Its API key was deleted from this
+  computer"; the key itself still exists at the provider: delete it there if you no longer need
+  it). A key typed on the command line itself is refused.
 - **Web:** open **Accounts**: one password field per provider, plus Check and Disconnect.
 
 ## Operations

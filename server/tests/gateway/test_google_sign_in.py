@@ -123,7 +123,12 @@ async def test_connect_use_check_and_sign_out(
         assert "signing in" in key.json()["detail"]
 
         out = await c.delete("/connections/google")
-        assert out.json() == {"remote_sign_out": "confirmed"}
+        assert out.json() == {
+            "method": "google",
+            "label": ME,
+            "remote_sign_out": "confirmed",
+            "remote_failure": None,
+        }
         assert all(g.revoked for g in fake._grants)  # revoked at Google, not just forgotten here
         await tools_named(app, "gmail_", present=False)
 
