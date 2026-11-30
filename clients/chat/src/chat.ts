@@ -188,6 +188,13 @@ export interface ChatState {
   firstWordAt: number | null;
   /** The site Enzo is using the browser on for this chat right now; null when it is not. */
   browser: string | null;
+  /** The app Enzo is using on the computer for this chat right now; null when it is not. */
+  computer: string | null;
+}
+
+/** The sign every surface shows while Enzo uses the computer (ADR 0035). */
+export function computerSign(app: string): string {
+  return `Enzo is using your computer: ${app}`;
 }
 
 /** The sign every surface shows while Enzo drives the browser (ADR 0027). */
@@ -213,6 +220,7 @@ export const initialState: ChatState = {
   turnStartedAt: null,
   firstWordAt: null,
   browser: null,
+  computer: null,
 };
 
 export type ChatAction =
@@ -353,6 +361,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         turnStartedAt: null,
         firstWordAt: null,
         browser: null,
+        computer: null,
       };
     }
     case "created":
@@ -398,6 +407,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         approvals: [],
         // A browser task still waiting for a yes ends with a new message (the gateway closes it).
         browser: null,
+        computer: null,
         items: [...state.items, ...skipped, sent],
         turnStartedAt: action.at ?? null,
         firstWordAt: null,
@@ -475,6 +485,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
   switch (event.type) {
     case "browser":
       return { ...state, browser: event.site };
+    case "computer":
+      return { ...state, computer: event.app };
     case "text":
       // Chunks carry their own spacing (even mid-word): join them exactly as they arrive.
       return {
@@ -543,6 +555,7 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         firstWordAt: null,
         // The browser closes with the turn, unless a step waits for the user's yes on its page.
         browser: event.stop === "approval_pending" ? state.browser : null,
+        computer: event.stop === "approval_pending" ? state.computer : null,
       };
     }
     case "compacted":
@@ -557,6 +570,7 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         working: 0,
         error: event.message,
         browser: null,
+        computer: null,
       };
   }
 }

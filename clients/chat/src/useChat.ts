@@ -304,7 +304,11 @@ export function useChat(
       const stopping = await client.stop(id);
       // The browser closes at once on Stop, also while a step waits for an answer and no
       // reply is streaming to say so (ADR 0027).
-      if (stopping) dispatch({ type: "event", event: { type: "browser", site: null } });
+      if (stopping) {
+        dispatch({ type: "event", event: { type: "browser", site: null } });
+        // So does a computer task (ADR 0035).
+        dispatch({ type: "event", event: { type: "computer", app: null } });
+      }
       return stopping;
     } catch (e: unknown) {
       dispatch({ type: "event", event: { type: "error", message: message(e) } });

@@ -6,6 +6,7 @@ import {
   browserSign,
   type ChatItem,
   type ChatState,
+  computerSign,
   describeApproval,
   formatCost,
   initialState,
@@ -357,6 +358,24 @@ describe("chat reducer", () => {
     });
     expect(s.items[0]).toMatchObject({ role: "step", status: "stopped" });
     expect(stepLine(s.items[0] as ChatItem)).toBe("Opening shop.example · stopped");
+  });
+
+  it("shows which app Enzo is using on the computer until the task ends (ADR 0035)", () => {
+    let s = reduce(ready, { type: "user_sent", text: "write to Bob" });
+    s = reduce(s, { type: "event", event: { type: "computer", app: "Mail" } });
+    expect(s.computer).toBe("Mail");
+    expect(computerSign(s.computer as string)).toBe("Enzo is using your computer: Mail");
+    const waiting = reduce(s, { type: "event", event: { ...DONE, stop: "approval_pending" } });
+    expect(waiting.computer).toBe("Mail");
+    expect(reduce(s, { type: "event", event: DONE }).computer).toBeNull();
+    expect(
+      reduce(s, { type: "event", event: { type: "computer", app: null } }).computer,
+    ).toBeNull();
+    expect(reduce(waiting, { type: "user_sent", text: "stop" }).computer).toBeNull();
+    const failed = reduce(s, { type: "event", event: { type: "error", message: "x" } });
+    expect(failed.computer).toBeNull();
+    const other = { type: "connected" as const, conversationId: "c2", brains: [], brain: null };
+    expect(reduce(s, { ...other, items: [] }).computer).toBeNull();
   });
 
   it("shows where Enzo is using the browser until the task ends (ADR 0027)", () => {
