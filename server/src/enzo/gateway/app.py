@@ -29,11 +29,14 @@ from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
-from enzo.browser.session import Browsers
+from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.config import Settings
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
+from enzo.desktop import backend as desktop_backend
+from enzo.desktop.session import Desktops
+from enzo.desktop.tools import desktop_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
@@ -204,6 +207,8 @@ async def _running(
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027).
     browsers = _browsers(cfg)
+    # The user's own desktop apps, one approved task at a time (ADR 0035).
+    desktops = _desktops(cfg, config, notify)
     tools = ToolRegistry(
         [
             *core_tools(
@@ -220,6 +225,7 @@ async def _running(
             *stored_tools(outputs),
             *image_tools(images),
             *browser_tools(browsers, images),
+            *(desktop_tools(desktops, images) if desktops else ()),
             *privacy_tools(discretion.rules),
         ],
         retain=outputs,
@@ -235,11 +241,13 @@ async def _running(
         goals=goals,
         index=index,
         outputs=outputs,
-        hooks=[browsers],
+        hooks=[browsers, *([desktops] if desktops else [])],
         discretion=discretion,
         images=images,
     )
     app.state.service = service
+    if desktops:
+        desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=notify)
@@ -261,6 +269,8 @@ async def _running(
         await tasks.stop()
         await watcher.stop()
         await browsers.close_all()
+        if desktops:
+            await desktops.close_all()
         await connectors.close()
         await http.aclose()
         await store.close()
@@ -334,6 +344,15 @@ def _browsers(cfg: Settings) -> Browsers:
     )
     browsers.recover()  # a browser left behind by a gateway that crashed
     return browsers
+
+
+def _desktops(cfg: Settings, config: BrainsConfig, notify: Notify) -> Desktops | None:
+    """The computer's desktop (ADR 0035), where there is one: a Mac, or a Linux desktop.
+    Screenshots are sized once for every brain that can see, so positions mean the same."""
+    on = cfg.desktop if cfg.desktop is not None else has_display()
+    if not on:
+        return None
+    return Desktops(desktop_backend, visions=list(config.vision.values()), notify_user=notify)
 
 
 def _watcher(

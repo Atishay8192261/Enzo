@@ -25,6 +25,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "cssselect>=1.6.0",
     "fastapi>=0.163.1",
+    "jeepney>=0.9.0 ; sys_platform == 'linux'",
     "jsonschema>=4.26.0",
     "keyring>=25.7.0",
     "lxml>=6.1.3",
@@ -40,6 +41,10 @@ dependencies = [
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
+    "pyobjc-framework-applicationservices>=13.0 ; sys_platform == 'darwin'",
+    "pyobjc-framework-cocoa>=13.0 ; sys_platform == 'darwin'",
+    "pyobjc-framework-quartz>=13.0 ; sys_platform == 'darwin'",
+    "python-xlib>=0.33 ; sys_platform == 'linux'",
     "sqlalchemy[asyncio]>=2.1.9",
     "tokenizers>=0.23.3",
     "trafilatura>=2.3.1",
@@ -75,6 +80,7 @@ dev = [
     "types-jsonschema>=4.26.0.20261006",
     "types-lxml>=2026.2.16",
     "types-psutil>=7.2.2.20261111",
+    "types-python-xlib>=0.33.0.20261122",
 ]
 
 [tool.ruff]
@@ -91,6 +97,8 @@ max-args = 7
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "ANN"]  # asserts, fake test credentials
+# The desktop backends wrap untyped native APIs (python-xlib objects, PyObjC proxies).
+"src/enzo/desktop/{atspi,mac,x11}.py" = ["ANN401"]
 
 [tool.mypy]
 strict = true
@@ -109,4 +117,14 @@ addopts = "-ra --strict-markers"
 [[tool.mypy.overrides]]
 # ONNX Runtime ships no type information; Enzo uses it in one place (enzo.semantic.embedder).
 module = ["onnxruntime", "onnxruntime.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# jeepney (D-Bus, for Linux's accessibility tree) ships no type information.
+module = ["jeepney", "jeepney.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# PyGObject, used only by the GTK app the desktop tests drive, runs under the system Python.
+module = ["gi", "gi.*"]
 ignore_missing_imports = true
