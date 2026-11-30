@@ -122,6 +122,7 @@ async def test_the_app_registers_the_core_tools(
             "close_tracked_item",
             "list_tracked_items",
             "run_command",
+            "use_skill",
             "read_stored_output",
             "view_image",
             "browser_start",
