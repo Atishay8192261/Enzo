@@ -295,6 +295,15 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Present); a playbook without its check section fails to load.
 - Alembic options are configparser values: a URL holding `%` (the bundled server's `host=%2F…` once SQLAlchemy renders
   it) must be set as `%%` (`enzo.store.migrate.upgrade`, `migrations/env.py`).
+- Tool focus (ADR 0040, `enzo.tools.focus`): a core set is offered every call; other tools have `Tool.toolbox` (set with
+  `in_toolbox`, connectors = group) and load via `load_tools`. Loaded = `load_tools` results in the messages sent (sticky,
+  load order; dropped by compaction). Gates and runs use exactly what that reply was offered (`ToolRegistry.offering`,
+  `not_offered`); `only()` clears toolboxes. A new tool lands in a toolbox unless the wiring test's core list says otherwise.
+  Test brains that call toolbox tools must load first (SuiteAgent does it from the catalog). Eval suite v3: `TOOLBOXES` is
+  part of the fingerprint.
+- `note_person` with a known name adds to that person unless relation (by kin group) or birthday disagrees (`_known_as`).
+  People recall: user messages fully, `brief` names only, none for schedule/watch/handoff/workflow steps; the People.md
+  edit note only for the user's own messages.
 - A mock provider must give each tool call a unique `call_id`: a reused id counts as already decided and is declined
   without asking.
 
@@ -410,5 +419,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Spec gaps (ADR 0038/0039): files a reply makes are attached (web card downloads via `GET /files/{path}`, terminal
   `▤` line); `run_command` in the Enzo folder, each command approved with its exact text; skills: five built-in
   playbooks loaded with `use_skill`, each with a "check before done" section. Both are in `core_tools` (eval suite v2).
-  Gaps left: media generation, messaging surfaces, documents beyond text, per-task tool selection (§3 step 2).
+  Gaps left: media generation, messaging surfaces, documents beyond text.
+- [x] Per-task tool selection (spec §3 step 2, ADR 0040): core set (~3.6K tokens) vs all tools (~14K); toolboxes load
+  on demand, stable for the prompt cache. Provider-native tool search is the next step.
 - Then continue in the order of the spec §17 checklist.
