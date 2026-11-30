@@ -20,6 +20,7 @@ import {
   type PendingApproval,
   reduce,
   toItems,
+  type WorkflowsClient,
 } from "./chat.ts";
 
 /** Where a surface keeps the current conversation id (browser storage, a config file, ...). */
@@ -96,14 +97,16 @@ async function load(
   conversation: Conversation,
 ): Promise<Omit<Connection, "brains">> {
   const helping = (client as Partial<HelpersClient>).conversationHelpers;
-  const [messages, usage, notices, helpers] = await Promise.all([
+  const running = (client as Partial<WorkflowsClient>).conversationWorkflows;
+  const [messages, usage, notices, helpers, workflows] = await Promise.all([
     client.messages(conversation.id),
     // Without these the chat still opens; it just shows no totals or past reminders yet.
     client.usage(conversation.id).catch(() => null),
     client.conversationScheduled(conversation.id).catch(() => []),
     helping ? helping.call(client, conversation.id).catch(() => []) : [],
+    running ? running.call(client, conversation.id).catch(() => []) : [],
   ]);
-  const items = toItems(messages, usage, notices, helpers);
+  const items = toItems(messages, usage, notices, helpers, workflows);
   return {
     conversationId: conversation.id,
     title: conversation.title,
@@ -372,6 +375,18 @@ export function useChat(
   const reminded = useCallback(
     (event: GatewayEvent) => {
       const here = latest.current.conversationId;
+      if (event.kind === "workflow") {
+        if (!here || event.conversation_id !== here) {
+          // A run that reports to another chat: its line shows here, its result there.
+          dispatch({ type: "notice", text: event.words });
+        } else if (latest.current.status === "streaming") {
+          // A reply streams: shown now, in place once the chat is read again.
+          dispatch({ type: "workflow", text: event.words, run: event.run, result: event.result });
+        } else {
+          void refresh();
+        }
+        return;
+      }
       if (
         event.kind === "helper" &&
         here &&
