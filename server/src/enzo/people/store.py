@@ -212,7 +212,7 @@ class People:
                 "people.saved",
                 extra={
                     "person": done.person_id,
-                    "created": done.created,
+                    "new": done.created,
                     "added": len(done.added),
                     "replaced": len(done.replaced),
                 },
