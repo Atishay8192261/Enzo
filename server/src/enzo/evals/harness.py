@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import contextvars
 import json
+import logging
 import tempfile
 import time
 import uuid
@@ -131,7 +132,14 @@ async def throwaway_database(base_url: str) -> AsyncIterator[str]:
     try:
         async with admin.connect() as conn:
             await conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
-        await asyncio.to_thread(upgrade, target)  # Alembic runs its own event loop
+        # Alembic runs its own event loop; its "Running upgrade …" lines are not for the user.
+        quiet = logging.getLogger("alembic")
+        level = quiet.level
+        quiet.setLevel(logging.WARNING)
+        try:
+            await asyncio.to_thread(upgrade, target)
+        finally:
+            quiet.setLevel(level)
         yield target
     finally:
         async with admin.connect() as conn:
