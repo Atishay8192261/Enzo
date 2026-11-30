@@ -489,6 +489,7 @@ def doctor() -> int:
         _check_gateway(),
         _check_log(),
         _check_always_on(),
+        *_check_desktop(),
     ]
     for mark, line in results:
         print(f"{mark} {line}")
@@ -727,6 +728,22 @@ def _check_always_on() -> tuple[str, str]:
     except (SshError, DeployError) as exc:
         return BAD, f"Always-on Enzo on {dep.name}: {exc}"
     return (OK if good else BAD), f"Always-on Enzo: {line}"
+
+
+def _check_desktop() -> list[tuple[str, str]]:
+    """Desktop control (ADR 0035): on a Mac, Screen Recording and Accessibility, with where to
+    turn them on; on Linux, the X display and the accessibility bus."""
+    from enzo import desktop  # noqa: PLC0415
+    from enzo.browser.session import has_display  # noqa: PLC0415
+
+    if Settings().desktop is False:
+        return [(NOTE, "Desktop apps: off (ENZO_DESKTOP=0)")]
+    if Settings().desktop is None and not has_display():
+        return [(NOTE, "Desktop apps: no screen here (a server): Enzo uses apps only on a desktop")]
+    ready = desktop.readiness()
+    return [
+        (OK if c.ok else BAD, f"Desktop apps ({ready.backend}): {c.line}") for c in ready.checks
+    ]
 
 
 def _check_log() -> tuple[str, str]:
