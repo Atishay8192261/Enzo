@@ -46,6 +46,7 @@ from enzo.semantic.chunking import (
 )
 from enzo.semantic.embedder import Embedder, EmbedderNotReadyError, State
 from enzo.semantic.model import Tuning
+from enzo.store import vectors
 from enzo.store.schema import (
     ChunkRow,
     Conversation,
@@ -143,11 +144,17 @@ class SemanticIndex:
         #: One writer per kind of source at a time (inserts are idempotent anyway).
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._next_try = 0.0
+        #: Whether the database can store and compare vectors: None until checked, once.
+        self._vectors: bool | None = None
 
     @property
     def by_meaning(self) -> bool:
-        """The model is loaded: searches use meaning as well as words."""
-        return self.embedder.ready
+        """The model is loaded (and the database has not said it cannot compare vectors):
+        searches use meaning as well as words."""
+        return self.embedder.ready and self._vectors is not False
+
+    async def _meaning(self) -> bool:
+        return self.embedder.ready and await self.database_compares()
 
     # ---- lifecycle -------------------------------------------------------------------------
 
@@ -185,10 +192,24 @@ class SemanticIndex:
     async def _prepare(self) -> None:
         if self.embedder.ready or self.embedder.state in ("off", "unavailable"):
             return
+        if not await self.database_compares():
+            return  # words only, and no model download for vectors that could not be kept
         if time.monotonic() < self._next_try:
             return
         if not await self.embedder.prepare():
             self._next_try = time.monotonic() + RETRY_S
+
+    async def database_compares(self) -> bool:
+        """The database can keep and compare vectors: pgvector may be used there and ``chunks``
+        has them (``enzo.store.vectors``). Checked once; a bundled Postgres without Enzo's
+        portable pgvector says no, and then search by meaning stays off until the next start."""
+        if self._vectors is None:
+            async with self._sessions() as session:
+                conn = await session.connection()
+                self._vectors = await vectors.usable(conn)
+            if not self._vectors:
+                log.warning("semantic.no_vectors")
+        return self._vectors
 
     # ---- indexing --------------------------------------------------------------------------
 
@@ -198,7 +219,7 @@ class SemanticIndex:
         began = time.perf_counter()
         done = Pass()
         await self._chunk(done, SOURCES)
-        if self.embedder.ready:
+        if await self._meaning():
             while True:
                 count = await self._embed_waiting(PASS, SOURCES)
                 done.embedded += count
@@ -343,7 +364,7 @@ class SemanticIndex:
         if not quick:
             return
         await self._chunk(Pass(), quick)
-        if self.embedder.ready:
+        if await self._meaning():
             await self._embed_waiting(CATCH_UP, quick)
 
     # ---- search ----------------------------------------------------------------------------
@@ -371,7 +392,7 @@ class SemanticIndex:
         await self.catch_up(sources)
         tuning = self.embedder.tuning
         near: list[tuple[int, float]] = []
-        if self.embedder.ready:
+        if await self._meaning():
             try:
                 (vector,) = await self.embedder.embed([query], use="query")
             except EmbedderNotReadyError:
@@ -521,8 +542,9 @@ class SemanticIndex:
                     )
                 )
             ).one()
+        off = self._vectors is False and self.embedder.state != "off"
         return IndexStatus(
-            state=self.embedder.state,
+            state="no_vectors" if off else self.embedder.state,
             model=model,
             chunks=total,
             embedded=embedded,
@@ -548,6 +570,12 @@ def status_line(status: IndexStatus) -> str:
         return (
             f"Search by meaning could not start ({status.problem}). Enzo finds memories and "
             "past chats by their words, and tries again later."
+        )
+    if status.state == "no_vectors":
+        return (
+            "Search by meaning is off for now: Enzo's database here cannot compare meanings "
+            "yet (`enzo doctor` says why; Enzo tries again when it next starts). Until then "
+            "Enzo finds memories and past chats by their words."
         )
     if status.state == "unavailable":
         return (
@@ -658,8 +686,10 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
             "digest": piece.digest,
             "untrusted": untrusted,
             "happened_at": happened_at,
+            # Waits for a vector from the current model. An older vector may stay until then:
+            # only vectors whose model is set are ever compared (and a database made while
+            # pgvector was off has no vectors at all).
             "model": None,
-            "embedding": None,
         }
         await session.execute(
             insert(ChunkRow)
