@@ -7,6 +7,7 @@ import {
   canSeeImages,
   computerSign,
   describeApproval,
+  type FilesClient,
   formatCost,
   type ImagesClient,
   STEP_MARK,
@@ -26,6 +27,7 @@ import {
   useState,
 } from "react";
 import { Accounts } from "./Accounts.tsx";
+import { Files } from "./Files.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 
@@ -77,7 +79,11 @@ interface Attached {
 export const CANT_SEE =
   "The current model can't see images. Choose one that can in the model menu.";
 
-export function App({ client }: { client: ChatClient & AccountsClient & ImagesClient }) {
+export function App({
+  client,
+}: {
+  client: ChatClient & AccountsClient & ImagesClient & FilesClient;
+}) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, stop } = useChat(
     client,
     browserMemory,
@@ -271,6 +277,9 @@ export function App({ client }: { client: ChatClient & AccountsClient & ImagesCl
                       Stop it
                     </button>
                   </>
+                )}
+                {item.files && item.files.length > 0 && (
+                  <Files files={item.files} client={client} />
                 )}
                 {item.by && <small className="by">{item.by}</small>}
               </div>

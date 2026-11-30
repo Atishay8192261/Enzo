@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, params
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from enzo.agent.delivery import Delivery
 from enzo.agent.loop import ApprovalNeeded, ToolFinished, ToolStarted, TurnDone
 from enzo.agent.service import (
     ConversationNotFoundError,
@@ -216,7 +217,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             # A scheduled run, a watch, a helper's brief or helpers' reports: not the user typing.
             shown[i]["origin"] = origin
         _mark_summaries(shown, history, await s.store.compactions(conversation_id))
-        return shown
+        return _attach_files(shown, history, s.delivery)
 
     @router.get("/{conversation_id}/usage")
     async def usage(conversation_id: uuid.UUID, s: ServiceDep) -> ConversationUsageOut:
@@ -242,20 +243,20 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         response_class=EventSourceResponse,
     )
     async def turn(
-        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_turn)],
+        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_turn)], s: ServiceDep
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
-            yield _sse(event)
+            yield _sse(event, s.delivery)
 
     @router.post(
         "/{conversation_id}/resume",
         response_class=EventSourceResponse,
     )
     async def resume(
-        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_resume)],
+        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_resume)], s: ServiceDep
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
-            yield _sse(event)
+            yield _sse(event, s.delivery)
 
     @router.post(
         "/{conversation_id}/approvals/{approval_id}",
@@ -315,6 +316,16 @@ def _mark_summaries(
             shown[at]["summarized"] = c.turns
 
 
+def _attach_files(
+    shown: list[dict[str, Any]], history: list[Message], delivery: Delivery | None
+) -> list[dict[str, Any]]:
+    """Files a turn made go with its reply, as they did live (ADR 0038)."""
+    if delivery is not None:
+        for i, files in delivery.per_message(history).items():
+            shown[i]["files"] = [f.model_dump(mode="json") for f in files]
+    return shown
+
+
 #: What the chat says where older messages were summarized, and when that failed (§10.3).
 SUMMARIZED = (
     "Older messages were summarized to keep this chat fast. Nothing is deleted: the whole chat "
@@ -335,7 +346,7 @@ def _shown(message: Message, registry: ToolRegistry, took: dict[str, float]) -> 
     return out
 
 
-def _sse(event: ServiceEvent) -> ServerSentEvent:  # noqa: PLR0911 - one return per event kind
+def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEvent:  # noqa: PLR0911 - one return per event kind
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
         case TextDelta(text=text):
@@ -385,6 +396,14 @@ def _sse(event: ServiceEvent) -> ServerSentEvent:  # noqa: PLR0911 - one return 
                 "plan": any(c.billing == "plan" for c in o.brain_calls),
                 # Tokens, models and time behind the reply (#49).
                 "usage": usage_of(o.brain_calls).model_dump(mode="json"),
+                # Files the turn made, attached to this reply (ADR 0038). A turn waiting for
+                # a yes is not over: its files go with the reply that ends it.
+                "files": [
+                    f.model_dump(mode="json")
+                    for f in (delivery.of_turn(o.messages) if delivery else [])
+                ]
+                if o.stop != "approval_pending"
+                else [],
             }
             return ServerSentEvent(event="done", data=data)
         case Compacted(turns=turns, failed=failed):

@@ -158,6 +158,7 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         name="create_file",
         description="Create a new text file in the workspace. Fails if the file already exists.",
         activity=_create_activity,
+        delivers=_written,
     )
     async def create_file(params: CreateParams) -> Written:
         return workspace.create(params.path, params.content)
@@ -169,6 +170,7 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
             "so the edit can be undone."
         ),
         activity=_edit_activity,
+        delivers=_written,
     )
     async def edit_file(params: EditParams) -> Edited:
         return workspace.edit(params.path, params.old_text, params.new_text)
@@ -184,6 +186,10 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         return workspace.delete(params.path)
 
     return [list_files, read_file, create_file, edit_file, delete_file]
+
+
+def _written(params: CreateParams | EditParams) -> str:
+    return params.path
 
 
 def _list_activity(params: ListParams) -> str:

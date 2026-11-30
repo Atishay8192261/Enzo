@@ -1,12 +1,14 @@
 import {
   type ChatItem,
   describeStats,
+  fileSize,
   formatClock,
   formatDuration,
   STEP_MARK,
   stepNote,
   userText,
 } from "@enzo/chat";
+import type { DeliveredFile } from "@enzo/sdk";
 import type { SyntaxStyle } from "@opentui/core";
 import { useEffect, useState } from "react";
 import type { Reply } from "./commands.ts";
@@ -117,7 +119,29 @@ export function ReplyBlock({
         inlineHook={urlsOnTheirOwnLines}
         inlineHookFilter={URL_SCHEMES}
       />
+      {item.files?.length ? <FileLines files={item.files} /> : null}
       {shown.length > 0 ? <Facts parts={shown} /> : null}
+    </box>
+  );
+}
+
+/**
+ * The files a reply made (spec §3 step 7, ADR 0038): each name and size, then where it is on
+ * its own line, so a long path wraps whole and can be copied or clicked.
+ */
+function FileLines({ files }: { files: DeliveredFile[] }) {
+  return (
+    <box flexDirection="column" flexShrink={0} marginTop={1}>
+      {files.map((f) => (
+        <box key={f.path} flexDirection="column" flexShrink={0}>
+          <text>
+            <span fg={COLOR.accent}>▤ </span>
+            <strong>{f.name}</strong>
+            <span fg={COLOR.dim}> · {fileSize(f.bytes)}</span>
+          </text>
+          <text fg={COLOR.dim}>{`  ${f.location}`}</text>
+        </box>
+      ))}
     </box>
   );
 }
@@ -184,6 +208,7 @@ function Notice({ item, details }: { item: ChatItem; details: boolean }) {
           <span fg={COLOR.warn}> /retry sends your message again.</span>
         ) : null}
       </text>
+      {item.files?.length ? <FileLines files={item.files} /> : null}
       {facts.length > 0 ? <Facts parts={facts} /> : null}
     </box>
   );

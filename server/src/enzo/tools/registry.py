@@ -143,6 +143,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     outbound: Callable[[P], Sequence[Outgoing]] | None = None
     #: It shows the brain an image: offered only to a brain that can see (ADR 0033).
     needs_vision: bool = False
+    #: The workspace file the call writes, from its arguments: once the call succeeds, the
+    #: file goes with the turn's reply (spec §3 step 7, §10.3; ADR 0038).
+    delivers: Callable[[P], str] | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -166,6 +169,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     activity: Callable[[P], str] | None = None,
     prepare: Callable[[P], Awaitable[Prepared[P]]] | None = None,
     outbound: Callable[[P], Sequence[Outgoing]] | None = None,
+    delivers: Callable[[P], str] | None = None,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -189,6 +193,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             activity=activity,
             prepare=prepare,
             outbound=outbound,
+            delivers=delivers,
         )
 
     return wrap
@@ -292,6 +297,20 @@ class ToolRegistry:
             log.exception("tool activity failed", extra={"tool": call.name})
             return GENERIC_ACTIVITY
         return plain_words(words) or GENERIC_ACTIVITY
+
+    def delivered(self, call: ToolCall) -> str | None:
+        """The workspace file this call writes, if its tool delivers one (ADR 0038)."""
+        t = self._tools.get(call.name)
+        if t is None or t.delivers is None:
+            return None
+        checked = self.validate(call)
+        if not isinstance(checked, ValidatedCall):
+            return None
+        try:
+            return t.delivers(checked.args)
+        except Exception:  # a bug here must never break the chat
+            log.exception("tool delivers failed", extra={"tool": call.name})
+            return None
 
     def validate(self, call: ToolCall) -> ValidatedCall | ToolCallRejection:
         t = self._tools.get(call.name)

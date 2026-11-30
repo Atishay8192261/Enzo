@@ -13,9 +13,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import resources
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from enzo.agent.approvals import ApprovalRequest
+from enzo.agent.delivery import Delivery
 from enzo.agent.history import close_open_calls, open_calls, repair
 from enzo.agent.loop import AgentEvent, Progress, StopReason, TurnDone, TurnOutcome, run_turn
 from enzo.agent.prompt import MemorySnippet, PastExcerpt, compose_prompt, fit_recall, render_past
@@ -177,6 +179,7 @@ class ConversationService:
         hooks: Sequence[TurnHooks] = (),
         discretion: Discretion | None = None,
         images: ImageStore | None = None,
+        workspace: Path | None = None,
     ) -> None:
         self.store = store
         self.router = router
@@ -194,6 +197,8 @@ class ConversationService:
         self.outputs = outputs
         #: Images the user attaches and tools take, kept with provenance (ADR 0033).
         self.images = images
+        #: Files a turn makes go with its reply (ADR 0038); None: no Enzo folder here.
+        self.delivery = Delivery(registry, workspace) if workspace is not None else None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.

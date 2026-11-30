@@ -393,6 +393,50 @@ button.link {
 .items .step .mark.failed {
   color: var(--danger, #c0392b);
 }
+.files {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.files .file {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.files .file:hover {
+  border-color: var(--accent);
+}
+.files .file-icon {
+  grid-row: span 2;
+  color: var(--accent);
+  font-size: 18px;
+}
+.files .file-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.files small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.file-error {
+  color: var(--error);
+  font-size: 13px;
+}
 .by {
   display: block;
   margin-top: 6px;
