@@ -83,6 +83,13 @@ TOOL_NAMES = (
     "record_goal_progress",
     "close_goal",
     "list_goals",
+    "note_person",
+    "find_people",
+    "forget_person",
+    "remind_birthday",
+    "track_item",
+    "close_tracked_item",
+    "list_tracked_items",
 )
 WRITES = ("create_file", "edit_file", "delete_file")
 WEB = ("web_search", "read_page")

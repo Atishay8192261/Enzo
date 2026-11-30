@@ -38,10 +38,10 @@ _AT: Any = Field(
 )
 _REPEAT: Any = Field(
     default="once",
-    description="once, or hourly, daily, weekdays (Monday to Friday), weekly or monthly.",
+    description="once, or hourly, daily, weekdays (Monday to Friday), weekly, monthly or yearly.",
 )
 _EVERY: Any = Field(
-    default=1, ge=1, le=366, description="Repeat every this many hours/days/weeks/months."
+    default=1, ge=1, le=366, description="Repeat every this many hours/days/weeks/months/years."
 )
 _UNTIL: Any = Field(default=None, description="For a repeat: the last local date it may run on.")
 _TIMES: Any = Field(default=None, ge=1, le=1000, description="For a repeat: stop after this many.")
@@ -49,6 +49,13 @@ _GOAL: Any = Field(
     default=None,
     ge=1,
     description="A check-in on one of the user's goals: its number. Closing the goal stops it.",
+)
+
+
+_PEOPLE: Any = Field(
+    default_factory=list,
+    max_length=10,
+    description="Who it is about, by their numbers, when they are people Enzo knows.",
 )
 
 
@@ -64,6 +71,7 @@ class RemindParams(_Params):
     until: date | None = _UNTIL
     times: int | None = _TIMES
     goal: int | None = _GOAL
+    people: list[int] = _PEOPLE
 
 
 class TaskParams(_Params):
@@ -96,6 +104,7 @@ class TaskParams(_Params):
         ),
     )
     goal: int | None = _GOAL
+    people: list[int] = _PEOPLE
 
 
 class ScheduledOut(BaseModel):
@@ -216,6 +225,7 @@ def schedule_tools(
                 ends_on=p.until,
                 max_runs=p.times,
                 goal=p.goal,
+                people=p.people,
             )
         except ScheduleRefusedError as exc:
             raise ValueError(str(exc)) from None
@@ -251,6 +261,7 @@ def schedule_tools(
                 max_runs=p.times,
                 stop_when=p.stop_when,
                 goal=p.goal,
+                people=p.people,
             )
         except ScheduleRefusedError as exc:
             raise ValueError(str(exc)) from None

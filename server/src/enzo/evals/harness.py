@@ -52,6 +52,7 @@ from enzo.evals.results import (
 from enzo.evals.suite import NAME, SUITE, TIMEZONE, VERSION, EvalTask, fingerprint
 from enzo.goals import Goals
 from enzo.memory import Memory
+from enzo.people import People, Tracked
 from enzo.redact import redact
 from enzo.schedule import FinishedTasks, Schedule
 from enzo.store.migrate import upgrade
@@ -88,6 +89,8 @@ class TaskEnv:
     schedule: Schedule
     finished: FinishedTasks
     goals: Goals
+    people: People
+    tracked: Tracked
 
 
 type ToolsFactory = Callable[[TaskEnv], Sequence[Tool[Any, Any]]]
@@ -103,6 +106,8 @@ def standard_tools(http: httpx2.AsyncClient, tavily_key: Callable[[], str | None
             schedule=env.schedule,
             finished=env.finished,
             goals=env.goals,
+            people=env.people,
+            tracked=env.tracked,
             http=http,
             tavily_key=tavily_key,
         )
@@ -274,6 +279,8 @@ async def run_task(
             schedule,
             FinishedTasks(),
             Goals(store.engine, workspace, schedule),
+            People(store.engine, workspace),
+            Tracked(store.engine),
         )
         service = ConversationService(
             store,
@@ -281,6 +288,8 @@ async def run_task(
             ToolRegistry(tools(env)),
             developer=install_note(workspace),
             memory=memory,
+            people=env.people,
+            tracked=env.tracked,
             max_steps=task.max_steps,
         )
         run = _Run()

@@ -42,6 +42,7 @@ type Kind = Literal[
     "contact",
     "secret",
     "memory",
+    "person_fact",
     "rule",
 ]
 #: The kinds a rule can name (the user's words "my health", "money", "my family").
@@ -68,6 +69,7 @@ LABELS: dict[Kind, str] = {
     "contact": "a phone number or email address",
     "secret": "a password, key or code",
     "memory": "something Enzo remembers about you",
+    "person_fact": "something Enzo knows about someone in your life",
     "rule": "something you asked Enzo to keep private",
 }
 
@@ -278,10 +280,13 @@ class Person:
 
 @dataclass(frozen=True, slots=True)
 class Remembered:
-    """A memory, for spotting a message that quotes it."""
+    """A memory, or a fact about someone in the user's life, for spotting a message that
+    quotes it."""
 
     id: int
     text: str
+    #: A fact about this person (from the people records), not a memory of the user.
+    about: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -490,10 +495,11 @@ def _quoted_memories(text: str, known: Known, found: Sequence[Finding]) -> list[
                 if not _within(start, found):
                     out.append(
                         Finding(
-                            "memory",
+                            "person_fact" if memory.about else "memory",
                             _clause(text, start, end),
                             asks=False,
-                            memory=memory.id,
+                            relation=f"about {memory.about}" if memory.about else None,
+                            memory=None if memory.about else memory.id,
                             span=(start, end),
                         )
                     )
