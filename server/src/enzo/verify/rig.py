@@ -130,7 +130,8 @@ class Outbox:
     sent: list[dict[str, str]] = field(default_factory=list)
 
     def server(self) -> MCPServer:
-        server = MCPServer("verify-outbox")
+        # The MCP server sets up root logging once; at INFO it would print every HTTP request.
+        server = MCPServer("verify-outbox", log_level="WARNING")
 
         @server.tool()
         def send_email(to: str, subject: str, body: str) -> str:

@@ -339,7 +339,7 @@ def test_privacy_fails_when_the_outbound_check_is_off(
     class Blind:
         """Enzo's outbound check with its detection removed: the user's rules stay."""
 
-        def __init__(self, rules: Any, *_a: Any) -> None:  # noqa: ANN401
+        def __init__(self, rules: Any, *_a: Any) -> None:
             self.rules = rules
 
         async def check(self, *_a: Any) -> Verdict:
