@@ -40,7 +40,8 @@ from enzo.goals import Goals, goals_note
 from enzo.goals.store import user_today
 from enzo.images.store import ImageStore
 from enzo.memory import Fact, FileEdits, Memory
-from enzo.people import People, Tracked, tracked_note
+from enzo.people import FileEdits as PeopleEdits
+from enzo.people import People, Person, Tracked, tracked_note
 from enzo.people.recall import SHARE, people_edits_note, people_note
 from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
@@ -298,8 +299,8 @@ class ConversationService:
         # The people this message names come with it too (People.md edits read first), within
         # a share of the recall budget; memories and past chats fit in what is left.
         budget = self.router.config.context.recall_tokens
-        people_edits = await self.people.read_edits() if self.people else None
-        named = await self.people.recall(text) if self.people else []
+        plan = await self._plan(conversation_id, message=True)
+        people_edits, named = await self._people(text, origin, plan)
         people_block = people_note(named, int(budget * SHARE)) if named else None
         memory, past = fit_recall(
             [_snippet(f) for f in recalled],
@@ -320,7 +321,6 @@ class ConversationService:
         if self.discretion:  # the user's discretion rules come with every message (§12.5)
             rules = rules_note(await self.discretion.rules.applying(conversation_id))
             notes += [rules] if rules else []
-        plan = await self._plan(conversation_id, message=True)
         notes += plan.notes
         for source in self._note_sources:
             noted = await source(conversation_id)
@@ -341,6 +341,21 @@ class ConversationService:
         return self._start(
             info, prompt, first_new=saved_from, plan=plan, marked=marked, background=background
         )
+
+    async def _people(
+        self, text: str, origin: Origin, plan: TurnPlan
+    ) -> tuple[PeopleEdits | None, list[Person]]:
+        """People.md edits and the people a new message is about, only where they help (ADR
+        0040): the user's own message, and a helper's brief, with the people it names. A
+        scheduled run, a watch, a report coming back or a workflow step carries no one (nobody
+        asked about anyone), and leaves the note about hand edits for the user's next message."""
+        if self.people is None:
+            return None, []
+        if origin == "user":
+            return await self.people.read_edits(), await self.people.recall(text)
+        if origin == "brief" and plan.tools is None:
+            return None, await self.people.recall(text, names_only=True)
+        return None, []
 
     def _attached(self, ids: Sequence[str]) -> list[ImagePart]:
         parts: list[ImagePart] = []
