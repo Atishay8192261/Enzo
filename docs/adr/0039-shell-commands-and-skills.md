@@ -1,4 +1,4 @@
-# ADR 0039 — Shell commands, each one approved
+# ADR 0039 — Shell commands, each one approved; skills as playbooks
 
 - **Status:** Accepted (2026-11-30), pending Atishay's review of the "ask every time" choice.
 - **Spec:** §7.2.2 Core ("run shell command | persistent workspace, safe paths only"), §12.3
@@ -43,3 +43,24 @@ them apart is a losing game.
 - Ask once per task for a set of commands (like laptop use), still pausing for anything that
   deletes, sends or installs. Needs a reliable classifier; not built.
 - Turn it off (`run_command` not registered) until wanted.
+
+## Skills (spec §7.2.3)
+
+The spec separates tools (one function), connectors (a service with many tools) and skills (the
+procedure for a kind of task: which tools in what order, what to verify, how to present).
+Enzo had tools, connectors and code-defined workflows (ADR 0032), but no playbooks.
+
+1. **Playbooks ship with Enzo** (`enzo/skills/playbooks/*.md`): a `title:` and `when:` header,
+   `---`, then `## Steps`, `## Check before saying it is done` and `## Present`. A playbook
+   without its check section fails to load (a test reads every one). Built in: book-a-table,
+   compare-prices, reply-to-email, research-a-topic, write-a-document.
+2. **They are Enzo's own instructions**, as trusted as the system prompt, so nothing outside the
+   code can add or change one: no folder the file tools or a web page can write to. User-written
+   skills would need that boundary decided first (left for Atishay).
+3. **Loading:** one tool, `use_skill(name)`, whose `name` is an enum of the playbooks and whose
+   description lists each with its `when` line. The list rides with the tool definitions (cached
+   with them), so no extra tokens per message; a playbook's text enters the context only when
+   loaded. The result is not fenced (it is not outside content). The chat shows the step as
+   "Following the playbook for comparing prices".
+4. **The prompt** says to load the playbook before a task it covers and follow its steps and
+   checks. Whether a real model does so reliably is for the evals on the laptop.
