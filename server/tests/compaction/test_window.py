@@ -9,13 +9,15 @@ from pydantic import BaseModel, ConfigDict
 from enzo.agent.loop import AgentEvent, TurnDone, TurnOutcome, run_turn
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.errors import ProviderServerError
-from enzo.brain.models import Message, NativePart, TextPart, ToolCall
+from enzo.brain.models import Message, NativePart, TextPart, ToolCall, ToolResult
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
 from enzo.brain.tokens import TokenCounter
 from enzo.compaction import Compacted, ContextWindow
 from enzo.compaction.view import split_lead
 from enzo.tools import ToolRegistry, tool
+from enzo.tools.focus import LOAD_TOOLS, in_toolbox
+from tests.agent import tools as t
 from tests.compaction.fakes import Request, RuleBrain, config
 
 SYSTEM = Message.system("You are Enzo.")
@@ -391,3 +393,28 @@ async def test_still_too_long_after_a_summary_stops_and_sends_nothing() -> None:
     assert out.stop == "over_budget"
     assert "even the newest messages alone are too long" in out.text
     assert main_requests(fakes) == []
+
+
+async def test_toolboxes_a_summary_replaced_are_dropped_with_it() -> None:
+    """ADR 0040: what a chat loaded stays offered while the load is in the prompt; once older
+    turns are summarized (the prompt is rebuilt then anyway), loads in them are dropped."""
+    registry = ToolRegistry([t.step, *in_toolbox("extra", [t.boom])])
+    load = ToolCall(id="l1", name=LOAD_TOOLS, arguments_json='{"toolboxes": ["extra"]}')
+    loaded = ToolResult(call_id="l1", name=LOAD_TOOLS, content='{"loaded": ["extra"]}')
+    early = [Message.assistant(tool_calls=(load,)), Message.tool(loaded)]
+
+    def with_load(turns: int) -> list[Message]:
+        history = chat(turns)
+        return [*history[:2], *early, *history[2:], Message.user("now?")]
+
+    _, _, _, short = await run(with_load(3), registry=registry)
+    assert [s.name for s in main_requests(short)[0].tools] == ["step", LOAD_TOOLS, "boom"]
+    t.ran.clear()
+    boom = ToolCall(id="b1", name="boom", arguments_json='{"value": "x"}')
+    fakes = brains(main={"script": [Message.assistant(tool_calls=(boom,))]})
+    events, out, _, long = await run(with_load(24), registry=registry, fakes=fakes)
+    assert any(isinstance(e, Compacted) for e in events)
+    assert [s.name for s in main_requests(long)[0].tools] == ["step", LOAD_TOOLS]
+    assert t.ran == []  # no longer offered, so it never runs: the brain must load it again
+    said = [p.content for m in out.messages for p in m.parts if isinstance(p, ToolResult)]
+    assert any("not loaded yet" in r for r in said)

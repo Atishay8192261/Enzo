@@ -35,6 +35,7 @@ from enzo.brain.models import (
 )
 from enzo.evals.harness import TaskEnv, ToolsFactory
 from enzo.evals.suite import SUITE, TIMEZONE, EvalTask
+from enzo.tools.focus import LOAD_TOOLS
 from enzo.tools.registry import Tool, tool
 from enzo.tools.web import Page, ReadParams, SearchHit, SearchParams, SearchResults, WebToolError
 
@@ -276,13 +277,17 @@ class SuiteAgent:
         if any(t.name == SUMMARY_TOOL for t in tools):
             message = summarize(messages)
         else:
-            at = max(i for i, m in enumerate(messages) if m.role == "user")
-            asked = messages[at]
+            # Its scripts are written for every tool at hand: it loads what a step needs first,
+            # as a capable model does (ADR 0040), and its scripts never see those loads.
+            seen = _without_loads(messages)
+            at = max(i for i, m in enumerate(seen) if m.role == "user")
+            asked = seen[at]
             first = asked.parts[0]
             task, turn = self.find(first.text if isinstance(first, TextPart) else "")
-            step = sum(m.role == "assistant" for m in messages[at:])
+            step = sum(m.role == "assistant" for m in seen[at:])
             self.seen.append(task.id)
-            message = self._behaviors[task.id](Situation(task, turn, step, messages, asked))
+            message = self._behaviors[task.id](Situation(task, turn, step, seen, asked))
+            message = _load_first(message, tools)
         return BrainResponse(
             provider=self.provider,
             model=self._model,
@@ -334,6 +339,38 @@ class SuiteAgent:
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         raise NotImplementedError
+
+
+def _without_loads(messages: Sequence[Message]) -> list[Message]:
+    """The chat without its tool loads: replies that only loaded toolboxes, and their results."""
+
+    def loads(m: Message) -> bool:
+        if m.role == "assistant" and m.tool_calls and not m.text:
+            return all(c.name == LOAD_TOOLS for c in m.tool_calls)
+        named = [p.name for p in m.parts if isinstance(p, ToolResult)]
+        return m.role == "tool" and bool(named) and all(n == LOAD_TOOLS for n in named)
+
+    return [m for m in messages if not loads(m)]
+
+
+#: A catalog line of ``load_tools``: "- files: what it is for (list_files, read_file, …)".
+_CATALOG_LINE = re.compile(r"^- (\S+): .*\(([^()]*)\)$", re.MULTILINE)
+
+
+def _load_first(message: Message, tools: Sequence[ToolSpec]) -> Message:
+    """``message``, or first a load of the toolboxes its calls need, read from the catalog."""
+    offered = {t.name: t for t in tools}
+    loader = offered.get(LOAD_TOOLS)
+    missing = [c.name for c in message.tool_calls if c.name not in offered]
+    if loader is None or not missing:
+        return message
+    holder = {
+        name.strip(): box
+        for box, names in _CATALOG_LINE.findall(loader.description)
+        for name in names.split(",")
+    }
+    boxes = list(dict.fromkeys(holder[n] for n in missing if n in holder))
+    return call(LOAD_TOOLS, toolboxes=boxes) if boxes else message
 
 
 # ---------- the web, faked: canned live results, no network ----------

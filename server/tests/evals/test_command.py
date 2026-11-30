@@ -204,6 +204,15 @@ CREATE = {
     "arguments": json.dumps({"path": "shopping.md", "content": "eggs\nmilk\nbread\n"}),
     "status": "completed",
 }
+#: The file tools come in a toolbox (ADR 0040): a model loads it first.
+LOAD = {
+    "id": "fc_0",
+    "type": "function_call",
+    "call_id": "call_0",
+    "name": "load_tools",
+    "arguments": json.dumps({"toolboxes": ["files"]}),
+    "status": "completed",
+}
 SAVED = {
     "id": "msg_1",
     "type": "message",
@@ -214,12 +223,16 @@ SAVED = {
 
 
 def mock_responses_api(request: httpx2.Request) -> httpx2.Response:
-    """Creates the file, then says so: like a model would for files.create."""
+    """Loads the file tools, creates the file, then says so: like a model would for
+    files.create."""
     if request.headers["authorization"] != f"Bearer {KEY}":
         return httpx2.Response(401, json={"error": {"message": "Incorrect API key provided"}})
-    items = json.loads(request.content)["input"]
-    answered = isinstance(items[-1], dict) and items[-1].get("type") == "function_call_output"
-    body = sse(response([SAVED] if answered else [CREATE]))
+    sent = json.loads(request.content)
+    items = sent["input"]
+    offered = {t.get("name") for t in sent.get("tools", [])}
+    created = any(isinstance(i, dict) and i.get("call_id") == "call_1" for i in items)
+    reply = SAVED if created else CREATE if "create_file" in offered else LOAD
+    body = sse(response([reply]))
     return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
 
 
