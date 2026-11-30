@@ -76,6 +76,18 @@ describe("toAgentEvent", () => {
     expect(() => toAgentEvent("browser", '{"site":3}')).toThrow("malformed browser event");
   });
 
+  it("says which app Enzo is using on the computer, and when it stopped (ADR 0035)", () => {
+    expect(toAgentEvent("computer", JSON.stringify({ app: "Mail" }))).toEqual({
+      type: "computer",
+      app: "Mail",
+    });
+    expect(toAgentEvent("computer", JSON.stringify({ app: null }))).toEqual({
+      type: "computer",
+      app: null,
+    });
+    expect(() => toAgentEvent("computer", "{}")).toThrow("malformed computer event");
+  });
+
   it("skips events this client does not know (forward compatible)", () => {
     expect(toAgentEvent("future_event", "{}")).toBeUndefined();
   });

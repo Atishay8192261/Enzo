@@ -5,6 +5,7 @@ import {
   type ChatClient,
   type ConversationMemory,
   canSeeImages,
+  computerSign,
   describeApproval,
   formatCost,
   type ImagesClient,
@@ -326,6 +327,15 @@ export function App({ client }: { client: ChatClient & AccountsClient & ImagesCl
           // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
           <p className="banner browser" role="status">
             {browserSign(state.browser)}
+            <button type="button" className="link" onClick={() => void stop()}>
+              Stop
+            </button>
+          </p>
+        )}
+        {state.computer && (
+          // While Enzo uses the computer for this chat (ADR 0035): which app, and how to stop it.
+          <p className="banner browser" role="status">
+            {computerSign(state.computer)}
             <button type="button" className="link" onClick={() => void stop()}>
               Stop
             </button>

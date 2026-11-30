@@ -49,7 +49,9 @@ export type AgentEvent =
   | { type: "compacted"; text: string; turns: number; ok: boolean }
   | { type: "error"; message: string }
   /** Enzo is using the browser for this chat, on `site`; null when it closed (ADR 0027). */
-  | { type: "browser"; site: string | null };
+  | { type: "browser"; site: string | null }
+  /** Enzo is using the computer for this chat, in `app`; null when it stopped (ADR 0035). */
+  | { type: "computer"; app: string | null };
 
 /** What brain calls used: for one reply, one turn, or a whole chat (#49). */
 export interface Usage {
@@ -117,6 +119,7 @@ const SHAPES: Record<AgentEvent["type"], Shape> = {
   compacted: { text: "string", turns: "number", ok: "boolean" },
   error: { message: "string" },
   browser: { site: "string|null" },
+  computer: { app: "string|null" },
 };
 
 export class MalformedEventError extends Error {
