@@ -1,0 +1,118 @@
+"""The brain's workflow tools (spec §9.6): start a workflow, stop a run.
+
+There is deliberately no tool to check on a run: its result comes back to the chat by itself,
+and every new message says which runs are still at work (as for helpers, §9.5). Starting one
+needs no approval: each step acts under every rule, so anything it would send, buy or delete
+still waits for the user, and the helpers' cap bounds the spend.
+"""
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from enzo.context import current_conversation, job_var
+from enzo.schedule.store import Schedule
+from enzo.tools.registry import Tool, tool
+from enzo.workflows.definition import Workflow
+from enzo.workflows.runner import WorkflowRefusedError, Workflows
+
+STARTED = (
+    "It runs in the background, step by step; its result comes to this chat by itself, and the "
+    "user sees it there. Tell the user in one line that it started, then carry on. Never wait "
+    "for it or check on it."
+)
+
+
+class _Params(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RunParams(_Params):
+    workflow: str = Field(description="The workflow's name, from the list in this description.")
+    inputs: dict[str, str | list[str]] = Field(
+        default_factory=dict,
+        description="Its inputs by name; a list input takes a list of strings.",
+    )
+
+
+class Started(BaseModel):
+    run: int
+    steps: int
+    note: str
+
+
+class StopParams(_Params):
+    run: int = Field(ge=1, description="The number of the workflow run to stop.")
+
+
+class StoppedOut(BaseModel):
+    run: int
+    status: str
+
+
+def catalog_words(flows: list[Workflow]) -> str:
+    """Each workflow for the brain: its name, what it does, and its inputs."""
+    lines = []
+    for w in flows:
+        inputs = ", ".join(
+            f"{i.name} ({'a list: ' if i.many else ''}{i.about}"
+            + ("" if i.required else ", optional")
+            + ")"
+            for i in w.inputs
+        )
+        lines.append(f"- {w.name}: {w.about} Inputs: {inputs}.")
+    return "\n".join(lines)
+
+
+def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> list[Tool[Any, Any]]:
+    def starting(p: RunParams) -> str:
+        found = workflows.get(p.workflow)
+        return f"Starting the “{found.title}” workflow" if found else "Starting a workflow"
+
+    @tool(
+        name="run_workflow",
+        description=(
+            "Start a workflow: a fixed, repeatable plan Enzo runs step by step in the "
+            "background, each step a helper that may use only its own tools. Use one when the "
+            "user asks for it, or for exactly what it does. A scheduled task can start one too. "
+            "Workflows:\n" + catalog_words(list(workflows.catalog.values()))
+        ),
+        activity=starting,
+    )
+    async def run_workflow(p: RunParams) -> Started:
+        chat = current_conversation()
+        job = job_var.get()
+        if job is not None and schedule is not None:  # a scheduled run reports where it was set
+            found = await schedule.get(job)
+            chat = (found.conversation_id if found else None) or chat
+        try:
+            run = await workflows.start(
+                p.workflow,
+                p.inputs,
+                chat=chat,
+                started_by="schedule" if job is not None else "enzo",
+            )
+        except WorkflowRefusedError as exc:
+            raise ValueError(str(exc)) from None
+        steps = await workflows.store.steps(run.id)
+        return Started(run=run.id, steps=len(steps), note=STARTED)
+
+    def stopping(p: StopParams) -> str:
+        return f"Stopping workflow run #{p.run}"
+
+    @tool(
+        name="stop_workflow",
+        description=(
+            "Stop a workflow run this chat started, when the user no longer wants it. Its "
+            "running steps stop at once and the rest never start."
+        ),
+        activity=stopping,
+    )
+    async def stop_workflow(p: StopParams) -> StoppedOut:
+        try:
+            done = await workflows.stop(p.run, by="enzo", asking=current_conversation())
+        except WorkflowRefusedError as exc:
+            raise ValueError(str(exc)) from None
+        return StoppedOut(run=done.id, status=done.status)
+
+    return [run_workflow, stop_workflow]

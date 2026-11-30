@@ -131,6 +131,8 @@ async def test_the_app_registers_the_core_tools(
             "cancel_watch",
             "delegate",
             "stop_helper",
+            "run_workflow",
+            "stop_workflow",
         ]
         # Tools that show the brain an image are left out for a brain that cannot see.
         blind = [s.name for s in registry.specs(vision=False)]
@@ -160,6 +162,11 @@ async def test_the_app_registers_the_core_tools(
         # Helpers shape each chat's turns and close when their chat is stopped (ADR 0028).
         assert app.state.service.planner is helpers is app.state.helpers
         assert (helpers._max, helpers._steps) == (settings.helpers_max, settings.helper_steps)
+        # Workflows run their steps as helpers and hear how each goes (ADR 0032).
+        flows = app.state.workflows
+        assert flows.helpers is helpers and flows in helpers._listeners
+        assert list(flows.catalog) == ["compare-products", "inbox-digest", "check-my-prs"]
+        assert app.state.service._note_sources == (flows.note,)
         # Watches check on the runner's clock and never read Enzo's own port (ADR 0031).
         watcher = app.state.background.watcher
         assert watcher in app.state.background.runner._workers
