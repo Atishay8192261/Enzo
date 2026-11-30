@@ -250,11 +250,17 @@ describe("App", () => {
             { type: "text", text: "[ctx]" },
           ],
         },
-        { role: "assistant", parts: [{ type: "text", text: "earlier answer" }] },
+        {
+          role: "assistant",
+          parts: [{ type: "text", text: "**earlier** answer, see [BBC](https://www.bbc.com)" }],
+        },
       ],
     });
     render(<App client={client} />);
-    expect(await screen.findByText("earlier answer")).toBeDefined();
+    // Replies are formatted, not raw Markdown (#37).
+    expect((await screen.findByText("earlier")).tagName).toBe("STRONG");
+    expect(screen.getByRole("link", { name: "BBC" }).getAttribute("target")).toBe("_blank");
+    expect(screen.queryByText(/\*\*/)).toBeNull();
     expect(screen.queryByText("[ctx]")).toBeNull();
   });
 

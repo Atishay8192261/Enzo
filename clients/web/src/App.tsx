@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 import { Accounts } from "./Accounts.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 
 const KEY = "enzo.conversation";
@@ -256,6 +257,8 @@ export function App({ client }: { client: ChatClient & AccountsClient & ImagesCl
                   </>
                 ) : item.role === "user" ? (
                   userText(item)
+                ) : item.role === "assistant" ? (
+                  <Markdown text={item.text} />
                 ) : (
                   item.text
                 )}
@@ -277,7 +280,9 @@ export function App({ client }: { client: ChatClient & AccountsClient & ImagesCl
               <span className="avatar" aria-hidden="true">
                 E
               </span>
-              <div className="body">{state.draft}</div>
+              <div className="body">
+                <Markdown text={state.draft} />
+              </div>
             </li>
           )}
           {state.status === "streaming" && !state.draft && state.working === 0 && (
