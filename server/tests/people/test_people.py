@@ -3,6 +3,7 @@ corrected in place (never two truths), recalled when a message names them, linke
 reminders, and a yearly birthday reminder that follows the birthday."""
 
 import io
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -159,11 +160,70 @@ async def test_the_same_fact_twice_is_kept_once(people: People) -> None:
     assert len(again.person.facts) == 1
 
 
+async def test_saying_more_about_someone_known_by_name_adds_to_them(people: People) -> None:
+    """Regression: "My sister Priya …" a second time was refused ("Enzo already knows someone
+    called Priya") instead of adding to her: a model naturally passes the name again."""
+    made = await people.note(
+        name="Priya", relation="sister", birthday=Birthday(3, 14), facts=[NewFact("food", "veg")]
+    )
+    more = await people.note(name="priya", relation="Sister", facts=[NewFact("likes", "jazz")])
+    assert (more.person.id, more.created) == (made.person.id, False)
+    assert more.known == ("Relation: sister",)  # the same relation, said again
+    assert [f.line() for f in more.added] == ["Likes: jazz"]
+    by_alias = await people.note(name="Priya", aliases=["Pri"])
+    again = await people.note(name="Pri", birthday=Birthday(3, 14), facts=[NewFact("food", "veg")])
+    assert again.person.id == by_alias.person.id == made.person.id  # another name she goes by
+    assert again.known == ("Birthday: 14 March", "Food: veg")
+    kept = await people.resolve("Priya")
+    assert [f.line() for f in kept.facts].count("Relation: sister") == 1
+    assert kept.name == "Priya"  # never renamed by the name it was found by
+
+
+async def test_the_tool_adds_to_someone_named_again(people: People, tracked: Tracked) -> None:
+    """What a real model sends the second time the user talks about Priya: her name again."""
+    registry = ToolRegistry(people_tools(people, tracked))
+    first = await registry.execute(call("c1", "note_person", name="Priya", relation="sister"))
+    again = await registry.execute(
+        call(
+            "c2",
+            "note_person",
+            name="Priya",
+            relation="sister",
+            facts=[{"kind": "other", "text": "moving to Berlin in May"}],
+        )
+    )
+    assert (first.status, again.status) == ("ok", "ok"), again.result.content
+    noted = json.loads(again.result.content)
+    assert noted["created"] is False
+    assert noted["person"]["id"] == json.loads(first.result.content)["person"]["id"]
+    assert [f["fact"] for f in noted["added"]] == ["Note: moving to Berlin in May"]
+
+
+async def test_a_known_name_that_says_something_else_asks_which_person_it_is(
+    people: People,
+) -> None:
+    """A different relation or birthday under a known name may be someone else, or a correction:
+    the brain is told exactly which call to make for each."""
+    await people.note(name="Priya", relation="sister", birthday=Birthday(3, 14))
+    for change in ({"relation": "manager"}, {"birthday": Birthday(5, 6)}):
+        with pytest.raises(PeopleRefusedError) as refused:
+            await people.note(name="Priya", **change)
+        said = str(refused.value)
+        assert "Enzo already knows someone called Priya: #1 (" in said
+        assert "person=1" in said  # the same person: correct them by number
+        assert "fuller name" in said  # someone else: tell them apart
+    assert len(await people.all()) == 1
+    who = await people.resolve("Priya")
+    assert (who.relation, who.birthday) == ("sister", Birthday(3, 14))  # nothing changed
+
+
 async def test_a_second_person_with_a_known_name_is_refused_with_who_it_is(
     people: People,
 ) -> None:
     await people.note(name="Sam", relation="brother")
-    with pytest.raises(PeopleRefusedError, match=r"#1, brother\. If it is the same person"):
+    with pytest.raises(
+        PeopleRefusedError, match=r"#1 \(relation brother, not manager\)\. .*person=1"
+    ):
         await people.note(name="sam", relation="manager")
     await people.note(name="Sam Lee", relation="manager")  # a fuller name tells them apart
     with pytest.raises(PeopleRefusedError, match="already what Enzo calls #1"):
@@ -449,7 +509,7 @@ async def test_find_people_by_name_relation_or_words(people: People) -> None:
 async def test_the_tools_say_what_they_do_in_plain_words(people: People, tracked: Tracked) -> None:
     registry = ToolRegistry(people_tools(people, tracked))
     words: dict[str, tuple[dict[str, object], str]] = {
-        "note_person": ({"name": "Priya"}, "Adding Priya to the people you know"),
+        "note_person": ({"name": "Priya"}, "Noting about Priya"),
         "find_people": ({}, "Looking at the people you know"),
         "forget_person": ({"person": 1}, "Forgetting someone"),
         "remind_birthday": ({"person": "Sam"}, "Setting a birthday reminder for Sam"),

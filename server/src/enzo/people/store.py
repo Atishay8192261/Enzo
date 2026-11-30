@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
 from enzo.memory.guard import secret_reason
-from enzo.people.names import clashes, mentioned
+from enzo.people.names import clashes, kin_groups, mentioned
 from enzo.people.people_md import PEOPLE_FILE, FactLine, Parsed, Section, parse, render
 from enzo.people.records import (
     HAND_EDIT,
@@ -589,6 +589,50 @@ def _resolve(ref: int | str, everyone: Sequence[Person]) -> Person:
     return matches[0]
 
 
+def _known_as(
+    name: str, everyone: Sequence[Person], relation: str | None, birthday: Birthday | None
+) -> Person | None:
+    """The one person already known by ``name`` (or another name of theirs) that a call without
+    their number means; None when no one is known by it (someone new).
+
+    The same name with nothing that disagrees is the same person, and what the call says is
+    added to them: a model names "my sister Priya" again rather than look up her number. A
+    different relation or birthday may be a correction or someone else with the same name: the
+    brain is told exactly which call makes each, and nothing changes (ADR 0036, 0040)."""
+    key = " ".join(name.split()).casefold()
+    matches = [p for p in everyone if any(n.casefold() == key for n in p.names)]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        numbers = ", ".join(f"#{p.id} ({p.relation or p.name})" for p in matches)
+        msg = (
+            f"More than one person is called {name}: {numbers}. Call again with person set to "
+            "the number of the one meant."
+        )
+        raise PeopleRefusedError(msg)
+    (who,) = matches
+    differs = []
+    known_relation = who.relation
+    if relation and known_relation and not _same_relation(relation, known_relation):
+        differs.append(f"relation {known_relation}, not {relation}")
+    if birthday is not None and who.birthday is not None and birthday != who.birthday:
+        differs.append(f"birthday {who.birthday.words()}, not {birthday.words()}")
+    if not differs:
+        return who
+    msg = (
+        f"Enzo already knows someone called {name}: #{who.id} ({'; '.join(differs)}). "
+        f"If it is the same person and this corrects them, call again with person={who.id} and "
+        "no name: the new relation or birthday replaces the old one. If it is someone else, call "
+        "again with a fuller name (their last name, or 'Priya from work') to tell them apart."
+    )
+    raise PeopleRefusedError(msg)
+
+
+def _same_relation(new: str, old: str) -> bool:
+    """ "sister" and "older sister" are the same kind of relation; "sister" and "boss" are not."""
+    return new.casefold() == old.casefold() or bool(kin_groups(new) & kin_groups(old))
+
+
 # ---- one change from the brain ----------------------------------------------------------------
 
 
@@ -623,7 +667,7 @@ class _Note:
         ties: Sequence[NewTie],
     ) -> _Done:
         everyone = await _load(self.session)
-        row = await self._person(person, name, everyone)
+        row = await self._person(person, name, everyone, (relation, birthday))
         self.done.person_id = row.id
         await self._aliases(row, aliases, everyone)
         if relation is not None:
@@ -647,28 +691,26 @@ class _Note:
         return self.done
 
     async def _person(
-        self, person: int | str | None, name: str | None, everyone: Sequence[Person]
+        self,
+        person: int | str | None,
+        name: str | None,
+        everyone: Sequence[Person],
+        says: tuple[str | None, Birthday | None] = (None, None),
     ) -> PersonRow:
         if person is None:
             if not name:
                 msg = "Give the person's name, or their number if Enzo knows them already."
                 raise PeopleRefusedError(msg)
-            clash = clashes(name, everyone)
-            if clash is not None:
-                about = f", {clash.relation}" if clash.relation else ""
-                msg = (
-                    f"Enzo already knows someone called {name}: #{clash.id}{about}. If it is the "
-                    f"same person, pass person={clash.id}; if it is someone else, give a fuller "
-                    "name to tell them apart."
+            known = _known_as(name, everyone, *says)
+            if known is None:  # someone new
+                row = PersonRow(
+                    name=name, conversation_id=current_conversation(), turn_id=turn_var.get()
                 )
-                raise PeopleRefusedError(msg)
-            row = PersonRow(
-                name=name, conversation_id=current_conversation(), turn_id=turn_var.get()
-            )
-            self.session.add(row)
-            await self.session.flush()
-            self.done.created = True
-            return row
+                self.session.add(row)
+                await self.session.flush()
+                self.done.created = True
+                return row
+            person, name = known.id, None  # said again by name ("my sister Priya …"): add to them
         who = _resolve(person, everyone)
         found = await self.session.get(PersonRow, who.id, with_for_update=True)
         assert found is not None  # noqa: S101 - it was just loaded
