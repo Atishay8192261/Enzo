@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import secrets
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -29,7 +30,7 @@ from pydantic import BaseModel
 
 from enzo.brain.config import VisionConfig
 from enzo.browser.session import hide_card_numbers
-from enzo.context import ComputerInUse, notify
+from enzo.context import ComputerInUse, Notice, notice_var
 from enzo.desktop.base import (
     App,
     Backend,
@@ -119,6 +120,15 @@ class DesktopTask:
     tree: Tree | None = None
     refs: dict[str, Node] = field(default_factory=dict)
     _ref_of: dict[str, str] = field(default_factory=dict)
+    #: Where the sign goes: the chat of the turn that last used the task (a stop from the key
+    #: comes from outside any turn, and still tells the chat).
+    _tell: Callable[[Notice], None] | None = None
+
+    def sign(self, app: str | None) -> None:
+        """Show "Enzo is using your computer: <app>" in the chat (None: it stopped)."""
+        self._tell = notice_var.get() or self._tell
+        if self._tell is not None:
+            self._tell(ComputerInUse(app))
 
     def approves(self, app: App) -> bool:
         return refused(app.name, app) is None and any(same_app(n, app) for n in self.apps)
@@ -212,6 +222,13 @@ class Desktops:
     async def readiness(self) -> Readiness:
         return await self.run(lambda b: b.readiness())
 
+    @property
+    def primary(self) -> str:
+        """The modifier of everyday shortcuts here: Cmd on a Mac, Ctrl elsewhere."""
+        if self._backend is not None:
+            return self._backend.primary
+        return "cmd" if sys.platform == "darwin" else "ctrl"
+
     def connect(self, stop_turn: Callable[[uuid.UUID], Awaitable[bool]]) -> None:
         """How the stop key stops the turn (the conversation service's ``stop``)."""
         self._stop_turn = stop_turn
@@ -248,9 +265,7 @@ class Desktops:
         log.info("desktop.start", extra={"apps": len(apps), "stop_key": self._stop_key is not None})
         await self.switch(started, apps[0])
         name = started.current.name if started.current else apps[0]
-        await self._notify_user(
-            "Enzo is using your computer", f"{name} · press Esc to stop it"
-        )
+        await self._notify_user("Enzo is using your computer", f"{name} · press Esc to stop it")
         return started
 
     async def close(self, conversation: uuid.UUID, *, why: str = "done") -> bool:
@@ -265,7 +280,7 @@ class Desktops:
         with contextlib.suppress(DesktopError):
             await self.run(lambda b: _let_go(b, stop_key))
         log.info("desktop.close", extra={"why": why})
-        notify(ComputerInUse(None))
+        task.sign(None)
         return True
 
     async def close_all(self) -> None:
@@ -352,7 +367,7 @@ class Desktops:
                 raise DesktopError(msg)
             app = await self._wait_for(name)
         task.current = app
-        notify(ComputerInUse(app.name))
+        task.sign(app.name)
         await self.run(lambda b: b.activate(app))
         await asyncio.sleep(self._settle_s)
         return app
@@ -376,10 +391,12 @@ class Desktops:
             msg = "no app is open for this task; open one first"
             raise DesktopError(msg)
 
+        pid = app.pid
+
         def check(b: Backend) -> tuple[bool, bool]:
-            alive = any(a.pid == app.pid for a in b.apps())
+            alive = any(a.pid == pid for a in b.apps())
             front = b.frontmost()
-            return alive, front is not None and front.pid == app.pid
+            return alive, front is not None and front.pid == pid
 
         alive, in_front = await self.run(check)
         if not alive:
@@ -390,9 +407,11 @@ class Desktops:
             task.current = app = again
             in_front = False
         if not in_front:
-            await self.run(lambda b: b.activate(app))
+            target = app
+            await self.run(lambda b: b.activate(target))
             await asyncio.sleep(self._settle_s)
-        notify(ComputerInUse(app.name))
+            task.note(f"Enzo brought {app.name} back to the front.")
+        task.sign(app.name)
         return app
 
     # -- what is on screen ------------------------------------------------------------------
@@ -526,8 +545,7 @@ def render(tree: Tree, task: DesktopTask) -> tuple[str, dict[str, Node]]:
     for node in tree.nodes:
         while shown and shown[-1] >= node.depth:
             shown.pop()
-        if node.depth == 0 and node.role in ("window", "dialog"):
-            shown.append(node.depth)
+        if node.depth == 0 and node.role in ("window", "dialog"):  # its title is the header
             continue
         if node.role in _QUIET and not node.name:
             continue

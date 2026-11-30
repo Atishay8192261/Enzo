@@ -145,7 +145,8 @@ def key_risk(combo: Combo, focus: Node | None, default: Node | None) -> str | No
 
     Enter in a text field can send what it holds (a chat box sends on Enter, even a multi-line
     one), so it asks unless the field is a search box; Enter on a button presses it; Enter also
-    presses the window's default button. Delete outside a text field deletes what is selected (a file, an email).
+    presses the window's default button. Delete outside a text field deletes what is selected
+    (a file, an email).
     When Enzo cannot tell what has the keyboard, Enter and Delete ask.
     """
     if why := _SHORTCUTS.get((combo.mods, combo.key)):
@@ -160,7 +161,7 @@ def key_risk(combo: Combo, focus: Node | None, default: Node | None) -> str | No
     return None
 
 
-def _enter_risk(combo: Combo, focus: Node | None, default: Node | None) -> str | None:
+def _enter_risk(combo: Combo, focus: Node | None, default: Node | None) -> str | None:  # noqa: PLR0911
     if focus is None:
         return "it may send or submit something"
     if focus.secure:

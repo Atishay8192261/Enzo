@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     #: Show the browser window (False) or keep it hidden (True). None: shown where there is a
     #: screen (a Mac, a Linux desktop), hidden on a server.
     browser_headless: bool | None = None
+    #: Enzo may use desktop apps, each task approved (ADR 0035). None: where there is a screen
+    #: (a Mac, a Linux desktop); ENZO_DESKTOP=0 turns it off.
+    desktop: bool | None = None
     #: Helpers working at once, at most (ADR 0028): each spends the user's model quota.
     helpers_max: int = Field(default=4, ge=1, le=16)
     #: Steps one helper's turn may take before it stops and reports what it has.

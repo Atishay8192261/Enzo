@@ -177,7 +177,7 @@ class Look(ImageResult):
     window: str
     screen: str
     truncated: bool
-    notes: list[str] = []
+    notes: list[str] = Field(default_factory=list)
     image: str
     width: int
     height: int
@@ -453,7 +453,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
                 x, y = node.rect.center
                 await desktops.click(t, x, y, button="left", count=1)
             if args.replace:
-                await desktops.press(t, Combo(frozenset({desktops_primary(desktops)}), "a"))
+                await desktops.press(t, Combo(frozenset({desktops.primary}), "a"))
                 await desktops.press(t, Combo(frozenset(), "backspace"))
             await desktops.type(t, args.text)
             return await desktops.view(t)
@@ -462,7 +462,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     async def press_check(t: DesktopTask, args: PressParams) -> tuple[str, str | None, str, str]:
         combo = parse_combo(args.keys)
-        if (why := blocked_key(combo, desktops_primary(desktops))) is not None:
+        if (why := blocked_key(combo, desktops.primary)) is not None:
             msg = f"Enzo does not press {combo.words()}: {why}"
             raise DesktopError(msg)
         app, tree = await fresh(t)
@@ -484,7 +484,9 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             return Prepared(pinned)
         tree = t.tree
         fields = field_lines(tree.nodes) if tree else []
-        detail = "\n".join([f"The window “{tree.window}” holds:", *fields]) if fields and tree else None
+        detail = (
+            "\n".join([f"The window “{tree.window}” holds:", *fields]) if fields and tree else None
+        )
         words = parse_combo(args.keys).words()
         return Prepared(
             pinned,
@@ -523,7 +525,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         ),
         timeout_s=30,
         untrusted_output=True,
-        activity=lambda a: f"Scrolling {a.direction}",
+        activity=_scrolling,
     )
     async def computer_scroll(args: ScrollParams) -> ScreenView:
         t = task()
@@ -560,7 +562,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         if installed is None:
             msg = f"there is no app called “{args.name}” on this computer"
             raise DesktopError(msg)
-        if app is not None and t.approves(app) or any(
+        if (app is not None and t.approves(app)) or any(
             a.casefold() == installed.casefold() for a in t.apps
         ):
             return Prepared(args.model_copy(update={"add_app": None}))
@@ -652,10 +654,6 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
     return [*steps, dataclasses.replace(computer_look, needs_vision=True)]
 
 
-def desktops_primary(desktops: Desktops) -> str:
-    return desktops.primary
-
-
 def changed() -> DesktopError:
     return DesktopError(
         "the screen changed since this step was checked, so it was not done; look again and retry"
@@ -685,3 +683,7 @@ def _typed_text(text: str) -> str:
     if secret_reason(text) or looks_like_card(text):
         return "text that looks like a password, key or card number"
     return f"“{plain_words(text, 120)}”"
+
+
+def _scrolling(args: ScrollParams) -> str:
+    return f"Scrolling {args.direction}"

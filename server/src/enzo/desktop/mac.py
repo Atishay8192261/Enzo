@@ -16,12 +16,13 @@ app Enzo was started from (Terminal, iTerm…): that is the app to turn on.
 Verified against PyObjC 13.1's metadata (signatures and constants); run on a Mac by the laptop
 test (docs/ops/desktop.md).
 """
-# ruff: noqa: N806, N802 - Apple's names
+# ruff: noqa: N814, N817 - Apple's framework names, shortened as Apple's docs do
 
 import contextlib
+import io
 import logging
 import os
-import subprocess  # noqa: S404 - screencapture and open, Apple's own tools
+import subprocess
 import tempfile
 import threading
 import time
@@ -32,8 +33,9 @@ from typing import Any
 import AppKit  # type: ignore[import-not-found]
 import ApplicationServices as AX  # type: ignore[import-not-found]
 import CoreFoundation as CF  # type: ignore[import-not-found]
-import Quartz  # type: ignore[import-not-found]
 import psutil
+import Quartz  # type: ignore[import-not-found]
+from PIL import Image
 
 from enzo.desktop.base import (
     App,
@@ -162,9 +164,9 @@ def _ax_value(value: Any) -> Any:
     if value is None:
         return None
     with contextlib.suppress(Exception):
-        if CF.CFGetTypeID(value) == AX.AXValueGetTypeID():
-            if AX.AXValueGetType(value) == AX.kAXValueAXErrorType:
-                return None
+        is_value = CF.CFGetTypeID(value) == AX.AXValueGetTypeID()
+        if is_value and AX.AXValueGetType(value) == AX.kAXValueAXErrorType:
+            return None
     return value
 
 
@@ -251,20 +253,24 @@ class MacBackend:
                 msg = "macOS did not take the screenshot (is Screen Recording on for Enzo?)"
                 raise OSError(msg)
             png = path.read_bytes()
-        from PIL import Image  # noqa: PLC0415
-
-        with Image.open(Path(folder) / "screen.png") if False else _size(png) as (w, h):
-            return Capture(png, w, h, screen)
+        with Image.open(io.BytesIO(png)) as image:
+            width, height = image.size
+        return Capture(png, width, height, screen)
 
     def windows(self) -> list[Window]:
-        options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+        options = (
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+        )
         found = []
         for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or ():
             if float(info.get("kCGWindowAlpha", 1.0)) <= 0:
                 continue
             b = info.get("kCGWindowBounds") or {}
             rect = Rect(
-                float(b.get("X", 0)), float(b.get("Y", 0)), float(b.get("Width", 0)), float(b.get("Height", 0))
+                float(b.get("X", 0)),
+                float(b.get("Y", 0)),
+                float(b.get("Width", 0)),
+                float(b.get("Height", 0)),
             )
             if rect.w <= 1 or rect.h <= 1:
                 continue
@@ -360,7 +366,7 @@ class MacBackend:
             AX.AXUIElementSetAttributeValue(element, "AXManualAccessibility", True)
         window = _attr(element, "AXFocusedWindow") or _attr(element, "AXMainWindow")
         if window is None:
-            windows = _attr(element, "AXWindows") or ()
+            windows: Any = _attr(element, "AXWindows") or ()
             window = windows[0] if len(windows) else None
         if window is None:
             return None if _attr(element, "AXRole") is None else Tree(app, "", ())
@@ -389,7 +395,7 @@ class MacBackend:
         title = nodes[0].name if nodes else ""
         return Tree(app, title, tuple(nodes), cut)
 
-    # -- input --------------------------------------------------------------------------------------
+    # -- input ------------------------------------------------------------------------------
 
     def _post(self, event: Any) -> None:
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
@@ -524,7 +530,9 @@ class MacStopKey:
         self._thread.join(timeout=2)
 
 
-def _node(got: dict[str, Any], el: Any, depth: int, path: str, focus: Any, default: Any) -> Node | None:
+def _node(
+    got: dict[str, Any], el: Any, depth: int, path: str, focus: Any, default: Any
+) -> Node | None:
     ax_role = str(got.get("AXRole") or "")
     if not ax_role:
         return None
@@ -555,8 +563,7 @@ def _node(got: dict[str, Any], el: Any, depth: int, path: str, focus: Any, defau
         value = "on" if int(raw) else "off"
     elif secure:
         value = "•" if isinstance(raw, str) and raw else None
-    with contextlib.suppress(Exception):
-        enabled = bool(got.get("AXEnabled", True) if got.get("AXEnabled") is not None else True)
+    enabled = got.get("AXEnabled")
     return Node(
         role=role,
         name=" ".join(name.split()),
@@ -567,19 +574,9 @@ def _node(got: dict[str, Any], el: Any, depth: int, path: str, focus: Any, defau
         editable=ax_role in _EDITABLE or secure,
         multiline=ax_role == "AXTextArea",
         focused=focus is not None and bool(el == focus),
-        enabled=enabled,
+        enabled=True if enabled is None else bool(enabled),
         default=default is not None and bool(el == default),
         search=subrole == "AXSearchField",
         key=f"{path or '/'}:{role}",
         handle=el,
     )
-
-
-@contextlib.contextmanager
-def _size(png: bytes) -> Any:
-    import io  # noqa: PLC0415
-
-    from PIL import Image  # noqa: PLC0415
-
-    with Image.open(io.BytesIO(png)) as image:
-        yield image.size

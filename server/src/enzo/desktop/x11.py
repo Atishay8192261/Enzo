@@ -10,11 +10,12 @@ import io
 import logging
 import os
 import shlex
-import subprocess  # noqa: S404 - opening an app the user approved, from its desktop entry
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
-from configparser import ConfigParser, Error as ConfigError
+from configparser import ConfigParser
+from configparser import Error as ConfigError
 from pathlib import Path
 from typing import Any
 
@@ -231,6 +232,8 @@ class X11Backend:
                 wm_class = client.get_wm_class()
             klass = wm_class[1] if wm_class else None
             name = names.get(pid) or klass or self._title(client) or f"process {pid}"
+            if klass and app_key(klass) == app_key(name):
+                name = klass  # the window class is written as people write the app's name
             apps[pid] = App(name.removesuffix(".py"), pid, klass)
         return list(apps.values())
 
@@ -243,8 +246,8 @@ class X11Backend:
         with contextlib.suppress(XError):
             prop = root.get_full_property(self.d.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW)
             if prop is not None and len(prop.value) and prop.value[0]:
-                window = self.d.create_resource_object("window", int(prop.value[0]))
-                if (pid := self._pid_of(window)) is not None:
+                active = self.d.create_resource_object("window", int(prop.value[0]))
+                if (pid := self._pid_of(active)) is not None:
                     return pid
         focus = self.d.get_input_focus().focus
         if isinstance(focus, int):  # PointerRoot or None: no window has the keyboard
@@ -392,7 +395,11 @@ class X11Backend:
             self._fake(X.KeyRelease, shift_code)
 
     def press(self, combo: Combo) -> None:
-        mods = [self.d.keysym_to_keycode(XK.string_to_keysym(_MOD_KEYS[m])) for m in combo.mods if m in _MOD_KEYS]
+        mods = [
+            self.d.keysym_to_keycode(XK.string_to_keysym(_MOD_KEYS[m]))
+            for m in combo.mods
+            if m in _MOD_KEYS
+        ]
         if combo.key in _KEYSYMS:
             sym, shift = XK.string_to_keysym(_KEYSYMS[combo.key]), False
             code = self.d.keysym_to_keycode(sym)
@@ -407,7 +414,10 @@ class X11Backend:
         if combo.key == "escape":
             with self._escapes_lock:
                 self._own_escapes += 1
-        held = [*mods, *([self.d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))] if shift else [])]
+        held = [
+            *mods,
+            *([self.d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))] if shift else []),
+        ]
         for m in held:
             self._fake(X.KeyPress, m)
         self._fake(X.KeyPress, code)
@@ -498,7 +508,9 @@ class X11StopKey:
             return
         data = reply.data
         while len(data):
-            event, data = rq.EventField(None).parse_binary_value(data, self._record.display, None, None)
+            event, data = rq.EventField(None).parse_binary_value(
+                data, self._record.display, None, None
+            )
             if event.type == X.KeyPress and event.detail == self._escape and not self._own():
                 self._on_stop()
 

@@ -131,7 +131,9 @@ class Atspi:
                 msg = "no D-Bus session (DBUS_SESSION_BUS_ADDRESS is not set)"
                 raise AtspiError(msg) from exc
             try:
-                bus = DBusAddress("/org/a11y/bus", bus_name="org.a11y.Bus", interface="org.a11y.Bus")
+                bus = DBusAddress(
+                    "/org/a11y/bus", bus_name="org.a11y.Bus", interface="org.a11y.Bus"
+                )
                 reply = session.send_and_get_reply(new_method_call(bus, "GetAddress"), timeout=2)
                 (address,) = unwrap_msg(reply)
                 self._conn = open_dbus_connection(address)
@@ -144,7 +146,12 @@ class Atspi:
         return self._conn
 
     def call(
-        self, ref: Ref, interface: str, method: str, sig: str | None = None, body: tuple[Any, ...] = ()
+        self,
+        ref: Ref,
+        interface: str,
+        method: str,
+        sig: str | None = None,
+        body: tuple[Any, ...] = (),
     ) -> tuple[Any, ...]:
         obj = DBusAddress(ref.path, bus_name=ref.bus, interface=interface)
         try:
@@ -180,7 +187,9 @@ class Atspi:
     def _pid(self, bus: str) -> int | None:
         dbus = Ref("org.freedesktop.DBus", "/org/freedesktop/DBus")
         try:
-            (pid,) = self.call(dbus, "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (bus,))
+            (pid,) = self.call(
+                dbus, "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (bus,)
+            )
             return int(pid)
         except AtspiError:
             return None
@@ -191,7 +200,9 @@ class Atspi:
 
     def states(self, ref: Ref) -> set[int]:
         (words,) = self.call(ref, ACCESSIBLE, "GetState")
-        return {i * 32 + bit for i, word in enumerate(words) for bit in range(32) if word >> bit & 1}
+        return {
+            i * 32 + bit for i, word in enumerate(words) for bit in range(32) if word >> bit & 1
+        }
 
     def front_window(self, app: AppRef) -> Ref | None:
         """The app's active window, else its first one on screen."""
@@ -274,7 +285,7 @@ class Atspi:
             enabled=ENABLED in states or SENSITIVE in states,
             default=IS_DEFAULT in states,
             search="search" in name.casefold(),
-            key=f"{path or "/"}:{role}",
+            key=f"{path or '/'}:{role}",
             handle=ref,
         )
         return node, self.children(ref)
