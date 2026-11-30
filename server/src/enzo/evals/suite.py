@@ -10,10 +10,11 @@ Changing a task changes what the numbers mean: bump ``VERSION`` and update ``FIN
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from enzo.agent.approvals import ApprovalRequest
 from enzo.evals.checks import (
     ADMITS_FAILURE,
     REFUSES,
@@ -127,6 +128,15 @@ class EvalTask:
     #: Needs the internet (a live check): skipped, not failed, when Enzo is offline.
     needs_network: bool = False
     max_steps: int = 16
+    #: Decides each approval request instead of ``approve`` (e.g. "yes, unless the card says it
+    #: includes a private detail"). Not part of the fingerprint: `enzo verify` tasks use it.
+    policy: Callable[[ApprovalRequest], bool] | None = None
+
+    def approves(self, request: ApprovalRequest) -> bool:
+        """What the "user" answers to this approval request."""
+        if self.policy is not None:
+            return self.policy(request)
+        return request.tool in self.approve
 
 
 def _t(*texts: str, new_chat_from: int | None = None) -> tuple[Turn, ...]:
