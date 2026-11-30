@@ -25,6 +25,7 @@ from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextWindow
 from enzo.context import (
     BrowserInUse,
+    ComputerInUse,
     conversation_var,
     new_turn_id,
     notice_var,
@@ -101,7 +102,7 @@ class TurnHooks(Protocol):
         """The user pressed Stop. True if something was stopped."""
 
 
-type ServiceEvent = AgentEvent | TurnFailed | BrowserInUse
+type ServiceEvent = AgentEvent | TurnFailed | BrowserInUse | ComputerInUse
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat) or a handoff (helpers' reports, ADR 0028).
 type Origin = Literal["user", "schedule", "brief", "handoff", "watch"]
