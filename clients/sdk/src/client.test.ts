@@ -280,6 +280,25 @@ describe("goals (spec §6.4)", () => {
   });
 });
 
+describe("files a reply made (ADR 0038)", () => {
+  it("downloads one with the token, each part of its path escaped", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      token: "t0k",
+      fetch: fakeFetch(() => new Response("# Plan"), seen),
+    });
+    const blob = await client.file("my notes/plan #1.md");
+    expect(await blob.text()).toBe("# Plan");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/files/my%20notes/plan%20%231.md",
+    ]);
+    expect((seen[0]?.init.headers as Record<string, string> | undefined)?.authorization).toBe(
+      "Bearer t0k",
+    );
+  });
+});
+
 describe("people and tracked items (ADR 0036)", () => {
   it("lists people, opens one, and lists tracked items", async () => {
     const seen: Seen[] = [];

@@ -1,0 +1,102 @@
+"""Files go with the reply that made them (spec §3 step 7, §10.3, §10.4; ADR 0038).
+
+A file Enzo creates or edits during a turn is attached to that turn's reply: the apps show it
+there, ready to open or download, instead of a sentence saying where to go find it. Which files
+come from the transcript itself (the tools that write a file say which one, ``Tool.delivers``),
+so a reopened chat shows the same files as the live reply did. A file that is gone by the end of
+the turn (deleted, or moved away) is not offered.
+"""
+
+import mimetypes
+from collections.abc import Sequence
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.paths import shown
+from enzo.tools.files import FileToolError, Workspace
+from enzo.tools.registry import ToolRegistry
+
+
+class FileOut(BaseModel):
+    """A file that goes with a reply."""
+
+    #: Inside the user's Enzo folder, like ``notes/plan.md``: what ``GET /files/…`` takes.
+    path: str
+    name: str
+    #: Where it is on the user's computer, as they would type it: ``~/Enzo/notes/plan.md``.
+    location: str
+    bytes: int
+    media_type: str
+
+
+class Delivery:
+    """Finds the files each turn made, in the user's Enzo folder."""
+
+    def __init__(self, registry: ToolRegistry, workspace: Path) -> None:
+        self.registry = registry
+        self.workspace = Workspace(workspace)
+
+    def of_turn(self, messages: Sequence[Message]) -> list[FileOut]:
+        """The files the last turn (from its user message on) made, in the order first made."""
+        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        return self._files(messages[start:])
+
+    def per_message(self, history: Sequence[Message]) -> dict[int, list[FileOut]]:
+        """For a stored chat: each turn's files, keyed by the index of the turn's last
+        assistant message (the reply they go with). Turns that made none are left out."""
+        out: dict[int, list[FileOut]] = {}
+        starts = [i for i, m in enumerate(history) if m.role == "user"]
+        bounds = zip([0, *starts], [*starts, len(history)], strict=True)
+        for begin, end in bounds:
+            turn = history[begin:end]
+            files = self._files(turn)
+            replies = [begin + i for i, m in enumerate(turn) if m.role == "assistant"]
+            texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]
+            carriers = texts or replies
+            if files and carriers:
+                out[carriers[-1]] = files
+        return out
+
+    def file(self, relative: str) -> Path:
+        """The real path of a file in the Enzo folder; refused outside it or in Enzo's own
+        hidden folder (``FileToolError``)."""
+        path = self.workspace.resolve(relative)
+        if not path.is_file():
+            msg = f"{relative} is not a file in your Enzo folder"
+            raise FileToolError(msg)
+        return path
+
+    def _files(self, turn: Sequence[Message]) -> list[FileOut]:
+        succeeded = {
+            p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult) and not p.is_error
+        }
+        paths: dict[str, None] = {}
+        for m in turn:
+            for p in m.parts:
+                if isinstance(p, ToolCall) and p.id in succeeded:
+                    path = self.registry.delivered(p)
+                    if path is not None:
+                        paths[path] = None
+        found: dict[Path, FileOut] = {}
+        for relative in paths:
+            try:
+                real = self.file(relative)
+            except FileToolError:
+                continue  # gone by the end of the turn, or never a file Enzo may show
+            if real not in found:
+                found[real] = _out(real, self.workspace)
+        return list(found.values())
+
+
+def _out(path: Path, workspace: Workspace) -> FileOut:
+    root = workspace.resolve(".", folder_ok=True)
+    media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return FileOut(
+        path=path.relative_to(root).as_posix(),
+        name=path.name,
+        location=shown(path),
+        bytes=path.stat().st_size,
+        media_type=media,
+    )

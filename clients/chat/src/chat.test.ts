@@ -8,6 +8,7 @@ import {
   type ChatState,
   computerSign,
   describeApproval,
+  fileSize,
   formatCost,
   initialState,
   LOST,
@@ -464,6 +465,60 @@ describe("chat reducer", () => {
     });
     expect(plain(s.items)).toEqual([
       { role: "notice", text: "I could not get an answer: no API key" },
+    ]);
+  });
+});
+
+const PLAN = {
+  path: "notes/plan.md",
+  name: "plan.md",
+  location: "~/Enzo/notes/plan.md",
+  bytes: 1234,
+  media_type: "text/markdown",
+};
+
+describe("files a reply made (ADR 0038)", () => {
+  it("arrive with the reply that says they are ready", () => {
+    let s = reduce(ready, { type: "user_sent", text: "write my plan" });
+    s = reduce(s, { type: "event", event: started("c1", "Creating notes/plan.md") });
+    s = reduce(s, { type: "event", event: finished("c1", "Creating notes/plan.md", "ok") });
+    s = reduce(s, {
+      type: "event",
+      event: { ...DONE, text: "Your plan is ready.", files: [PLAN] },
+    });
+    expect(plain(s.items).at(-1)).toEqual({
+      role: "assistant",
+      text: "Your plan is ready.",
+      files: [PLAN],
+    });
+    // A reply that made nothing carries nothing.
+    s = reduce(s, { type: "user_sent", text: "thanks" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Any time.", files: [] } });
+    expect(s.items.at(-1)).not.toHaveProperty("files");
+  });
+
+  it("stay with their reply when the chat is reopened", () => {
+    const items = toItems([
+      { role: "user", parts: [{ type: "text", text: "write my plan" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Ready." }], files: [PLAN] },
+      { role: "user", parts: [{ type: "text", text: "stop now" }] },
+      { role: "assistant", parts: [{ type: "tool_call", name: "x" }], files: [PLAN] },
+    ]);
+    expect(plain(items)).toEqual([
+      { role: "user", text: "write my plan" },
+      { role: "assistant", text: "Ready.", files: [PLAN] },
+      { role: "user", text: "stop now" },
+      // A turn that ended without words still delivers what it made.
+      { role: "assistant", text: "", files: [PLAN] },
+    ]);
+  });
+
+  it("say their size in plain words", () => {
+    expect([1, 812, 4200, 1_300_000].map(fileSize)).toEqual([
+      "1 byte",
+      "812 bytes",
+      "4.2 KB",
+      "1.3 MB",
     ]);
   });
 });
