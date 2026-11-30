@@ -1074,7 +1074,7 @@ export function personReply(p: Person, file: string | null = null): Reply {
   for (const t of p.tracked)
     lines.push(`• Tracked: ${t.title} (${t.status === "open" ? t.what : t.status})`);
   if (lines.length === 1) lines.push("Nothing else known yet.");
-  lines.push("", "To change something, just tell Enzo" + (file ? `, or edit ${file}.` : "."));
+  lines.push("", `To change something, just tell Enzo${file ? `, or edit ${file}.` : "."}`);
   return lines.join("\n");
 }
 
