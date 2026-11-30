@@ -8,7 +8,8 @@ a background runtime and a safety layer with approval gating. The LLM is a repla
 
 > **Status: in progress.** Nothing below is claimed as done until its box in the
 > [build checklist](docs/spec/ENZO_SPEC.md#17-build-verification-checklist--to-be-completed-during-build)
-> is checked with evidence.
+> is checked with evidence. Where each box stands, with its evidence:
+> [docs/verification.md](docs/verification.md) (`enzo verify`).
 
 ## Install
 

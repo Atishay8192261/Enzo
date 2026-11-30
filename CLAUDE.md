@@ -235,7 +235,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   tool schemas (`tests/connectors/fake_google.py`, `google_tools.json`).
 - Evals: each task runs in a fresh `contextvars.Context()` (`service.send` sets the chat var in the caller). Changing
   a task means bumping `VERSION` and `FINGERPRINT` (the failing test prints it); the scripted agent is
-  `tests/evals/agent.py`. The router is pinned per run (`evals.harness.pinned`): no fallback.
+  `enzo.evals.scripted`. The router is pinned per run (`evals.harness.pinned`): no fallback.
 - `enzo eval` and the gateway share the vault: ChatGPT renewal holds `.chatgpt-renewal.lock` and re-reads inside it.
 - Time to first token: `CallRecord.first_token_ms`, logged as `ttft_ms`, not in the ledger. `enzo.redact` scrubs keys.
   JSON escapes C0 control characters but not C1 (`\x9b`): strip both before printing (`tracing.printable`).
@@ -283,6 +283,20 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   each state (Mac/Linux, role or database missing, old server). Keep its FIX lines covered there.
 - Pin actions by commit: `git ls-remote https://github.com/<owner>/<repo> refs/tags/<tag>^{}` (the API only
   reaches this repo from cloud sessions).
+- Verify (`enzo.verify`, ADR 0037): checks reuse the eval harness (`task_service`/`converse`/`run_task`), each task in a
+  fresh `contextvars.Context`. The scripted agent lives in `enzo.evals.scripted`. `MCPServer` configures root logging:
+  pass `log_level="WARNING"`. Test teeth live in `tests/verify`. Other runs make `enzo_eval_*` databases at any time:
+  a test checks only its own (record what `harness.throwaway_database` yields).
+- Files a turn makes go with its reply (ADR 0038): `Tool.delivers`; `enzo.agent.delivery` reads them from the transcript;
+  `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
+- `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
+  keys); own process group, killed at the end, on timeout or stop.
+- Skills (ADR 0039): `enzo/skills/playbooks/*.md` (title/when header, `---`, Steps / Check before saying it is done /
+  Present); a playbook without its check section fails to load.
+- Alembic options are configparser values: a URL holding `%` (the bundled server's `host=%2F…` once SQLAlchemy renders
+  it) must be set as `%%` (`enzo.store.migrate.upgrade`, `migrations/env.py`).
+- A mock provider must give each tool call a unique `call_id`: a reused id counts as already decided and is declined
+  without asking.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -368,7 +382,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   one or on a checkout page, and leaving the sites each ask with the exact action; "Enzo is using your browser"
   sign, Esc closes it.
 - [x] Evals + traces (spec §13, §15.4/§15.5, ADR 0025, `docs/evals.md`): `enzo eval` runs 20 fixed tasks
-  (`enzo.evals.suite` v1, `FINGERPRINT` pinned) through the real loop and tools on each connected account's
+  (`enzo.evals.suite` v2, `FINGERPRINT` pinned) through the real loop and tools on each connected account's
   everyday brain (`--brain`, `--brain all`, `--task`, `--offline`), in a throwaway DB + workspace, graded from the
   records; `--compare A B` exits 1 on a pass-rate drop; `enzo trace [turn|last]`. Real-brain run pending on the laptop.
 - [x] Privacy (spec §12.5/§12.7, ADR 0029): outbound check on everything sent to others (card lines "This includes …"; an ungated search, page address or typed field asks first), discretion rules only from the user's quoted words (`/privacy`, `/privacy lift`, migration 0012), a declined call never runs.
@@ -391,4 +405,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   two-way `~/Enzo/People.md`, private details for the outbound check; `/people [name]`, `/tracked [done]`. Migration 0017.
 - [x] User-testing backlog: #47 sign-out says exactly what happened (key deleted here, or the sign-in ended or not at
   OpenAI/Google); #37 web replies as safe Markdown (tables, code with copy, links in a new tab).
+- [x] `enzo verify` (spec §17, ADR 0037, `docs/verification.md`): 12 checks with evidence, report in `<data>/verify/<run>/`;
+  offline (scripted brains) in CI; real-brain rows pending the laptop (#72).
+- [x] Spec gaps (ADR 0038/0039): files a reply makes are attached (web card downloads via `GET /files/{path}`, terminal
+  `▤` line); `run_command` in the Enzo folder, each command approved with its exact text; skills: five built-in
+  playbooks loaded with `use_skill`, each with a "check before done" section. Both are in `core_tools` (eval suite v2).
+  Gaps left: media generation, messaging surfaces, documents beyond text, per-task tool selection (§3 step 2).
 - Then continue in the order of the spec §17 checklist.

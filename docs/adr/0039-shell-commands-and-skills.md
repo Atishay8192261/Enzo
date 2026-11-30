@@ -36,6 +36,10 @@ them apart is a losing game.
 7. **Wiring:** registered by the gateway next to the core tools, not in `core_tools`, so the eval
    suite's tool list (`TOOL_NAMES`, being reworked in another branch) is untouched. Moving it into
    `core_tools` later means adding it to `TOOL_NAMES` too.
+   **Update (wave 4 integration):** once `enzo verify` landed, both `run_command` and `use_skill`
+   moved into `core_tools`, so `enzo eval` and `enzo verify` offer the brain what users get (the
+   system prompt already tells it to load playbooks). `TOOL_NAMES` lists them; the eval fingerprint
+   now covers the tool names, and the suite is v2.
 
 ## Options for Atishay
 
