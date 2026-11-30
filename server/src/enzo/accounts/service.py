@@ -19,6 +19,7 @@ from enzo.accounts.chatgpt import PROVIDER as CHATGPT_PROVIDER
 from enzo.accounts.chatgpt import ChatGPTSignIn
 from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
 from enzo.accounts.google import GoogleClient, GoogleSignIn, describe_access
+from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import ApiKeyCredential, Connection, CredentialStore
 from enzo.accounts.vault import VaultUnavailableError
 from enzo.brain.config import BrainConfig, BrainsConfig
@@ -79,6 +80,29 @@ class ProviderStatus:
     purpose: str | None = None
     #: Tells accounts apart, e.g. the email of the ChatGPT account that is signed in.
     label: str | None = None
+
+
+#: Ways of connecting that sign in at the provider: disconnecting also ends the session there.
+SIGN_INS = frozenset({"chatgpt", "google"})
+
+
+@dataclass(frozen=True, slots=True)
+class SignedOut:
+    """What disconnecting did, so each app can say it exactly (#47)."""
+
+    #: How the account was connected ("api_key", "chatgpt", "google"); None: it was not.
+    method: str | None
+    #: Tells accounts apart, e.g. the signed-in email.
+    label: str | None = None
+    #: For a sign-in: what the provider said when Enzo ended it there.
+    remote: Revocation | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Connected:
+    connection: Connection
+    #: The sign-in this key replaced, ended first (ChatGPT, for the OpenAI account).
+    replaced: SignedOut | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,8 +208,9 @@ class AccountsService:
             )
         return out
 
-    async def connect_api_key(self, provider: str, api_key: str) -> Connection:
-        """Check the key with the provider first; save it only if it works (§8.2)."""
+    async def connect_api_key(self, provider: str, api_key: str) -> Connected:
+        """Check the key with the provider first; save it only if it works (§8.2). A key for an
+        account signed in with ChatGPT replaces that sign-in, which is ended with OpenAI first."""
         account = self._account(provider)
         if "api_key" not in account.methods:
             msg = f"{provider} connects by signing in: /login {provider}"
@@ -193,22 +218,36 @@ class AccountsService:
         store = self._require_store()
         credential = ApiKeyCredential(api_key=SecretStr(api_key.strip()))
         await account.check(credential.api_key.get_secret_value())
-        if self._signed_in_with_chatgpt(provider) and self.chatgpt is not None:
-            await self.chatgpt.sign_out()  # the key replaces the sign-in: end its session too
+        replaced = None
+        before = store.connections().get(provider)
+        if before is not None and before.method in SIGN_INS:
+            replaced = SignedOut(before.method, before.label, await self._end_sign_in(before))
         connection = store.connect(provider, credential)
         self._changed(provider)
-        return connection
+        return Connected(connection, replaced)
 
-    async def sign_out(self, provider: str) -> bool:
-        """Disconnect; a ChatGPT sign-in is also ended with OpenAI first. False when OpenAI did
-        not confirm that (the tokens are forgotten here anyway)."""
-        confirmed = True
-        if self._signed_in_with_chatgpt(provider) and self.chatgpt is not None:
-            confirmed = await self.chatgpt.sign_out()
-        elif self._signed_in_with("google", provider) and self.google is not None:
-            confirmed = await self.google.sign_out()  # revokes Enzo's access at Google
+    async def sign_out(self, provider: str) -> SignedOut:
+        """Disconnect, saying exactly what happened (#47): a key is deleted here; a sign-in is
+        also ended with the provider first, and its tokens are forgotten here whatever it said."""
+        account = self._account(provider)
+        store = self._require_store()
+        connection = store.connections().get(provider)
+        if connection is None:
+            if self._env_key(account) is not None:
+                msg = f"{provider}'s key comes from {account.env_var}: unset it to disconnect"
+                raise EnvironmentKeyError(msg)
+            return SignedOut(method=None)  # already signed out: nothing to do, nothing claimed
+        remote = await self._end_sign_in(connection) if connection.method in SIGN_INS else None
         self.disconnect(provider)
-        return confirmed
+        return SignedOut(connection.method, connection.label, remote)
+
+    async def _end_sign_in(self, connection: Connection) -> Revocation:
+        """Revoke a sign-in at its provider. Without the sign-in feature there was no way to."""
+        if connection.method == "chatgpt" and self.chatgpt is not None:
+            return await self.chatgpt.sign_out()
+        if connection.method == "google" and self.google is not None:
+            return await self.google.sign_out()
+        return Revocation("not_confirmed")
 
     def disconnect(self, provider: str) -> None:
         account = self._account(provider)

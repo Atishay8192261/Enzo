@@ -3,6 +3,7 @@ only in the vault, renewal, revocation. Google is a fake (tests/connectors/fake_
 
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -23,6 +24,7 @@ from enzo.accounts.google import (
     challenge,
     parse_client,
 )
+from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import GoogleCredential
 from enzo.brain.errors import AuthError, ProviderConnectionError
 from tests.accounts.vaults import file_store
@@ -211,14 +213,44 @@ async def test_google_unreachable_erases_nothing(tmp_path: Path) -> None:
     assert "google" in store.connections()
 
 
-async def test_sign_out_revokes_at_google(tmp_path: Path) -> None:
+async def test_sign_out_revokes_at_google(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
+    caplog.set_level(logging.INFO, logger="enzo.accounts")
+    fake = FakeGoogle()
+    store = file_store(tmp_path)
+    sign_in = await signed_in(fake, store)
+    credential = sign_in.credential()
+    assert credential is not None
+    assert await sign_in.sign_out() == Revocation("confirmed")
+    assert fake._grants[0].revoked
+    assert "google" not in store.connections()  # forgotten here
+    with pytest.raises(AuthError):
+        await sign_in.access_token(renew=True)
+    (line,) = [r for r in caplog.records if r.getMessage() == "google sign-out"]
+    assert line.__dict__["remote_sign_out"] == "confirmed"
+    for secret in (credential.refresh_token, credential.access_token):
+        assert secret.get_secret_value() not in caplog.text
+
+    down = FakeGoogle(revoke_answers=503)
+    other = await signed_in(down, file_store(tmp_path / "b"))
+    assert await other.sign_out() == Revocation("not_confirmed", "unavailable")
+    assert [p for _host, p in down.requests].count("/revoke") == 3  # retried, then given up
+    assert other.credential() is None  # forgotten here anyway: the app says how to end it
+
+    refusing = FakeGoogle(revoke_answers=401)
+    third = await signed_in(refusing, file_store(tmp_path / "c"))
+    assert await third.sign_out() == Revocation("not_confirmed", "refused")
+    assert [p for _host, p in refusing.requests].count("/revoke") == 1
+
+
+async def test_sign_out_after_access_was_removed_in_the_google_account(tmp_path: Path) -> None:
     fake = FakeGoogle()
     sign_in = await signed_in(fake, file_store(tmp_path))
-    assert await sign_in.sign_out()
-    with pytest.raises(AuthError):
-        await sign_in.access_token(renew=True)  # Google refuses the old grant now
-    other = await signed_in(FakeGoogle(revoke_answers=503), file_store(tmp_path / "b"))
-    assert not await other.sign_out()  # not confirmed: the app says how to remove it by hand
+    fake.revoke_all()  # the user removed Enzo at myaccount.google.com/connections
+    assert await sign_in.sign_out() == Revocation("already_ended")  # Google: invalid_token
+    assert sign_in.credential() is None
 
 
 async def test_a_new_client_ends_the_old_sign_in(tmp_path: Path) -> None:

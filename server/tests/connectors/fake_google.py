@@ -237,10 +237,15 @@ class FakeGoogle:
         if self.revoke_answers != 200:
             return httpx2.Response(self.revoke_answers)
         for grant in self._grants:
-            if form.get("token") in (grant.refresh_token, *self._tokens_of(grant)):
+            if form.get("token") in (grant.refresh_token, *self._tokens_of(grant)) and not (
+                grant.revoked
+            ):
                 grant.revoked = True
                 return httpx2.Response(200)
-        return httpx2.Response(400, json={"error": "invalid_token"})
+        # A token Google no longer honours, e.g. access already removed in the Google Account.
+        return httpx2.Response(
+            400, json={"error": "invalid_token", "error_description": "Token expired or revoked"}
+        )
 
     def _tokens_of(self, grant: Grant) -> list[str]:
         return [t for t, g in self._access.items() if g is grant]

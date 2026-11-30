@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -20,7 +21,8 @@ from enzo.accounts.chatgpt import (
     held,
     host_id,
 )
-from enzo.accounts.service import AccountsService
+from enzo.accounts.revoke import REQUEST_TIMEOUT, Revocation
+from enzo.accounts.service import AccountsService, SignedOut
 from enzo.accounts.store import ChatGPTCredential, CredentialStore
 from enzo.accounts.vault import generate_key, open_vault
 from enzo.brain import AuthError, ProviderServerError, ProviderTimeoutError
@@ -320,28 +322,97 @@ async def test_an_outage_while_renewing_keeps_the_sign_in(tmp_path: Path) -> Non
     assert await sign_in.access_token()  # and it renews once OpenAI is back
 
 
-@pytest.mark.parametrize(("status", "expected"), [(200, True), (503, False)])
+@pytest.fixture
+def no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
+
+
+@pytest.mark.usefixtures("no_backoff")
+@pytest.mark.parametrize(
+    ("replies", "expected", "tries"),
+    [
+        ([200], Revocation("confirmed"), 1),
+        ([503, "offline", 200], Revocation("confirmed"), 3),  # a passing outage is retried
+        ([503, 503, 503, 200], Revocation("not_confirmed", "unavailable"), 3),  # then it stops
+        (["offline"] * 3, Revocation("not_confirmed", "unavailable"), 3),
+        ([400], Revocation("not_confirmed", "refused"), 1),  # a refusal is not retried
+    ],
+)
 async def test_signing_out_ends_the_session_with_openai(
-    tmp_path: Path, status: int, expected: bool
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    replies: list[int | Literal["offline"]],
+    expected: Revocation,
+    tries: int,
 ) -> None:
-    fake = FakeOpenAIAuth()
-    fake.revoke_status = status
+    fake = FakeOpenAIAuth(revoke_replies=replies)
     sign_in, store, _ = setup(tmp_path, fake)
     accounts = AccountsService(load_config(), store, accept)
     accounts.chatgpt = sign_in
     await sign_in_once(sign_in, fake)
     credential = store.credential("openai")
     assert isinstance(credential, ChatGPTCredential)
-    assert await accounts.sign_out("openai") is expected
-    (revoke,) = fake.calls_to(REVOKE_URL)
-    form = parse_qs(revoke.content.decode())
-    assert form == {
-        "token": [credential.refresh_token.get_secret_value()],
-        "token_type_hint": ["refresh_token"],
-        "client_id": ["oaiapp_user-sub-1"],
-    }
+    caplog.set_level(logging.INFO, logger="enzo.accounts")
+    out = await accounts.sign_out("openai")
+    assert out == SignedOut("chatgpt", "ada@example.com", expected)
+    calls = fake.calls_to(REVOKE_URL)
+    assert len(calls) == tries
+    for call in calls:
+        assert parse_qs(call.content.decode()) == {
+            "token": [credential.refresh_token.get_secret_value()],
+            "token_type_hint": ["refresh_token"],
+            "client_id": ["oaiapp_user-sub-1"],
+        }
+        assert call.extensions["timeout"]["read"] == REQUEST_TIMEOUT.read  # the user waits
+    assert fake.live_sessions() == (0 if expected.outcome == "confirmed" else 1)
     assert store.credential("openai") is None  # forgotten here either way
+    assert "openai" not in store.connections()
     assert sign_in.registration() is not None
+    (line,) = [r for r in caplog.records if r.getMessage() == "chatgpt sign-out"]
+    assert (line.__dict__["remote_sign_out"], line.__dict__["tries"]) == (expected.outcome, tries)
+    for secret in (credential.refresh_token, credential.access_token, credential.id_token):
+        assert secret.get_secret_value() not in caplog.text
+
+
+async def test_signing_out_twice_ends_nothing_the_second_time(tmp_path: Path) -> None:
+    fake = FakeOpenAIAuth()
+    sign_in, store, _ = setup(tmp_path, fake)
+    accounts = AccountsService(load_config(), store, accept)
+    accounts.chatgpt = sign_in
+    await sign_in_once(sign_in, fake)
+    assert (await accounts.sign_out("openai")).method == "chatgpt"
+    assert await accounts.sign_out("openai") == SignedOut(None)  # already signed out
+    assert len(fake.calls_to(REVOKE_URL)) == 1
+
+
+async def test_a_sign_out_enzo_could_not_send_to_openai_claims_nothing(tmp_path: Path) -> None:
+    fake = FakeOpenAIAuth()
+    sign_in, store, _ = setup(tmp_path, fake)
+    await sign_in_once(sign_in, fake)
+    accounts = AccountsService(load_config(), store, accept)  # Sign in with ChatGPT is off
+    out = await accounts.sign_out("openai")
+    assert out == SignedOut("chatgpt", "ada@example.com", Revocation("not_confirmed"))
+    assert not fake.calls_to(REVOKE_URL)
+    assert store.credential("openai") is None
+
+
+async def test_signing_out_during_a_renewal_ends_the_renewed_session(tmp_path: Path) -> None:
+    """Refresh tokens rotate: revoking the one read before a renewal finished would leave the
+    new one alive at OpenAI, with OpenAI still answering 200 (it does for invalid tokens)."""
+    fake = FakeOpenAIAuth()
+    clock = Clock()
+    sign_in, store, _ = setup(tmp_path, fake, clock)
+    accounts = AccountsService(load_config(), store, accept)
+    accounts.chatgpt = sign_in
+    await sign_in_once(sign_in, fake)
+    clock.now += timedelta(hours=2)  # the access token is due for renewal
+    renewal = asyncio.create_task(sign_in.access_token())
+    await asyncio.sleep(0)  # the renewal is on its way to OpenAI
+    out = await accounts.sign_out("openai")
+    await renewal
+    assert out.remote == Revocation("confirmed")
+    assert fake.live_sessions() == 0  # the renewed session ended too, none left behind
+    assert store.credential("openai") is None
 
 
 async def test_the_plan_pays_for_gpt_and_only_for_models_it_includes(tmp_path: Path) -> None:
@@ -371,9 +442,13 @@ async def test_connecting_a_key_ends_the_chatgpt_session(tmp_path: Path) -> None
     accounts = AccountsService(load_config(), store, accept)
     accounts.chatgpt = sign_in
     await sign_in_once(sign_in, fake)
-    await accounts.connect_api_key("openai", "fake-openai-000000000000")
+    connected = await accounts.connect_api_key("openai", "fake-openai-000000000000")
+    assert connected.replaced == SignedOut("chatgpt", "ada@example.com", Revocation("confirmed"))
     assert len(fake.calls_to(REVOKE_URL)) == 1
+    assert fake.live_sessions() == 0
     assert accounts.auth("openai") == "fake-openai-000000000000"
+    again = await accounts.connect_api_key("openai", "fake-openai-111111111111")
+    assert again.replaced is None  # a key replacing a key ends nothing remote
 
 
 def test_the_host_id_is_made_once(tmp_path: Path) -> None:
