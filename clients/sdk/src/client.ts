@@ -640,9 +640,25 @@ export interface GoogleSignInStatus {
   message: string | null;
 }
 
+/** What disconnecting did, as facts: each app words it for its own screen. */
 export interface Disconnected {
-  /** For a sign-in: whether the provider confirmed the session ended. Null for a key. */
-  remote_sign_out: "confirmed" | "not_confirmed" | null;
+  /** How the account was connected ("api_key", "chatgpt", "google"); null: it was not. */
+  method: string | null;
+  /** The signed-in account, e.g. its email. */
+  label: string | null;
+  /**
+   * For a sign-in (null for a key): "confirmed" (the provider ended the session),
+   * "already_ended" (the provider said it no longer worked), or "not_confirmed" (no yes from the
+   * provider: Enzo forgot the tokens anyway, and the user can end it in the provider's settings).
+   */
+  remote_sign_out: "confirmed" | "already_ended" | "not_confirmed" | null;
+  /** Why it was not confirmed; null when Enzo had no way to ask. */
+  remote_failure: "unavailable" | "refused" | null;
+}
+
+export interface Connected {
+  /** The sign-in this key replaced (ChatGPT, for the OpenAI account), ended first. */
+  replaced: Disconnected | null;
 }
 
 export interface ConnectionCheck {
@@ -943,8 +959,10 @@ export class GatewayClient {
   }
 
   /** Checks the key with the provider, then saves it in the gateway's vault. */
-  async connect(provider: string, apiKey: string): Promise<void> {
-    await this.#json("PUT", `/connections/${enc(provider)}`, { api_key: apiKey });
+  connect(provider: string, apiKey: string): Promise<Connected> {
+    return this.#json("PUT", `/connections/${enc(provider)}`, {
+      api_key: apiKey,
+    }) as Promise<Connected>;
   }
 
   disconnect(provider: string): Promise<Disconnected> {

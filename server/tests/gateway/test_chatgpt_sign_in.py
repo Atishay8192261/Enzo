@@ -17,9 +17,10 @@ from enzo.brain.config import BrainConfig, load_config
 from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.gateway.chatgpt import RedactAuthQuery
-from tests.accounts.fake_openai_auth import FakeOpenAIAuth, client_for
+from tests.accounts.fake_openai_auth import REVOKE_URL, FakeOpenAIAuth, client_for
 from tests.accounts.vaults import file_store
 from tests.brain.test_openai_brain import TEXT, response, sse
+from tests.fakes import fake_key
 from tests.gateway.test_api import events
 
 
@@ -117,9 +118,77 @@ async def test_sign_in_reply_on_the_plan_then_sign_out(
         assert "max_output_tokens" not in seen[0]
 
         out = await c.delete("/connections/openai")
-        assert out.json() == {"remote_sign_out": "confirmed"}
+        assert out.json() == {
+            "method": "chatgpt",
+            "label": "ada@example.com",
+            "remote_sign_out": "confirmed",
+            "remote_failure": None,
+        }
+        assert fake.live_sessions() == 0  # ended at OpenAI, not only forgotten here
         rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
         assert not rows["openai"]["connected"]
+        again = await c.delete("/connections/openai")
+        assert again.json()["method"] is None  # already signed out: nothing sent to OpenAI
+        assert len(fake.calls_to(REVOKE_URL)) == 1
+
+
+async def test_a_sign_out_openai_did_not_confirm_is_said_and_still_forgets(
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
+    caplog.set_level(logging.DEBUG)
+    app, fake, _ = plan_app(database_url, tmp_path, monkeypatch)
+    fake.revoke_replies = ["offline", 503, "offline"]
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://enzo") as c,
+    ):
+        await browser_round_trip(c, fake)
+        credential = app.state.accounts.chatgpt.credential()
+        out = await c.delete("/connections/openai")
+        assert out.json() == {
+            "method": "chatgpt",
+            "label": "ada@example.com",
+            "remote_sign_out": "not_confirmed",
+            "remote_failure": "unavailable",
+        }
+        rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
+        assert not rows["openai"]["connected"]  # forgotten here all the same
+        assert app.state.accounts.chatgpt.credential() is None
+    secrets = (credential.refresh_token, credential.access_token, credential.id_token)
+    for secret in secrets:
+        assert secret.get_secret_value() not in caplog.text
+        assert secret.get_secret_value() not in out.text
+    assert any(r.getMessage() == "chatgpt sign-out" for r in caplog.records)
+
+
+async def test_a_key_replacing_the_chatgpt_sign_in_says_how_that_ended(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, fake, _ = plan_app(database_url, tmp_path, monkeypatch)
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://enzo") as c,
+    ):
+        await browser_round_trip(c, fake)
+        put = await c.put("/connections/openai", json={"api_key": fake_key("openai")})
+        assert (put.status_code, put.json()) == (
+            200,
+            {
+                "replaced": {
+                    "method": "chatgpt",
+                    "label": "ada@example.com",
+                    "remote_sign_out": "confirmed",
+                    "remote_failure": None,
+                }
+            },
+        )
+        assert fake.live_sessions() == 0
+        rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
+        assert rows["openai"]["method"] == "api_key"
 
 
 async def test_a_cancelled_sign_in_shows_why(tmp_path: Path) -> None:

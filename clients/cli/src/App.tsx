@@ -60,6 +60,7 @@ import {
   runCommand,
   runReply,
   scheduledLine,
+  signedOut,
   stepLine,
   stepNumber,
   watchLine,
@@ -632,8 +633,15 @@ export function App({
     card.show(`Checking your key with ${provider}…`);
     void (async () => {
       try {
-        await client.connect(provider, key);
-        card.show(`Connected ${provider}. The key is stored in the vault, never in chats or logs.`);
+        const out = await client.connect(provider, key);
+        const text = `Connected ${provider}. The key is stored in the vault, never in chats or logs.`;
+        // A key for OpenAI replaces a ChatGPT sign-in: say how ending that went (#47).
+        const ended = out.replaced ? signedOut(provider, out.replaced) : null;
+        if (ended && typeof ended === "object" && "text" in ended) {
+          card.show({ text: `${text}\n${ended.text}`, error: true });
+        } else {
+          card.show(typeof ended === "string" ? `${text}\n${ended}` : text);
+        }
         accountsChanged();
       } catch (e: unknown) {
         card.show({ text: e instanceof Error ? e.message : String(e), error: true });

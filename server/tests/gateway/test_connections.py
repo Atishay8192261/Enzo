@@ -68,7 +68,7 @@ async def test_connect_list_check_and_disconnect(
     assert "claude-sonnet-5-5" in before["anthropic"]["models"]  # type: ignore[operator]
 
     r = await c.put("/connections/anthropic", json={"api_key": KEY})
-    assert r.status_code == 204
+    assert (r.status_code, r.json()) == (200, {"replaced": None})  # replaced no sign-in
     row = (await status(c))["anthropic"]
     assert (row["connected"], row["method"], row["methods"]) == (True, "api_key", ["api_key"])
     assert row["connected_at"]
@@ -89,8 +89,13 @@ async def test_connect_list_check_and_disconnect(
     assert r.json() == {"ok": True, "detail": None}
 
     r = await c.delete("/connections/anthropic")
-    assert (r.status_code, r.json()) == (200, {"remote_sign_out": None})  # a key: nothing remote
+    assert (r.status_code, r.json()) == (
+        200,
+        {"method": "api_key", "label": None, "remote_sign_out": None, "remote_failure": None},
+    )  # a key: deleted here, nothing to end remotely
     assert not (await status(c))["anthropic"]["connected"]
+    again = await c.delete("/connections/anthropic")
+    assert (again.status_code, again.json()["method"]) == (200, None)  # already disconnected
     assert KEY not in caplog.text
 
 

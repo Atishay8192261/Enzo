@@ -39,8 +39,9 @@ your Google access stays yours (ADR 0026 explains why, and the alternative).
    `/check google`.
 
 Reading only: `/login google read` asks for read access and nothing else. To change your
-choice, sign in again. To leave: `/logout google` (revokes Enzo's access at Google), or remove
-Enzo at <https://myaccount.google.com/connections>.
+choice, sign in again. To leave: `/logout google` (revokes Enzo's access at Google and says
+whether Google confirmed it; if not, it links to your Google Account), or remove Enzo at
+<https://myaccount.google.com/connections>.
 
 If someone hosts an Enzo build that ships its own verified client, step 1 to 6 go away:
 `ENZO_GOOGLE_CLIENT_ID` / `ENZO_GOOGLE_CLIENT_SECRET` set a client for one install.
@@ -109,5 +110,5 @@ Use your own Google account and only test emails to yourself. Each step says wha
 9. §8.4: remove Enzo at <https://myaccount.google.com/connections>, then `/check google`: it says
    to sign in again and does not say anything works; "what are my emails?" says it could not
    check. `/login google` again restores it.
-10. `/logout google`: "Signed out of Google. Google removed Enzo's access …", and Enzo is gone from
+10. `/logout google`: "Signed out of Google (you@…). Google removed Enzo's access …", and Enzo is gone from
     the Google Account page.

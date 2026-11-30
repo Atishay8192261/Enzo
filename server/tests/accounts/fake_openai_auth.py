@@ -12,7 +12,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -64,6 +64,9 @@ class FakeOpenAIAuth:
     #: Force the next token-endpoint reply, e.g. (400, {"error": "invalid_grant"}).
     token_reply: tuple[int, dict[str, Any]] | None = None
     revoke_status: int = 200
+    #: The next revocations' replies, in order, before ``revoke_status``: a status, or
+    #: "offline" (the request never reaches OpenAI).
+    revoke_replies: list[int | Literal["offline"]] = field(default_factory=list)
     #: Change one claim of the next ID token (to prove each check rejects it).
     id_token_override: dict[str, Any] = field(default_factory=dict)
     sign_with: rsa.RSAPrivateKey | None = None
@@ -72,6 +75,7 @@ class FakeOpenAIAuth:
     codes: dict[str, _Code] = field(default_factory=dict)
     refresh_tokens: dict[str, tuple[str, Account]] = field(default_factory=dict)
     access_tokens: set[str] = field(default_factory=set)
+    #: Refresh tokens whose session a revocation ended.
     revoked: list[str] = field(default_factory=list)
     issued: int = 0
     registrations: int = 0
@@ -132,10 +136,22 @@ class FakeOpenAIAuth:
         return httpx2.Response(200, json={"keys": [{**jwk, "kid": self.kid, "use": "sig"}]})
 
     def _revoke(self, request: httpx2.Request) -> httpx2.Response:
+        reply = self.revoke_replies.pop(0) if self.revoke_replies else self.revoke_status
+        if reply == "offline":
+            raise httpx2.ConnectError("offline", request=request)
+        if reply != httpx2.codes.OK:
+            return httpx2.Response(reply)
         form = _form(request)
-        self.revoked.append(form["token"])
-        self.refresh_tokens.pop(form["token"], None)
-        return httpx2.Response(self.revoke_status)
+        assert form["token_type_hint"] == "refresh_token"
+        known = self.refresh_tokens.get(form["token"])
+        if known is not None and known[0] == form["client_id"]:  # the session's own client only
+            del self.refresh_tokens[form["token"]]
+            self.revoked.append(form["token"])
+        return httpx2.Response(200)  # an empty 200, also for a token already invalid (the docs)
+
+    def live_sessions(self) -> int:
+        """Sessions that can still renew: one left behind after a sign-out is a leak."""
+        return len(self.refresh_tokens)
 
     def _models(self, request: httpx2.Request) -> httpx2.Response:
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
