@@ -11,8 +11,10 @@ from enzo.brain import AuthError
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.router import NoBrainAvailableError, Router
+from enzo.brain.tokens import estimate_tokens
 from enzo.config import Settings
 from enzo.gateway.app import create_app
+from enzo.tools.focus import focused
 from tests.accounts.vaults import file_store
 from tests.fakes import fake_key
 
@@ -155,6 +157,36 @@ async def test_the_app_registers_the_core_tools(
             "run_workflow",
             "stop_workflow",
         ]
+        # Each brain call offers only the core; the rest load by toolbox (spec §3 step 2, ADR
+        # 0040). A new tool lands in a toolbox unless it truly belongs in every call.
+        core = focused(registry, [])
+        assert [s.name for s in core.specs()] == [
+            "web_search",
+            "read_page",
+            "remember",
+            "forget",
+            "search_memory",
+            "search_past_chats",
+            "remind",
+            "finish_task",
+            "use_skill",
+            "read_stored_output",
+            "view_image",
+            "load_tools",
+        ]
+        assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
+        assert {b: len(n) for b, n in registry.toolboxes().items()} == {
+            "files": 6,
+            "schedule": 3,
+            "goals": 4,
+            "people": 7,
+            "browser": 10,
+            "computer": 9,
+            "privacy": 2,
+            "watches": 4,
+            "helpers": 2,
+            "workflows": 2,
+        }
         # Tools that show the brain an image are left out for a brain that cannot see.
         blind = [s.name for s in registry.specs(vision=False)]
         assert set(names) - set(blind) == {"view_image", "browser_screenshot", "computer_look"}

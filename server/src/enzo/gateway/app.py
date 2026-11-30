@@ -68,6 +68,7 @@ from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
+from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
@@ -240,9 +241,9 @@ async def _running(
             ),
             *stored_tools(outputs),
             *image_tools(images),
-            *browser_tools(browsers, images),
-            *(desktop_tools(desktops, images) if desktops else ()),
-            *privacy_tools(discretion.rules),
+            *in_toolbox("browser", browser_tools(browsers, images)),
+            *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
+            *in_toolbox("privacy", privacy_tools(discretion.rules)),
         ],
         retain=outputs,
     )
@@ -367,7 +368,7 @@ def _workflows(
 ) -> Workflows:
     """Workflow runs over the helpers, and the brain's tools to start and stop them (ADR 0032)."""
     flows = Workflows(helpers, WorkflowStore(store.engine), bus, BUILT_IN, notify=notify)
-    for t in workflow_tools(flows, schedule):
+    for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows
 
@@ -382,7 +383,7 @@ def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Noti
         steps=cfg.helper_steps,
         notify=notify,
     )
-    for t in subagent_tools(helpers):
+    for t in in_toolbox("helpers", subagent_tools(helpers)):
         service.registry.register(t)
     return helpers
 
@@ -420,7 +421,7 @@ def _watcher(
     Their checks read through the connected accounts' tools, found by name when they run."""
     sources = Sources(http=http, tools=tools.get, own_port=cfg.port)
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
-    for t in watch_tools(watcher, on_set=runner.poke):
+    for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
         tools.register(t)
     runner.add(watcher)
     return watcher

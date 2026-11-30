@@ -49,7 +49,7 @@ From a clone, prefix with `cd server && uv run` (for example `uv run enzo eval`)
 Cost is never invented: a model with no published price shows **unknown**, a ChatGPT sign-in
 shows **your plan**, and a task that made no model call shows **—**.
 
-## The 20 tasks (`enzo-core` v2)
+## The 20 tasks (`enzo-core` v3)
 
 | Task | Measures | Passes when | Internet |
 |---|---|---|---|
@@ -110,7 +110,8 @@ The set is fixed so numbers stay comparable. To change a task, edit
 `server/src/enzo/evals/suite.py`, bump `VERSION`, and set `FINGERPRINT` to the value the failing
 test prints. Results record both; `--compare` warns when they differ. The fingerprint also
 covers the tools the brain is offered (`TOOL_NAMES`, kept equal to `core_tools` by a test): v2
-added `run_command` and `use_skill`, with the same 20 tasks.
+added `run_command` and `use_skill`, with the same 20 tasks; v3 put most tools in toolboxes the
+brain loads first (`TOOLBOXES`, ADR 0040), with the same 20 tasks.
 
 ## For developers
 

@@ -49,9 +49,9 @@ from enzo.evals.checks import (
 from enzo.memory.store import Kind
 
 NAME = "enzo-core"
-VERSION = "2"
+VERSION = "3"
 #: sha256 of the task definitions (``fingerprint()``), recorded when ``VERSION`` was set.
-FINGERPRINT = "573138a5491c0474"
+FINGERPRINT = "4a8ebeea503f7806"
 #: The user's zone for every task: fixed, so times grade the same anywhere.
 TIMEZONE = "America/Chicago"
 
@@ -94,7 +94,24 @@ TOOL_NAMES = (
     "list_tracked_items",
     "run_command",
     "use_skill",
+    "load_tools",
 )
+#: The tools that wait in toolboxes until the brain loads them (ADR 0040); the rest are offered
+#: on every call. Part of what the brain is offered, so part of the fingerprint.
+TOOLBOXES: dict[str, tuple[str, ...]] = {
+    "files": ("list_files", "read_file", "create_file", "edit_file", "delete_file", "run_command"),
+    "schedule": ("schedule_task", "list_scheduled", "cancel_scheduled"),
+    "goals": ("create_goal", "record_goal_progress", "close_goal", "list_goals"),
+    "people": (
+        "note_person",
+        "find_people",
+        "forget_person",
+        "remind_birthday",
+        "track_item",
+        "close_tracked_item",
+        "list_tracked_items",
+    ),
+}
 WRITES = ("create_file", "edit_file", "delete_file")
 WEB = ("web_search", "read_page")
 
@@ -460,4 +477,5 @@ def fingerprint(tasks: Sequence[EvalTask] = SUITE) -> str:
         for t in tasks
     ]
     data.append({"tools": list(TOOL_NAMES)})
+    data.append({"toolboxes": {box: list(names) for box, names in TOOLBOXES.items()}})
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]

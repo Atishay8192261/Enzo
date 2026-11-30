@@ -13,6 +13,7 @@ from enzo.evals.suite import (
     FINGERPRINT,
     SUITE,
     TOOL_NAMES,
+    TOOLBOXES,
     fingerprint,
     select,
 )
@@ -20,6 +21,8 @@ from enzo.goals import Goals
 from enzo.memory import Memory
 from enzo.people import People, Tracked
 from enzo.schedule import FinishedTasks, Schedule
+from enzo.tools import ToolRegistry
+from enzo.tools.focus import LOAD_TOOLS
 
 
 def test_twenty_tasks_with_unique_ids_and_prompts() -> None:
@@ -71,7 +74,11 @@ async def test_the_tool_names_list_is_complete(tmp_path: Path) -> None:
             tavily_key=lambda: None,
         )
     await engine.dispose()
-    assert {t.name for t in tools} == set(TOOL_NAMES)
+    assert {t.name for t in tools} | {LOAD_TOOLS} == set(TOOL_NAMES)
+    boxes = ToolRegistry(tools).toolboxes()
+    assert {b: tuple(sorted(n)) for b, n in boxes.items()} == {
+        b: tuple(sorted(n)) for b, n in TOOLBOXES.items()
+    }
 
 
 @pytest.mark.parametrize(

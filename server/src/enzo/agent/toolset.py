@@ -14,6 +14,7 @@ from enzo.schedule import FinishedTasks, Schedule, schedule_tools
 from enzo.semantic import SemanticIndex, search_tools
 from enzo.skills import skill_tools
 from enzo.tools.files import file_tools
+from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool
 from enzo.tools.shell import shell_tools
 from enzo.tools.web import web_tools
@@ -34,15 +35,23 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     index: SemanticIndex | None = None,
 ) -> list[Tool[Any, Any]]:
     """Web, files, commands, playbooks, memory, past chats, scheduling, goals, and people and
-    what is tracked with them. Connectors (GitHub, Google) come and go with their accounts."""
+    what is tracked with them. Connectors (GitHub, Google) come and go with their accounts.
+
+    The core is offered on every brain call: the web, memory, past chats, reminders, playbooks
+    (and finishing a scheduled run). The rest come in toolboxes the brain loads when a task
+    needs them (spec §3 step 2, ADR 0040)."""
     return [
         *web_tools(tavily_key=tavily_key, http=http),
-        *file_tools(workspace),
+        *in_toolbox("files", file_tools(workspace)),
         *memory_tools(memory),
         *(search_tools(index) if index is not None else []),
-        *schedule_tools(schedule, finished, on_set=on_set),
-        *goal_tools(goals),
-        *people_tools(people, tracked, on_set=on_set),
-        *shell_tools(workspace),
+        *in_toolbox(
+            "schedule",
+            schedule_tools(schedule, finished, on_set=on_set),
+            core=("remind", "finish_task"),
+        ),
+        *in_toolbox("goals", goal_tools(goals)),
+        *in_toolbox("people", people_tools(people, tracked, on_set=on_set)),
+        *in_toolbox("files", shell_tools(workspace)),
         *skill_tools(),
     ]

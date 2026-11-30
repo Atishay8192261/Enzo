@@ -1,0 +1,155 @@
+"""Only the tools a task needs (spec §3 step 2, ADR 0040).
+
+Every brain call used to carry every tool: about 14K tokens of schemas for 51 tools, before
+connectors. Now a small core set is always offered, and the rest sit in toolboxes the brain loads
+by name with ``load_tools``. Its description is the catalog: each toolbox, what it is for, and the
+names of its tools, so the brain knows what exists without paying for every schema.
+
+- Stable for the prompt cache: the tool list changes only when a toolbox loads, never per turn.
+  What a chat loaded stays loaded (read back from its own history: the ``load_tools`` results it
+  still holds), in load order, so the cached prefix holds turn after turn. A summary of older
+  turns (spec §5.2) rebuilds the prompt anyway; loads it summarized away are dropped then.
+- Safe: a tool that was not offered never runs. A call to one is refused with the exact call to
+  make first, like any unknown tool. Approvals and checks are unchanged: a loaded tool is the
+  same tool.
+"""
+
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from enzo.brain.models import Message, ToolResult
+from enzo.tools.registry import Tool, ToolRegistry, tool
+
+LOAD_TOOLS = "load_tools"
+
+#: What each toolbox is for, in the catalog the brain reads. A connector's toolbox is its group.
+TOOLBOXES: dict[str, str] = {
+    "files": "Files in the user's Enzo folder: list, read, create, edit and delete them; run a "
+    "command there",
+    "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",
+    "computer": "The user's desktop apps (Notes, Mail, Finder, any app): see windows, click, type",
+    "schedule": "Tasks Enzo does on its own later or again and again; list or cancel what is "
+    "scheduled (reminders included)",
+    "watches": "Be told when something changes: a page, new emails, the calendar, a pull "
+    "request's checks or comments",
+    "goals": "The user's goals: create one, record a step done, close one, list them",
+    "people": "People in the user's life (add someone or add to what you know, find, forget, "
+    "birthday reminders) and what is tracked with them (lent, borrowed, owed, waiting for)",
+    "helpers": "Hand long work of many steps to a helper working in the background; stop one",
+    "workflows": "Built-in plans of several steps (compare products, inbox digest, check my pull "
+    "requests): run or stop one",
+    "privacy": "The user's discretion rules: save one they state, remove one they lift",
+    "github": "GitHub: repositories, issues, pull requests, reviews and checks",
+    "google": "Gmail and Google Calendar: read, search, write and send email; read and change "
+    "events",
+}
+
+
+#: Each toolbox in the user's words, for the step the chat shows (never a tool's name, §10.3).
+_WORDS = {
+    "files": "files",
+    "browser": "the browser",
+    "computer": "your apps",
+    "schedule": "scheduled tasks",
+    "watches": "watches",
+    "goals": "goals",
+    "people": "the people you know",
+    "helpers": "helpers",
+    "workflows": "workflows",
+    "privacy": "discretion rules",
+    "github": "GitHub",
+    "google": "Gmail and Calendar",
+}
+
+
+def in_toolbox(
+    name: str, tools: Iterable[Tool[Any, Any]], *, core: Iterable[str] = ()
+) -> list[Tool[Any, Any]]:
+    """``tools`` in the toolbox ``name``; those named in ``core`` stay offered every time."""
+    always = set(core)
+    return [t if t.name in always else replace(t, toolbox=name) for t in tools]
+
+
+class LoadParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    toolboxes: list[str] = Field(
+        min_length=1, max_length=len(TOOLBOXES), description="The toolboxes to load, by name."
+    )
+
+
+class Loaded(BaseModel):
+    #: Toolboxes loaded by this call (what a chat has loaded is read back from these).
+    loaded: list[str]
+    #: Their tools, callable from your next reply on.
+    tools: list[str]
+
+
+def load_tool(catalog: Mapping[str, Sequence[str]]) -> Tool[LoadParams, Loaded]:
+    """The ``load_tools`` tool over ``catalog`` (toolbox → its tools' names, in order)."""
+    lines = [
+        f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} ({', '.join(names)})"
+        for box, names in catalog.items()
+    ]
+    description = (
+        "Load more of Enzo's tools. Only the core ones are offered at first; the rest come in "
+        "toolboxes, loaded by name, and stay loaded for this chat. Load one as soon as a task "
+        "needs a tool listed here, then call that tool in your next reply. Toolboxes:\n"
+        + "\n".join(lines)
+    )
+
+    def loading(p: LoadParams) -> str:
+        what = [_WORDS.get(b, b) for b in dict.fromkeys(p.toolboxes)]
+        return f"Getting ready to work with {' and '.join(what)}"
+
+    @tool(name=LOAD_TOOLS, description=description, activity=loading)
+    async def load_tools(p: LoadParams) -> Loaded:
+        unknown = [b for b in p.toolboxes if b not in catalog]
+        if unknown:
+            msg = (
+                f"No toolbox called {', '.join(unknown)}. The toolboxes are: {', '.join(catalog)}."
+            )
+            raise ValueError(msg)
+        boxes = list(dict.fromkeys(p.toolboxes))
+        return Loaded(loaded=boxes, tools=[n for b in boxes for n in catalog[b]])
+
+    return replace(load_tools, keep_whole=True)
+
+
+def loaded_toolboxes(messages: Sequence[Message]) -> list[str]:
+    """What a chat has loaded, in load order: the ``load_tools`` results its messages hold."""
+    out: dict[str, None] = {}
+    for message in messages:
+        for part in message.parts:
+            if isinstance(part, ToolResult) and part.name == LOAD_TOOLS and not part.is_error:
+                out.update(dict.fromkeys(_boxes(part.content)))
+    return list(out)
+
+
+def _boxes(content: str) -> list[str]:
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        return []
+    boxes = data.get("loaded") if isinstance(data, dict) else None
+    return [b for b in boxes if isinstance(b, str)] if isinstance(boxes, list) else []
+
+
+def focused(registry: ToolRegistry, loaded: Sequence[str]) -> ToolRegistry:
+    """What the brain is offered: the core tools, ``load_tools`` with the catalog of every
+    toolbox, then the ``loaded`` toolboxes' tools in load order (a stable list for the prompt
+    cache). Any other tool is not offered and never runs. A registry without toolboxes (a
+    workflow step's own tools, a test's) offers every tool."""
+    boxes = registry.toolboxes()
+    if not boxes:
+        return registry
+    tools = registry.all()
+    offered = [t for t in tools if t.toolbox is None and t.name != LOAD_TOOLS]
+    offered.append(load_tool(boxes))
+    chosen = [b for b in dict.fromkeys(loaded) if b in boxes]
+    offered += [t for b in chosen for t in tools if t.toolbox == b]
+    return registry.offering(offered)

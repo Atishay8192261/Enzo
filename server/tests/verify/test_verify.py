@@ -107,7 +107,7 @@ def test_every_check_passes_offline_on_two_brains(database_url: str, tmp_path: P
     assert "→ `create_file`" in transcript
     assert v.DEMO_TOTAL in transcript
     trace = json.loads((tmp_path / "run" / "scripted-a" / "trace.json").read_text())
-    assert {t["tool"] for t in trace["tool_calls"]} == {"read_file", "create_file"}
+    assert {t["tool"] for t in trace["tool_calls"]} == {"load_tools", "read_file", "create_file"}
     page = markdown(report)
     assert page.startswith("# Enzo build verification")
     assert "**Scripted run:** 12 of 12 checks passed" in page

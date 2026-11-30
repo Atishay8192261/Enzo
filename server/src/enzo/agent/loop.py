@@ -32,6 +32,7 @@ from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var
 from enzo.privacy.check import Verdict
+from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import Outgoing, ToolOutcome, ToolRegistry, plain_words
 
 log = logging.getLogger(__name__)
@@ -124,6 +125,8 @@ class _Turn:
     steps: int = 0
     brain_calls: list[CallRecord] = field(default_factory=list)
     tool_outcomes: list[ToolOutcome] = field(default_factory=list)
+    #: What the last brain call was offered: its calls run only if offered (ADR 0040).
+    offered: ToolRegistry | None = None
 
     def progress(self) -> Progress:
         return Progress(tuple(self.messages), tuple(self.brain_calls), tuple(self.tool_outcomes))
@@ -156,7 +159,6 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     history: Sequence[Message],
     *,
     task: TaskKind = "streaming",
-    tools: Sequence[str] | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
     max_output_tokens: int = 16_000,
     budget_tokens: int | None = None,
@@ -171,6 +173,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
+    The brain is offered the core tools and the toolboxes this chat loaded (spec §3 step 2,
+    ADR 0040); a call to any other tool never runs.
     ``task`` is fixed for the whole turn, so the brain never changes mid-task (spec §1.3.3);
     ``affinity`` (the conversation id) keeps the conversation with one provider (ADR 0010).
     ``window``: before every brain call the prompt is counted and, when over budget, older turns
@@ -187,7 +191,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     )
     ask = _Ask(
         router,
-        registry.specs(tools, vision=sees),
+        registry,
+        sees,
         task,
         max_output_tokens,
         budget_tokens,
@@ -199,7 +204,9 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     while True:
         unanswered = open_calls(turn.messages)
         if unanswered:
-            checks = (_gate(registry, c, privacy, turn.messages, declined) for c in unanswered)
+            # A resumed turn's calls were offered what its history had loaded then.
+            offered = turn.offered or focused(registry, loaded_toolboxes(turn.messages))
+            checks = (_gate(offered, c, privacy, turn.messages, declined) for c in unanswered)
             gates = dict(
                 zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
             )
@@ -212,7 +219,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 names = ", ".join(r.tool for r in pending)
                 yield turn.done("approval_pending", f"Waiting for your approval: {names}.", pending)
                 return
-            async for event in _execute(registry, unanswered, gates, decided, turn):
+            async for event in _execute(offered, unanswered, gates, decided, turn):
                 yield event
             if checkpoint is not None:
                 await checkpoint(turn.progress())
@@ -232,7 +239,9 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
 @dataclass(frozen=True, slots=True)
 class _Ask:
     router: Router
-    specs: list[ToolSpec]
+    registry: ToolRegistry
+    #: The brain can see images: tools that show it one are offered (ADR 0033).
+    sees: bool
     task: TaskKind
     max_output_tokens: int
     budget_tokens: int | None
@@ -240,13 +249,18 @@ class _Ask:
     affinity: str | None
     window: ContextWindow | None = None
 
-    async def fit(self, messages: list[Message]) -> Fit:
+    def offer(self, messages: Sequence[Message]) -> tuple[ToolRegistry, list[ToolSpec]]:
+        """The tools offered with ``messages``: the core ones and the toolboxes they loaded."""
+        view = focused(self.registry, loaded_toolboxes(messages))
+        return view, view.specs(vision=self.sees)
+
+    async def fit(self, messages: list[Message], specs: list[ToolSpec]) -> Fit:
         """Count first, and summarize older turns if over budget (spec §1.3.5, §5.2)."""
         if self.window is None:
             return Fit(messages)
         return await self.window.fit(
             messages,
-            self.specs,
+            specs,
             task=self.task,
             override=self.override,
             affinity=self.affinity,
@@ -277,15 +291,18 @@ async def _ask_brain(
     sent: list[Message] = turn.messages
     try:
         async with _stoppable(stop):
-            fit = await ask.fit(turn.messages)
+            _, everything = ask.offer(turn.messages)
+            fit = await ask.fit(turn.messages, everything)
             turn.brain_calls.extend(fit.calls)
             if fit.compacted is not None:
                 yield fit.compacted
             sent = fit.messages
+            # Loads a summary replaced are dropped with it: the prompt is rebuilt then anyway.
+            turn.offered, specs = ask.offer(sent)
             async for event in ask.router.stream(
                 ask.task,
                 sent,
-                tools=ask.specs,
+                tools=specs,
                 max_output_tokens=ask.max_output_tokens,
                 override=ask.override,
                 affinity=ask.affinity,
@@ -325,7 +342,7 @@ async def _ask_brain(
     brain_var.set(routed.brain)  # the steps it asks for are its (an image's provenance)
     turn.last = routed.response
     if ask.window is not None:  # the exact size of what was sent: sharper estimates next time
-        ask.window.learn(routed.brain, sent, ask.specs, routed.response.usage.input_tokens)
+        ask.window.learn(routed.brain, sent, specs, routed.response.usage.input_tokens)
 
 
 def _over_budget(
@@ -525,8 +542,12 @@ async def _execute(
             declined[call.id] = registry.not_executed(call, "declined", gate.declined)
             continue
         runnable.append(gate.run)
+    # A call to a tool that was not offered is refused before it runs, and the brain loads its
+    # toolbox: plumbing, not a step the user needs to see fail (ADR 0040). It is still recorded.
+    unseen = {c.id for c in runnable if registry.not_offered(c.name)}
     for call in runnable:
-        yield ToolStarted(call, registry.activity(call))
+        if call.id not in unseen:
+            yield ToolStarted(call, registry.activity(call))
     ran = {o.call.id: o for o in await registry.execute_all(runnable)}
     outcomes = [ran.get(c.id) or declined[c.id] for c in calls]
     for outcome in outcomes:
@@ -540,7 +561,8 @@ async def _execute(
                 "ms": round(outcome.latency_ms),
             },
         )
-        yield ToolFinished(outcome, registry.activity(outcome.call))
+        if outcome.call.id not in unseen:
+            yield ToolFinished(outcome, registry.activity(outcome.call))
     turn.tool_outcomes.extend(outcomes)
     turn.messages.append(Message.tool(*(o.result for o in outcomes)))
 
