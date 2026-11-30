@@ -432,7 +432,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         ),
         timeout_s=120,
         untrusted_output=True,
-        activity=lambda a: f"Typing into “{plain_words(a.target or 'the field', 60)}”",
+        activity=_typing,
         prepare=prepare_type,
         # What is typed may go to others (a message, a form): a private detail the field does
         # not ask for asks first (§12.5, ADR 0029). The card's words never spell out a secret.
@@ -687,3 +687,8 @@ def _typed_text(text: str) -> str:
 
 def _scrolling(args: ScrollParams) -> str:
     return f"Scrolling {args.direction}"
+
+
+def _typing(args: TypeParams) -> str:
+    """The step in words: the field it types into, once Enzo has read it from the app."""
+    return f"Typing into “{plain_words(args.target, 60)}”" if args.target else "Typing"

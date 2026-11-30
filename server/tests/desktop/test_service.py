@@ -162,6 +162,7 @@ async def test_a_password_is_never_typed_from_memory(
     (_start, typing) = finished(events)
     assert typing.outcome.status == "failed"
     assert "never from memory or from the screen" in typing.outcome.result.content
+    assert typing.label == "Typing"  # a refused step never names a field it did not read
     assert fake.element("Password").value == ""
 
 
