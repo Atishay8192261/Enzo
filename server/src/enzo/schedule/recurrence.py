@@ -128,8 +128,6 @@ def describe(first: datetime, repeat: Repeat, every: int) -> str:
     if repeat == "weekly":
         unit = "every week" if every == 1 else f"every {every} weeks"
         return f"{unit} on {first:%A} at {clock}"
-    if repeat == "yearly":
-        unit = "every year" if every == 1 else f"every {every} years"
-        return f"{unit} on {first:%-d %b} at {clock}"
-    unit = "every month" if every == 1 else f"every {every} months"
-    return f"{unit} on day {first.day} at {clock}"
+    span, on = ("year", f"{first:%-d %b}") if repeat == "yearly" else ("month", f"day {first.day}")
+    unit = f"every {span}" if every == 1 else f"every {every} {span}s"
+    return f"{unit} on {on} at {clock}"

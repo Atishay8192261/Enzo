@@ -612,9 +612,7 @@ class PersonFactRow(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    person_id: Mapped[int] = mapped_column(
-        ForeignKey("people.id", ondelete="CASCADE"), index=True
-    )
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(Text)
     #: The fact in plain words; a birthday's date in words; a tie's relation ("sister").
     text: Mapped[str] = mapped_column(Text)
@@ -654,9 +652,7 @@ class PersonLinkRow(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    person_id: Mapped[int] = mapped_column(
-        ForeignKey("people.id", ondelete="CASCADE"), index=True
-    )
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"), index=True)
     goal_id: Mapped[int | None] = mapped_column(
         ForeignKey("goals.id", ondelete="CASCADE"), index=True
     )

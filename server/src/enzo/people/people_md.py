@@ -125,7 +125,7 @@ class Parsed:
         return found | set(self.emptied) | set(self.unreadable)
 
 
-def parse(body: str) -> Parsed:  # noqa: C901, PLR0912 - one pass over the lines, case by case
+def parse(body: str) -> Parsed:  # noqa: PLR0915 - one pass over the lines, case by case
     out = Parsed()
     section: Section | None = None
     in_not_saved = False
@@ -158,15 +158,8 @@ def parse(body: str) -> Parsed:  # noqa: C901, PLR0912 - one pass over the lines
                 continue  # the title
             title = " ".join(heading.group(2).split())
             in_not_saved = title.casefold() == NOT_SAVED.casefold()
-            section = None
-            if not in_not_saved and title:
-                numbered = _NUMBERED.match(title)
-                name, number = (
-                    (numbered.group(1).strip(), int(numbered.group(2)))
-                    if numbered
-                    else (title, None)
-                )
-                section = Section(name=name, id=number)
+            section = None if in_not_saved or not title else _section(title)
+            if section is not None:
                 out.sections.append(section)
             continue
         if not in_not_saved and section is not None and (also := _ALSO.match(stripped)):
@@ -191,6 +184,14 @@ def parse(body: str) -> Parsed:  # noqa: C901, PLR0912 - one pass over the lines
         out.moved = out.moved or not in_not_saved
     close()
     return out
+
+
+def _section(title: str) -> Section:
+    """A person's heading: "Priya (#2)", or "Priya" for someone the user added."""
+    numbered = _NUMBERED.match(title)
+    if numbered is None:
+        return Section(name=title, id=None)
+    return Section(name=numbered.group(1).strip(), id=int(numbered.group(2)))
 
 
 def _add(out: Parsed, section: Section, body: str) -> None:

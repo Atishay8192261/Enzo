@@ -52,6 +52,13 @@ _GOAL: Any = Field(
 )
 
 
+_PEOPLE: Any = Field(
+    default_factory=list,
+    max_length=10,
+    description="Who it is about, by their numbers, when they are people Enzo knows.",
+)
+
+
 class RemindParams(_Params):
     text: str = Field(
         min_length=1,
@@ -64,6 +71,7 @@ class RemindParams(_Params):
     until: date | None = _UNTIL
     times: int | None = _TIMES
     goal: int | None = _GOAL
+    people: list[int] = _PEOPLE
 
 
 class TaskParams(_Params):
@@ -96,6 +104,7 @@ class TaskParams(_Params):
         ),
     )
     goal: int | None = _GOAL
+    people: list[int] = _PEOPLE
 
 
 class ScheduledOut(BaseModel):
@@ -216,6 +225,7 @@ def schedule_tools(
                 ends_on=p.until,
                 max_runs=p.times,
                 goal=p.goal,
+                people=p.people,
             )
         except ScheduleRefusedError as exc:
             raise ValueError(str(exc)) from None
@@ -251,6 +261,7 @@ def schedule_tools(
                 max_runs=p.times,
                 stop_when=p.stop_when,
                 goal=p.goal,
+                people=p.people,
             )
         except ScheduleRefusedError as exc:
             raise ValueError(str(exc)) from None

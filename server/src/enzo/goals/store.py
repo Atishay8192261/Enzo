@@ -41,6 +41,7 @@ from enzo.memory.guard import secret_reason
 from enzo.paths import shown
 from enzo.schedule.recurrence import local_zone, zone
 from enzo.schedule.store import Job, Schedule
+from enzo.store.links import UnknownPersonError, link_people
 from enzo.store.schema import Conversation, GoalEventRow, GoalRow, GoalStepRow, JobRow
 
 log = logging.getLogger("enzo.goals")
@@ -153,10 +154,11 @@ class Goals:
         steps: Sequence[str] = (),
         due_on: date | None = None,
         path: str | None = None,
+        people: Sequence[int] = (),
     ) -> Goal:
         title = _words(title, "A goal needs a title: what is the user working toward?")
         texts = [_words(s, "A step needs words.") for s in steps]
-        folder = _folder(path)
+        folder = workspace_folder(path)
         if len(texts) > MAX_STEPS:
             msg = f"At most {MAX_STEPS} steps: keep the ones that matter."
             raise GoalRefusedError(msg)
@@ -181,6 +183,10 @@ class Goals:
             for n, text in enumerate(texts, start=1):
                 session.add(GoalStepRow(goal_id=row.id, position=n, text=text))
             session.add(_event(row.id, "created"))
+            try:
+                await link_people(session, people, goal_id=row.id)
+            except UnknownPersonError as exc:
+                raise GoalRefusedError(str(exc)) from None
             made = row.id
         log.info("goal.created", extra={"goal": made, "steps": len(texts), "due": bool(due_on)})
         await self._write_file()
@@ -202,7 +208,7 @@ class Goals:
         if not done and not new:
             msg = "Nothing to record: give the steps done, or the steps to add."
             raise GoalRefusedError(msg)
-        proof = _evidence(evidence, basis, source, happened_on, done=True) if done else None
+        proof = checked_evidence(evidence, basis, source, happened_on, done=True) if done else None
         if basis == "timeline_ended" and done:
             msg = "A step is done when the user confirms it or a check shows it, not by a date."
             raise GoalRefusedError(msg)
@@ -248,7 +254,7 @@ class Goals:
         today: date | None = None,
     ) -> Closed:
         """Close a goal on evidence, and stop every check-in linked to it."""
-        proof = _evidence(evidence, basis, source, happened_on, done=outcome == "done")
+        proof = checked_evidence(evidence, basis, source, happened_on, done=outcome == "done")
         async with self._lock, self._sessions.begin() as session:
             row = await _open(session, goal_id)
             if basis == "timeline_ended":
@@ -468,7 +474,7 @@ def _event(goal_id: int, change: str, **fields: object) -> GoalEventRow:
     )
 
 
-def _evidence(
+def checked_evidence(
     evidence: str | None,
     basis: Basis | None,
     source: str | None,
@@ -513,7 +519,7 @@ def _words(text: str, empty: str) -> str:
     return words
 
 
-def _folder(path: str | None) -> str | None:
+def workspace_folder(path: str | None) -> str | None:
     """Where its work lives, relative to the user's Enzo folder; never outside it."""
     if path is None or not path.strip():
         return None

@@ -1,6 +1,7 @@
 """Tier 3 memory: search by meaning over what Enzo knows (spec §6.3, ADR 0030).
 
-1. **Chunk** memories, goals, past chats (a turn at a time) and stored long texts (``chunking``).
+1. **Chunk** memories, goals, people, tracked items, past chats (a turn at a time) and stored long
+   texts (``chunking``).
 2. **Embed** each chunk with the swappable embedding model, in the background: new ones as they
    are written, older ones (a backfill) when the model first becomes ready, and all of them again
    when the model changes (each vector keeps the id of the model that made it).
@@ -35,13 +36,16 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.brain.models import Message
+from enzo.people.records import KIND_WORDS
 from enzo.semantic.chunking import (
     STORED_PIECES,
     Piece,
     Saved,
     goal_text,
     memory_text,
+    person_text,
     split,
+    tracked_text,
     turns,
 )
 from enzo.semantic.embedder import Embedder, EmbedderNotReadyError, State
@@ -53,15 +57,21 @@ from enzo.store.schema import (
     GoalStepRow,
     MemoryRow,
     MessageRow,
+    PersonAliasRow,
+    PersonFactRow,
+    PersonRow,
+    TrackedItemRow,
 )
 
 log = logging.getLogger("enzo.semantic")
 
-type Source = Literal["memory", "goal", "turn", "stored"]
+type Source = Literal["memory", "goal", "person", "tracked", "turn", "stored"]
 #: recall: what rides with a message unasked (precise: higher bars, close to the best hit).
 #: search: what the brain looks for itself (it asked, and it checks what it gets).
 type Mode = Literal["recall", "search"]
-SOURCES: tuple[Source, ...] = ("memory", "goal", "turn", "stored")
+SOURCES: tuple[Source, ...] = ("memory", "goal", "person", "tracked", "turn", "stored")
+#: Records written moments ago are chunked and embedded before a search (they are small).
+RECORDS: tuple[Source, ...] = ("memory", "goal", "person", "tracked")
 
 #: Reciprocal rank fusion's constant (Cormack, Clarke and Büttcher 2009): 60, as in the paper.
 RRF_K = 60
@@ -81,7 +91,7 @@ CATCH_UP = 64
 
 _PRIORITY = case(
     (ChunkRow.source == "memory", 0),
-    (ChunkRow.source == "goal", 1),
+    (ChunkRow.source.in_(["goal", "person", "tracked"]), 1),
     (ChunkRow.source == "turn", 2),
     else_=3,
 )
@@ -99,6 +109,8 @@ class Hit:
     similarity: float | None
     memory_id: int | None = None
     goal_id: int | None = None
+    person_id: int | None = None
+    tracked_id: int | None = None
     conversation_id: uuid.UUID | None = None
     #: The chat's title, when it has one.
     chat: str | None = None
@@ -223,6 +235,12 @@ class SemanticIndex:
         if "goal" in sources:
             async with self._locks["goal"], self._sessions.begin() as session:
                 await _chunk_goals(session, done)
+        if "person" in sources:
+            async with self._locks["person"], self._sessions.begin() as session:
+                await _chunk_people(session, done)
+        if "tracked" in sources:
+            async with self._locks["tracked"], self._sessions.begin() as session:
+                await _chunk_tracked(session, done)
         if "turn" in sources:
             async with self._locks["turn"]:
                 await self._chunk_turns(done)
@@ -338,8 +356,8 @@ class SemanticIndex:
         return len(waiting)
 
     async def catch_up(self, sources: Collection[Source]) -> None:
-        """Memories and goals written moments ago: chunked and embedded before a search."""
-        quick = [s for s in sources if s in ("memory", "goal")]
+        """Records written moments ago: chunked and embedded before a search."""
+        quick = [s for s in sources if s in RECORDS]
         if not quick:
             return
         await self._chunk(Pass(), quick)
@@ -483,11 +501,9 @@ class SemanticIndex:
                     .where(ChunkRow.id == chunk_id)
                 )
             ).first()
-            if found is None:
+            if found is None or found[2] is not None:  # gone, or its chat is in the trash
                 return None
-            chunk, title, archived = found
-            if archived is not None:
-                return None
+            chunk, title, _archived = found
             hit = Hit(
                 source=chunk.source,  # type: ignore[arg-type]  # the table's check
                 text=chunk.text,
@@ -495,6 +511,8 @@ class SemanticIndex:
                 similarity=similarity,
                 memory_id=chunk.memory_id,
                 goal_id=chunk.goal_id,
+                person_id=chunk.person_id,
+                tracked_id=chunk.tracked_id,
                 conversation_id=chunk.conversation_id,
                 chat=title,
                 seq_from=chunk.seq_from,
@@ -506,6 +524,9 @@ class SemanticIndex:
                 return await _check_memory(session, chunk, hit)
             if chunk.source == "goal":
                 return await _check_goal(session, chunk, hit)
+            if chunk.source in ("person", "tracked"):
+                words = _people_words if chunk.source == "person" else _tracked_words
+                return _check_record(chunk, hit, await words(session))
             if chunk.source == "turn":
                 return await _check_turn(session, chunk, hit)
         return await asyncio.to_thread(_check_stored, self._stored, chunk, hit)
@@ -620,6 +641,8 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
     happened_at: datetime,
     memory_id: int | None = None,
     goal_id: int | None = None,
+    person_id: int | None = None,
+    tracked_id: int | None = None,
     conversation_id: uuid.UUID | None = None,
     seq_from: int | None = None,
     seq_to: int | None = None,
@@ -649,6 +672,8 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
             "part": part,
             "memory_id": memory_id,
             "goal_id": goal_id,
+            "person_id": person_id,
+            "tracked_id": tracked_id,
             "conversation_id": conversation_id,
             "seq_from": seq_from,
             "seq_to": seq_to,
@@ -727,6 +752,80 @@ async def _chunk_goals(session: AsyncSession, done: Pass) -> None:
             happened_at=created,
             goal_id=goal_id,
         )
+
+
+async def _people_words(session: AsyncSession) -> dict[int, tuple[str, datetime]]:
+    """Everyone in words, from their current facts (ties either way)."""
+    names = {p.id: p for p in await session.scalars(select(PersonRow))}
+    aliases: dict[int, list[str]] = defaultdict(list)
+    for a in await session.scalars(select(PersonAliasRow).order_by(PersonAliasRow.id)):
+        aliases[a.person_id].append(a.alias)
+    lines: dict[int, list[str]] = defaultdict(list)
+    for f in await session.scalars(
+        select(PersonFactRow)
+        .where(PersonFactRow.status == "active")
+        .order_by(PersonFactRow.created_at, PersonFactRow.id)
+    ):
+        if f.kind == "tie" and f.other_id in names:
+            sentence = f"{names[f.person_id].name} is {names[f.other_id].name}'s {f.text}"
+            lines[f.person_id].append(sentence)
+            lines[f.other_id].append(sentence)
+        else:
+            label = {"relation": "Relation to the user", "other": "Note"}.get(
+                f.kind, f.kind.capitalize()
+            )
+            lines[f.person_id].append(f"{label}: {f.text}")
+    return {
+        pid: (person_text(p.name, aliases[pid], lines[pid]), p.created_at)
+        for pid, p in names.items()
+    }
+
+
+async def _tracked_words(session: AsyncSession) -> dict[int, tuple[str, datetime]]:
+    names = {p.id: p.name for p in await session.scalars(select(PersonRow))}
+    out: dict[int, tuple[str, datetime]] = {}
+    for t in await session.scalars(select(TrackedItemRow)):
+        alone, with_person = KIND_WORDS[t.kind]
+        who = names.get(t.person_id) if t.person_id is not None else None
+        what = with_person.format(who=who) if who else alone
+        out[t.id] = (tracked_text(t.title, what, t.status, t.due_on, t.remains), t.created_at)
+    return out
+
+
+async def _chunk_people(session: AsyncSession, done: Pass) -> None:
+    for person_id, (words, created) in (await _people_words(session)).items():
+        done.chunked += await _replace(
+            session,
+            key=f"person:{person_id}",
+            source="person",
+            pieces=split(words),
+            happened_at=created,
+            person_id=person_id,
+        )
+
+
+async def _chunk_tracked(session: AsyncSession, done: Pass) -> None:
+    for item_id, (words, created) in (await _tracked_words(session)).items():
+        done.chunked += await _replace(
+            session,
+            key=f"tracked:{item_id}",
+            source="tracked",
+            pieces=split(words),
+            happened_at=created,
+            tracked_id=item_id,
+        )
+
+
+def _check_record(chunk: ChunkRow, hit: Hit, now: dict[int, tuple[str, datetime]]) -> Hit | None:
+    """A person's or a tracked item's words now (a fact may have been corrected since)."""
+    record = chunk.person_id if chunk.source == "person" else chunk.tracked_id
+    found = now.get(record) if record is not None else None
+    if found is None:
+        return None
+    pieces = split(found[0])
+    if chunk.part >= len(pieces):
+        return None
+    return replace(hit, text=pieces[chunk.part].text)
 
 
 async def _check_memory(session: AsyncSession, chunk: ChunkRow, hit: Hit) -> Hit | None:

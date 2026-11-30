@@ -19,6 +19,7 @@
 
 import asyncio
 import logging
+import os
 import re
 import tempfile
 from collections.abc import Sequence
@@ -348,9 +349,7 @@ class People:
         out = {p.id: p for p in mentioned(query, everyone)}
         words = _content_words(query)
         for p in everyone:
-            text = " ".join(
-                [*p.names, p.relation or "", *(f.text for f in p.facts)]
-            ).casefold()
+            text = " ".join([*p.names, p.relation or "", *(f.text for f in p.facts)]).casefold()
             if words and all(w in text for w in words):
                 out.setdefault(p.id, p)
         for p in await self._by_meaning(query, everyone, "search"):
@@ -539,7 +538,7 @@ async def _links(session: AsyncSession, only: int | None) -> dict[int, list[Link
                     "reminder" if job.kind == "reminder" else "task",
                     job.id,
                     job.text,
-                    describe(first, job.repeat, job.every),  # type: ignore[arg-type]
+                    describe(first, job.repeat, job.every),
                     f"{nxt:%a %-d %b %H:%M}" if nxt else None,
                     link.days_before,
                 )
@@ -611,8 +610,9 @@ class _Note:
         self.said_by = said_by
         self.today = today
         self.done = _Done()
+        self._new: list[PersonFactRow] = []
 
-    async def run(  # noqa: PLR0913 - the parts of one change
+    async def run(
         self,
         person: int | str | None,
         name: str | None,
@@ -638,6 +638,8 @@ class _Note:
             await self._fact(row.id, fact, everyone)
         for tie in ties:
             await self._tie(row, tie, everyone)
+        await self.session.flush()
+        self.done.added = [r.id for r in self._new]
         count = sum(len(p.facts) for p in everyone if p.id == row.id) + len(self.done.added)
         if count > MAX_FACTS:
             msg = f"At most {MAX_FACTS} facts about one person: keep the ones that matter."
@@ -660,7 +662,9 @@ class _Note:
                     "name to tell them apart."
                 )
                 raise PeopleRefusedError(msg)
-            row = PersonRow(name=name, conversation_id=current_conversation(), turn_id=turn_var.get())
+            row = PersonRow(
+                name=name, conversation_id=current_conversation(), turn_id=turn_var.get()
+            )
             self.session.add(row)
             await self.session.flush()
             self.done.created = True
@@ -676,7 +680,9 @@ class _Note:
             found.name, found.named_at = name, datetime.now(UTC)
         return found
 
-    async def _aliases(self, row: PersonRow, aliases: Sequence[str], people: Sequence[Person]) -> None:
+    async def _aliases(
+        self, row: PersonRow, aliases: Sequence[str], people: Sequence[Person]
+    ) -> None:
         now = [p for p in people if p.id == row.id]
         have = {n.casefold() for p in now for n in p.names} | {row.name.casefold()}
         for alias in aliases:
@@ -774,7 +780,9 @@ class _Note:
         if current is not None:
             await self._retire(current)
         self._add(
-            row.id, NewFact("tie", tie.relation), replaces=current.id if current else None,
+            row.id,
+            NewFact("tie", tie.relation),
+            replaces=current.id if current else None,
             other=other.id,
         )
         await self.session.flush()
@@ -810,19 +818,7 @@ class _Note:
             turn_id=turn_var.get(),
         )
         self.session.add(row)
-        self._pending.append(row)
-
-    @property
-    def _pending(self) -> list[PersonFactRow]:
-        return self._rows
-
-    async def flushed(self) -> None:  # pragma: no cover - kept for symmetry
-        await self.session.flush()
-
-    _rows: list[PersonFactRow]
-
-    def __init_subclass__(cls) -> None:  # pragma: no cover
-        super().__init_subclass__()
+        self._new.append(row)
 
 
 async def _forget_fact(session: AsyncSession, fact_id: int) -> int:
@@ -982,9 +978,6 @@ class _Edit:
             row = self.after.get(row.id)
         return row
 
-    def _names(self, person_id: int) -> set[str]:  # type: ignore[override]
-        raise NotImplementedError  # pragma: no cover - replaced below
-
     # -- who each heading is
 
     async def _assign(self) -> None:
@@ -1030,12 +1023,12 @@ class _Edit:
 
     # -- names
 
-    async def _names(self, person_id: int, sections: list[Section]) -> None:  # type: ignore[no-redef]
+    async def _names(self, person_id: int, sections: list[Section]) -> None:
         row = self.people[person_id]
         numbered = next((s for s in sections if s.id is not None), sections[0])
         wanted = numbered.name
         renamed_since = self.written_at is not None and row.named_at > self.written_at
-        if wanted and wanted != row.name and not renamed_since and row.turn_id != "__new__":
+        if wanted and wanted != row.name and not renamed_since:
             reason = secret_reason(wanted)
             clash = self._clash(wanted, person_id)
             if reason:
@@ -1087,7 +1080,11 @@ class _Edit:
             if pid != person_id and row.name.casefold() == key:
                 return pid
         return next(
-            (a.person_id for a in self.aliases if a.person_id != person_id and a.alias.casefold() == key),
+            (
+                a.person_id
+                for a in self.aliases
+                if a.person_id != person_id and a.alias.casefold() == key
+            ),
             None,
         )
 
@@ -1141,7 +1138,7 @@ class _Edit:
 
     def _same(self, line: FactLine, row: PersonFactRow) -> bool:
         if line.kind != row.kind:
-            return line.kind == "other" and row.kind == "tie" and False
+            return False
         if row.kind == "birthday":
             return line.birthday is not None and (
                 line.birthday.month,
@@ -1167,32 +1164,12 @@ class _Edit:
                 other = self._other(line)
                 if other is None or other == person_id:
                     kind, text = "other", line.raw  # "Head of: marketing" is a note
-            reason = secret_reason(text)
-            name = self.people[person_id].name
-            if reason:
-                what = "changed" if old is not None else "added"
-                self.note(
-                    f"a line you {what} for {name} was not saved: {reason}, and Enzo never keeps "
-                    "those." + (" That fact stays as it was." if old is not None else "")
-                )
-                if old is not None:
-                    self.stands.add(old.id)
+            if self._refused(old, person_id, text):
                 continue
-            replaces = old
-            if kind in SINGLE or kind == "tie":
-                current = self._current_of(person_id, kind, other)
-                if current is not None and current is not old:
-                    if old is None and current.id in self.stands:
-                        label = "relation" if kind == "relation" else kind
-                        self.note(
-                            f"{name} had two lines for one {label}: Enzo kept the one you added."
-                        )
-                    if old is not None:
-                        old.status = "replaced"
-                    replaces = current
+            replaces = self._replacing(old, person_id, kind, other)
             if replaces is not None:
                 replaces.status = "replaced"
-                await self.session.flush()
+                await self.session.flush()  # before its successor: one current birthday
             if old is not None:
                 self.edits.changed += 1
             else:
@@ -1217,7 +1194,40 @@ class _Edit:
             if replaces is not None:
                 self.after[replaces.id] = row
             if born is not None:
-                await _move_birthday(self.session, person_id, name, born)
+                await _move_birthday(self.session, person_id, self.people[person_id].name, born)
+
+    def _refused(self, old: PersonFactRow | None, person_id: int, text: str) -> bool:
+        """A secret is never kept: the line is not saved, and a changed fact stays as it was."""
+        reason = secret_reason(text)
+        if not reason:
+            return False
+        what = "changed" if old is not None else "added"
+        self.note(
+            f"a line you {what} for {self.people[person_id].name} was not saved: {reason}, and "
+            "Enzo never keeps those." + (" That fact stays as it was." if old is not None else "")
+        )
+        if old is not None:
+            self.stands.add(old.id)
+        return True
+
+    def _replacing(
+        self, old: PersonFactRow | None, person_id: int, kind: str, other: int | None
+    ) -> PersonFactRow | None:
+        """The fact a line replaces: the one it changed, or the one relation, birthday or tie
+        the person already has (never two truths)."""
+        if kind not in SINGLE and kind != "tie":
+            return old
+        current = self._current_of(person_id, kind, other)
+        if current is None or current is old:
+            return old
+        if old is None and current.id in self.stands:
+            self.note(
+                f"{self.people[person_id].name} had two lines for one {kind}: Enzo kept the one "
+                "you added."
+            )
+        if old is not None:
+            old.status = "replaced"
+        return current
 
     def _current_of(self, person_id: int, kind: str, other: int | None) -> PersonFactRow | None:
         return next(
@@ -1327,8 +1337,6 @@ def _write_whole(path: Path, body: str) -> _Seen:
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".people-", suffix=".tmp")
     try:
         # mkstemp makes the file readable by the user only: personal details stay theirs.
-        import os  # noqa: PLC0415 - only the writer needs it
-
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(body)
         os.replace(temp, path)

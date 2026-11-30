@@ -28,6 +28,15 @@ LABELS: dict[FactKind, str] = {
 }
 #: The order facts are shown in.
 ORDER: tuple[FactKind, ...] = ("relation", "birthday", "likes", "food", "contact", "other", "tie")
+#: How each kind reads, with the person when there is one: "lent to Sam", "you owe Priya".
+KIND_WORDS: dict[str, tuple[str, str]] = {
+    "lent": ("lent", "lent to {who}"),
+    "borrowed": ("borrowed", "borrowed from {who}"),
+    "owed_to_me": ("owed to you", "{who} owes you"),
+    "i_owe": ("you owe", "you owe {who}"),
+    "waiting_for": ("waiting for", "waiting on {who}"),
+    "other": ("tracking", "with {who}"),
+}
 #: Where a fact was learned when the user wrote it in People.md by hand, not in a chat run.
 HAND_EDIT = "People.md"
 
