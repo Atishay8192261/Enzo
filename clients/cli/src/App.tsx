@@ -9,6 +9,7 @@ import {
   type HelpersClient,
   type ImagesClient,
   type MemoryClient,
+  type PeopleClient,
   type PrivacyClient,
   type ScheduleClient,
   type Start,
@@ -89,6 +90,8 @@ export const PALETTE: Choice[] = [
   { label: "Lift a privacy rule", description: "asks first", value: "/privacy lift" },
   { label: "Goals", description: "what you are working toward", value: "/goals" },
   { label: "Finished goals", description: "done or given up", value: "/goals done" },
+  { label: "People", description: "the people in your life Enzo knows", value: "/people" },
+  { label: "Tracked", description: "lent, borrowed, owed, waited for", value: "/tracked" },
   { label: "Scheduled", description: "reminders and tasks still to come", value: "/scheduled" },
   { label: "Cancel a reminder, task or watch", description: "asks first", value: "/cancel" },
   { label: "Watches", description: "what Enzo watches for a change", value: "/watches" },
@@ -182,6 +185,7 @@ export function App({
     MemoryClient &
     ScheduleClient &
     GoalsClient &
+    PeopleClient &
     PrivacyClient &
     HelpersClient &
     ImagesClient;

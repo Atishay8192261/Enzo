@@ -100,7 +100,7 @@ export interface Scheduled {
   /** "every weekday at 09:00, until 1 Dec 2026". */
   schedule: string;
   timezone: string;
-  repeat: "once" | "hourly" | "daily" | "weekdays" | "weekly" | "monthly";
+  repeat: "once" | "hourly" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
   ends_on: string | null;
   runs: number;
   /** A task: when it is done (its runs stay quiet until then). */
@@ -205,6 +205,78 @@ export interface Goal {
 export interface GoalList {
   goals: Goal[];
   /** Where the read-only copy is, as the user types it: ~/Enzo/Goals.md. */
+  file: string | null;
+}
+
+/** One thing Enzo knows about someone, with where it came from (spec §6.5). */
+export interface PersonFact {
+  id: number;
+  kind: "relation" | "birthday" | "likes" | "food" | "contact" | "other" | "tie";
+  /** "Likes: dark chocolate", "Sister of: Sam". */
+  line: string;
+  text: string;
+  said_by: "user" | "inferred";
+  happened_on: string | null;
+  learned_at: string;
+  chat: string | null;
+  conversation_id: string | null;
+  /** "you said, 20 Nov 2026, in “Gift ideas”". */
+  source: string;
+}
+
+/** A goal, reminder or task about someone. */
+export interface PersonLink {
+  kind: "goal" | "reminder" | "task";
+  id: number;
+  text: string;
+  /** A goal's status, or a reminder's schedule in words. */
+  status: string;
+  next: string | null;
+}
+
+/** Something the user lent, borrowed, owes, is owed or waits for (spec §6.4). */
+export interface TrackedItem {
+  id: number;
+  title: string;
+  kind: "lent" | "borrowed" | "owed_to_me" | "i_owe" | "waiting_for" | "other";
+  /** "lent to Sam". */
+  what: string;
+  status: "open" | "done" | "dropped";
+  due_on: string | null;
+  /** "Sat 5 Dec 2026". */
+  due: string | null;
+  remains: string | null;
+  folder: string | null;
+  person_id: number | null;
+  person: string | null;
+  created_at: string;
+  closed_at: string | null;
+  chat: string | null;
+  /** Why it was closed: "you confirmed, 28 Nov 2026: Sam returned it". */
+  closing: string | null;
+}
+
+/** Someone in the user's life (spec §6.4, ADR 0036). */
+export interface Person {
+  id: number;
+  name: string;
+  aliases: string[];
+  relation: string | null;
+  /** "14 March". */
+  birthday: string | null;
+  facts: PersonFact[];
+  /** Ties either way: "Priya is Sam's sister". */
+  ties: string[];
+  links: PersonLink[];
+  tracked: TrackedItem[];
+  created_at: string;
+  chat: string | null;
+  added_by_hand: boolean;
+}
+
+export interface PeopleList {
+  people: Person[];
+  /** Where the readable copy is, as the user types it: ~/Enzo/People.md. */
   file: string | null;
 }
 
@@ -637,6 +709,22 @@ export class GatewayClient {
   /** Open goals (due soonest first), or closed ones (done and given up, newest first). */
   goals(which: "open" | "closed" = "open"): Promise<GoalList> {
     return this.#json("GET", `/goals?which=${which}`) as Promise<GoalList>;
+  }
+
+  /** Everyone Enzo knows, by name, with their open tracked items. */
+  people(): Promise<PeopleList> {
+    return this.#json("GET", "/people") as Promise<PeopleList>;
+  }
+
+  /** One person with every fact and where it came from, ties, links and tracked items. */
+  person(id: number): Promise<Person> {
+    return this.#json("GET", `/people/${id}`) as Promise<Person>;
+  }
+
+  /** Open tracked items (due soonest first), or closed ones (newest first). */
+  async tracked(which: "open" | "closed" = "open"): Promise<TrackedItem[]> {
+    const out = (await this.#json("GET", `/tracked?which=${which}`)) as { items: TrackedItem[] };
+    return out.items;
   }
 
   conversation(id: string): Promise<Conversation> {

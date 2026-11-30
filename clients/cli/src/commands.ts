@@ -9,6 +9,7 @@ import {
   type GoalsClient,
   type HelpersClient,
   type MemoryClient,
+  type PeopleClient,
   type PrivacyClient,
   resolveChoice,
   type ScheduleClient,
@@ -19,9 +20,12 @@ import type {
   GoogleAccess,
   Helper,
   MemoryList,
+  PeopleList,
+  Person,
   PrivacyRule,
   Remembered,
   Scheduled,
+  TrackedItem,
   Watch,
   WatchCheck,
 } from "@enzo/sdk";
@@ -56,6 +60,7 @@ export interface CommandContext {
     MemoryClient &
     ScheduleClient &
     GoalsClient &
+    PeopleClient &
     PrivacyClient &
     HelpersClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
@@ -418,6 +423,30 @@ const COMMANDS: Record<string, Command> = {
       return goalsReply(await ctx.client.goals(done ? "closed" : "open"), done);
     },
   },
+  "/people": {
+    usage: "/people [name]",
+    summary: "the people in your life Enzo knows, and what it knows about one",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const list = await ctx.client.people();
+      if (!arg) return peopleReply(list);
+      const found = findPerson(list, arg);
+      if (typeof found === "string") return error(found);
+      return personReply(await ctx.client.person(found.id), list.file);
+    },
+  },
+  "/tracked": {
+    usage: "/tracked [done]",
+    summary: "what you lent, borrowed, owe, are owed or wait for (done: settled ones)",
+    args: 0,
+    also: ["done"],
+    async run(ctx, which) {
+      const done = which === "done";
+      return trackedReply(await ctx.client.tracked(done ? "closed" : "open"), done);
+    },
+  },
   "/scheduled": scheduledCommand,
   "/reminders": { ...scheduledCommand, usage: "/reminders", hidden: true },
   "/tasks": { ...scheduledCommand, usage: "/tasks", hidden: true },
@@ -541,7 +570,7 @@ export async function runCommand(line: string, ctx: CommandContext): Promise<Rep
   if (!command) return error(`Unknown command: ${name}. Type / to see the commands.`);
   const joined = args.join(" ");
   if (command.rest) {
-    if (!joined) return error(`Usage: ${command.usage}`);
+    if (!joined && !command.optional) return error(`Usage: ${command.usage}`);
     return safely(() => command.run(ctx, joined));
   }
   const allowed = command.also?.includes(joined) ?? false;
@@ -757,5 +786,117 @@ export function scheduledReply(all: Scheduled[], watches: Watch[] = []): Reply {
     lines.push("Watches", ...watches.flatMap(watchLines));
   }
   lines.push("", "To change one, just tell Enzo. /cancel removes one.");
+  return lines.join("\n");
+}
+
+/** Someone by number ("2", "#2") or by a name or other name; or why not. */
+export function findPerson({ people }: PeopleList, asked: string): Person | string {
+  const wanted = asked.trim().replace(/^#/, "");
+  const id = Number(wanted);
+  if (Number.isInteger(id) && id > 0) {
+    return (
+      people.find((p) => p.id === id) ??
+      `Enzo knows no one numbered #${id}. /people lists everyone.`
+    );
+  }
+  const key = wanted.toLocaleLowerCase();
+  const named = people.filter((p) =>
+    [p.name, ...p.aliases].some((n) => n.toLocaleLowerCase() === key),
+  );
+  const found =
+    named.length > 0
+      ? named
+      : people.filter((p) => p.name.toLocaleLowerCase().split(/\s+/)[0] === key);
+  if (found.length === 1) return found[0] as Person;
+  if (found.length > 1) {
+    return `More than one person is called ${wanted}: ${found.map((p) => `#${p.id}`).join(", ")}.`;
+  }
+  return `Enzo knows no one called ${wanted}. /people lists everyone.`;
+}
+
+/** A person's first line: "Priya (your sister) · #2". */
+function personLine(p: Person): string {
+  const who = p.relation ? ` (your ${p.relation})` : "";
+  return `• ${p.name}${who} · #${p.id}`;
+}
+
+/** What /people shows: everyone, with a few words each, and how to open one. */
+export function peopleReply({ people, file }: PeopleList): Reply {
+  if (people.length === 0) {
+    return [
+      "Enzo knows no one in your life yet. Tell it, like “my sister Priya is vegetarian”",
+      "or “Sam is my manager; his birthday is 2 June”.",
+    ].join("\n");
+  }
+  const lines = ["People in your life"];
+  for (const p of people) {
+    lines.push(personLine(p));
+    const about = [
+      ...(p.aliases.length > 0 ? [`also ${p.aliases.join(", ")}`] : []),
+      ...(p.birthday ? [`birthday ${p.birthday}`] : []),
+      `${p.facts.length} fact${p.facts.length === 1 ? "" : "s"}`,
+      ...(p.tracked.length > 0 ? [`${p.tracked.length} tracked`] : []),
+    ];
+    lines.push(`  ${about.join(" · ")}`);
+  }
+  lines.push(
+    "",
+    "/people <name> shows what Enzo knows about someone.",
+    ...(file ? ["Your copy:", file] : []),
+  );
+  return lines.join("\n");
+}
+
+/** What /people <name> shows: every fact with where it came from, ties, links, tracked. */
+export function personReply(p: Person, file: string | null = null): Reply {
+  const lines = [`${p.name}${p.relation ? ` (your ${p.relation})` : ""} · #${p.id}`];
+  if (p.aliases.length > 0) lines.push(`Also called: ${p.aliases.join(", ")}`);
+  for (const f of p.facts) {
+    if (f.kind === "relation") continue;
+    lines.push(`• ${f.line}`, `  ${f.source} · #${f.id}`);
+  }
+  for (const t of p.ties.filter(
+    (t) => !p.facts.some((f) => f.kind === "tie" && t.endsWith(f.text)),
+  )) {
+    lines.push(`• ${t}`);
+  }
+  for (const l of p.links) {
+    lines.push(
+      `• ${l.kind[0]?.toUpperCase()}${l.kind.slice(1)}: ${l.text} (${l.status}${l.next ? `, next ${l.next}` : ""})`,
+    );
+  }
+  for (const t of p.tracked)
+    lines.push(`• Tracked: ${t.title} (${t.status === "open" ? t.what : t.status})`);
+  if (lines.length === 1) lines.push("Nothing else known yet.");
+  lines.push("", "To change something, just tell Enzo" + (file ? `, or edit ${file}.` : "."));
+  return lines.join("\n");
+}
+
+/** What /tracked shows: open items soonest first (or settled ones, with why). */
+export function trackedReply(items: TrackedItem[], done = false): Reply {
+  if (items.length === 0) {
+    return done
+      ? "Nothing settled yet."
+      : [
+          "Nothing tracked. Tell Enzo, like “Sam borrowed my blue jacket” or “I'm waiting for",
+          "a refund from Acme”. /tracked done lists settled ones.",
+        ].join("\n");
+  }
+  const lines = [done ? "Settled and dropped" : "What you're keeping track of"];
+  for (const t of items) {
+    lines.push(`• ${t.title} · #${t.id}`);
+    if (done) {
+      if (t.closing) lines.push(`  ${t.closing}`);
+      continue;
+    }
+    const about = [t.what, ...(t.due ? [`due ${t.due}`] : []), ...(t.remains ? [t.remains] : [])];
+    lines.push(`  ${about.join(" · ")}`);
+  }
+  lines.push(
+    "",
+    done
+      ? "To track one again, just tell Enzo."
+      : "When one is settled, just tell Enzo. /tracked done lists settled ones.",
+  );
   return lines.join("\n");
 }

@@ -9,6 +9,7 @@ import type {
   HelpersClient,
   ImagesClient,
   MemoryClient,
+  PeopleClient,
   PrivacyClient,
   ScheduleClient,
   Start,
@@ -149,6 +150,7 @@ export type Client = ChatClient &
   PrivacyClient &
   ScheduleClient &
   GoalsClient &
+  PeopleClient &
   HelpersClient &
   ImagesClient;
 
@@ -221,6 +223,11 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     deleteConversation: mock(async () => {}),
     memories: async () => ({ memories: [], file: "~/Enzo/Memory.md" }),
     goals: async () => ({ goals: [], file: "~/Enzo/Goals.md" }),
+    people: async () => ({ people: [], file: "~/Enzo/People.md" }),
+    person: mock(async () => {
+      throw new Error("no person");
+    }),
+    tracked: async () => [],
     scheduled: async () => [],
     cancelScheduled: mock(async () => {}),
     conversationScheduled: async () => [],
