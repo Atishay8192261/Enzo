@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import httpx2
 
@@ -54,14 +55,20 @@ def current_platform() -> str:
     return target
 
 
-def release_assets() -> dict[str, Asset] | None:
-    """The binaries this package was released with, or None for a copy not built as a release."""
+def release_meta() -> dict[str, Any] | None:
+    """What the release workflow pinned in this package, or None for a copy not built as one."""
     try:
         raw = (resources.files("enzo") / "_release.json").read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    meta = json.loads(raw)
-    if meta.get("version") != __version__:
+    meta: dict[str, Any] = json.loads(raw)
+    return meta if meta.get("version") == __version__ else None
+
+
+def release_assets() -> dict[str, Asset] | None:
+    """The binaries this package was released with, or None for a copy not built as a release."""
+    meta = release_meta()
+    if meta is None:
         return None
     return {target: Asset(**asset) for target, asset in meta["tui"].items()}
 

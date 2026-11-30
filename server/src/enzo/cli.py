@@ -485,6 +485,7 @@ def doctor() -> int:
         _check_web_app(),
         _check_folders(),
         _check_vault(),
+        _check_database(),
         _check_search(),
         _check_gateway(),
         _check_log(),
@@ -660,6 +661,28 @@ def _check_vault() -> tuple[str, str]:
         return BAD, f"Credential vault: {exc}"
     kind = "encrypted file" if isinstance(vault, EncryptedFileVault) else "system keychain"
     return OK, f"Credential vault: {kind}"
+
+
+def _check_database() -> tuple[str, str]:
+    """Which pgvector the database uses, and for the bundled one whether it is Enzo's portable
+    build (the wheel's own can crash Postgres on another processor; ADR 0016)."""
+    from enzo import bundled_vector  # noqa: PLC0415
+
+    if os.environ.get("ENZO_DATABASE_URL"):
+        return OK, "Database: your own Postgres (ENZO_DATABASE_URL), with its own pgvector"
+    try:
+        status = bundled_vector.inspect(bundled_vector.bundled())
+    except bundled_vector.PgvectorError as exc:
+        return BAD, f"Database: {exc} Reinstall Enzo: {INSTALL}"
+    where = f"Database: bundled Postgres {bundled_vector.POSTGRES}"
+    if status.state == "portable":
+        return OK, f"{where} · {status.detail}"
+    words = "until then search by meaning is off (Enzo finds things by their words)"
+    if status.state == "pending":
+        return NOTE, f"{where} · {status.detail}; {words}"
+    if status.state == "source":
+        return NOTE, f"{where} · pgvector off: {status.detail}"
+    return BAD, f"{where} · pgvector off: {status.detail}"
 
 
 def _check_search() -> tuple[str, str]:
