@@ -786,8 +786,7 @@ class WorkflowNoticeRow(Base):
     __tablename__ = "workflow_notices"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('started', 'waiting', 'resumed', 'done', 'failed', 'stopped', "
-            "'interrupted')",
+            "kind IN ('started', 'waiting', 'resumed', 'done', 'failed', 'stopped', 'interrupted')",
             name="kind",
         ),
     )

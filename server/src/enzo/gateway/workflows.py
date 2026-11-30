@@ -257,7 +257,8 @@ def _plan_step(s: Step) -> PlanStepOut:
 
 async def _run(w: Workflows, r: Run, rows: list[StepRun] | None = None) -> RunOut:
     steps = rows if rows is not None else await w.store.steps(r.id)
-    costs = [s.used.cost_usd for s in steps if s.status != "skipped"]
+    # Only steps that ended carry their cost: one still at work is not an unknown cost.
+    costs = [s.used.cost_usd for s in steps if s.finished and s.status != "skipped"]
     return RunOut(
         id=r.id,
         workflow=r.workflow,

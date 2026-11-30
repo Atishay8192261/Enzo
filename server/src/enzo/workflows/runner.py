@@ -438,7 +438,7 @@ class Workflows:
     def _log_end(self, run: Run, rows: Sequence[StepRun]) -> None:
         """``workflow.done`` with numbers only (never inputs, briefs or outputs)."""
         self._zones.pop(run.id, None)
-        costs = [r.used.cost_usd for r in rows if r.status != "skipped"]
+        costs = [r.used.cost_usd for r in rows if r.finished and r.status != "skipped"]
         ms = round(((run.finished_at or datetime.now(UTC)) - run.created_at).total_seconds() * 1000)
         log.info(
             "workflow.done",
