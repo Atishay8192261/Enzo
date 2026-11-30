@@ -128,8 +128,9 @@ def test_results_carry_the_spec_columns(good: RunResult) -> None:
     assert create.output_tokens > 0
     expected_cost = (create.input_tokens * 1.0 + create.output_tokens * 2.0) / 1e6
     assert create.cost_usd == pytest.approx(expected_cost)
-    assert create.tool_calls[0].tool == "create_file"
-    assert '"path": "shopping.md"' in create.tool_calls[0].arguments
+    # The file tools come in a toolbox: loaded first (ADR 0040), and the trace shows it.
+    assert [c.tool for c in create.tool_calls] == ["load_tools", "create_file"]
+    assert '"path": "shopping.md"' in create.tool_calls[1].arguments
     assert all(b.model == "suite-1" for b in create.brain_calls)  # pinned: no other brain
     assert create.runs
     assert all(b.run in create.runs for b in create.brain_calls)

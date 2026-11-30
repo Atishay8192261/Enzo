@@ -1,0 +1,183 @@
+"""Only the tools a task needs (spec §3 step 2, ADR 0040): a core set every time, the rest in
+toolboxes the brain loads by name. A tool that was not offered never runs; what a chat loaded
+stays loaded, in a stable order, so the prompt cache holds."""
+
+import json
+from dataclasses import replace
+
+from enzo.agent.loop import ApprovalNeeded, ToolFinished, ToolStarted
+from enzo.agent.service import ConversationService
+from enzo.brain import Message, ToolCall, ToolResult
+from enzo.brain.fake import ScriptedBrain
+from enzo.store.repository import Store
+from enzo.tools import ToolRegistry
+from enzo.tools.focus import LOAD_TOOLS, focused, in_toolbox, loaded_toolboxes
+from tests.agent import tools as t
+from tests.agent.test_loop import call, calls, make_router, results, run
+from tests.gateway.test_api import client, events, new_conversation
+
+
+def boxed() -> ToolRegistry:
+    """``step`` is core; ``boom`` sits in "extra"; ``send_email`` (asks first) in "mail"."""
+    t.ran.clear()
+    return ToolRegistry(
+        [t.step, *in_toolbox("extra", [t.boom]), *in_toolbox("mail", [t.send_email])]
+    )
+
+
+def load(*boxes: str, cid: str = "l1") -> ToolCall:
+    return ToolCall(id=cid, name=LOAD_TOOLS, arguments_json=json.dumps({"toolboxes": boxes}))
+
+
+def offered(brain: ScriptedBrain, n: int) -> list[str]:
+    return [s.name for s in brain.calls[n].tools]
+
+
+def test_the_core_and_a_catalog_of_toolboxes_are_offered_first() -> None:
+    view = focused(boxed(), [])
+    assert [s.name for s in view.specs()] == ["step", LOAD_TOOLS]
+    (catalog,) = [s.description for s in view.specs() if s.name == LOAD_TOOLS]
+    assert "- extra: extra tools (boom)" in catalog
+    assert "- mail: mail tools (send_email)" in catalog
+
+
+def test_loaded_toolboxes_come_after_the_core_in_load_order_every_time() -> None:
+    registry = boxed()
+    first = [s.model_dump() for s in focused(registry, ["mail", "extra"]).specs()]
+    again = [s.model_dump() for s in focused(registry, ["mail", "extra", "mail"]).specs()]
+    assert [s["name"] for s in first] == ["step", LOAD_TOOLS, "send_email", "boom"]
+    assert again == first  # the same list, byte for byte: the cached prefix holds
+    assert [s.name for s in focused(registry, ["nope"]).specs()] == ["step", LOAD_TOOLS]
+
+
+def test_a_registry_without_toolboxes_offers_everything() -> None:
+    plain = t.registry()
+    assert focused(plain, []) is plain
+    step_only = boxed().only(["boom", "send_email"])  # a workflow step: its own tools, all
+    assert [s.name for s in focused(step_only, []).specs()] == ["boom", "send_email"]
+
+
+async def test_a_tool_not_offered_never_runs_and_the_brain_hears_what_to_load() -> None:
+    view = focused(boxed(), [])
+    outcome = await view.execute(call("boom", "x"))
+    assert outcome.status == "unknown_tool"
+    assert t.ran == []
+    said = json.loads(outcome.result.content)["message"]
+    assert 'Call load_tools with toolboxes ["extra"] first, then call boom again.' in said
+
+
+def test_what_a_chat_loaded_is_read_back_from_its_own_results() -> None:
+    ok = ToolResult(call_id="l1", name=LOAD_TOOLS, content='{"loaded": ["mail"], "tools": []}')
+    later = ToolResult(call_id="l2", name=LOAD_TOOLS, content='{"loaded": ["extra", "mail"]}')
+    failed = ToolResult(call_id="l3", name=LOAD_TOOLS, content='{"loaded": ["x"]}', is_error=True)
+    other = ToolResult(call_id="s1", name="step", content='{"loaded": ["y"]}')
+    said = Message.user('{"loaded": ["z"]}')  # words in a message load nothing
+    messages = [said, Message.tool(ok), Message.tool(failed, other), Message.tool(later)]
+    assert loaded_toolboxes(messages) == ["mail", "extra"]
+    assert loaded_toolboxes([Message.tool(ok.model_copy(update={"content": "not json"}))]) == []
+
+
+async def test_load_tools_refuses_a_toolbox_that_does_not_exist() -> None:
+    view = focused(boxed(), [])
+    outcome = await view.execute(load("extra", "nope"))
+    assert outcome.status == "failed"
+    assert "No toolbox called nope. The toolboxes are: extra, mail." in outcome.result.content
+    assert view.activity(load("extra", "mail")) == "Getting ready to work with extra and mail"
+
+
+async def test_the_brain_loads_a_toolbox_then_uses_it_in_the_same_turn() -> None:
+    brain = ScriptedBrain(
+        [
+            calls(call("boom", "early")),  # not loaded yet: refused, never run
+            calls(load("extra")),
+            calls(call("boom", "now", cid="c2")),
+            Message.assistant("done"),
+        ]
+    )
+    events, outcome = await run(brain, boxed())
+    assert offered(brain, 0) == ["step", LOAD_TOOLS]
+    assert offered(brain, 2) == ["step", LOAD_TOOLS, "boom"]
+    # The refusal is plumbing the brain fixes itself: the chat shows only the steps that ran.
+    steps = [e for e in events if isinstance(e, ToolStarted | ToolFinished)]
+    assert [(type(e).__name__, e.label) for e in steps] == [
+        ("ToolStarted", "Getting ready to work with extra"),
+        ("ToolFinished", "Getting ready to work with extra"),
+        ("ToolStarted", "Working on a step"),
+        ("ToolFinished", "Working on a step"),
+    ]
+    assert t.ran == [("boom", "now")]  # only the call made once it was offered
+    first, loaded, used = results(outcome.messages)
+    assert first.is_error
+    assert "not loaded yet" in first.content
+    assert json.loads(loaded.content) == {"loaded": ["extra"], "tools": ["boom"]}
+    assert used.is_error
+    assert "exploded" in used.content
+    # The next turn of the same chat: still loaded, the same list.
+    again = ScriptedBrain([Message.assistant("ok")])
+    await run(again, boxed(), [*outcome.messages, Message.user("more")])
+    assert offered(again, 0) == offered(brain, 2)
+
+
+async def test_a_loaded_tool_that_asks_first_still_asks() -> None:
+    brain = ScriptedBrain([calls(load("mail")), calls(call("send_email", "hi", cid="c2"))])
+    events, outcome = await run(brain, boxed())
+    assert outcome.stop == "approval_pending"
+    assert [e.request.tool for e in events if isinstance(e, ApprovalNeeded)] == ["send_email"]
+    assert ("send_email", "hi") not in t.ran
+    resumed = ScriptedBrain([Message.assistant("sent")])
+    decided = {outcome.pending[0].id: True}
+    steps, _ = await run(resumed, boxed(), list(outcome.messages), decisions=decided)
+    assert [e.call.name for e in steps if isinstance(e, ToolStarted)] == ["send_email"]
+    assert ("send_email", "hi") in t.ran
+
+
+async def test_a_tool_that_asks_first_is_not_even_asked_about_before_it_is_loaded() -> None:
+    brain = ScriptedBrain([calls(call("send_email", "hi")), Message.assistant("I need to load it")])
+    events, outcome = await run(brain, boxed())
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]  # no card for it
+    assert outcome.stop == "final_answer"
+    (refused,) = results(outcome.messages)
+    assert refused.is_error
+    assert 'toolboxes ["mail"]' in json.loads(refused.content)["message"]
+    assert t.ran == []
+
+
+async def test_a_call_from_one_reply_with_its_load_waits_for_the_next() -> None:
+    """Loading and calling in the same reply: the tool was not offered to that reply."""
+    brain = ScriptedBrain(
+        [calls(load("extra"), call("boom", "x", cid="c2")), Message.assistant("ok")]
+    )
+    _, outcome = await run(brain, boxed())
+    assert t.ran == []
+    loaded, refused = results(outcome.messages)
+    assert not loaded.is_error
+    assert refused.is_error
+    assert "not loaded yet" in refused.content
+
+
+def test_connectors_come_as_their_own_toolbox() -> None:
+    registry = boxed()
+    registry.replace_group("github", [replace(t.step, name="github_get_me")])
+    assert registry.toolboxes()["github"] == ["github_get_me"]
+    assert "github_get_me" not in [s.name for s in focused(registry, []).specs()]
+
+
+async def test_the_service_offers_the_chat_what_it_loaded_across_turns(store: Store) -> None:
+    brain = ScriptedBrain(
+        [
+            calls(load("extra")),
+            Message.assistant("ready"),
+            Message.assistant("still ready"),
+        ]
+    )
+    svc = ConversationService(store, make_router(brain), boxed())
+    async with client(svc) as c:
+        chat = await new_conversation(c)
+        first = await c.post(f"/conversations/{chat}/turns", json={"message": "get ready"})
+        assert events(first.text)[-1][1]["text"] == "ready"
+        await c.post(f"/conversations/{chat}/turns", json={"message": "again"})
+        other = await new_conversation(c)
+        await c.post(f"/conversations/{other}/turns", json={"message": "hi"})
+    assert offered(brain, 2) == ["step", LOAD_TOOLS, "boom"]  # loaded in this chat: kept
+    assert offered(brain, 2) == offered(brain, 1)
+    assert offered(brain, 3) == ["step", LOAD_TOOLS]  # another chat starts with the core

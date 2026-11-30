@@ -146,6 +146,8 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: The workspace file the call writes, from its arguments: once the call succeeds, the
     #: file goes with the turn's reply (spec §3 step 7, §10.3; ADR 0038).
     delivers: Callable[[P], str] | None = None
+    #: The toolbox it comes in (ADR 0040): offered once the brain loads it. None: always offered.
+    toolbox: str | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -228,6 +230,8 @@ class ToolRegistry:
         self, tools: Iterable[Tool[Any, Any]] = (), *, retain: Retainer | None = None
     ) -> None:
         self._tools: dict[str, Tool[Any, Any]] = {}
+        #: Tools a focused view does not offer, and the toolbox that holds each (ADR 0040).
+        self._hidden: dict[str, str | None] = {}
         #: Long results are stored whole and shortened in the context (ADR 0024).
         self.retain = retain
         for t in tools:
@@ -244,7 +248,7 @@ class ToolRegistry:
 
     def replace_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
         """Swap a group's tools at once (a connector connected, reconnected or disconnected)."""
-        incoming = [dataclasses.replace(t, group=group) for t in tools]
+        incoming = [dataclasses.replace(t, group=group, toolbox=t.toolbox or group) for t in tools]
         kept = {n: t for n, t in self._tools.items() if t.group != group}
         clash = sorted(t.name for t in incoming if t.name in kept)
         if clash:
@@ -271,8 +275,33 @@ class ToolRegistry:
                 continue
             if name in asking and not t.requires_approval:
                 t = dataclasses.replace(t, requires_approval=True, summary=t.summary or t.activity)
-            view._tools[name] = t
+            view._tools[name] = dataclasses.replace(t, toolbox=None)  # all offered, no loading
         return view
+
+    def toolboxes(self) -> dict[str, list[str]]:
+        """Each toolbox and its tools' names, in the order they were registered (ADR 0040)."""
+        boxes: dict[str, list[str]] = {}
+        for t in self._tools.values():
+            if t.toolbox is not None:
+                boxes.setdefault(t.toolbox, []).append(t.name)
+        return boxes
+
+    def offering(self, tools: Iterable[Tool[Any, Any]]) -> "ToolRegistry":
+        """A view that offers exactly ``tools`` (a focused turn, ADR 0040). Any other tool
+        registered here is not offered and never runs: a call to it is refused, naming the
+        toolbox that holds it."""
+        view = ToolRegistry(retain=self.retain)
+        view._tools = {t.name: t for t in tools}
+        view._hidden = {n: t.toolbox for n, t in self._tools.items() if n not in view._tools}
+        return view
+
+    def not_offered(self, name: str) -> bool:
+        """``name`` is a tool this view holds back (it is in a toolbox not loaded)."""
+        return name in self._hidden
+
+    def all(self) -> list[Tool[Any, Any]]:
+        """Every registered tool, in the order they were registered."""
+        return list(self._tools.values())
 
     def specs(self, names: Sequence[str] | None = None, *, vision: bool = True) -> list[ToolSpec]:
         """Specs for the brain; ``names`` loads only the tools a task needs (§3 step 2).
@@ -313,6 +342,15 @@ class ToolRegistry:
             return None
 
     def validate(self, call: ToolCall) -> ValidatedCall | ToolCallRejection:
+        if call.name in self._hidden:  # not offered: it never runs (ADR 0040)
+            box = self._hidden[call.name]
+            if box is None:
+                return ToolCallRejection(call, f"{call.name} is not offered here.")
+            return ToolCallRejection(
+                call,
+                f"{call.name} is not loaded yet, so it did not run. Call load_tools with "
+                f'toolboxes ["{box}"] first, then call {call.name} again.',
+            )
         t = self._tools.get(call.name)
         if t is not None and t.schema is not None:
             return _validate_schema(call, t.schema)
