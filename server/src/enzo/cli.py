@@ -7,6 +7,7 @@ enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
 enzo eval      measure Enzo on 20 fixed tasks with your models; --compare two runs
+enzo verify    run the build checklist (spec §17) end to end and write the evidence report
 enzo update    update to the latest release
 enzo stop      stop Enzo running in the background for reminders
 enzo serve     run the gateway in the foreground
@@ -140,6 +141,24 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         help="compare two saved runs (ids, paths, last, previous); exit 1 if the pass rate dropped",
     )
     eval_parser.add_argument("--runs", action="store_true", help="list the saved runs")
+    verify_parser = commands.add_parser(
+        "verify", help="run the build checklist (spec §17) with evidence"
+    )
+    verify_parser.add_argument(
+        "--brain",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="a model to check; repeat for more, or 'all' (default: each account's everyday one)",
+    )
+    verify_parser.add_argument(
+        "--check", action="append", default=[], metavar="NAME", help="only these checks"
+    )
+    verify_parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="a scripted brain plays the model: checks Enzo itself, no account or network",
+    )
     commands.add_parser("update", help="update Enzo to the latest release")
     commands.add_parser("stop", help="stop Enzo running in the background (for reminders)")
     serve = commands.add_parser("serve", help="run the gateway in the foreground")
@@ -176,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             compare_with=args.compare,
             runs=args.runs,
         ),
+        "verify": lambda: verify(brains=args.brain, checks=args.check, offline=args.offline),
         "update": update,
         "stop": stop,
         "serve": lambda: serve_gateway(managed=args.managed, service=args.service),
@@ -437,6 +457,13 @@ def log_lines(path: Path | None = None) -> list[str]:
         with contextlib.suppress(OSError):
             out.extend(file.read_text(encoding="utf-8", errors="replace").splitlines())
     return out
+
+
+def verify(*, brains: list[str], checks: list[str], offline: bool) -> int:
+    """`enzo verify` (``enzo.verify.command``): imported only when used, like `enzo eval`."""
+    from enzo.verify import command  # noqa: PLC0415
+
+    return command.main(brains=brains, checks=checks, offline=offline)
 
 
 def evaluate(
