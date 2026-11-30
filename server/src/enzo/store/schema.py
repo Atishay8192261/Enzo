@@ -584,7 +584,9 @@ class ChunkRow(Base):
     #: When what it says was said or written.
     happened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     model: Mapped[str | None] = mapped_column(Text)
-    embedding: Mapped[Any] = mapped_column(VECTOR(), nullable=True)
+    #: Never loaded with the row: only searches by meaning read it, and a database made while
+    #: pgvector was off has no such column yet (``enzo.store.vectors``).
+    embedding: Mapped[Any] = mapped_column(VECTOR(), nullable=True, deferred=True)
     created_at: Mapped[datetime] = _created_at()
     search: Mapped[Any] = mapped_column(
         TSVECTOR, Computed("to_tsvector('english', text)", persisted=True)

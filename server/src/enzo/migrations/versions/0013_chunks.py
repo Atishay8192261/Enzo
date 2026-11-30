@@ -9,7 +9,7 @@ Create Date: 2026-11-26 12:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy.dialects import postgresql
 
@@ -22,8 +22,18 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Upgrade schema."""
-    # pgvector: bundled with installed copies (pixeltable-pgserver); developers install it.
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    # pgvector: installed copies put Enzo's portable build into the bundled Postgres first;
+    # developers install it. A bundled server without that build says enzo.pgvector = off: the
+    # table is made without vectors (search by words), and `enzo.store.migrate` adds them on a
+    # later start, once the build is in place (ADR 0016, ADR 0030).
+    vectors = context.is_offline_mode() or bool(
+        op.get_bind()
+        .exec_driver_sql("SELECT current_setting('enzo.pgvector', true) IS DISTINCT FROM 'off'")
+        .scalar()
+    )
+    if vectors:
+        op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    embedding = [sa.Column("embedding", VECTOR(), nullable=True)] if vectors else []
     op.create_table(
         "chunks",
         sa.Column("id", sa.BigInteger(), nullable=False),
@@ -42,7 +52,7 @@ def upgrade() -> None:
         sa.Column("untrusted", sa.Boolean(), server_default="false", nullable=False),
         sa.Column("happened_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("model", sa.Text(), nullable=True),
-        sa.Column("embedding", VECTOR(), nullable=True),
+        *embedding,
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),

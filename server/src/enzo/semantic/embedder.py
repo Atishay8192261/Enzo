@@ -20,8 +20,9 @@ log = logging.getLogger("enzo.semantic")
 #: query: what the user asks; document: what is stored. Some models embed the two differently.
 type Use = Literal["query", "document"]
 #: ready: in use · preparing: downloading or loading · unavailable: cannot run on this computer
-#: · failed: could not be fetched (retried later) · off: the user turned it off.
-type State = Literal["ready", "preparing", "unavailable", "failed", "off"]
+#: · failed: could not be fetched (retried later) · off: the user turned it off · no_vectors
+#: (the index's, never an embedder's): the database cannot compare vectors yet.
+type State = Literal["ready", "preparing", "unavailable", "failed", "off", "no_vectors"]
 
 #: Texts per model call: small, so a question never waits long behind a batch of old chats.
 BATCH = 8
