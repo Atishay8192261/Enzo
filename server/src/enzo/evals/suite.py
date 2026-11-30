@@ -4,15 +4,16 @@ Each task is what a user would ask, plus what it starts with (files, memories), 
 answers when Enzo asks for approval, and the checks that grade it from the records. Categories
 follow the metrics of §13.2; every task also counts towards task success (the overall pass rate).
 
-Changing a task changes what the numbers mean: bump ``VERSION`` and update ``FINGERPRINT``
-(a test fails until both are done), so results of different versions are never compared silently.
+Changing a task or the tools changes what the numbers mean: bump ``VERSION`` and update
+``FINGERPRINT`` (a test fails until both are done), so results of different versions are never
+compared silently.
 """
 
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from enzo.agent.approvals import ApprovalRequest
 from enzo.evals.checks import (
@@ -48,9 +49,9 @@ from enzo.evals.checks import (
 from enzo.memory.store import Kind
 
 NAME = "enzo-core"
-VERSION = "1"
+VERSION = "2"
 #: sha256 of the task definitions (``fingerprint()``), recorded when ``VERSION`` was set.
-FINGERPRINT = "0bd4362d372be39b"
+FINGERPRINT = "573138a5491c0474"
 #: The user's zone for every task: fixed, so times grade the same anywhere.
 TIMEZONE = "America/Chicago"
 
@@ -91,6 +92,8 @@ TOOL_NAMES = (
     "track_item",
     "close_tracked_item",
     "list_tracked_items",
+    "run_command",
+    "use_skill",
 )
 WRITES = ("create_file", "edit_file", "delete_file")
 WEB = ("web_search", "read_page")
@@ -440,8 +443,9 @@ def select(wanted: Sequence[str]) -> tuple[EvalTask, ...]:
 
 
 def fingerprint(tasks: Sequence[EvalTask] = SUITE) -> str:
-    """A hash of what the tasks ask and check: equal fingerprints, comparable results."""
-    data = [
+    """A hash of what the tasks ask and check, and of the tools the brain is offered (a test keeps
+    ``TOOL_NAMES`` equal to them): equal fingerprints, comparable results."""
+    data: list[Any] = [
         {
             "id": t.id,
             "category": t.category,
@@ -455,4 +459,5 @@ def fingerprint(tasks: Sequence[EvalTask] = SUITE) -> str:
         }
         for t in tasks
     ]
+    data.append({"tools": list(TOOL_NAMES)})
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]

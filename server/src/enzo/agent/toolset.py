@@ -12,8 +12,10 @@ from enzo.memory import Memory, memory_tools
 from enzo.people import People, Tracked, people_tools
 from enzo.schedule import FinishedTasks, Schedule, schedule_tools
 from enzo.semantic import SemanticIndex, search_tools
+from enzo.skills import skill_tools
 from enzo.tools.files import file_tools
 from enzo.tools.registry import Tool
+from enzo.tools.shell import shell_tools
 from enzo.tools.web import web_tools
 
 
@@ -31,8 +33,8 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     on_set: Callable[[], None] = lambda: None,
     index: SemanticIndex | None = None,
 ) -> list[Tool[Any, Any]]:
-    """Web, files, memory, past chats, scheduling, goals, and people and what is tracked with
-    them. Connectors (GitHub, Google) come and go with their accounts."""
+    """Web, files, commands, playbooks, memory, past chats, scheduling, goals, and people and
+    what is tracked with them. Connectors (GitHub, Google) come and go with their accounts."""
     return [
         *web_tools(tavily_key=tavily_key, http=http),
         *file_tools(workspace),
@@ -41,4 +43,6 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
         *schedule_tools(schedule, finished, on_set=on_set),
         *goal_tools(goals),
         *people_tools(people, tracked, on_set=on_set),
+        *shell_tools(workspace),
+        *skill_tools(),
     ]

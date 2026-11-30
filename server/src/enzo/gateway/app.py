@@ -66,11 +66,9 @@ from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
-from enzo.skills import skill_tools
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.registry import ToolRegistry
-from enzo.tools.shell import shell_tools
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
 
@@ -240,8 +238,6 @@ async def _running(
                 on_set=runner.poke,
                 index=index,
             ),
-            *shell_tools(cfg.workspace_dir),
-            *skill_tools(),
             *stored_tools(outputs),
             *image_tools(images),
             *browser_tools(browsers, images),
