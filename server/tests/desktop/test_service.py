@@ -15,11 +15,14 @@ from PIL import Image
 from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
 from enzo.agent.service import ConversationService, ServiceEvent
 from enzo.brain import Message
-from enzo.context import ComputerInUse
+from enzo.context import ComputerInUse, conversation_var
+from enzo.desktop.base import DesktopError, Rect
 from enzo.desktop.session import Desktops
+from enzo.desktop.tools import desktop_tools
 from enzo.gateway.conversations import _sse
 from enzo.images.store import ImageStore
 from enzo.store.repository import Store
+from enzo.tools import ToolRegistry
 from tests.browser.helpers import unfence
 from tests.desktop.fakes import FakeDesktop, messages, postbox, terminal
 from tests.desktop.helpers import (
@@ -459,3 +462,45 @@ async def test_look_shows_only_the_tasks_apps_and_clicks_land_where_the_image_sa
         assert "computer_look" in brain.tool_names
     finally:
         await desktops.close_all()
+
+
+async def started_task(desktops: Desktops) -> uuid.UUID:
+    """A computer task in Postbox, begun as an approved start would, in this context's chat."""
+    chat = uuid.uuid4()
+    conversation_var.set(str(chat))
+    await desktops.start(chat, "write to Bob", ["Postbox"])
+    await desktops.view(desktops.get(chat))
+    return chat
+
+
+async def test_a_click_whose_target_moved_after_its_check_is_not_done(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    await started_task(desktops)
+    click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+    assert click is not None
+    assert click.prepare is not None
+    args = click.params.model_validate({"ref": "c6", "element": "Save draft"})
+    prepared = await click.prepare(args)
+    assert not prepared.ask
+    # The app moves the button between the check and the click: Enzo looks again instead.
+    fake.element("Save draft").rect = Rect(150, 290, 100, 30)
+    with pytest.raises(DesktopError, match="the screen changed"):
+        await click.handler(prepared.args)
+    assert "pressed Save draft" not in fake.log
+
+
+async def test_a_stop_while_typing_ends_it_before_the_next_words(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    chat = await started_task(desktops)
+
+    def stop_after_first_words(what: str) -> None:
+        if what == "typed into Message":
+            desktops.get(chat).closed = True  # as a stop marks it, from another thread
+
+    fake.after = stop_after_first_words
+    fake.running[101].focus = 1
+    with pytest.raises(DesktopError, match="has ended"):
+        await desktops.type(desktops.get(chat), "word " * 40)
+    assert fake.element("Message").value == "word " * 8  # one chunk of 40 characters
