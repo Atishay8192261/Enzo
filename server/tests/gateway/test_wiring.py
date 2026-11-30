@@ -121,6 +121,7 @@ async def test_the_app_registers_the_core_tools(
             "track_item",
             "close_tracked_item",
             "list_tracked_items",
+            "run_command",
             "read_stored_output",
             "view_image",
             "browser_start",
@@ -198,6 +199,7 @@ async def test_the_app_registers_the_core_tools(
     assert gated == [
         "delete_file",
         "schedule_task",
+        "run_command",  # every command asks with its exact text (ADR 0039)
         "browser_start",
         "computer_start",
         "watch",
@@ -207,6 +209,7 @@ async def test_the_app_registers_the_core_tools(
     assert outward == [
         "web_search",
         "read_page",
+        "run_command",
         "browser_start",
         "browser_open",
         "browser_type",
@@ -217,6 +220,7 @@ async def test_the_app_registers_the_core_tools(
         "read_page",
         "read_file",
         "search_past_chats",
+        "run_command",
         "read_stored_output",
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
