@@ -50,8 +50,12 @@ commit=$(git -C "$work/pgvector" rev-parse HEAD)
 [ "$commit" = "$PGVECTOR_COMMIT" ] || fail "pgvector v$PGVECTOR_VERSION is $commit, not the pinned $PGVECTOR_COMMIT"
 
 # OPTFLAGS="": no -march=native (pgvector's own advice for portable builds). rpath=: no library
-# search path of this machine inside the library.
-if ! make -C "$work/pgvector" OPTFLAGS="" rpath= PG_CONFIG="$pginstall/bin/pg_config" >"$work/build.log" 2>&1; then
+# search path of this machine inside the library. On macOS, PG_SYSROOT: the bundled Postgres names
+# the SDK of the machine that built it (an Xcode path that this runner may not have).
+sysroot=""
+case "$target" in darwin-*) sysroot="PG_SYSROOT=$(xcrun --show-sdk-path)" ;; esac
+# shellcheck disable=SC2086 # $sysroot is one word or none
+if ! make -C "$work/pgvector" OPTFLAGS="" rpath= $sysroot PG_CONFIG="$pginstall/bin/pg_config" >"$work/build.log" 2>&1; then
   cat "$work/build.log"
   fail "pgvector did not build"
 fi
