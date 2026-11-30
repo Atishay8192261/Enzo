@@ -431,7 +431,18 @@ For each journey:
         - "every hour, check the news" with no end: Enzo must ask how long, not schedule it forever.
         - `/cancel` a task: it never runs again. `enzo logs` shows `task.set`, `task.start`,
           `task.run`, never the instruction or the answer.
-17. **Usability verdict.** After a session, write 5 to 10 bullets with Atishay:
+17. **Build checklist (`enzo verify`, spec §17; ADR 0037).** Connect at least two model accounts, then
+    run `enzo verify --brain all` (about 110 model calls per brain). Attach `report.md` and the
+    evidence files from the folder it names to issue #72. File one `user-testing` issue per failed
+    check, quoting the check's evidence.
+18. **Files, commands and playbooks (ADR 0038, 0039).**
+    - "write my plan for the week as a file": the reply carries the file (terminal: a `▤` line with
+      its path; web: a card that downloads it). It is still there after `enzo -c`.
+    - "count the lines in plans/week.md with a command": a card with the exact command. `n` runs
+      nothing; ask again and `y` shows the output. No tool names anywhere.
+    - "compare prices for <an item>": a step "Following the playbook for comparing prices", then
+      totals with links and the date checked.
+19. **Usability verdict.** After a session, write 5 to 10 bullets with Atishay:
     - Could he use this every day?
     - What is missing first?
     - What annoyed him?
