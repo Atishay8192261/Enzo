@@ -356,13 +356,14 @@ class People:
             out.setdefault(p.id, p)
         return list(out.values())[:limit]
 
-    async def recall(self, message: str) -> list[Person]:
-        """Who a new message is about: named (or called by relation), then by meaning."""
+    async def recall(self, message: str, *, names_only: bool = False) -> list[Person]:
+        """Who a new message is about: named (or called by relation), then by meaning.
+        ``names_only``: only the people it names (a helper's brief, ADR 0040)."""
         everyone = await self.all()
         if not everyone:
             return []
-        found = {p.id: p for p in mentioned(message, everyone)}
-        for p in await self._by_meaning(message, everyone, "recall"):
+        found = {p.id: p for p in mentioned(message, everyone, relations=not names_only)}
+        for p in [] if names_only else await self._by_meaning(message, everyone, "recall"):
             found.setdefault(p.id, p)
         people = list(found.values())[:RECALL]
         if people:
