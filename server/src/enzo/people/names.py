@@ -99,16 +99,17 @@ def names_of(person: Person) -> list[str]:
     return list(dict.fromkeys(n for n in out if n.strip()))
 
 
-def mentioned(text: str, people: Sequence[Person]) -> list[Person]:
-    """The people ``text`` names or speaks of by relation, in the order it first does."""
+def mentioned(text: str, people: Sequence[Person], *, relations: bool = True) -> list[Person]:
+    """The people ``text`` names or (``relations``) speaks of by relation, in the order it first
+    does."""
     found: dict[int, int] = {}
     for person in people:
         for name in names_of(person):
             hit = _pattern(name).search(text)
             if hit is not None:
                 found[person.id] = min(found.get(person.id, hit.start()), hit.start())
-    said = [(m.start(), m.group(1)) for m in _MY.finditer(text)]
-    said += [(m.start(), m.group(1)) for m in _BARE.finditer(text)]
+    said = [(m.start(), m.group(1)) for m in _MY.finditer(text)] if relations else []
+    said += [(m.start(), m.group(1)) for m in _BARE.finditer(text)] if relations else []
     for at, word in said:
         group = _kin_group(word)
         if group is None:
