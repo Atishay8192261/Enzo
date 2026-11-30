@@ -42,6 +42,28 @@ describe("toAgentEvent", () => {
     ).toThrow("malformed done event");
   });
 
+  it("carries the files a reply made (ADR 0038)", () => {
+    const base =
+      '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
+    const file = {
+      path: "notes/plan.md",
+      name: "plan.md",
+      location: "~/Enzo/notes/plan.md",
+      bytes: 12,
+      media_type: "text/markdown",
+    };
+    expect(toAgentEvent("done", `{${base},"files":${JSON.stringify([file])}}`)).toMatchObject({
+      files: [file],
+    });
+    expect(toAgentEvent("done", `{${base}}`)).not.toHaveProperty("files");
+    expect(() => toAgentEvent("done", `{${base},"files":"plan.md"}`)).toThrow(
+      "malformed done event",
+    );
+    expect(() => toAgentEvent("done", `{${base},"files":[{"path":"plan.md"}]}`)).toThrow(
+      "malformed done event",
+    );
+  });
+
   it("carries each step in plain words (#40)", () => {
     expect(
       toAgentEvent("tool_started", '{"id":"c1","tool":"read_file","label":"Reading plan.md"}'),

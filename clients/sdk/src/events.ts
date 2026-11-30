@@ -40,6 +40,8 @@ export type AgentEvent =
       plan: boolean;
       /** Tokens, models and time behind the reply (#49). */
       usage: Usage;
+      /** Files the turn made, attached to this reply (ADR 0038); absent from older gateways. */
+      files?: DeliveredFile[];
     }
   /**
    * Older messages were summarized before this reply, to keep the chat within the model's limits
@@ -52,6 +54,17 @@ export type AgentEvent =
   | { type: "browser"; site: string | null }
   /** Enzo is using the computer for this chat, in `app`; null when it stopped (ADR 0035). */
   | { type: "computer"; app: string | null };
+
+/** A file in the user's Enzo folder that a reply made or changed (ADR 0038). */
+export interface DeliveredFile {
+  /** Inside the Enzo folder, like `notes/plan.md`: what `GatewayClient.file` takes. */
+  path: string;
+  name: string;
+  /** Where it is on the computer running Enzo, as typed: `~/Enzo/notes/plan.md`. */
+  location: string;
+  bytes: number;
+  media_type: string;
+}
 
 /** What brain calls used: for one reply, one turn, or a whole chat (#49). */
 export interface Usage {
@@ -139,7 +152,22 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
     throw new MalformedEventError(event, data);
   }
   if (!matches(body, SHAPES[type])) throw new MalformedEventError(event, data);
+  if (type === "done" && body.files !== undefined && !isFiles(body.files)) {
+    throw new MalformedEventError(event, data);
+  }
   return { type, ...body } as AgentEvent;
+}
+
+const FILE_SHAPE: Shape = {
+  path: "string",
+  name: "string",
+  location: "string",
+  bytes: "number",
+  media_type: "string",
+};
+
+function isFiles(v: unknown): v is DeliveredFile[] {
+  return Array.isArray(v) && v.every((f) => matches(f, FILE_SHAPE));
 }
 
 function matches(body: unknown, shape: Shape): body is Record<string, unknown> {

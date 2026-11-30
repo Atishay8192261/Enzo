@@ -10,7 +10,7 @@ from importlib import resources
 from typing import Annotated, Literal
 
 import httpx2
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -40,6 +40,7 @@ from enzo.desktop.tools import desktop_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
+from enzo.gateway.files import file_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
@@ -174,8 +175,16 @@ def create_app(
             for n, b in router.config.brains.items()
         ]
 
+    _include_routes(app, auth, cfg)
+    _finish(app, cfg)
+    return app
+
+
+def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
+    """The route groups, each behind the token."""
     app.include_router(conversation_routes(auth))
     app.include_router(image_routes(auth))
+    app.include_router(file_routes(auth))
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
     app.include_router(goal_routes(auth))
@@ -187,8 +196,6 @@ def create_app(
     app.include_router(connection_routes(auth))
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
-    _finish(app, cfg)
-    return app
 
 
 @asynccontextmanager
@@ -255,6 +262,7 @@ async def _running(
         hooks=[browsers, *([desktops] if desktops else [])],
         discretion=discretion,
         images=images,
+        workspace=cfg.workspace_dir,
     )
     app.state.service = service
     if desktops:

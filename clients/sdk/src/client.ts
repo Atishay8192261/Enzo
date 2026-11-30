@@ -1,4 +1,4 @@
-import { type AgentEvent, toAgentEvent, type Usage } from "./events.ts";
+import { type AgentEvent, type DeliveredFile, toAgentEvent, type Usage } from "./events.ts";
 import { parseSse } from "./sse.ts";
 
 export interface Health {
@@ -564,6 +564,8 @@ export interface StoredMessage {
   origin?: "schedule" | "watch" | "brief" | "handoff";
   /** Older messages were summarized just before this one (how many turns the summary covers). */
   summarized?: number;
+  /** Files the turn made, on its reply (ADR 0038). */
+  files?: DeliveredFile[];
 }
 
 /** One part of a stored message: text, an image, a tool call (with its step) or a result. */
@@ -1034,6 +1036,13 @@ export class GatewayClient {
 
   resume(id: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     return this.#stream(`/conversations/${enc(id)}/resume`, undefined, signal);
+  }
+
+  /** A file from the user's Enzo folder that a reply made (ADR 0038), to save. */
+  async file(path: string): Promise<Blob> {
+    const where = path.split("/").map(enc).join("/");
+    const res = await this.#request("GET", `/files/${where}`);
+    return res.blob();
   }
 
   async *#stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AgentEvent> {

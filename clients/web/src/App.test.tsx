@@ -1,4 +1,4 @@
-import type { AccountsClient, ChatClient, ImagesClient } from "@enzo/chat";
+import type { AccountsClient, ChatClient, FilesClient, ImagesClient } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import {
   type AgentEvent,
@@ -45,7 +45,7 @@ async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
 }
 
-type Client = ChatClient & AccountsClient & ImagesClient;
+type Client = ChatClient & AccountsClient & ImagesClient & FilesClient;
 
 function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
@@ -97,6 +97,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     stop: vi.fn(async () => false),
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],
+    file: vi.fn(async () => new Blob(["# Plan"])),
     ...overrides,
   };
 }
@@ -150,6 +151,79 @@ describe("App", () => {
     expect(screen.getByText("Capital of France?")).toBeDefined();
     expect(screen.getByText("cost $0.0021")).toBeDefined();
     expect(screen.getByText("claude-opus")).toBeDefined(); // which model wrote the reply
+  });
+
+  it("attaches a file the reply made, ready to save (ADR 0038)", async () => {
+    const plan = {
+      path: "notes/plan.md",
+      name: "plan.md",
+      location: "~/Enzo/notes/plan.md",
+      bytes: 4200,
+      media_type: "text/markdown",
+    };
+    const file = vi.fn(async () => new Blob(["# Plan"]));
+    const client = fakeClient({
+      file,
+      send: () =>
+        events({
+          type: "done",
+          stop: "final_answer",
+          text: "Your plan is ready.",
+          steps: 2,
+          cost_usd: null,
+          brain: null,
+          model: null,
+          failure: null,
+          plan: false,
+          usage: NO_USAGE,
+          files: [plan],
+        }),
+    });
+    const made = vi.fn(() => "blob:plan");
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: made, revokeObjectURL: vi.fn() }));
+    render(<App client={client} />);
+    const input = await screen.findByLabelText("Message");
+    fireEvent.change(input, { target: { value: "write my plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const save = await screen.findByRole("button", { name: "Save plan.md" });
+    // In the reply that says it is ready, with its size and where it is.
+    const reply = screen.getByText("Your plan is ready.").closest("li");
+    expect(reply?.contains(save)).toBe(true);
+    expect(save.textContent).toContain("4.2 KB · ~/Enzo/notes/plan.md");
+    fireEvent.click(save);
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+    expect(file).toHaveBeenCalledWith("notes/plan.md");
+    clicked.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("says plainly when a file could not be saved", async () => {
+    const client = fakeClient({
+      file: vi.fn(async () => {
+        throw new GatewayError("notes/plan.md is not a file in your Enzo folder", 404);
+      }),
+      messages: async (): Promise<StoredMessage[]> => [
+        { role: "user", parts: [{ type: "text", text: "write my plan" }] },
+        {
+          role: "assistant",
+          parts: [{ type: "text", text: "Ready." }],
+          files: [
+            {
+              path: "notes/plan.md",
+              name: "plan.md",
+              location: "~/Enzo/notes/plan.md",
+              bytes: 10,
+              media_type: "text/markdown",
+            },
+          ],
+        },
+      ],
+    });
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Save plan.md" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn't save plan.md");
   });
 
   it("shows the exact action for approval and resumes after a yes", async () => {
