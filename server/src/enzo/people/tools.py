@@ -37,7 +37,9 @@ _PERSON = Field(
     default=None,
     description=(
         "Someone Enzo already knows: their number (from the people that came with the message, "
-        "or find_people), or a name only they go by. Leave it out to add someone new."
+        "or find_people), or a name only they go by. Or leave it out and give their name: "
+        "someone new is added, and what you say about someone Enzo already knows by that name "
+        "is added to them."
     ),
 )
 
@@ -327,8 +329,7 @@ def people_tools(
     people: People, tracked: Tracked, *, on_set: Callable[[], None] = lambda: None
 ) -> list[Tool]:  # type: ignore[type-arg]
     def noting(p: NoteParams) -> str:
-        if p.person is None and p.name:
-            return f"Adding {plain_words(p.name, ACTIVITY_CHARS)} to the people you know"
+        # Not "Adding": a name Enzo knows adds to that person (ADR 0040).
         return f"Noting about {plain_words(_who(p), ACTIVITY_CHARS)}"
 
     @tool(
