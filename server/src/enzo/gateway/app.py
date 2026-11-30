@@ -69,6 +69,7 @@ from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.registry import ToolRegistry
+from enzo.tools.shell import shell_tools
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
 
@@ -238,6 +239,7 @@ async def _running(
                 on_set=runner.poke,
                 index=index,
             ),
+            *shell_tools(cfg.workspace_dir),
             *stored_tools(outputs),
             *image_tools(images),
             *browser_tools(browsers, images),

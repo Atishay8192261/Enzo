@@ -1,0 +1,200 @@
+"""Run a shell command in the user's Enzo folder (spec §7.2.2 Core; ADR 0039).
+
+Every command waits for the user's yes to its exact text and the folder it runs in (§12.3): a
+command can do anything the user can, so there is no list of "safe" ones. Then it runs:
+
+- in the Enzo folder or a folder inside it (never Enzo's hidden one), with no input;
+- with only plain settings from the gateway's environment (``PATH``, ``HOME``, language): never
+  Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given;
+- in its own process group, stopped whole when it runs too long or the user stops the turn;
+- with its output capped, and fenced as outside data (§12.4): a command's output that says
+  "ignore your instructions" is only text.
+"""
+
+import asyncio
+import contextlib
+import os
+import signal
+import time
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from enzo.paths import shown
+from enzo.tools.files import FileToolError, Workspace
+from enzo.tools.registry import Outgoing, Tool, tool
+
+#: Settings a command may see from the gateway's environment; everything else stays out.
+PASSED_ENV = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+)
+#: The most output kept (stdout and stderr together, as the user would see them in a terminal).
+MAX_OUTPUT_CHARS = 200_000
+MAX_COMMAND_CHARS = 4_000
+DEFAULT_COMMAND_TIMEOUT_S = 60
+MAX_COMMAND_TIMEOUT_S = 600
+
+
+class ShellParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    command: str = Field(
+        min_length=1,
+        max_length=MAX_COMMAND_CHARS,
+        description="The exact shell command (sh syntax), as the user would type it.",
+    )
+    folder: str = Field(
+        default=".",
+        max_length=500,
+        description="Folder inside the Enzo folder to run it in; . is the top.",
+    )
+    timeout_s: int = Field(
+        default=DEFAULT_COMMAND_TIMEOUT_S,
+        ge=1,
+        le=MAX_COMMAND_TIMEOUT_S,
+        description="Stop the command after this many seconds.",
+    )
+
+
+class CommandResult(BaseModel):
+    command: str
+    #: Where it ran, as the user would type it: ~/Enzo/project.
+    ran_in: str
+    #: None when it was stopped before it finished (timed out).
+    exit_code: int | None
+    #: What it printed (stdout and stderr together), cut to the last part when too long.
+    output: str
+    truncated: bool
+    timed_out: bool
+    took_ms: float
+
+
+def shell_tools(root: Path) -> list[Tool[Any, Any]]:
+    """``run_command``, confined to the Enzo folder at ``root``."""
+    workspace = Workspace(root)
+
+    @tool(
+        name="run_command",
+        description=(
+            "Run a shell command in the user's Enzo folder (or a folder inside it) and return "
+            "what it printed and its exit code. For tasks that need a program: converting "
+            "files, counting, checking a project. Not for reading or writing files (use the "
+            "file tools) or for the web (use the web tools)."
+        ),
+        requires_approval=True,
+        # The command's own limit is what stops it; this only backs it up.
+        timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
+        untrusted_output=True,
+        summary=_summary,
+        activity=_activity,
+        outbound=_outbound,
+    )
+    async def run_command(params: ShellParams) -> CommandResult:
+        folder = workspace.resolve(params.folder, folder_ok=True)
+        if not folder.is_dir():
+            msg = f"{params.folder} is not a folder in the Enzo folder"
+            raise FileToolError(msg)
+        return await run(params.command, folder, params.timeout_s)
+
+    return [run_command]
+
+
+async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
+    """Run ``command`` with ``sh -c`` in ``folder``; stop its whole process group on timeout
+    or cancellation."""
+    started = time.perf_counter()
+    proc = await asyncio.create_subprocess_exec(
+        "/bin/sh",
+        "-c",
+        command,
+        cwd=folder,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        env=_env(),
+        start_new_session=True,
+    )
+    chunks = bytearray()
+    timed_out = False
+
+    async def read() -> None:
+        if proc.stdout is None:
+            return
+        while block := await proc.stdout.read(65536):
+            chunks.extend(block)
+            if len(chunks) > MAX_OUTPUT_CHARS * 4:  # keep memory bounded; the end is kept
+                del chunks[: len(chunks) - MAX_OUTPUT_CHARS * 4]
+
+    reader = asyncio.create_task(read())
+    try:
+        async with asyncio.timeout(timeout_s):
+            await proc.wait()
+    except TimeoutError:
+        timed_out = True
+    except BaseException:
+        _stop(proc)  # the turn was stopped: nothing it started keeps running
+        reader.cancel()
+        with contextlib.suppress(Exception):
+            await asyncio.shield(proc.wait())
+        raise
+    # Whatever it left running in the background stops with it.
+    _stop(proc)
+    await proc.wait()
+    try:
+        async with asyncio.timeout(5):  # a program that left the group could hold the output
+            await reader
+    except TimeoutError:
+        reader.cancel()
+    text = chunks.decode("utf-8", errors="replace")
+    truncated = len(text) > MAX_OUTPUT_CHARS
+    if truncated:
+        text = text[-MAX_OUTPUT_CHARS:]
+    return CommandResult(
+        command=command,
+        ran_in=shown(folder),
+        exit_code=None if timed_out else proc.returncode,
+        output=text,
+        truncated=truncated,
+        timed_out=timed_out,
+        took_ms=round((time.perf_counter() - started) * 1000, 1),
+    )
+
+
+def _stop(proc: asyncio.subprocess.Process) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def _env() -> dict[str, str]:
+    env = {k: v for k in PASSED_ENV if (v := os.environ.get(k)) is not None}
+    env["TERM"] = "dumb"
+    env["NO_COLOR"] = "1"
+    return env
+
+
+def _where(folder: str) -> str:
+    return "your Enzo folder" if folder in {"", "."} else f"{folder} in your Enzo folder"
+
+
+def _summary(params: ShellParams) -> str:
+    return f"Run this command in {_where(params.folder)}: {params.command}"
+
+
+def _activity(params: ShellParams) -> str:
+    first = params.command.strip().splitlines()[0] if params.command.strip() else ""
+    return f"Running a command: {first[:80]}"
+
+
+def _outbound(params: ShellParams) -> list[Outgoing]:
+    """A command can send what it holds anywhere (curl, mail): checked like a message."""
+    return [Outgoing(text=params.command, channel="message")]
