@@ -5,6 +5,7 @@ import {
   type ChatsClient,
   type ConversationMemory,
   canSeeImages,
+  computerSign,
   type GoalsClient,
   type HelpersClient,
   type ImagesClient,
@@ -168,6 +169,18 @@ export function BrowserSign({ site }: { site: string }) {
     <box paddingLeft={1} marginTop={1} flexShrink={0}>
       <text>
         <span fg={COLOR.warn}>● {browserSign(site)}</span>
+        <span fg={COLOR.dim}> · esc stops it</span>
+      </text>
+    </box>
+  );
+}
+
+/** Shown while Enzo uses the computer for this chat (ADR 0035): which app, and how to stop it. */
+export function ComputerSign({ app }: { app: string }) {
+  return (
+    <box paddingLeft={1} marginTop={1} flexShrink={0}>
+      <text>
+        <span fg={COLOR.warn}>● {computerSign(app)}</span>
         <span fg={COLOR.dim}> · esc stops it</span>
       </text>
     </box>
@@ -720,9 +733,12 @@ export function App({
       return onQuit(); // the input was empty (it clears itself otherwise)
     }
     if (key.name === "escape") {
-      // Esc also closes a browser task that waits for an answer, when no reply is running.
-      const waiting = now.state.browser !== null && now.state.status !== "streaming";
-      const what = waiting ? "Closed the browser" : "Stopping the reply…";
+      // Esc also closes a browser or computer task that waits for an answer, when no reply runs.
+      const idle = now.state.status !== "streaming";
+      const waiting = idle && (now.state.browser !== null || now.state.computer !== null);
+      const closed =
+        now.state.computer !== null ? "Stopped using your computer" : "Closed the browser";
+      const what = waiting ? closed : "Stopping the reply…";
       void now.stop().then((stopping) => {
         if (stopping) say(what);
       });
@@ -993,6 +1009,7 @@ export function App({
               </scrollbox>
               {approval ? <ApprovalCard approval={approval} /> : null}
               {state.browser ? <BrowserSign site={state.browser} /> : null}
+              {state.computer ? <ComputerSign app={state.computer} /> : null}
               {banner}
               <box height={1} />
               {prompt}
