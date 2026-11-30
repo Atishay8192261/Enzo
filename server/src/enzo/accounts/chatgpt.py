@@ -37,6 +37,7 @@ import httpx2
 import jwt
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
+from enzo.accounts.revoke import REQUEST_TIMEOUT, Revocation, revoke
 from enzo.accounts.store import ChatGPTCredential, CredentialStore
 from enzo.accounts.vault import write_private
 from enzo.brain.errors import (
@@ -485,28 +486,39 @@ class ChatGPTSignIn:
         msg = f"OpenAI refused to renew the ChatGPT sign-in ({error or response.status_code})"
         raise AuthError(msg, **ctx)
 
-    async def sign_out(self) -> bool:
-        """End the renewable session with OpenAI. True when OpenAI confirmed it. The caller then
-        forgets the tokens either way; the registration stays for a later sign-in."""
-        credential = self.credential()
-        if credential is None:
-            return True
+    async def sign_out(self) -> Revocation:
+        """End the renewable session with OpenAI, then forget the tokens here whatever it said
+        (the registration stays for a later sign-in). Holds the renewal locks: a renewal running
+        meanwhile would rotate the refresh token, leaving the revoked one stale and the new one
+        alive at OpenAI."""
+        async with self._renewing, held(self._store.lock_path("chatgpt-renewal")):
+            credential = self.credential()
+            if credential is None:  # no tokens here to end the session with
+                result = Revocation("not_confirmed")
+            else:
+                result = await revoke(
+                    lambda: self._post_revocation(credential), log=log, what="chatgpt"
+                )
+            self._store.disconnect(PROVIDER)
+        return result
+
+    async def _post_revocation(self, credential: ChatGPTCredential) -> httpx2.Response | None:
         try:
             discovery = await self._discover()
-            endpoint = discovery.get("revocation_endpoint")
-            if not isinstance(endpoint, str):
-                return False
-            response = await self._http.post(
-                endpoint,
-                data={
-                    "token": credential.refresh_token.get_secret_value(),
-                    "token_type_hint": "refresh_token",
-                    "client_id": credential.client_id,
-                },
-            )
-        except (httpx2.HTTPError, SignInError):
-            return False
-        return response.status_code == httpx2.codes.OK
+        except SignInError:
+            return None
+        endpoint = discovery.get("revocation_endpoint")
+        if not isinstance(endpoint, str):
+            return None
+        return await self._http.post(
+            endpoint,
+            data={
+                "token": credential.refresh_token.get_secret_value(),
+                "token_type_hint": "refresh_token",
+                "client_id": credential.client_id,
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
 
 
 def _json(response: httpx2.Response) -> dict[str, Any]:

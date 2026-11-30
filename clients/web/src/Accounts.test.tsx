@@ -1,5 +1,5 @@
 import type { AccountsClient } from "@enzo/chat";
-import type { ProviderConnection } from "@enzo/sdk";
+import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts } from "./Accounts.tsx";
@@ -31,10 +31,17 @@ function fake(
     connections: async () => rows,
     connect: vi.fn(async (provider: string) => {
       rows = rows.map((r) => (r.provider === provider ? row(provider, true) : r));
+      return { replaced: null };
     }),
     disconnect: vi.fn(async (provider: string) => {
+      const was = rows.find((r) => r.provider === provider);
       rows = rows.map((r) => (r.provider === provider ? row(provider, false) : r));
-      return { remote_sign_out: null };
+      return {
+        method: was?.method ?? null,
+        label: was?.label ?? null,
+        remote_sign_out: null,
+        remote_failure: null,
+      };
     }),
     checkConnection: async () => ({ ok: true, detail: null }),
     startChatGPTSignIn: vi.fn(async () => ({
@@ -150,9 +157,45 @@ describe("Accounts", () => {
       "anthropic: anthropic rejected this key",
     );
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    await screen.findByText("Disconnected anthropic. Its key was deleted.");
+    await screen.findByText("Disconnected anthropic. Its API key was deleted from this computer.");
     expect(client.disconnect).toHaveBeenCalledWith("anthropic");
     await screen.findByLabelText("anthropic API key");
+  });
+
+  it("signing out of ChatGPT says whether OpenAI ended the session (#47)", async () => {
+    const signedIn = {
+      ...row("openai", true),
+      method: "chatgpt",
+      methods: ["chatgpt", "api_key"],
+      label: "ada@example.com",
+    };
+    const outcomes: Disconnected[] = [
+      {
+        method: "chatgpt",
+        label: "ada@example.com",
+        remote_sign_out: "not_confirmed",
+        remote_failure: "unavailable",
+      },
+      {
+        method: "chatgpt",
+        label: "ada@example.com",
+        remote_sign_out: "confirmed",
+        remote_failure: null,
+      },
+    ];
+    const disconnect = vi.fn(async () => outcomes.shift() as Disconnected);
+    const client = fake({ disconnect }, [signedIn]);
+    render(<Accounts client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Signed out of ChatGPT (ada@example.com) on this computer, but OpenAI did not confirm the sign-in ended (OpenAI could not be reached).",
+    );
+    expect(alert.textContent).not.toContain("key was deleted"); // there was no key
+    const link = screen.getByRole("link", { name: "ChatGPT Settings → Usage" });
+    expect(link.getAttribute("href")).toBe("https://chatgpt.com/settings/usage");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await screen.findByText("Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
   });
 
   it("asks for the user's own Google client, then continues with Google", async () => {

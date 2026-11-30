@@ -18,6 +18,7 @@ from enzo.accounts.service import (
     EnvironmentKeyError,
     NotConnectedError,
     Service,
+    SignedOut,
     SignInOnlyError,
     UnknownProviderError,
 )
@@ -60,9 +61,33 @@ class ConnectionOut(BaseModel):
 
 
 class DisconnectOut(BaseModel):
-    #: For a sign-in (not a key): whether the provider confirmed the session ended. When it did
-    #: not, Enzo forgot the tokens anyway and the user can end it in the provider's settings.
-    remote_sign_out: Literal["confirmed", "not_confirmed"] | None
+    """What disconnecting did, as facts: each app words it for its own screen (#47)."""
+
+    #: How the account was connected: "api_key", "chatgpt", "google"; None: it was not connected.
+    method: str | None
+    #: The signed-in account, e.g. its email.
+    label: str | None
+    #: For a sign-in (not a key): "confirmed" (the provider ended the session), "already_ended"
+    #: (the provider said it no longer worked), "not_confirmed" (no yes from the provider: Enzo
+    #: forgot the tokens anyway, and the user can end it in the provider's settings).
+    remote_sign_out: Literal["confirmed", "already_ended", "not_confirmed"] | None
+    #: Why it was not confirmed: "unavailable" (no answer or a server error, after retries) or
+    #: "refused" (the provider said no); None when there was no way to ask.
+    remote_failure: Literal["unavailable", "refused"] | None
+
+    @classmethod
+    def of(cls, out: SignedOut) -> "DisconnectOut":
+        return cls(
+            method=out.method,
+            label=out.label,
+            remote_sign_out=out.remote.outcome if out.remote else None,
+            remote_failure=out.remote.failure if out.remote else None,
+        )
+
+
+class ConnectOut(BaseModel):
+    #: The sign-in this key replaced (ChatGPT, for the OpenAI account), ended first.
+    replaced: DisconnectOut | None
 
 
 class CheckOut(BaseModel):
@@ -110,10 +135,6 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
     return AccountsService(config, store, check_api_key, services=SERVICES, env=env)
 
 
-#: Accounts that connect by signing in: disconnecting also ends the session with the provider.
-SIGN_INS = frozenset({"chatgpt", "google"})
-
-
 def connection_routes(auth: params.Depends) -> APIRouter:
     """The ``/connections`` endpoints, behind the gateway's auth dependency."""
     router = APIRouter(prefix="/connections", dependencies=[auth])
@@ -135,19 +156,17 @@ def connection_routes(auth: params.Depends) -> APIRouter:
             for s in a.status()
         ]
 
-    @router.put("/{provider}", status_code=204)
-    async def connect(provider: str, body: ApiKeyIn, a: AccountsDep) -> None:
+    @router.put("/{provider}")
+    async def connect(provider: str, body: ApiKeyIn, a: AccountsDep) -> ConnectOut:
         with account_errors(provider):
-            await a.connect_api_key(provider, body.api_key)
+            connected = await a.connect_api_key(provider, body.api_key)
+        replaced = connected.replaced
+        return ConnectOut(replaced=DisconnectOut.of(replaced) if replaced else None)
 
     @router.delete("/{provider}")
     async def disconnect(provider: str, a: AccountsDep) -> DisconnectOut:
         with account_errors(provider):
-            signed_in = any(s.provider == provider and s.method in SIGN_INS for s in a.status())
-            confirmed = await a.sign_out(provider)
-        if not signed_in:
-            return DisconnectOut(remote_sign_out=None)
-        return DisconnectOut(remote_sign_out="confirmed" if confirmed else "not_confirmed")
+            return DisconnectOut.of(await a.sign_out(provider))
 
     @router.post("/{provider}/check")
     async def check(provider: str, a: AccountsDep) -> CheckOut:
