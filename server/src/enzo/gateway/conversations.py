@@ -25,7 +25,7 @@ from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
 from enzo.brain.router import CantSeeImagesError
 from enzo.compaction import Compacted, Compaction
 from enzo.compaction.view import turn_positions
-from enzo.context import BrowserInUse
+from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ApprovalError, ConversationInfo, ConversationKind
 from enzo.tools.registry import ToolRegistry
@@ -399,3 +399,6 @@ def _sse(event: ServiceEvent) -> ServerSentEvent:  # noqa: PLR0911 - one return 
         case BrowserInUse(site=site):
             # "Enzo is using your browser: <site>"; null when the browser closed (ADR 0027).
             return ServerSentEvent(event="browser", data={"site": site})
+        case ComputerInUse(app=app):
+            # "Enzo is using your computer: <app>"; null when it stopped (ADR 0035).
+            return ServerSentEvent(event="computer", data={"app": app})

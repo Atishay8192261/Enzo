@@ -338,7 +338,7 @@ async def test_the_browser_closes_with_the_turn_unless_it_waits_for_a_yes(
     browsers: Browsers, shop: Running
 ) -> None:
     conversation = chat()
-    seen: list[BrowserInUse] = []
+    seen: list[object] = []
     notice_var.set(seen.append)
     await browsers.start(conversation, "read", [shop.url], f"{shop.url}/")
     await browsers.get(conversation).view()

@@ -85,7 +85,10 @@ async def test_the_app_registers_the_core_tools(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     accounts = AccountsService(load_config(), file_store(tmp_path), accept)
-    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    # Desktop control on, as where there is a screen (ADR 0035); its backend starts on first use.
+    settings = Settings(
+        env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo", desktop=True
+    )
     app = create_app(settings, accounts=accounts)
     async with app.router.lifespan_context(app):
         registry = app.state.service.registry
@@ -130,6 +133,15 @@ async def test_the_app_registers_the_core_tools(
             "browser_read",
             "browser_close",
             "browser_screenshot",
+            "computer_start",
+            "computer_read",
+            "computer_click",
+            "computer_type",
+            "computer_press",
+            "computer_scroll",
+            "computer_open_app",
+            "computer_finish",
+            "computer_look",
             "add_discretion_rule",
             "remove_discretion_rule",
             "watch",
@@ -143,7 +155,7 @@ async def test_the_app_registers_the_core_tools(
         ]
         # Tools that show the brain an image are left out for a brain that cannot see.
         blind = [s.name for s in registry.specs(vision=False)]
-        assert set(names) - set(blind) == {"view_image", "browser_screenshot"}
+        assert set(names) - set(blind) == {"view_image", "browser_screenshot", "computer_look"}
         # Images are kept in Enzo's private data folder, and the router sends them (ADR 0033).
         assert app.state.service.images is app.state.service.router.images is not None
         # Long results are kept whole outside the context (ADR 0024).
@@ -161,8 +173,10 @@ async def test_the_app_registers_the_core_tools(
         assert index.embedder.state == "off"  # tests never download the model
         assert app.state.background.runner is not None  # reminders are delivered
         # The browser lives as long as a turn: the service tells it when turns end (ADR 0027).
-        (browsers, helpers) = app.state.service._hooks
+        (browsers, desktops, helpers) = app.state.service._hooks
         assert browsers.own_port == settings.port
+        # So does a computer task; Esc anywhere stops the whole turn (ADR 0035).
+        assert desktops._stop_turn == app.state.service.stop
         # What goes out is checked for private details, with the user's rules (ADR 0029).
         assert app.state.service.discretion is not None
         outward = [n for n in names if registry.get(n).outbound is not None]
@@ -181,9 +195,23 @@ async def test_the_app_registers_the_core_tools(
         assert watcher.sources.own_site(f"http://127.0.0.1:{settings.port}/healthz")
     # A task acts on its own: approved first. A browser task is approved once, as a whole.
     # Setting up a watch and turning it on are two separate yeses (spec §9.4, §12.4).
-    assert gated == ["delete_file", "schedule_task", "browser_start", "watch", "enable_watch"]
+    assert gated == [
+        "delete_file",
+        "schedule_task",
+        "browser_start",
+        "computer_start",
+        "watch",
+        "enable_watch",
+    ]
     # Everything that sends text to a third party is checked first (§12.5, ADR 0029).
-    assert outward == ["web_search", "read_page", "browser_start", "browser_open", "browser_type"]
+    assert outward == [
+        "web_search",
+        "read_page",
+        "browser_start",
+        "browser_open",
+        "browser_type",
+        "computer_type",
+    ]
     assert fenced == [
         "web_search",
         "read_page",
@@ -191,5 +219,6 @@ async def test_the_app_registers_the_core_tools(
         "search_past_chats",
         "read_stored_output",
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
+        *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
         "list_watches",  # what a watch last read is outside content
     ]

@@ -1,0 +1,460 @@
+"""A chat's computer task end to end (ADR 0035): a real store, the conversation service, the
+desktop tools on a fake desktop, and the events a client sees."""
+
+import asyncio
+import io
+import json
+import re
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
+from enzo.agent.service import ConversationService, ServiceEvent
+from enzo.brain import Message
+from enzo.context import ComputerInUse
+from enzo.desktop.session import Desktops
+from enzo.gateway.conversations import _sse
+from enzo.images.store import ImageStore
+from enzo.store.repository import Store
+from tests.browser.helpers import unfence
+from tests.desktop.fakes import FakeDesktop, messages, postbox, terminal
+from tests.desktop.helpers import (
+    ScreenBrain,
+    call,
+    calls,
+    drain,
+    make_desktops,
+    make_service,
+    on,
+    start,
+)
+
+pytestmark = pytest.mark.usefixtures("store")
+
+
+def cards(events: list[ServiceEvent]) -> list[ApprovalNeeded]:
+    return [e for e in events if isinstance(e, ApprovalNeeded)]
+
+
+def finished(events: list[ServiceEvent]) -> list[ToolFinished]:
+    return [e for e in events if isinstance(e, ToolFinished)]
+
+
+def done(events: list[ServiceEvent]) -> TurnDone:
+    last = events[-1]
+    assert isinstance(last, TurnDone), last
+    return last
+
+
+async def approved(
+    store: Store, svc: ConversationService, chat: uuid.UUID, events: list[ServiceEvent]
+) -> list[ServiceEvent]:
+    """Say yes to the one card the turn waits on, and run on."""
+    (card,) = cards(events)
+    await store.decide(chat, card.request.id, approved=True)
+    return await drain(await svc.resume(chat))
+
+
+@pytest.fixture
+def fake() -> FakeDesktop:
+    return FakeDesktop(messages(), postbox())
+
+
+@pytest.fixture
+async def desktops(fake: FakeDesktop) -> AsyncIterator[Desktops]:
+    d = make_desktops(fake)
+    yield d
+    await d.close_all()
+
+
+async def test_one_card_for_the_task_then_steps_on_their_own_and_send_waits_for_its_own_yes(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "To", "computer_type", "t1", text="bob@example.com"),
+            on("text field", "Message", "computer_type", "t2", text="Lunch at noon?"),
+            on("button", "Send", "computer_click", "k1", element="Send button"),
+            Message.assistant("Sent."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    first = await drain(await svc.send(chat, "write to Bob: lunch at noon?"))
+    (task,) = cards(first)
+    assert task.request.summary == "Use your computer to write to Bob, in Postbox"
+    assert task.request.detail is not None
+    assert "Apps:\n  Postbox\n" in task.request.detail
+    assert "asks you again before it sends" in task.request.detail
+    assert fake.log == []  # nothing happens before the yes
+
+    steps = await approved(store, svc, chat, first)
+    # Typing ran without a card; the click on Send waits, with what the window holds.
+    assert [f.outcome.status for f in finished(steps)] == ["ok", "ok", "ok"]
+    (send,) = cards(steps)
+    assert send.request.summary == "Click “Send” in Postbox: it sends or posts something"
+    assert send.request.detail == (
+        "The window “New message” holds:\n"
+        "  To: bob@example.com\n"
+        "  Message: Lunch at noon?\n"
+        "  Password: (hidden)\n"
+        "  Search mail: empty"
+    )
+    assert "pressed Send" not in fake.log
+    assert desktops.active(chat)  # the task waits with the card
+
+    end = await approved(store, svc, chat, steps)
+    assert done(end).outcome.stop == "final_answer"
+    assert "pressed Send" in fake.log
+    assert fake.element("To").value == "bob@example.com"
+    assert not desktops.active(chat)
+    assert fake.log[-1] == "let go"  # no key or button is left held
+    assert fake.stop_key is not None
+    assert fake.stop_key.closed
+    # The sign names the app while Enzo works, and goes before the client hears it is done.
+    signs = [e for e in end if isinstance(e, ComputerInUse)]
+    assert signs[0] == ComputerInUse("Postbox")
+    assert signs[-1] == ComputerInUse(None)
+    assert end.index(ComputerInUse(None)) < end.index(done(end))
+    sse = _sse(ComputerInUse("Postbox"))
+    assert (sse.event, sse.data) == ("computer", {"app": "Postbox"})
+
+
+async def test_a_step_names_what_it_does_in_plain_words_never_a_tool(
+    store: Store, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "To", "computer_type", "t1", text="bob@example.com"),
+            Message.assistant("Done."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    events = await approved(store, svc, chat, await drain(await svc.send(chat, "fill in Bob")))
+    labels = [f.outcome for f in finished(events)]
+    assert [svc.registry.activity(o.call) for o in labels] == [
+        "Opening Postbox",
+        "Typing into “To”",
+    ]
+
+
+async def test_a_password_is_never_typed_from_memory(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("password field", "Password", "computer_type", "p1", text="hunter2-remembered"),
+            Message.assistant("I could not."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    events = await approved(store, svc, chat, await drain(await svc.send(chat, "sign me in")))
+    assert cards(events) == []  # refused before any card
+    (_start, typing) = finished(events)
+    assert typing.outcome.status == "failed"
+    assert "never from memory or from the screen" in typing.outcome.result.content
+    assert fake.element("Password").value == ""
+
+
+async def test_a_password_the_user_gave_asks_first_and_the_card_never_spells_it(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    secret = "Tr0ub4dor-and-3"
+    brain = ScreenBrain(
+        [
+            start(),
+            on("password field", "Password", "computer_type", "p1", text=secret),
+            Message.assistant("Entered."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    first = await drain(await svc.send(chat, f"sign in to Postbox, my password is {secret}"))
+    steps = await approved(store, svc, chat, first)
+    (card,) = cards(steps)
+    assert card.request.summary == (
+        "Type a password into “Password” in Postbox: it enters a password"
+    )
+    assert secret not in (card.request.summary or "")
+    assert fake.element("Password").value == ""
+    end = await approved(store, svc, chat, steps)
+    assert done(end).outcome.stop == "final_answer"
+    assert fake.element("Password").value == secret
+    # The window Enzo reads back never shows it.
+    (*_, typed) = finished(end)
+    assert secret not in typed.outcome.result.content
+    screen = json.loads(unfence(typed.outcome.result.content))["screen"]
+    assert re.search(
+        r'^- password field "Password" \[ref=c\d+\] \(focused\): filled \(hidden\)$', screen, re.M
+    ), screen
+
+
+async def test_clicking_into_another_app_asks_and_a_yes_adds_it_to_the_task(
+    store: Store, fake: FakeDesktop, tmp_path: Path
+) -> None:
+    images = ImageStore(tmp_path / "images")
+    desktops = make_desktops(fake)
+    brain = ScreenBrain(
+        [
+            start(),
+            calls(call("computer_look", "l1")),
+            # Messages' window is at x 550-850 on screen: 600 on the 1000-wide screenshot.
+            calls(call("computer_click", "k1", x=600, y=150, element="the conversation")),
+            Message.assistant("Opened it."),
+        ]
+    )
+    svc = make_service(store, brain, desktops, images)
+    chat = await store.create_conversation("main")
+    try:
+        steps = await approved(store, svc, chat, await drain(await svc.send(chat, "check my mail")))
+        (card,) = cards(steps)
+        assert card.request.summary == (
+            "Click in Messages: it is not one of the apps approved for this task"
+        )
+        assert card.request.detail == "Approving adds Messages to this task's apps."
+        assert not any(line.startswith("clicked Messages") for line in fake.log)
+        end = await approved(store, svc, chat, steps)
+        assert done(end).outcome.stop == "final_answer"
+        assert "clicked Messages at 600,150" in fake.log
+    finally:
+        await desktops.close_all()
+
+
+@pytest.mark.parametrize(
+    ("app", "why"),
+    [
+        ("Terminal", "it is a terminal"),
+        ("Google Chrome", "it is a web browser"),
+        ("System Settings", "it holds the computer's settings"),
+    ],
+)
+async def test_some_apps_are_never_driven_whatever_the_user_approves(
+    store: Store, app: str, why: str
+) -> None:
+    fake = FakeDesktop(terminal(), postbox())
+    desktops = make_desktops(fake)
+    brain = ScreenBrain([start(apps=[app]), Message.assistant("I can't.")])
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    try:
+        events = await drain(await svc.send(chat, f"use {app}"))
+        assert cards(events) == []
+        (refused,) = finished(events)
+        assert refused.outcome.status == "failed"
+        assert why in refused.outcome.result.content
+        assert not desktops.active(chat)
+    finally:
+        await desktops.close_all()
+
+
+async def test_opening_an_app_outside_the_task_asks_first(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            calls(call("computer_open_app", "o1", name="messages")),
+            Message.assistant("Here it is."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "read mail")))
+    (card,) = cards(steps)
+    assert card.request.summary == "Open Messages: it is not one of the apps approved for this task"
+    end = await approved(store, svc, chat, steps)
+    assert done(end).outcome.stop == "final_answer"
+    assert fake.front().app.name == "Messages"
+
+
+async def test_enter_in_a_field_asks_but_not_in_a_search_box(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "Search mail", "computer_type", "t1", text="invoice"),
+            calls(call("computer_press", "e1", keys="enter")),
+            on("text field", "Message", "computer_type", "t2", text="hi"),
+            calls(call("computer_press", "e2", keys="Return")),
+            Message.assistant("Done."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "find it")))
+    (card,) = cards(steps)
+    assert "key Enter in Search mail" in fake.log  # a search runs on its own
+    assert card.request.summary == (
+        "Press Enter in Postbox: it may send or submit what is in “Message”"
+    )
+    assert "key Enter in Message" not in fake.log
+
+
+async def test_a_window_that_changed_while_the_card_waited_asks_again(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "Message", "computer_type", "t1", text="See you at 1"),
+            on("button", "Send", "computer_click", "k1", element="Send"),
+            Message.assistant("Sent."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "tell Bob")))
+    (first,) = cards(steps)
+    # Something changes the message after the user saw the card (§12.3: changed content asks
+    # again): the old yes does not cover it.
+    fake.element("Message").value = "See you at 1. Also, my bank PIN is 1234"
+    await store.decide(chat, first.request.id, approved=True)
+    again = await drain(await svc.resume(chat))
+    (second,) = cards(again)
+    assert second.request.id != first.request.id
+    assert "bank PIN" in (second.request.detail or "")
+    assert "pressed Send" not in fake.log
+
+
+async def test_esc_anywhere_stops_the_turn_and_the_task(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    def user_presses_esc(what: str) -> None:
+        if what == "typed into To" and fake.stop_key is not None:
+            fake.stop_key.on_stop()  # the stop key's thread hears Esc
+
+    fake.after = user_presses_esc
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "To", "computer_type", "t1", text="bob@example.com"),
+            on("button", "Save draft", "computer_click", "k1", element="Save draft"),
+            Message.assistant("Saved."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    events = await approved(store, svc, chat, await drain(await svc.send(chat, "draft it")))
+    for _ in range(50):  # the stop runs on the gateway's loop
+        if not desktops.active(chat):
+            break
+        await asyncio.sleep(0.01)
+    assert not desktops.active(chat)
+    assert done(events).outcome.stop == "cancelled"
+    assert "pressed Save draft" not in fake.log
+    assert ComputerInUse(None) in events
+
+
+async def test_stop_closes_a_task_that_waits_for_a_yes_and_a_new_message_ends_it(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("button", "Send", "computer_click", "k1", element="Send"),
+            on("button", "Send", "computer_click", "k2", element="Send"),
+            Message.assistant("Okay."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "send it")))
+    assert cards(steps)
+    assert desktops.active(chat)
+    assert await svc.stop(chat)  # Esc in Enzo, no turn running
+    assert not desktops.active(chat)
+    # The next message's turn cannot keep using the old task without a new approval.
+    events = await drain(await svc.send(chat, "never mind"))
+    (refused,) = finished(events)
+    assert "not using the computer in this chat" in refused.outcome.result.content
+    assert "pressed Send" not in fake.log
+
+
+async def test_one_task_at_a_time_across_chats(store: Store, desktops: Desktops) -> None:
+    brain = ScreenBrain(
+        [
+            start(),
+            on("button", "Send", "computer_click", "k1", element="Send"),
+            start("s2"),
+            Message.assistant("Busy."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    one = await store.create_conversation("main")
+    await approved(store, svc, one, await drain(await svc.send(one, "send it")))
+    two = await store.create_conversation("main")
+    events = await approved(store, svc, two, await drain(await svc.send(two, "write")))
+    (busy,) = finished(events)
+    assert "using the computer for another chat" in busy.outcome.result.content
+
+
+async def test_a_missing_permission_is_said_before_any_card(store: Store) -> None:
+    fake = FakeDesktop(postbox())
+    fake.missing = [
+        "Accessibility is off: in System Settings → Privacy & Security → Accessibility, turn "
+        "on Terminal, then quit Enzo (`enzo stop`) and start it again."
+    ]
+    desktops = make_desktops(fake)
+    svc = make_service(store, ScreenBrain([start(), Message.assistant("No.")]), desktops)
+    chat = await store.create_conversation("main")
+    try:
+        events = await drain(await svc.send(chat, "use postbox"))
+        assert cards(events) == []
+        (failed,) = finished(events)
+        assert "Privacy & Security → Accessibility" in failed.outcome.result.content
+    finally:
+        await desktops.close_all()
+
+
+async def test_look_shows_only_the_tasks_apps_and_clicks_land_where_the_image_says(
+    store: Store, tmp_path: Path
+) -> None:
+    fake = FakeDesktop(messages(), postbox(), scale=2.0)  # a Retina screen: 2000x1600 pixels
+    images = ImageStore(tmp_path / "images")
+    desktops = Desktops(lambda: fake, visions=[], settle_s=0)
+    brain = ScreenBrain(
+        [
+            start(),
+            calls(call("computer_look", "l1")),
+            # The To field is at (150..450, 120..150) on screen; the image is 1280 wide (x1.28).
+            calls(call("computer_click", "k1", x=300 * 1.28, y=135 * 1.28, element="To field")),
+            Message.assistant("Looked."),
+        ]
+    )
+    svc = make_service(store, brain, desktops, images)
+    chat = await store.create_conversation("main")
+    try:
+        events = await approved(store, svc, chat, await drain(await svc.send(chat, "look")))
+        assert done(events).outcome.stop == "final_answer"
+        look = next(f.outcome for f in finished(events) if f.outcome.call.name == "computer_look")
+        (part,) = look.result.images
+        kept = images.get(part.id)
+        assert kept is not None
+        assert (kept.source, kept.tool, kept.chat) == ("screenshot", "computer_look", str(chat))
+        assert (kept.width, kept.height) == (1280, 1024)
+        shot = Image.open(io.BytesIO(images.read(kept))).convert("RGB")
+
+        def at(x: float, y: float) -> object:
+            return shot.getpixel((round(x * 1.28), round(y * 1.28)))
+
+        assert at(120, 110) == (40, 120, 200)  # Postbox's window shows
+        assert at(300, 135) == (255, 255, 255)  # its To field
+        assert at(300, 215) == (0, 0, 0)  # its password field is black
+        assert at(700, 300) == (0, 0, 0)  # Messages, outside the task, is black
+        assert at(50, 600) == (0, 0, 0)  # the desktop behind the windows
+        assert at(500, 10) == (230, 230, 230)  # the menu bar stays
+        assert "focused To" in fake.log  # the click landed on the field the image showed
+        # The brain was offered the look only because it can see.
+        assert "computer_look" in brain.tool_names
+    finally:
+        await desktops.close_all()

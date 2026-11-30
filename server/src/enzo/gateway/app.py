@@ -29,11 +29,14 @@ from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
-from enzo.browser.session import Browsers
+from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.config import Settings
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
+from enzo.desktop import backend as desktop_backend
+from enzo.desktop.session import Desktops
+from enzo.desktop.tools import desktop_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
@@ -205,19 +208,14 @@ async def _running(
     acct, google, router = _accounts_and_brains(cfg, config, accounts, http, images)
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
-    memory = Memory(store.engine, cfg.workspace_dir, index=index)
-    schedule = Schedule(store.engine)
-    goals = Goals(store.engine, cfg.workspace_dir, schedule)
-    # The people in the user's life and what is tracked with them (ADR 0036).
-    people = People(store.engine, cfg.workspace_dir, index=index)
-    tracked = Tracked(store.engine, index=index)
-    # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
-    discretion = Discretion(Rules(store.engine), memory, people)
+    memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index)
     notify = desktop if cfg.notify else silent
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027).
     browsers = _browsers(cfg)
+    # The user's own desktop apps, one approved task at a time (ADR 0035).
+    desktops = _desktops(cfg, config, notify)
     tools = ToolRegistry(
         [
             *core_tools(
@@ -236,6 +234,7 @@ async def _running(
             *stored_tools(outputs),
             *image_tools(images),
             *browser_tools(browsers, images),
+            *(desktop_tools(desktops, images) if desktops else ()),
             *privacy_tools(discretion.rules),
         ],
         retain=outputs,
@@ -253,11 +252,13 @@ async def _running(
         tracked=tracked,
         index=index,
         outputs=outputs,
-        hooks=[browsers],
+        hooks=[browsers, *([desktops] if desktops else [])],
         discretion=discretion,
         images=images,
     )
     app.state.service = service
+    if desktops:
+        desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
     app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, notify)
@@ -283,9 +284,26 @@ async def _running(
         await tasks.stop()
         await watcher.stop()
         await browsers.close_all()
+        if desktops:
+            await desktops.close_all()
         await connectors.close()
         await http.aclose()
         await store.close()
+
+
+def _records(
+    store: Store, cfg: Settings, index: SemanticIndex
+) -> tuple[Memory, Schedule, Goals, People, Tracked, Discretion]:
+    """What Enzo keeps about the user's life, each store made once and shared by every part."""
+    memory = Memory(store.engine, cfg.workspace_dir, index=index)
+    schedule = Schedule(store.engine)
+    goals = Goals(store.engine, cfg.workspace_dir, schedule)
+    # The people in the user's life and what is tracked with them (ADR 0036).
+    people = People(store.engine, cfg.workspace_dir, index=index)
+    tracked = Tracked(store.engine, index=index)
+    # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
+    discretion = Discretion(Rules(store.engine), memory, people)
+    return memory, schedule, goals, people, tracked, discretion
 
 
 def _accounts_and_brains(
@@ -371,6 +389,15 @@ def _browsers(cfg: Settings) -> Browsers:
     )
     browsers.recover()  # a browser left behind by a gateway that crashed
     return browsers
+
+
+def _desktops(cfg: Settings, config: BrainsConfig, notify: Notify) -> Desktops | None:
+    """The computer's desktop (ADR 0035), where there is one: a Mac, or a Linux desktop.
+    Screenshots are sized once for every brain that can see, so positions mean the same."""
+    on = cfg.desktop if cfg.desktop is not None else has_display()
+    if not on:
+        return None
+    return Desktops(desktop_backend, visions=list(config.vision.values()), notify_user=notify)
 
 
 def _watcher(
