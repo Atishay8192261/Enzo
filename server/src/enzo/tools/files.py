@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.goals.goals_md import GOALS_FILE
 from enzo.memory.store import MEMORY_FILE
 from enzo.paths import shown
+from enzo.people.people_md import PEOPLE_FILE
 from enzo.tools.registry import Tool, tool
 
 HIDDEN = ".enzo"
@@ -35,6 +36,10 @@ PROTECTED = {
     GOALS_FILE: (
         "is a read-only copy of the user's goals; to change a goal, use record_goal_progress or "
         "close_goal instead"
+    ),
+    PEOPLE_FILE: (
+        "is the user's copy of what Enzo knows about the people in their life, which only they "
+        "edit by hand; to change it, use note_person or forget_person instead"
     ),
 }
 MAX_READ_BYTES = 5_000_000

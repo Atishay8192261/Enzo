@@ -10,6 +10,7 @@ run is recorded when it ends; the next run never starts on top of one still goin
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from enzo.context import current_conversation, turn_var
 from enzo.memory.guard import secret_reason
 from enzo.schedule.recurrence import Repeat, describe, next_after, zone
+from enzo.store.links import UnknownPersonError, link_people
 from enzo.store.schema import GoalRow, JobRow, JobRunRow, MessageRow
 
 log = logging.getLogger("enzo.schedule")
@@ -155,8 +157,10 @@ class Schedule:
         max_runs: int | None = None,
         now: datetime | None = None,
         goal: int | None = None,
+        people: Sequence[int] = (),
     ) -> Job:
-        """Set a reminder; ``at`` is aware (the tool puts a local time in the user's zone)."""
+        """Set a reminder; ``at`` is aware (the tool puts a local time in the user's zone).
+        ``people``: who it is about (ADR 0036)."""
         text = _words(text, "A reminder needs words: what should Enzo remind you of?")
         local, first = _first(at, timezone, repeat, every, ends_on, now or datetime.now(UTC))
         made = await self._add(
@@ -170,6 +174,7 @@ class Schedule:
             max_runs=max_runs,
             next_run_at=first,
             goal_id=goal,
+            people=people,
         )
         log.info("reminder.set", extra={"reminder": made.id, "repeat": repeat, "every": every})
         return made
@@ -187,6 +192,7 @@ class Schedule:
         stop_when: str | None = None,
         now: datetime | None = None,
         goal: int | None = None,
+        people: Sequence[int] = (),
     ) -> Job:
         """Set a task: ``instruction`` runs as an agent turn at each time (spec §9.3).
 
@@ -214,6 +220,7 @@ class Schedule:
             next_run_at=first,
             stop_when=stop,
             goal_id=goal,
+            people=people,
         )
         log.info(
             "task.set",
@@ -221,7 +228,7 @@ class Schedule:
         )
         return made
 
-    async def _add(self, **fields: object) -> Job:
+    async def _add(self, *, people: Sequence[int] = (), **fields: object) -> Job:
         async with self._sessions.begin() as session:
             goal = fields.get("goal_id")
             if (
@@ -241,6 +248,10 @@ class Schedule:
             )
             session.add(row)
             await session.flush()
+            try:
+                await link_people(session, people, job_id=row.id)
+            except UnknownPersonError as exc:
+                raise ScheduleRefusedError(str(exc)) from None
             return _job(row)
 
     async def active(self) -> list[Job]:

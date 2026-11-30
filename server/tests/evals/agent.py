@@ -502,6 +502,8 @@ def tools_for(
                 schedule=env.schedule,
                 finished=env.finished,
                 goals=env.goals,
+                people=env.people,
+                tracked=env.tracked,
                 http=http,
                 tavily_key=lambda: None,
             )

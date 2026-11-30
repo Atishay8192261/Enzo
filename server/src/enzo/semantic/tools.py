@@ -32,7 +32,7 @@ class SearchPastParams(BaseModel):
 
 
 class PastHit(BaseModel):
-    #: chat, page, file, pasted text or goal.
+    #: chat, page, file, pasted text, goal, person or tracked item.
     kind: str
     #: "chat “Trip to Lisbon”, 12 Nov 2026" or "goal #3 (open)".
     where: str
@@ -57,8 +57,10 @@ def kind_of(hit: Hit) -> str:
         return "chat"
     if hit.source == "goal":
         return "goal"
-    if hit.source == "memory":
-        return "memory"
+    if hit.source in ("memory", "person"):
+        return hit.source
+    if hit.source == "tracked":
+        return "tracked item"
     origin = hit.stored_from or ""
     if "pasted" in origin:
         return "pasted text"
@@ -71,6 +73,10 @@ def where(hit: Hit, chat: uuid.UUID | None = None) -> str:
         return f"goal #{hit.goal_id}"
     if hit.source == "memory":
         return f"memory #{hit.memory_id}"
+    if hit.source == "person":
+        return f"person #{hit.person_id}"
+    if hit.source == "tracked":
+        return f"tracked item #{hit.tracked_id}"
     title = f"chat “{hit.chat}”" if hit.chat else "an untitled chat"
     if chat is not None and hit.conversation_id == chat:
         title = "this chat"
@@ -88,7 +94,8 @@ def search_tools(index: SemanticIndex) -> list[Tool]:  # type: ignore[type-arg]
         name="search_past_chats",
         description=(
             "Search earlier chats by meaning, not just exact words: what the user and you said "
-            "then, long texts kept from them (pages, files, pastes) and goals. Use it when the "
+            "then, long texts kept from them (pages, files, pastes), goals, people and tracked "
+            "items. Use it when the "
             "user refers to something from before that is not in this chat or in the memory "
             'that came with their message ("what was that restaurant you found?"). Each result '
             "is the source's own words, checked against it, with the chat and the date: answer "
@@ -102,7 +109,7 @@ def search_tools(index: SemanticIndex) -> list[Tool]:  # type: ignore[type-arg]
         chat = current_conversation()
         hits = await index.find(
             p.query,
-            sources={"turn", "stored", "goal"},
+            sources={"turn", "stored", "goal", "person", "tracked"},
             limit=p.limit,
             mode="search",
             chat=chat,

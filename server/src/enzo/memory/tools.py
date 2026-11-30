@@ -32,8 +32,9 @@ class RememberParams(_Params):
     kind: Kind = Field(
         description=(
             "about: who the user is (name, home, work, family). preference: what they like or "
-            "want. person: someone in their life (put the name in about). decision: something "
-            "they decided. fact: anything else durable."
+            "want. person: about the user's people in general (put the name in about); facts "
+            "about one person go to note_person instead. decision: something they decided. "
+            "fact: anything else durable."
         )
     )
     about: str | None = Field(

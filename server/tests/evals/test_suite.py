@@ -18,6 +18,7 @@ from enzo.evals.suite import (
 )
 from enzo.goals import Goals
 from enzo.memory import Memory
+from enzo.people import People, Tracked
 from enzo.schedule import FinishedTasks, Schedule
 
 
@@ -64,6 +65,8 @@ async def test_the_tool_names_list_is_complete(tmp_path: Path) -> None:
             schedule=Schedule(engine),
             finished=FinishedTasks(),
             goals=Goals(engine),
+            people=People(engine),
+            tracked=Tracked(engine),
             http=http,
             tavily_key=lambda: None,
         )

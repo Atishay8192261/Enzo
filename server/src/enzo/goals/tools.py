@@ -56,6 +56,11 @@ class CreateParams(_Params):
         max_length=200,
         description="Where its work lives in the user's Enzo folder, if anywhere: 'passport'.",
     )
+    people: list[int] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Who it is about, by their numbers, when they are people Enzo knows.",
+    )
 
 
 class ProgressParams(_Params):
@@ -184,7 +189,9 @@ def goal_tools(goals: Goals) -> list[Tool]:  # type: ignore[type-arg]
     )
     async def create_goal(p: CreateParams) -> GoalOut:
         try:
-            made = await goals.create(p.title, steps=p.steps, due_on=p.due, path=p.folder)
+            made = await goals.create(
+                p.title, steps=p.steps, due_on=p.due, path=p.folder, people=p.people
+            )
         except GoalRefusedError as exc:
             raise ValueError(str(exc)) from None
         return goal_out(made, goals)

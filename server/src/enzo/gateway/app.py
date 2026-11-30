@@ -42,6 +42,7 @@ from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.memory import memory_routes
+from enzo.gateway.people import people_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.watches import watch_routes
@@ -54,6 +55,7 @@ from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.memory import Memory
 from enzo.paths import data_dir
+from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
@@ -167,6 +169,7 @@ def create_app(
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
     app.include_router(goal_routes(auth))
+    app.include_router(people_routes(auth))
     app.include_router(scheduled_routes(auth))
     app.include_router(helper_routes(auth))
     app.include_router(watch_routes(auth))
@@ -195,10 +198,13 @@ async def _running(
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
     memory = Memory(store.engine, cfg.workspace_dir, index=index)
-    # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
-    discretion = Discretion(Rules(store.engine), memory)
     schedule = Schedule(store.engine)
     goals = Goals(store.engine, cfg.workspace_dir, schedule)
+    # The people in the user's life and what is tracked with them (ADR 0036).
+    people = People(store.engine, cfg.workspace_dir, index=index)
+    tracked = Tracked(store.engine, index=index)
+    # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
+    discretion = Discretion(Rules(store.engine), memory, people)
     notify = desktop if cfg.notify else silent
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
     finished = FinishedTasks()
@@ -212,6 +218,8 @@ async def _running(
                 schedule=schedule,
                 finished=finished,
                 goals=goals,
+                people=people,
+                tracked=tracked,
                 http=http,
                 tavily_key=lambda: acct.api_key("tavily"),
                 on_set=runner.poke,
@@ -233,6 +241,8 @@ async def _running(
         developer=install_note(cfg.workspace_dir),
         memory=memory,
         goals=goals,
+        people=people,
+        tracked=tracked,
         index=index,
         outputs=outputs,
         hooks=[browsers],
