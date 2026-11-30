@@ -346,7 +346,12 @@ async def test_conversations_spread_across_providers_and_long_input_goes_powerfu
     svc, router = spread_service(store, served)
     answered: dict[str, str] = {}
     async with client(svc) as c:
-        for _ in range(8):
+        # Conversation ids are random, so any fixed number of them can all hash to one provider
+        # (8 did, once in ~128 runs): open chats until both providers have one, within a bound
+        # no real spread misses (2 ** -39).
+        for _ in range(40):
+            if set(answered.values()) == {"a-mid", "o-mid"}:
+                break
             cid = await new_conversation(c)
             turn = await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})
             answered[cid] = events(turn.text)[-1][1]["brain"]
