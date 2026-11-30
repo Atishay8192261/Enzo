@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
 from enzo.brain import Message
+from enzo.schedule import Schedule
 from enzo.store.repository import Store
 from enzo.workflows import Input, Run, Step, Workflow, Workflows, WorkflowStore, workflow_tools
 from tests.subagents.fakes import Rig, rig
@@ -109,6 +110,7 @@ def flows(
     *,
     max_working: int = 4,
     catalog: Sequence[Workflow] = CATALOG,
+    schedule: Schedule | None = None,
 ) -> Flows:
     r = rig(store, routes, max_working=max_working)
     notified: list[str] = []
@@ -118,7 +120,7 @@ def flows(
         return True
 
     made = Workflows(r.helpers, WorkflowStore(store.engine), r.bus, catalog, notify=notify)
-    for t in workflow_tools(made):
+    for t in workflow_tools(made, schedule):
         r.service.registry.register(t)
     return Flows(r, made, notified)
 
