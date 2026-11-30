@@ -280,6 +280,32 @@ describe("goals (spec §6.4)", () => {
   });
 });
 
+describe("people and tracked items (ADR 0036)", () => {
+  it("lists people, opens one, and lists tracked items", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(
+        (url) =>
+          url.includes("/tracked")
+            ? Response.json({ items: [{ id: 4, title: "Sam has my jacket" }] })
+            : Response.json({ people: [{ id: 1, name: "Priya" }], file: null }),
+        seen,
+      ),
+    });
+    expect((await client.people()).people.map((p) => p.name)).toEqual(["Priya"]);
+    await client.person(1);
+    expect((await client.tracked()).map((t) => t.title)).toEqual(["Sam has my jacket"]);
+    await client.tracked("closed");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/people",
+      "GET http://enzo/people/1",
+      "GET http://enzo/tracked?which=open",
+      "GET http://enzo/tracked?which=closed",
+    ]);
+  });
+});
+
 describe("helpers (spec §9.5)", () => {
   it("lists them, stops one, and reads a chat's lines about them", async () => {
     const seen: Seen[] = [];

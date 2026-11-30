@@ -73,6 +73,9 @@ export type ImagesClient = Pick<GatewayClient, "uploadImage">;
 /** The user's goals (spec §6.4): the open ones and the closed ones, with their evidence. */
 export type GoalsClient = Pick<GatewayClient, "goals">;
 
+/** The people in the user's life and what they track (spec §6.4, ADR 0036). */
+export type PeopleClient = Pick<GatewayClient, "people" | "person" | "tracked">;
+
 /** How a step went: running now, done, failed, not run (declined, moved on) or stopped. */
 export type StepStatus = "running" | "ok" | "failed" | "skipped" | "stopped";
 
