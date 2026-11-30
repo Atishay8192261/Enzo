@@ -50,6 +50,30 @@
    - The gateway answers only to local host names (DNS-rebinding defence) outside tests.
    - Enzo's data and state folders are owner-only (0700).
 
+8. **Portable pgvector (amended 2026-11-30, PR #73's Linux install rehearsal):**
+   - pixeltable-pgserver builds pgvector with its Makefile's default `-march=native`, so each
+     wheel's `vector.so` needs the build machine's processor (AVX-512 in the Linux x64 0.7.2 wheel).
+     Without it Postgres dies with SIGILL at `CREATE EXTENSION vector`: reproduced with
+     `qemu-x86_64 -cpu EPYC` and `-cpu Nehalem`. macOS arm64 is spared (pgvector's Makefile drops the
+     flag there), the rest is not.
+   - The release builds pgvector 0.8.7 (tag commit pinned) per platform with `OPTFLAGS=""` against
+     the exact locked pixeltable-pgserver (`==0.7.2` in `pyproject.toml`, installed by hash), Linux
+     inside the pinned manylinux_2_28 image (no newer glibc than Postgres), macOS x64 on
+     `macos-15-intel`, ad hoc signed. Each build must create the extension, compute a distance and
+     search an HNSW index in a copy of the bundled Postgres; on Linux also under qemu on older CPUs
+     (EPYC + Nehalem, cortex-a72), with the wheel's own library as the control that crashes there.
+   - The builds go to the GitHub release; their SHA-256 into `_release.json` (`pgvector`).
+   - Before the bundled server starts (`enzo.bundled_vector.ensure`, also for `enzo eval`,
+     `enzo trace` and `enzo deploy`'s restore), Enzo puts the pinned build in place: downloaded once
+     into `~/.local/share/enzo/pgvector/`, verified, copied next to the library, verified again,
+     renamed over it (never written in place: uv hard-links installs to its cache).
+   - When it cannot (offline first start, read-only install, a copy not built as a release, a
+     different pixeltable-pgserver), the server is told `ALTER ROLE … SET enzo.pgvector = 'off'`:
+     migration 0013 then makes `chunks` without vectors, search by meaning stays off (words only),
+     and the wheel's own library is deleted where possible so nothing can load it. The next start
+     tries again; once it works, `enzo.store.migrate` adds the extension and the column.
+   - `enzo doctor` says which pgvector the database uses; the log has `database.pgvector`.
+
 ## Consequences
 
 - A user needs only `curl` (or uv). First run downloads about 100 MB (the terminal app) once per

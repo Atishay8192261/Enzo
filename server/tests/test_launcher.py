@@ -66,8 +66,10 @@ def test_the_last_app_to_close_stops_the_gateway_and_its_database(
         log = state / "logs" / "gateway.log"
         written = [json.loads(line) for line in log.read_text().splitlines()]
         events = [x["event"] for x in written]
-        assert events[:2] == ["database.ready", "gateway.start"]
-        assert written[0]["first_start"] is True
+        assert events[:3] == ["database.pgvector", "database.ready", "gateway.start"]
+        # A source checkout has no checked pgvector build: the wheel's own is never used.
+        assert written[0]["state"] == "source"
+        assert written[1]["first_start"] is True
         assert {"event": "http", "method": "GET", "path": "/brains", "status": 200}.items() <= (
             written[-1].items()
         )
