@@ -1,9 +1,10 @@
 """The outbound check (spec §12.5, ADR 0029): before text leaves for a third party, Enzo looks for
 private details in it and says so on the card, or asks first when the send would not have asked.
 
-It reads what Enzo knows is private each time (the user's memory, this chat, their rules), so a
-memory or rule added a minute ago counts. It never blocks: a gated send is noted on its card and
-the user decides; an ungated one (a search, a page address, a typed field) waits for a yes.
+It reads what Enzo knows is private each time (the user's memory, the people in their life, this
+chat, their rules), so a memory, a person or a rule added a minute ago counts. It never blocks: a
+gated send is noted on its card and the user decides; an ungated one (a search, a page address, a
+typed field) waits for a yes.
 """
 
 import logging
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from enzo.brain.models import Message, TextPart
 from enzo.context import current_conversation
 from enzo.memory import Memory
+from enzo.people import People
 from enzo.privacy.detect import (
     LABELS,
     Finding,
@@ -48,9 +50,12 @@ class Verdict:
 class Discretion:
     """Knows what is private for the user, and checks what is about to be sent."""
 
-    def __init__(self, rules: Rules, memory: Memory | None = None) -> None:
+    def __init__(
+        self, rules: Rules, memory: Memory | None = None, people: People | None = None
+    ) -> None:
         self.rules = rules
         self._memory = memory
+        self._people = people
 
     async def check(self, outgoing: Sequence[Outgoing], history: Sequence[Message]) -> Verdict:
         if not any(o.text.strip() for o in outgoing):
@@ -90,12 +95,26 @@ class Discretion:
                 people[fact.about] = Person(fact.about, relation_of(fact.text), fact.id)
             for p in people_in([fact.text], loose=True):
                 people.setdefault(p.name, Person(p.name, p.relation, fact.id))
+        known = await self._people.all() if self._people is not None else []
+        details: list[Remembered] = []
+        for person in known:  # the people in the user's life: their names and what is known
+            relation = person.relation
+            for name in (person.name, *person.aliases):
+                if is_name(name):
+                    people[name] = Person(name, relation)
+            details += [
+                Remembered(f.id, f.text, about=person.name)
+                for f in person.facts
+                if f.kind not in ("relation", "tie")
+            ]
         for p in people_in(said):
             people.setdefault(p.name, p)
         return Known(
             people=tuple(people.values()),
-            addresses=tuple(addresses_in([*(f.text for f in facts), *said])),
-            memories=tuple(Remembered(f.id, f.text) for f in facts),
+            addresses=tuple(
+                addresses_in([*(f.text for f in facts), *(d.text for d in details), *said])
+            ),
+            memories=(*(Remembered(f.id, f.text) for f in facts), *details),
             rules=tuple(r.terms for r in rules),
         )
 

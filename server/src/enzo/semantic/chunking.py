@@ -3,6 +3,8 @@ its source again, which is how a hit is checked before use (§6.3 step 5).
 
 - A memory is one piece: who it is about and the fact, as full-text search reads it.
 - A goal is one piece: its title, status, due date and steps.
+- A person is one piece (or a few): their names, relation and facts, and ties either way.
+- A tracked item is one piece: its title, what it is, status, due date and what remains.
 - A past chat is cut a turn at a time: the user's words and Enzo's reply (never tool results:
   outside content stays out of recall), cut further when long.
 - A long stored text (a page, a file, a paste) is cut into overlapping windows.
@@ -93,6 +95,25 @@ def goal_text(
         lines.append("Done: " + "; ".join(done))
     if left:
         lines.append("Left: " + "; ".join(left))
+    return "\n".join(lines)
+
+
+def person_text(name: str, aliases: Sequence[str], lines: Sequence[str]) -> str:
+    """Someone in words: "Person: Priya (also Pri)", then a line per fact."""
+    head = f"Person: {name}" + (f" (also {', '.join(aliases)})" if aliases else "")
+    return "\n".join([head, *lines])
+
+
+def tracked_text(
+    title: str, what: str, status: str, due_on: date | None, remains: str | None
+) -> str:
+    """A tracked item in words: "Tracked: Sam has my blue jacket (lent to Sam, open, due …)"."""
+    head = f"Tracked: {title} ({what}, {_STATUS.get(status, status)}"
+    if due_on is not None:
+        head += f", due {due_on.isoformat()}"
+    lines = [head + ")"]
+    if remains:
+        lines.append(f"Remains: {remains}")
     return "\n".join(lines)
 
 

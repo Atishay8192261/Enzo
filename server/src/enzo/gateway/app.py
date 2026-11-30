@@ -42,6 +42,7 @@ from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.memory import memory_routes
+from enzo.gateway.people import people_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.watches import watch_routes
@@ -55,6 +56,7 @@ from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.memory import Memory
 from enzo.paths import data_dir
+from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
@@ -174,6 +176,7 @@ def create_app(
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
     app.include_router(goal_routes(auth))
+    app.include_router(people_routes(auth))
     app.include_router(scheduled_routes(auth))
     app.include_router(helper_routes(auth))
     app.include_router(watch_routes(auth))
@@ -203,10 +206,13 @@ async def _running(
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
     memory = Memory(store.engine, cfg.workspace_dir, index=index)
-    # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
-    discretion = Discretion(Rules(store.engine), memory)
     schedule = Schedule(store.engine)
     goals = Goals(store.engine, cfg.workspace_dir, schedule)
+    # The people in the user's life and what is tracked with them (ADR 0036).
+    people = People(store.engine, cfg.workspace_dir, index=index)
+    tracked = Tracked(store.engine, index=index)
+    # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
+    discretion = Discretion(Rules(store.engine), memory, people)
     notify = desktop if cfg.notify else silent
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
     finished = FinishedTasks()
@@ -220,6 +226,8 @@ async def _running(
                 schedule=schedule,
                 finished=finished,
                 goals=goals,
+                people=people,
+                tracked=tracked,
                 http=http,
                 tavily_key=lambda: acct.api_key("tavily"),
                 on_set=runner.poke,
@@ -241,6 +249,8 @@ async def _running(
         developer=install_note(cfg.workspace_dir),
         memory=memory,
         goals=goals,
+        people=people,
+        tracked=tracked,
         index=index,
         outputs=outputs,
         hooks=[browsers],
@@ -250,11 +260,7 @@ async def _running(
     app.state.service = service
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
-    app.state.workflows = flows = Workflows(
-        helpers, WorkflowStore(store.engine), runner.bus, BUILT_IN, notify=notify
-    )
-    for t in workflow_tools(flows, schedule):
-        tools.register(t)
+    app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, notify)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=notify)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
@@ -323,6 +329,21 @@ def _context_stores(
     # Search by meaning: a model on this computer, fetched once in the background.
     embedder = LocalEmbedder(data_dir() / "models") if cfg.embeddings == "local" else Off()
     return outputs, SemanticIndex(store.engine, embedder, stored=outputs.root)
+
+
+def _workflows(
+    store: Store,
+    helpers: Subagents,
+    schedule: Schedule,
+    tools: ToolRegistry,
+    bus: Bus,
+    notify: Notify,
+) -> Workflows:
+    """Workflow runs over the helpers, and the brain's tools to start and stop them (ADR 0032)."""
+    flows = Workflows(helpers, WorkflowStore(store.engine), bus, BUILT_IN, notify=notify)
+    for t in workflow_tools(flows, schedule):
+        tools.register(t)
+    return flows
 
 
 def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Notify) -> Subagents:

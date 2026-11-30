@@ -21,7 +21,7 @@ from enzo.agent.loop import AgentEvent, Progress, StopReason, TurnDone, TurnOutc
 from enzo.agent.prompt import MemorySnippet, PastExcerpt, compose_prompt, fit_recall, render_past
 from enzo.brain.models import ImagePart, Message, TextPart
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
-from enzo.brain.tokens import TokenCounter
+from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextWindow
 from enzo.context import (
     BrowserInUse,
@@ -37,6 +37,8 @@ from enzo.goals import Goals, goals_note
 from enzo.goals.store import user_today
 from enzo.images.store import ImageStore
 from enzo.memory import Fact, FileEdits, Memory
+from enzo.people import People, Tracked, tracked_note
+from enzo.people.recall import SHARE, people_edits_note, people_note
 from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
 from enzo.semantic import SemanticIndex
@@ -166,6 +168,8 @@ class ConversationService:
         developer: str | None = None,
         memory: Memory | None = None,
         goals: Goals | None = None,
+        people: People | None = None,
+        tracked: Tracked | None = None,
         index: SemanticIndex | None = None,
         max_steps: int = 16,
         outputs: OutputStore | None = None,
@@ -178,6 +182,9 @@ class ConversationService:
         self.registry = registry
         self.memory = memory
         self.goals = goals
+        #: The people in the user's life, and what is tracked with them (ADR 0036).
+        self.people = people
+        self.tracked = tracked
         #: What is sent out is checked for private details; the user's rules (ADR 0029).
         self.discretion = discretion
         #: Past chats by meaning (spec §6.3): a few that a new message is about ride with it.
@@ -282,16 +289,27 @@ class ConversationService:
         edits = await self.memory.read_edits() if self.memory else None
         recalled = await self.memory.recall(text) if self.memory else []
         past = await self._past_chats(text, conversation_id)
+        # The people this message names come with it too (People.md edits read first), within
+        # a share of the recall budget; memories and past chats fit in what is left.
+        budget = self.router.config.context.recall_tokens
+        people_edits = await self.people.read_edits() if self.people else None
+        named = await self.people.recall(text) if self.people else []
+        people_block = people_note(named, int(budget * SHARE)) if named else None
         memory, past = fit_recall(
             [_snippet(f) for f in recalled],
             past,
-            self.router.config.context.recall_tokens,
+            budget - (text_tokens(people_block) if people_block else 0),
         )
         notes = [edits_note(edits)] if edits else []
+        notes += [people_edits_note(people_edits)] if people_edits else []
+        notes += [people_block] if people_block else []
         if self.goals:  # active goals come with every message (spec §3 step 2, §6.4)
             notes += [n for n in (await self.goals.check_file(),) if n]
             block = goals_note(await self.goals.open(), user_today())
             notes += [block] if block else []
+        if self.tracked:  # open tracked items too: closed without being asked (spec §6.4)
+            items = tracked_note(await self.tracked.open(), user_today())
+            notes += [items] if items else []
         notes += [render_past(past)] if past else []
         if self.discretion:  # the user's discretion rules come with every message (§12.5)
             rules = rules_note(await self.discretion.rules.applying(conversation_id))

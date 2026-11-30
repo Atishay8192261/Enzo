@@ -138,5 +138,8 @@ def install_note(workspace: Path) -> str:
         f"{folder}/Memory.md is a readable copy of your memory, for the user. They can edit "
         "it by hand: Enzo reads their edits before each message, as their own corrections. "
         "They can also see and forget memories with /memory in the terminal app.\n"
-        f"{folder}/Goals.md is a read-only copy of their goals; /goals lists them."
+        f"{folder}/Goals.md is a read-only copy of their goals; /goals lists them.\n"
+        f"{folder}/People.md is a readable copy of what you know about the people in their "
+        "life; they can edit it by hand, like Memory.md. /people lists them, /tracked what "
+        "they track."
     )
