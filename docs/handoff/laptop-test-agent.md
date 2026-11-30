@@ -510,3 +510,11 @@ curl -s http://127.0.0.1:8787/brains
   - the same tasks on two different models;
   - a forced fallback;
   - a log line showing provider, model, tokens and latency.
+
+### Tool focus (ADR 0040)
+
+Only core tools are offered at first. Check that a real model loads what it needs without being told: "make a file
+notes.md", "open example.com in the browser and click …", "set a goal …", "my sister Priya …". The chat shows "Getting
+ready to work with …", never a failed step and never "I can't". Say "my sister Priya …" twice in different chats: the
+second time adds to her, never refuses. Run `enzo eval --brain all` (suite v3) and file any task that fails because a
+toolbox was never loaded.
