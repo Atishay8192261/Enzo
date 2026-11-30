@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from enzo import __version__, tui
@@ -134,6 +134,19 @@ async def test_the_gateway_answers_under_api_and_serves_the_web_app(
         assert "<title>Enzo</title>" in page.text
     async with httpx2.AsyncClient(transport=transport, base_url="http://evil.example") as c:
         assert (await c.get("/healthz")).status_code == 400  # DNS rebinding is refused
+
+
+def test_a_url_with_percent_escapes_migrates() -> None:
+    """The bundled server's URL, once SQLAlchemy renders it, escapes its socket path
+    (``host=%2F...``): `enzo eval` and `enzo verify` migrate such URLs (configparser reads "%")."""
+    name, url = create_database()
+    try:
+        password = make_url(url).password or ""
+        escaped = url.replace(f":{password}@", f":%{ord(password[0]):02X}{password[1:]}@", 1)
+        assert "%" in escaped
+        upgrade(escaped)
+    finally:
+        drop_database(name)
 
 
 def test_migrations_ship_inside_the_package() -> None:

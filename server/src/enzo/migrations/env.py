@@ -27,7 +27,7 @@ target_metadata = Base.metadata
 
 # Enzo's settings decide the database unless the caller set one explicitly (tests do).
 if not config.get_main_option("sqlalchemy.url"):
-    config.set_main_option("sqlalchemy.url", Settings().database_url)
+    config.set_main_option("sqlalchemy.url", Settings().database_url.replace("%", "%%"))
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

@@ -24,7 +24,9 @@ def upgrade(url: str) -> None:
     loop starts."""
     config = Config()
     config.set_main_option("script_location", str(resources.files("enzo") / "migrations"))
-    config.set_main_option("sqlalchemy.url", url)
+    # Alembic's options are configparser values: "%" starts an interpolation there, and a URL
+    # rendered by SQLAlchemy escapes the bundled server's socket path (host=%2F...).
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     command.upgrade(config, "head")
     asyncio.run(_add_vectors(url))
 
