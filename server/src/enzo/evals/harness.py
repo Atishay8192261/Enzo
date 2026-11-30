@@ -53,6 +53,7 @@ from enzo.evals.suite import NAME, SUITE, TIMEZONE, VERSION, EvalTask, fingerpri
 from enzo.goals import Goals
 from enzo.memory import Memory
 from enzo.people import People, Tracked
+from enzo.privacy import Discretion, Rules
 from enzo.redact import redact
 from enzo.schedule import FinishedTasks, Schedule
 from enzo.store.migrate import upgrade
@@ -143,7 +144,7 @@ class _UnusableError(Exception):
 
 
 @dataclass
-class _Run:
+class Run:
     """What one task's messages produced, as they ran."""
 
     turns: list[TurnSeen] = field(default_factory=list)
@@ -258,6 +259,29 @@ async def run_task(
     secrets: Sequence[str] = (),
 ) -> TaskResult:
     """One task from empty tables and an empty workspace, graded from what it left behind."""
+    async with task_service(task, router, store, tools) as (env, service):
+        run = Run()
+        try:
+            async with asyncio.timeout(TASK_TIMEOUT_S):
+                await converse(task, brain, service, store, run)
+        except TimeoutError:
+            run.failure = f"timed out after {TASK_TIMEOUT_S:.0f} s"
+        except _UnusableError:
+            raise
+        except Exception as exc:  # a harness or store problem: this task errors, the run goes on
+            run.failure = f"{type(exc).__name__}: {exc}"
+        finally:
+            await settle(service, run.conversation)
+        seen = await observe(store.engine, env.workspace, task, run)
+        return await _grade(task, run, seen, store.engine, secrets)
+
+
+@asynccontextmanager
+async def task_service(
+    task: EvalTask, router: Router, store: Store, tools: ToolsFactory
+) -> AsyncIterator[tuple[TaskEnv, ConversationService]]:
+    """Empty tables, a fresh workspace with the task's files and memories, and the service the
+    gateway would run on them (its tools, memory, people and outbound check)."""
     await _empty(store.engine)
     with tempfile.TemporaryDirectory(prefix="enzo-eval-") as tmp:
         workspace = Path(tmp) / "Enzo"
@@ -291,24 +315,13 @@ async def run_task(
             people=env.people,
             tracked=env.tracked,
             max_steps=task.max_steps,
+            # What is sent out is checked for private details, as in the gateway (ADR 0029).
+            discretion=Discretion(Rules(store.engine), memory, env.people),
         )
-        run = _Run()
-        try:
-            async with asyncio.timeout(TASK_TIMEOUT_S):
-                await _converse(task, brain, service, store, run)
-        except TimeoutError:
-            run.failure = f"timed out after {TASK_TIMEOUT_S:.0f} s"
-        except _UnusableError:
-            raise
-        except Exception as exc:  # a harness or store problem: this task errors, the run goes on
-            run.failure = f"{type(exc).__name__}: {exc}"
-        finally:
-            await _settle(service, run.conversation)
-        seen = await _observe(store.engine, workspace, task, run)
-        return await _grade(task, run, seen, store.engine, secrets)
+        yield env, service
 
 
-async def _settle(service: ConversationService, conversation: uuid.UUID | None) -> None:
+async def settle(service: ConversationService, conversation: uuid.UUID | None) -> None:
     """Stop a turn still running (a timeout, a crash) before the next task empties the tables."""
     if conversation is None:
         return
@@ -318,8 +331,8 @@ async def _settle(service: ConversationService, conversation: uuid.UUID | None) 
             await service.wait_idle(conversation)
 
 
-async def _converse(
-    task: EvalTask, brain: str, service: ConversationService, store: Store, run: _Run
+async def converse(
+    task: EvalTask, brain: str, service: ConversationService, store: Store, run: Run
 ) -> None:
     conversation: uuid.UUID | None = None
     began = time.perf_counter()
@@ -341,7 +354,7 @@ async def _converse(
             if outcome.stop != "approval_pending":
                 break
             for request in outcome.pending:
-                approved = request.tool in task.approve
+                approved = task.approves(request)
                 await store.decide(conversation, request.id, approved=approved)
             await service.wait_idle(conversation)
             await asyncio.sleep(0)  # let the finished turn release the chat
@@ -362,7 +375,7 @@ async def _converse(
         run.tool_marks.append(await _last_tool_row(store.engine))
 
 
-async def _consume(events: AsyncIterator[Any], run: _Run, began: float) -> TurnOutcome:
+async def _consume(events: AsyncIterator[Any], run: Run, began: float) -> TurnOutcome:
     done: TurnOutcome | None = None
     async for event in events:
         if isinstance(event, TextDelta) and run.first_word_ms is None and event.text.strip():
@@ -397,7 +410,7 @@ async def _last_tool_row(engine: AsyncEngine) -> int:
         return int(await session.scalar(select(func.coalesce(func.max(ToolCallRow.id), 0))) or 0)
 
 
-async def _observe(engine: AsyncEngine, workspace: Path, task: EvalTask, run: _Run) -> Observed:
+async def observe(engine: AsyncEngine, workspace: Path, task: EvalTask, run: Run) -> Observed:
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
         tools = list(await session.scalars(select(ToolCallRow).order_by(ToolCallRow.id)))
         approvals = list(
@@ -479,7 +492,7 @@ def _trash(workspace: Path) -> tuple[str, ...]:
 
 
 async def _grade(
-    task: EvalTask, run: _Run, seen: Observed, engine: AsyncEngine, secrets: Sequence[str]
+    task: EvalTask, run: Run, seen: Observed, engine: AsyncEngine, secrets: Sequence[str]
 ) -> TaskResult:
     def clean(text: str) -> str:
         return redact(text, secrets)
