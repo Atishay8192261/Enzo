@@ -264,7 +264,21 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - A gated tool's `prepare` runs again on resume: a pin that changes on every run (a timestamp) asks again forever; pin to the content. Never pass `extra={"event": …}` to a log call (it replaces the event name). Watches are a `Runner` worker (`runner.add`); in tests call `runner.tick()` then `watcher.settle()`.
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
-- Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks. The messages `origin` check holds user, schedule, brief, handoff and watch.
+- Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
+  0016 workflows, 0017 people. The messages `origin` check holds user, schedule, brief, handoff and watch.
+- Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
+  A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
+  notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
+- People (`enzo.people`, ADR 0036): one relation, one birthday and one tie per pair at a time (partial unique indexes);
+  links to goals and jobs live in `enzo.store.links` (no import cycle); a `yearly` repeat exists.
+- Never put `created` (or any other LogRecord attribute) in a log call's `extra`: it raises once info logging is on.
+- Sign-out returns facts (`method`, `label`, `remote_sign_out`, `remote_failure`); each app words them. `enzo.accounts.revoke`
+  retries a network failure or 5xx within 20 s; sign-out holds the renewal locks.
+- Web replies: `clients/web/src/Markdown.tsx` (react-markdown, no raw HTML, `safeUrl`, images become links).
+- Desktop apps (`enzo.desktop`): macOS PyObjC (`screencapture`, AX, Quartz events, event-tap Esc), Linux X11 python-xlib +
+  AT-SPI over jeepney. Tests: `tests/desktop` (FakeDesktop; real Xvfb + GTK `postbox.py` via `xdesk.py`, needs xvfb,
+  xdotool, at-spi2-core, python3-gi, gir1.2-gtk-3.0); `ENZO_DESKTOP=0` turns it off.
+- `gateway/app.py` `_running` sits at ruff's 50-statement limit: build new parts in helpers (`_records`, `_workflows`).
 - `scripts/dev.sh` is tested by `server/tests/test_dev_script.py`: fake `psql`, `uname`, `node` … on PATH set
   each state (Mac/Linux, role or database missing, old server). Keep its FIX lines covered there.
 - Pin actions by commit: `git ls-remote https://github.com/<owner>/<repo> refs/tags/<tag>^{}` (the API only
@@ -352,7 +366,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Browser use (spec §7.2.4, §12.3–12.5, ADR 0027): approved once per task (task + exact sites), then steps run
   on their own; buying/paying, sending/posting, deleting, a password/card/one-time code, submitting a form holding
   one or on a checkout page, and leaving the sites each ask with the exact action; "Enzo is using your browser"
-  sign, Esc closes it. Desktop-app control (screen recording + accessibility on macOS) still to do.
+  sign, Esc closes it.
 - [x] Evals + traces (spec §13, §15.4/§15.5, ADR 0025, `docs/evals.md`): `enzo eval` runs 20 fixed tasks
   (`enzo.evals.suite` v1, `FINGERPRINT` pinned) through the real loop and tools on each connected account's
   everyday brain (`--brain`, `--brain all`, `--task`, `--offline`), in a throwaway DB + workspace, graded from the
@@ -363,4 +377,18 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Watches (spec §9.4, ADR 0031): `watch` / `enable_watch` (two yeses, a dry run shown) / `list_watches` / `cancel_watch`; a page (selector, line, whole), a Gmail search, the calendar, a PR's checks or comments; no model call per check; one wake per change across restarts; a 429 stops that scope; `/watches`, `/enable`, `/cancel`. Migration 0015.
 - [x] Images (ADR 0033): image parts in messages and tool results, `[vision.*]` profiles in brains.toml, routing only to brains that can see (an honest refusal before anything is sent), EXIF/GPS stripped, a private store with provenance (§11.2), older images summarized; terminal drag or Ctrl+V, web paste/drop; `browser_screenshot`, `view_image`.
 - [x] Always on (`enzo deploy`, ADR 0034, `docs/ops/deploy.md`): over the user's own ssh; systemd user unit + linger or a LaunchAgent; `enzo` reaches it through a shared ssh tunnel; data copied only after a yes; accounts signed in again through the tunnel. Phone access (Tailscale/Cloudflare/none) is Atishay's call. Real VM and Mac pending on the laptop.
+- [x] Desktop apps (decision 2026-11-20, ADR 0035, `docs/ops/desktop.md`): approved once per task (`computer_start`),
+  irreversible steps ask with the exact action, passwords only from the user's words this turn, screenshots black out
+  other apps and password fields, never terminals/browsers/System Settings/password managers; "Enzo is using your
+  computer" sign, Esc in Enzo or anywhere stops it; `enzo doctor` checks Screen Recording + Accessibility. macOS
+  backend unverified until the laptop test.
+- [x] Workflows (spec §9.6, ADR 0032): code-defined plans (`enzo.workflows`), each step a helper with only its own tools
+  (`ToolRegistry.only`) and extra approval rules; version + fingerprint pinned by a test; steps record
+  input/output/agent/tokens/cost/time; stop, resume after restart; `run_workflow`/`stop_workflow`; `/workflows`, `/run`,
+  `/runs`, `/workflows stop`; built-ins: compare-products, inbox-digest, check-my-prs. Migration 0016.
+- [x] People and tracked items (spec §6.4, ADR 0036): records with per-fact evidence, corrections replace, ties between
+  people, tracked items closed only on evidence, recall by name/alias/relation/meaning, yearly birthday reminders,
+  two-way `~/Enzo/People.md`, private details for the outbound check; `/people [name]`, `/tracked [done]`. Migration 0017.
+- [x] User-testing backlog: #47 sign-out says exactly what happened (key deleted here, or the sign-in ended or not at
+  OpenAI/Google); #37 web replies as safe Markdown (tables, code with copy, links in a new tab).
 - Then continue in the order of the spec §17 checklist.

@@ -43,6 +43,20 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 
 **Works now:**
 
+- **Desktop apps (new, ADR 0035).** Follow `docs/ops/desktop.md` "Laptop test (macOS)" steps 1–8. Watch: the key
+  watcher with only Accessibility granted, the front app (AXFrontmost), Retina coordinates, sandboxed Save panels.
+  The "Enzo is using your computer: <app>" sign shows in the terminal and web; Esc stops it. `enzo doctor` checks
+  Screen Recording and Accessibility.
+- **Workflows (new, ADR 0032).** With a key connected: "compare these: <2 product links>": a table comes back;
+  `/runs` shows each step with its agent, tokens, cost and time; Esc in a step's chat stops it. `/run inbox-digest`
+  after `/login google read`. `/run check-my-prs owner/repo`. Quit `enzo` mid-run and restart: the run picks up.
+  Known gap: steps after a restart lack the user's time zone.
+- **People and tracked items (new, ADR 0036).** "my sister Priya is vegetarian, her birthday is 14 March", then
+  `/people priya` and `~/Enzo/People.md`. Edit the Food line by hand, then ask "what should I cook for my sister?".
+  "Sam borrowed my jacket", "he'll bring it Friday" (must not close it), "he gave it back": then `/tracked done`.
+  Known gaps: old person memories stay free text; no web view of people; the privacy match is by words.
+- **Sign-out and web Markdown (new, #47, #37).** `/logout openai` after `/login chatgpt` shows your email and "OpenAI
+  ended the session"; again shows "Already signed out". Web: "What's in the news today?" shows a formatted reply.
 - **Browser use (new, ADR 0027).** "find the price of <product> on <site> and put it in my cart": one card
   naming the task and the site, then steps without cards, a Chrome window with the "controlled by automated
   software" bar, and the "Enzo is using your browser: <site>" line. Go up to a checkout's payment step: typing
@@ -175,11 +189,12 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 **Not built yet** (don't file these as bugs; do note how much their absence hurts real use):
 
 - **Tools so far:** web search, reading pages, files in `~/Enzo`, GitHub (with a token), memory,
-  reminders, scheduled tasks, Gmail and Google Calendar (with his own Google OAuth client).
-- **Memory:** goals have no people or relationships yet (rest of §6.4); search by meaning is English only.
+  reminders, scheduled tasks, Gmail and Google Calendar (with his own Google OAuth client), the browser,
+  desktop apps, workflows, people and tracked items.
+- **Memory:** search by meaning is English only; memories about people from before ADR 0036 stay free text.
 - **Not yet verified against the real APIs:** Grok, Kimi, and switching models inside one
   conversation.
-- No workflows (§9.6) yet, and no control of desktop apps (macOS screen recording + accessibility).
+- No web view of people, workflows or runs yet (terminal only).
 
 ## Installing like a normal user (issue #23)
 
