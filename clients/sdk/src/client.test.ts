@@ -302,6 +302,44 @@ describe("helpers (spec §9.5)", () => {
   });
 });
 
+describe("workflows (spec §9.6)", () => {
+  it("lists them, starts one, lists runs, shows one, stops one and reads a chat's lines", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url) => {
+        if (url.includes("/conversations/")) return Response.json([{ run: 7, text: "Done." }]);
+        if (url.endsWith("/workflows")) return Response.json({ workflows: [{ name: "w" }] });
+        if (url.endsWith("/runs")) return Response.json({ id: 7, status: "running" });
+        if (url.includes("/workflow-runs?")) return Response.json({ runs: [{ id: 7 }] });
+        if (url.endsWith("/stop")) return Response.json({ stopped: true, run: { id: 7 } });
+        return Response.json({ id: 7, step_runs: [] });
+      }, seen),
+    });
+    expect((await client.workflows()).map((w) => w.name)).toEqual(["w"]);
+    expect((await client.startWorkflow("compare products", { text: "a b" })).id).toBe(7);
+    await client.startWorkflow("w", { inputs: { pages: ["a"] }, conversationId: "c1" });
+    expect((await client.workflowRuns(5)).map((r) => r.id)).toEqual([7]);
+    expect((await client.workflowRun(7)).step_runs).toEqual([]);
+    expect((await client.stopWorkflowRun(7)).stopped).toBe(true);
+    expect((await client.conversationWorkflows("c 1")).map((n) => n.text)).toEqual(["Done."]);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/workflows",
+      "POST http://enzo/workflows/compare%20products/runs",
+      "POST http://enzo/workflows/w/runs",
+      "GET http://enzo/workflow-runs?limit=5",
+      "GET http://enzo/workflow-runs/7",
+      "POST http://enzo/workflow-runs/7/stop",
+      "GET http://enzo/conversations/c%201/workflows",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ text: "a b", conversation_id: null });
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({
+      inputs: { pages: ["a"] },
+      conversation_id: "c1",
+    });
+  });
+});
+
 describe("reminders (spec §9.3)", () => {
   it("lists and cancels them, and reads a chat's delivered ones", async () => {
     const seen: Seen[] = [];
@@ -334,7 +372,8 @@ describe("reminders (spec §9.3)", () => {
             "event: reminder\ndata: {not json\n\n" +
             'event: reminder\ndata: {"reminder":3,"text":"Call mom","words":"Call mom","late":false,"conversation_id":"c1","next":null}\n\n' +
             'event: task\ndata: {"task":5,"outcome":"reported","words":"Weather: sunny","chat_id":"t1","conversation_id":"c1","stopped":false}\n\n' +
-            'event: helper\ndata: {"helper":2,"status":"done","words":"Helper #2 finished.","chat_id":"h2","conversation_id":"c1"}\n\n',
+            'event: helper\ndata: {"helper":2,"status":"done","words":"Helper #2 finished.","chat_id":"h2","conversation_id":"c1"}\n\n' +
+            'event: workflow\ndata: {"run":4,"workflow":"compare-products","title":"Compare products","status":"done","words":"Done.","result":"A wins.","conversation_id":"c1"}\n\n',
         ),
       ),
     });
@@ -365,6 +404,16 @@ describe("reminders (spec §9.3)", () => {
         status: "done",
         words: "Helper #2 finished.",
         chat_id: "h2",
+        conversation_id: "c1",
+      },
+      {
+        kind: "workflow",
+        run: 4,
+        workflow: "compare-products",
+        title: "Compare products",
+        status: "done",
+        words: "Done.",
+        result: "A wins.",
         conversation_id: "c1",
       },
     ]);

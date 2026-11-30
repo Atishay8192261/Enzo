@@ -12,6 +12,7 @@ import type {
   PrivacyClient,
   ScheduleClient,
   Start,
+  WorkflowsClient,
 } from "@enzo/chat";
 import type {
   AgentEvent,
@@ -22,6 +23,8 @@ import type {
   Helper,
   ProviderConnection,
   Usage,
+  WorkflowRun,
+  WorkflowStep,
 } from "@enzo/sdk";
 import type { TerminalCapabilities } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
@@ -150,6 +153,7 @@ export type Client = ChatClient &
   ScheduleClient &
   GoalsClient &
   HelpersClient &
+  WorkflowsClient &
   ImagesClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
@@ -158,6 +162,61 @@ export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent>
     if (signal?.aborted) return resolve();
     signal?.addEventListener("abort", () => resolve(), { once: true });
   });
+}
+
+/** A workflow run as the gateway lists it. */
+export function runOf(id: number, more: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    id,
+    workflow: "compare-products",
+    title: "Compare products",
+    version: 1,
+    fingerprint: "866ef7808edfc559",
+    status: "running",
+    inputs: { pages: ["https://a.example/kettle"] },
+    conversation_id: "c1",
+    started_by: "user",
+    created_at: "2026-11-30T10:00:00Z",
+    finished_at: null,
+    steps: 3,
+    steps_done: 1,
+    calls: 2,
+    cost_usd: 0.02,
+    plan: false,
+    error: null,
+    result: null,
+    ...more,
+  };
+}
+
+/** A step of a workflow run as the gateway shows it. */
+export function stepOf(index: number, more: Partial<WorkflowStep> = {}): WorkflowStep {
+  return {
+    id: index + 10,
+    index,
+    item_index: 0,
+    step: "read",
+    title: "Read a.example/kettle",
+    item: "https://a.example/kettle",
+    status: "done",
+    input: "Read the product page at https://a.example/kettle",
+    output: "Name: Steel kettle",
+    helper: index + 20,
+    chat_id: `s${index}`,
+    brains: ["openai-mini"],
+    models: ["gpt-6.2-mini"],
+    calls: 2,
+    tool_calls: 1,
+    input_tokens: 1200,
+    output_tokens: 188,
+    cost_usd: 0.01,
+    plan: false,
+    started_at: "2026-11-30T10:00:00Z",
+    finished_at: "2026-11-30T10:00:03Z",
+    ms: 3400,
+    waiting: null,
+    ...more,
+  };
 }
 
 /** A helper as the gateway lists it. */
@@ -227,6 +286,16 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     helpers: async () => [],
     stopHelper: mock(async (id: number) => ({ stopped: true, helper: helperOf(id) })),
     conversationHelpers: async () => [],
+    workflows: async () => [],
+    startWorkflow: mock(async () => runOf(1)),
+    workflowRuns: async () => [],
+    workflowRun: mock(async (id: number) => ({
+      ...runOf(id),
+      plan_steps: [{ name: "read", title: "Read {item}", each: "pages" }],
+      step_runs: [stepOf(0)],
+    })),
+    stopWorkflowRun: mock(async (id: number) => ({ stopped: true, run: runOf(id) })),
+    conversationWorkflows: async () => [],
     watches: async () => [],
     checkWatch: mock(async () => {
       throw new Error("no watch");
