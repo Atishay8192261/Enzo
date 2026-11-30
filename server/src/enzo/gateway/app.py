@@ -45,6 +45,7 @@ from enzo.gateway.memory import memory_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.watches import watch_routes
+from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
 from enzo.hooks.sources import Sources
 from enzo.hooks.store import Hooks
@@ -63,6 +64,7 @@ from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
+from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
 
 log = logging.getLogger("enzo.gateway")
 
@@ -96,6 +98,7 @@ def create_app(
     accounts: AccountsService | None = None,
     background: Background | None = None,
     helpers: Subagents | None = None,
+    workflows: Workflows | None = None,
     on_idle: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Build the gateway. Tests inject a service; otherwise the real one is built at startup.
@@ -113,6 +116,8 @@ def create_app(
                 app.state.background = background
             if helpers is not None:
                 app.state.helpers = helpers
+            if workflows is not None:
+                app.state.workflows = workflows
             yield
             return
         async with _running(app, cfg, accounts, on_idle):
@@ -127,6 +132,8 @@ def create_app(
         app.state.background = background
     if helpers is not None:
         app.state.helpers = helpers
+    if workflows is not None:
+        app.state.workflows = workflows
     if accounts is not None:
         app.state.accounts = accounts
     app.exception_handler(RequestValidationError)(_invalid_request)
@@ -170,6 +177,7 @@ def create_app(
     app.include_router(scheduled_routes(auth))
     app.include_router(helper_routes(auth))
     app.include_router(watch_routes(auth))
+    app.include_router(workflow_routes(auth))
     app.include_router(connection_routes(auth))
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
@@ -241,9 +249,15 @@ async def _running(
     )
     app.state.service = service
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
+    # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
+    app.state.workflows = flows = Workflows(
+        helpers, WorkflowStore(store.engine), runner.bus, BUILT_IN, notify=notify
+    )
+    for t in workflow_tools(flows, schedule):
+        tools.register(t)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=notify)
-    runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy)
+    runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
     connectors = Connectors(tools, acct, http, google)
     await connectors.refresh("github")
@@ -252,9 +266,11 @@ async def _running(
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover()  # helpers that were working pick up where they stopped
+    await flows.recover()  # then workflow runs go on from their last finished step
     try:
         yield
     finally:
+        await flows.close()
         await helpers.close()
         await index.close()
         await runner.stop()
