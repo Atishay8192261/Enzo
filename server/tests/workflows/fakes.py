@@ -3,7 +3,7 @@ brain that answers each chat from its own script (the step's brief names its rou
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from enzo.brain import Message
@@ -106,13 +106,13 @@ async def until(check: Callable[[], Awaitable[bool]], limit_s: float = 5.0) -> N
 
 def flows(
     store: Store,
-    routes: dict[str, Sequence[Message]],
+    routes: Mapping[str, Sequence[Message]],
     *,
     max_working: int = 4,
     catalog: Sequence[Workflow] = CATALOG,
     schedule: Schedule | None = None,
 ) -> Flows:
-    r = rig(store, routes, max_working=max_working)
+    r = rig(store, dict(routes), max_working=max_working)
     notified: list[str] = []
 
     async def notify(_title: str, body: str) -> bool:

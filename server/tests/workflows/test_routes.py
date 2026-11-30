@@ -68,6 +68,8 @@ async def test_a_run_is_started_listed_shown_step_by_step_and_stopped(store: Sto
             3,
             {"pages": [A, B], "focus": "price"},
         )
+        # Steps still at work have no cost yet: that is not an unknown cost (live check).
+        assert run["cost_usd"] == 0.0
         # Started from a command with no chat: it reports to a chat of its own.
         chat = run["conversation_id"]
         assert (await c.get(f"/conversations/{chat}")).json()["title"] == "Workflow: Page sweep"
