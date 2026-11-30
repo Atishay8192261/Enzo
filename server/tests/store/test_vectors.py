@@ -95,6 +95,10 @@ async def test_without_pgvector_memories_are_found_by_words_and_by_meaning_once_
         status = await index.status()
         assert status.state == "no_vectors"
         assert "cannot compare meanings yet" in status_line(status)
+        # The model is not even fetched: its vectors could not be kept.
+        waiting = ConceptEmbedder(ready=False)
+        await SemanticIndex(store.engine, waiting)._prepare()
+        assert waiting.prepared == 0
     finally:
         await store.close()
 
