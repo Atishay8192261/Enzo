@@ -15,6 +15,7 @@ import {
   signInWithChatGPT,
   signInWithGoogle,
   useChat,
+  type WorkflowsClient,
 } from "@enzo/chat";
 import type {
   ChatSummary,
@@ -26,6 +27,8 @@ import type {
   Scheduled,
   Watch,
   WatchCheck,
+  WorkflowRun,
+  WorkflowRunDetail,
 } from "@enzo/sdk";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
@@ -54,8 +57,12 @@ import {
   type Reply,
   ruleLine,
   runCommand,
+  runReply,
   scheduledLine,
+  stepLine,
+  stepNumber,
   watchLine,
+  workflowRunLine,
 } from "./commands.ts";
 import { suggest } from "./complete.ts";
 import {
@@ -99,6 +106,13 @@ export const PALETTE: Choice[] = [
   },
   { label: "Helpers", description: "long work handed to helpers", value: "/helpers" },
   { label: "Stop a helper", value: "/helpers stop" },
+  {
+    label: "Workflows",
+    description: "repeatable plans Enzo runs step by step",
+    value: "/workflows",
+  },
+  { label: "Workflow runs", description: "each step, its agent and what it used", value: "/runs" },
+  { label: "Stop a workflow run", value: "/workflows stop" },
   { label: "Help", description: "commands and keys", value: "/help" },
   { label: "Quit", description: "or type exit, or ctrl+d", value: "/quit" },
 ];
@@ -120,6 +134,9 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   stophelper: "Stop which helper?",
   watches: "Turn on which watch?",
   enable: "Turn this watch on?",
+  runs: "Workflow runs: see one's steps",
+  stoprun: "Stop which workflow run?",
+  steps: "Steps: open one's chat",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -184,6 +201,7 @@ export function App({
     GoalsClient &
     PrivacyClient &
     HelpersClient &
+    WorkflowsClient &
     ImagesClient;
   memory: ConversationMemory;
   onQuit: () => void;
@@ -240,6 +258,9 @@ export function App({
   const [watchList, setWatchList] = useState<Watch[]>([]);
   const [unwatching, setUnwatching] = useState<Watch | null>(null);
   const [enabling, setEnabling] = useState<WatchCheck | null>(null);
+  // Workflows: the runs to pick from, and the run whose steps are listed.
+  const [runs, setRuns] = useState<WorkflowRun[]>([]);
+  const [steps, setSteps] = useState<WorkflowRunDetail | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -525,6 +546,37 @@ export function App({
       setPicker(stopping ? "stophelper" : "helpers");
       return null;
     },
+    startWorkflow: async (name, text) => {
+      const here = state.conversationId;
+      const run = await client.startWorkflow(name, { text, conversationId: here });
+      // A fresh chat has no id yet: the run reports to a chat of its own, opened now.
+      if (!here && run.conversation_id) {
+        await openChat(run.conversation_id);
+        setCards([]);
+        return null;
+      }
+      return `Started “${run.title}” (run #${run.id}): ${run.steps} steps. Its result comes to this chat by itself; /runs shows its steps.`;
+    },
+    pickRun: async (stopping) => {
+      const all = await client.workflowRuns(30);
+      const shown = stopping
+        ? all.filter((r) => r.status === "running" || r.status === "waiting")
+        : all;
+      if (shown.length === 0) {
+        return stopping
+          ? "No workflow is running now."
+          : "No workflow runs yet. /workflows lists what Enzo can run, like comparing product pages.";
+      }
+      setRuns(shown);
+      setPicker(stopping ? "stoprun" : "runs");
+      return null;
+    },
+    pickStep: async (id) => {
+      const run = await client.workflowRun(id);
+      setSteps(run);
+      setPicker("steps");
+      return runReply(run); // every step in full under the list; Esc closes the list
+    },
     deleteChat: async () => {
       const id = state.conversationId;
       if (!id) return "Nothing to delete: this chat has no messages yet.";
@@ -708,6 +760,23 @@ export function App({
         description: helperLine(h),
         value: kind === "stophelper" ? `/stophelper ${h.id}` : `/open ${h.chat_id ?? ""}`,
         ...(h.status === "working" || h.status === "waiting" ? {} : { muted: true }),
+      }));
+    }
+    if (kind === "runs" || kind === "stoprun") {
+      return runs.map((r) => ({
+        label: `#${r.id} ${r.title}`,
+        description: workflowRunLine(r),
+        value: kind === "stoprun" ? `/stoprun ${r.id}` : `/runsteps ${r.id}`,
+        ...(r.status === "running" || r.status === "waiting" ? {} : { muted: true }),
+      }));
+    }
+    if (kind === "steps") {
+      // Each step opens its own chat: its brief, what it did, and its report.
+      return (steps?.step_runs ?? []).map((st) => ({
+        label: `${steps ? stepNumber(steps, st) : st.index + 1}. ${st.title}`,
+        description: stepLine(st),
+        value: st.chat_id ? `/open ${st.chat_id}` : "/runs",
+        ...(st.status === "pending" || st.status === "skipped" ? { muted: true } : {}),
       }));
     }
     if (kind === "reminders") {

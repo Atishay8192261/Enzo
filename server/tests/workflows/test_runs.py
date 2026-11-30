@@ -6,19 +6,25 @@ import asyncio
 import json
 import logging
 from collections import deque
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from enzo.agent.loop import TurnDone
 from enzo.brain import Message
+from enzo.context import conversation_var
+from enzo.schedule import FinishedTasks, Schedule
+from enzo.schedule.tasks import TaskRunner
 from enzo.store.repository import Store
+from enzo.subagents import HelperRefusedError
 from enzo.workflows import Run, WorkflowRefusedError
 from tests.agent import tools as t
 from tests.subagents.fakes import call, calls, drain, first_user_text, last_user_text, posted
 from tests.workflows.fakes import SWEEP, Flows, flows, same, until
 
 A, B = "https://a.example/kettle", "https://b.example/kettle"
+NOW = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 
 
 def sweep_routes() -> dict[str, list[Message]]:
@@ -285,7 +291,13 @@ async def test_a_gated_action_in_a_step_waits_for_the_user_in_that_steps_chat(
     assert f.notified == [words]
     (card,) = await f.rig.service.pending_approvals(helper.chat_id)
     await store.decide(helper.chat_id, card.id, approved=True)
-    await drain(await f.rig.service.resume(helper.chat_id))  # the user answers in its chat
+    held = f.rig.brain.hold("POST-IT", 2)
+    resumed = await f.rig.service.resume(helper.chat_id)  # the user answers in its chat
+    await until(lambda: _asked(f, "POST-IT", 2))
+    assert (await f.flows.store.get(run.id)).status == "running"  # type: ignore[union-attr]
+    assert await f.step_status(run.id, 0) == "working"
+    held.set()
+    await drain(resumed)
     ended = await f.ended(run.id)
     assert (ended.status, ended.result) == ("done", "Posted.")
     assert posted == ["Hello"]
@@ -315,6 +327,9 @@ async def test_a_steps_own_rule_makes_a_tool_ask_first(store: Store) -> None:
     await drain(await f.rig.service.resume(helper.chat_id))
     assert (await f.ended(run.id)).result == "x is recorded."
     assert t.ran == [("step", "x")]
+    told = (await f.flows.store.steps(run.id))[1].input or ""
+    assert told.startswith('CAREFUL-TELL: <untrusted-data source="workflow step record"')
+    assert "Saved x.\n</untrusted-data" in told
     # Outside the step, the same tool needs no yes.
     other = await store.create_conversation()
     f.rig.brain.routes["outside"] = deque(
@@ -382,6 +397,43 @@ async def test_a_failed_item_is_named_and_the_run_goes_on_but_a_failed_step_ends
     assert ended.error.startswith("its step “Post it” could not finish: Stopped after 10 steps")
     words = (await g.flows.store.notices(chat))[-1].text
     assert words.startswith(f"Workflow “Post notes” (run #{broken.id}) could not finish: its step")
+
+
+async def test_a_fan_out_step_runs_only_so_many_items_at_once(store: Store) -> None:
+    c = "https://c.example/kettle"
+    f = flows(store, {**sweep_routes(), f"SWEEP-READ {c}": [Message.assistant("C: $50.")]})
+    held = [f.rig.brain.hold(f"SWEEP-READ {x}", 1) for x in (A, B)]
+    run = await f.flows.start("page-sweep", {"pages": [A, B, c]}, chat=None, started_by="user")
+    await until(lambda: _asked(f, f"SWEEP-READ {B}", 1))
+    await asyncio.sleep(0.2)
+    assert await f.step_status(run.id, 0, 2) == "pending"  # two at once, as its plan says
+    assert f.rig.brain.asked[f"SWEEP-READ {c}"] == 0
+    for h in held:
+        h.set()
+    assert (await f.ended(run.id)).status == "done"
+    assert [r.status for r in await f.flows.store.steps(run.id)] == ["done"] * 4
+
+
+async def test_a_step_that_ended_while_enzo_stopped_is_recorded_after_the_restart(
+    store: Store,
+) -> None:
+    """Enzo stopped between a helper ending and the run hearing of it: nothing is lost."""
+    f = flows(store, {"POST-IT": [Message.assistant("Nothing to post.")]})
+    run = await f.flows.start("post-notes", {"text": "x"}, chat=None, started_by="user")
+    await f.ended(run.id)
+    async with store.engine.begin() as conn:  # as if the run never heard the step end
+        await conn.exec_driver_sql(
+            "UPDATE workflow_steps SET status = 'working', output = NULL WHERE run_id = $1",
+            (run.id,),
+        )
+        await conn.exec_driver_sql(
+            "UPDATE workflow_runs SET status = 'running', result = NULL WHERE id = $1",
+            (run.id,),
+        )
+    again = flows(store, {})
+    await again.flows.recover()
+    ended = await again.ended(run.id)
+    assert (ended.status, ended.result) == ("done", "Nothing to post.")
 
 
 async def test_steps_wait_for_room_when_too_many_helpers_work(store: Store) -> None:
@@ -463,3 +515,62 @@ async def test_a_workflow_that_needs_an_account_says_how_to_connect_it(store: St
     with pytest.raises(WorkflowRefusedError, match=r"reads your Gmail: connect it first \(/login"):
         await f.flows.start("inbox-digest", {}, chat=chat, started_by="user")
     assert await f.flows.store.recent() == []
+
+
+async def test_a_scheduled_task_starts_a_workflow_that_reports_where_the_task_was_set(
+    store: Store,
+) -> None:
+    """Workflows are scheduled with the scheduled tasks: a run of the task starts the workflow,
+    whose lines and result go to the chat the task was set in."""
+    schedule = Schedule(store.engine)
+    routes = sweep_routes()
+    routes["Compare the kettle pages"] = [
+        calls(call("run_workflow", "w1", workflow="page-sweep", inputs={"pages": [A, B]})),
+        Message.assistant("Started the page sweep."),
+    ]
+    f = flows(store, routes, schedule=schedule)
+    home = await store.create_conversation()
+    set_in = conversation_var.set(str(home))
+    try:
+        await schedule.schedule_task(
+            "Compare the kettle pages", at=NOW, timezone="UTC", now=NOW - timedelta(hours=1)
+        )
+    finally:
+        conversation_var.reset(set_in)
+    (start,) = await schedule.claim_tasks(NOW)
+    end = await TaskRunner(schedule, f.rig.service, f.rig.bus, FinishedTasks()).run(start)
+    assert end.outcome == "reported"
+    (run,) = await f.flows.store.recent()
+    assert (run.conversation_id, run.started_by) == (home, "schedule")
+    assert (await f.ended(run.id)).status == "done"
+    assert [n.kind for n in await f.flows.store.notices(home)] == ["started", "done"]
+
+
+async def test_a_step_waits_for_room_another_chats_helper_holds_and_a_step_cannot_delegate(
+    store: Store,
+) -> None:
+    f = flows(
+        store,
+        {
+            **sweep_routes(),
+            "Tidy the notes": [Message.assistant("Tidied.")],
+            "MAIN": [Message.assistant("Reviewed.")],
+        },
+        max_working=1,
+    )
+    tidy = f.rig.brain.hold("Tidy the notes", 1)
+    chat = await store.create_conversation()
+    await f.rig.helpers.start(chat, title="Tidy", task="Tidy the notes, MAIN", limits="none")
+    await until(lambda: _asked(f, "Tidy the notes", 1))
+    run = await start_sweep(f, chat)
+    await asyncio.sleep(0.2)
+    assert [r.status for r in await f.flows.store.steps(run.id)] == ["pending"] * 3  # no room
+    tidy.set()  # the other chat's helper ends: the run goes on by itself
+    assert (await f.ended(run.id)).status == "done"
+    # A step's chat cannot hand work on, even if a call got through.
+    rows = await f.flows.store.steps(run.id)
+    helper = await f.rig.helpers.store.by_step(rows[0].id)
+    assert helper is not None
+    assert helper.chat_id is not None
+    with pytest.raises(HelperRefusedError, match="A workflow step cannot hand work on"):
+        await f.rig.helpers.start(helper.chat_id, title="More", task="More work.", limits="x")

@@ -153,3 +153,19 @@ def test_specs_can_load_only_the_tools_a_task_needs() -> None:
     assert len(REGISTRY.specs()) == 5
     with pytest.raises(KeyError):
         REGISTRY.specs(["missing"])
+
+
+async def test_a_view_keeps_only_its_tools_and_makes_those_it_names_ask_first() -> None:
+    """A workflow step's allowlist (ADR 0032): any other call is unknown and never runs."""
+    full = ToolRegistry([echo, boom])
+    view = full.only(["echo", "missing"], ask=["echo"])
+    assert [s.name for s in view.specs()] == ["echo"]  # one not registered now is left out
+    asks = view.get("echo")
+    assert asks is not None
+    assert asks.requires_approval
+    assert full.get("echo") is echo  # the registry itself is unchanged
+    assert not echo.requires_approval
+    out = await view.execute(ToolCall(id="c1", name="boom", arguments_json='{"text": "x"}'))
+    assert out.status == "unknown_tool"
+    assert view.retain is full.retain
+    assert full.only([]).specs() == []

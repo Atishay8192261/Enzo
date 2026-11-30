@@ -9,6 +9,7 @@ import type {
   StoredMessage,
   StoredPart,
   Usage,
+  WorkflowNotice,
 } from "@enzo/sdk";
 
 /** What the chat UI needs from the gateway. A narrow interface keeps the UI testable. */
@@ -49,6 +50,17 @@ export type ScheduleClient = Pick<
 
 /** Helpers (spec §9.5): long work handed to child agents, each in its own chat. */
 export type HelpersClient = Pick<GatewayClient, "helpers" | "stopHelper" | "conversationHelpers">;
+
+/** Workflows (spec §9.6): plans in code, their runs step by step, starting and stopping one. */
+export type WorkflowsClient = Pick<
+  GatewayClient,
+  | "workflows"
+  | "startWorkflow"
+  | "workflowRuns"
+  | "workflowRun"
+  | "stopWorkflowRun"
+  | "conversationWorkflows"
+>;
 
 /** What Enzo remembers (spec §6.2): seeing it and forgetting a part of it. */
 export type MemoryClient = Pick<GatewayClient, "memories" | "forgetMemory">;
@@ -91,6 +103,8 @@ export interface ChatItem {
   reminder?: true;
   /** For a user message: the ids of the images that went with it (shown as "[image]"). */
   images?: string[];
+  /** A workflow run's result, shown as a reply under the line saying the run finished. */
+  run?: number;
 }
 
 /** How a user message reads in the chat: its words, then "[image]" for each image the words do
@@ -249,7 +263,9 @@ export type ChatAction =
   | { type: "event"; event: AgentEvent; at?: number; chat?: string | null }
   | { type: "scheduled"; text: string }
   /** A line about a helper (it finished, waits for approval, was stopped). */
-  | { type: "notice"; text: string };
+  | { type: "notice"; text: string }
+  /** A line about a workflow run; a finished run's result is shown under it. */
+  | { type: "workflow"; text: string; run: number; result: string | null };
 
 /** Said when a message is refused because a reply is still being written (HTTP 409). */
 export const BUSY = "Not sent: Enzo is still finishing the last reply.";
@@ -464,6 +480,8 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return { ...state, items: [...state.items, scheduledItem(action.text)] };
     case "notice":
       return { ...state, items: [...state.items, { role: "notice", text: action.text }] };
+    case "workflow":
+      return { ...state, items: [...state.items, ...workflowItems(action)] };
     case "event":
       // A stream for a chat that is no longer on screen (the user opened another) says nothing.
       if (action.chat && action.chat !== state.conversationId) return state;
@@ -586,9 +604,16 @@ export const scheduledItem = (text: string): ChatItem => ({
 /** A watch's report or stop starts with this (spec §9.4), not the clock of a schedule. */
 export const WATCH_ICON = "👀";
 
+/** A line about a workflow run, and a finished run's result as a reply under it (spec §9.6). */
+export function workflowItems(n: Pick<WorkflowNotice, "text" | "run" | "result">): ChatItem[] {
+  const line: ChatItem = { role: "notice", text: n.text };
+  if (!n.result) return [line];
+  return [line, { role: "assistant", text: n.result, by: `workflow run #${n.run}`, run: n.run }];
+}
+
 /** What a live event says in the chat on screen; null when it should not interrupt. */
 export function eventText(event: GatewayEvent): string | null {
-  if (event.kind === "helper") return event.words;
+  if (event.kind === "helper" || event.kind === "workflow") return event.words;
   if (event.kind === "reminder") return `Reminder: ${event.words}`;
   if (event.kind === "watch") return `${WATCH_ICON} ${event.words}`;
   return event.outcome === "quiet" ? null : event.words;
@@ -620,6 +645,7 @@ export function toItems(
   usage?: ConversationUsage | null,
   notices: ScheduledNotice[] = [],
   helpers: HelperNotice[] = [],
+  workflows: WorkflowNotice[] = [],
 ): ChatItem[] {
   const results = new Map<string, StepStatus>();
   for (const m of messages) {
@@ -637,15 +663,19 @@ export function toItems(
   };
   // Lines about helpers sit where they arrived, the same way.
   const helped = (n: HelperNotice) => items.push({ role: "notice", text: n.text });
+  // Lines about workflow runs too, with a finished run's result under its line.
+  const ran = (n: WorkflowNotice) => items.push(...workflowItems(n));
   messages.forEach((m, index) => {
     for (const n of notices) if (n.after === index) arrive(n);
     for (const n of helpers) if (n.after === index) helped(n);
+    for (const n of workflows) if (n.after === index) ran(n);
     // Where older messages were summarized for the model: the chat still shows them all.
     if (m.summarized) items.push({ role: "notice", text: SUMMARIZED });
     addMessage(m);
   });
   for (const n of notices) if (n.after >= messages.length) arrive(n);
   for (const n of helpers) if (n.after >= messages.length) helped(n);
+  for (const n of workflows) if (n.after >= messages.length) ran(n);
   function addMessage(m: StoredMessage): void {
     if (m.role !== "user" && m.role !== "assistant") return;
     const texts = m.parts.filter((p) => p.type === "text" && p.text).map((p) => p.text as string);
@@ -710,7 +740,10 @@ export function toItems(
   starts.forEach((start, turn) => {
     const used = usage?.turns[turn];
     const end = starts[turn + 1] ?? items.length;
-    const at = items.slice(start, end).findLastIndex((i) => i.role === "assistant");
+    // A workflow run's result is not a reply of this turn: its facts are the run's.
+    const at = items
+      .slice(start, end)
+      .findLastIndex((i) => i.role === "assistant" && i.run === undefined);
     if (used && at >= 0) {
       const item = items[start + at] as ChatItem;
       items[start + at] = { ...item, stats: { usage: used } };

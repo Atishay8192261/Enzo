@@ -277,6 +277,121 @@ export interface HelperNotice {
   chat_id: string | null;
 }
 
+/** A workflow (spec §9.6): a repeatable plan in code, each step a helper with its own tools. */
+export interface Workflow {
+  /** Its name in code, as `/run` takes it: "compare-products". */
+  name: string;
+  title: string;
+  about: string;
+  version: number;
+  /** A hash of the whole definition: the same plan has the same fingerprint. */
+  fingerprint: string;
+  inputs: {
+    name: string;
+    about: string;
+    /** A list: one step runs once per item. */
+    many: boolean;
+    required: boolean;
+    default: string | null;
+  }[];
+  steps: WorkflowPlanStep[];
+  /** Why it cannot start now ("connect Gmail first: /login google read"); null: it can. */
+  needs: string | null;
+  /** How to start it in the terminal: "/run compare-products <pages> ; [wants]". */
+  usage: string;
+}
+
+export interface WorkflowPlanStep {
+  name: string;
+  title: string;
+  /** The list input it runs once per item of, if any. */
+  each: string | null;
+}
+
+export type WorkflowRunStatus =
+  | "running"
+  | "waiting"
+  | "done"
+  | "failed"
+  | "stopped"
+  | "interrupted";
+
+/** One run of a workflow: the plan it followed (version, fingerprint), how it went. */
+export interface WorkflowRun {
+  id: number;
+  workflow: string;
+  title: string;
+  version: number;
+  fingerprint: string;
+  status: WorkflowRunStatus;
+  inputs: Record<string, string | string[]>;
+  /** The chat it reports to. */
+  conversation_id: string | null;
+  started_by: "user" | "enzo" | "schedule";
+  created_at: string;
+  finished_at: string | null;
+  steps: number;
+  steps_done: number;
+  calls: number;
+  cost_usd: number | null;
+  plan: boolean;
+  /** Why it did not finish, in plain words. */
+  error: string | null;
+  result: string | null;
+}
+
+/** One step of a run: its input, its output, and the agent that did it. */
+export interface WorkflowStep {
+  id: number;
+  index: number;
+  item_index: number;
+  step: string;
+  title: string;
+  item: string | null;
+  status:
+    | "pending"
+    | "working"
+    | "waiting"
+    | "done"
+    | "failed"
+    | "stopped"
+    | "interrupted"
+    | "skipped";
+  input: string | null;
+  output: string | null;
+  /** Its helper and its own chat (open it to watch, answer an approval, or stop it). */
+  helper: number | null;
+  chat_id: string | null;
+  brains: string[];
+  models: string[];
+  calls: number;
+  tool_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  plan: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  ms: number | null;
+  /** While it waits: the action it asks the user to approve. */
+  waiting: string | null;
+}
+
+export interface WorkflowRunDetail extends WorkflowRun {
+  plan_steps: WorkflowPlanStep[];
+  step_runs: WorkflowStep[];
+}
+
+/** A line about a workflow run in a chat's timeline; a finished run's carries its result. */
+export interface WorkflowNotice {
+  run: number;
+  kind: "started" | "waiting" | "resumed" | "done" | "failed" | "stopped" | "interrupted";
+  text: string;
+  result: string | null;
+  after: number;
+  at: string;
+}
+
 /** Something that happened while no turn of this app was running. */
 export type GatewayEvent =
   | {
@@ -322,6 +437,19 @@ export type GatewayEvent =
       conversation_id: string | null;
       /** The watch is no longer on (its last wake, or it stopped). */
       stopped: boolean;
+    }
+  | {
+      kind: "workflow";
+      run: number;
+      workflow: string;
+      title: string;
+      status: WorkflowNotice["kind"];
+      /** The line to show. */
+      words: string;
+      /** A finished run's result. */
+      result: string | null;
+      /** The chat the run reports to. */
+      conversation_id: string | null;
     };
 
 export interface ApprovalCard {
@@ -584,7 +712,7 @@ export class GatewayClient {
     if (!res.body) throw new GatewayError("event stream has no body", res.status);
     opened?.();
     for await (const message of parseSse(res.body)) {
-      if (!["reminder", "task", "helper", "watch"].includes(message.event)) continue; // not known here
+      if (!["reminder", "task", "helper", "watch", "workflow"].includes(message.event)) continue;
       try {
         yield { kind: message.event, ...JSON.parse(message.data) } as GatewayEvent;
       } catch {
@@ -610,6 +738,57 @@ export class GatewayClient {
   /** The lines about helpers in a chat's timeline, in order. */
   conversationHelpers(id: string): Promise<HelperNotice[]> {
     return this.#json("GET", `/conversations/${enc(id)}/helpers`) as Promise<HelperNotice[]>;
+  }
+
+  /** The workflows Enzo knows, and whether each can start now. */
+  async workflows(): Promise<Workflow[]> {
+    const body = (await this.#json("GET", "/workflows")) as { workflows: Workflow[] };
+    return body.workflows;
+  }
+
+  /**
+   * Start a workflow: its inputs by name, or `text`, all on one line as `/run` takes them. It
+   * reports to `conversationId`, or to a new chat of its own. Refused (422) with the reason.
+   */
+  startWorkflow(
+    name: string,
+    how: {
+      inputs?: Record<string, string | string[]>;
+      text?: string;
+      conversationId?: string | null;
+    },
+  ): Promise<WorkflowRun> {
+    return this.#json("POST", `/workflows/${enc(name)}/runs`, {
+      ...(how.inputs ? { inputs: how.inputs } : {}),
+      ...(how.text !== undefined ? { text: how.text } : {}),
+      conversation_id: how.conversationId ?? null,
+    }) as Promise<WorkflowRun>;
+  }
+
+  /** Runs at work first, then the latest that ended. */
+  async workflowRuns(limit = 20): Promise<WorkflowRun[]> {
+    const body = (await this.#json("GET", `/workflow-runs?limit=${limit}`)) as {
+      runs: WorkflowRun[];
+    };
+    return body.runs;
+  }
+
+  /** One run with every step's input, output and agent. */
+  workflowRun(id: number): Promise<WorkflowRunDetail> {
+    return this.#json("GET", `/workflow-runs/${id}`) as Promise<WorkflowRunDetail>;
+  }
+
+  /** Stop a run: its running steps stop at once. False: it was not working any more. */
+  stopWorkflowRun(id: number): Promise<{ stopped: boolean; run: WorkflowRun }> {
+    return this.#json("POST", `/workflow-runs/${id}/stop`) as Promise<{
+      stopped: boolean;
+      run: WorkflowRun;
+    }>;
+  }
+
+  /** The lines about workflow runs in a chat's timeline, in order. */
+  conversationWorkflows(id: string): Promise<WorkflowNotice[]> {
+    return this.#json("GET", `/conversations/${enc(id)}/workflows`) as Promise<WorkflowNotice[]>;
   }
 
   /** Everything Enzo remembers, newest first. */

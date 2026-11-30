@@ -5,6 +5,9 @@ import {
   describeCatalog,
   describeChoice,
   describeConnection,
+  formatDuration,
+  formatMoney,
+  formatTokens,
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
@@ -12,6 +15,7 @@ import {
   type PrivacyClient,
   resolveChoice,
   type ScheduleClient,
+  type WorkflowsClient,
 } from "@enzo/chat";
 import type {
   Goal,
@@ -24,6 +28,10 @@ import type {
   Scheduled,
   Watch,
   WatchCheck,
+  Workflow,
+  WorkflowRun,
+  WorkflowRunDetail,
+  WorkflowStep,
 } from "@enzo/sdk";
 
 /**
@@ -48,7 +56,10 @@ export type PickerKind =
   | "helpers"
   | "stophelper"
   | "watches"
-  | "enable";
+  | "enable"
+  | "runs"
+  | "stoprun"
+  | "steps";
 
 export interface CommandContext {
   client: ChatClient &
@@ -57,7 +68,8 @@ export interface CommandContext {
     ScheduleClient &
     GoalsClient &
     PrivacyClient &
-    HelpersClient;
+    HelpersClient &
+    WorkflowsClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -125,6 +137,12 @@ export interface CommandContext {
   enableWatch(): Promise<Reply>;
   /** The user kept the watch off. */
   keepWatchOff(): void;
+  /** Start a workflow with its inputs on one line; a fresh chat opens the run's own chat. */
+  startWorkflow(name: string, text: string): Promise<Reply>;
+  /** The workflow runs to see (all) or stop (those at work), or why there is none. */
+  pickRun(stopping: boolean): Promise<Reply>;
+  /** One run's steps, each with how it went and its agent: Enter opens a step's chat. */
+  pickStep(run: number): Promise<Reply>;
   quit(): void;
 }
 
@@ -481,6 +499,58 @@ const COMMANDS: Record<string, Command> = {
         : `Helper #${id} was not working any more (${HELPER_STATUS[helper.status]}).`;
     },
   },
+  "/workflows": {
+    usage: "/workflows [stop]",
+    summary: "repeatable plans Enzo runs step by step, and their runs (stop: stop one)",
+    args: 0,
+    also: ["stop"],
+    async run(ctx, arg) {
+      if (arg === "stop") return ctx.pickRun(true);
+      const [all, runs] = await Promise.all([ctx.client.workflows(), ctx.client.workflowRuns(5)]);
+      return workflowsReply(all, runs);
+    },
+  },
+  "/run": {
+    usage: "/run <workflow> [inputs]",
+    summary: "start a workflow, its inputs separated by ; (/workflows lists them)",
+    args: 1,
+    rest: true,
+    run(ctx, line) {
+      const [name = "", ...rest] = line.split(" ");
+      return ctx.startWorkflow(name, rest.join(" "));
+    },
+  },
+  "/runs": {
+    usage: "/runs",
+    summary: "workflow runs: see each step, its agent and what it used",
+    args: 0,
+    run: (ctx) => ctx.pickRun(false),
+  },
+  "/runsteps": {
+    usage: "/runsteps <run>",
+    summary: "a workflow run's steps (the /runs list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      const id = Number(arg);
+      if (!Number.isInteger(id) || id < 1) return error("Usage: /runs");
+      return ctx.pickStep(id);
+    },
+  },
+  "/stoprun": {
+    usage: "/stoprun <run>",
+    summary: "stop a workflow run (the /workflows stop list uses it)",
+    args: 1,
+    hidden: true,
+    async run(ctx, arg) {
+      const id = Number(arg);
+      if (!Number.isInteger(id) || id < 1) return error("Usage: /workflows stop");
+      const { stopped, run } = await ctx.client.stopWorkflowRun(id);
+      return stopped
+        ? `Stopped workflow run #${id} “${run.title}”. Its steps stopped.`
+        : `Workflow run #${id} was not working any more (${RUN_STATUS[run.status]}).`;
+    },
+  },
   "/help": {
     usage: "/help",
     summary: "commands and keys",
@@ -757,5 +827,112 @@ export function scheduledReply(all: Scheduled[], watches: Watch[] = []): Reply {
     lines.push("Watches", ...watches.flatMap(watchLines));
   }
   lines.push("", "To change one, just tell Enzo. /cancel removes one.");
+  return lines.join("\n");
+}
+
+/** How a workflow run is doing, in words. */
+export const RUN_STATUS: Record<WorkflowRun["status"], string> = {
+  running: "working",
+  waiting: "waits for your approval",
+  done: "finished",
+  failed: "could not finish",
+  stopped: "stopped",
+  interrupted: "interrupted",
+};
+
+/** How a step went, in words. */
+export const STEP_STATUS: Record<WorkflowStep["status"], string> = {
+  pending: "not started",
+  working: "working",
+  waiting: "waits for your approval",
+  done: "done",
+  failed: "could not finish",
+  stopped: "stopped",
+  interrupted: "interrupted",
+  skipped: "skipped",
+};
+
+/** What something used: "$0.02", "ChatGPT plan", "cost unknown", or nothing for no charge. */
+function spent(cost: number | null, plan: boolean): string | null {
+  if (plan) return "ChatGPT plan";
+  if (cost === null) return "cost unknown";
+  return cost ? formatMoney(cost) : null;
+}
+
+/** A run's line in the lists: "finished · 3 of 3 steps · $0.02". */
+export function workflowRunLine(r: WorkflowRun): string {
+  const cost = spent(r.cost_usd, r.plan);
+  return [
+    RUN_STATUS[r.status],
+    `${r.steps_done} of ${r.steps} steps`,
+    ...(cost ? [cost] : []),
+  ].join(" · ");
+}
+
+/** How a step went, in a few words: "done · 3.4s", "waits for your approval: Post a note". */
+export function stepLine(s: WorkflowStep): string {
+  const asks = s.status === "waiting" && s.waiting ? `: ${s.waiting}` : "";
+  return [`${STEP_STATUS[s.status]}${asks}`, ...(s.ms !== null ? [formatDuration(s.ms)] : [])].join(
+    " · ",
+  );
+}
+
+/** The agent behind a step and what it used: "gpt-6.2-mini · 1 tool step · 1,388 tokens ·
+ * $0.01 · 3.4s"; empty for a step that never started. */
+export function stepFacts(s: WorkflowStep): string {
+  const parts: string[] = [];
+  if (s.models.length > 0) parts.push(s.models.join(", "));
+  if (s.tool_calls > 0) parts.push(`${s.tool_calls} tool step${s.tool_calls === 1 ? "" : "s"}`);
+  const tokens = s.input_tokens + s.output_tokens;
+  if (tokens > 0) parts.push(`${formatTokens(tokens)} tokens`);
+  const cost = s.calls > 0 ? spent(s.cost_usd, s.plan) : null;
+  if (cost) parts.push(cost);
+  if (s.ms !== null) parts.push(formatDuration(s.ms));
+  return parts.join(" · ");
+}
+
+/** A step's place in its run: "1.2" for the second item of the first step, "2" for a step. */
+export function stepNumber(run: WorkflowRunDetail, s: WorkflowStep): string {
+  const fanned = run.plan_steps[s.index]?.each;
+  return fanned ? `${s.index + 1}.${s.item_index + 1}` : `${s.index + 1}`;
+}
+
+/** What a run's steps show: each step, how it went, its agent and what it used, its output's
+ * first line; then the result, or why the run did not finish. */
+export function runReply(run: WorkflowRunDetail): Reply {
+  const lines = [
+    `${run.title} · run #${run.id} · version ${run.version} · ${workflowRunLine(run)}`,
+  ];
+  for (const st of run.step_runs) {
+    lines.push(`${stepNumber(run, st)}. ${st.title}: ${stepLine(st)}`);
+    const facts = stepFacts(st);
+    if (facts) lines.push(`   by ${facts}`);
+    const said = st.output?.split("\n").find((l) => l.trim());
+    if (said && st.status === "done") {
+      lines.push(`   “${said.length > 90 ? `${said.slice(0, 89)}…` : said}”`);
+    }
+  }
+  if (run.status === "done" && run.result) lines.push("", run.result);
+  if (run.error) lines.push("", `Why: ${run.error}`);
+  return lines.join("\n");
+}
+
+/** What /workflows shows: each workflow, how to start it, and the latest runs. */
+export function workflowsReply(workflows: Workflow[], runs: WorkflowRun[]): Reply {
+  if (workflows.length === 0) return "No workflows yet.";
+  const lines = ["Workflows"];
+  for (const w of workflows) {
+    lines.push(`• ${w.title} (version ${w.version})`, `  ${w.about}`, `  ${w.usage}`);
+    if (w.needs) lines.push(`  ${w.needs}`);
+  }
+  if (runs.length > 0) {
+    lines.push("", "Latest runs");
+    for (const r of runs) lines.push(`• #${r.id} ${r.title} · ${workflowRunLine(r)}`);
+  }
+  lines.push(
+    "",
+    "Or just ask Enzo, like “compare these kettles: …”. /runs shows a run's steps;",
+    "/workflows stop stops one.",
+  );
   return lines.join("\n");
 }
