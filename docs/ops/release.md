@@ -31,6 +31,8 @@ the `pypi` environment is created on the first release. To approve each publish 
 3. The **Release** workflow runs:
    - It checks that the tag matches the version.
    - It builds the four terminal apps (smoke-tested and signed), the web app and the package.
+   - It builds pgvector for the bundled Postgres on each platform without processor-specific flags,
+     and checks it there (on Linux also under qemu on older CPUs). See ADR 0016 decision 8.
    - It rehearses the install on Linux and macOS.
    - It creates the GitHub release with the binaries and `install.sh`, then publishes to PyPI.
 
@@ -59,4 +61,16 @@ ENZO_PACKAGE=dist/python/enzo_agent-0.1.0-py3-none-any.whl sh install.sh
 
 ```bash
 ENZO_RELEASE_BASE=http://127.0.0.1:8899 enzo
+```
+
+## Updating the bundled Postgres or pgvector
+
+`pixeltable-pgserver` is pinned exactly in `server/pyproject.toml`: Enzo's pgvector builds are made
+for that one. To move to a newer one, bump the pin and `uv lock`; if it bundles another pgvector,
+update `PGVECTOR_VERSION` and `PGVECTOR_COMMIT` in `.github/release/build_pgvector.sh`
+(`git ls-remote https://github.com/pgvector/pgvector refs/tags/v<version>`). The release fails
+loudly if they disagree. Check one build by hand (as a normal user):
+
+```bash
+python3 .github/release/check_pgvector.py --lib vector.so --cpu Nehalem
 ```

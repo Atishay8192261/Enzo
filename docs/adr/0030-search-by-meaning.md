@@ -73,6 +73,14 @@ matched (a theatre note answered a plane-seat question). Past chats could not be
     an excerpt of a chat held with one provider can reach another provider the user connected.
     Logs carry counts and ids only (`semantic.indexed`, `semantic.found`, `semantic.model_*`).
 
+12. **When the database cannot compare vectors (amended 2026-11-30).** A bundled Postgres
+    without Enzo's portable pgvector build (ADR 0016 decision 8) says `enzo.pgvector = off`. Then
+    `chunks` has no `embedding` column (migration 0013 checks the setting; `enzo.store.migrate`
+    adds the extension and column on the first start that may), the index checks the database
+    once (`SemanticIndex.database_compares`), never downloads the model, embeds nothing and
+    searches by words; `/memory` says so. `embedding` is a deferred column, and a changed chunk
+    keeps its old vector with `model` NULL (never compared) instead of being cleared.
+
 ## Consequences
 
 - `/memory` says whether search by meaning is on; `enzo doctor` checks the model;
