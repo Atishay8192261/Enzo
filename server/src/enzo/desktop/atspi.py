@@ -6,7 +6,6 @@ directly (no PyGObject), one blocking connection on the desktop worker thread.
 """
 
 import contextlib
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -211,28 +210,29 @@ class Atspi:
     # -- elements -----------------------------------------------------------------------------
 
     def walk(self, window: Ref, limit: int) -> tuple[list[Node], bool]:
-        """The window's elements in reading order, at most ``limit`` (and whether some were
-        left out). Elements not on screen are skipped with their children."""
-        nodes: list[Node] = []
+        """The window's elements in reading order (top to bottom, then left to right), at most
+        ``limit``, and whether some were left out. Elements not on screen are skipped with
+        their children."""
+        count = 0
         cut = False
 
-        def visit(ref: Ref, depth: int, path: str) -> None:
-            nonlocal cut
-            if len(nodes) >= limit:
+        def visit(ref: Ref, depth: int, path: str) -> list[Node]:
+            nonlocal count, cut
+            if count >= limit:
                 cut = True
-                return
+                return []
             try:
                 node, kids = self._node(ref, depth, path)
             except AtspiError:
-                return
+                return []
             if node is None:
-                return
-            nodes.append(node)
-            for i, kid in enumerate(kids):
-                visit(kid, depth + 1, f"{path}/{node.role}{i}")
+                return []
+            count += 1
+            branches = [visit(kid, depth + 1, f"{path}/{i}") for i, kid in enumerate(kids)]
+            branches = sorted((b for b in branches if b), key=lambda b: reading(b[0]))
+            return [node, *(n for b in branches for n in b)]
 
-        visit(window, 0, "")
-        return nodes, cut
+        return visit(window, 0, ""), cut
 
     def _node(self, ref: Ref, depth: int, path: str) -> tuple[Node | None, list[Ref]]:
         states = self.states(ref)
@@ -274,7 +274,7 @@ class Atspi:
             enabled=ENABLED in states or SENSITIVE in states,
             default=IS_DEFAULT in states,
             search="search" in name.casefold(),
-            key=f"{path}/{role}",
+            key=f"{path or "/"}:{role}",
             handle=ref,
         )
         return node, self.children(ref)
@@ -299,5 +299,8 @@ class Atspi:
             return None
 
 
-def flatten(nodes: list[Node]) -> Iterator[Node]:
-    yield from nodes
+def reading(node: Node) -> tuple[float, float]:
+    """Where an element comes in reading order: rows first (within a few pixels), then columns."""
+    if node.rect is None:
+        return (float("inf"), 0.0)
+    return (round(node.rect.y / 8), node.rect.x)

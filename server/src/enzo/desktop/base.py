@@ -163,6 +163,8 @@ class Backend(Protocol):
     """A desktop Enzo can see and drive. Every method blocks; none is called concurrently."""
 
     label: str
+    #: The modifier of everyday shortcuts: "cmd" on a Mac, "ctrl" elsewhere.
+    primary: str
 
     def readiness(self) -> Readiness: ...
     def screen(self) -> Rect: ...

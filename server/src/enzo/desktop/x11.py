@@ -45,6 +45,8 @@ log = logging.getLogger("enzo.desktop")
 #: Pause between key presses: apps read typed text in order without it, but a little room keeps
 #: slow apps (and their input methods) from dropping keys.
 KEY_PAUSE_S = 0.004
+#: After moving a character onto a spare key: apps reread the keyboard map asynchronously.
+REMAP_PAUSE_S = 0.03
 _BUTTONS = {"left": 1, "middle": 2, "right": 3}
 _MOD_KEYS = {"ctrl": "Control_L", "alt": "Alt_L", "shift": "Shift_L", "cmd": "Super_L"}
 _KEYSYMS = {
@@ -81,6 +83,7 @@ class X11Backend:
     """The X11 display in ``DISPLAY`` (a Linux desktop, or Xvfb in tests)."""
 
     label = "Linux (X11)"
+    primary = "ctrl"
 
     def __init__(self, display: str | None = None) -> None:
         self._name = display or os.environ.get("DISPLAY")
@@ -90,6 +93,8 @@ class X11Backend:
         self._own_escapes = 0
         self._escapes_lock = threading.Lock()
         self._spare: int | None = None
+        #: The keysym on the spare key now, if any (given back by ``release``).
+        self._borrowed: int | None = None
 
     # -- the connection -------------------------------------------------------------------
 
@@ -352,13 +357,17 @@ class X11Backend:
             code, index = codes[0]
             self._tap(code, shift=index == 1)
             return
+        # A character the keyboard has no key for goes on a spare key (as xdotool does). The app
+        # rereads the keyboard when told it changed: give it a moment before and after the tap.
         code = self._spare_code()
-        self.d.change_keyboard_mapping(code, [(sym, sym)])
-        self.d.sync()
+        if self._borrowed != sym:
+            self.d.change_keyboard_mapping(code, [(sym, sym)])
+            self.d.sync()
+            self._borrowed = sym
+            time.sleep(REMAP_PAUSE_S)
         self._tap(code, shift=False)
         self.d.sync()
-        self.d.change_keyboard_mapping(code, [(X.NoSymbol, X.NoSymbol)])
-        self.d.sync()
+        time.sleep(REMAP_PAUSE_S)
 
     def _spare_code(self) -> int:
         """A keycode with no key on it, borrowed to type a character the keyboard lacks."""
@@ -426,6 +435,9 @@ class X11Backend:
                     self._fake(X.KeyRelease, code)
             for button in _BUTTONS.values():
                 self._fake(X.ButtonRelease, button)
+            if self._spare is not None and self._borrowed is not None:
+                self.d.change_keyboard_mapping(self._spare, [(X.NoSymbol, X.NoSymbol)])
+                self._borrowed = None
             self.d.sync()
 
     # -- the stop key -----------------------------------------------------------------------

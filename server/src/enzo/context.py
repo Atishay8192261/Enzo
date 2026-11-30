@@ -40,14 +40,21 @@ class BrowserInUse:
     site: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ComputerInUse:
+    """Enzo is using the computer for this chat, in ``app``; None: it stopped (ADR 0035)."""
+
+    app: str | None
+
+
+type Notice = BrowserInUse | ComputerInUse
+
 #: Sends a live notice to the chat whose run this is, beside the turn's own events (the "Enzo is
 #: using your browser" sign). Set per run by the conversation service; None outside a run.
-notice_var: ContextVar[Callable[[BrowserInUse], None] | None] = ContextVar(
-    "enzo_notice", default=None
-)
+notice_var: ContextVar[Callable[[Notice], None] | None] = ContextVar("enzo_notice", default=None)
 
 
-def notify(notice: BrowserInUse) -> None:
+def notify(notice: Notice) -> None:
     """Tell the chat whose run this is, if any (a test or a background caller has none)."""
     send = notice_var.get()
     if send is not None:
