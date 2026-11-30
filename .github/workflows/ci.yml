@@ -36,6 +36,9 @@ jobs:
           sudo pg_ctlcluster 16 main status || sudo pg_ctlcluster 16 main start
           sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE enzo LOGIN SUPERUSER PASSWORD 'enzo'"
           sudo -u postgres createdb -O enzo enzo
+      # The desktop tests drive a real X server and a GTK app over the accessibility bus (ADR 0035).
+      - name: Desktop test packages
+        run: sudo apt-get install -y -qq xvfb xdotool dbus at-spi2-core python3-gi gir1.2-gtk-3.0
       - run: uv sync --locked
       - name: Migrations apply cleanly
         run: uv run alembic upgrade head
