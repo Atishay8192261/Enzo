@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     helpers_max: int = Field(default=4, ge=1, le=16)
     #: Steps one helper's turn may take before it stops and reports what it has.
     helper_steps: int = Field(default=30, ge=1, le=200)
+    #: The Telegram Bot API (ADR 0046). Only a local test server may use plain http.
+    telegram_api: str = "https://api.telegram.org"
     #: Host names the gateway answers to (DNS-rebinding defence). Local only unless changed.
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]", "::1")
 
@@ -58,5 +60,11 @@ class Settings(BaseSettings):
     def _prod_requires_a_token(self) -> Self:
         if self.env == "prod" and self.api_token is None:
             msg = "ENZO_API_TOKEN must be set when ENZO_ENV=prod"
+            raise ValueError(msg)
+        api = self.telegram_api
+        local = api.startswith(("http://127.0.0.1:", "http://localhost:"))
+        if not (api.startswith("https://") or local):
+            # The bot token travels in every request: only over TLS, or to a local test server.
+            msg = "ENZO_TELEGRAM_API must be https:// (or http://127.0.0.1:<port> for tests)"
             raise ValueError(msg)
         return self

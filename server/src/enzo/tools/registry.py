@@ -78,7 +78,7 @@ class JsonArgs(BaseModel):
 
 #: How text leaves the computer (spec §12.5, ADR 0029): an email or a post, a web form's field,
 #: a search query, or a page's address. It decides which private details count.
-type Channel = Literal["message", "field", "search", "address"]
+type Channel = Literal["message", "field", "search", "address", "group"]
 
 
 @dataclass(frozen=True, slots=True)
