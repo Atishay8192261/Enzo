@@ -32,6 +32,9 @@ const NAMES: Record<string, string> = {
   telegram: "Telegram",
 };
 
+/** A provider as people know it: "xAI", not "xai". */
+const named = (provider: string) => NAMES[provider] ?? provider;
+
 /** The gateway's message puts a link on its last line: show it as a link. */
 function withLink(text: string, label: string): Notice {
   const [words, ...rest] = text.split("\n");
@@ -173,7 +176,7 @@ export function Accounts({
           {rows.map((c) => (
             <li key={c.provider} className={c.connected ? "account on" : "account"}>
               <div className="account-head">
-                <strong>{NAMES[c.provider] ?? c.provider}</strong>
+                <strong>{named(c.provider)}</strong>
                 <span className="pill">{c.connected ? "Connected" : "Not connected"}</span>
               </div>
               <small>{c.models.length > 0 ? c.models.join(", ") : c.purpose}</small>
@@ -190,8 +193,8 @@ export function Accounts({
                       void run(c.provider, async () => {
                         const r = await client.checkConnection(c.provider);
                         return r.ok
-                          ? { text: `${c.provider}: ${r.detail ?? "the connection works."}` }
-                          : { text: `${c.provider}: ${r.detail}`, error: true };
+                          ? { text: `${named(c.provider)}: ${r.detail ?? "the connection works."}` }
+                          : { text: `${named(c.provider)}: ${r.detail}`, error: true };
                       })
                     }
                   >
@@ -254,9 +257,9 @@ export function Accounts({
                     onSubmit={(key) =>
                       run(c.provider, async () => {
                         const out = await client.connect(c.provider, key);
-                        if (!out.replaced) return { text: `Connected ${c.provider}.` };
+                        if (!out.replaced) return { text: `Connected ${named(c.provider)}.` };
                         const ended = signedOut(c.provider, out.replaced);
-                        return { ...ended, text: `Connected ${c.provider}. ${ended.text}` };
+                        return { ...ended, text: `Connected ${named(c.provider)}. ${ended.text}` };
                       })
                     }
                   />
@@ -293,10 +296,11 @@ const SIGN_INS: Record<
 
 /** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
 export function signedOut(provider: string, out: Disconnected): Notice {
-  if (out.method === null) return { text: `Already signed out: ${provider} is not connected.` };
+  if (out.method === null)
+    return { text: `Already signed out: ${named(provider)} is not connected.` };
   const signIn = SIGN_INS[out.method];
   if (!signIn)
-    return { text: `Disconnected ${provider}. Its API key was deleted from this computer.` };
+    return { text: `Disconnected ${named(provider)}. Its API key was deleted from this computer.` };
   const who = out.label ? ` (${out.label})` : "";
   if (out.remote_sign_out === "confirmed") {
     return { text: `Signed out of ${signIn.name}${who}. ${signIn.ended}` };
