@@ -67,7 +67,7 @@ def test_runs_read_bold_italic_code_and_links() -> None:
 
 
 def test_runs_keep_only_safe_links_and_never_html() -> None:
-    found = runs("[click](javascript:alert(1)) <b>x</b>")
+    found = runs("[click](javascript:alert(1)) [f](ftp://h/a) [r](notes/a.md) <b>x</b>")
     assert all(r.link is None for r in found)
     assert "<b>x</b>" in "".join(r.text for r in found)
 

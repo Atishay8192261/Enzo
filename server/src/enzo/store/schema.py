@@ -1053,3 +1053,54 @@ class LibraryItemRow(Base):
             persisted=True,
         ),
     )
+
+
+class MediaGenerationRow(Base):
+    """One image or video Enzo asked a provider to make (spec §7.2.2 Media, §11.2; ADR 0045).
+
+    The ledger for media: what was asked (the prompt), which account and model, when, in which
+    chat, what it cost and how it ended. Calls that failed or were blocked are kept too.
+    """
+
+    __tablename__ = "media_generations"
+    __table_args__ = (
+        CheckConstraint("kind IN ('image', 'video')", name="kind"),
+        CheckConstraint("outcome IN ('made', 'blocked', 'failed')", name="outcome"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), index=True
+    )
+    turn_id: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    #: The maker in brains.toml ([media.models.<name>]), its provider and the model used.
+    maker: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    prompt: Mapped[str] = mapped_column(Text)
+    #: The provider's rewrite of the prompt, when it reports one.
+    revised_prompt: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    latency_ms: Mapped[float]
+    outcome: Mapped[str] = mapped_column(Text)
+    #: The cost the approval card showed, and what it really cost (NULL: unknown, never 0).
+    estimated_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8))
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8))
+    #: Where it was saved in the Enzo folder, and the image's id in the image store.
+    path: Mapped[str | None] = mapped_column(Text)
+    image_id: Mapped[str | None] = mapped_column(Text)
+    seconds: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class MediaLimitRow(Base):
+    """The daily spending limit the user set for images and videos (one row; none: default)."""
+
+    __tablename__ = "media_limits"
+    __table_args__ = (CheckConstraint("id = 1", name="one_row"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    #: USD a day; NULL: the user turned the limit off.
+    daily_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    set_at: Mapped[datetime] = _created_at()
