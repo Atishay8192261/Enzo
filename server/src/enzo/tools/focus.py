@@ -43,6 +43,10 @@ TOOLBOXES: dict[str, str] = {
     "workflows": "Built-in plans of several steps (compare products, inbox digest, check my pull "
     "requests): run or stop one",
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
+    "documents": "Read PDFs, Word files and other documents; make sheets (CSV) and web pages; "
+    "keep a file in the user's Library",
+    "chats": "The user's other chats: list them, read one when the user asks about it",
+    "cards": "Show options, products, an agenda or a checklist as a card in the chat",
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
     "google": "Gmail and Google Calendar: read, search, write and send email; read and change "
     "events",
@@ -61,6 +65,9 @@ _WORDS = {
     "helpers": "helpers",
     "workflows": "workflows",
     "privacy": "discretion rules",
+    "documents": "documents",
+    "chats": "your chats",
+    "cards": "cards",
     "github": "GitHub",
     "google": "Gmail and Calendar",
 }

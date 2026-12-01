@@ -1007,3 +1007,49 @@ class WorkflowNoticeRow(Base):
     #: Shown after this many of the chat's messages.
     after: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = _created_at()
+
+
+class LibraryItemRow(Base):
+    """A document, sheet, deck or web page the user keeps (spec §10.2 Library, ADR 0042).
+
+    The file lives in the user's Enzo folder (``path``, inside it); this row is what the Library
+    knows about it: how it got there (Enzo delivered it in a chat, or the user marked it), its
+    title and kind, and the start of its text for search. Removing an item moves its file to
+    the trash and keeps the row, marked ``removed_at``.
+    """
+
+    __tablename__ = "library_items"
+    __table_args__ = (
+        CheckConstraint("kind IN ('document', 'sheet', 'deck', 'web_page', 'other')", name="kind"),
+        CheckConstraint("origin IN ('delivered', 'marked')", name="origin"),
+        Index(
+            "ux_library_items_path",
+            "path",
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+        ),
+        Index(None, "search", postgresql_using="gin"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    #: Inside the user's Enzo folder, like ``trip/plan.md``.
+    path: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    origin: Mapped[str] = mapped_column(Text)
+    #: The chat Enzo made it in (delivered), or None.
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    #: The start of its text, for search (documents are read the same way as in a chat).
+    text: Mapped[str] = mapped_column(Text, server_default="")
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _created_at()
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    search: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english', title || ' ' || replace(path, '/', ' ') || ' ' || text)",
+            persisted=True,
+        ),
+    )

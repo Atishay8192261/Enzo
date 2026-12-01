@@ -1,0 +1,198 @@
+"""``/library``: what the user keeps (spec §10.2), and ``POST /documents``: a document the user
+drops in (spec §7.2.2 Documents). ADR 0042.
+
+- ``GET /library?q=&kind=``: the items, newest first; ``q`` searches titles, places and text.
+- ``POST /library`` ``{"path": …}``: the user marks a file in their Enzo folder to keep.
+- ``GET /library/{id}/text``: an item's text as it is now, to read it in an app.
+- ``DELETE /library/{id}``: out of the Library, its file to the trash (recoverable).
+- ``POST /documents``: the file itself as the body (its name in ``x-enzo-file-name``); saved
+  in the Enzo folder under ``Documents/``, where Enzo reads it when the message names it.
+  Downloads go through ``GET /files/{path}`` (always an attachment, ADR 0038).
+"""
+
+import re
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import unquote
+
+from fastapi import APIRouter, Header, HTTPException, Request, params
+from pydantic import BaseModel, ConfigDict, Field
+
+from enzo.agent.delivery import FileOut, file_out
+from enzo.documents.read import MAX_DOCUMENT_BYTES, READERS
+from enzo.gateway.conversations import ServiceDep
+from enzo.library import Library, LibraryError, LibraryItem
+from enzo.library.store import Kind
+from enzo.paths import shown
+from enzo.tools.files import Workspace
+
+#: Where documents the user drops in are saved, inside the Enzo folder.
+DROPPED = "Documents"
+#: The most text an app is sent to show (the file itself is always there to save).
+MAX_SHOWN_CHARS = 200_000
+
+
+class ItemOut(BaseModel):
+    id: int
+    path: str
+    title: str
+    #: document, sheet, deck, web_page or other.
+    kind: str
+    #: delivered (Enzo made it in a chat) or marked (the user kept it).
+    origin: str
+    conversation_id: uuid.UUID | None
+    #: The chat it was made in, when it still exists.
+    chat: str | None
+    created_at: datetime
+    updated_at: datetime
+    location: str
+    bytes: int
+    media_type: str
+
+
+class LibraryOut(BaseModel):
+    items: list[ItemOut]
+    #: The Enzo folder, as the user types it: ~/Enzo.
+    folder: str
+
+
+class Mark(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=500)
+
+
+class ItemText(BaseModel):
+    item: ItemOut
+    text: str
+    #: The text was longer than an app is sent; the file has all of it.
+    truncated: bool
+    pages: int | None
+
+
+def item_out(item: LibraryItem) -> ItemOut:
+    return ItemOut(
+        id=item.id,
+        path=item.path,
+        title=item.title,
+        kind=item.kind,
+        origin=item.origin,
+        conversation_id=item.conversation_id,
+        chat=item.chat,
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+        location=item.location,
+        bytes=item.bytes,
+        media_type=item.media_type,
+    )
+
+
+def library_routes(auth: params.Depends) -> APIRouter:
+    router = APIRouter(dependencies=[auth])
+
+    @router.get("/library")
+    async def items(s: ServiceDep, q: str | None = None, kind: Kind | None = None) -> LibraryOut:
+        library = _library(s.library)
+        found = await library.items(q, kind)
+        root = library.workspace.resolve(".", folder_ok=True)
+        return LibraryOut(items=[item_out(i) for i in found], folder=shown(root))
+
+    @router.post("/library", status_code=201)
+    async def mark(body: Mark, s: ServiceDep) -> ItemOut:
+        try:
+            return item_out(await _library(s.library).keep(body.path, origin="marked"))
+        except LibraryError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @router.get("/library/{item_id}/text")
+    async def read(item_id: int, s: ServiceDep) -> ItemText:
+        try:
+            item, doc = await _library(s.library).text(item_id)
+        except LibraryError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return ItemText(
+            item=item_out(item),
+            text=doc.text[:MAX_SHOWN_CHARS],
+            truncated=len(doc.text) > MAX_SHOWN_CHARS,
+            pages=doc.pages,
+        )
+
+    @router.delete("/library/{item_id}")
+    async def remove(item_id: int, s: ServiceDep) -> ItemOut:
+        try:
+            return item_out(await _library(s.library).remove(item_id))
+        except LibraryError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @router.post("/documents", status_code=201)
+    async def drop(
+        request: Request,
+        s: ServiceDep,
+        x_enzo_file_name: Annotated[str, Header(min_length=1, max_length=1000)],
+    ) -> FileOut:
+        """A document the user drops in, saved in their Enzo folder for Enzo to read."""
+        library = _library(s.library)
+        name = safe_name(unquote(x_enzo_file_name))
+        if Path(name).suffix.lower() not in READERS:
+            kinds = ", ".join(sorted(READERS))
+            raise HTTPException(415, f"Enzo reads {kinds} files; {name} is not one of them.")
+        data = await _body(request)
+        target = _free(library.workspace, f"{DROPPED}/{name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(0o644)
+        return file_out(target, library.workspace)
+
+    return router
+
+
+def _library(library: Library | None) -> Library:
+    if library is None:
+        raise HTTPException(503, "The Library is not set up in this Enzo.")
+    return library
+
+
+def safe_name(name: str) -> str:
+    """A dropped file's own name, made safe to save: no folders, no control characters, no
+    leading dot (a hidden file), not too long. Its extension is kept."""
+    base = re.split(r"[\\/]", name)[-1]
+    base = "".join(c if c.isprintable() else " " for c in base)
+    base = " ".join(base.split()).lstrip(".").strip() or "document"
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        return base[:120]
+    stem = stem[: 120 - len(ext)].strip() or "document"
+    return f"{stem}.{ext[:10].strip()}"
+
+
+def _free(workspace: Workspace, relative: str) -> Path:
+    """``relative`` inside the Enzo folder, or ``name (2).pdf`` and so on if it is taken."""
+    first = workspace.resolve(relative)
+    if not first.exists():
+        return first
+    for n in range(2, 1000):
+        candidate = first.with_name(f"{first.stem} ({n}){first.suffix}")
+        if not candidate.exists():
+            return candidate
+    raise HTTPException(409, f"Too many files called {first.name} already.")
+
+
+async def _body(request: Request) -> bytes:
+    """The upload, refused as soon as it passes the limit (never read whole into memory)."""
+    most = MAX_DOCUMENT_BYTES // 1_000_000
+    too_big = HTTPException(413, f"That file is too big: the most is {most} MB.")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_DOCUMENT_BYTES:
+        raise too_big
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_DOCUMENT_BYTES:
+            raise too_big
+        chunks.append(chunk)
+    if size == 0:
+        raise HTTPException(422, "That file is empty.")
+    return b"".join(chunks)
