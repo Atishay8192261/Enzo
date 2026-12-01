@@ -28,6 +28,7 @@ from enzo.brain.config import BrainsConfig
 from enzo.brain.errors import AuthError, BrainError
 from enzo.config import Settings
 from enzo.connectors.github import check_github_token
+from enzo.telegram.api import check_token
 
 
 def get_accounts(request: Request) -> AccountsService:
@@ -117,6 +118,13 @@ SERVICES = {
         tools=("gmail", "calendar"),
         env_var=None,
         methods=("google",),
+    ),
+    "telegram": Service(
+        name="telegram",
+        purpose="talk to Enzo from Telegram: your own bot from @BotFather (its token)",
+        tools=(),
+        env_var=None,
+        check=check_token,
     ),
 }
 

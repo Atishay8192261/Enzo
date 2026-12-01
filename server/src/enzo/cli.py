@@ -17,6 +17,7 @@ enzo service   keep Enzo on at all times on this machine (what `enzo deploy` set
 import argparse
 import atexit
 import contextlib
+import json
 import logging
 import os
 import platform
@@ -515,6 +516,7 @@ def doctor() -> int:
         _check_database(),
         _check_search(),
         _check_gateway(),
+        _check_telegram(),
         _check_log(),
         _check_always_on(),
         *_check_desktop(),
@@ -759,6 +761,30 @@ def _check_gateway() -> tuple[str, str]:
     if watches := launcher.watching(port):
         scheduled += f" · watches on: {watches}"
     return OK, f"Gateway: running {where} · accounts: {accounts}{scheduled}"
+
+
+def _check_telegram() -> tuple[str, str]:
+    """Talking to Enzo from Telegram (ADR 0046): the bot, its pairing, and whether it is read."""
+    port = Settings().port
+    if launcher.health(port) is None:
+        index = Settings().config_dir / "connections.json"
+        try:
+            connected = "telegram" in json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            connected = False
+        if not connected:
+            return NOTE, "Telegram: not set up (/login telegram in the app: your own bot)"
+        return NOTE, "Telegram: your bot is connected; Enzo reads it while the gateway runs"
+    found = launcher.telegram(port)
+    if found is None or not found.get("connected"):
+        return NOTE, "Telegram: not set up (/login telegram in the app: your own bot)"
+    bot = found.get("bot") or "your bot"
+    if found.get("problem"):
+        return BAD, f"Telegram: {bot}: {found['problem']}"
+    if not found.get("paired"):
+        return NOTE, f"Telegram: {bot} is not paired yet: send it /start, then /telegram pair"
+    deliver = "reminders and reports go there too" if found.get("deliver") else "chat only"
+    return OK, f"Telegram: {bot}, paired with {found.get('owner')} ({deliver})"
 
 
 def _check_always_on() -> tuple[str, str]:
