@@ -1167,3 +1167,17 @@ fieldset.confirm {
   padding: 0;
   min-width: 0;
 }
+
+/* Pictures and videos a reply made, shown above their save button (ADR 0045). */
+.files .preview {
+  display: block;
+  max-width: min(100%, 480px);
+  max-height: 480px;
+  border-radius: 8px;
+  margin-bottom: 6px;
+}
+.files .preview.loading {
+  width: 240px;
+  height: 160px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.15));
+}

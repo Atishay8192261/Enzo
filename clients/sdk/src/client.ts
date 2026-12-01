@@ -216,6 +216,50 @@ export interface GoalList {
   file: string | null;
 }
 
+/** A way to make images or videos with one of the user's accounts (ADR 0045). */
+export interface MediaMaker {
+  name: string;
+  kind: "image" | "video";
+  provider: string;
+  /** The provider in words: "OpenAI", "xAI". */
+  account: string;
+  model: string;
+  recommended: boolean;
+  /** False: the provider has no such API now (`note` says why). */
+  available: boolean;
+  connected: boolean;
+  note: string | null;
+  /** The published price in words, or null when unknown. */
+  price: string | null;
+}
+
+/** An image or video Enzo asked a provider for, with what it cost. */
+export interface MediaMade {
+  kind: string;
+  account: string;
+  model: string;
+  prompt: string;
+  started_at: string;
+  outcome: "made" | "blocked" | "failed";
+  cost_usd: number | null;
+  estimated_usd: number | null;
+  path: string | null;
+  error: string | null;
+}
+
+/** Today's spending on images and videos, the daily limit, and what was made. */
+export interface MediaOverview {
+  spent_today_usd: number;
+  /** null: no limit. */
+  limit_usd: number | null;
+  /** The user set it (else it is Enzo's default). */
+  limit_chosen: boolean;
+  made_today: number;
+  unknown_costs_today: number;
+  makers: MediaMaker[];
+  recent: MediaMade[];
+}
+
 /** One thing Enzo knows about someone, with where it came from (spec §6.5). */
 export interface PersonFact {
   id: number;
@@ -953,6 +997,16 @@ export class GatewayClient {
   /** Open goals (due soonest first), or closed ones (done and given up, newest first). */
   goals(which: "open" | "closed" = "open"): Promise<GoalList> {
     return this.#json("GET", `/goals?which=${which}`) as Promise<GoalList>;
+  }
+
+  /** What images and videos cost today, the daily limit, and what was made (ADR 0045). */
+  media(): Promise<MediaOverview> {
+    return this.#json("GET", "/media") as Promise<MediaOverview>;
+  }
+
+  /** Sets the daily limit for images and videos in US dollars; null turns it off. */
+  setMediaLimit(dailyUsd: number | null): Promise<MediaOverview> {
+    return this.#json("PUT", "/media/limit", { daily_usd: dailyUsd }) as Promise<MediaOverview>;
   }
 
   /** Everyone Enzo knows, by name, with their open tracked items. */

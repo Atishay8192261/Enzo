@@ -12,6 +12,7 @@ import {
   type GoalsClient,
   type HelpersClient,
   type LibraryClient,
+  type MediaClient,
   type MemoryClient,
   type PeopleClient,
   type PrivacyClient,
@@ -25,6 +26,7 @@ import type {
   GoalList,
   GoogleAccess,
   Helper,
+  MediaOverview,
   MemoryList,
   PeopleList,
   Person,
@@ -76,6 +78,7 @@ export interface CommandContext {
     MemoryClient &
     ScheduleClient &
     GoalsClient &
+    MediaClient &
     PeopleClient &
     PrivacyClient &
     HelpersClient &
@@ -489,6 +492,27 @@ const COMMANDS: Record<string, Command> = {
       return goalsReply(await ctx.client.goals(done ? "closed" : "open"), done);
     },
   },
+  "/media": {
+    usage: "/media [limit <dollars>|off]",
+    summary: "what images and videos cost today, and the daily limit",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, amount, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      if (!word) return mediaReply(await ctx.client.media());
+      if (extra.length > 0) return error("Usage: /media [limit <dollars>|off]");
+      if (word !== "limit") return error("Usage: /media [limit <dollars>|off]");
+      if (amount === "off")
+        return mediaReply(await ctx.client.setMediaLimit(null), "Daily limit turned off.");
+      const dollars = Number((amount ?? "").replace(/^\$/, ""));
+      if (!amount || !Number.isFinite(dollars) || dollars < 0 || dollars > 1000) {
+        return error("Usage: /media limit <dollars> (0 to 1000), or /media limit off");
+      }
+      const set = await ctx.client.setMediaLimit(dollars);
+      return mediaReply(set, `Daily limit set to ${dollarWords(dollars)}.`);
+    },
+  },
   "/people": {
     usage: "/people [name]",
     summary: "the people in your life Enzo knows, and what it knows about one",
@@ -829,6 +853,37 @@ function goalLine(g: Goal): string {
         ? " · done"
         : " · given up";
   return `• ${g.title}${when} · #${g.id}`;
+}
+
+/** Dollars as people read them: "$2.00", "$0.053". */
+export function dollarWords(usd: number): string {
+  if (usd >= 1 || usd === 0) return `$${usd.toFixed(2)}`;
+  const words = usd.toFixed(3);
+  return `$${words.endsWith("0") ? words.slice(0, -1) : words}`;
+}
+
+/** What /media shows: today's spending against the limit, what was made, and which accounts
+ * can make images and videos (ADR 0045). */
+export function mediaReply(m: MediaOverview, done?: string): Reply {
+  const spent = dollarWords(m.spent_today_usd);
+  const against =
+    m.limit_usd === null
+      ? `${spent} (no daily limit)`
+      : `${spent} of your ${dollarWords(m.limit_usd)} daily limit${m.limit_chosen ? "" : " (Enzo's default)"}`;
+  const lines = done ? [done] : [];
+  lines.push(`Images and videos today: ${against}`, `${m.made_today} made today.`);
+  if (m.unknown_costs_today > 0) lines.push(`${m.unknown_costs_today} had no known cost.`);
+  for (const r of m.recent.slice(0, 5)) {
+    const cost = r.cost_usd === null ? "cost unknown" : dollarWords(r.cost_usd);
+    const what = r.outcome === "made" ? (r.path ?? r.kind) : `${r.outcome}: ${r.error ?? ""}`;
+    lines.push(`· ${r.kind} · ${r.account} ${r.model} · ${cost} · ${what}`);
+  }
+  for (const k of m.makers) {
+    const state = !k.available ? "not available" : k.connected ? "ready" : "not connected";
+    lines.push(`  ${k.kind} · ${k.account} ${k.model} · ${state}${k.price ? ` · ${k.price}` : ""}`);
+  }
+  lines.push("Change the limit with /media limit <dollars> (or off).");
+  return lines.join("\n");
 }
 
 /** What /goals shows: each open goal with its steps (done ones with their evidence), its
