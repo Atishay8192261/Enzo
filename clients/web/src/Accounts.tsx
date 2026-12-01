@@ -180,7 +180,7 @@ export function Accounts({
               {c.connected ? (
                 <span className="account-state">
                   {" "}
-                  Connected ({methodName(c.method)}
+                  Connected ({methodName(c.method, c.provider)}
                   {c.label ? `, ${c.label}` : ""}
                   {c.connected_at ? `, since ${c.connected_at.slice(0, 10)}` : ""}){" "}
                   <button
