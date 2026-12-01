@@ -38,13 +38,16 @@ describe("/library in the terminal (spec §10.2)", () => {
   it("lists what is kept; Enter offers open, save and remove; a copy is saved", async () => {
     const downloads = mkdtempSync(join(tmpdir(), "enzo-dl-"));
     const library = mock(async (q?: string) => ({
-      items: q === "nothing" ? [] : [ITEM],
+      items: q === "nothing" || q === "unseen" ? [] : [ITEM],
       folder: "~/Enzo",
+      by_meaning: q !== "unseen",
     }));
     const file = mock(async () => new Blob(["Item,Cost\r\nHotel,300\r\n"]));
     await using s = await screen(fakeClient({ library, file }), { downloads });
     await enter(s, "/library nothing");
     await until(s, "Nothing in your Library matches “nothing”.");
+    await enter(s, "/library unseen");
+    await until(s, "searched by words only");
     await enter(s, "/library");
     let frame = await until(s, "Your Library: pick one");
     expect(frame).toContain("Trip budget");
@@ -62,7 +65,7 @@ describe("/library in the terminal (spec §10.2)", () => {
   it("removes an item only after a yes", async () => {
     const removeFromLibrary = mock(async () => ITEM);
     const client = fakeClient({
-      library: mock(async () => ({ items: [ITEM], folder: "~/Enzo" })),
+      library: mock(async () => ({ items: [ITEM], folder: "~/Enzo", by_meaning: true })),
       removeFromLibrary,
     });
     await using s = await screen(client);

@@ -659,6 +659,9 @@ export interface LibraryList {
   items: LibraryItem[];
   /** The Enzo folder, as the user types it: ~/Enzo. */
   folder: string;
+  /** A search found items by meaning as well as by words; false: by words only (search by
+   * meaning is off on this computer, or still getting ready). ADR 0047. */
+  by_meaning: boolean;
 }
 
 /** An item's text as it is now, to read it in an app. */

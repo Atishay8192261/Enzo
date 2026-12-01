@@ -88,7 +88,7 @@ function client(overrides: Partial<Client> = {}): Client {
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],
     file: vi.fn(async () => new Blob(["x"])),
-    library: vi.fn(async () => ({ items: [], folder: "~/Enzo" })),
+    library: vi.fn(async () => ({ items: [], folder: "~/Enzo", by_meaning: true })),
     keepInLibrary: vi.fn(none),
     libraryText: vi.fn(none),
     removeFromLibrary: vi.fn(none),
@@ -196,6 +196,7 @@ describe("the Library (spec §10.2)", () => {
     const library = vi.fn(async (q?: string) => ({
       items: q === "nothing" ? [] : [ITEM],
       folder: "~/Enzo",
+      by_meaning: q !== "nothing",
     }));
     const removeFromLibrary = vi.fn(async () => ITEM);
     const c = client({
@@ -215,6 +216,8 @@ describe("the Library (spec §10.2)", () => {
       target: { value: "nothing" },
     });
     expect(await screen.findByText("Nothing matches.")).toBeTruthy();
+    // Search by meaning is off here: the list says it searched by words only.
+    expect(screen.getByText(/Searched by words only/)).toBeTruthy();
     expect(library).toHaveBeenLastCalledWith("nothing", undefined);
     fireEvent.change(screen.getByLabelText("Search your Library"), { target: { value: "" } });
     fireEvent.click(await screen.findByRole("button", { name: "Open" }));
@@ -233,7 +236,7 @@ describe("the Library (spec §10.2)", () => {
   it("draws a kept web page in a sandbox where nothing runs", async () => {
     const page = { ...ITEM, kind: "web_page" as const, path: "trip/plan.html", title: "Plan" };
     const c = client({
-      library: vi.fn(async () => ({ items: [page], folder: "~/Enzo" })),
+      library: vi.fn(async () => ({ items: [page], folder: "~/Enzo", by_meaning: true })),
       file: vi.fn(async () => new Blob(["<h1>Plan</h1><script>alert(1)</script>"])),
     });
     render(<Library client={c} />);

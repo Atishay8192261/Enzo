@@ -20,7 +20,15 @@ from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
 from enzo.agent.history import close_open_calls, open_calls, repair
 from enzo.agent.loop import AgentEvent, Progress, StopReason, TurnDone, TurnOutcome, run_turn
-from enzo.agent.prompt import MemorySnippet, PastExcerpt, compose_prompt, fit_recall, render_past
+from enzo.agent.prompt import (
+    DocumentHint,
+    MemorySnippet,
+    PastExcerpt,
+    compose_prompt,
+    fit_recall,
+    render_documents,
+    render_past,
+)
 from enzo.brain.models import ImagePart, Message, TextPart
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
@@ -51,13 +59,16 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.store.repository import ConversationInfo, Store
 from enzo.store.schema import ApprovalRow
-from enzo.tools.registry import ToolOutcome, ToolRegistry
+from enzo.tools.registry import ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
 
 log = logging.getLogger("enzo.agent.service")
 
 #: Past chats' turns that may ride with one message (each at most ``EXCERPT_CHARS``).
 PAST_CHATS = 2
+#: Library documents named with a message (names only), at most.
+DOCUMENTS = 2
+TITLE_CHARS = 120
 
 DEFAULT_SYSTEM_PROMPT = (
     resources.files("enzo.agent").joinpath("system_prompt.md").read_text(encoding="utf-8")
@@ -301,6 +312,7 @@ class ConversationService:
         edits = await self.memory.read_edits() if self.memory else None
         recalled = await self.memory.recall(text) if self.memory else []
         past = await self._past_chats(text, conversation_id)
+        documents = await self._documents(text)
         # The people this message names come with it too (People.md edits read first), within
         # a share of the recall budget; memories and past chats fit in what is left.
         budget = self.router.config.context.recall_tokens
@@ -323,6 +335,7 @@ class ConversationService:
             items = tracked_note(await self.tracked.open(), user_today())
             notes += [items] if items else []
         notes += [render_past(past)] if past else []
+        notes += [render_documents(documents)] if documents else []
         if self.discretion:  # the user's discretion rules come with every message (§12.5)
             rules = rules_note(await self.discretion.rules.applying(conversation_id))
             notes += [rules] if rules else []
@@ -396,6 +409,27 @@ class ConversationService:
             by_meaning_only=True,
         )
         return [PastExcerpt(h.text, where(h)) for h in hits]
+
+    async def _documents(self, text: str) -> list[DocumentHint]:
+        """Library documents this message is about, by meaning only, named but never quoted:
+        their words are outside content (ADR 0047)."""
+        if self.index is None or not self.index.by_meaning:
+            return []
+        hits = await self.index.find(
+            text,
+            sources={"library"},
+            limit=DOCUMENTS * 4,
+            mode="recall",
+            by_meaning_only=True,
+            outside=True,
+        )
+        hints: dict[int, DocumentHint] = {}
+        for h in hits:
+            if h.library_id is None or h.shelf is None or h.library_id in hints:
+                continue
+            title = plain_words(h.shelf.title, TITLE_CHARS)
+            hints[h.library_id] = DocumentHint(title, h.shelf.path, h.shelf.location)
+        return list(hints.values())[:DOCUMENTS]
 
     async def resume(
         self, conversation_id: uuid.UUID, *, background: bool = False

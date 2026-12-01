@@ -167,6 +167,6 @@ async def test_the_memory_list_says_whether_enzo_finds_things_by_meaning(
     async with client(service(store, ScriptedBrain([]), tmp_path)) as c:
         body = (await c.get("/memory")).json()
     assert body["search"] == (
-        "Enzo also finds memories and past chats by meaning, with a model on this computer "
-        "(nothing is sent anywhere): 0 pieces indexed."
+        "Enzo also finds memories, past chats and Library documents by meaning, with a model "
+        "on this computer (nothing is sent anywhere): 0 pieces indexed."
     )
