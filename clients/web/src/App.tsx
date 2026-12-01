@@ -9,13 +9,17 @@ import {
   describeApproval,
   type FilesClient,
   formatCost,
+  type GoalsClient,
   type ImagesClient,
+  isDocument,
+  type LibraryClient,
   STEP_MARK,
   stepLine,
   useChat,
   userText,
+  withAttached,
 } from "@enzo/chat";
-import type { ImageSource, UploadedImage } from "@enzo/sdk";
+import type { DeliveredFile, ImageSource, UploadedImage } from "@enzo/sdk";
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -27,7 +31,10 @@ import {
   useState,
 } from "react";
 import { Accounts } from "./Accounts.tsx";
+import { Cards } from "./Cards.tsx";
 import { Files } from "./Files.tsx";
+import { Goals } from "./Goals.tsx";
+import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 
@@ -75,6 +82,25 @@ interface Attached {
   image: UploadedImage | null;
 }
 
+/** A document in the composer: its name, and where the gateway saved it once it has. */
+interface Dropped {
+  key: number;
+  name: string;
+  file: DeliveredFile | null;
+}
+
+/** The side panels over the chat. */
+type Panel = "accounts" | "library" | "goals";
+const PANEL_LABEL: Record<Panel, string> = {
+  accounts: "Accounts",
+  library: "Library",
+  goals: "Goals",
+};
+
+/** What the file picker and a drop take: images and the documents Enzo reads (ADR 0042). */
+const PICKABLE =
+  "image/png,image/jpeg,image/gif,image/webp,image/bmp,.pdf,.docx,.md,.markdown,.txt,.csv,.tsv,.html,.htm";
+
 /** Said when the chat's model can't see images, before anything is sent (#53). */
 export const CANT_SEE =
   "The current model can't see images. Choose one that can in the model menu.";
@@ -82,7 +108,7 @@ export const CANT_SEE =
 export function App({
   client,
 }: {
-  client: ChatClient & AccountsClient & ImagesClient & FilesClient;
+  client: ChatClient & AccountsClient & ImagesClient & FilesClient & LibraryClient & GoalsClient;
 }) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, stop } = useChat(
     client,
@@ -94,7 +120,9 @@ export function App({
   const [imageError, setImageError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
-  const [accountsOpen, setAccountsOpen] = useState(false);
+  const [docs, setDocs] = useState<Dropped[]>([]);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const setAccountsOpen = (open: boolean) => setPanel(open ? "accounts" : null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const busy = state.status !== "ready";
@@ -107,21 +135,44 @@ export function App({
     end.current?.scrollIntoView?.({ block: "end" });
   }, [state.items.length, state.draft, state.approvals.length, state.working]);
 
-  const uploading = attached.some((a) => a.image === null);
+  const uploading = attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    const value = text.trim();
     const ids = attached.flatMap((a) => (a.image ? [a.image.id] : []));
+    const files = docs.flatMap((d) => (d.file ? [d.file] : []));
+    // Documents the user dropped in are named at the end, for Enzo to read (ADR 0042).
+    const value = withAttached(text.trim(), files);
     if ((!value && ids.length === 0) || busy || uploading) return;
     setText("");
     for (const a of attached) URL.revokeObjectURL(a.preview);
     setAttached([]);
+    setDocs([]);
     void send(value, ids);
+  };
+
+  /** A document is saved in the Enzo folder at once, so a problem shows before sending. */
+  const drop = (files: File[]) => {
+    for (const file of files) {
+      const key = nextKey.current++;
+      setDocs((all) => [...all, { key, name: file.name, file: null }]);
+      client
+        .uploadDocument(file, { name: file.name, type: file.type })
+        .then((saved) =>
+          setDocs((all) => all.map((d) => (d.key === key ? { ...d, file: saved } : d))),
+        )
+        .catch((err: unknown) => {
+          setDocs((all) => all.filter((d) => d.key !== key));
+          const why =
+            err instanceof Error ? err.message.replace(/^.*?HTTP \d+: /, "") : String(err);
+          setImageError(`Couldn't attach ${file.name}: ${why}`);
+        });
+    }
   };
 
   /** Each image is kept by the gateway at once, so a problem shows before sending. */
   const attach = (files: File[], source: ImageSource) => {
     setImageError(null);
+    drop(files.filter((f) => !f.type.startsWith("image/") && isDocument(f.name)));
     for (const file of files.filter((f) => f.type.startsWith("image/"))) {
       const key = nextKey.current++;
       const preview = URL.createObjectURL(file);
@@ -147,7 +198,9 @@ export function App({
       return all.filter((a) => a.key !== key);
     });
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+    const files = [...e.clipboardData.files].filter(
+      (f) => f.type.startsWith("image/") || isDocument(f.name),
+    );
     if (files.length === 0) return; // text pastes as text
     e.preventDefault();
     attach(files, "pasted");
@@ -185,8 +238,38 @@ export function App({
             disabled={busy}
             onChange={(choice) => void chooseBrain(choice)}
           />
-          <button type="button" className="ghost" onClick={() => setAccountsOpen(true)}>
-            Accounts
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setPanel("library")}
+            aria-label="Library"
+          >
+            <span className="wide">Library</span>
+            <span className="narrow" aria-hidden="true">
+              ▤
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setPanel("goals")}
+            aria-label="Goals"
+          >
+            <span className="wide">Goals</span>
+            <span className="narrow" aria-hidden="true">
+              ◎
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setAccountsOpen(true)}
+            aria-label="Accounts"
+          >
+            <span className="wide">Accounts</span>
+            <span className="narrow" aria-hidden="true">
+              ⚙
+            </span>
           </button>
           <button type="button" className="ghost" disabled={busy} onClick={() => void newChat()}>
             New chat
@@ -194,10 +277,14 @@ export function App({
         </div>
       </header>
 
-      {accountsOpen && (
-        <AccountsPanel onClose={() => setAccountsOpen(false)}>
-          <Accounts client={client} onChange={() => void refreshBrains()} />
-        </AccountsPanel>
+      {panel && (
+        <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
+          {panel === "accounts" && (
+            <Accounts client={client} onChange={() => void refreshBrains()} />
+          )}
+          {panel === "library" && <Library client={client} />}
+          {panel === "goals" && <Goals client={client} />}
+        </SidePanel>
       )}
 
       <main className="conversation">
@@ -277,6 +364,9 @@ export function App({
                       Stop it
                     </button>
                   </>
+                )}
+                {item.cards && item.cards.length > 0 && (
+                  <Cards cards={item.cards} onChoose={suggest} />
                 )}
                 {item.files && item.files.length > 0 && (
                   <Files files={item.files} client={client} />
@@ -376,6 +466,23 @@ export function App({
             ))}
           </ul>
         )}
+        {docs.length > 0 && (
+          <ul className="documents" aria-label="Documents to send">
+            {docs.map((d) => (
+              <li key={d.key} className={d.file ? "" : "uploading"}>
+                <span aria-hidden="true">▤</span> {d.name}
+                <button
+                  type="button"
+                  className="remove"
+                  aria-label={`Remove ${d.name}`}
+                  onClick={() => setDocs((all) => all.filter((x) => x.key !== d.key))}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {attached.length > 0 && !canSeeImages(state) && (
           <p className="banner error image-warning" role="alert">
             {CANT_SEE}
@@ -395,8 +502,8 @@ export function App({
           <button
             type="button"
             className="add-image ghost"
-            aria-label="Add an image"
-            title="Add an image"
+            aria-label="Add an image or a document"
+            title="Add an image or a document"
             disabled={state.status === "offline"}
             onClick={() => picker.current?.click()}
           >
@@ -405,10 +512,10 @@ export function App({
           <input
             ref={picker}
             type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp,image/bmp"
+            accept={PICKABLE}
             multiple
             hidden
-            aria-label="Image file"
+            aria-label="Image or document file"
             onChange={(e) => {
               attach([...(e.target.files ?? [])], "file");
               e.target.value = "";
@@ -435,7 +542,9 @@ export function App({
               type="submit"
               className="send"
               aria-label="Send"
-              disabled={busy || uploading || (!text.trim() && attached.length === 0)}
+              disabled={
+                busy || uploading || (!text.trim() && attached.length === 0 && docs.length === 0)
+              }
             >
               ↑
             </button>
@@ -458,7 +567,15 @@ export function App({
 }
 
 /** A side panel over the chat. Escape or the backdrop closes it. */
-function AccountsPanel({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+function SidePanel({
+  label,
+  onClose,
+  children,
+}: {
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     close.current?.focus();
@@ -470,8 +587,13 @@ function AccountsPanel({ onClose, children }: { onClose: () => void; children: R
   }, [onClose]);
   return (
     <div className="overlay">
-      <button type="button" className="backdrop" aria-label="Close accounts" onClick={onClose} />
-      <div className="panel" role="dialog" aria-modal="true" aria-label="Accounts">
+      <button
+        type="button"
+        className="backdrop"
+        aria-label={`Close ${label.toLowerCase()}`}
+        onClick={onClose}
+      />
+      <div className="panel" role="dialog" aria-modal="true" aria-label={label}>
         <button ref={close} type="button" className="close ghost" onClick={onClose}>
           Close
         </button>

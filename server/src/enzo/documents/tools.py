@@ -133,8 +133,8 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
         ),
         untrusted_output=True,
         timeout_s=60,
-        activity=lambda p: f"Reading {_name(p.path)}",
-        summary=lambda p: f"Read {plain_words(p.path, 200)} from your computer",
+        activity=_reading,
+        summary=_read_summary,
         prepare=ask_outside,
     )
     async def read_document(p: ReadDocumentParams) -> DocumentOut:
@@ -164,8 +164,8 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
             "Make a sheet (a CSV file any spreadsheet app opens) in the Enzo folder: a table of "
             "prices, a budget, a comparison. It goes with your reply. Fails if the file exists."
         ),
-        activity=lambda p: f"Making the sheet {_name(p.path)}",
-        delivers=lambda p: p.path,
+        activity=_making_sheet,
+        delivers=_sheet_path,
     )
     async def create_sheet(p: SheetParams) -> Made:
         wide = next((i for i, r in enumerate(p.rows) if len(r) > len(p.columns)), None)
@@ -181,8 +181,8 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
             "folder from Markdown: a trip plan, a guide, a summary to share. It goes with your "
             "reply. Fails if the file exists."
         ),
-        activity=lambda p: f"Making the page {_name(p.path)}",
-        delivers=lambda p: p.path,
+        activity=_making_page,
+        delivers=_page_path,
     )
     async def create_web_page(p: WebPageParams) -> Made:
         return _made(files, p.path, web_page(p.title, p.markdown))
@@ -196,7 +196,7 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
                 "Keep a file from the Enzo folder in the user's Library, when they ask to keep "
                 "it. Files you make are kept there by themselves."
             ),
-            activity=lambda p: f"Keeping {_name(p.path)} in your Library",
+            activity=_keeping,
         )
         async def keep_in_library(p: KeepParams) -> Kept:
             item = await library.keep(p.path, origin="marked")
@@ -204,6 +204,34 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
 
         tools.append(keep_in_library)
     return tools
+
+
+def _reading(p: ReadDocumentParams) -> str:
+    return f"Reading {_name(p.path)}"
+
+
+def _read_summary(p: ReadDocumentParams) -> str:
+    return f"Read {plain_words(p.path, 200)} from your computer"
+
+
+def _making_sheet(p: SheetParams) -> str:
+    return f"Making the sheet {_name(p.path)}"
+
+
+def _sheet_path(p: SheetParams) -> str:
+    return p.path
+
+
+def _making_page(p: WebPageParams) -> str:
+    return f"Making the page {_name(p.path)}"
+
+
+def _page_path(p: WebPageParams) -> str:
+    return p.path
+
+
+def _keeping(p: KeepParams) -> str:
+    return f"Keeping {_name(p.path)} in your Library"
 
 
 def _locate(files: Workspace, path: str) -> tuple[Path, bool]:

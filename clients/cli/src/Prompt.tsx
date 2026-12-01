@@ -13,6 +13,7 @@ import {
   attachedIn,
   chipText,
   type ImageAttacher,
+  documentPaths,
   imagePaths,
   nextTag,
 } from "./images.ts";
@@ -134,6 +135,20 @@ export function Prompt({
     }
   };
 
+  /** A document is named at the cursor once the gateway has saved it: "Attached: …". */
+  const attachDocument = async (keep: () => Promise<DeliveredFile>, what: string) => {
+    try {
+      const file = await keep();
+      const input = area.current;
+      if (!input) return;
+      input.insertText(`Attached: ${file.path} `);
+      setText(input.plainText);
+    } catch (e: unknown) {
+      const why = e instanceof Error ? e.message.replace(/^.*?HTTP \d+: /, "") : String(e);
+      onNotice?.(`Couldn't attach ${what}: ${why}`, true);
+    }
+  };
+
   const choose = (s: Suggestion) => {
     if (s.complete) return send(s.value);
     replace(s.value);
@@ -225,6 +240,14 @@ export function Prompt({
     // Pasted line breaks never send the message, and a long paste shows as one short tag.
     event.preventDefault();
     const pasted = normalize(stripAnsiSequences(decodePasteBytes(event.bytes)));
+    // A document dragged onto the terminal is saved in the Enzo folder and named in the
+    // message, for Enzo to read (ADR 0042).
+    const docs = images?.document ? documentPaths(pasted) : null;
+    if (images?.document && docs) {
+      const keep = images.document;
+      for (const path of docs) void attachDocument(() => keep(path), path.split("/").pop() ?? path);
+      return;
+    }
     // A file dragged onto the terminal arrives as its path: an image file is attached (#53).
     const paths = images ? imagePaths(pasted) : null;
     if (images && paths) {

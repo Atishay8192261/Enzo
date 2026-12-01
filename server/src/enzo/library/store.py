@@ -97,7 +97,7 @@ class Library:
             "text": (read.text if read else "")[:SEARCH_CHARS].replace("\x00", ""),
         }
         statement = insert(LibraryItemRow).values(**values)
-        statement = statement.on_conflict_do_update(
+        upsert = statement.on_conflict_do_update(
             index_elements=[LibraryItemRow.path],
             index_where=LibraryItemRow.removed_at.is_(None),
             set_={
@@ -116,9 +116,11 @@ class Library:
             },
         ).returning(LibraryItemRow.id)
         async with self._sessions.begin() as session:
-            item_id = (await session.execute(statement)).scalar_one()
+            item_id = (await session.execute(upsert)).scalar_one()
         found = await self.get(item_id)
-        assert found is not None  # just written, and the file is there
+        if found is None:  # its file went away while it was being kept
+            msg = f"{path} is not a file in your Enzo folder"
+            raise LibraryError(msg)
         return found
 
     async def delivered(self, conversation_id: uuid.UUID, paths: Sequence[str]) -> None:

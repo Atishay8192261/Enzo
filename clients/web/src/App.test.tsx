@@ -1,4 +1,11 @@
-import type { AccountsClient, ChatClient, FilesClient, ImagesClient } from "@enzo/chat";
+import type {
+  AccountsClient,
+  ChatClient,
+  FilesClient,
+  GoalsClient,
+  ImagesClient,
+  LibraryClient,
+} from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import {
   type AgentEvent,
@@ -45,7 +52,12 @@ async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
 }
 
-type Client = ChatClient & AccountsClient & ImagesClient & FilesClient;
+type Client = ChatClient &
+  AccountsClient &
+  ImagesClient &
+  FilesClient &
+  LibraryClient &
+  GoalsClient;
 
 function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
@@ -98,6 +110,24 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],
     file: vi.fn(async () => new Blob(["# Plan"])),
+    library: vi.fn(async () => ({ items: [], folder: "~/Enzo" })),
+    keepInLibrary: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
+    libraryText: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
+    removeFromLibrary: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
+    uploadDocument: vi.fn(async (_data: unknown, options: { name: string }) => ({
+      path: `Documents/${options.name}`,
+      name: options.name,
+      location: `~/Enzo/Documents/${options.name}`,
+      bytes: 4,
+      media_type: "application/pdf",
+    })),
+    goals: vi.fn(async () => ({ goals: [], file: null })),
     ...overrides,
   };
 }
@@ -545,7 +575,9 @@ describe("images in the web app (#53, ADR 0033)", () => {
     const client = fakeClient({ send, brains: async () => seeing });
     render(<App client={client} />);
     await screen.findByRole("option", { name: /claude-opus/ });
-    fireEvent.change(screen.getByLabelText("Image file"), { target: { files: [png()] } });
+    fireEvent.change(screen.getByLabelText("Image or document file"), {
+      target: { files: [png()] },
+    });
     await screen.findByRole("img", { name: "shot.png" });
     expect(client.uploadImage).toHaveBeenCalledWith(expect.any(File), {
       source: "file",
@@ -598,7 +630,9 @@ describe("images in the web app (#53, ADR 0033)", () => {
     });
     render(<App client={fakeClient({ uploadImage })} />);
     await screen.findByRole("option", { name: /claude-opus/ });
-    fireEvent.change(screen.getByLabelText("Image file"), { target: { files: [png()] } });
+    fireEvent.change(screen.getByLabelText("Image or document file"), {
+      target: { files: [png()] },
+    });
     expect(
       await screen.findByText("Couldn't attach shot.png: That file isn't an image Enzo can read."),
     ).toBeTruthy();

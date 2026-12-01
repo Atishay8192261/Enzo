@@ -85,6 +85,35 @@ describe("GatewayClient", () => {
     });
   });
 
+  it("reaches the Library and uploads a document with its name in a header", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ items: [], folder: "~/Enzo" }), seen),
+    });
+    await client.library("lease rent", "document");
+    await client.library();
+    await client.keepInLibrary("notes/a.md");
+    await client.libraryText(3);
+    await client.removeFromLibrary(3);
+    const bytes = new Uint8Array([37, 80, 68, 70]);
+    await client.uploadDocument(bytes, { name: "My lease.pdf", type: "application/pdf" });
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/library?q=lease+rent&kind=document",
+      "GET http://enzo/library",
+      "POST http://enzo/library",
+      "GET http://enzo/library/3/text",
+      "DELETE http://enzo/library/3",
+      "POST http://enzo/documents",
+    ]);
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ path: "notes/a.md" });
+    expect(seen[5]?.init.body).toBe(bytes);
+    expect(seen[5]?.init.headers).toEqual({
+      "content-type": "application/pdf",
+      "x-enzo-file-name": "My%20lease.pdf",
+    });
+  });
+
   it("reports HTTP errors with the server's reason before any streaming", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",

@@ -495,3 +495,26 @@ async def test_today_is_the_users_own_date(goals: Goals) -> None:
         assert user_today(noon + timedelta(hours=7)) == date(2026, 11, 25)  # still the 25th
     finally:
         timezone_var.reset(token)
+
+
+async def test_the_goals_view_shows_the_documents_in_a_goal_s_folder(
+    store: Store, goals: Goals, tmp_path: Path
+) -> None:
+    """Spec §10.2 Goals view: a goal with its workspace and documents."""
+    folder = tmp_path / "Enzo"
+    goal = await goals.create("Renew my passport", steps=["Photo"], path="passport")
+    (folder / "passport" / "forms").mkdir(parents=True)
+    (folder / "passport" / "checklist.md").write_text("- photo\n")
+    (folder / "passport" / "forms" / "form.pdf").write_bytes(b"%PDF-1.4")
+    (folder / "passport" / ".draft.md").write_text("hidden")
+    (folder / "elsewhere.md").write_text("not this goal's")
+    router = Router(config(), build=lambda _c: ScriptedBrain([]), available=lambda _c: True)
+    svc = ConversationService(store, router, ToolRegistry([]), goals=goals, workspace=folder)
+    async with client(svc) as c:
+        listed = (await c.get("/goals")).json()["goals"]
+    [mine] = [g for g in listed if g["id"] == goal.id]
+    assert sorted(d["path"] for d in mine["documents"]) == [
+        "passport/checklist.md",
+        "passport/forms/form.pdf",
+    ]
+    assert {d["name"] for d in mine["documents"]} == {"checklist.md", "form.pdf"}

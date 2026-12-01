@@ -163,7 +163,8 @@ def safe_name(name: str) -> str:
     stem, dot, ext = base.rpartition(".")
     if not dot:
         return base[:120]
-    return f"{stem[: 120 - len(ext)] or 'document'}.{ext[:10]}"
+    stem = stem[: 120 - len(ext)].strip() or "document"
+    return f"{stem}.{ext[:10].strip()}"
 
 
 def _free(workspace: Workspace, relative: str) -> Path:

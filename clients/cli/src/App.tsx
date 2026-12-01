@@ -670,6 +670,7 @@ export function App({
         const got = await readClipboard();
         return got ? client.uploadImage(got.bytes, { source: "pasted", type: got.type }) : null;
       },
+      document: (path) => uploadDocument((data, options) => client.uploadDocument(data, options), path),
     }),
     [client, readClipboard],
   );

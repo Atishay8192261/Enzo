@@ -7,7 +7,8 @@ import { existsSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { UploadedImage } from "@enzo/sdk";
+import { isDocument } from "@enzo/chat";
+import type { DeliveredFile, UploadedImage } from "@enzo/sdk";
 import { createHostClipboard } from "@opentui/core";
 
 /** Files the gateway reads (it checks the bytes; the name only decides whether to try). */
@@ -34,6 +35,8 @@ export interface ImageAttacher {
   file(path: string): Promise<UploadedImage>;
   /** Null: the clipboard holds no image. */
   clipboard(): Promise<UploadedImage | null>;
+  /** Saves a dropped document (PDF, Word, text) in the Enzo folder, for Enzo to read (ADR 0042). */
+  document?(path: string): Promise<DeliveredFile>;
 }
 
 /** The type an image file's name says it is. */
@@ -48,13 +51,35 @@ export function typeOf(path: string): string {
  * (`'/home/a/shot.png'`), or as a `file://` address; several files are separated by spaces.
  */
 export function imagePaths(pasted: string, exists = isFile): string[] | null {
+  return filePaths(pasted, (p) => IMAGE_FILE.test(p), exists);
+}
+
+/** The documents a paste names (a PDF or Word file dragged onto the terminal), or null. */
+export function documentPaths(pasted: string, exists = isFile): string[] | null {
+  return filePaths(pasted, isDocument, exists);
+}
+
+function filePaths(
+  pasted: string,
+  kind: (path: string) => boolean,
+  exists: (path: string) => boolean,
+): string[] | null {
   // One file pasted as it is, spaces and all (some terminals do not escape them).
   const whole = fromWord(pasted.trim());
-  if (IMAGE_FILE.test(whole) && exists(whole)) return [whole];
+  if (kind(whole) && exists(whole)) return [whole];
   const words = shellWords(pasted.trim());
   if (!words || words.length === 0) return null;
   const paths = words.map(fromWord);
-  return paths.every((p) => IMAGE_FILE.test(p) && exists(p)) ? paths : null;
+  return paths.every((p) => kind(p) && exists(p)) ? paths : null;
+}
+
+/** Saves a dragged document with the gateway, in the Enzo folder (ADR 0042). */
+export async function uploadDocument(
+  upload: (data: Uint8Array, options: { name: string; type: string }) => Promise<DeliveredFile>,
+  path: string,
+): Promise<DeliveredFile> {
+  const bytes = new Uint8Array(await readFile(path));
+  return upload(bytes, { name: basename(path), type: "application/octet-stream" });
 }
 
 function isFile(path: string): boolean {

@@ -8,8 +8,8 @@ and a source is an http(s) address only, shown as its site, like a citation.
 """
 
 import json
-from dataclasses import replace
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -103,13 +103,17 @@ def card_tools() -> list[Tool[Any, Any]]:
             "checklist, instead of writing them out. Keep your reply's text short: the card "
             "holds the items."
         ),
-        activity=lambda p: f"Showing {plain_words(p.title, 60)}",
+        activity=_showing,
     )
     async def show_card(p: CardParams) -> Shown:
         return Shown(shown=True, card=make_card(p))
 
     # The card is read back from its result, so it is never shortened (ADR 0024).
     return [replace(show_card, keep_whole=True)]
+
+
+def _showing(p: CardParams) -> str:
+    return f"Showing {plain_words(p.title, 60)}"
 
 
 def make_card(p: CardParams) -> Card:

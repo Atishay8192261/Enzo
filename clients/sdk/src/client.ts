@@ -1,4 +1,10 @@
-import { type AgentEvent, type DeliveredFile, toAgentEvent, type Usage } from "./events.ts";
+import {
+  type AgentEvent,
+  type Card,
+  type DeliveredFile,
+  toAgentEvent,
+  type Usage,
+} from "./events.ts";
 import { parseSse } from "./sse.ts";
 
 export interface Health {
@@ -200,6 +206,8 @@ export interface Goal {
   check_ins: GoalCheckIn[];
   /** Why it was closed, when it is. */
   closing: GoalEvidence | null;
+  /** The documents in its folder, newest first (absent from older gateways). */
+  documents?: DeliveredFile[];
 }
 
 export interface GoalList {
@@ -566,6 +574,45 @@ export interface StoredMessage {
   summarized?: number;
   /** Files the turn made, on its reply (ADR 0038). */
   files?: DeliveredFile[];
+  /** Cards the turn showed, on its reply (ADR 0042). */
+  cards?: Card[];
+}
+
+/** What the Library holds (spec §10.2, ADR 0042). */
+export type LibraryKind = "document" | "sheet" | "deck" | "web_page" | "other";
+
+/** A document, sheet, deck or web page the user keeps, in their Enzo folder. */
+export interface LibraryItem {
+  id: number;
+  /** Inside the Enzo folder: what `GatewayClient.file` takes to save it. */
+  path: string;
+  title: string;
+  kind: LibraryKind;
+  /** "delivered": Enzo made it in a chat. "marked": the user kept it. */
+  origin: "delivered" | "marked";
+  conversation_id: string | null;
+  /** The chat it was made in, when that chat still exists. */
+  chat: string | null;
+  created_at: string;
+  updated_at: string;
+  location: string;
+  bytes: number;
+  media_type: string;
+}
+
+export interface LibraryList {
+  items: LibraryItem[];
+  /** The Enzo folder, as the user types it: ~/Enzo. */
+  folder: string;
+}
+
+/** An item's text as it is now, to read it in an app. */
+export interface LibraryText {
+  item: LibraryItem;
+  text: string;
+  /** Longer than an app is sent; the file has all of it. */
+  truncated: boolean;
+  pages: number | null;
 }
 
 /** One part of a stored message: text, an image, a tool call (with its step) or a result. */
@@ -1036,6 +1083,46 @@ export class GatewayClient {
 
   resume(id: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     return this.#stream(`/conversations/${enc(id)}/resume`, undefined, signal);
+  }
+
+  /** What the Library holds, newest first; `query` searches titles, places and text. */
+  library(query?: string, kind?: LibraryKind): Promise<LibraryList> {
+    const params = new URLSearchParams();
+    if (query?.trim()) params.set("q", query.trim());
+    if (kind) params.set("kind", kind);
+    const qs = params.toString();
+    return this.#json("GET", `/library${qs ? `?${qs}` : ""}`) as Promise<LibraryList>;
+  }
+
+  /** Keep a file from the Enzo folder in the Library. */
+  keepInLibrary(path: string): Promise<LibraryItem> {
+    return this.#json("POST", "/library", { path }) as Promise<LibraryItem>;
+  }
+
+  /** An item's text as it is now. */
+  libraryText(id: number): Promise<LibraryText> {
+    return this.#json("GET", `/library/${id}/text`) as Promise<LibraryText>;
+  }
+
+  /** Out of the Library, and its file to the trash (recoverable). */
+  removeFromLibrary(id: number): Promise<LibraryItem> {
+    return this.#json("DELETE", `/library/${id}`) as Promise<LibraryItem>;
+  }
+
+  /**
+   * A document the user drops in (PDF, Word, text): saved in the Enzo folder under
+   * Documents/, where Enzo reads it. The name never goes in the URL.
+   */
+  async uploadDocument(
+    data: Blob | ArrayBuffer | Uint8Array,
+    { name, type }: { name: string; type?: string },
+  ): Promise<DeliveredFile> {
+    const headers: Record<string, string> = {
+      "content-type": type || "application/octet-stream",
+      "x-enzo-file-name": encodeURIComponent(name),
+    };
+    const res = await this.#request("POST", "/documents", data, undefined, headers);
+    return (await res.json()) as DeliveredFile;
   }
 
   /** A file from the user's Enzo folder that a reply made (ADR 0038), to save. */

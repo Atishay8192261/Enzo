@@ -1,0 +1,148 @@
+/**
+ * How the chat presents what Enzo made (spec §10.3, ADR 0042): citations, cards, the Library
+ * and documents the user drops in. Shared by the web app and the terminal.
+ */
+import type { Card, DeliveredFile, LibraryItem, LibraryKind } from "@enzo/sdk";
+import { fileSize } from "./chat.ts";
+
+/** An address as people say it: `https://www.bbc.com/news/` is `bbc.com/news` (as the gateway). */
+export function pageName(url: string): string {
+  const rest = (url.split("://", 2)[1] ?? url).split("#")[0]?.split("?")[0] ?? "";
+  const name = rest.replace(/^www\./, "").replace(/\/+$/, "");
+  return name.length <= 60 ? name : `${name.slice(0, 59).trimEnd()}…`;
+}
+
+/**
+ * A link is a citation when its words are its own address as people say it (what the gateway
+ * hands the brain to cite: `[bbc.com/news/x](https://www.bbc.com/news/x)`), or its site.
+ */
+export function isCitation(label: string, href: string): boolean {
+  if (!/^https?:\/\//i.test(href)) return false;
+  const name = pageName(href);
+  const words = label.trim().replace(/\(/g, "[").replace(/\)/g, "]");
+  const site = name.split("/")[0];
+  return (
+    label.trim() === name ||
+    words === name.replace(/\(/g, "[").replace(/\)/g, "]") ||
+    label.trim() === site
+  );
+}
+
+const CITATIONS = /([ \t]*)((?:\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)[ \t]*)+)([.,;:!?]+)(?=\s|$)/g;
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+
+/**
+ * Punctuation goes before a citation (spec §10.3): `costs £30 [argos.co.uk/k](…).` reads
+ * `costs £30. [argos.co.uk/k](…)`. Only citations move; an ordinary link in a sentence and
+ * anything in code stay as written.
+ */
+export function placeCitations(text: string): string {
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((piece, i) =>
+      i % 2 === 1
+        ? piece
+        : piece.replace(CITATIONS, (whole, _space: string, links: string, mark: string) => {
+            const all = [...links.matchAll(LINK)];
+            if (
+              all.length === 0 ||
+              !all.every(([, label, href]) => isCitation(label ?? "", href ?? ""))
+            )
+              return whole;
+            return `${mark} ${links.trim()}`;
+          }),
+    )
+    .join("");
+}
+
+/** One line of a card drawn as text (the terminal). */
+export interface CardLine {
+  text: string;
+  tone: "title" | "item" | "detail" | "link";
+  /** For a link line: where it goes. */
+  href?: string;
+}
+
+const CARD_MARK: Record<Card["kind"], string> = {
+  options: "Options",
+  list: "List",
+  agenda: "Agenda",
+  products: "Products",
+};
+
+/** A card as lines of text: its title, then each item; a source on its own line (#36). */
+export function cardLines(card: Card): CardLine[] {
+  const lines: CardLine[] = [{ text: `${CARD_MARK[card.kind]}: ${card.title}`, tone: "title" }];
+  card.items.forEach((item, i) => {
+    const lead =
+      card.kind === "agenda" ? `${item.when ?? ""}  ` : card.kind === "list" ? "• " : `${i + 1}. `;
+    const extras = [item.where, item.price, item.note].filter(Boolean).join(" · ");
+    lines.push({ text: `${lead}${item.title}${extras ? ` · ${extras}` : ""}`, tone: "item" });
+    if (item.detail) lines.push({ text: `   ${item.detail}`, tone: "detail" });
+    if (item.source)
+      lines.push({
+        text: `   ${item.site ?? pageName(item.source)}`,
+        tone: "link",
+        href: item.source,
+      });
+  });
+  return lines;
+}
+
+/** What picking an option says, put in the composer for the user to send. */
+export function choiceText(card: Card, index: number): string {
+  const item = card.items[index];
+  return item ? `I'll go with ${index + 1}: ${item.title}` : "";
+}
+
+/** Each kind of thing the Library holds, in words. */
+export const KIND_WORDS: Record<LibraryKind, string> = {
+  document: "Document",
+  sheet: "Sheet",
+  deck: "Deck",
+  web_page: "Web page",
+  other: "File",
+};
+
+/** Where a Library item came from: "Made in “Trip plan”, 2 Dec" or "Kept by you, 2 Dec". */
+export function libraryOrigin(item: LibraryItem): string {
+  const day = new Date(item.updated_at).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
+  if (item.origin === "marked") return `Kept by you, ${day}`;
+  return item.chat ? `Made in “${item.chat}”, ${day}` : `Made by Enzo, ${day}`;
+}
+
+/** One line for an item: its kind and size. */
+export function libraryFacts(item: LibraryItem): string {
+  return `${KIND_WORDS[item.kind]} · ${fileSize(item.bytes)}`;
+}
+
+/** Documents a user can drop in for Enzo to read (the gateway's list). */
+export const DOCUMENT_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".md",
+  ".markdown",
+  ".txt",
+  ".csv",
+  ".tsv",
+  ".html",
+  ".htm",
+] as const;
+
+export function isDocument(name: string): boolean {
+  const lower = name.toLowerCase();
+  return DOCUMENT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+/**
+ * The message with the documents the user dropped in named at its end, so Enzo knows to read
+ * them: "Attached: Documents/lease.pdf".
+ */
+export function withAttached(text: string, files: DeliveredFile[]): string {
+  if (files.length === 0) return text;
+  const line = `Attached: ${files.map((f) => f.path).join(", ")}`;
+  return text.trim() ? `${text.trim()}\n\n${line}` : line;
+}

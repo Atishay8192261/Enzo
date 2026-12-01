@@ -72,7 +72,8 @@ th { background: var(--tint); }
 code { background: var(--tint); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
 pre { background: var(--tint); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
 pre code { background: none; padding: 0; }
-blockquote { margin: 1rem 0; padding: 0 1rem; border-left: 3px solid var(--line); color: var(--muted); }
+blockquote { margin: 1rem 0; padding: 0 1rem; border-left: 3px solid var(--line);
+  color: var(--muted); }
 footer { margin-top: 3rem; color: var(--muted); font-size: .85rem; }
 """.strip()
 
