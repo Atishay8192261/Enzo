@@ -1,7 +1,14 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { act } from "react";
-import { COMMAND_LIST } from "./commands.ts";
+import {
+  COMMAND_LIST,
+  peopleReply,
+  privacyReply,
+  scheduledReply,
+  trackedReply,
+  watchesReply,
+} from "./commands.ts";
 import { Picker } from "./Picker.tsx";
 import {
   arrow,
@@ -22,6 +29,23 @@ import {
   type,
   until,
 } from "./testing.tsx";
+
+describe("empty lists", () => {
+  it("never break a sentence in the middle: the terminal wraps it to its own width", () => {
+    const replies = [
+      watchesReply([]),
+      scheduledReply([]),
+      peopleReply({ people: [], file: null }),
+      trackedReply([]),
+      privacyReply([]),
+    ];
+    for (const reply of replies) {
+      for (const line of String(reply).split("\n")) {
+        expect(line).toMatch(/[.:”)]$/); // each line ends a sentence
+      }
+    }
+  });
+});
 
 describe("the slash-command list (#34)", () => {
   it("typing / lists every command with what it does, and filters as you type", async () => {
