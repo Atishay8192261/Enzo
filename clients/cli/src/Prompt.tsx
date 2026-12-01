@@ -54,8 +54,6 @@ export interface PromptProps {
   /** Messages sent in this chat, oldest first: Up and Down bring them back. */
   history: readonly string[];
   sources: Sources;
-  /** The line under the input: model and account. */
-  meta: string;
   /** The message as written (pastes put back), and the ids of its images in order. False keeps
    * it in the input. */
   onSubmit: (text: string, images: string[]) => boolean;
@@ -75,7 +73,6 @@ export function Prompt({
   placeholder,
   history,
   sources,
-  meta,
   onSubmit,
   images,
   canSee = true,
@@ -93,11 +90,11 @@ export function Prompt({
   const [dismissed, setDismissed] = useState<string | null>(null);
 
   const suggestions = useMemo(() => suggest(text, sources), [text, sources]);
-  // The line under the input: the hint gives way before the model and account are cut.
+  // The line under the input: the keys that send and make a new line. The model and account are
+  // in the status bar below it, said once.
   const { width } = useTerminalDimensions();
-  const room = Math.max(0, Math.min(width, 84) - 10);
-  const HINT = kitty ? HINT_KITTY : HINT_PLAIN;
-  const hint = meta.length + HINT.length + 2 <= room ? HINT : "";
+  const keys = kitty ? HINT_KITTY : HINT_PLAIN;
+  const hint = keys.length <= width - 8 ? keys : ""; // a narrow terminal: no half a hint
   const popup = focused && suggestions.length > 0 && dismissed !== text;
   const choice = suggestions[Math.min(selected, suggestions.length - 1)];
 
@@ -310,15 +307,10 @@ export function Prompt({
           onSubmit={() => send(area.current?.plainText ?? "")}
         />
       </box>
-      <box flexDirection="row" justifyContent="space-between" paddingLeft={2} paddingRight={1}>
-        <text fg={COLOR.dim} wrapMode="none">
-          {clipped(meta, room - (hint ? hint.length + 2 : 0))}
+      <box flexDirection="row" justifyContent="flex-end" paddingLeft={2} paddingRight={1}>
+        <text fg={COLOR.faint} wrapMode="none">
+          {hint || " "}
         </text>
-        {hint ? (
-          <text fg={COLOR.faint} wrapMode="none">
-            {hint}
-          </text>
-        ) : null}
       </box>
     </box>
   );

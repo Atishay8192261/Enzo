@@ -108,6 +108,17 @@ describe("the layout (#35)", () => {
     await until(s, /claude-sonnet · anthropic · API key · this chat/);
   });
 
+  it("says the model and account once, in the status bar; under the input only the keys", async () => {
+    await using s = await screen(
+      fakeClient({ send: () => events(done({ text: "ok", usage: USED })) }),
+      { width: 120 },
+    );
+    await enter(s, "hello");
+    const frame = await until(s, "this chat: 1,469 tokens");
+    expect(frame.split("auto · anthropic · API key").length - 1).toBe(1);
+    expect(frame).toContain("enter send");
+  });
+
   it("in a narrow terminal the status bar's two sides never run into each other", async () => {
     await using s = await screen(
       fakeClient({ send: () => events(done({ text: "ok", usage: USED })) }),
