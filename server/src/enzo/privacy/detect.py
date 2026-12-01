@@ -337,7 +337,7 @@ def detect(outgoing: Outgoing, known: Known) -> list[Finding]:
         *_people(text, known),
         *_rule_words(text, known),
     ]
-    if outgoing.channel == "message":
+    if outgoing.channel in ("message", "group"):
         found += _quoted_memories(text, known, found)
     return _for_channel(found, outgoing, known)
 
@@ -542,6 +542,8 @@ def _counts(kind: Kind, channel: Channel, *, personal: bool) -> bool:
         if kind in _TOPIC_KINDS:
             return personal  # "pregnancy-safe restaurants" is no one's secret
         return True  # memories are matched in messages only (see detect)
+    if channel == "group":
+        return True  # a group of other people (ADR 0046): even the user's number is theirs to give
     return kind != "contact"  # a receiver needs a way to answer
 
 
