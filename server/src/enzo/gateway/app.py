@@ -326,7 +326,8 @@ def _surfaces(
 ) -> None:
     """The Library, documents, other chats and cards (spec §7.2.2, §10.2, §10.3; ADR 0042),
     and Word and PDF documents (ADR 0044): one "documents" toolbox."""
-    library = Library(store.engine, cfg.workspace_dir)
+    # Its documents are searched by meaning too (ADR 0047).
+    library = Library(store.engine, cfg.workspace_dir, index=service.index)
     service.library = library
     if service.delivery is not None:  # what a reply delivers joins the Library
         service.add_hook(KeepDelivered(library, service.delivery, store))

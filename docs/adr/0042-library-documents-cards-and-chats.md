@@ -65,7 +65,8 @@ prompt name the cards toolbox for choices, products, agendas and checklists.
 
 ## Not done
 
-- Decks: listed as a kind; no deck reader or maker.
-- Library search by meaning (it uses words); documents are not added to the semantic index.
+- Decks: listed as a kind; no deck reader or maker (since built: ADR 0047).
+- Library search by meaning (it uses words); documents are not added to the semantic index
+  (since built: ADR 0047).
 - Terminal "open" uses the system opener on the gateway's machine: with `enzo deploy` it opens
   nothing locally (Save a copy works everywhere).

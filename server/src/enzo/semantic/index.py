@@ -1,7 +1,7 @@
 """Tier 3 memory: search by meaning over what Enzo knows (spec §6.3, ADR 0030).
 
-1. **Chunk** memories, goals, people, tracked items, past chats (a turn at a time) and stored long
-   texts (``chunking``).
+1. **Chunk** memories, goals, people, tracked items, past chats (a turn at a time), stored long
+   texts and the documents in the Library (``chunking``; ADR 0047).
 2. **Embed** each chunk with the swappable embedding model, in the background: new ones as they
    are written, older ones (a backfill) when the model first becomes ready, and all of them again
    when the model changes (each vector keeps the id of the model that made it).
@@ -29,7 +29,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -56,6 +56,7 @@ from enzo.store.schema import (
     Conversation,
     GoalRow,
     GoalStepRow,
+    LibraryItemRow,
     MemoryRow,
     MessageRow,
     PersonAliasRow,
@@ -64,13 +65,24 @@ from enzo.store.schema import (
     TrackedItemRow,
 )
 
+if TYPE_CHECKING:
+    from enzo.library.store import Library, Shelf
+
 log = logging.getLogger("enzo.semantic")
 
-type Source = Literal["memory", "goal", "person", "tracked", "turn", "stored"]
+type Source = Literal["memory", "goal", "person", "tracked", "turn", "stored", "library"]
 #: recall: what rides with a message unasked (precise: higher bars, close to the best hit).
 #: search: what the brain looks for itself (it asked, and it checks what it gets).
 type Mode = Literal["recall", "search"]
-SOURCES: tuple[Source, ...] = ("memory", "goal", "person", "tracked", "turn", "stored")
+SOURCES: tuple[Source, ...] = (
+    "memory",
+    "goal",
+    "person",
+    "tracked",
+    "turn",
+    "stored",
+    "library",
+)
 #: Records written moments ago are chunked and embedded before a search (they are small).
 RECORDS: tuple[Source, ...] = ("memory", "goal", "person", "tracked")
 
@@ -122,6 +134,9 @@ class Hit:
     start: int = 0
     #: Outside content (a page, a file): shown fenced, never recalled unasked.
     untrusted: bool = False
+    #: A document in the Library, and where it is (title, path, place), checked just now.
+    library_id: int | None = None
+    shelf: "Shelf | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +173,8 @@ class SemanticIndex:
         self._next_try = 0.0
         #: Whether the database can store and compare vectors: None until checked, once.
         self._vectors: bool | None = None
+        #: The Library, whose documents are indexed too (it sets itself here, ADR 0047).
+        self.library: Library | None = None
 
     @property
     def by_meaning(self) -> bool:
@@ -268,6 +285,9 @@ class SemanticIndex:
         if "stored" in sources and self._stored is not None:
             async with self._locks["stored"]:
                 await self._chunk_stored(done)
+        if "library" in sources and self.library is not None:
+            async with self._locks["library"]:
+                await self._chunk_library(self.library, done)
 
     async def _chunk_turns(self, done: Pass) -> None:
         async with self._sessions() as session:
@@ -345,6 +365,51 @@ class SemanticIndex:
                     untrusted=bool(meta.get("untrusted", True)),
                 )
 
+    async def _chunk_library(self, library: "Library", done: Pass) -> None:
+        """Documents in the Library: files that changed are read again first; then each item
+        whose text is newer than its chunks is cut again (unchanged pieces keep their vectors).
+        A removed item's chunks go. A document is outside content: its chunks are untrusted."""
+        await library.refresh()
+        async with self._sessions() as session:
+            waiting = (
+                await session.execute(
+                    select(LibraryItemRow.id, LibraryItemRow.text, LibraryItemRow.updated_at).where(
+                        LibraryItemRow.removed_at.is_(None),
+                        or_(
+                            LibraryItemRow.indexed_at.is_(None),
+                            LibraryItemRow.indexed_at < LibraryItemRow.updated_at,
+                        ),
+                    )
+                )
+            ).all()
+        for item_id, words, updated in waiting:
+            async with self._sessions.begin() as session:
+                done.chunked += await _replace(
+                    session,
+                    key=f"library:{item_id}",
+                    source="library",
+                    pieces=split(words)[:STORED_PIECES],
+                    happened_at=updated,
+                    library_id=item_id,
+                    untrusted=True,
+                )
+                # Only as far as the text that was cut: a newer one is cut on the next pass.
+                await session.execute(
+                    update(LibraryItemRow)
+                    .where(LibraryItemRow.id == item_id, LibraryItemRow.updated_at == updated)
+                    .values(indexed_at=updated)
+                )
+        async with self._sessions.begin() as session:
+            gone = await session.execute(
+                delete(ChunkRow).where(
+                    ChunkRow.source == "library",
+                    ChunkRow.library_id.in_(
+                        select(LibraryItemRow.id).where(LibraryItemRow.removed_at.is_not(None))
+                    ),
+                )
+            )
+        done.removed += gone.rowcount or 0  # type: ignore[attr-defined]
+
     async def _embed_waiting(self, most: int, sources: Collection[Source]) -> int:
         """Embed up to ``most`` chunks that have no vector from the current model."""
         model = self.embedder.id
@@ -387,7 +452,7 @@ class SemanticIndex:
 
     # ---- search ----------------------------------------------------------------------------
 
-    async def find(
+    async def find(  # noqa: PLR0913 - keyword-only options of one search
         self,
         query: str,
         *,
@@ -397,13 +462,18 @@ class SemanticIndex:
         chat: uuid.UUID | None = None,
         other_chats_only: bool = False,
         by_meaning_only: bool = False,
+        outside: bool | None = None,
     ) -> list[Hit]:
         """The pieces ``query`` is about, best first, each checked against its source.
 
         ``chat``: the chat the question is asked in (``other_chats_only`` leaves it out).
         ``by_meaning_only``: no hits found by words alone (recall of past chats, where long
         texts share common words with anything).
+        ``outside``: whether outside content (pages, files, documents) may be found; by default
+        only when the brain searches. Recall asks for it only to name documents, never to show
+        their words.
         """
+        untrusted = mode == "search" if outside is None else outside
         query = " ".join(query.split())[:2_000]
         if not query:
             return []
@@ -417,14 +487,14 @@ class SemanticIndex:
                 vector = None
             if vector is not None:
                 near = await self._nearest(
-                    vector, sources, chat if other_chats_only else None, untrusted=mode == "search"
+                    vector, sources, chat if other_chats_only else None, untrusted=untrusted
                 )
                 near = _keep(near, mode, sources, tuning)
         words = (
             []
             if by_meaning_only
             else await self._words(
-                query, sources, chat if other_chats_only else None, untrusted=mode == "search"
+                query, sources, chat if other_chats_only else None, untrusted=untrusted
             )
         )
         similarity = dict(near)
@@ -540,6 +610,7 @@ class SemanticIndex:
                 stored_id=chunk.stored_id,
                 start=chunk.start,
                 untrusted=chunk.untrusted,
+                library_id=chunk.library_id,
             )
             if chunk.source == "memory":
                 return await _check_memory(session, chunk, hit)
@@ -550,7 +621,19 @@ class SemanticIndex:
                 return _check_record(chunk, hit, await words(session))
             if chunk.source == "turn":
                 return await _check_turn(session, chunk, hit)
-        return await asyncio.to_thread(_check_stored, self._stored, chunk, hit)
+        if chunk.source == "library":
+            check = self._check_library(chunk, hit)
+        else:
+            check = asyncio.to_thread(_check_stored, self._stored, chunk, hit)
+        return await check
+
+    async def _check_library(self, chunk: ChunkRow, hit: Hit) -> Hit | None:
+        """The document is still in the Library, its file unchanged, and its text still holds
+        these words at this place (``Library.check``)."""
+        if self.library is None or chunk.library_id is None:
+            return None
+        shelf = await self.library.check(chunk.library_id, chunk.start, chunk.text)
+        return replace(hit, shelf=shelf) if shelf is not None else None
 
     async def status(self) -> IndexStatus:
         model = self.embedder.id
@@ -579,29 +662,30 @@ def status_line(status: IndexStatus) -> str:
     if status.state == "ready":
         waiting = f", {status.waiting:,} still to go" if status.waiting else ""
         return (
-            "Enzo also finds memories and past chats by meaning, with a model on this computer "
-            f"(nothing is sent anywhere): {status.embedded:,} pieces indexed{waiting}."
+            "Enzo also finds memories, past chats and Library documents by meaning, with a "
+            "model on this computer (nothing is sent anywhere): "
+            f"{status.embedded:,} pieces indexed{waiting}."
         )
     if status.state == "preparing":
         return (
             "Search by meaning is getting ready (a one-time download, then indexing). Until "
-            "then Enzo finds memories and past chats by their words."
+            "then Enzo finds memories, past chats and documents by their words."
         )
     if status.state == "failed":
         return (
-            f"Search by meaning could not start ({status.problem}). Enzo finds memories and "
-            "past chats by their words, and tries again later."
+            f"Search by meaning could not start ({status.problem}). Enzo finds memories, past "
+            "chats and documents by their words, and tries again later."
         )
     if status.state == "no_vectors":
         return (
             "Search by meaning is off for now: Enzo's database here cannot compare meanings "
             "yet (`enzo doctor` says why; Enzo tries again when it next starts). Until then "
-            "Enzo finds memories and past chats by their words."
+            "Enzo finds memories, past chats and documents by their words."
         )
     if status.state == "unavailable":
         return (
-            "Search by meaning does not run on this computer, so Enzo finds memories and past "
-            "chats by their words."
+            "Search by meaning does not run on this computer, so Enzo finds memories, past chats "
+            "and documents by their words."
         )
     return "Search by meaning is off (ENZO_EMBEDDINGS=off): Enzo finds things by their words."
 
@@ -643,8 +727,10 @@ def _filters(
         FROM chunks AS c
         LEFT JOIN memories AS m ON m.id = c.memory_id
         LEFT JOIN conversations AS v ON v.id = c.conversation_id
+        LEFT JOIN library_items AS l ON l.id = c.library_id
         WHERE c.source = ANY(CAST(:sources AS text[]))
           AND (c.memory_id IS NULL OR m.status = 'active')
+          AND (c.library_id IS NULL OR l.removed_at IS NULL)
           AND (c.conversation_id IS NULL OR (v.archived_at IS NULL AND v.kind <> 'external'))
     """
     params: dict[str, Any] = {"sources": sorted(sources)}
@@ -671,6 +757,7 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
     goal_id: int | None = None,
     person_id: int | None = None,
     tracked_id: int | None = None,
+    library_id: int | None = None,
     conversation_id: uuid.UUID | None = None,
     seq_from: int | None = None,
     seq_to: int | None = None,
@@ -702,6 +789,7 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
             "goal_id": goal_id,
             "person_id": person_id,
             "tracked_id": tracked_id,
+            "library_id": library_id,
             "conversation_id": conversation_id,
             "seq_from": seq_from,
             "seq_to": seq_to,

@@ -611,10 +611,13 @@ export function App({
       return null;
     },
     pickLibrary: async (words) => {
-      const { items, folder } = await client.library(words);
+      const { items, folder, by_meaning } = await client.library(words);
       if (items.length === 0) {
+        const how = by_meaning
+          ? ""
+          : " (searched by words only: search by meaning is off or not ready yet)";
         return words
-          ? `Nothing in your Library matches “${words}”.`
+          ? `Nothing in your Library matches “${words}”${how}.`
           : `Your Library is empty. Files Enzo makes for you land here (${folder}).`;
       }
       setLibItems(items);

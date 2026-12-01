@@ -95,6 +95,26 @@ def render_past(excerpts: Sequence[PastExcerpt]) -> str:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentHint:
+    """A document in the user's Library that a new message may be about (ADR 0047): only its
+    title and place, never its words (a document is outside content, never recalled unasked)."""
+
+    title: str
+    #: Inside the Enzo folder (what read_document takes), and where the user finds it.
+    path: str
+    location: str
+
+
+def render_documents(hints: Sequence[DocumentHint]) -> str:
+    lines = [f"- “{h.title}”: {h.path} ({h.location})" for h in hints]
+    return (
+        "Documents in the user's Library that may be about this message (found by meaning; "
+        "names only). If the message needs one, read it (read_document) or search it "
+        "(search_past_chats) and say which document the answer came from.\n" + "\n".join(lines)
+    )
+
+
 def _cut(text: str) -> str:
     flat = " ".join(text.split())
     if len(flat) <= EXCERPT_CHARS:
