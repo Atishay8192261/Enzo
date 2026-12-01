@@ -127,6 +127,10 @@ async def test_the_app_registers_the_core_tools(
             "use_skill",
             "read_stored_output",
             "view_image",
+            "create_document",
+            "edit_document",
+            "document_outline",
+            "export_document",
             "browser_start",
             "browser_open",
             "browser_click",
@@ -180,6 +184,7 @@ async def test_the_app_registers_the_core_tools(
             "schedule": 3,
             "goals": 4,
             "people": 7,
+            "documents": 4,
             "browser": 10,
             "computer": 9,
             "privacy": 2,
@@ -255,6 +260,7 @@ async def test_the_app_registers_the_core_tools(
         "search_past_chats",
         "run_command",
         "read_stored_output",
+        "document_outline",  # a document's text may come from the web
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
         "list_watches",  # what a watch last read is outside content

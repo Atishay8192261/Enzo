@@ -37,6 +37,7 @@ from enzo.connectors.google import GoogleConnectors
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
+from enzo.documents.tools import document_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
@@ -241,6 +242,7 @@ async def _running(
             ),
             *stored_tools(outputs),
             *image_tools(images),
+            *in_toolbox("documents", document_tools(cfg.workspace_dir, images)),
             *in_toolbox("browser", browser_tools(browsers, images)),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
