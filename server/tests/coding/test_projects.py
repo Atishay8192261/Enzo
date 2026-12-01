@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from enzo.coding import Project, ProjectError, Projects, check_folder, inside
+from enzo.paths import shown
 from enzo.store.repository import Store
 
 
@@ -195,3 +196,11 @@ async def test_a_refused_folder_is_never_stored(store: Store, tmp_path: Path) ->
     with pytest.raises(ProjectError):
         await projects.grant(str(tmp_path / "enzo"))
     assert await projects.all() == []
+
+
+def test_the_home_folder_is_named_as_people_type_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal names the home folder "~", never "~/."."""
+    monkeypatch.setenv("HOME", "/home/me")
+    assert shown(Path("/home/me")) == "~"
+    assert shown(Path("/home/me/code")) == "~/code"
+    assert shown(Path("/srv/app")) == "/srv/app"

@@ -37,4 +37,6 @@ def private_dir(path: Path) -> Path:
 def shown(path: Path) -> str:
     """A path as the user would type it: ``~/Enzo/plan.md`` under their home, else in full."""
     home = Path.home()
+    if path == home:
+        return "~"
     return f"~/{path.relative_to(home).as_posix()}" if path.is_relative_to(home) else str(path)

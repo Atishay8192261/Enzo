@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from enzo.brain.models import ToolCall
+from enzo.tools.registry import shown_arguments
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +32,9 @@ class ApprovalRequest:
     #: Private details the action includes, in plain lines for the card ("This includes a
     #: health detail: …", ADR 0029). Not part of the id: they describe the exact arguments.
     privacy: tuple[str, ...] = ()
+    #: The arguments as the card shows them: without Enzo's own pins (§10.3). ``arguments``,
+    #: which the id covers and the record keeps, still holds them.
+    shown: dict[str, Any] | None = None
 
 
 def approval_request(
@@ -54,4 +58,5 @@ def approval_request(
         summary=summary,
         detail=detail,
         privacy=tuple(privacy),
+        shown=shown_arguments(type(args), arguments),
     )

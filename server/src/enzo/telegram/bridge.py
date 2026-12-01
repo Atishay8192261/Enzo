@@ -559,7 +559,8 @@ class Telegram:
         parts += [html.escape(line) for line in r.privacy]
         if r.detail:
             parts.append(f"<pre>{html.escape(plain(r.detail, 1500))}</pre>")
-        exact = json.dumps(r.arguments, indent=1, ensure_ascii=False)
+        shown = r.arguments if r.shown is None else r.shown
+        exact = json.dumps(shown, indent=1, ensure_ascii=False)
         parts.append(f"<blockquote expandable>{html.escape(plain(exact, 1500))}</blockquote>")
         key = _key(conversation)
         await self._say(
