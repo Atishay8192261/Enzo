@@ -292,6 +292,9 @@ class Telegram:
         with contextlib.suppress(TelegramError):
             await api.set_commands(COMMANDS)
         self.api, self.me, self._token_used = api, me, token
+        # Telegram answered: connected now, not after the first long poll (up to 50 s) ends.
+        self.state, self.problem = "ok", None
+        self.last_contact = datetime.now(UTC)
         log.info("telegram.connected", extra={"bot": me.id, "paired": self.bot.paired})
         return api
 

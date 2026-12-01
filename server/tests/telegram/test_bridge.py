@@ -389,3 +389,15 @@ async def test_stop_ends_a_reply(store: Store, tmp_path: Path) -> None:
         r.fake.stops(OWNER, 42)
         await settled(r)
         assert stopped == [conversation, conversation]
+
+
+async def test_a_connected_bot_says_so_before_its_first_long_poll_ends(
+    store: Store, tmp_path: Path
+) -> None:
+    """Regression (live check): the status said "connecting" for a whole long poll (50 s)."""
+    async with rig(store, tmp_path) as r:
+        await r.bridge.close()
+        r.bridge = r.again()
+        r.bridge._poll_s = 30  # a real long poll: nothing arrives for 30 s
+        r.bridge.start()
+        await until(lambda: r.bridge.state == "ok", wait_s=3)
