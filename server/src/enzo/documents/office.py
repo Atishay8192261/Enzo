@@ -9,6 +9,9 @@
   changed outside Enzo (opened and saved in Word) or not made by Enzo is never rewritten: the
   user's own changes would be lost, so the brain is told to make a new version instead.
 - **Export** a Markdown file in the folder (``export_document``) as .docx or .pdf.
+- **Decks** (ADR 0047): ``create_deck`` makes a PowerPoint (.pptx) from slides, ``edit_deck``
+  changes slides by number the same way (versions kept, never a deck changed outside Enzo), and
+  ``document_outline`` lists a deck's numbered slides.
 - Each file goes with the reply (``Tool.delivers``, ADR 0038), in the user-visible folder from
   its first write (§11.2), written whole or not at all.
 """
@@ -17,7 +20,8 @@ import contextlib
 import hashlib
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Protocol
@@ -33,6 +37,9 @@ from enzo.documents.blocks import (
     check,
     outline,
 )
+from enzo.documents.deck import MAX_SLIDES, Deck, Size, Slide, pptx
+from enzo.documents.deck import check as check_deck
+from enzo.documents.deck import outline as deck_outline
 from enzo.documents.markdown import FindPicture, read_markdown
 from enzo.documents.pdf import pdf
 from enzo.documents.word import ImageBytes, word
@@ -42,6 +49,7 @@ from enzo.tools.files import HIDDEN, FileToolError, Workspace
 from enzo.tools.registry import Tool, tool
 
 FORMATS = {".docx": "Word", ".pdf": "PDF"}
+DECK = ".pptx"
 type Paper = Literal["letter", "a4"]
 #: The longest Markdown file exported (about 500 pages of text).
 MAX_MARKDOWN = 2_000_000
@@ -89,6 +97,41 @@ class OutlineParams(_Params):
     path: str = Field(min_length=6, max_length=500)
 
 
+class CreateDeckParams(_Params):
+    path: str = Field(
+        min_length=6,
+        max_length=500,
+        description="Where to save it in the Enzo folder, ending in .pptx, like talks/q3.pptx.",
+    )
+    title: str | None = Field(
+        default=None, max_length=300, description="Makes a title slide first (slide 1)."
+    )
+    subtitle: str | None = Field(default=None, max_length=500)
+    slides: list[Slide] = Field(min_length=1, max_length=MAX_SLIDES)
+    size: Size = "16:9"
+
+
+class SlideEdit(_Params):
+    action: Literal["replace", "insert_before", "insert_after", "delete"]
+    slide: int = Field(ge=1, description="The slide's number, as the outline shows it.")
+    slides: list[Slide] = Field(
+        default_factory=list, max_length=MAX_SLIDES, description="New slides (not for delete)."
+    )
+
+
+class EditDeckParams(_Params):
+    path: str = Field(min_length=6, max_length=500, description="The deck to change.")
+    edits: list[SlideEdit] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Changes, applied in order; slide numbers are those before any change.",
+    )
+    title: str | None = Field(
+        default=None, max_length=300, description="A new title for the title slide, if any."
+    )
+    subtitle: str | None = Field(default=None, max_length=500, description="A new subtitle.")
+
+
 class ExportParams(_Params):
     source: str = Field(
         min_length=1, max_length=500, description="A Markdown file in the Enzo folder."
@@ -109,6 +152,14 @@ class Made(BaseModel):
 class Outline(BaseModel):
     path: str
     title: str | None
+    outline: list[str]
+
+
+class MadeDeck(BaseModel):
+    path: str
+    location: str
+    slides: int
+    #: Each slide, numbered as PowerPoint numbers it: edit by these numbers.
     outline: list[str]
 
 
@@ -161,7 +212,10 @@ def office_tools(root: Path, images: ImageStore) -> list[Tool[Any, Any]]:
 
     @tool(
         name="document_outline",
-        description="The numbered blocks of a Word or PDF document Enzo made, to edit it.",
+        description=(
+            "The numbered blocks of a Word or PDF document Enzo made, or the numbered slides of "
+            "a deck (.pptx) Enzo made, to edit it."
+        ),
         activity=_words("Looking through"),
         untrusted_output=True,
     )
@@ -181,7 +235,47 @@ def office_tools(root: Path, images: ImageStore) -> list[Tool[Any, Any]]:
     async def export_document(p: ExportParams) -> Made:
         return docs.export(p.source, p.path, p.paper)
 
-    return [create_document, edit_document, document_outline, export_document]
+    @tool(
+        name="create_deck",
+        description=(
+            "Make a PowerPoint deck (.pptx) in the user's Enzo folder from slides: each with a "
+            "title and bullets or a short paragraph, an image Enzo keeps (by id, beside the text "
+            "or on its own), or a simple table; speaker notes; section dividers. A title makes "
+            "a title slide first. Text may use **bold**, *italic*, `code` and [links](https://"
+            "...). Keep slides short: a few bullets each. Fails if the file exists. The file is "
+            "attached to your reply."
+        ),
+        activity=_words("Making"),
+        delivers=_path,
+        timeout_s=TIMEOUT_S,
+    )
+    async def create_deck(p: CreateDeckParams) -> MadeDeck:
+        deck = Deck(title=p.title, subtitle=p.subtitle, slides=p.slides, size=p.size)
+        return docs.create_deck(p.path, deck)
+
+    @tool(
+        name="edit_deck",
+        description=(
+            "Change a deck Enzo made: replace, insert or delete slides by their number "
+            "(document_outline lists them; with a title slide, that is slide 1), or give it a "
+            "new title or subtitle. The previous version is kept. A deck changed outside Enzo "
+            "cannot be edited: make a new one."
+        ),
+        activity=_words("Editing"),
+        delivers=_path,
+        timeout_s=TIMEOUT_S,
+    )
+    async def edit_deck(p: EditDeckParams) -> MadeDeck:
+        return docs.edit_deck(p.path, p.edits, p.title, p.subtitle)
+
+    return [
+        create_document,
+        edit_document,
+        document_outline,
+        export_document,
+        create_deck,
+        edit_deck,
+    ]
 
 
 class Documents:
@@ -203,8 +297,9 @@ class Documents:
 
     def edit(self, relative: str, edits: list[Edit], title: str | None) -> Made:
         path = self._target(relative)
-        source = self._source(relative, path)
-        blocks = _applied(list(source.content.blocks), edits)
+        source = self._source(relative, path, _Source)
+        changes = [Change(e.action, e.block, list(e.blocks)) for e in edits]
+        blocks = _applied(list(source.content.blocks), changes)
         if not edits and title is None:
             msg = "nothing to change: give edits or a new title"
             raise FileToolError(msg)
@@ -219,11 +314,60 @@ class Documents:
         return self._save(relative, path, content, source.paper)
 
     def outline(self, relative: str) -> Outline:
+        if relative.lower().endswith(DECK):
+            path = self._deck_target(relative)
+            deck = self._source(relative, path, _DeckSource).deck
+            return Outline(path=relative, title=deck.title, outline=deck_outline(deck, 200))
         path = self._target(relative)
-        source = self._source(relative, path)
+        source = self._source(relative, path, _Source)
         return Outline(
             path=relative, title=source.content.title, outline=outline(source.content, 200)
         )
+
+    def create_deck(self, relative: str, deck: Deck) -> MadeDeck:
+        path = self._deck_target(relative)
+        if path.exists():
+            msg = (
+                f"{relative} already exists; pick another name, or change it with edit_deck if "
+                "Enzo made it"
+            )
+            raise FileToolError(msg)
+        return self._save_deck(path, deck)
+
+    def edit_deck(
+        self,
+        relative: str,
+        edits: list[SlideEdit],
+        title: str | None,
+        subtitle: str | None,
+    ) -> MadeDeck:
+        path = self._deck_target(relative)
+        deck = self._source(relative, path, _DeckSource).deck
+        if not edits and title is None and subtitle is None:
+            msg = "nothing to change: give edits, a new title or a new subtitle"
+            raise FileToolError(msg)
+        first = deck.first
+        changes: list[Change[Slide]] = []
+        for e in edits:
+            if deck.title and e.slide == 1:
+                msg = "slide 1 is the title slide: change it with title and subtitle"
+                raise FileToolError(msg)
+            changes.append(Change(e.action, e.slide - first + 1, list(e.slides)))
+        slides = _applied(list(deck.slides), changes, noun="slide", whole="deck", first=first)
+        if not slides:
+            msg = "that would leave the deck with no slides; delete the file instead"
+            raise FileToolError(msg)
+        try:
+            changed = Deck(
+                title=title if title is not None else deck.title,
+                subtitle=subtitle if subtitle is not None else deck.subtitle,
+                slides=slides,
+                size=deck.size,
+            )
+        except ValidationError as exc:
+            raise FileToolError(_plain(exc, "deck")) from None
+        self._keep_previous(path)
+        return self._save_deck(path, changed)
 
     def export(self, source: str, relative: str, paper: Paper) -> Made:
         origin = self.workspace.resolve(source)
@@ -296,6 +440,22 @@ class Documents:
 
         return find
 
+    def _save_deck(self, path: Path, deck: Deck) -> MadeDeck:
+        check_deck(deck)
+        data = pptx(deck, self._image_bytes)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write(path, data, 0o644)
+        record = _DeckSource(deck=deck, sha256=_digest(data), written=datetime.now(UTC))
+        meta = self._meta(path)
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        _write(meta, record.model_dump_json().encode(), 0o600)
+        return MadeDeck(
+            path=self._show(path),
+            location=shown(path),
+            slides=len(deck.slides) + (1 if deck.title else 0),
+            outline=deck_outline(deck),
+        )
+
     # -- where things are ---------------------------------------------------------------------
 
     def _target(self, relative: str) -> Path:
@@ -305,21 +465,29 @@ class Documents:
             raise FileToolError(msg)
         return path
 
+    def _deck_target(self, relative: str) -> Path:
+        path = self.workspace._writable(relative)
+        if path.suffix.lower() != DECK:
+            msg = f"{relative} must end in .pptx"
+            raise FileToolError(msg)
+        return path
+
     def _meta(self, path: Path) -> Path:
         root = self.workspace.resolve(".", folder_ok=True)
         inside = path.relative_to(root)
         return root / HIDDEN / "documents" / inside.parent / f"{inside.name}.json"
 
-    def _source(self, relative: str, path: Path) -> "_Source":
+    def _source[R: ("_Source", "_DeckSource")](self, relative: str, path: Path, kind: type[R]) -> R:
         if not path.is_file():
             msg = f"{relative} is not a file in the Enzo folder"
             raise FileToolError(msg)
         try:
-            source = _Source.model_validate_json(self._meta(path).read_bytes())
+            source = kind.model_validate_json(self._meta(path).read_bytes())
         except (OSError, ValidationError):
+            make = "create_deck" if kind is _DeckSource else "create_document"
             msg = (
                 f"{relative} was not made by Enzo, so Enzo cannot change it safely; make a new "
-                "document with create_document instead"
+                f"one with {make} instead"
             )
             raise FileToolError(msg) from None
         if _digest(path.read_bytes()) != source.sha256:
@@ -342,36 +510,60 @@ class Documents:
         return path.relative_to(self.workspace.resolve(".", folder_ok=True)).as_posix()
 
 
-def _applied(original: list[Block], edits: list[Edit]) -> list[Block]:
-    """``edits`` applied to ``original``: every number means the block it had before any edit.
+@dataclass(frozen=True, slots=True)
+class Change[T]:
+    """One edit: ``number`` is the place (from 1) in the list being changed."""
 
-    Around each block: what is inserted before it (in the order given), the block itself (or
+    action: Literal["replace", "insert_before", "insert_after", "delete"]
+    number: int
+    items: list[T]
+
+
+def _applied[T](
+    original: Sequence[T],
+    edits: Sequence[Change[T]],
+    *,
+    noun: str = "block",
+    whole: str = "document",
+    first: int = 1,
+) -> list[T]:
+    """``edits`` applied to ``original``: every number means the item it had before any edit.
+    ``first``: the number the user sees on the first item (a deck's title slide is slide 1).
+
+    Around each item: what is inserted before it (in the order given), the item itself (or
     its replacement, or nothing), then what is inserted after it.
     """
     count = len(original)
-    before: dict[int, list[Block]] = {}
-    after: dict[int, list[Block]] = {}
-    instead: dict[int, list[Block]] = {}
+    before: dict[int, list[T]] = {}
+    after: dict[int, list[T]] = {}
+    instead: dict[int, list[T]] = {}
     for change in edits:
-        if change.block > count:
-            msg = f"there is no block {change.block}: the document has {count}"
+        shown_as = change.number + first - 1
+        if not 1 <= change.number <= count:
+            if first == 1:
+                msg = f"there is no {noun} {shown_as}: the {whole} has {count}"
+            else:
+                msg = (
+                    f"there is no {noun} {shown_as}: the {whole}'s {noun}s are numbered "
+                    f"{first} to {count + first - 1}"
+                )
             raise FileToolError(msg)
-        if change.action != "delete" and not change.blocks:
-            msg = f"the {change.action} of block {change.block} has no blocks to add"
+        if change.action != "delete" and not change.items:
+            msg = f"the {change.action} of {noun} {shown_as} has no {noun}s to add"
             raise FileToolError(msg)
-        at = change.block - 1
+        at = change.number - 1
         if change.action in ("replace", "delete"):
             if at in instead:
-                msg = f"block {change.block} is replaced or deleted twice; change it once"
+                msg = f"{noun} {shown_as} is replaced or deleted twice; change it once"
                 raise FileToolError(msg)
-            instead[at] = list(change.blocks) if change.action == "replace" else []
+            instead[at] = list(change.items) if change.action == "replace" else []
         else:
             side = before if change.action == "insert_before" else after
-            side.setdefault(at, []).extend(change.blocks)
-    out: list[Block] = []
-    for at, block in enumerate(original):
+            side.setdefault(at, []).extend(change.items)
+    out: list[T] = []
+    for at, item in enumerate(original):
         out.extend(before.get(at, []))
-        out.extend(instead.get(at, [block]))
+        out.extend(instead.get(at, [item]))
         out.extend(after.get(at, []))
     return out
 
@@ -385,14 +577,22 @@ class _Source(BaseModel):
     written: datetime
 
 
+class _DeckSource(BaseModel):
+    """The same for a deck: its slides and the file Enzo wrote."""
+
+    deck: Deck
+    sha256: str
+    written: datetime
+
+
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _plain(exc: ValidationError) -> str:
+def _plain(exc: ValidationError, what: str = "document") -> str:
     first = exc.errors()[0]
     where = ".".join(str(p) for p in first["loc"])
-    return f"the changed document is not valid ({where}: {first['msg']})"
+    return f"the changed {what} is not valid ({where}: {first['msg']})"
 
 
 def _write(path: Path, data: bytes, mode: int) -> None:

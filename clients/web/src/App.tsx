@@ -104,7 +104,7 @@ const PANEL_LABEL: Record<Panel, string> = {
 
 /** What the file picker and a drop take: images and the documents Enzo reads (ADR 0042). */
 const PICKABLE =
-  "image/png,image/jpeg,image/gif,image/webp,image/bmp,.pdf,.docx,.md,.markdown,.txt,.csv,.tsv,.html,.htm";
+  "image/png,image/jpeg,image/gif,image/webp,image/bmp,.pdf,.docx,.pptx,.md,.markdown,.txt,.csv,.tsv,.html,.htm";
 
 /** Said when the chat's model can't see images, before anything is sent (#53). */
 export const CANT_SEE =
