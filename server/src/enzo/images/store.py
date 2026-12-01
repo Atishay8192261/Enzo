@@ -41,7 +41,7 @@ from enzo.paths import private_dir
 
 log = logging.getLogger("enzo.images")
 
-type Source = Literal["pasted", "file", "screenshot", "tool"]
+type Source = Literal["pasted", "file", "screenshot", "tool", "generated"]
 type MediaType = Literal["image/png", "image/jpeg"]
 
 #: The largest image file Enzo takes (a 4K screenshot as PNG is well under it).
@@ -89,6 +89,9 @@ class StoredImage:
     chat: str | None = None
     #: What was removed before it was kept: "EXIF", "GPS position", "XMP", "ICC profile", ...
     stripped: tuple[str, ...] = ()
+    #: For an image Enzo had made (ADR 0045): what was asked, and the provider's model.
+    prompt: str | None = None
+    model: str | None = None
 
     def part(self) -> ImagePart:
         return ImagePart(
@@ -102,6 +105,8 @@ class StoredImage:
             return "a screenshot Enzo took"
         if self.source == "tool":
             return "an image from a step Enzo took"
+        if self.source == "generated":
+            return f"an image Enzo made with {self.model}" if self.model else "an image Enzo made"
         return "an image the user attached" if self.source == "file" else "an image the user pasted"
 
 
@@ -126,7 +131,7 @@ class ImageStore:
 
     # -- keeping ------------------------------------------------------------------------------
 
-    def keep(
+    def keep(  # noqa: PLR0913 - keyword-only provenance
         self,
         data: bytes,
         *,
@@ -135,6 +140,8 @@ class ImageStore:
         tool: str | None = None,
         brain: str | None = None,
         chat: str | None = None,
+        prompt: str | None = None,
+        model: str | None = None,
     ) -> StoredImage:
         """Clean ``data`` and keep it (once: the same image keeps its first provenance)."""
         cleaned, media_type, width, height, stripped = clean(data)
@@ -155,6 +162,8 @@ class ImageStore:
             brain=brain,
             chat=chat,
             stripped=stripped,
+            prompt=prompt,
+            model=model,
         )
         folder = private_dir(self.root)
         _write(folder / f"{found}{_ext(media_type)}", cleaned)
@@ -200,6 +209,8 @@ class ImageStore:
             brain=meta.get("brain"),
             chat=meta.get("chat"),
             stripped=tuple(meta.get("stripped", ())),
+            prompt=meta.get("prompt"),
+            model=meta.get("model"),
         )
 
     def read(self, stored: StoredImage) -> bytes:
@@ -452,6 +463,8 @@ def _provenance(stored: StoredImage) -> dict[str, object]:
         "brain": stored.brain,
         "chat": stored.chat,
         "stripped": list(stored.stripped),
+        "prompt": stored.prompt,
+        "model": stored.model,
     }
 
 

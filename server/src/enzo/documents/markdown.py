@@ -8,6 +8,7 @@ picture in the user's Enzo folder (``picture`` decides); otherwise its words are
 
 from collections.abc import Callable, Sequence
 from functools import cache
+from itertools import pairwise
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -41,8 +42,10 @@ def read_markdown(text: str, picture: FindPicture | None = None) -> Content:
     tokens = _parser().parse(text)
     blocks = _Reader(tokens, picture).blocks()
     title: str | None = None
-    if blocks and isinstance(blocks[0], Heading) and blocks[0].level == 1:
-        title = blocks.pop(0).text
+    first = blocks[0] if blocks else None
+    if isinstance(first, Heading) and first.level == 1:
+        title = first.text
+        blocks.pop(0)
     if not blocks:
         blocks = [Paragraph(type="paragraph", text="")] if title else []
     if not blocks:
@@ -58,7 +61,7 @@ def _inline(token: Token) -> str:
     """An inline token's source with Markdown's soft line breaks as spaces (hard ones kept)."""
     lines = token.content.split("\n")
     out = lines[0]
-    for before, line in zip(lines, lines[1:], strict=False):
+    for before, line in pairwise(lines):
         hard = before.endswith("  ") or before.endswith("\\")
         out += ("\n" if hard else " ") + line
     return out
@@ -108,14 +111,13 @@ class _Reader:
         if kind == "paragraph_open":
             inner = self._until("paragraph_close")
             return self._paragraph(inner)
+        return self._container(token)
+
+    def _container(self, token: Token) -> list[Block]:
+        kind = token.type
         if kind in ("bullet_list_open", "ordered_list_open"):
             inner = self._until(kind.replace("_open", "_close"))
-            items = _items(inner)
-            if not items:
-                return []
-            if kind == "bullet_list_open":
-                return [Bullets(type="bullets", items=items)]
-            return [Numbered(type="numbered", items=items)]
+            return _list(kind, _items(inner))
         if kind == "blockquote_open":
             inner = self._until("blockquote_close")
             text = "\n".join(_inline(t) for t in inner if t.type == "inline")
@@ -140,6 +142,14 @@ class _Reader:
                 return [found]
         text = _inline(inline)
         return [Paragraph(type="paragraph", text=text)] if text.strip() else []
+
+
+def _list(kind: str, items: list[str]) -> list[Block]:
+    if not items:
+        return []
+    if kind == "bullet_list_open":
+        return [Bullets(type="bullets", items=items)]
+    return [Numbered(type="numbered", items=items)]
 
 
 def _items(tokens: Sequence[Token]) -> list[str]:

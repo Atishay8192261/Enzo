@@ -53,38 +53,48 @@ def pdf(content: Content, images: ImageBytes, *, paper: str = "letter") -> bytes
         doc.set_font(SANS, "B", TITLE)
         doc.multi_cell(0, TITLE * 1.25, content.title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         doc.ln(BODY)
-    number = 0
     for block in content.blocks:
-        match block:
-            case Heading():
-                _heading(doc, block)
-            case Paragraph():
-                _write(doc, runs(block.text))
-                doc.ln(LINE * 0.5)
-            case Bullets():
-                for item in block.items:
-                    _item(doc, "•", runs(item))
-                doc.ln(LINE * 0.4)
-            case Numbered():
-                for number, item in enumerate(block.items, 1):
-                    _item(doc, f"{number}.", runs(item))
-                doc.ln(LINE * 0.4)
-            case Table():
-                _table(doc, block)
-            case Picture():
-                _picture(doc, block, images)
-            case Quote():
-                _quote(doc, block)
-            case Code():
-                doc.set_font(MONO, "", BODY - 1.5)
-                doc.set_fill_color(244, 244, 244)
-                doc.multi_cell(
-                    0, LINE * 0.9, block.text, fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT
-                )
-                doc.ln(LINE * 0.5)
-            case PageBreak():
-                doc.add_page()
+        if isinstance(block, Bullets | Numbered | Table | Picture):
+            _structured(doc, block, images)
+        else:
+            _text(doc, block)
     return bytes(doc.output())
+
+
+def _text(doc: FPDF, block: Heading | Paragraph | Quote | Code | PageBreak) -> None:
+    match block:
+        case Heading():
+            _heading(doc, block)
+        case Paragraph():
+            _write(doc, runs(block.text))
+            doc.ln(LINE * 0.5)
+        case Quote():
+            _quote(doc, block)
+        case Code():
+            doc.set_font(MONO, "", BODY - 1.5)
+            doc.set_fill_color(244, 244, 244)
+            doc.multi_cell(
+                0, LINE * 0.9, block.text, fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT
+            )
+            doc.ln(LINE * 0.5)
+        case PageBreak():
+            doc.add_page()
+
+
+def _structured(doc: FPDF, block: Bullets | Numbered | Table | Picture, images: ImageBytes) -> None:
+    match block:
+        case Bullets():
+            for item in block.items:
+                _item(doc, "•", runs(item))
+            doc.ln(LINE * 0.4)
+        case Numbered():
+            for number, item in enumerate(block.items, 1):
+                _item(doc, f"{number}.", runs(item))
+            doc.ln(LINE * 0.4)
+        case Table():
+            _table(doc, block)
+        case Picture():
+            _picture(doc, block, images)
 
 
 def _new(paper: str, title: str | None) -> FPDF:
@@ -113,7 +123,9 @@ def _style(run: Run) -> tuple[str, str]:
     return SANS, ("B" if run.bold else "") + ("I" if run.italic else "")
 
 
-def _write(doc: FPDF, found: list[Run], size: float = BODY, color: tuple[int, int, int] = (0,) * 3) -> None:
+def _write(
+    doc: FPDF, found: list[Run], size: float = BODY, color: tuple[int, int, int] = (0,) * 3
+) -> None:
     """Runs flowing as one paragraph from the current position, wrapped at the margins."""
     for run in found:
         family, style = _style(run)

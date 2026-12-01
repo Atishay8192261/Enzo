@@ -8,7 +8,7 @@ nothing about who made it beyond its title (no author or "python-docx" in its pr
 import io
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from docx import Document
 from docx.document import Document as WordDocument
@@ -17,6 +17,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Emu, Inches, Pt, RGBColor
+from docx.table import _Row
 from docx.text.paragraph import Paragraph as WordParagraph
 
 from enzo.documents.blocks import (
@@ -52,35 +53,52 @@ def word(content: Content, images: ImageBytes, *, paper: str = "letter") -> byte
     if content.title:
         doc.add_paragraph(content.title, style="Title")
     numbered = _Numbering(doc)
+    width = TEXT_WIDTH.get(paper, TEXT_WIDTH["letter"])
     for block in content.blocks:
-        match block:
-            case Heading():
-                _runs(doc.add_heading(level=block.level), runs(block.text))
-            case Paragraph():
-                _runs(doc.add_paragraph(), runs(block.text))
-            case Bullets():
-                for item in block.items:
-                    _runs(doc.add_paragraph(style="List Bullet"), runs(item))
-            case Numbered():
-                num = numbered.fresh()
-                for item in block.items:
-                    paragraph = doc.add_paragraph(style="List Number")
-                    numbered.use(paragraph, num)
-                    _runs(paragraph, runs(item))
-            case Table():
-                _table(doc, block)
-            case Picture():
-                _picture(doc, block, images, TEXT_WIDTH.get(paper, TEXT_WIDTH["letter"]))
-            case Quote():
-                _runs(doc.add_paragraph(style="Quote"), runs(block.text))
-            case Code():
-                paragraph = doc.add_paragraph()
-                _runs(paragraph, [Run(block.text, code=True)])
-            case PageBreak():
-                doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        if isinstance(block, Bullets | Numbered | Table | Picture):
+            _structured(doc, block, numbered, images, width)
+        else:
+            _text(doc, block)
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
+
+
+def _text(doc: WordDocument, block: Heading | Paragraph | Quote | Code | PageBreak) -> None:
+    match block:
+        case Heading():
+            _runs(doc.add_heading(level=block.level), runs(block.text))
+        case Paragraph():
+            _runs(doc.add_paragraph(), runs(block.text))
+        case Quote():
+            _runs(doc.add_paragraph(style="Quote"), runs(block.text))
+        case Code():
+            _runs(doc.add_paragraph(), [Run(block.text, code=True)])
+        case PageBreak():
+            doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+
+def _structured(
+    doc: WordDocument,
+    block: Bullets | Numbered | Table | Picture,
+    numbered: "_Numbering",
+    images: ImageBytes,
+    width: int,
+) -> None:
+    match block:
+        case Bullets():
+            for item in block.items:
+                _runs(doc.add_paragraph(style="List Bullet"), runs(item))
+        case Numbered():
+            num = numbered.fresh()
+            for item in block.items:
+                paragraph = doc.add_paragraph(style="List Number")
+                numbered.use(paragraph, num)
+                _runs(paragraph, runs(item))
+        case Table():
+            _table(doc, block)
+        case Picture():
+            _picture(doc, block, images, width)
 
 
 def _page(doc: WordDocument, paper: str) -> None:
@@ -119,8 +137,7 @@ def _runs(paragraph: WordParagraph, found: list[Run]) -> None:
 
 def _link(paragraph: WordParagraph, text: str, run: Run) -> None:
     """A clickable link (python-docx has no call for adding one: this is its XML)."""
-    assert run.link is not None
-    rel = paragraph.part.relate_to(run.link, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+    rel = paragraph.part.relate_to(run.link or "", RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
     link = OxmlElement("w:hyperlink")
     link.set(qn("r:id"), rel)
     piece = OxmlElement("w:r")
@@ -139,7 +156,7 @@ def _link(paragraph: WordParagraph, text: str, run: Run) -> None:
     words.set(qn("xml:space"), "preserve")
     piece.append(words)
     link.append(piece)
-    paragraph._p.append(link)  # noqa: SLF001 - python-docx exposes no public way
+    cast("Any", paragraph._p).append(link)
 
 
 class _Numbering:
@@ -153,7 +170,7 @@ class _Numbering:
         numbering = self.doc.part.numbering_part.element
         if self._abstract is None:
             style = self.doc.styles["List Number"]
-            num_id = style.element.pPr.numPr.numId.val  # type: ignore[attr-defined]
+            num_id = cast("Any", style.element).pPr.numPr.numId.val
             self._abstract = numbering.num_having_numId(num_id).abstractNumId.val
         num = numbering.add_num(self._abstract)
         num.add_lvlOverride(ilvl=0).add_startOverride(1)
@@ -161,7 +178,7 @@ class _Numbering:
 
     @staticmethod
     def use(paragraph: WordParagraph, num: int) -> None:
-        numbers = paragraph._p.get_or_add_pPr().get_or_add_numPr()  # noqa: SLF001
+        numbers = cast("Any", paragraph._p.get_or_add_pPr()).get_or_add_numPr()
         numbers.get_or_add_ilvl().val = 0
         numbers.get_or_add_numId().val = num
 
@@ -179,9 +196,9 @@ def _table(doc: WordDocument, block: Table) -> None:
     _repeat_header(table.rows[0])
 
 
-def _repeat_header(row: Any) -> None:
+def _repeat_header(row: _Row) -> None:
     """The header row repeats on every page the table runs onto."""
-    props = row._tr.get_or_add_trPr()  # noqa: SLF001
+    props = cast("Any", row._tr.get_or_add_trPr())
     header = OxmlElement("w:tblHeader")
     header.set(qn("w:val"), "true")
     props.append(header)

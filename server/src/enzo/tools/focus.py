@@ -30,6 +30,10 @@ LOAD_TOOLS = "load_tools"
 TOOLBOXES: dict[str, str] = {
     "files": "Files in the user's Enzo folder: list, read, create, edit and delete them; run a "
     "command there",
+    "documents": "Word (.docx) and PDF documents: make one from headings, text, lists, tables "
+    "and images, change one Enzo made, or turn a Markdown file into one",
+    "media": "Make images (and videos where the user's account offers it) with the user's own "
+    "connected accounts, with the cost shown first; see or set the daily spending limit",
     "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",
     "computer": "The user's desktop apps (Notes, Mail, Finder, any app): see windows, click, type",
     "schedule": "Tasks Enzo does on its own later or again and again; list or cancel what is "
@@ -52,6 +56,8 @@ TOOLBOXES: dict[str, str] = {
 #: Each toolbox in the user's words, for the step the chat shows (never a tool's name, §10.3).
 _WORDS = {
     "files": "files",
+    "documents": "documents",
+    "media": "images and videos",
     "browser": "the browser",
     "computer": "your apps",
     "schedule": "scheduled tasks",

@@ -7,7 +7,7 @@ import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from importlib import resources
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import httpx2
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
@@ -37,6 +37,7 @@ from enzo.connectors.google import GoogleConnectors
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
+from enzo.documents.tools import document_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
@@ -45,6 +46,7 @@ from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
 from enzo.gateway.images import image_routes
+from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.people import people_routes
 from enzo.gateway.privacy import privacy_routes
@@ -58,6 +60,7 @@ from enzo.hooks.tools import watch_tools
 from enzo.hooks.watcher import Watcher
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
+from enzo.media.tools import media_tools
 from enzo.memory import Memory
 from enzo.paths import data_dir
 from enzo.people import People, Tracked
@@ -69,7 +72,7 @@ from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.focus import in_toolbox
-from enzo.tools.registry import ToolRegistry
+from enzo.tools.registry import Tool, ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
 
@@ -185,6 +188,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(conversation_routes(auth))
     app.include_router(image_routes(auth))
+    app.include_router(media_routes(auth))
     app.include_router(file_routes(auth))
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
@@ -241,6 +245,8 @@ async def _running(
             ),
             *stored_tools(outputs),
             *image_tools(images),
+            *in_toolbox("documents", document_tools(cfg.workspace_dir, images)),
+            *_media_tools(app, store, config, acct, cfg, images),
             *in_toolbox("browser", browser_tools(browsers, images)),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
@@ -298,6 +304,19 @@ async def _running(
         await connectors.close()
         await http.aclose()
         await store.close()
+
+
+def _media_tools(
+    app: FastAPI,
+    store: Store,
+    config: BrainsConfig,
+    acct: AccountsService,
+    cfg: Settings,
+    images: ImageStore,
+) -> list[Tool[Any, Any]]:
+    """Images and videos with the user's own accounts, with limits and provenance (ADR 0045)."""
+    app.state.media = media = build_media(store, config, acct, cfg.workspace_dir, images)
+    return in_toolbox("media", media_tools(media))
 
 
 def _records(
