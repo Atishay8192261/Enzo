@@ -264,3 +264,39 @@ async def test_a_dropped_document_joins_the_library_and_the_list_says_how_it_sea
             )
         ).one()
     assert row.file_digest is not None
+
+
+async def test_a_new_version_kept_before_the_index_caught_up_is_never_misquoted(
+    store: Store, folder: Path, index: SemanticIndex
+) -> None:
+    """Enzo delivers a new version (its text kept at once): until the index cuts it again, the
+    old chunks no longer match the kept text, so they are dropped, never shown as the file's."""
+    library = Library(store.engine, folder, index=index)
+    path = put(folder, "fares.md", FARES)
+    await library.keep(path, origin="marked")
+    await index.sync()
+    (folder / path).write_text("Updated: " + FARES.replace("twelve", "fifteen"))
+    await library.keep(path, origin="delivered")
+    assert await index.find(ASKED, sources={"library"}, limit=5, mode="search") == []
+    await index.sync()
+    (hit,) = await index.find(ASKED, sources={"library"}, limit=5, mode="search")
+    assert "fifteen euros" in hit.text
+
+
+async def test_removing_an_item_wakes_the_index_and_it_fails_every_check(
+    store: Store, folder: Path, index: SemanticIndex
+) -> None:
+    library = Library(store.engine, folder, index=index)
+    item = await kept(library, folder, "fares.md", FARES)
+    await index.sync()
+    (chunk,) = await library_chunks(store, item)
+    assert await library.check(item, chunk.start, chunk.text) is not None
+    index._wake.clear()
+    await library.remove(item)
+    assert index._wake.is_set()  # its chunks go on the next pass, not a minute later
+    assert await library.check(item, chunk.start, chunk.text) is None
+    # Even with the same file back in its place (restored from the trash, not kept again).
+    (folder / put(folder, "fares.md", FARES)).touch()
+    assert await library.check(item, chunk.start, chunk.text) is None
+    # Not even a candidate: the search itself leaves removed items out.
+    assert await index._words("aisle seats flight", {"library"}, None, untrusted=True) == []
