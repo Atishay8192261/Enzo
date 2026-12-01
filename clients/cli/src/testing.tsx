@@ -13,6 +13,7 @@ import type {
   PrivacyClient,
   ScheduleClient,
   Start,
+  TelegramClient,
   WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -23,6 +24,7 @@ import type {
   GatewayEvent,
   Helper,
   ProviderConnection,
+  TelegramStatus,
   Usage,
   WorkflowRun,
   WorkflowStep,
@@ -156,6 +158,7 @@ export type Client = ChatClient &
   PeopleClient &
   HelpersClient &
   WorkflowsClient &
+  TelegramClient &
   ImagesClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
@@ -329,12 +332,32 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     forgetMemory: mock(async () => {}),
     privacyRules: async () => [],
     removePrivacyRule: mock(async () => {}),
+    telegram: mock(async () => telegramOf()),
+    pairTelegram: mock(async () => telegramOf({ paired: true, owner: "Ana (@ana)" })),
+    unpairTelegram: mock(async () => telegramOf()),
+    telegramDeliver: mock(async (on: boolean) => telegramOf({ paired: true, deliver: on })),
     chooseBrain: mock(async () => {}),
     send: () => events(),
     resume: () => events(),
     decide: mock(async () => {}),
     stop: mock(async () => false),
     ...overrides,
+  };
+}
+
+/** A Telegram status as the gateway sends it: a connected bot, not paired yet. */
+export function telegramOf(more: Partial<TelegramStatus> = {}): TelegramStatus {
+  return {
+    connected: true,
+    state: "ok",
+    bot: "@enzo_test_bot",
+    paired: false,
+    owner: null,
+    deliver: true,
+    waiting: [],
+    last_contact: null,
+    problem: null,
+    ...more,
   };
 }
 

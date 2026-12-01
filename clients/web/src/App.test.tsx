@@ -1,4 +1,10 @@
-import type { AccountsClient, ChatClient, FilesClient, ImagesClient } from "@enzo/chat";
+import type {
+  AccountsClient,
+  ChatClient,
+  FilesClient,
+  ImagesClient,
+  TelegramClient,
+} from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import {
   type AgentEvent,
@@ -45,10 +51,26 @@ async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
 }
 
-type Client = ChatClient & AccountsClient & ImagesClient & FilesClient;
+type Client = ChatClient & AccountsClient & ImagesClient & FilesClient & TelegramClient;
+
+const TELEGRAM = {
+  connected: false,
+  state: "off" as const,
+  bot: null,
+  paired: false,
+  owner: null,
+  deliver: true,
+  waiting: [],
+  last_contact: null,
+  problem: null,
+};
 
 function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
+    telegram: vi.fn(async () => TELEGRAM),
+    pairTelegram: vi.fn(async () => TELEGRAM),
+    unpairTelegram: vi.fn(async () => TELEGRAM),
+    telegramDeliver: vi.fn(async () => TELEGRAM),
     uploadImage: vi.fn(async (_data: unknown, options?: { name?: string }) => ({
       id: "img_0123456789abcdef",
       media_type: "image/png",

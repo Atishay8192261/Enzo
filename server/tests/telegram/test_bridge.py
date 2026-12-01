@@ -172,6 +172,8 @@ async def test_an_approval_is_decided_by_the_owners_button_only(
 
         # A stranger pressing it (e.g. in a forwarded card) decides nothing.
         r.fake.presses(STRANGER, {**card, "chat": private(STRANGER)}, yes)
+        # Nor a stranger's press on the card where it is (a shared screen, a group bot).
+        r.fake.presses(STRANGER, card, yes)
         # Nor does the owner's button on a card in someone else's chat.
         r.fake.presses(OWNER, {**card, "chat": private(STRANGER)}, yes)
         await settled(r)
@@ -288,6 +290,27 @@ async def test_reminders_are_delivered_when_the_owner_wants_them(
 
 
 # ---- resilience ----
+
+
+async def test_two_gateways_on_one_database_handle_an_update_once(
+    store: Store, tmp_path: Path
+) -> None:
+    async with rig(store, tmp_path, [Message.assistant("Once.")]) as r:
+        await paired(r)
+        second = r.again()  # Telegram serves every update to both readers
+        second.start()
+        try:
+            await until(lambda: second.state == "ok")
+            r.fake.says(OWNER, "hello both")
+            await settled(r)
+            await second.settle()
+            await until(lambda: "Once." in r.fake.texts(OWNER["id"]))
+            await second.settle()
+            await r.bridge.settle()
+            assert r.fake.texts(OWNER["id"]).count("Once.") == 1
+            assert len(r.brain.calls) == 1
+        finally:
+            await second.close()
 
 
 async def test_each_update_is_handled_once_across_restarts(store: Store, tmp_path: Path) -> None:

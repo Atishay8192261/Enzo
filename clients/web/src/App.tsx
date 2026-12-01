@@ -12,6 +12,7 @@ import {
   type ImagesClient,
   STEP_MARK,
   stepLine,
+  type TelegramClient,
   useChat,
   userText,
 } from "@enzo/chat";
@@ -82,7 +83,7 @@ export const CANT_SEE =
 export function App({
   client,
 }: {
-  client: ChatClient & AccountsClient & ImagesClient & FilesClient;
+  client: ChatClient & AccountsClient & ImagesClient & FilesClient & TelegramClient;
 }) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, stop } = useChat(
     client,
@@ -196,7 +197,7 @@ export function App({
 
       {accountsOpen && (
         <AccountsPanel onClose={() => setAccountsOpen(false)}>
-          <Accounts client={client} onChange={() => void refreshBrains()} />
+          <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
         </AccountsPanel>
       )}
 
