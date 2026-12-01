@@ -25,10 +25,12 @@ _TABLE = re.compile(r"^\s*\|.*\|\s*$")
 _CODE = re.compile(r"`([^`\n]+)`")
 _LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)\)")
 _BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*|__(?=\S)(.+?)(?<=\S)__")
-_ITALIC = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w_])")
+_ITALIC = re.compile(
+    r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w_])"
+)
 _STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
 _SAFE_LINK = re.compile(r"^(https?://|mailto:|tg://)", re.IGNORECASE)
-_HOLD = "\x00{}\x00"
+_HELD = re.compile("\x00(\\d+)\x00")
 
 
 def to_html(markdown: str) -> str:
@@ -69,7 +71,7 @@ def to_html(markdown: str) -> str:
 
 
 def _until_fence(lines: list[str], start: int, mark: str) -> tuple[list[str], int]:
-    body = []
+    body: list[str] = []
     i = start
     while i < len(lines):
         if lines[i].strip().startswith(mark):
@@ -95,25 +97,24 @@ def inline(text: str) -> str:
 
     def hold(tag: str) -> str:
         held.append(tag)
-        return _HOLD.format(len(held) - 1)
+        return f"\x00{len(held) - 1}\x00"
 
-    text = _CODE.sub(lambda m: hold(f"<code>{html.escape(m.group(1), quote=False)}</code>"), text)
+    def code(m: re.Match[str]) -> str:
+        return hold(f"<code>{html.escape(m.group(1), quote=False)}</code>")
 
     def link(m: re.Match[str]) -> str:
         label, url = m.group(1), m.group(2)
         if not _SAFE_LINK.match(url):
             return hold(html.escape(m.group(0), quote=False))
-        return hold(f'<a href="{html.escape(url, quote=True)}">{_styled(html.escape(label, quote=False))}</a>')
+        shown = _styled(html.escape(label, quote=False))
+        return hold(f'<a href="{html.escape(url, quote=True)}">{shown}</a>')
 
-    text = _LINK.sub(link, text)
-    text = _styled(html.escape(text.replace("\x00", ""), quote=False) if not held else _escape_outside(text))
-    return re.sub("\x00(\\d+)\x00", lambda m: held[int(m.group(1))], text)
-
-
-def _escape_outside(text: str) -> str:
-    """Escape everything but the placeholders (they hold finished tags)."""
-    parts = re.split("(\x00\\d+\x00)", text)
-    return "".join(p if re.fullmatch("\x00\\d+\x00", p) else html.escape(p, quote=False) for p in parts)
+    text = _LINK.sub(link, _CODE.sub(code, text.replace("\x00", "")))
+    parts = _HELD.split(text)  # odd parts are placeholders' numbers
+    escaped = "".join(
+        f"\x00{p}\x00" if i % 2 else html.escape(p, quote=False) for i, p in enumerate(parts)
+    )
+    return _HELD.sub(lambda m: held[int(m.group(1))], _styled(escaped))
 
 
 def _styled(text: str) -> str:

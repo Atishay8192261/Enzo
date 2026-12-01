@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import psutil
@@ -113,7 +114,9 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
             return
         waiting = upcoming(port) if port is not None else None
         watches = watching(port) if port is not None else 0
-        if waiting or watches:
+        bot = telegram(port) if port is not None else None
+        chat = bool(bot and bot.get("paired") and bot.get("connected"))
+        if waiting or watches or chat:
             (state / BACKGROUND).touch()
             parts = []
             if waiting:
@@ -121,6 +124,8 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
                 parts.append("1 scheduled item" if count == 1 else f"{count} scheduled items")
             if watches:  # a watch that is on checks on its own (ADR 0031)
                 parts.append("1 watch" if watches == 1 else f"{watches} watches")
+            if chat:  # the owner can write from Telegram at any time (ADR 0046)
+                parts.append("Telegram chat")
             soonest = f" (next: {waiting[1]})" if waiting else ""
             say(
                 f"Enzo stays on in the background for your {' and '.join(parts)}{soonest}. "
@@ -150,6 +155,16 @@ def watching(port: int) -> int:
         return sum(1 for w in items if w.get("status") == "on")
     except (httpx2.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return 0
+
+
+def telegram(port: int) -> dict[str, Any] | None:
+    """The Telegram bridge of the gateway on ``port`` (ADR 0046), or None."""
+    try:
+        reply = httpx2.get(f"{url_for(port)}/telegram", timeout=3.0)
+        found = reply.json() if reply.status_code == httpx2.codes.OK else None
+    except (httpx2.HTTPError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def stop_background(state: Path) -> bool:

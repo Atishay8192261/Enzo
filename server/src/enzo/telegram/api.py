@@ -146,17 +146,17 @@ class BotApi:
         params: Mapping[str, Any] | None = None,
         *,
         files: Mapping[str, tuple[str, bytes, str]] | None = None,
-        timeout: float = 30.0,
-    ) -> Any:
+        wait_s: float = 30.0,
+    ) -> Any:  # noqa: ANN401 - each method's own JSON result
         """One request. Raises ``TelegramError``; never says the URL (it holds the token)."""
         url = f"{self._base}/bot{self._token}/{method}"
         try:
             if files:
                 data = {k: _form(v) for k, v in (params or {}).items() if v is not None}
-                response = await self._http.post(url, data=data, files=files, timeout=timeout)
+                response = await self._http.post(url, data=data, files=files, timeout=wait_s)
             else:
                 body = {k: v for k, v in (params or {}).items() if v is not None}
-                response = await self._http.post(url, json=body, timeout=timeout)
+                response = await self._http.post(url, json=body, timeout=wait_s)
         except httpx2.HTTPError as exc:
             raise TelegramError(method, 0, type(exc).__name__) from None
         try:
@@ -175,7 +175,15 @@ class BotApi:
             retry_after=params_out.get("retry_after") if isinstance(params_out, dict) else None,
         )
 
-    async def send(self, method: str, chat_id: int, params: Mapping[str, Any], **more: Any) -> Any:
+    async def send(
+        self,
+        method: str,
+        chat_id: int,
+        params: Mapping[str, Any],
+        *,
+        files: Mapping[str, tuple[str, bytes, str]] | None = None,
+        wait_s: float = 30.0,
+    ) -> Any:  # noqa: ANN401 - each method's own JSON result
         """A message to a chat: spaced from the last one there, a 429 waited out, a network
         drop retried (a few times)."""
         lock = self._locks.setdefault(chat_id, asyncio.Lock())
@@ -183,7 +191,9 @@ class BotApi:
             for attempt in range(SEND_TRIES):
                 await self._space(chat_id)
                 try:
-                    return await self.call(method, {"chat_id": chat_id, **params}, **more)
+                    return await self.call(
+                        method, {"chat_id": chat_id, **params}, files=files, wait_s=wait_s
+                    )
                 except TelegramError as exc:
                     if attempt == SEND_TRIES - 1:
                         raise
@@ -214,15 +224,15 @@ class BotApi:
         """getUpdates does not work while a webhook is set (pending updates are kept)."""
         await self.call("deleteWebhook", {"drop_pending_updates": False})
 
-    async def get_updates(self, offset: int | None, timeout: int = POLL_S) -> list[Update]:
+    async def get_updates(self, offset: int | None, poll_s: int = POLL_S) -> list[Update]:
         result = await self.call(
             "getUpdates",
             {
                 "offset": offset,
-                "timeout": timeout,
+                "timeout": poll_s,
                 "allowed_updates": ["message", "callback_query", "stopped_message_generation"],
             },
-            timeout=timeout + 15,
+            wait_s=poll_s + 15,
         )
         return [Update.model_validate(u) for u in result or []]
 
@@ -250,7 +260,10 @@ class BotApi:
         if buttons:
             params["reply_markup"] = keyboard(buttons)
         if reply_to is not None:
-            params["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+            params["reply_parameters"] = {
+                "message_id": reply_to,
+                "allow_sending_without_reply": True,
+            }
         sent = await self.send("sendMessage", chat_id, params)
         return int(sent["message_id"]) if isinstance(sent, dict) else 0
 
@@ -276,6 +289,10 @@ class BotApi:
             },
         )
 
+    async def drop_buttons(self, chat_id: int, message_id: int) -> None:
+        """A card that was answered keeps its words and loses its buttons."""
+        await self.call("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": message_id})
+
     async def answer_callback(self, callback_id: str, text: str | None = None) -> None:
         await self.call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text})
 
@@ -289,7 +306,7 @@ class BotApi:
             chat_id,
             {"caption": caption},
             files={"document": (path.name, data, "application/octet-stream")},
-            timeout=120.0,
+            wait_s=120.0,
         )
 
     async def download(self, file_id: str, limit: int = MAX_DOWNLOAD) -> bytes:
@@ -326,5 +343,37 @@ def keyboard(rows: list[list[tuple[str, str]]]) -> dict[str, Any]:
     }
 
 
-def _form(value: Any) -> str:
+def _form(value: object) -> str:
     return value if isinstance(value, str) else json.dumps(value)
+
+
+async def check_token(
+    token: str, *, base: str | None = None, http: httpx2.AsyncClient | None = None
+) -> None:
+    """Is this a working bot token? (getMe: read-only.) Raises the canonical errors, never the
+    token."""
+    from enzo.brain.errors import (  # noqa: PLC0415 - only the account check needs them
+        AuthError,
+        ProviderConnectionError,
+        ProviderServerError,
+        RateLimitError,
+    )
+    from enzo.config import Settings  # noqa: PLC0415
+
+    ctx = {"provider": "telegram", "model": "-"}
+    if ":" not in token.strip():
+        raise AuthError("this is not a bot token (it looks like 123456:ABC…)", **ctx)
+    client = http or httpx2.AsyncClient(timeout=httpx2.Timeout(15.0))
+    try:
+        await BotApi(token.strip(), client, base=base or Settings().telegram_api).get_me()
+    except TelegramError as exc:
+        if exc.unreachable:
+            raise ProviderConnectionError("could not reach Telegram", **ctx) from None
+        if exc.code in (401, 404):
+            raise AuthError("Telegram rejected this bot token", **ctx) from None
+        if exc.code == 429:
+            raise RateLimitError("Telegram asked to slow down", **ctx) from None
+        raise ProviderServerError(f"Telegram answered {exc.code}", **ctx) from None
+    finally:
+        if http is None:
+            await client.aclose()
