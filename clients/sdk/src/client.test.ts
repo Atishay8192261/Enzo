@@ -89,7 +89,10 @@ describe("GatewayClient", () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
       baseUrl: "http://enzo",
-      fetch: fakeFetch(() => Response.json({ items: [], folder: "~/Enzo" }), seen),
+      fetch: fakeFetch(
+        () => Response.json({ items: [], folder: "~/Enzo", by_meaning: false }),
+        seen,
+      ),
     });
     await client.library("lease rent", "document");
     await client.library();

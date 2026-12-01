@@ -127,7 +127,8 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
     @tool(
         name="read_document",
         description=(
-            "Read a PDF, Word (.docx) or text document (Markdown, text, CSV, a saved web page). "
+            "Read a PDF, Word (.docx), PowerPoint (.pptx) or text document (Markdown, text, CSV, "
+            "a saved web page). "
             "A document the user dropped in is in the Enzo folder under Documents/. A file "
             "elsewhere on the computer is read once the user approves it."
         ),

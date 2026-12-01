@@ -743,7 +743,8 @@ class ChunkRow(Base):
     __table_args__ = (
         UniqueConstraint("key", "part"),
         CheckConstraint(
-            "source IN ('memory', 'goal', 'turn', 'stored', 'person', 'tracked')", name="source"
+            "source IN ('memory', 'goal', 'turn', 'stored', 'person', 'tracked', 'library')",
+            name="source",
         ),
         Index(None, "search", postgresql_using="gin"),
     )
@@ -751,7 +752,7 @@ class ChunkRow(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     source: Mapped[str] = mapped_column(Text)
     #: Which source: ``memory:12``, ``goal:3``, ``person:2``, ``tracked:4``, ``turn:<chat>:<seq>``,
-    #: ``stored:<chat>:<id>``.
+    #: ``stored:<chat>:<id>``, ``library:7``.
     key: Mapped[str] = mapped_column(Text)
     #: Its place within the source, from 0.
     part: Mapped[int] = mapped_column(Integer)
@@ -766,6 +767,10 @@ class ChunkRow(Base):
     )
     tracked_id: Mapped[int | None] = mapped_column(
         ForeignKey("tracked_items.id", ondelete="CASCADE"), index=True
+    )
+    #: A document in the Library (ADR 0047).
+    library_id: Mapped[int | None] = mapped_column(
+        ForeignKey("library_items.id", ondelete="CASCADE"), index=True
     )
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
@@ -1043,6 +1048,12 @@ class LibraryItemRow(Base):
     )
     #: The start of its text, for search (documents are read the same way as in a chat).
     text: Mapped[str] = mapped_column(Text, server_default="")
+    #: The file its text was read from: SHA-256 of its bytes, and its size and modification
+    #: time (a cheap first check that it changed). ADR 0047.
+    file_digest: Mapped[str | None] = mapped_column(Text)
+    file_stamp: Mapped[str | None] = mapped_column(Text)
+    #: When its text was last cut into chunks for search by meaning (``updated_at`` then).
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _created_at()
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
