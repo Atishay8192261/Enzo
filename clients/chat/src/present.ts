@@ -123,6 +123,7 @@ export function libraryFacts(item: LibraryItem): string {
 export const DOCUMENT_EXTENSIONS = [
   ".pdf",
   ".docx",
+  ".pptx",
   ".md",
   ".markdown",
   ".txt",
