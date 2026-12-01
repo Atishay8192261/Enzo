@@ -1,9 +1,10 @@
 """Over HTTP with real Postgres: a chat never gets stuck (#39, #46)."""
 
 import asyncio
+import json
 import uuid
 
-from enzo.agent.history import MOVED_ON
+from enzo.agent.history import MOVED_ON, not_run
 from enzo.agent.service import ConversationService, TurnMeta
 from enzo.brain import Message, ToolCall, ToolResult
 from enzo.store.repository import Store
@@ -56,7 +57,7 @@ async def test_a_new_message_while_an_approval_is_open_keeps_the_chat_working(
 
         sent = brain.calls[1].messages
         assert sent[-2] == Message.tool(  # the open call was closed, not left dangling
-            ToolResult(call_id="c1", name="send_email", content=MOVED_ON, is_error=True)
+            ToolResult(call_id="c1", name="send_email", content=not_run(MOVED_ON), is_error=True)
         )
         assert t.ran == []  # nothing ran unasked
         assert (await c.get(f"/conversations/{cid}")).json()["pending_approvals"] == []
@@ -64,8 +65,14 @@ async def test_a_new_message_while_an_approval_is_open_keeps_the_chat_working(
             f"/conversations/{cid}/approvals/{approval['id']}", json={"approved": True}
         )
         assert late.status_code == 409  # the card is gone: a late yes runs nothing
-        roles = [m["role"] for m in (await c.get(f"/conversations/{cid}/messages")).json()]
+        stored = (await c.get(f"/conversations/{cid}/messages")).json()
+        roles = [m["role"] for m in stored]
         assert roles == ["user", "assistant", "tool", "user", "assistant", "user", "assistant"]
+        # A reopened chat says the step was not run, not that it failed: its result carries the
+        # same error kind a declined or cut-off call does.
+        (closed,) = stored[2]["parts"]
+        assert closed["is_error"]
+        assert json.loads(closed["content"])["error"] == "not_run"
 
 
 async def test_a_chat_broken_before_the_fix_works_again(store: Store) -> None:

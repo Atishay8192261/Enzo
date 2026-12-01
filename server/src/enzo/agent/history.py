@@ -13,6 +13,7 @@ open, and it broke the chat for good.
 from collections.abc import Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.tools.registry import ToolError
 
 MOVED_ON = (
     "Not run: the user sent a new message instead of answering the approval. "
@@ -67,5 +68,11 @@ def repair(messages: Sequence[Message]) -> list[Message]:
     return out
 
 
+def not_run(why: str) -> str:
+    """A closed call's result: the error shape every tool returns, kind ``not_run``, so a reopened
+    chat shows the step as not run (like a declined one), never as failed."""
+    return ToolError(error="not_run", message=why).model_dump_json()
+
+
 def _not_run(call: ToolCall, why: str) -> ToolResult:
-    return ToolResult(call_id=call.id, name=call.name, content=why, is_error=True)
+    return ToolResult(call_id=call.id, name=call.name, content=not_run(why), is_error=True)

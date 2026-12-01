@@ -8,6 +8,7 @@ comes back as an error result the brain can read and fix. A tool failure never c
 
 import asyncio
 import dataclasses
+import functools
 import json
 import logging
 import time
@@ -262,6 +263,11 @@ class ToolRegistry:
     def get(self, name: str) -> Tool[Any, Any] | None:
         return self._tools.get(name)
 
+    def shown_arguments(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """A stored approval's arguments as its card shows them (see ``shown_arguments``)."""
+        t = self._tools.get(name)
+        return arguments if t is None else shown_arguments(t.params, arguments)
+
     def only(self, names: Iterable[str], *, ask: Iterable[str] = ()) -> "ToolRegistry":
         """A view with only these tools (a workflow step's allowlist, ADR 0032): any other call
         is an unknown tool and never runs. Tools in ``ask`` always wait for the user's approval
@@ -448,6 +454,25 @@ def _validate_schema(call: ToolCall, schema: dict[str, Any]) -> ValidatedCall | 
 
 
 GENERIC_ACTIVITY = "Working on a step"
+
+
+@functools.cache
+def _pins(params: type[BaseModel]) -> frozenset[str]:
+    try:
+        props = params.model_json_schema().get("properties", {})
+    except Exception:  # a schema pydantic cannot write: hide nothing
+        return frozenset()
+    return frozenset(n for n, f in params.model_fields.items() if (f.alias or n) not in props)
+
+
+def shown_arguments(params: type[BaseModel], arguments: dict[str, Any]) -> dict[str, Any]:
+    """The arguments as a person sees them on a card: without the pins Enzo adds itself (fields
+    kept out of the brain's schema, like a file's ``seen`` hash), which are internal words
+    (§10.3). The stored approval keeps them: they are part of what was approved (§12.2)."""
+    hidden = _pins(params)
+    return {k: v for k, v in arguments.items() if k not in hidden}
+
+
 MAX_ACTIVITY = 90
 
 
