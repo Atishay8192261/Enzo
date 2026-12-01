@@ -8,7 +8,8 @@ const KINDS: (LibraryKind | "")[] = ["", "document", "sheet", "web_page", "deck"
 
 /**
  * The Library (spec §10.2, ADR 0042): the documents, sheets, decks and web pages the user keeps.
- * Search by words (titles, places and what they say), open one to read it here, save a copy,
+ * Search by words (titles, places and what they say) and by meaning (ADR 0047), open one to
+ * read it here, save a copy,
  * or move it to the trash (it stays recoverable in the Enzo folder).
  */
 export function Library({ client }: { client: LibraryClient }) {
@@ -16,6 +17,7 @@ export function Library({ client }: { client: LibraryClient }) {
   const [kind, setKind] = useState<LibraryKind | "">("");
   const [items, setItems] = useState<LibraryItem[] | null>(null);
   const [folder, setFolder] = useState("");
+  const [byMeaning, setByMeaning] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<LibraryItem | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
@@ -32,6 +34,7 @@ export function Library({ client }: { client: LibraryClient }) {
           if (!live) return;
           setItems(list.items);
           setFolder(list.folder);
+          setByMeaning(list.by_meaning);
           setError(null);
         })
         .catch((e: unknown) => live && setError(`Couldn't load your Library: ${message(e)}`));
@@ -102,6 +105,11 @@ export function Library({ client }: { client: LibraryClient }) {
           ))}
         </select>
       </div>
+      {query && !byMeaning && (
+        <p className="muted">
+          Searched by words only: search by meaning is off on this computer or still getting ready.
+        </p>
+      )}
       {said && <p role="status">{said}</p>}
       {error && <p role="alert">{error}</p>}
       {items === null && !error && <p className="muted">Loading…</p>}

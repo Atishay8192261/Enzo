@@ -147,7 +147,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],
     file: vi.fn(async () => new Blob(["# Plan"])),
-    library: vi.fn(async () => ({ items: [], folder: "~/Enzo" })),
+    library: vi.fn(async () => ({ items: [], folder: "~/Enzo", by_meaning: true })),
     keepInLibrary: vi.fn(async () => {
       throw new Error("not in this test");
     }),

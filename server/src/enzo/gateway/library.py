@@ -1,15 +1,18 @@
 """``/library``: what the user keeps (spec §10.2), and ``POST /documents``: a document the user
 drops in (spec §7.2.2 Documents). ADR 0042.
 
-- ``GET /library?q=&kind=``: the items, newest first; ``q`` searches titles, places and text.
+- ``GET /library?q=&kind=``: the items, newest first; ``q`` searches titles, places and text,
+  by words and (when it is on) by meaning, best match first.
 - ``POST /library`` ``{"path": …}``: the user marks a file in their Enzo folder to keep.
 - ``GET /library/{id}/text``: an item's text as it is now, to read it in an app.
 - ``DELETE /library/{id}``: out of the Library, its file to the trash (recoverable).
 - ``POST /documents``: the file itself as the body (its name in ``x-enzo-file-name``); saved
-  in the Enzo folder under ``Documents/``, where Enzo reads it when the message names it.
+  in the Enzo folder under ``Documents/``, where Enzo reads it when the message names it, and
+  kept in the Library (found later by words and meaning, ADR 0047).
   Downloads go through ``GET /files/{path}`` (always an attachment, ADR 0038).
 """
 
+import contextlib
 import re
 import uuid
 from datetime import datetime
@@ -56,6 +59,9 @@ class LibraryOut(BaseModel):
     items: list[ItemOut]
     #: The Enzo folder, as the user types it: ~/Enzo.
     folder: str
+    #: A search found items by meaning as well as by words; False: by words only (search by
+    #: meaning is off, or still getting ready). ADR 0047.
+    by_meaning: bool = False
 
 
 class Mark(BaseModel):
@@ -95,9 +101,13 @@ def library_routes(auth: params.Depends) -> APIRouter:
     @router.get("/library")
     async def items(s: ServiceDep, q: str | None = None, kind: Kind | None = None) -> LibraryOut:
         library = _library(s.library)
-        found = await library.items(q, kind)
+        found = await library.search(q, kind)
         root = library.workspace.resolve(".", folder_ok=True)
-        return LibraryOut(items=[item_out(i) for i in found], folder=shown(root))
+        return LibraryOut(
+            items=[item_out(i) for i in found.items],
+            folder=shown(root),
+            by_meaning=found.by_meaning,
+        )
 
     @router.post("/library", status_code=201)
     async def mark(body: Mark, s: ServiceDep) -> ItemOut:
@@ -143,7 +153,11 @@ def library_routes(auth: params.Depends) -> APIRouter:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         target.chmod(0o644)
-        return file_out(target, library.workspace)
+        dropped = file_out(target, library.workspace)
+        # Kept in the Library, as the user's own: found later by its words and its meaning.
+        with contextlib.suppress(LibraryError):
+            await library.keep(dropped.path, origin="marked")
+        return dropped
 
     return router
 

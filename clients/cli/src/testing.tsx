@@ -390,7 +390,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       name: options?.name ?? null,
       stripped: [],
     })),
-    library: mock(async () => ({ items: [], folder: "~/Enzo" })),
+    library: mock(async () => ({ items: [], folder: "~/Enzo", by_meaning: true })),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");
