@@ -53,7 +53,7 @@
    to the owner's chat. A paired bot is a runner worker whose `busy()` keeps a gateway left on in the
    background ("Enzo stays on in the background for your Telegram chat").
 8. **Exactly once.** `telegram_bots.update_offset` moves past an update in one `UPDATE … WHERE offset <=
-   id` before it is handled (migration 0021): an update is never handled twice, across restarts or two
+   id` before it is handled (migration 0020): an update is never handled twice, across restarts or two
    gateways on one database. A crash between claim and turn loses that one message (never repeats it).
 9. **Resilience.** Network drops back off 1 → 60 s; a 429 waits its `retry_after`; sends are spaced one a
    second per chat (three in groups: 20 a minute) and retried; 401/404 on getMe/getUpdates stops reading

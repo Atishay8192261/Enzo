@@ -9,7 +9,7 @@
 ## Decisions
 
 1. **Library = a list over files in the Enzo folder** (`enzo.library`, table `library_items`,
-   migration 0019). Two ways in: every file a reply delivers (ADR 0038) is kept when its turn ends
+   migration 0018). Two ways in: every file a reply delivers (ADR 0038) is kept when its turn ends
    (`KeepDelivered`, a turn hook that reads the saved transcript), and the user marks any other
    file (`POST /library`, or asks Enzo: `keep_in_library`). Files stay where they are; a row holds
    title (its own, a Markdown heading, else the name), kind (document, sheet, deck, web page,

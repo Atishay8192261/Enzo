@@ -48,7 +48,7 @@
    <dollars>|off`, `PUT /media/limit`, or by asking Enzo (`set_media_limit`: lowering runs at
    once, raising or removing asks). Today = the user's own day. Spent = real costs, else the
    card's estimate; concurrent requests reserve their estimate under a lock.
-5. **Ledger** (`media_generations`, migration 0020, plus the one-row `media_limits`): prompt, the
+5. **Ledger** (`media_generations`, migration 0019, plus the one-row `media_limits`): prompt, the
    provider's revised prompt, maker, provider, model, chat, run, time, latency, outcome
    (made/blocked/failed), estimate, real cost (from usage tokens × published rates, or xAI's
    ticks; unknown → NULL), path, image id, seconds, error.
