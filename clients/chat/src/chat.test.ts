@@ -513,6 +513,21 @@ describe("files a reply made (ADR 0038)", () => {
     ]);
   });
 
+  it("cards go with the reply too, live and when the chat is reopened (ADR 0042)", () => {
+    const card = { kind: "list" as const, title: "Pack", items: [{ title: "Passport" }] };
+    let s = reduce(ready, { type: "user_sent", text: "what to pack?" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "This list:", cards: [card] } });
+    expect(plain(s.items).at(-1)).toEqual({ role: "assistant", text: "This list:", cards: [card] });
+    s = reduce(s, { type: "user_sent", text: "thanks" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Any time.", cards: [] } });
+    expect(s.items.at(-1)).not.toHaveProperty("cards");
+    const items = toItems([
+      { role: "user", parts: [{ type: "text", text: "what to pack?" }] },
+      { role: "assistant", parts: [{ type: "tool_call", name: "x" }], cards: [card] },
+    ]);
+    expect(plain(items).at(-1)).toEqual({ role: "assistant", text: "", cards: [card] });
+  });
+
   it("say their size in plain words", () => {
     expect([1, 812, 4200, 1_300_000].map(fileSize)).toEqual([
       "1 byte",

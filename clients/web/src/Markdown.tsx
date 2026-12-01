@@ -1,3 +1,4 @@
+import { isCitation, placeCitations } from "@enzo/chat";
 import { type ComponentProps, memo, type ReactNode, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -10,7 +11,8 @@ import remarkGfm from "remark-gfm";
  * - while a reply streams, only its last block is parsed again on each token.
  */
 export function Markdown({ text }: { text: string }) {
-  const blocks = splitBlocks(text);
+  // Punctuation goes before a citation (spec §10.3), however the model wrote it.
+  const blocks = splitBlocks(placeCitations(text));
   return (
     <div className="md">
       {blocks.map((block, i) => (
@@ -68,8 +70,15 @@ export function splitBlocks(text: string): string[] {
 
 function Link({ href, children }: ComponentProps<"a">) {
   if (!href) return <span className="md-unsafe-link">{children}</span>;
+  // A citation (its words are its own site and page) is drawn small, as a source (§10.3).
+  const cite = typeof children === "string" && isCitation(children, href);
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      {...(cite ? { className: "cite", title: href } : {})}
+    >
       {children}
     </a>
   );

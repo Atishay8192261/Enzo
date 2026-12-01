@@ -8,6 +8,7 @@ import type {
   GoalsClient,
   HelpersClient,
   ImagesClient,
+  LibraryClient,
   MemoryClient,
   PeopleClient,
   PrivacyClient,
@@ -156,7 +157,8 @@ export type Client = ChatClient &
   PeopleClient &
   HelpersClient &
   WorkflowsClient &
-  ImagesClient;
+  ImagesClient &
+  LibraryClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
@@ -326,6 +328,24 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       name: options?.name ?? null,
       stripped: [],
     })),
+    library: mock(async () => ({ items: [], folder: "~/Enzo" })),
+    file: mock(async () => new Blob(["x"])),
+    keepInLibrary: mock(async () => {
+      throw new Error("not in this test");
+    }),
+    libraryText: mock(async () => {
+      throw new Error("not in this test");
+    }),
+    removeFromLibrary: mock(async () => {
+      throw new Error("not in this test");
+    }),
+    uploadDocument: mock(async (_data: unknown, options: { name: string }) => ({
+      path: `Documents/${options.name}`,
+      name: options.name,
+      location: `~/Enzo/Documents/${options.name}`,
+      bytes: 4,
+      media_type: "application/pdf",
+    })),
     forgetMemory: mock(async () => {}),
     privacyRules: async () => [],
     removePrivacyRule: mock(async () => {}),
@@ -358,6 +378,8 @@ export interface ScreenOptions {
   terminal?: Partial<TerminalCapabilities>;
   /** The system clipboard's image, for Ctrl+V. */
   readClipboard?: () => Promise<{ bytes: Uint8Array; type: string } | null>;
+  /** Where "Save a copy" puts Library files. */
+  downloads?: string;
 }
 
 /** The app on a test screen, ready to type into. */
@@ -373,6 +395,7 @@ export async function screen(client: Client, options: ScreenOptions = {}): Promi
       healthEveryMs={options.healthEveryMs ?? 60_000}
       start={options.start ?? "fresh"}
       readClipboard={options.readClipboard ?? (async () => null)}
+      {...(options.downloads ? { downloads: () => options.downloads as string } : {})}
     />,
     {
       width: options.width ?? 90,
