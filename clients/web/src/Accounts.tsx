@@ -1,12 +1,16 @@
 import {
   type AccountsClient,
   CHATGPT_USAGE_URL,
+  describeTelegram,
   GOOGLE_PERMISSIONS_URL,
+  localZone,
   methodName,
+  PAIR_CODE,
   signInWithChatGPT,
   signInWithGoogle,
+  type TelegramClient,
 } from "@enzo/chat";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import type { Disconnected, ProviderConnection, TelegramStatus } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 interface Notice {
@@ -25,6 +29,7 @@ const NAMES: Record<string, string> = {
   tavily: "Tavily",
   github: "GitHub",
   google: "Google",
+  telegram: "Telegram",
 };
 
 /** The gateway's message puts a link on its last line: show it as a link. */
@@ -51,9 +56,12 @@ const failure = (e: unknown): Notice => ({
 /** Connect your own provider accounts. Keys go straight to the gateway's vault, never back. */
 export function Accounts({
   client,
+  telegram,
   onChange,
 }: {
   client: AccountsClient;
+  /** Pairing and deliveries for the user's Telegram bot (ADR 0046). */
+  telegram?: TelegramClient;
   /** Called after an account action succeeds, so the app can reload which models are usable. */
   onChange?: () => void;
 }) {
@@ -200,6 +208,7 @@ export function Accounts({
                   >
                     {c.method === "chatgpt" || c.method === "google" ? "Sign out" : "Disconnect"}
                   </button>
+                  {c.provider === "telegram" && telegram && <TelegramPairing client={telegram} />}
                 </span>
               ) : c.methods.includes("google") ? (
                 <>
@@ -235,6 +244,12 @@ export function Accounts({
                   )}
                   <KeyForm
                     provider={c.provider}
+                    {...(c.provider === "telegram"
+                      ? {
+                          label: "Telegram bot token",
+                          placeholder: "Paste the token from @BotFather",
+                        }
+                      : {})}
                     disabled={busy !== null}
                     onSubmit={(key) =>
                       run(c.provider, async () => {
@@ -302,6 +317,71 @@ export function signedOut(provider: string, out: Disconnected): Notice {
     error: true,
     link: signIn.link,
   };
+}
+
+/** The bot is connected: pair the user's Telegram account, and choose where reports go. */
+function TelegramPairing({ client }: { client: TelegramClient }) {
+  const [status, setStatus] = useState<TelegramStatus | null>(null);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const act = async (work: () => Promise<TelegramStatus>) => {
+    setError(null);
+    try {
+      setStatus(await work());
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  useEffect(() => {
+    client.telegram().then(setStatus, (e: unknown) => {
+      setError(e instanceof Error ? e.message : String(e));
+    });
+  }, [client]);
+  if (status === null) return null;
+  return (
+    <div className="telegram">
+      <p className="muted" style={{ whiteSpace: "pre-line" }}>
+        {describeTelegram(status)}
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {!status.paired && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const typed = code.trim();
+            setCode("");
+            if (PAIR_CODE.test(typed)) void act(() => client.pairTelegram(typed, localZone()));
+            else setError("The code is the six digits your bot sent you.");
+          }}
+        >
+          <input
+            aria-label="Telegram pairing code"
+            placeholder="Code from your bot"
+            inputMode="numeric"
+            autoComplete="off"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+          />
+          <button type="submit" disabled={!code.trim()}>
+            Pair
+          </button>
+        </form>
+      )}
+      {status.paired && (
+        <label>
+          <input
+            type="checkbox"
+            checked={status.deliver}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void act(() => client.telegramDeliver(on));
+            }}
+          />{" "}
+          Send reminders and reports to Telegram too
+        </label>
+      )}
+    </div>
+  );
 }
 
 function KeyForm({

@@ -5,6 +5,7 @@ import type {
   GoalsClient,
   ImagesClient,
   LibraryClient,
+  TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import type { AgentEvent, Card, Goal, LibraryItem } from "@enzo/sdk";
@@ -27,7 +28,8 @@ type Client = ChatClient &
   ImagesClient &
   FilesClient &
   LibraryClient &
-  GoalsClient;
+  GoalsClient &
+  TelegramClient;
 
 async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
@@ -43,6 +45,18 @@ const DONE = {
   failure: null,
   plan: false,
   usage: NO_USAGE,
+};
+
+const TELEGRAM = {
+  connected: false,
+  state: "off" as const,
+  bot: null,
+  paired: false,
+  owner: null,
+  deliver: true,
+  waiting: [],
+  last_contact: null,
+  problem: null,
 };
 
 function client(overrides: Partial<Client> = {}): Client {
@@ -86,6 +100,10 @@ function client(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     goals: vi.fn(async () => ({ goals: [], file: null })),
+    telegram: vi.fn(async () => TELEGRAM),
+    pairTelegram: vi.fn(none),
+    unpairTelegram: vi.fn(none),
+    telegramDeliver: vi.fn(none),
     ...overrides,
   } as Client;
 }

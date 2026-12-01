@@ -15,6 +15,7 @@ import {
   type LibraryClient,
   STEP_MARK,
   stepLine,
+  type TelegramClient,
   useChat,
   userText,
   withAttached,
@@ -108,7 +109,13 @@ export const CANT_SEE =
 export function App({
   client,
 }: {
-  client: ChatClient & AccountsClient & ImagesClient & FilesClient & LibraryClient & GoalsClient;
+  client: ChatClient &
+    AccountsClient &
+    ImagesClient &
+    FilesClient &
+    LibraryClient &
+    GoalsClient &
+    TelegramClient;
 }) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, stop } = useChat(
     client,
@@ -280,7 +287,7 @@ export function App({
       {panel && (
         <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
           {panel === "accounts" && (
-            <Accounts client={client} onChange={() => void refreshBrains()} />
+            <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
           )}
           {panel === "library" && <Library client={client} />}
           {panel === "goals" && <Goals client={client} />}

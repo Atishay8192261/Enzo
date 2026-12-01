@@ -18,6 +18,7 @@ import {
   type Start,
   signInWithChatGPT,
   signInWithGoogle,
+  type TelegramClient,
   useChat,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -235,6 +236,7 @@ export function App({
     PrivacyClient &
     HelpersClient &
     WorkflowsClient &
+    TelegramClient &
     ImagesClient &
     LibraryClient;
   memory: ConversationMemory;
