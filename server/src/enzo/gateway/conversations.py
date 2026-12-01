@@ -29,6 +29,7 @@ from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ApprovalError, ConversationInfo, ConversationKind
+from enzo.tools.focus import focused
 from enzo.tools.registry import ToolRegistry
 
 
@@ -184,7 +185,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 ApprovalOut(
                     id=r.id,
                     tool=r.tool,
-                    arguments=r.arguments,
+                    arguments=s.registry.shown_arguments(r.tool, r.arguments),
                     summary=r.summary,
                     detail=r.detail,
                     privacy=r.privacy or [],
@@ -212,7 +213,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         took = {t.call_id: t.latency_ms for t in await s.store.tool_calls(conversation_id)}
         origins = await s.store.origins(conversation_id)
         history = await s.store.history(conversation_id)
-        shown = [_shown(m, s.registry, took) for m in history]
+        shown = _shown_all(history, s.registry, took)
         for i, origin in origins.items():
             # A scheduled run, a watch, a helper's brief or helpers' reports: not the user typing.
             shown[i]["origin"] = origin
@@ -337,6 +338,15 @@ SUMMARIZED = (
 NOT_SUMMARIZED = "Couldn't summarize older messages this time, so this reply read the whole chat."
 
 
+def _shown_all(
+    history: list[Message], registry: ToolRegistry, took: dict[str, float]
+) -> list[dict[str, Any]]:
+    # Every tool the chat could have been offered, ``load_tools`` too: each step reads as it
+    # did live (ADR 0040).
+    everything = focused(registry, list(registry.toolboxes()))
+    return [_shown(m, everything, took) for m in history]
+
+
 def _shown(message: Message, registry: ToolRegistry, took: dict[str, float]) -> dict[str, Any]:
     """A stored message for the chat: each tool call carries its step in plain words (#40)
     and how long it took (#49)."""
@@ -371,7 +381,7 @@ def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEve
             data = {
                 "id": r.id,
                 "tool": r.tool,
-                "arguments": r.arguments,
+                "arguments": r.arguments if r.shown is None else r.shown,
                 "summary": r.summary,
                 "detail": r.detail,
                 "privacy": list(r.privacy),

@@ -7,7 +7,14 @@ from collections.abc import AsyncIterator, Sequence
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from enzo.agent.history import MOVED_ON, NEVER_ANSWERED, close_open_calls, open_calls, repair
+from enzo.agent.history import (
+    MOVED_ON,
+    NEVER_ANSWERED,
+    close_open_calls,
+    not_run,
+    open_calls,
+    repair,
+)
 from enzo.agent.loop import TurnDone, run_turn
 from enzo.brain import Message, ProviderConnectionError, TextDelta, ToolCall, ToolResult, ToolSpec
 from enzo.brain.fake import ScriptedBrain
@@ -146,7 +153,7 @@ def test_open_calls_at_the_end_are_closed_as_not_run() -> None:
     assert open_calls(history) == (CALL,)
     closing = close_open_calls(history)
     assert closing == Message.tool(
-        ToolResult(call_id="c1", name="delete_file", content=MOVED_ON, is_error=True)
+        ToolResult(call_id="c1", name="delete_file", content=not_run(MOVED_ON), is_error=True)
     )
     assert close_open_calls([*history, closing]) is None
     check_history([*history, closing, Message.user("never mind")])
@@ -164,8 +171,10 @@ def test_a_chat_broken_before_the_fix_is_repaired_when_sent() -> None:
     fixed = repair(broken)
     check_history(fixed)
     assert fixed[2] == Message.tool(
-        ToolResult(call_id="c1", name="delete_file", content=NEVER_ANSWERED, is_error=True),
-        ToolResult(call_id="c2", name="read_file", content=NEVER_ANSWERED, is_error=True),
+        ToolResult(
+            call_id="c1", name="delete_file", content=not_run(NEVER_ANSWERED), is_error=True
+        ),
+        ToolResult(call_id="c2", name="read_file", content=not_run(NEVER_ANSWERED), is_error=True),
     )
     assert fixed[3:] == broken[2:]
 
@@ -183,7 +192,9 @@ def test_repair_completes_a_partly_answered_reply_in_one_message() -> None:
     assert len(fixed) == len(history)
     assert fixed[2].parts == (
         answered,
-        ToolResult(call_id="c1", name="delete_file", content=NEVER_ANSWERED, is_error=True),
+        ToolResult(
+            call_id="c1", name="delete_file", content=not_run(NEVER_ANSWERED), is_error=True
+        ),
     )
 
 

@@ -181,3 +181,17 @@ async def test_the_service_offers_the_chat_what_it_loaded_across_turns(store: St
     assert offered(brain, 2) == ["step", LOAD_TOOLS, "boom"]  # loaded in this chat: kept
     assert offered(brain, 2) == offered(brain, 1)
     assert offered(brain, 3) == ["step", LOAD_TOOLS]  # another chat starts with the core
+
+
+async def test_a_reopened_chat_names_the_load_step_as_the_live_chat_did(store: Store) -> None:
+    """The load step reads the same after reopening as it did live, never as a generic step."""
+    brain = ScriptedBrain([calls(load("extra", "mail")), Message.assistant("ready")])
+    svc = ConversationService(store, make_router(brain), boxed())
+    async with client(svc) as c:
+        chat = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{chat}/turns", json={"message": "go"})).text)
+        live = [d["label"] for k, d in got if k == "tool_started"]
+        stored = (await c.get(f"/conversations/{chat}/messages")).json()
+    shown = [p["label"] for m in stored for p in m["parts"] if p["type"] == "tool_call"]
+    assert live == ["Getting ready to work with extra and mail"]
+    assert shown == live
