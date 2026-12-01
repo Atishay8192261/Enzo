@@ -155,6 +155,58 @@ class ContextConfig(_Strict):
         )
 
 
+type MediaKind = Literal["image", "video"]
+type MediaApi = Literal["openai-images", "xai-images", "xai-videos", "openai-videos"]
+type Quality = Literal["low", "medium", "high"]
+type Shape = Literal["square", "portrait", "landscape"]
+
+
+class TokenRates(_Strict):
+    """USD per 1M tokens, for a maker that bills by token (OpenAI images)."""
+
+    text_input: float = Field(ge=0)
+    image_input: float = Field(ge=0)
+    image_output: float = Field(ge=0)
+
+
+class MediaPricing(_Strict):
+    """What one image or one second of video costs, as the provider publishes it (ADR 0045).
+
+    ``per_image`` / ``flat_per_image`` / ``per_second`` give the cost shown before a paid
+    generation; ``token_rates`` turn the reply's usage into what it really cost. A maker the
+    provider reports the exact cost for (xAI's ``cost_in_usd_ticks``) records that instead.
+    """
+
+    source: str = Field(min_length=1)
+    per_image: dict[Quality, dict[Shape, float]] | None = None
+    flat_per_image: float | None = Field(default=None, ge=0)
+    per_second: float | None = Field(default=None, ge=0)
+    token_rates: TokenRates | None = None
+
+
+class MediaConfig(_Strict):
+    """A way to make images or videos with the user's own account (ADR 0045)."""
+
+    kind: MediaKind
+    api: MediaApi
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    base_url: str | None = None
+    api_key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
+    recommended: bool = False
+    #: False: the provider has no such API now; ``note`` says why (never offered, never called).
+    available: bool = True
+    note: str | None = None
+    #: None: no confirmed price, so the cost is unknown (never 0).
+    pricing: MediaPricing | None = None
+
+
+class MediaSection(_Strict):
+    #: The daily spending limit for images and videos, in USD, until the user sets their own.
+    daily_usd: float | None = Field(default=2.0, ge=0)
+    models: dict[BrainName, MediaConfig] = Field(default_factory=dict)
+
+
 class RoutingConfig(_Strict):
     #: Tier for any task not listed in ``tasks``.
     default: Tier = "balanced"
@@ -168,6 +220,8 @@ class BrainsConfig(_Strict):
     context: ContextConfig = Field(default_factory=ContextConfig)
     #: How models see images, by profile name; each brain names its profile (or none).
     vision: dict[str, VisionConfig] = Field(default_factory=dict)
+    #: Image and video makers (ADR 0045).
+    media: MediaSection = Field(default_factory=MediaSection)
 
     @model_validator(mode="after")
     def _vision_profiles_exist(self) -> Self:

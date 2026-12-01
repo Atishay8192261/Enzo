@@ -8,6 +8,7 @@ import type {
   GoalsClient,
   HelpersClient,
   ImagesClient,
+  MediaClient,
   MemoryClient,
   PeopleClient,
   PrivacyClient,
@@ -22,6 +23,7 @@ import type {
   ConversationUsage,
   GatewayEvent,
   Helper,
+  MediaOverview,
   ProviderConnection,
   Usage,
   WorkflowRun,
@@ -55,6 +57,54 @@ export const BRAINS: Brain[] = [
     available: false,
   },
 ];
+
+export const MEDIA: MediaOverview = {
+  spent_today_usd: 0.053,
+  limit_usd: 2,
+  limit_chosen: false,
+  made_today: 1,
+  unknown_costs_today: 0,
+  makers: [
+    {
+      name: "openai-image",
+      kind: "image",
+      provider: "openai",
+      account: "OpenAI",
+      model: "gpt-image-2",
+      recommended: true,
+      available: true,
+      connected: true,
+      note: null,
+      price: "$0.053 an image (medium quality, square)",
+    },
+    {
+      name: "openai-video",
+      kind: "video",
+      provider: "openai",
+      account: "OpenAI",
+      model: "sora-2",
+      recommended: false,
+      available: false,
+      connected: true,
+      note: "shut down",
+      price: null,
+    },
+  ],
+  recent: [
+    {
+      kind: "image",
+      account: "OpenAI",
+      model: "gpt-image-2",
+      prompt: "a fox",
+      started_at: "2026-12-01T10:00:00Z",
+      outcome: "made",
+      cost_usd: 0.053,
+      estimated_usd: 0.053,
+      path: "Images/fox.png",
+      error: null,
+    },
+  ],
+};
 
 export const CONVERSATION: Conversation = { id: "c1", kind: "main", title: null, brain: null };
 
@@ -153,6 +203,7 @@ export type Client = ChatClient &
   PrivacyClient &
   ScheduleClient &
   GoalsClient &
+  MediaClient &
   PeopleClient &
   HelpersClient &
   WorkflowsClient &
@@ -287,6 +338,12 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     deleteConversation: mock(async () => {}),
     memories: async () => ({ memories: [], file: "~/Enzo/Memory.md" }),
     goals: async () => ({ goals: [], file: "~/Enzo/Goals.md" }),
+    media: async () => MEDIA,
+    setMediaLimit: mock(async (usd: number | null) => ({
+      ...MEDIA,
+      limit_usd: usd,
+      limit_chosen: true,
+    })),
     people: async () => ({ people: [], file: "~/Enzo/People.md" }),
     person: mock(async () => {
       throw new Error("no person");

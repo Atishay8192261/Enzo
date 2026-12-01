@@ -1,6 +1,6 @@
 import { type FilesClient, fileSize } from "@enzo/chat";
 import type { DeliveredFile } from "@enzo/sdk";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * The files a reply made, under it, each ready to save (spec §3 step 7, §10.3; ADR 0038).
@@ -31,6 +31,7 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
       <ul className="files" aria-label="Files">
         {files.map((f) => (
           <li key={f.path}>
+            {shows(f.media_type) && <Preview file={f} client={client} />}
             <button
               type="button"
               className="file"
@@ -56,4 +57,50 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
       )}
     </>
   );
+}
+
+/** Pictures and videos Enzo made are shown in the chat, not only offered to save (ADR 0045). */
+const SHOWN = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "video/mp4",
+  "video/webm",
+]);
+
+export function shows(mediaType: string): boolean {
+  return SHOWN.has(mediaType);
+}
+
+/** The file, fetched through the gateway with the token, shown from a local blob link. */
+function Preview({ file, client }: { file: DeliveredFile; client: FilesClient }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let made: string | null = null;
+    let live = true;
+    client
+      .file(file.path)
+      .then((blob) => {
+        if (!live) return;
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [client, file.path]);
+  if (failed) return null; // the save button below still says what went wrong
+  if (!url)
+    return <div className="preview loading" role="status" aria-label={`Loading ${file.name}`} />;
+  if (file.media_type.startsWith("video/")) {
+    // biome-ignore lint/a11y/useMediaCaption: a video Enzo made has no captions to offer
+    return <video className="preview" src={url} controls aria-label={file.name} />;
+  }
+  return <img className="preview" src={url} alt={file.name} />;
 }

@@ -9,6 +9,7 @@ import {
   type GoalsClient,
   type HelpersClient,
   type ImagesClient,
+  type MediaClient,
   type MemoryClient,
   type PeopleClient,
   type PrivacyClient,
@@ -216,6 +217,7 @@ export function App({
     MemoryClient &
     ScheduleClient &
     GoalsClient &
+    MediaClient &
     PeopleClient &
     PrivacyClient &
     HelpersClient &

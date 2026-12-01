@@ -198,6 +198,48 @@ describe("App", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows a picture Enzo made in the reply, fetched with the token (ADR 0045)", async () => {
+    const file = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    const client = fakeClient({
+      file,
+      messages: async (): Promise<StoredMessage[]> => [
+        { role: "user", parts: [{ type: "text", text: "draw a fox" }] },
+        {
+          role: "assistant",
+          parts: [{ type: "text", text: "Here it is." }],
+          files: [
+            {
+              path: "Images/fox.png",
+              name: "fox.png",
+              location: "~/Enzo/Images/fox.png",
+              bytes: 2048,
+              media_type: "image/png",
+            },
+            {
+              path: "notes/a.md",
+              name: "a.md",
+              location: "~/Enzo/notes/a.md",
+              bytes: 10,
+              media_type: "text/markdown",
+            },
+          ],
+        },
+      ],
+    });
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:fox", revokeObjectURL: vi.fn() }),
+    );
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={client} />);
+    const picture = await screen.findByRole("img", { name: "fox.png" });
+    expect(picture.getAttribute("src")).toBe("blob:fox");
+    expect(file).toHaveBeenCalledWith("Images/fox.png");
+    expect(file).not.toHaveBeenCalledWith("notes/a.md"); // only pictures and videos are shown
+    expect(screen.getByRole("button", { name: "Save fox.png" })).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it("says plainly when a file could not be saved", async () => {
     const client = fakeClient({
       file: vi.fn(async () => {

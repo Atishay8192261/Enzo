@@ -77,6 +77,9 @@ export type FilesClient = Pick<GatewayClient, "file">;
 /** The user's goals (spec §6.4): the open ones and the closed ones, with their evidence. */
 export type GoalsClient = Pick<GatewayClient, "goals">;
 
+/** Images and videos: today's spending and the daily limit (ADR 0045). */
+export type MediaClient = Pick<GatewayClient, "media" | "setMediaLimit">;
+
 /** The people in the user's life and what they track (spec §6.4, ADR 0036). */
 export type PeopleClient = Pick<GatewayClient, "people" | "person" | "tracked">;
 

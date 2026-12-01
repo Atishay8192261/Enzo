@@ -256,3 +256,60 @@ patch = 28
 max_patches = 1568
 multiplier = 2.0
 source = "platform.kimi.ai vision guide, via search (not reachable from the build machine): kimi-k3.1-pro and kimi-k3 understand images (JPEG, PNG, GIF, WebP, ...), request body under 100 MB; Kimi help center: about 1,024 tokens per image (counted high here), read 2026-11-26"
+
+# ---------- Media: images and videos made with the user's own accounts (ADR 0045) ----------
+# Each costs money on the user's account: the price comes from the provider's page on the date in
+# `source` (no confirmed price: cost unknown). Before each one the user sees the cost and says yes.
+
+[media]
+daily_usd = 2.00  # the daily spending limit until the user sets their own (/media limit)
+
+[media.models.openai-image]
+kind = "image"
+api = "openai-images"
+provider = "openai"
+model = "gpt-image-2"
+api_key_env = "OPENAI_API_KEY"
+recommended = true
+note = "OpenAI's image model with published per-image prices (GPT-Image-2.6 prices are per token only)"
+
+[media.models.openai-image.pricing]
+source = "https://developers.openai.com/api/docs/guides/image-generation.md (Historical output costs: GPT-Image-2 per image by quality and size) and /api/docs/pricing.md (gpt-image-2: text input $5, image input $8, image output $30 per 1M tokens), read 2026-11-30"
+per_image = { low = { square = 0.006, portrait = 0.005, landscape = 0.005 }, medium = { square = 0.053, portrait = 0.041, landscape = 0.041 }, high = { square = 0.211, portrait = 0.165, landscape = 0.165 } }
+token_rates = { text_input = 5.00, image_input = 8.00, image_output = 30.00 }
+
+[media.models.grok-image]
+kind = "image"
+api = "xai-images"
+provider = "xai"
+base_url = "https://api.x.ai/v1"
+model = "grok-imagine-image-2.0"
+api_key_env = "XAI_API_KEY"
+recommended = true
+
+[media.models.grok-image.pricing]
+source = "https://docs.grok.com/developers/pricing.md and /developers/models/grok-imagine-image-2.0.md ($0.04 per image), read 2026-11-30; the reply reports the exact cost (usage.cost_in_usd_ticks)"
+flat_per_image = 0.04
+
+[media.models.grok-video]
+kind = "video"
+api = "xai-videos"
+provider = "xai"
+base_url = "https://api.x.ai/v1"
+model = "grok-imagine-video-1.5-lite"
+api_key_env = "XAI_API_KEY"
+recommended = true
+note = "xAI's lowest price per second, recommended for simple videos (docs.grok.com video generation guide, read 2026-11-30)"
+
+[media.models.grok-video.pricing]
+source = "https://docs.grok.com/developers/models/grok-imagine-video-1.5-lite.md ($0.020 per second), read 2026-11-30; the result reports the exact cost (usage.cost_in_usd_ticks)"
+per_second = 0.020
+
+[media.models.openai-video]
+kind = "video"
+api = "openai-videos"
+provider = "openai"
+model = "sora-2"
+api_key_env = "OPENAI_API_KEY"
+available = false
+note = "OpenAI shut down Sora 2 and its Videos API on 2026-09-24, with no replacement (developers.openai.com/api/docs/guides/video-generation.md, read 2026-11-30)"
