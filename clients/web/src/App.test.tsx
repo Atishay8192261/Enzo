@@ -536,7 +536,7 @@ describe("App", () => {
       target: { value: "fake-xai-000000000000" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await screen.findByText("Connected xai.");
+    await screen.findByText("Connected xAI.");
     await waitFor(() => expect(brains).toHaveBeenCalledTimes(2)); // startup + after connecting
   });
 

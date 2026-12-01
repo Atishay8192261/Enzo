@@ -125,7 +125,7 @@ describe("Accounts", () => {
     fireEvent.change(field, { target: { value: `  ${KEY}\n` } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(field.value).toBe("");
-    await screen.findByText("Connected xai.");
+    await screen.findByText("Connected xAI.");
     expect(client.connect).toHaveBeenCalledWith("xai", KEY);
     await waitFor(() => expect(screen.queryByLabelText("xai API key")).toBeNull());
     expect(document.body.textContent).not.toContain(KEY);
@@ -154,10 +154,10 @@ describe("Accounts", () => {
     await screen.findByText(/Connected \(API key, since 2026-11-17\)/);
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "anthropic: anthropic rejected this key",
+      "Anthropic: anthropic rejected this key",
     );
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    await screen.findByText("Disconnected anthropic. Its API key was deleted from this computer.");
+    await screen.findByText("Disconnected Anthropic. Its API key was deleted from this computer.");
     expect(client.disconnect).toHaveBeenCalledWith("anthropic");
     await screen.findByLabelText("anthropic API key");
   });
