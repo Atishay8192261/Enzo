@@ -1184,8 +1184,7 @@ export function workflowsReply(workflows: Workflow[], runs: WorkflowRun[]): Repl
   }
   lines.push(
     "",
-    "Or just ask Enzo, like “compare these kettles: …”. /runs shows a run's steps;",
-    "/workflows stop stops one.",
+    "Or just ask Enzo, like “compare these kettles: …”. /runs shows a run's steps; /workflows stop stops one.",
   );
   return lines.join("\n");
 }

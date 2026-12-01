@@ -8,6 +8,7 @@ import {
   scheduledReply,
   trackedReply,
   watchesReply,
+  workflowsReply,
 } from "./commands.ts";
 import { Picker } from "./Picker.tsx";
 import {
@@ -44,6 +45,21 @@ describe("empty lists", () => {
         expect(line).toMatch(/[.:”)]$/); // each line ends a sentence
       }
     }
+    const flow = {
+      name: "compare-products",
+      title: "Compare products",
+      version: 1,
+      about: "Compares product pages.",
+      usage: "/run compare-products <links>",
+      needs: null,
+    };
+    const footer =
+      String(workflowsReply([flow] as never, []))
+        .split("\n")
+        .at(-1) ?? "";
+    expect(footer).toBe(
+      "Or just ask Enzo, like “compare these kettles: …”. /runs shows a run's steps; /workflows stop stops one.",
+    );
   });
 });
 
