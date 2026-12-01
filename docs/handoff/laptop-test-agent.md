@@ -563,3 +563,12 @@ test commands ask with their exact text; the commit card shows the message and f
 pushed. Ask it to read `~/.ssh/config` or `../x`: refused. `/projects add ~` and `/projects add ~/Library`: refused. Start
 a long test run and press Esc: it stops within seconds and nothing keeps running (`ps`). The sidebar shows "telegram · bot".
 
+### Decks, documents by meaning, web polish (ADR 0047)
+
+Make a deck ("make a 4-slide deck about my trip with speaker notes"), open it in PowerPoint or Keynote (layout, notes).
+"change slide 3 to …", reopen, check. Save it in PowerPoint, then ask for another edit: Enzo refuses and offers a new file.
+Drop a PDF, then in a new chat ask about its content in other words: the answer cites "Library: “Title” (~/Enzo/…)".
+`/library` with a meaning-only query. On an Intel Mac (embeddings off) the Library says "searched by words only".
+Web Accounts: raise and lower the media limit (raising asks), add then remove a code project; approve a code edit and
+check the colored diff at phone width.
+

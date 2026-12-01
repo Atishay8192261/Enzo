@@ -273,7 +273,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -347,6 +347,20 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `--no-ext-diff --no-textconv`; commit only the named files; no push (a pushing command is refused).
 - Stop cancels a running step too (`_execute` runs under `_stoppable`): the command's group is killed, the step "stopped".
 - `methodName(method, provider)`: a Telegram token reads "bot".
+- Approval cards show `ApprovalRequest.shown` / `ToolRegistry.shown_arguments`: fields kept out of the brain's schema
+  (`SkipJsonSchema`, Enzo's own pins) are hidden from people and kept in the stored approval.
+- Closed open calls store `ToolError(error="not_run")` (`enzo.agent.history.not_run`): reopened chats say "not run", never
+  "failed".
+- Web Accounts also holds "Images and videos" (`Media.tsx`; raising asks via `limitAsks`) and "Code projects"
+  (`Projects.tsx`). Diff and money helpers live in `@enzo/chat` (`isDiff`, `diffLine`, `dollarWords`, `reasonOf`). The
+  terminal says the model and account only in the status bar; reply text never breaks a sentence across lines.
+- Library search by meaning (ADR 0047, migration 0022): `library` chunks are untrusted. `Library(engine, folder, index=…)`
+  attaches itself to the index; `Library.refresh` re-reads changed files (stamp, then SHA-256); `Library.check` verifies
+  each hit. Recall names documents only (`find(..., outside=True)`). Tests: `tests/library/test_meaning.py`
+  (`ConceptEmbedder`, unique folder per test).
+- Decks (`enzo.documents.deck`, python-pptx 1.0.2): slides numbered as PowerPoint shows them (title slide = 1). When
+  widening layouts, read every placeholder's left/top/width/height before setting any. Tests open files with python-pptx;
+  LibreOffice (`soffice --headless --convert-to pdf`) renders them for a visual check.
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
@@ -466,7 +480,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Library, goals view, cards, citations, other chats, document reading (spec §10.2/§10.3/§7.2.2, ADR 0042, migration
   0018): delivered files kept in a Library (web panel, `/library`), web Goals panel, `show_card` cards (web + terminal),
   citations `[site/path](url)`, list/read other chats only on the user's own turn (fenced), read PDF/Word (outside the
-  Enzo folder asks first), CSV sheets and script-free HTML pages. Left: library search by words only, no decks.
+  Enzo folder asks first), CSV sheets and script-free HTML pages.
 - [x] Word and PDF documents (decision 2026-11-30, ADR 0044): made from blocks, edited by block number (versions kept;
   files changed outside Enzo never rewritten), Markdown → .docx/.pdf; same "documents" toolbox as reading.
 - [x] Images and videos (decision 2026-11-30, ADR 0045, migration 0019): images via the user's OpenAI (gpt-image-2) or xAI
@@ -479,4 +493,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`/telegram deliver off`); exactly-once updates; `enzo doctor` line. Real bot untested.
 - [x] Coding, minimal (decision 2026-11-30, ADR 0041): granted project folders, search/read, edits with a diff card,
   tests through `run_command`, git status/diff/commit (no push), `fix-code` playbook, `/projects`. Stop now ends a running step.
+- [x] Library documents in search by meaning + PowerPoint decks (spec §6.3, §7.2.2, ADR 0047, migration 0022): hybrid
+  Library search, documents cited from `search_past_chats`, recall names related documents only; make/edit by slide/read
+  .pptx. Polish: web diffs, web Projects and media limit, internal pins hidden, reopened-chat step words, "not run".
 - Then continue in the order of the spec §17 checklist.
