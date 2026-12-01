@@ -91,7 +91,7 @@ function loginNote(c: ProviderConnection): string {
 export function accountName(c: ProviderConnection): string {
   if (c.method === "chatgpt") return `ChatGPT plan${c.label ? ` (${c.label})` : ""}`;
   if (c.method === "google") return `Google${c.label ? ` (${c.label})` : ""}`;
-  return `${c.provider} · ${methodName(c.method)}`;
+  return `${c.provider} · ${methodName(c.method, c.provider)}`;
 }
 
 function modelNote(b: Brain): string {

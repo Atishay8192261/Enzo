@@ -1,6 +1,6 @@
 import { type ChatGPTSignInStatus, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { describeConnection, signInWithChatGPT, signInWithGoogle } from "./accounts.ts";
+import { describeConnection, methodName, signInWithChatGPT, signInWithGoogle } from "./accounts.ts";
 
 const base: ProviderConnection = {
   provider: "anthropic",
@@ -42,6 +42,20 @@ describe("accounts", () => {
     expect(describeConnection(search)).toBe(
       "tavily: not connected: /login tavily · optional: raises web search limits (search works without it)",
     );
+  });
+
+  it("calls a connected Telegram token the bot, not an API key", () => {
+    const bot = {
+      ...base,
+      provider: "telegram",
+      connected: true,
+      method: "api_key",
+      models: [],
+      purpose: "your own Telegram bot",
+    };
+    expect(describeConnection(bot)).toBe("telegram: connected (bot) · your own Telegram bot");
+    expect(methodName("api_key", "telegram")).toBe("bot");
+    expect(methodName("api_key", "xai")).toBe("API key");
   });
 });
 

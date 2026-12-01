@@ -28,7 +28,7 @@ export const GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/connections"
 /** One plain line per provider: state, how to fix it, and which models it unlocks. */
 export function describeConnection(c: ProviderConnection): string {
   const how = [
-    methodName(c.method),
+    methodName(c.method, c.provider),
     c.label,
     c.connected_at ? `since ${c.connected_at.slice(0, 10)}` : null,
   ]
@@ -44,7 +44,9 @@ export function describeConnection(c: ProviderConnection): string {
   return `${c.provider}: ${state} · ${unlocks}`;
 }
 
-export function methodName(method: string | null): string {
+/** How an account was connected, in words; a Telegram bot token is the bot itself. */
+export function methodName(method: string | null, provider?: string): string {
+  if (provider === "telegram" && method === "api_key") return "bot";
   if (method === "api_key") return "API key";
   if (method === "chatgpt") return "ChatGPT plan";
   if (method === "google") return "Google sign-in";

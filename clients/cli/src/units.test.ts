@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { lastCodeBlock } from "./clipboard.ts";
 import { COMMAND_LIST, echoOf } from "./commands.ts";
-import { suggest } from "./complete.ts";
+import { accountName, suggest } from "./complete.ts";
 import { urlsOnTheirOwnLines } from "./links.ts";
 import { expand, normalize, shouldCollapse, tagFor } from "./paste.ts";
 import { BRAINS, CONNECTIONS } from "./testing.tsx";
@@ -129,5 +129,15 @@ describe("long links (#56)", () => {
     expect(urlsOnTheirOwnLines(titled)).toEqual(titled);
     const cell = [span("Read "), span(url, true)];
     expect(urlsOnTheirOwnLines(cell, { tableCell: true })).toEqual(cell);
+  });
+});
+
+describe("account names in the sidebar", () => {
+  it("calls a Telegram token the bot, and other keys an API key", () => {
+    const [first] = CONNECTIONS;
+    if (!first) throw new Error("no fake connections");
+    const bot = { ...first, provider: "telegram", connected: true, method: "api_key" };
+    expect(accountName(bot)).toBe("telegram · bot");
+    expect(accountName({ ...bot, provider: "xai" })).toBe("xai · API key");
   });
 });
