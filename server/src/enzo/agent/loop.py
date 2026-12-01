@@ -219,8 +219,10 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 names = ", ".join(r.tool for r in pending)
                 yield turn.done("approval_pending", f"Waiting for your approval: {names}.", pending)
                 return
-            async for event in _execute(offered, unanswered, gates, decided, turn):
+            async for event in _execute(offered, unanswered, gates, decided, turn, stop):
                 yield event
+                if isinstance(event, TurnDone):
+                    return
             if checkpoint is not None:
                 await checkpoint(turn.progress())
             continue
@@ -358,6 +360,10 @@ def _over_budget(
 
 class _StoppedError(Exception):
     """The user pressed Stop while the brain was answering."""
+
+
+#: What the brain hears for a step the user stopped while it ran.
+STEP_STOPPED = "Stopped: the user stopped Enzo while this step ran; it did not finish."
 
 
 @asynccontextmanager
@@ -525,6 +531,7 @@ async def _execute(
     gates: Mapping[str, _Gate],
     decided: Mapping[str, bool],
     turn: _Turn,
+    stop: asyncio.Event | None = None,
 ) -> AsyncIterator[AgentEvent]:
     runnable: list[ToolCall] = []
     declined: dict[str, ToolOutcome] = {}
@@ -548,7 +555,16 @@ async def _execute(
     for call in runnable:
         if call.id not in unseen:
             yield ToolStarted(call, registry.activity(call))
-    ran = {o.call.id: o for o in await registry.execute_all(runnable)}
+    stopped = False
+    try:
+        # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
+        # so a command's whole process group is killed, and it is answered as stopped.
+        async with _stoppable(stop):
+            done = await registry.execute_all(runnable)
+    except _StoppedError:
+        stopped = True
+        done = [registry.not_executed(c, "stopped", STEP_STOPPED) for c in runnable]
+    ran = {o.call.id: o for o in done}
     outcomes = [ran.get(c.id) or declined[c.id] for c in calls]
     for outcome in outcomes:
         # What ran and how it went; never its arguments or result, which may be private (#48).
@@ -565,6 +581,8 @@ async def _execute(
             yield ToolFinished(outcome, registry.activity(outcome.call))
     turn.tool_outcomes.extend(outcomes)
     turn.messages.append(Message.tool(*(o.result for o in outcomes)))
+    if stopped:
+        yield turn.done("cancelled", "Stopped at your request.")
 
 
 #: How a step that did not work out is named in the report.
