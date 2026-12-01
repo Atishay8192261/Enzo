@@ -50,12 +50,15 @@ asks for `*.env` by default), and a folder boundary (OpenCode `external_director
    tests again; its check section asks for tests seen passing, the diff holding only the intended
    change, and saying what was and was not verified.
 5. **Terminal**: `/projects [add <folder> | remove <number>]`; a diff on any approval card is colored
-   (added green, removed red, hunks in the accent color), up to 30 lines.
+   (added green, removed red, hunks in the accent color), up to 30 lines. **Web**: the same diff on
+   the approval card (one line each, wrapped, added/removed also read out to screen readers), and a
+   "Code projects" section under Accounts (list, add a typed folder with the same guards, remove).
+   Cards never show Enzo's own pins (`seen`): fields kept out of the brain's schema are hidden from
+   people and kept in the stored approval.
 
 ## Later (not built)
 
-- Approve once per task (edits, plus a command allowlist), a "working in <project>" sign, a diff view
-  in the web app, diffs shown under steps, push with the remote and branch on the card, coding evals.
+- Approve once per task (edits, plus a command allowlist), a "working in <project>" sign, diffs shown under steps, push with the remote and branch on the card, coding evals.
 
 ## Consequences
 

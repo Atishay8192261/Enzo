@@ -5,6 +5,8 @@ import type {
   GoalsClient,
   ImagesClient,
   LibraryClient,
+  MediaClient,
+  ProjectsClient,
   TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -59,7 +61,19 @@ type Client = ChatClient &
   FilesClient &
   LibraryClient &
   GoalsClient &
-  TelegramClient;
+  TelegramClient &
+  ProjectsClient &
+  MediaClient;
+
+const MEDIA = {
+  spent_today_usd: 0,
+  limit_usd: 2,
+  limit_chosen: false,
+  made_today: 0,
+  unknown_costs_today: 0,
+  makers: [],
+  recent: [],
+};
 
 const TELEGRAM = {
   connected: false,
@@ -79,6 +93,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     pairTelegram: vi.fn(async () => TELEGRAM),
     unpairTelegram: vi.fn(async () => TELEGRAM),
     telegramDeliver: vi.fn(async () => TELEGRAM),
+    projects: vi.fn(async () => []),
+    grantProject: vi.fn(),
+    revokeProject: vi.fn(),
+    media: vi.fn(async () => MEDIA),
+    setMediaLimit: vi.fn(async () => MEDIA),
     uploadImage: vi.fn(async (_data: unknown, options?: { name?: string }) => ({
       id: "img_0123456789abcdef",
       media_type: "image/png",
@@ -374,6 +393,34 @@ describe("App", () => {
     expect(await screen.findByText("Sent.")).toBeDefined();
     expect(decide).toHaveBeenCalledWith("c1", "appr_1", true);
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
+  });
+
+  it("shows a code change's diff as a readable diff, added and removed lines marked", async () => {
+    const diff =
+      "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2";
+    const client = fakeClient({
+      send: () =>
+        events({
+          type: "approval_needed",
+          id: "appr_2",
+          tool: "edit_code",
+          summary: "Change app.py in app",
+          detail: diff,
+          arguments: { project: "app", path: "app.py" },
+          privacy: [],
+        }),
+    });
+    render(<App client={client} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "fix it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("region", { name: "Approval needed" });
+    const shown = within(card).getByLabelText("Changes");
+    const line = (kind: string) =>
+      [...shown.querySelectorAll(`.diff-line.${kind}`)].map((l) => l.textContent);
+    expect(line("added")).toEqual(["Added: +    return 2\n"]);
+    expect(line("removed")).toEqual(["Removed: -    return 1\n"]);
+    expect(line("hunk")).toEqual(["@@ -1,2 +1,2 @@\n"]);
+    expect(line("context")).toEqual([" def f():\n"]);
   });
 
   it("says when Enzo is using the browser, with a way to stop it (ADR 0027)", async () => {
