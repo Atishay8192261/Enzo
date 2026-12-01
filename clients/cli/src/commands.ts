@@ -906,8 +906,7 @@ export function privacyReply(rules: PrivacyRule[]): Reply {
   if (rules.length === 0) {
     return [
       "No privacy rules yet. Enzo still shares only what others need to act.",
-      "Tell Enzo a rule, like “don't mention my health to anyone” or",
-      "“in this chat never bring up work”.",
+      "Tell Enzo a rule, like “don't mention my health to anyone” or “in this chat never bring up work”.",
     ].join("\n");
   }
   const lines = ["Enzo never shares these with anyone outside this chat:"];
@@ -1036,8 +1035,7 @@ function watchLines(w: Watch): string[] {
 export function watchesReply(watches: Watch[]): Reply {
   if (watches.length === 0) {
     return [
-      "Enzo is not watching anything. Ask, like “tell me when the kettle on shop.example is",
-      "under $40” or “tell me when a new email from the airline arrives”.",
+      "Enzo is not watching anything. Ask, like “tell me when the kettle on shop.example is under $40” or “tell me when a new email from the airline arrives”.",
     ].join("\n");
   }
   const lines = ["Watches", ...watches.flatMap(watchLines)];
@@ -1060,8 +1058,7 @@ export function checkReply(c: WatchCheck): Reply {
 export function scheduledReply(all: Scheduled[], watches: Watch[] = []): Reply {
   if (all.length === 0 && watches.length === 0) {
     return [
-      "Nothing scheduled yet. Ask Enzo, like “remind me Friday at 9 to call mom” or",
-      "“every weekday at 8, check the weather and tell me”.",
+      "Nothing scheduled yet. Ask Enzo, like “remind me Friday at 9 to call mom” or “every weekday at 8, check the weather and tell me”.",
     ].join("\n");
   }
   const lines: string[] = [];
@@ -1228,8 +1225,7 @@ function personLine(p: Person): string {
 export function peopleReply({ people, file }: PeopleList): Reply {
   if (people.length === 0) {
     return [
-      "Enzo knows no one in your life yet. Tell it, like “my sister Priya is vegetarian”",
-      "or “Sam is my manager; his birthday is 2 June”.",
+      "Enzo knows no one in your life yet. Tell it, like “my sister Priya is vegetarian” or “Sam is my manager; his birthday is 2 June”.",
     ].join("\n");
   }
   const lines = ["People in your life"];
@@ -1282,8 +1278,8 @@ export function trackedReply(items: TrackedItem[], done = false): Reply {
     return done
       ? "Nothing settled yet."
       : [
-          "Nothing tracked. Tell Enzo, like “Sam borrowed my blue jacket” or “I'm waiting for",
-          "a refund from Acme”. /tracked done lists settled ones.",
+          "Nothing tracked. Tell Enzo, like “Sam borrowed my blue jacket” or “I'm waiting for a refund from Acme”.",
+          "/tracked done lists settled ones.",
         ].join("\n");
   }
   const lines = [done ? "Settled and dropped" : "What you're keeping track of"];

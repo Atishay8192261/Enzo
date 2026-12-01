@@ -174,7 +174,7 @@ describe("/scheduled and /cancel", () => {
   it("/scheduled with none says how to set one", async () => {
     await using s = await screen(fakeClient());
     await enter(s, "/scheduled");
-    await until(s, "Nothing scheduled yet. Ask Enzo, like “remind me Friday at 9 to call mom” or");
+    await until(s, "Nothing scheduled yet. Ask Enzo, like “remind me Friday at 9 to call mom”");
   });
 
   it("/scheduled shows reminders and tasks apart, a watch with its end", async () => {
