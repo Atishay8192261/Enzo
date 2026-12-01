@@ -18,6 +18,7 @@ def test_every_builtin_playbook_has_steps_checks_and_a_presentation() -> None:
     assert [s.name for s in skills] == [
         "book-a-table",
         "compare-prices",
+        "fix-code",
         "reply-to-email",
         "research-a-topic",
         "write-a-document",

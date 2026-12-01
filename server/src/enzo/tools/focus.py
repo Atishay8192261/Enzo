@@ -43,6 +43,9 @@ TOOLBOXES: dict[str, str] = {
     "workflows": "Built-in plans of several steps (compare products, inbox digest, check my pull "
     "requests): run or stop one",
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
+    "code": "The user's own code projects on this computer: grant a project folder, find, "
+    "search and read its files, change them (each change shown as a diff), run its tests or "
+    "build, git status, diff, log and commit",
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
     "google": "Gmail and Google Calendar: read, search, write and send email; read and change "
     "events",
@@ -61,6 +64,7 @@ _WORDS = {
     "helpers": "helpers",
     "workflows": "workflows",
     "privacy": "discretion rules",
+    "code": "your code projects",
     "github": "GitHub",
     "google": "Gmail and Calendar",
 }

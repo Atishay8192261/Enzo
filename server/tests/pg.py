@@ -11,7 +11,7 @@ from alembic.config import Config
 ADMIN_URL = os.environ.get("ENZO_TEST_ADMIN_URL", "postgresql://enzo:enzo@localhost:5432/postgres")
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 TABLES = (
-    "workflow_notices, workflow_steps, workflow_runs, hook_events, hooks, helper_notices, helpers, "
+    "projects, workflow_notices, workflow_steps, workflow_runs, hook_events, hooks, helper_notices, helpers, "
     "chunks, compactions, tracked_events, tracked_items, person_links, person_facts, "
     "person_aliases, people, goal_events, goal_steps, goals, job_runs, jobs, memories, approvals, "
     "tool_calls, brain_calls, messages, conversations"

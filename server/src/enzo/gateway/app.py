@@ -31,6 +31,7 @@ from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
+from enzo.coding import Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
@@ -48,6 +49,7 @@ from enzo.gateway.images import image_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.people import people_routes
 from enzo.gateway.privacy import privacy_routes
+from enzo.gateway.projects import project_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.watches import watch_routes
 from enzo.gateway.workflows import workflow_routes
@@ -59,7 +61,7 @@ from enzo.hooks.watcher import Watcher
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.memory import Memory
-from enzo.paths import data_dir
+from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
@@ -188,6 +190,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(file_routes(auth))
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
+    app.include_router(project_routes(auth))
     app.include_router(goal_routes(auth))
     app.include_router(people_routes(auth))
     app.include_router(scheduled_routes(auth))
@@ -244,6 +247,8 @@ async def _running(
             *in_toolbox("browser", browser_tools(browsers, images)),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
+            # The user's own code projects, each folder granted once (ADR 0041).
+            *in_toolbox("code", code_tools(_projects(app, store, cfg))),
         ],
         retain=outputs,
     )
@@ -398,6 +403,14 @@ def _browsers(cfg: Settings) -> Browsers:
     )
     browsers.recover()  # a browser left behind by a gateway that crashed
     return browsers
+
+
+def _projects(app: FastAPI, store: Store, cfg: Settings) -> Projects:
+    """Granted project folders; Enzo's own folders are never one."""
+    app.state.projects = projects = Projects(
+        store.engine, own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir())
+    )
+    return projects
 
 
 def _desktops(cfg: Settings, config: BrainsConfig, notify: Notify) -> Desktops | None:
