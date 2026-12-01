@@ -79,6 +79,8 @@ class SearchHit(BaseModel):
     title: str
     url: str
     snippet: str
+    #: How to cite it in a reply, after the sentence's punctuation (spec §10.3).
+    cite: str = ""
 
 
 class SearchResults(BaseModel):
@@ -104,6 +106,8 @@ class Page(BaseModel):
     title: str | None
     text: str
     truncated: bool
+    #: How to cite it in a reply, after the sentence's punctuation (spec §10.3).
+    cite: str = ""
 
 
 def web_tools(*, tavily_key: KeyLookup, http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
@@ -161,6 +165,14 @@ def _read_activity(params: ReadParams) -> str:
     return f"Reading {page_name(params.url)}"
 
 
+def citation(url: str) -> str:
+    """A source as a reply cites it (spec §10.3): its site and place as the link's words, its
+    address as the link: ``[bbc.com/news/x](https://www.bbc.com/news/x)``. The apps show it as
+    a citation and keep sentence punctuation before it."""
+    label = page_name(url).replace("[", "(").replace("]", ")")
+    return f"[{label}]({url.replace(' ', '%20').replace(')', '%29')})"
+
+
 def page_name(url: str) -> str:
     """An address as people say it: ``https://www.bbc.com/news/`` is ``bbc.com/news``."""
     rest = url.split("://", 1)[-1].split("#", 1)[0].split("?", 1)[0]
@@ -199,7 +211,12 @@ async def search(
         raise WebToolError(msg)
     data = response.json()
     hits = [
-        SearchHit(title=r.get("title") or r["url"], url=r["url"], snippet=r.get("content") or "")
+        SearchHit(
+            title=r.get("title") or r["url"],
+            url=r["url"],
+            snippet=r.get("content") or "",
+            cite=citation(r["url"]),
+        )
         for r in data.get("results", [])
         if isinstance(r, dict) and isinstance(r.get("url"), str)
     ]
@@ -353,4 +370,6 @@ def main_text(url: str, kind: str, body: bytes) -> tuple[str | None, str]:
 def _to_page(url: str, kind: str, body: bytes, max_chars: int) -> Page:
     title, text = main_text(url, kind, body)
     truncated = len(text) > max_chars
-    return Page(url=url, title=title, text=text[:max_chars], truncated=truncated)
+    return Page(
+        url=url, title=title, text=text[:max_chars], truncated=truncated, cite=citation(url)
+    )

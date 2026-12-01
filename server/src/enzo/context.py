@@ -20,6 +20,9 @@ said_var: ContextVar[str | None] = ContextVar("enzo_said", default=None)
 #: The words of the message this run answers, when the user (or their schedule) wrote it: a
 #: helper's brief carries them, so the user's own limits reach it unchanged (ADR 0028).
 request_var: ContextVar[str | None] = ContextVar("enzo_request", default=None)
+#: Who wrote the message this run answers: "user" (they typed it), or a scheduled run, a watch,
+#: a helper's brief or a report. Another chat is read only when the user asked (ADR 0042).
+origin_var: ContextVar[str | None] = ContextVar("enzo_origin", default=None)
 #: The brain whose reply asked for the tool calls now running (an image's provenance, §11.2).
 brain_var: ContextVar[str | None] = ContextVar("enzo_brain", default=None)
 
