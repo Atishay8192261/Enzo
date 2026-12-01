@@ -157,6 +157,10 @@ async def test_the_app_registers_the_core_tools(
             "create_sheet",
             "create_web_page",
             "keep_in_library",
+            "create_document",
+            "edit_document",
+            "document_outline",
+            "export_document",
             "list_chats",
             "read_chat",
             "show_card",
@@ -192,7 +196,7 @@ async def test_the_app_registers_the_core_tools(
             "computer": 9,
             "privacy": 2,
             "watches": 4,
-            "documents": 4,
+            "documents": 8,
             "chats": 2,
             "cards": 1,
             "helpers": 2,
@@ -273,5 +277,6 @@ async def test_the_app_registers_the_core_tools(
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
         "list_watches",  # what a watch last read is outside content
         "read_document",  # a document's text is outside content (ADR 0042)
+        "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
     ]

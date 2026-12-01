@@ -30,6 +30,11 @@ LOAD_TOOLS = "load_tools"
 TOOLBOXES: dict[str, str] = {
     "files": "Files in the user's Enzo folder: list, read, create, edit and delete them; run a "
     "command there",
+    "documents": "Documents: read PDFs, Word files and others; make a Word (.docx) or PDF "
+    "document from headings, text, lists, tables and images, change one Enzo made, or turn a "
+    "Markdown file into one; make sheets (CSV) and web pages; keep a file in the user's Library",
+    "media": "Make images (and videos where the user's account offers it) with the user's own "
+    "connected accounts, with the cost shown first; see or set the daily spending limit",
     "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",
     "computer": "The user's desktop apps (Notes, Mail, Finder, any app): see windows, click, type",
     "schedule": "Tasks Enzo does on its own later or again and again; list or cancel what is "
@@ -43,8 +48,6 @@ TOOLBOXES: dict[str, str] = {
     "workflows": "Built-in plans of several steps (compare products, inbox digest, check my pull "
     "requests): run or stop one",
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
-    "documents": "Read PDFs, Word files and other documents; make sheets (CSV) and web pages; "
-    "keep a file in the user's Library",
     "chats": "The user's other chats: list them, read one when the user asks about it",
     "cards": "Show options, products, an agenda or a checklist as a card in the chat",
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
@@ -56,6 +59,8 @@ TOOLBOXES: dict[str, str] = {
 #: Each toolbox in the user's words, for the step the chat shows (never a tool's name, §10.3).
 _WORDS = {
     "files": "files",
+    "documents": "documents",
+    "media": "images and videos",
     "browser": "the browser",
     "computer": "your apps",
     "schedule": "scheduled tasks",
@@ -65,7 +70,6 @@ _WORDS = {
     "helpers": "helpers",
     "workflows": "workflows",
     "privacy": "discretion rules",
-    "documents": "documents",
     "chats": "your chats",
     "cards": "cards",
     "github": "GitHub",
