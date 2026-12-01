@@ -555,3 +555,11 @@ notes.md", "open example.com in the browser and click …", "set a goal …", "m
 ready to work with …", never a failed step and never "I can't". Say "my sister Priya …" twice in different chats: the
 second time adds to her, never refuses. Run `enzo eval --brain all` (suite v3) and file any task that fails because a
 toolbox was never loaded.
+
+### Coding, minimal (ADR 0041)
+
+`/projects add ~/code/<a real repo>`, then ask Enzo to fix a small bug there: one card per change with a colored diff;
+test commands ask with their exact text; the commit card shows the message and files; the commit lands; nothing is
+pushed. Ask it to read `~/.ssh/config` or `../x`: refused. `/projects add ~` and `/projects add ~/Library`: refused. Start
+a long test run and press Esc: it stops within seconds and nothing keeps running (`ps`). The sidebar shows "telegram · bot".
+
