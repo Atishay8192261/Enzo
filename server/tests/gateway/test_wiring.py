@@ -148,6 +148,19 @@ async def test_the_app_registers_the_core_tools(
             "computer_look",
             "add_discretion_rule",
             "remove_discretion_rule",
+            "list_projects",
+            "grant_project",
+            "revoke_project",
+            "find_code_files",
+            "search_code",
+            "read_code",
+            "edit_code",
+            "write_code_file",
+            "run_in_project",
+            "git_status",
+            "git_diff",
+            "git_log",
+            "git_commit",
             "watch",
             "enable_watch",
             "list_watches",
@@ -183,6 +196,7 @@ async def test_the_app_registers_the_core_tools(
             "browser": 10,
             "computer": 9,
             "privacy": 2,
+            "code": 13,
             "watches": 4,
             "helpers": 2,
             "workflows": 2,
@@ -235,6 +249,12 @@ async def test_the_app_registers_the_core_tools(
         "run_command",  # every command asks with its exact text (ADR 0039)
         "browser_start",
         "computer_start",
+        # A project folder, every change (with its diff), command and commit (ADR 0041).
+        "grant_project",
+        "edit_code",
+        "write_code_file",
+        "run_in_project",
+        "git_commit",
         "watch",
         "enable_watch",
     ]
@@ -247,6 +267,7 @@ async def test_the_app_registers_the_core_tools(
         "browser_open",
         "browser_type",
         "computer_type",
+        "run_in_project",
     ]
     assert fenced == [
         "web_search",
@@ -257,5 +278,12 @@ async def test_the_app_registers_the_core_tools(
         "read_stored_output",
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
+        "find_code_files",
+        "search_code",
+        "read_code",
+        "run_in_project",
+        "git_status",
+        "git_diff",
+        "git_log",
         "list_watches",  # what a watch last read is outside content
     ]

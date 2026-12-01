@@ -534,6 +534,17 @@ export interface ApprovalCard {
   privacy?: string[];
 }
 
+/** A code project folder the user lets Enzo work in (ADR 0041). */
+export interface Project {
+  id: number;
+  /** The folder's own name: "app". */
+  name: string;
+  /** As the user would type it: "~/code/app". */
+  folder: string;
+  /** The full real path. */
+  path: string;
+}
+
 /** A discretion rule the user stated (spec §12.5): what Enzo never shares with others. */
 export interface PrivacyRule {
   id: number;
@@ -901,6 +912,22 @@ export class GatewayClient {
   /** Lifts a discretion rule. */
   async removePrivacyRule(id: number): Promise<void> {
     await this.#json("DELETE", `/privacy/${id}`);
+  }
+
+  /** The code project folders Enzo may work in (ADR 0041). */
+  projects(): Promise<Project[]> {
+    return this.#json("GET", "/projects") as Promise<Project[]>;
+  }
+
+  /** Lets Enzo work in a folder (the user typed it: that is their yes). Refused for home,
+   * ~/Library, hidden and system folders, with the reason. */
+  grantProject(folder: string): Promise<Project> {
+    return this.#json("POST", "/projects", { folder }) as Promise<Project>;
+  }
+
+  /** Stops Enzo working in a project, by its number, name or folder. */
+  revokeProject(which: string | number): Promise<Project> {
+    return this.#json("DELETE", `/projects/${enc(String(which))}`) as Promise<Project>;
   }
 
   /** Open goals (due soonest first), or closed ones (done and given up, newest first). */

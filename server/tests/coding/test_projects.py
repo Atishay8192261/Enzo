@@ -51,11 +51,22 @@ def test_a_link_to_a_hidden_folder_is_refused_as_that_folder(home: Path) -> None
         check_folder(str(home / "code" / "keys"), home=home)
 
 
-@pytest.mark.parametrize("folder", ["/etc", "/usr/lib", "/usr", "/tmp", "/var", "/proc", "/dev"])
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "/etc",
+        "/usr/lib",
+        "/usr",
+        "/tmp",  # noqa: S108
+        "/var",
+        "/proc",
+        "/dev",
+    ],
+)
 def test_system_folders_are_never_granted(home: Path, folder: str) -> None:
     if not Path(folder).is_dir():
         pytest.skip(f"{folder} is not on this machine")
-    with pytest.raises(ProjectError, match="system folder|home folder"):
+    with pytest.raises(ProjectError, match=r"system folder|home folder"):
         check_folder(folder, home=home)
 
 

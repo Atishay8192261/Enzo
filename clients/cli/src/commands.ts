@@ -14,6 +14,7 @@ import {
   type MemoryClient,
   type PeopleClient,
   type PrivacyClient,
+  type ProjectsClient,
   resolveChoice,
   type ScheduleClient,
   type WorkflowsClient,
@@ -28,6 +29,7 @@ import type {
   PeopleList,
   Person,
   PrivacyRule,
+  Project,
   Remembered,
   Scheduled,
   TrackedItem,
@@ -74,6 +76,7 @@ export interface CommandContext {
     GoalsClient &
     PeopleClient &
     PrivacyClient &
+    ProjectsClient &
     HelpersClient &
     WorkflowsClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
@@ -460,6 +463,27 @@ const COMMANDS: Record<string, Command> = {
       return ctx.askLift(id);
     },
   },
+  "/projects": {
+    usage: "/projects [add <folder> | remove <number>]",
+    summary: "code folders Enzo may work in (add one, or remove one)",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [verb = "", ...rest] = arg.trim().split(/\s+/);
+      const what = arg.trim().slice(verb.length).trim();
+      if (!verb) return projectsReply(await ctx.client.projects());
+      if (verb === "add" && what) {
+        const p = await ctx.client.grantProject(what);
+        return `Enzo may now work in ${p.folder} (#${p.id}). Every change, command and commit still asks you first.`;
+      }
+      if (verb === "remove" && rest.length === 1) {
+        const p = await ctx.client.revokeProject(what);
+        return `Enzo no longer works in ${p.folder}.`;
+      }
+      return error("Usage: /projects [add <folder> | remove <number>]");
+    },
+  },
   "/goals": {
     usage: "/goals [done]",
     summary: "what you are working toward (done: the finished ones)",
@@ -720,6 +744,23 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     for (const m of group) lines.push(`• ${memoryLine(m)}`, `  ${m.source} · #${m.id}`);
   }
   lines.push("", "To change one, just tell Enzo. /forget removes one.", ...copy, ...meaning);
+  return lines.join("\n");
+}
+
+/** What /projects shows: the folders Enzo may work in. */
+export function projectsReply(projects: Project[]): Reply {
+  if (projects.length === 0) {
+    return [
+      "No code projects yet. Enzo works only in folders you let it use.",
+      "Add one with /projects add ~/code/app, or ask Enzo to work on one.",
+    ].join("\n");
+  }
+  const lines = ["Enzo may work in these folders:"];
+  for (const p of projects) lines.push(`• ${p.name} · #${p.id}`, `  ${p.folder}`);
+  lines.push(
+    "",
+    "Every change, command and commit still asks you first. /projects remove <number> stops one.",
+  );
   return lines.join("\n");
 }
 

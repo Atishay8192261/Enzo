@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from enzo.agent.history import MOVED_ON, NEVER_ANSWERED, close_open_calls, open_calls, repair
 from enzo.agent.loop import TurnDone, run_turn
@@ -12,9 +13,57 @@ from enzo.brain import Message, ProviderConnectionError, TextDelta, ToolCall, To
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import StreamEvent, ToolChoice
 from enzo.brain.router import InMemoryLedger
+from enzo.tools import ToolRegistry, tool
 from tests.agent import tools as t
 from tests.agent.strict import Stalls, check_history
 from tests.agent.test_loop import USER, make_router
+
+
+class SlowArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: str
+
+
+class SlowOut(BaseModel):
+    value: str
+
+
+async def test_stop_ends_a_step_that_is_still_running() -> None:
+    """Stop during a long step (a test suite, a build) ends it there, not when it finishes: the
+    step is cancelled (a command's process group is killed with it) and answered as stopped."""
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    @tool(name="slow", description="Takes a minute.")
+    async def slow(args: SlowArgs) -> SlowOut:
+        started.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return SlowOut(value="done")
+
+    call = ToolCall(id="s1", name="slow", arguments_json='{"value": "x"}')
+    brain = ScriptedBrain([Message.assistant(tool_calls=(call,)), Message.assistant("never")])
+    stop = asyncio.Event()
+
+    async def press_stop() -> None:
+        await started.wait()
+        stop.set()
+
+    async def turn() -> list[object]:
+        registry = ToolRegistry([slow])
+        return [e async for e in run_turn(make_router(brain), registry, USER, stop=stop)]
+
+    events, _ = await asyncio.wait_for(asyncio.gather(turn(), press_stop()), timeout=5)
+    done = events[-1]
+    assert isinstance(done, TurnDone)
+    assert (done.outcome.stop, done.outcome.text) == ("cancelled", "Stopped at your request.")
+    assert cancelled.is_set()
+    assert done.outcome.messages[-1].role == "tool"
+    assert [o.status for o in done.outcome.tool_outcomes] == ["stopped"]
+    check_history(done.outcome.messages)
 
 
 class CutOff(ScriptedBrain):

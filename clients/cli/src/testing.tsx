@@ -11,6 +11,7 @@ import type {
   MemoryClient,
   PeopleClient,
   PrivacyClient,
+  ProjectsClient,
   ScheduleClient,
   Start,
   WorkflowsClient,
@@ -151,6 +152,7 @@ export type Client = ChatClient &
   ChatsClient &
   MemoryClient &
   PrivacyClient &
+  ProjectsClient &
   ScheduleClient &
   GoalsClient &
   PeopleClient &
@@ -329,6 +331,14 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     forgetMemory: mock(async () => {}),
     privacyRules: async () => [],
     removePrivacyRule: mock(async () => {}),
+    projects: async () => [],
+    grantProject: mock(async (folder: string) => ({ id: 1, name: "app", folder, path: folder })),
+    revokeProject: mock(async () => ({
+      id: 1,
+      name: "app",
+      folder: "~/code/app",
+      path: "/h/code/app",
+    })),
     chooseBrain: mock(async () => {}),
     send: () => events(),
     resume: () => events(),
