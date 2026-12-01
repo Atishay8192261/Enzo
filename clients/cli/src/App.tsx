@@ -14,6 +14,7 @@ import {
   type MemoryClient,
   type PeopleClient,
   type PrivacyClient,
+  type ProjectsClient,
   type ScheduleClient,
   type Start,
   signInWithChatGPT,
@@ -102,6 +103,7 @@ export const PALETTE: Choice[] = [
   { label: "Memory", description: "what Enzo remembers about you", value: "/memory" },
   { label: "Forget a memory", description: "remove something Enzo remembers", value: "/forget" },
   { label: "Privacy rules", description: "what Enzo never shares", value: "/privacy" },
+  { label: "Code projects", description: "folders Enzo may work in", value: "/projects" },
   { label: "Lift a privacy rule", description: "asks first", value: "/privacy lift" },
   { label: "Goals", description: "what you are working toward", value: "/goals" },
   {
@@ -234,6 +236,7 @@ export function App({
     MediaClient &
     PeopleClient &
     PrivacyClient &
+    ProjectsClient &
     HelpersClient &
     WorkflowsClient &
     TelegramClient &

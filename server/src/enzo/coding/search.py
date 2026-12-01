@@ -1,0 +1,191 @@
+"""Finding files and text in a project: ripgrep when it is installed, plain Python otherwise.
+
+Both skip what git ignores (ripgrep reads ``.gitignore``; the fallback asks ``git ls-files`` in a
+repository) and ``.git`` itself, never follow links out of the project, and stop at a limit.
+"""
+
+import asyncio
+import contextlib
+import fnmatch
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+MAX_FILE_BYTES = 2_000_000
+MAX_LINE_CHARS = 300
+
+
+class SearchError(Exception):
+    """A plain-language failure (a bad pattern)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Hit:
+    path: str
+    line: int
+    text: str
+
+
+def ripgrep() -> str | None:
+    return shutil.which("rg")
+
+
+async def _run(*args: str, cwd: Path) -> tuple[int, str, str]:
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        cwd=cwd,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        out, err = await proc.communicate()
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        raise
+    return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+def _matches(path: str, pattern: str) -> bool:
+    """gitignore-like: a pattern without ``/`` matches the file's name at any depth."""
+    if "/" not in pattern:
+        return fnmatch.fnmatchcase(PurePosixPath(path).name, pattern)
+    return PurePosixPath(path).full_match(pattern)
+
+
+async def list_files(root: Path, folder: Path, *, rg: str | None) -> list[str]:
+    """Every file under ``folder`` (paths relative to ``root``), ignored ones left out."""
+    base = folder.relative_to(root).as_posix()
+    where = "." if base == "." else base
+    if rg is not None:
+        code, out, err = await _run(
+            rg, "--no-config", "--files", "--hidden", "-g", "!.git", "--", where, cwd=root
+        )
+        if code not in (0, 1):
+            raise SearchError(err.strip() or "the file search failed")
+        files = out.splitlines()
+    elif (root / ".git").exists():
+        code, out, _err = await _run(
+            "git",
+            "-c",
+            "core.fsmonitor=false",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            where,
+            cwd=root,
+        )
+        files = [f for f in out.split("\0") if f] if code == 0 else _walk(root, folder)
+    else:
+        files = _walk(root, folder)
+    clean = [PurePosixPath(f).as_posix().removeprefix("./") for f in files]
+    return sorted(f for f in dict.fromkeys(clean) if _kept(root, f))
+
+
+def _walk(root: Path, folder: Path) -> list[str]:
+    found: list[str] = []
+    for current, dirs, names in os.walk(folder, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        found.extend((Path(current) / n).relative_to(root).as_posix() for n in names)
+    return found
+
+
+def _kept(root: Path, relative: str) -> bool:
+    """A real file inside the project (a link is kept only if it stays inside)."""
+    if any(p.casefold() == ".git" for p in PurePosixPath(relative).parts):
+        return False
+    path = root / relative
+    try:
+        return path.is_file() and path.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
+async def find(root: Path, folder: Path, pattern: str, *, rg: str | None) -> list[str]:
+    files = await list_files(root, folder, rg=rg)
+    base = folder.relative_to(root).as_posix()
+    prefix = "" if base == "." else f"{base}/"
+    return [f for f in files if _matches(f.removeprefix(prefix), pattern)]
+
+
+async def grep(  # noqa: PLR0913 - keyword-only search options
+    root: Path,
+    folder: Path,
+    pattern: str,
+    *,
+    glob: str | None,
+    ignore_case: bool,
+    fixed: bool,
+    limit: int,
+    rg: str | None,
+) -> tuple[list[Hit], bool]:
+    """Lines that match, and whether there were more than ``limit``."""
+    if rg is not None:
+        return await _rg(root, folder, pattern, glob, ignore_case, fixed, limit, rg)
+    flags = re.IGNORECASE if ignore_case else 0
+    try:
+        regex = re.compile(re.escape(pattern) if fixed else pattern, flags)
+    except re.error as exc:
+        raise SearchError(f"the pattern is not a valid regular expression: {exc}") from exc
+    hits: list[Hit] = []
+    for f in await (
+        find(root, folder, glob, rg=None) if glob else list_files(root, folder, rg=None)
+    ):
+        path = root / f
+        if path.stat().st_size > MAX_FILE_BYTES:
+            continue
+        data = path.read_bytes()
+        if b"\0" in data[:8192]:
+            continue  # binary
+        for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+            if regex.search(line):
+                if len(hits) == limit:
+                    return hits, True
+                hits.append(Hit(f, number, line[:MAX_LINE_CHARS]))
+    return hits, False
+
+
+async def _rg(  # noqa: PLR0913, PLR0917
+    root: Path,
+    folder: Path,
+    pattern: str,
+    glob: str | None,
+    ignore_case: bool,
+    fixed: bool,
+    limit: int,
+    rg: str,
+) -> tuple[list[Hit], bool]:
+    base = folder.relative_to(root).as_posix()
+    args = [rg, "--no-config", "--json", "--hidden", "-g", "!.git", "--max-filesize", "2M"]
+    if glob:
+        args += ["-g", glob]
+    if ignore_case:
+        args.append("-i")
+    if fixed:
+        args.append("-F")
+    args += ["-e", pattern, "--", "." if base == "." else base]
+    code, out, err = await _run(*args, cwd=root)
+    if code not in (0, 1):
+        raise SearchError(err.strip().splitlines()[-1] if err.strip() else "the search failed")
+    hits: list[Hit] = []
+    for raw in out.splitlines():
+        event = json.loads(raw)
+        if event.get("type") != "match":
+            continue
+        data = event["data"]
+        path = PurePosixPath(data["path"].get("text", "")).as_posix().removeprefix("./")
+        if not _kept(root, path):
+            continue
+        if len(hits) == limit:
+            return hits, True
+        text = data["lines"].get("text", "").rstrip("\n")
+        hits.append(Hit(path, data["line_number"], text[:MAX_LINE_CHARS]))
+    return hits, False
