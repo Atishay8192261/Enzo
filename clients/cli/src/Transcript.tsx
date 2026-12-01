@@ -1,14 +1,16 @@
 import {
   type ChatItem,
+  cardLines,
   describeStats,
   fileSize,
   formatClock,
   formatDuration,
+  placeCitations,
   STEP_MARK,
   stepNote,
   userText,
 } from "@enzo/chat";
-import type { DeliveredFile } from "@enzo/sdk";
+import type { DeliveredFile, Card as ReplyCard } from "@enzo/sdk";
 import type { SyntaxStyle } from "@opentui/core";
 import { useEffect, useState } from "react";
 import type { Reply } from "./commands.ts";
@@ -112,15 +114,55 @@ export function ReplyBlock({
   return (
     <box paddingLeft={2} flexShrink={0} flexDirection="column">
       <markdown
-        content={item.text}
+        content={placeCitations(item.text)}
         syntaxStyle={markdown}
         conceal
         streaming={streaming}
         inlineHook={urlsOnTheirOwnLines}
         inlineHookFilter={URL_SCHEMES}
       />
+      {item.cards?.length ? <CardBlocks cards={item.cards} /> : null}
       {item.files?.length ? <FileLines files={item.files} /> : null}
       {shown.length > 0 ? <Facts parts={shown} /> : null}
+    </box>
+  );
+}
+
+/**
+ * Cards a reply showed (spec §10.3, ADR 0042), as clean blocks: a title, then each item, its
+ * details dim, and its source's site on a line of its own (a terminal can click or copy it).
+ */
+export function CardBlocks({ cards }: { cards: ReplyCard[] }) {
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      {cards.map((card, n) => (
+        <box
+          // biome-ignore lint/suspicious/noArrayIndexKey: a reply's cards never change order
+          key={n}
+          flexDirection="column"
+          flexShrink={0}
+          marginTop={1}
+          border={["left"]}
+          borderColor={COLOR.accentDim}
+          paddingLeft={1}
+        >
+          {cardLines(card).map((line, i) => (
+            <text
+              // biome-ignore lint/suspicious/noArrayIndexKey: a card's lines never change
+              key={i}
+              {...(line.tone === "title"
+                ? { fg: COLOR.accent }
+                : line.tone === "link"
+                  ? { fg: COLOR.link }
+                  : line.tone === "detail"
+                    ? { fg: COLOR.dim }
+                    : {})}
+            >
+              {line.tone === "title" ? <strong>{line.text}</strong> : line.text}
+            </text>
+          ))}
+        </box>
+      ))}
     </box>
   );
 }

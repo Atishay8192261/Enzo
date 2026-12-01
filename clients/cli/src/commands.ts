@@ -11,6 +11,7 @@ import {
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
+  type LibraryClient,
   type MemoryClient,
   type PeopleClient,
   type PrivacyClient,
@@ -64,7 +65,10 @@ export type PickerKind =
   | "enable"
   | "runs"
   | "stoprun"
-  | "steps";
+  | "steps"
+  | "library"
+  | "libitem"
+  | "libremove";
 
 export interface CommandContext {
   client: ChatClient &
@@ -75,7 +79,8 @@ export interface CommandContext {
     PeopleClient &
     PrivacyClient &
     HelpersClient &
-    WorkflowsClient;
+    WorkflowsClient &
+    LibraryClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -149,6 +154,20 @@ export interface CommandContext {
   pickRun(stopping: boolean): Promise<Reply>;
   /** One run's steps, each with how it went and its agent: Enter opens a step's chat. */
   pickStep(run: number): Promise<Reply>;
+  /** The Library, or the items with these words, to pick one from; or why there is none. */
+  pickLibrary(words: string): Promise<Reply>;
+  /** What can be done with this item: open, save a copy, remove. */
+  libraryItem(id: number): Promise<Reply>;
+  /** Open a copy of it in the computer's own app. */
+  openLibraryItem(id: number): Promise<Reply>;
+  /** Save a copy of it in Downloads. */
+  saveLibraryItem(id: number): Promise<Reply>;
+  /** Ask before moving it to the trash. */
+  askRemoveLibrary(id: number): Promise<Reply>;
+  /** Move the item the user just confirmed to the trash; null: none was being asked about. */
+  removeLibraryItem(): Promise<Reply>;
+  /** The user kept it. */
+  keepLibraryItem(): void;
   quit(): void;
 }
 
@@ -542,6 +561,61 @@ const COMMANDS: Record<string, Command> = {
     args: 0,
     also: ["stop"],
     run: (ctx, arg) => ctx.pickHelper(arg === "stop"),
+  },
+  "/library": {
+    usage: "/library [words]",
+    summary: "documents, sheets and pages you keep: open, save or remove one",
+    args: 1,
+    optional: true,
+    rest: true,
+    run(ctx, words) {
+      return ctx.pickLibrary(words);
+    },
+  },
+  "/libitem": {
+    usage: "/libitem <number>",
+    summary: "what to do with a Library item (the /library list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      const id = Number(arg);
+      return Number.isInteger(id) && id > 0 ? ctx.libraryItem(id) : error("Usage: /library");
+    },
+  },
+  "/libopen": {
+    usage: "/libopen <number>",
+    summary: "open a Library item (the /library list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      const id = Number(arg);
+      return Number.isInteger(id) && id > 0 ? ctx.openLibraryItem(id) : error("Usage: /library");
+    },
+  },
+  "/libsave": {
+    usage: "/libsave <number>",
+    summary: "save a copy of a Library item (the /library list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      const id = Number(arg);
+      return Number.isInteger(id) && id > 0 ? ctx.saveLibraryItem(id) : error("Usage: /library");
+    },
+  },
+  "/libremove": {
+    usage: "/libremove <number>",
+    summary: "move a Library item to the trash, asks first (the /library list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      if (arg === "keep") {
+        ctx.keepLibraryItem();
+        return null;
+      }
+      if (arg === "confirm") return ctx.removeLibraryItem();
+      const id = Number(arg);
+      return Number.isInteger(id) && id > 0 ? ctx.askRemoveLibrary(id) : error("Usage: /library");
+    },
   },
   "/stophelper": {
     usage: "/stophelper <number>",

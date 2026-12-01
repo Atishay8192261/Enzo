@@ -1,6 +1,7 @@
 import type {
   AgentEvent,
   Brain,
+  Card,
   ConversationUsage,
   DeliveredFile,
   GatewayClient,
@@ -74,6 +75,12 @@ export type ImagesClient = Pick<GatewayClient, "uploadImage">;
 /** Files a reply made (ADR 0038): saving one from the user's Enzo folder. */
 export type FilesClient = Pick<GatewayClient, "file">;
 
+/** The Library (spec §10.2, ADR 0042): what the user keeps, and documents they drop in. */
+export type LibraryClient = Pick<
+  GatewayClient,
+  "library" | "keepInLibrary" | "libraryText" | "removeFromLibrary" | "uploadDocument" | "file"
+>;
+
 /** The user's goals (spec §6.4): the open ones and the closed ones, with their evidence. */
 export type GoalsClient = Pick<GatewayClient, "goals">;
 
@@ -114,6 +121,8 @@ export interface ChatItem {
   run?: number;
   /** For the last item of a turn: the files the turn made, ready to open or save (ADR 0038). */
   files?: DeliveredFile[];
+  /** For the last item of a turn: the cards it showed (options, products, an agenda; ADR 0042). */
+  cards?: Card[];
 }
 
 /** A file's size in plain words: "812 bytes", "4.2 KB", "1.3 MB". */
@@ -575,10 +584,15 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       if (notice) items.push({ role: "notice", text: notice });
       const last = items.at(-1);
       // Files the turn made go with the reply that ends it (spec §3 step 7, ADR 0038).
-      const files = event.files?.length ? { files: event.files } : {};
+      // So do the cards it showed (spec §10.3, ADR 0042).
+      const files = {
+        ...(event.files?.length ? { files: event.files } : {}),
+        ...(event.cards?.length ? { cards: event.cards } : {}),
+      };
       if (last && last.role !== "user")
         items[items.length - 1] = { ...last, stats: statsOf(state, event, at), ...files };
-      else if (event.files?.length) items.push({ role: "assistant", text: "", ...files });
+      else if (event.files?.length || event.cards?.length)
+        items.push({ role: "assistant", text: "", ...files });
       return {
         ...state,
         status: "ready",
@@ -759,8 +773,12 @@ export function toItems(
     }
     const text = texts.join("");
     // The files the turn made ride on its reply, as they did live (ADR 0038).
-    const files = m.files?.length ? { files: m.files } : {};
-    if (text || m.files?.length) items.push({ role: "assistant", text, ...files });
+    const files = {
+      ...(m.files?.length ? { files: m.files } : {}),
+      ...(m.cards?.length ? { cards: m.cards } : {}),
+    };
+    if (text || m.files?.length || m.cards?.length)
+      items.push({ role: "assistant", text, ...files });
     for (const p of m.parts) {
       // A call with no result yet is waiting for approval: its card shows it, not a step.
       const status = p.type === "tool_call" && p.id ? results.get(p.id) : undefined;

@@ -42,6 +42,8 @@ export type AgentEvent =
       usage: Usage;
       /** Files the turn made, attached to this reply (ADR 0038); absent from older gateways. */
       files?: DeliveredFile[];
+      /** Cards the turn showed (options, products, an agenda), under this reply (ADR 0042). */
+      cards?: Card[];
     }
   /**
    * Older messages were summarized before this reply, to keep the chat within the model's limits
@@ -64,6 +66,28 @@ export interface DeliveredFile {
   location: string;
   bytes: number;
   media_type: string;
+}
+
+/** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda or products. */
+export interface Card {
+  kind: "options" | "list" | "agenda" | "products";
+  title: string;
+  items: CardItem[];
+}
+
+export interface CardItem {
+  title: string;
+  detail?: string | null;
+  /** An agenda item's time, in the user's words. */
+  when?: string | null;
+  where?: string | null;
+  /** A product's price, with its currency. */
+  price?: string | null;
+  /** Where it came from (http or https), and its site as people say it: `argos.co.uk/kettles`. */
+  source?: string | null;
+  site?: string | null;
+  /** A short tag: "Best value". */
+  note?: string | null;
 }
 
 /** What brain calls used: for one reply, one turn, or a whole chat (#49). */
@@ -155,6 +179,9 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
   if (type === "done" && body.files !== undefined && !isFiles(body.files)) {
     throw new MalformedEventError(event, data);
   }
+  if (type === "done" && body.cards !== undefined && !isCards(body.cards)) {
+    throw new MalformedEventError(event, data);
+  }
   return { type, ...body } as AgentEvent;
 }
 
@@ -168,6 +195,26 @@ const FILE_SHAPE: Shape = {
 
 function isFiles(v: unknown): v is DeliveredFile[] {
   return Array.isArray(v) && v.every((f) => matches(f, FILE_SHAPE));
+}
+
+const CARD_SHAPE: Shape = { kind: "string", title: "string" };
+const ITEM_SHAPE: Shape = { title: "string" };
+
+/** Cards and their items, every field of an item a string (or null): never markup or objects. */
+function isCards(v: unknown): v is Card[] {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (c) =>
+        matches(c, CARD_SHAPE) &&
+        Array.isArray(c.items) &&
+        c.items.every(
+          (i: unknown) =>
+            matches(i, ITEM_SHAPE) &&
+            Object.values(i as object).every((x) => x === null || typeof x === "string"),
+        ),
+    )
+  );
 }
 
 function matches(body: unknown, shape: Shape): body is Record<string, unknown> {

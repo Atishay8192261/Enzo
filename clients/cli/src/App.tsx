@@ -9,6 +9,7 @@ import {
   type GoalsClient,
   type HelpersClient,
   type ImagesClient,
+  type LibraryClient,
   type MemoryClient,
   type PeopleClient,
   type PrivacyClient,
@@ -23,6 +24,7 @@ import type {
   ChatSummary,
   GoogleAccess,
   Helper,
+  LibraryItem,
   PrivacyRule,
   ProviderConnection,
   Remembered,
@@ -72,9 +74,11 @@ import {
   type ClipboardImage,
   type ImageAttacher,
   readClipboardImage,
+  uploadDocument,
   uploadFile,
 } from "./images.ts";
 import { KeyPrompt } from "./KeyPrompt.tsx";
+import { downloadsDir, itemChoices, libraryChoices, openCopy, saveCopy } from "./library.ts";
 import { type Choice, Picker } from "./Picker.tsx";
 import { Prompt } from "./Prompt.tsx";
 import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "./Transcript.tsx";
@@ -98,6 +102,11 @@ export const PALETTE: Choice[] = [
   { label: "Privacy rules", description: "what Enzo never shares", value: "/privacy" },
   { label: "Lift a privacy rule", description: "asks first", value: "/privacy lift" },
   { label: "Goals", description: "what you are working toward", value: "/goals" },
+  {
+    label: "Library",
+    description: "documents, sheets and pages you keep",
+    value: "/library",
+  },
   { label: "Finished goals", description: "done or given up", value: "/goals done" },
   { label: "People", description: "the people in your life Enzo knows", value: "/people" },
   { label: "Tracked", description: "lent, borrowed, owed, waited for", value: "/tracked" },
@@ -142,6 +151,9 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   runs: "Workflow runs: see one's steps",
   stoprun: "Stop which workflow run?",
   steps: "Steps: open one's chat",
+  library: "Your Library: pick one",
+  libitem: "What to do with it?",
+  libremove: "Move it to the trash?",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -209,6 +221,7 @@ export function App({
   healthEveryMs,
   start = "fresh",
   readClipboard = readClipboardImage,
+  downloads = downloadsDir,
 }: {
   client: ChatClient &
     AccountsClient &
@@ -220,7 +233,8 @@ export function App({
     PrivacyClient &
     HelpersClient &
     WorkflowsClient &
-    ImagesClient;
+    ImagesClient &
+    LibraryClient;
   memory: ConversationMemory;
   onQuit: () => void;
   /** Opens sign-in pages; tests pass a fake. */
@@ -236,6 +250,8 @@ export function App({
   start?: Start;
   /** Reads an image from the system clipboard (Ctrl+V); tests pass a fake. */
   readClipboard?: () => Promise<ClipboardImage | null>;
+  /** Where "Save a copy" puts Library files; tests pass a folder of their own. */
+  downloads?: () => string;
 }) {
   const chat = useChat(client, memory, "cli", {
     start,
@@ -279,6 +295,10 @@ export function App({
   // Workflows: the runs to pick from, and the run whose steps are listed.
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [steps, setSteps] = useState<WorkflowRunDetail | null>(null);
+  // /library: what it holds (or what matched), the one picked, and the one being removed.
+  const [libItems, setLibItems] = useState<LibraryItem[]>([]);
+  const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
+  const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -388,6 +408,10 @@ export function App({
     accountsChanged();
     return result.text;
   };
+
+  /** An item from the last /library list, or from the Library now. */
+  const findItem = async (id: number): Promise<LibraryItem | undefined> =>
+    libItems.find((i) => i.id === id) ?? (await client.library()).items.find((i) => i.id === id);
 
   const contextFor = (card: CardHandle): CommandContext => ({
     client,
@@ -589,6 +613,58 @@ export function App({
       setPicker(stopping ? "stoprun" : "runs");
       return null;
     },
+    pickLibrary: async (words) => {
+      const { items, folder } = await client.library(words);
+      if (items.length === 0) {
+        return words
+          ? `Nothing in your Library matches “${words}”.`
+          : `Your Library is empty. Files Enzo makes for you land here (${folder}).`;
+      }
+      setLibItems(items);
+      setPicker("library");
+      return null;
+    },
+    libraryItem: async (id) => {
+      const item = await findItem(id);
+      if (!item) return { text: `There is no item #${id} in your Library.`, error: true };
+      setLibPicked(item);
+      setPicker("libitem");
+      return null;
+    },
+    openLibraryItem: async (id) => {
+      const item = await findItem(id);
+      if (!item) return { text: `There is no item #${id} in your Library.`, error: true };
+      try {
+        await openCopy(client, item, openUrl);
+        return `Opened “${item.title}”.`;
+      } catch (e: unknown) {
+        const where = await saveCopy(client, item, downloads());
+        return {
+          text: `Couldn't open it here (${e instanceof Error ? e.message : e}). Saved a copy instead:\n${where}`,
+          error: true,
+        };
+      }
+    },
+    saveLibraryItem: async (id) => {
+      const item = await findItem(id);
+      if (!item) return { text: `There is no item #${id} in your Library.`, error: true };
+      return `Saved a copy of “${item.title}”:\n${await saveCopy(client, item, downloads())}`;
+    },
+    askRemoveLibrary: async (id) => {
+      const item = await findItem(id);
+      if (!item) return { text: `There is no item #${id} in your Library.`, error: true };
+      setLibRemoving(item);
+      setPicker("libremove");
+      return null;
+    },
+    removeLibraryItem: async () => {
+      const item = libRemoving;
+      if (!item) return null;
+      setLibRemoving(null);
+      await client.removeFromLibrary(item.id);
+      return `Moved “${item.title}” to the trash. It can still be recovered from the .enzo/trash folder in your Enzo folder.`;
+    },
+    keepLibraryItem: () => setLibRemoving(null),
     pickStep: async (id) => {
       const run = await client.workflowRun(id);
       setSteps(run);
@@ -670,6 +746,8 @@ export function App({
         const got = await readClipboard();
         return got ? client.uploadImage(got.bytes, { source: "pasted", type: got.type }) : null;
       },
+      document: (path) =>
+        uploadDocument((data, options) => client.uploadDocument(data, options), path),
     }),
     [client, readClipboard],
   );
@@ -757,6 +835,19 @@ export function App({
 
   const choices = (kind: PickerKind | "palette"): Choice[] => {
     if (kind === "palette") return PALETTE;
+    if (kind === "library") return libraryChoices(libItems);
+    if (kind === "libitem") return libPicked ? itemChoices(libPicked) : [];
+    if (kind === "libremove") {
+      // Keeping it is first: a stray Enter never removes anything.
+      const what = libRemoving?.title ?? "";
+      return [
+        { label: "No, keep it", value: "/libremove keep" },
+        {
+          label: `Yes, move “${what.length > 40 ? `${what.slice(0, 39)}…` : what}” to the trash`,
+          value: "/libremove confirm",
+        },
+      ];
+    }
     if (kind === "chats") {
       return chats.map((c) => ({
         label: c.title ?? "Untitled chat",
