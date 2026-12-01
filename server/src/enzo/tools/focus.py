@@ -50,6 +50,9 @@ TOOLBOXES: dict[str, str] = {
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
     "chats": "The user's other chats: list them, read one when the user asks about it",
     "cards": "Show options, products, an agenda or a checklist as a card in the chat",
+    "code": "The user's own code projects on this computer: grant a project folder, find, "
+    "search and read its files, change them (each change shown as a diff), run its tests or "
+    "build, git status, diff, log and commit",
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
     "google": "Gmail and Google Calendar: read, search, write and send email; read and change "
     "events",
@@ -72,6 +75,7 @@ _WORDS = {
     "privacy": "discretion rules",
     "chats": "your chats",
     "cards": "cards",
+    "code": "your code projects",
     "github": "GitHub",
     "google": "Gmail and Calendar",
 }

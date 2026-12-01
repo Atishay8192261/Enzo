@@ -13,6 +13,7 @@ import type {
   MemoryClient,
   PeopleClient,
   PrivacyClient,
+  ProjectsClient,
   ScheduleClient,
   Start,
   TelegramClient,
@@ -204,6 +205,7 @@ export type Client = ChatClient &
   ChatsClient &
   MemoryClient &
   PrivacyClient &
+  ProjectsClient &
   ScheduleClient &
   GoalsClient &
   MediaClient &
@@ -413,6 +415,14 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     pairTelegram: mock(async () => telegramOf({ paired: true, owner: "Ana (@ana)" })),
     unpairTelegram: mock(async () => telegramOf()),
     telegramDeliver: mock(async (on: boolean) => telegramOf({ paired: true, deliver: on })),
+    projects: async () => [],
+    grantProject: mock(async (folder: string) => ({ id: 1, name: "app", folder, path: folder })),
+    revokeProject: mock(async () => ({
+      id: 1,
+      name: "app",
+      folder: "~/code/app",
+      path: "/h/code/app",
+    })),
     chooseBrain: mock(async () => {}),
     send: () => events(),
     resume: () => events(),

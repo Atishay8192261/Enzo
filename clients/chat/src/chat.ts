@@ -69,6 +69,7 @@ export type MemoryClient = Pick<GatewayClient, "memories" | "forgetMemory">;
 
 /** The user's discretion rules (spec §12.5): seeing them and lifting one. */
 export type PrivacyClient = Pick<GatewayClient, "privacyRules" | "removePrivacyRule">;
+export type ProjectsClient = Pick<GatewayClient, "projects" | "grantProject" | "revokeProject">;
 /** Images attached to messages (ADR 0033): each is kept by the gateway first, then sent by id. */
 export type ImagesClient = Pick<GatewayClient, "uploadImage">;
 

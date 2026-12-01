@@ -1146,3 +1146,16 @@ class TelegramChatRow(Base):
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     title: Mapped[str | None] = mapped_column(Text)
+
+
+class ProjectRow(Base):
+    """A folder the user let Enzo work in (a code project, ADR 0041). Revoking deletes it."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    #: The folder's real path (resolved when granted); a folder is granted once.
+    path: Mapped[str] = mapped_column(Text, unique=True)
+    #: Its name for the user and the brain: the folder's own name.
+    name: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
