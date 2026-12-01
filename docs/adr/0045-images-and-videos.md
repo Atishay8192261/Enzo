@@ -63,11 +63,11 @@
    or reworded. The prompt goes through the outbound check (ADR 0029) like any text sent out.
 8. **Apps:** web shows pictures and videos inline above their save button (fetched with the
    token); the terminal shows the file line (ADR 0038) and `/media` (today, limit, recent,
-   which accounts can make what).
+   which accounts can make what). Web: "Images and videos" under Accounts shows today's spend
+   against the limit; lowering it is done at once, raising it or turning it off asks first.
 
 ## Not done
 
 - Image editing (reference images), GIF/SVG output, GPT-Image-2.6 (no per-image price).
 - Video with OpenAI (no API exists now). Live calls to OpenAI and xAI: unverified here (hosts
   blocked in the build sandbox); checked against a mock that speaks their documented shapes.
-- A web control for the daily limit (it is set from the terminal or by asking Enzo).
