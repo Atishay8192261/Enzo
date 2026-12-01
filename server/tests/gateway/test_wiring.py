@@ -14,6 +14,7 @@ from enzo.brain.router import NoBrainAvailableError, Router
 from enzo.brain.tokens import estimate_tokens
 from enzo.config import Settings
 from enzo.gateway.app import create_app
+from enzo.library import KeepDelivered
 from enzo.tools.focus import focused
 from tests.accounts.vaults import file_store
 from tests.fakes import fake_key
@@ -152,6 +153,13 @@ async def test_the_app_registers_the_core_tools(
             "enable_watch",
             "list_watches",
             "cancel_watch",
+            "read_document",
+            "create_sheet",
+            "create_web_page",
+            "keep_in_library",
+            "list_chats",
+            "read_chat",
+            "show_card",
             "delegate",
             "stop_helper",
             "run_workflow",
@@ -184,6 +192,9 @@ async def test_the_app_registers_the_core_tools(
             "computer": 9,
             "privacy": 2,
             "watches": 4,
+            "documents": 4,
+            "chats": 2,
+            "cards": 1,
             "helpers": 2,
             "workflows": 2,
         }
@@ -207,7 +218,10 @@ async def test_the_app_registers_the_core_tools(
         assert index.embedder.state == "off"  # tests never download the model
         assert app.state.background.runner is not None  # reminders are delivered
         # The browser lives as long as a turn: the service tells it when turns end (ADR 0027).
-        (browsers, desktops, helpers) = app.state.service._hooks
+        (browsers, desktops, keep, helpers) = app.state.service._hooks
+        # What a reply delivers joins the Library when its turn ends (ADR 0042).
+        assert isinstance(keep, KeepDelivered)
+        assert keep._library is app.state.service.library is not None
         assert browsers.own_port == settings.port
         # So does a computer task; Esc anywhere stops the whole turn (ADR 0035).
         assert desktops._stop_turn == app.state.service.stop
@@ -258,4 +272,6 @@ async def test_the_app_registers_the_core_tools(
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
         "list_watches",  # what a watch last read is outside content
+        "read_document",  # a document's text is outside content (ADR 0042)
+        "read_chat",  # the words of another chat are data from then
     ]

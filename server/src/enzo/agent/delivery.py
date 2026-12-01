@@ -8,13 +8,14 @@ the turn (deleted, or moved away) is not offered.
 """
 
 import mimetypes
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.paths import shown
+from enzo.tools.cards import Card, cards_of
 from enzo.tools.files import FileToolError, Workspace
 from enzo.tools.registry import ToolRegistry
 
@@ -46,18 +47,7 @@ class Delivery:
     def per_message(self, history: Sequence[Message]) -> dict[int, list[FileOut]]:
         """For a stored chat: each turn's files, keyed by the index of the turn's last
         assistant message (the reply they go with). Turns that made none are left out."""
-        out: dict[int, list[FileOut]] = {}
-        starts = [i for i, m in enumerate(history) if m.role == "user"]
-        bounds = zip([0, *starts], [*starts, len(history)], strict=True)
-        for begin, end in bounds:
-            turn = history[begin:end]
-            files = self._files(turn)
-            replies = [begin + i for i, m in enumerate(turn) if m.role == "assistant"]
-            texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]
-            carriers = texts or replies
-            if files and carriers:
-                out[carriers[-1]] = files
-        return out
+        return per_reply(history, self._files)
 
     def file(self, relative: str) -> Path:
         """The real path of a file in the Enzo folder; refused outside it or in Enzo's own
@@ -86,11 +76,41 @@ class Delivery:
             except FileToolError:
                 continue  # gone by the end of the turn, or never a file Enzo may show
             if real not in found:
-                found[real] = _out(real, self.workspace)
+                found[real] = file_out(real, self.workspace)
         return list(found.values())
 
 
-def _out(path: Path, workspace: Workspace) -> FileOut:
+def cards_of_turn(messages: Sequence[Message]) -> list[Card]:
+    """The cards the last turn showed (spec §10.3, ADR 0042): they go with its reply too."""
+    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+    return cards_of(messages[start:])
+
+
+def cards_per_message(history: Sequence[Message]) -> dict[int, list[Card]]:
+    """For a stored chat: each turn's cards, on the reply they go with (like its files)."""
+    return per_reply(history, cards_of)
+
+
+def per_reply[T](
+    history: Sequence[Message], found: Callable[[Sequence[Message]], list[T]]
+) -> dict[int, list[T]]:
+    """What ``found`` finds in each turn, keyed by the index of the turn's last assistant
+    message with words (or its last assistant message). Turns with nothing are left out."""
+    out: dict[int, list[T]] = {}
+    starts = [i for i, m in enumerate(history) if m.role == "user"]
+    bounds = zip([0, *starts], [*starts, len(history)], strict=True)
+    for begin, end in bounds:
+        turn = history[begin:end]
+        things = found(turn)
+        replies = [begin + i for i, m in enumerate(turn) if m.role == "assistant"]
+        texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]
+        carriers = texts or replies
+        if things and carriers:
+            out[carriers[-1]] = things
+    return out
+
+
+def file_out(path: Path, workspace: Workspace) -> FileOut:
     root = workspace.resolve(".", folder_ok=True)
     media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileOut(
