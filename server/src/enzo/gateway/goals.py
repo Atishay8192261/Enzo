@@ -7,10 +7,12 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, params, status
 from pydantic import BaseModel
 
+from enzo.agent.delivery import FileOut, file_out
 from enzo.gateway.conversations import ServiceDep
 from enzo.goals import Evidence, Goal, Goals
 from enzo.goals.goals_md import BASIS_WORDS
 from enzo.paths import shown
+from enzo.tools.files import FileToolError, Workspace
 
 
 class EvidenceOut(BaseModel):
@@ -60,6 +62,8 @@ class GoalOut(BaseModel):
     check_ins: list[CheckInOut]
     #: Why it was closed, when it is.
     closing: EvidenceOut | None
+    #: The documents in its folder, newest first, to open or save (spec §10.2 Goals view).
+    documents: list[FileOut] = []
 
 
 class GoalListOut(BaseModel):
@@ -75,8 +79,10 @@ def goal_routes(auth: params.Depends) -> APIRouter:
     async def list_goals(s: ServiceDep, which: Literal["open", "closed"] = "open") -> GoalListOut:
         goals = _goals(s.goals)
         found = await goals.open() if which == "open" else await goals.closed()
+        workspace = s.delivery.workspace if s.delivery is not None else None
         return GoalListOut(
-            goals=[_out(g, goals) for g in found], file=shown(goals.file) if goals.file else None
+            goals=[_out(g, goals, workspace) for g in found],
+            file=shown(goals.file) if goals.file else None,
         )
 
     return router
@@ -104,7 +110,31 @@ def _evidence(e: Evidence | None) -> EvidenceOut | None:
     )
 
 
-def _out(g: Goal, goals: Goals) -> GoalOut:
+#: The most documents a goal shows from its folder.
+MAX_DOCUMENTS = 30
+
+
+def documents(workspace: Workspace | None, folder: str | None) -> list[FileOut]:
+    """The files in a goal's folder (and below), newest first; hidden ones left out."""
+    if workspace is None or not folder:
+        return []
+    try:
+        root = workspace.resolve(folder, folder_ok=True)
+    except FileToolError:
+        return []
+    if not root.is_dir():
+        return []
+    base = workspace.resolve(".", folder_ok=True)
+    found = [
+        p
+        for p in root.rglob("*")
+        if p.is_file() and not any(part.startswith(".") for part in p.relative_to(base).parts)
+    ]
+    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return [file_out(p, workspace) for p in found[:MAX_DOCUMENTS]]
+
+
+def _out(g: Goal, goals: Goals, workspace: Workspace | None = None) -> GoalOut:
     return GoalOut(
         id=g.id,
         title=g.title,
@@ -131,4 +161,5 @@ def _out(g: Goal, goals: Goals) -> GoalOut:
             for j in g.check_ins
         ],
         closing=_evidence(g.closing),
+        documents=documents(workspace, g.path),
     )

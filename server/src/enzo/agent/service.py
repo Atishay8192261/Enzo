@@ -31,6 +31,7 @@ from enzo.context import (
     conversation_var,
     new_turn_id,
     notice_var,
+    origin_var,
     request_var,
     said_var,
     timezone_var,
@@ -39,6 +40,7 @@ from enzo.context import (
 from enzo.goals import Goals, goals_note
 from enzo.goals.store import user_today
 from enzo.images.store import ImageStore
+from enzo.library.store import Library
 from enzo.memory import Fact, FileEdits, Memory
 from enzo.people import FileEdits as PeopleEdits
 from enzo.people import People, Person, Tracked, tracked_note
@@ -200,6 +202,8 @@ class ConversationService:
         self.images = images
         #: Files a turn makes go with its reply (ADR 0038); None: no Enzo folder here.
         self.delivery = Delivery(registry, workspace) if workspace is not None else None
+        #: What the user keeps (ADR 0042); set by the gateway, which owns it.
+        self.library: Library | None = None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.
@@ -291,6 +295,7 @@ class ConversationService:
         timezone_var.set((meta or TurnMeta()).timezone)
         # A helper handed work in this turn gets the user's own words with its brief.
         request_var.set(text if origin in ("user", "schedule") else None)
+        origin_var.set(origin)
         # The user may have edited Memory.md by hand: their edits count before anything is
         # recalled (spec §11.2, §11.3), and the brain hears what was not saved, to tell them.
         edits = await self.memory.read_edits() if self.memory else None
@@ -398,7 +403,12 @@ class ConversationService:
         """Continue a paused turn (after an approval decision or an interruption)."""
         info = await self._claim(conversation_id, wait=False)
         try:
-            history = repair(await self.store.history(conversation_id))
+            stored = await self.store.history(conversation_id)
+            # Who wrote the message this turn answers, as when it started (ADR 0042).
+            last = max((i for i, m in enumerate(stored) if m.role == "user"), default=None)
+            origins = await self.store.origins(conversation_id)
+            origin_var.set(origins.get(last, "user") if last is not None else None)
+            history = repair(stored)
             prompt = compose_prompt(
                 system=self._system,
                 developer=self._developer,

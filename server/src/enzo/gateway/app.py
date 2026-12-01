@@ -37,6 +37,7 @@ from enzo.connectors.google import GoogleConnectors
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
+from enzo.documents.tools import document_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
@@ -45,6 +46,7 @@ from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
 from enzo.gateway.images import image_routes
+from enzo.gateway.library import library_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.people import people_routes
 from enzo.gateway.privacy import privacy_routes
@@ -58,6 +60,7 @@ from enzo.hooks.tools import watch_tools
 from enzo.hooks.watcher import Watcher
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
+from enzo.library import KeepDelivered, Library
 from enzo.memory import Memory
 from enzo.paths import data_dir
 from enzo.people import People, Tracked
@@ -68,6 +71,8 @@ from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
+from enzo.tools.cards import card_tools
+from enzo.tools.chats import chat_tools
 from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
@@ -186,6 +191,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(conversation_routes(auth))
     app.include_router(image_routes(auth))
     app.include_router(file_routes(auth))
+    app.include_router(library_routes(auth))
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
     app.include_router(goal_routes(auth))
@@ -249,7 +255,7 @@ async def _running(
     )
     watcher = _watcher(store, http, tools, runner, cfg, notify)
     app.state.background = Background(schedule, runner.bus, runner, watcher)
-    service = ConversationService(
+    app.state.service = service = ConversationService(
         store,
         router,
         tools,
@@ -265,7 +271,7 @@ async def _running(
         images=images,
         workspace=cfg.workspace_dir,
     )
-    app.state.service = service
+    _surfaces(service, store, cfg)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
@@ -298,6 +304,20 @@ async def _running(
         await connectors.close()
         await http.aclose()
         await store.close()
+
+
+def _surfaces(service: ConversationService, store: Store, cfg: Settings) -> None:
+    """The Library, documents, other chats and cards (spec §7.2.2, §10.2, §10.3; ADR 0042)."""
+    library = Library(store.engine, cfg.workspace_dir)
+    service.library = library
+    if service.delivery is not None:  # what a reply delivers joins the Library
+        service.add_hook(KeepDelivered(library, service.delivery, store))
+    for t in [
+        *in_toolbox("documents", document_tools(cfg.workspace_dir, library)),
+        *in_toolbox("chats", chat_tools(store)),
+        *in_toolbox("cards", card_tools()),
+    ]:
+        service.registry.register(t)
 
 
 def _records(

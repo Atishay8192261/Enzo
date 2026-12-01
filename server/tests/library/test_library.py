@@ -1,0 +1,221 @@
+"""The Library: what the user keeps (spec §10.2, ADR 0042)."""
+
+import json
+import uuid
+from pathlib import Path
+
+import pytest
+
+from enzo.agent.service import ConversationService
+from enzo.brain import Message, ToolCall
+from enzo.brain.config import BrainConfig
+from enzo.brain.fake import ScriptedBrain
+from enzo.brain.provider import BrainProvider
+from enzo.brain.router import Router
+from enzo.documents.tools import document_tools
+from enzo.library import KeepDelivered, Library, LibraryError
+from enzo.store.repository import Store
+from enzo.tools.files import file_tools
+from enzo.tools.registry import ToolRegistry
+from tests.documents.samples import docx, pdf
+from tests.gateway.test_api import client, config, events, new_conversation
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    """An Enzo folder whose files have names no other test uses (tests share one database)."""
+    root = tmp_path / "Enzo"
+    (root / (tag := f"t{uuid.uuid4().hex[:8]}")).mkdir(parents=True)
+    root.joinpath(".tag").write_text(tag)
+    return root
+
+
+def tagged(folder: Path, name: str) -> str:
+    return f"{folder.joinpath('.tag').read_text()}/{name}"
+
+
+def put(folder: Path, name: str, data: bytes | str) -> str:
+    relative = tagged(folder, name)
+    path = folder / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        path.write_text(data)
+    else:
+        path.write_bytes(data)
+    return relative
+
+
+async def test_kept_files_are_listed_with_titles_kinds_and_where_they_are(
+    store: Store, folder: Path
+) -> None:
+    library = Library(store.engine, folder)
+    plan = put(folder, "plan.md", "# Lisbon trip\n\nDay one: Alfama.")
+    lease = put(folder, "lease.pdf", pdf(["Monthly rent 1200"], title="Flat lease"))
+    sheet = put(folder, "budget.csv", "Item,Cost\nHotel,300\n")
+    page = put(folder, "guide.html", "<html><head><title>Guide</title></head><body>x</body></html>")
+    for path in (plan, lease, sheet, page):
+        await library.keep(path, origin="marked")
+    items = {i.path: i for i in await library.items()}
+    assert {p: (items[p].title, items[p].kind) for p in (plan, lease, sheet, page)} == {
+        plan: ("Lisbon trip", "document"),
+        lease: ("Flat lease", "document"),
+        sheet: ("budget.csv", "sheet"),
+        page: ("Guide", "web_page"),
+    }
+    assert items[lease].media_type == "application/pdf"
+    assert items[plan].location.endswith(f"Enzo/{plan}")
+
+
+async def test_search_finds_words_inside_documents_and_word_starts(
+    store: Store, folder: Path
+) -> None:
+    library = Library(store.engine, folder)
+    lease = put(folder, "lease.docx", docx())
+    plan = put(folder, "plan.md", "# Lisbon\n\nBook the tram.")
+    await library.keep(lease, origin="marked")
+    await library.keep(plan, origin="marked")
+    assert [i.path for i in await library.items("pets consent")] == [lease]
+    assert [i.path for i in await library.items("Lisb")] == [plan]  # a word's start is enough
+    assert [i.path for i in await library.items("tram", kind="document")] == [plan]
+    assert await library.items("tram", kind="sheet") == []
+    assert await library.items("nothing-like-this") == []
+
+
+async def test_removing_moves_the_file_to_the_trash_and_out_of_the_list(
+    store: Store, folder: Path
+) -> None:
+    library = Library(store.engine, folder)
+    plan = put(folder, "plan.md", "# Plan")
+    item = await library.keep(plan, origin="marked")
+    await library.remove(item.id)
+    assert not (folder / plan).exists()
+    trashed = list((folder / ".enzo" / "trash").rglob("plan.md"))
+    assert len(trashed) == 1  # recoverable
+    assert all(i.id != item.id for i in await library.items())
+    with pytest.raises(LibraryError, match="no item"):
+        await library.remove(item.id)
+    # The same path can be kept again later, as a new item.
+    put(folder, "plan.md", "# Plan again")
+    again = await library.keep(plan, origin="marked")
+    assert again.id != item.id
+    assert [i.id for i in await library.items() if i.path == plan] == [again.id]
+
+
+async def test_a_file_gone_outside_enzo_is_left_out_until_it_is_back(
+    store: Store, folder: Path
+) -> None:
+    library = Library(store.engine, folder)
+    plan = put(folder, "plan.md", "# Plan")
+    item = await library.keep(plan, origin="marked")
+    moved = (folder / plan).rename(folder / "elsewhere.md")
+    assert await library.get(item.id) is None
+    moved.rename(folder / plan)
+    assert await library.get(item.id) is not None
+
+
+async def test_keeping_again_refreshes_it_and_a_marked_file_stays_marked(
+    store: Store, folder: Path
+) -> None:
+    library = Library(store.engine, folder)
+    plan = put(folder, "plan.md", "# First title")
+    first = await library.keep(plan, origin="marked")
+    (folder / plan).write_text("# Second title")
+    again = await library.keep(plan, origin="delivered")
+    assert again.id == first.id
+    assert again.title == "Second title"
+    assert again.origin == "marked"
+
+
+@pytest.mark.parametrize("path", ["../outside.md", "/etc/passwd", ".enzo/x.md", "missing.md"])
+async def test_only_files_in_the_enzo_folder_can_be_kept(
+    store: Store, folder: Path, path: str
+) -> None:
+    (folder / ".enzo").mkdir(exist_ok=True)
+    (folder / ".enzo" / "x.md").write_text("x")
+    with pytest.raises(LibraryError):
+        await Library(store.engine, folder).keep(path, origin="marked")
+
+
+def service(store: Store, brain: ScriptedBrain, folder: Path) -> ConversationService:
+    def build(_c: BrainConfig) -> BrainProvider:
+        return brain
+
+    router = Router(config(), build=build, available=lambda _c: True)
+    library = Library(store.engine, folder)
+    registry = ToolRegistry([*file_tools(folder), *document_tools(folder, library)])
+    s = ConversationService(store, router, registry, workspace=folder)
+    s.library = library
+    assert s.delivery is not None
+    s.add_hook(KeepDelivered(library, s.delivery, store))
+    return s
+
+
+def call(cid: str, name: str, **args: object) -> ToolCall:
+    return ToolCall(id=cid, name=name, arguments_json=json.dumps(args))
+
+
+async def test_what_a_reply_delivers_joins_the_library_with_its_chat(
+    store: Store, folder: Path
+) -> None:
+    sheet = tagged(folder, "budget.csv")
+    brain = ScriptedBrain(
+        [
+            Message(
+                role="assistant",
+                parts=(
+                    call("c_sheet", "create_sheet", path=sheet, columns=["Item"], rows=[["Hotel"]]),
+                ),
+            ),
+            Message.assistant("Your budget is ready."),
+        ]
+    )
+    async with client(service(store, brain, folder)) as c:
+        cid = await new_conversation(c)
+        r = await c.post(f"/conversations/{cid}/turns", json={"message": "make my budget"})
+        assert [f["path"] for f in events(r.text)[-1][1]["files"]] == [sheet]
+        listed = (await c.get("/library", params={"q": "hotel"})).json()
+        [item] = [i for i in listed["items"] if i["path"] == sheet]
+        assert item["origin"] == "delivered"
+        assert item["kind"] == "sheet"
+        assert item["conversation_id"] == cid
+        assert item["chat"] == "make my budget"
+
+
+async def test_the_library_routes_mark_read_and_remove(store: Store, folder: Path) -> None:
+    lease = put(folder, "lease.pdf", pdf(["Monthly rent 1200"]))
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        marked = await c.post("/library", json={"path": lease})
+        assert marked.status_code == 201
+        item = marked.json()
+        assert item["origin"] == "marked"
+        text = (await c.get(f"/library/{item['id']}/text")).json()
+        assert text["text"] == "[page 1]\nMonthly rent 1200"
+        assert text["pages"] == 1
+        assert (await c.post("/library", json={"path": "../x.pdf"})).status_code == 404
+        gone = await c.delete(f"/library/{item['id']}")
+        assert gone.status_code == 200
+        assert (await c.get(f"/library/{item['id']}/text")).status_code == 404
+        assert not (folder / lease).exists()
+
+
+async def test_a_dropped_document_is_saved_under_documents_with_a_safe_free_name(
+    store: Store, folder: Path
+) -> None:
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        sent = []
+        for _ in range(2):
+            r = await c.post(
+                "/documents",
+                content=pdf(["hello"]),
+                headers={"x-enzo-file-name": "..%2F..%2F.lease%0A%1B.pdf"},
+            )
+            assert r.status_code == 201, r.text
+            sent.append(r.json()["path"])
+        # No folders, no hidden file, no control characters; a taken name gets a number.
+        assert sent == ["Documents/lease.pdf", "Documents/lease (2).pdf"]
+        for p in sent:
+            assert (folder / p).read_bytes().startswith(b"%PDF")
+        refused = await c.post("/documents", content=b"x", headers={"x-enzo-file-name": "run.sh"})
+        assert refused.status_code == 415
+        empty = await c.post("/documents", content=b"", headers={"x-enzo-file-name": "a.pdf"})
+        assert empty.status_code == 422

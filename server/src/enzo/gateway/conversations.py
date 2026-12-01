@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, params
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from enzo.agent.delivery import Delivery
+from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message
 from enzo.agent.loop import ApprovalNeeded, ToolFinished, ToolStarted, TurnDone
 from enzo.agent.service import (
     ConversationNotFoundError,
@@ -323,6 +323,9 @@ def _attach_files(
     if delivery is not None:
         for i, files in delivery.per_message(history).items():
             shown[i]["files"] = [f.model_dump(mode="json") for f in files]
+    # Cards the turn showed go with its reply the same way (spec §10.3, ADR 0042).
+    for i, cards in cards_per_message(history).items():
+        shown[i]["cards"] = [c.model_dump(mode="json") for c in cards]
     return shown
 
 
@@ -402,6 +405,10 @@ def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEve
                     f.model_dump(mode="json")
                     for f in (delivery.of_turn(o.messages) if delivery else [])
                 ]
+                if o.stop != "approval_pending"
+                else [],
+                # Cards it showed (options, products, an agenda), likewise (ADR 0042).
+                "cards": [c.model_dump(mode="json") for c in cards_of_turn(o.messages)]
                 if o.stop != "approval_pending"
                 else [],
             }
