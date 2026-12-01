@@ -64,6 +64,23 @@ describe("toAgentEvent", () => {
     );
   });
 
+  it("carries the cards a reply showed, every item field plain text (ADR 0042)", () => {
+    const base =
+      '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
+    const card = { kind: "list", title: "Pack", items: [{ title: "Passport", detail: null }] };
+    expect(toAgentEvent("done", `{${base},"cards":${JSON.stringify([card])}}`)).toMatchObject({
+      cards: [card],
+    });
+    for (const bad of [
+      '"cards":{}',
+      '"cards":[{"kind":"list","title":"x"}]',
+      '"cards":[{"kind":"list","title":"x","items":[{"title":"a","source":{"href":"x"}}]}]',
+      '"cards":[{"kind":"list","title":"x","items":[{"detail":"no title"}]}]',
+    ]) {
+      expect(() => toAgentEvent("done", `{${base},${bad}}`)).toThrow("malformed done event");
+    }
+  });
+
   it("carries each step in plain words (#40)", () => {
     expect(
       toAgentEvent("tool_started", '{"id":"c1","tool":"read_file","label":"Reading plan.md"}'),

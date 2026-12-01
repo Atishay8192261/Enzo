@@ -2,6 +2,17 @@ import { type FilesClient, fileSize } from "@enzo/chat";
 import type { DeliveredFile } from "@enzo/sdk";
 import { useState } from "react";
 
+/** Save a file from the Enzo folder through the gateway (with the token), as a download. */
+export async function saveFile(client: FilesClient, path: string, name: string): Promise<void> {
+  const blob = await client.file(path);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 /**
  * The files a reply made, under it, each ready to save (spec §3 step 7, §10.3; ADR 0038).
  * The download goes through the gateway with the token, so it works the same when Enzo runs
@@ -13,13 +24,7 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
   const save = async (file: DeliveredFile) => {
     setFailed(null);
     try {
-      const blob = await client.file(file.path);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = file.name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await saveFile(client, file.path, file.name);
     } catch (e: unknown) {
       const why = e instanceof Error ? e.message : String(e);
       setFailed(`Couldn't save ${file.name}: ${why}`);
