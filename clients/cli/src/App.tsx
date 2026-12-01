@@ -42,17 +42,7 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./Approval.tsx";
 import { openInBrowser } from "./browser.ts";
-import {
-  accountWords,
-  ago,
-  chatTitle,
-  Header,
-  Home,
-  modelWords,
-  SIDEBAR_AUTO_WIDTH,
-  Sidebar,
-  StatusBar,
-} from "./Chrome.tsx";
+import { ago, chatTitle, Header, Home, SIDEBAR_AUTO_WIDTH, Sidebar, StatusBar } from "./Chrome.tsx";
 import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
@@ -1006,7 +996,6 @@ export function App({
       }
       history={history}
       sources={{ connections, brains: state.brains }}
-      meta={`${modelWords(state)} · ${accountWords(connections)}`}
       onSubmit={submit}
       images={images}
       canSee={canSeeImages(state)}
