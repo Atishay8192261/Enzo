@@ -37,6 +37,7 @@ from enzo.connectors.google import GoogleConnectors
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
+from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
@@ -271,7 +272,7 @@ async def _running(
         images=images,
         workspace=cfg.workspace_dir,
     )
-    _surfaces(service, store, cfg)
+    _surfaces(service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
@@ -306,14 +307,18 @@ async def _running(
         await store.close()
 
 
-def _surfaces(service: ConversationService, store: Store, cfg: Settings) -> None:
-    """The Library, documents, other chats and cards (spec §7.2.2, §10.2, §10.3; ADR 0042)."""
+def _surfaces(
+    service: ConversationService, store: Store, cfg: Settings, images: ImageStore
+) -> None:
+    """The Library, documents, other chats and cards (spec §7.2.2, §10.2, §10.3; ADR 0042),
+    and Word and PDF documents (ADR 0044): one "documents" toolbox."""
     library = Library(store.engine, cfg.workspace_dir)
     service.library = library
     if service.delivery is not None:  # what a reply delivers joins the Library
         service.add_hook(KeepDelivered(library, service.delivery, store))
     for t in [
         *in_toolbox("documents", document_tools(cfg.workspace_dir, library)),
+        *in_toolbox("documents", office_tools(cfg.workspace_dir, images)),
         *in_toolbox("chats", chat_tools(store)),
         *in_toolbox("cards", card_tools()),
     ]:

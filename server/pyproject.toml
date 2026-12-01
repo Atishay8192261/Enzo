@@ -25,6 +25,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "cssselect>=1.6.0",
     "fastapi>=0.163.1",
+    "fpdf2>=2.9.0",
     "jeepney>=0.9.0 ; sys_platform == 'linux'",
     "jsonschema>=4.26.0",
     "keyring>=25.7.0",
