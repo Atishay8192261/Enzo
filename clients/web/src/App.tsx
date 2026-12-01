@@ -6,13 +6,14 @@ import {
   type ConversationMemory,
   canSeeImages,
   computerSign,
-  describeApproval,
   type FilesClient,
   formatCost,
   type GoalsClient,
   type ImagesClient,
   isDocument,
   type LibraryClient,
+  type MediaClient,
+  type ProjectsClient,
   STEP_MARK,
   stepLine,
   type TelegramClient,
@@ -32,12 +33,15 @@ import {
   useState,
 } from "react";
 import { Accounts } from "./Accounts.tsx";
+import { ApprovalCard } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
 import { Files } from "./Files.tsx";
 import { Goals } from "./Goals.tsx";
 import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { Projects } from "./Projects.tsx";
 
 const KEY = "enzo.conversation";
 
@@ -115,7 +119,9 @@ export function App({
     FilesClient &
     LibraryClient &
     GoalsClient &
-    TelegramClient;
+    TelegramClient &
+    ProjectsClient &
+    MediaClient;
 }) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, stop } = useChat(
     client,
@@ -287,7 +293,11 @@ export function App({
       {panel && (
         <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
           {panel === "accounts" && (
-            <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
+            <>
+              <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
+              <Media client={client} />
+              <Projects client={client} />
+            </>
           )}
           {panel === "library" && <Library client={client} />}
           {panel === "goals" && <Goals client={client} />}
@@ -400,33 +410,7 @@ export function App({
         </ol>
 
         {state.approvals.map((a) => (
-          <section key={a.id} className="approval" aria-label="Approval needed">
-            <h2>Approve this action?</h2>
-            <p className="summary">{describeApproval(a)}</p>
-            {a.privacy.length > 0 && (
-              <ul className="privacy" aria-label="Private details">
-                {a.privacy.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            )}
-            <p className="label">Exact details</p>
-            <pre>{JSON.stringify(a.arguments, null, 2)}</pre>
-            {a.detail && (
-              <details open className="approval-detail">
-                <summary>What it changes</summary>
-                <pre>{a.detail}</pre>
-              </details>
-            )}
-            <div className="buttons">
-              <button type="button" className="primary" onClick={() => void decide(a.id, true)}>
-                Approve
-              </button>
-              <button type="button" onClick={() => void decide(a.id, false)}>
-                Decline
-              </button>
-            </div>
-          </section>
+          <ApprovalCard key={a.id} approval={a} onDecide={(yes) => void decide(a.id, yes)} />
         ))}
 
         {state.browser && (

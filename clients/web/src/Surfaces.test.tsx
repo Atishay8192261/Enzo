@@ -5,10 +5,12 @@ import type {
   GoalsClient,
   ImagesClient,
   LibraryClient,
+  MediaClient,
+  ProjectsClient,
   TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
-import type { AgentEvent, Card, Goal, LibraryItem } from "@enzo/sdk";
+import type { AgentEvent, Card, Goal, LibraryItem, MediaOverview, Project } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -29,7 +31,9 @@ type Client = ChatClient &
   FilesClient &
   LibraryClient &
   GoalsClient &
-  TelegramClient;
+  TelegramClient &
+  ProjectsClient &
+  MediaClient;
 
 async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
@@ -45,6 +49,16 @@ const DONE = {
   failure: null,
   plan: false,
   usage: NO_USAGE,
+};
+
+const MEDIA: MediaOverview = {
+  spent_today_usd: 0.4,
+  limit_usd: 2,
+  limit_chosen: false,
+  made_today: 3,
+  unknown_costs_today: 0,
+  makers: [],
+  recent: [],
 };
 
 const TELEGRAM = {
@@ -104,6 +118,11 @@ function client(overrides: Partial<Client> = {}): Client {
     pairTelegram: vi.fn(none),
     unpairTelegram: vi.fn(none),
     telegramDeliver: vi.fn(none),
+    projects: vi.fn(async () => []),
+    grantProject: vi.fn(none),
+    revokeProject: vi.fn(none),
+    media: vi.fn(async () => MEDIA),
+    setMediaLimit: vi.fn(none),
     ...overrides,
   } as Client;
 }
@@ -355,5 +374,91 @@ describe("documents the user drops in (ADR 0042)", () => {
     await waitFor(() => expect(send).toHaveBeenCalled());
     expect(send.mock.calls[0]?.[1]).toBe("What is the rent?\n\nAttached: Documents/lease.pdf");
     expect(screen.queryByRole("list", { name: "Documents to send" })).toBeNull();
+  });
+});
+
+const APP: Project = { id: 1, name: "app", folder: "~/code/app", path: "/home/me/code/app" };
+
+async function openAccounts(c: Client) {
+  render(<App client={c} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+  return screen.findByRole("dialog", { name: "Accounts" });
+}
+
+describe("code projects in the web app (ADR 0041)", () => {
+  it("lists the folders, adds one the user typed, and says why one is refused", async () => {
+    const grantProject = vi.fn(async (folder: string) => {
+      if (folder === "~") {
+        throw new Error("/projects failed: HTTP 422: Enzo never works in your home folder.");
+      }
+      return { id: 2, name: "site", folder, path: "/home/me/code/site" };
+    });
+    const projects = vi.fn(async () => [APP]);
+    const c = client({ projects, grantProject });
+    const panel = await openAccounts(c);
+    const section = await within(panel).findByRole("region", { name: "Code projects" });
+    expect(await within(section).findByText("~/code/app")).toBeTruthy();
+    const input = within(section).getByLabelText("Project folder");
+    fireEvent.change(input, { target: { value: "~" } });
+    fireEvent.click(within(section).getByRole("button", { name: "Add" }));
+    const refused = await within(section).findByRole("alert");
+    expect(refused.textContent).toBe("Enzo never works in your home folder.");
+    fireEvent.change(input, { target: { value: " ~/code/site " } });
+    fireEvent.click(within(section).getByRole("button", { name: "Add" }));
+    expect((await within(section).findByRole("status")).textContent).toContain(
+      "Enzo may now work in ~/code/site.",
+    );
+    expect(grantProject).toHaveBeenLastCalledWith("~/code/site");
+    await waitFor(() => expect(projects).toHaveBeenCalledTimes(3)); // reloaded after each
+  });
+
+  it("removes a project by its number", async () => {
+    const revokeProject = vi.fn(async () => APP);
+    const c = client({ projects: vi.fn(async () => [APP]), revokeProject });
+    const panel = await openAccounts(c);
+    fireEvent.click(await within(panel).findByRole("button", { name: "Remove ~/code/app" }));
+    expect((await within(panel).findByRole("status")).textContent).toBe(
+      "Enzo no longer works in ~/code/app.",
+    );
+    expect(revokeProject).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("the daily limit for images and videos (ADR 0045)", () => {
+  it("shows today's spend against the limit; lowering it is done at once", async () => {
+    const setMediaLimit = vi.fn(async (to: number | null) => ({ ...MEDIA, limit_usd: to }));
+    const panel = await openAccounts(client({ setMediaLimit }));
+    const section = await within(panel).findByRole("region", { name: "Images and videos" });
+    expect((await within(section).findByText(/^Today:/)).textContent).toBe(
+      "Today: $0.40 of your $2.00 daily limit (Enzo's default)",
+    );
+    fireEvent.change(within(section).getByLabelText("Daily limit in dollars"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(within(section).getByRole("button", { name: "Set limit" }));
+    await waitFor(() => expect(setMediaLimit).toHaveBeenCalledWith(1));
+    expect((await within(section).findByRole("status")).textContent).toBe(
+      "Daily limit set to $1.00.",
+    );
+  });
+
+  it("asks before raising the limit or turning it off, and Cancel changes nothing", async () => {
+    const setMediaLimit = vi.fn(async (to: number | null) => ({ ...MEDIA, limit_usd: to }));
+    const panel = await openAccounts(client({ setMediaLimit }));
+    const section = await within(panel).findByRole("region", { name: "Images and videos" });
+    fireEvent.change(await within(section).findByLabelText("Daily limit in dollars"), {
+      target: { value: "$5" },
+    });
+    fireEvent.click(within(section).getByRole("button", { name: "Set limit" }));
+    const ask = await within(section).findByRole("group", { name: "Spend more?" });
+    expect(ask.textContent).toContain("Raise the daily limit to $5.00?");
+    expect(setMediaLimit).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole("button", { name: "Raise it" }));
+    await waitFor(() => expect(setMediaLimit).toHaveBeenCalledWith(5));
+    fireEvent.click(await within(section).findByRole("button", { name: "No limit" }));
+    const off = await within(section).findByRole("group", { name: "Spend more?" });
+    fireEvent.click(within(off).getByRole("button", { name: "Cancel" }));
+    expect(setMediaLimit).toHaveBeenCalledTimes(1);
+    expect(within(section).queryByRole("group", { name: "Spend more?" })).toBeNull();
   });
 });

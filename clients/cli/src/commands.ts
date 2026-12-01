@@ -6,6 +6,7 @@ import {
   describeChoice,
   describeConnection,
   describeTelegram,
+  dollarWords,
   formatDuration,
   formatMoney,
   formatTokens,
@@ -928,13 +929,6 @@ function goalLine(g: Goal): string {
         ? " · done"
         : " · given up";
   return `• ${g.title}${when} · #${g.id}`;
-}
-
-/** Dollars as people read them: "$2.00", "$0.053". */
-export function dollarWords(usd: number): string {
-  if (usd >= 1 || usd === 0) return `$${usd.toFixed(2)}`;
-  const words = usd.toFixed(3);
-  return `$${words.endsWith("0") ? words.slice(0, -1) : words}`;
 }
 
 /** What /media shows: today's spending against the limit, what was made, and which accounts

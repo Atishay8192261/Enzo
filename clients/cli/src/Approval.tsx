@@ -1,4 +1,4 @@
-import { describeApproval, type PendingApproval } from "@enzo/chat";
+import { describeApproval, diffLine, isDiff, type PendingApproval } from "@enzo/chat";
 import { COLOR } from "./theme.ts";
 
 /** The exact action waiting for a yes or no, with its exact arguments (spec §12.3). */
@@ -50,19 +50,20 @@ function Detail({ text }: { text: string }) {
   );
 }
 
-/** The detail holds a unified diff (a change to a file, a commit). */
-export function isDiff(text: string): boolean {
-  return /^(--- |\+\+\+ |@@ )/m.test(text) && /^@@ /m.test(text);
-}
+export { isDiff };
 
 /** The color of one diff line. */
 export function diffColor(line: string): string {
-  if (line.startsWith("+++") || line.startsWith("---")) return COLOR.dim;
-  if (line.startsWith("+")) return COLOR.ok;
-  if (line.startsWith("-")) return COLOR.error;
-  if (line.startsWith("@@")) return COLOR.accent;
-  return COLOR.dim;
+  return DIFF_COLOR[diffLine(line)];
 }
+
+const DIFF_COLOR = {
+  added: COLOR.ok,
+  removed: COLOR.error,
+  hunk: COLOR.accent,
+  file: COLOR.dim,
+  context: COLOR.dim,
+};
 
 /** The first lines of a long detail (a diff): the exact action above it stays on screen. */
 export function clip(text: string, lines: number): string {

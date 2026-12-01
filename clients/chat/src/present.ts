@@ -146,3 +146,41 @@ export function withAttached(text: string, files: DeliveredFile[]): string {
   const line = `Attached: ${files.map((f) => f.path).join(", ")}`;
   return text.trim() ? `${text.trim()}\n\n${line}` : line;
 }
+
+/** An approval's detail holds a unified diff (a change to a file, a commit: ADR 0041). */
+export function isDiff(text: string): boolean {
+  return /^(--- |\+\+\+ |@@ )/m.test(text) && /^@@ /m.test(text);
+}
+
+/** What one line of a diff is, for its color: an added or removed line, a hunk header, a file
+ * name, or context. */
+export type DiffLine = "added" | "removed" | "hunk" | "file" | "context";
+
+export function diffLine(line: string): DiffLine {
+  if (line.startsWith("+++") || line.startsWith("---")) return "file";
+  if (line.startsWith("+")) return "added";
+  if (line.startsWith("-")) return "removed";
+  if (line.startsWith("@@")) return "hunk";
+  return "context";
+}
+
+/** Dollars as people read them: "$2.00", "$0.053". */
+export function dollarWords(usd: number): string {
+  if (usd >= 1 || usd === 0) return `$${usd.toFixed(2)}`;
+  const words = usd.toFixed(3);
+  return `$${words.endsWith("0") ? words.slice(0, -1) : words}`;
+}
+
+/** A new daily limit for images and videos asks first when it lets Enzo spend more (ADR 0045):
+ * a higher limit, or none at all (null). Lowering it runs at once. */
+export function limitAsks(current: number | null, next: number | null): boolean {
+  if (current === null) return false;
+  return next === null || next > current;
+}
+
+/** The gateway's reason for a refusal, without the request plumbing around it
+ * ("/projects failed: HTTP 422: Enzo never works in your home folder" → the reason). */
+export function reasonOf(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  return text.replace(/^.*?HTTP \d+: /, "");
+}

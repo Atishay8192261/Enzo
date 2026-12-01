@@ -13,6 +13,7 @@
   --warn: #b45309;
   --warn-soft: #fff4e5;
   --error: #b91c1c;
+  --ok: #15803d;
   --shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 6%);
   --radius: 14px;
   --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -33,6 +34,7 @@
     --warn: #fbbf24;
     --warn-soft: #2d2412;
     --error: #f87171;
+    --ok: #4ade80;
     --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 35%);
   }
 }
@@ -522,8 +524,48 @@ button.link {
   border-radius: 10px;
   background: var(--surface);
   font: 12.5px / 1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow: auto;
   max-height: 20rem;
+}
+/* A change's diff: one line each, wrapped (never a page-wide scroll on a phone), added lines
+   green and removed red, each also marked + or - for anyone who can't tell the colors apart. */
+.approval .diff {
+  margin: 0;
+}
+.approval .diff pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  padding: 8px 0;
+}
+.diff-line {
+  display: block;
+  padding: 0 12px;
+}
+.diff-line.added {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.diff-line.removed {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+.diff-line.hunk {
+  color: var(--accent);
+}
+.diff-line.file,
+.diff-line.context {
+  color: var(--muted);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .approval-detail summary {
   cursor: pointer;
@@ -754,6 +796,88 @@ button.link {
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--bg);
+}
+/* Sections under the accounts: images and videos (the daily limit), code projects. */
+.settings {
+  margin-top: 22px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+.settings h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+.settings p {
+  margin: 0 0 8px;
+}
+.settings [role="status"],
+.settings [role="alert"] {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.settings [role="alert"] {
+  color: var(--error);
+}
+.makers,
+.project-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+}
+.maker {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.project {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.project:first-child {
+  border-top: 0;
+}
+.project div {
+  min-width: 0;
+}
+.project small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.settings form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settings form input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+}
+.spend-more {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--warn-soft);
+}
+.settings .buttons {
+  display: flex;
+  gap: 8px;
 }
 /* OpenAI's guidelines: a black "Continue with ChatGPT" button (white on dark backgrounds). */
 button.chatgpt {

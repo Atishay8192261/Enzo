@@ -3,12 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   cardLines,
   choiceText,
+  diffLine,
+  dollarWords,
   isCitation,
+  isDiff,
   isDocument,
   libraryFacts,
   libraryOrigin,
+  limitAsks,
   pageName,
   placeCitations,
+  reasonOf,
   withAttached,
 } from "./present.ts";
 
@@ -131,5 +136,39 @@ describe("documents the user drops in", () => {
     );
     expect(withAttached("", [f])).toBe("Attached: Documents/lease.pdf");
     expect(withAttached("hi", [])).toBe("hi");
+  });
+});
+
+describe("approval details and limits", () => {
+  it("reads a unified diff line by line", () => {
+    const diff = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n same";
+    expect(isDiff(diff)).toBe(true);
+    expect(isDiff("Folder: /home/me/app\n- not a diff")).toBe(false);
+    expect(diff.split("\n").map(diffLine)).toEqual([
+      "file",
+      "file",
+      "hunk",
+      "removed",
+      "added",
+      "context",
+    ]);
+  });
+
+  it("asks before a limit lets Enzo spend more, never before it spends less", () => {
+    expect(limitAsks(2, 5)).toBe(true);
+    expect(limitAsks(2, null)).toBe(true);
+    expect(limitAsks(2, 1)).toBe(false);
+    expect(limitAsks(2, 2)).toBe(false);
+    expect(limitAsks(null, 3)).toBe(false);
+    expect(limitAsks(null, null)).toBe(false);
+  });
+
+  it("keeps the gateway's reason and drops the request around it", () => {
+    expect(reasonOf(new Error("/projects failed: HTTP 422: Not your home folder."))).toBe(
+      "Not your home folder.",
+    );
+    expect(reasonOf("offline")).toBe("offline");
+    expect(dollarWords(0.053)).toBe("$0.053");
+    expect(dollarWords(2)).toBe("$2.00");
   });
 });
