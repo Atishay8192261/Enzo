@@ -30,9 +30,10 @@ LOAD_TOOLS = "load_tools"
 TOOLBOXES: dict[str, str] = {
     "files": "Files in the user's Enzo folder: list, read, create, edit and delete them; run a "
     "command there",
-    "documents": "Documents: read PDFs, Word files and others; make a Word (.docx) or PDF "
+    "documents": "Documents: read PDFs, Word files, decks and others; make a Word (.docx) or PDF "
     "document from headings, text, lists, tables and images, change one Enzo made, or turn a "
-    "Markdown file into one; make sheets (CSV) and web pages; keep a file in the user's Library",
+    "Markdown file into one; make or change a PowerPoint deck (.pptx) from slides; make sheets "
+    "(CSV) and web pages; keep a file in the user's Library",
     "media": "Make images (and videos where the user's account offers it) with the user's own "
     "connected accounts, with the cost shown first; see or set the daily spending limit",
     "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",

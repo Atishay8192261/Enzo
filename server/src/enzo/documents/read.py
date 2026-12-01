@@ -4,6 +4,8 @@
   password-protected PDF is refused in plain words; a scanned one (pages without text) says so.
 - Word: ``python-docx``: paragraphs and tables in document order, headings marked with ``#``.
   A .docx is a zip: its declared sizes are checked before it is opened (a zip bomb is refused).
+- PowerPoint (.pptx): ``python-pptx``: each slide's title, text, tables and speaker notes, in
+  order, marked ``[slide n]`` (ADR 0047). Its zip is checked the same way as a Word file's.
 - Markdown, text and CSV: as they are; a web page: its main text (``trafilatura``).
 
 A document's text is outside content: the tools that return it fence it as untrusted (§12.4).
@@ -18,6 +20,11 @@ from typing import Literal
 from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
+from pptx import Presentation
+from pptx.exc import PackageNotFoundError
+from pptx.shapes.base import BaseShape
+from pptx.shapes.graphfrm import GraphicFrame
+from pptx.shapes.group import GroupShape
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
@@ -27,12 +34,13 @@ MAX_DOCUMENT_BYTES = 30_000_000
 MAX_UNPACKED_BYTES = 200_000_000
 MAX_PAGES = 1_000
 
-type DocumentKind = Literal["pdf", "docx", "text", "html"]
+type DocumentKind = Literal["pdf", "docx", "pptx", "text", "html"]
 
 #: What each extension is read as.
 READERS: dict[str, DocumentKind] = {
     ".pdf": "pdf",
     ".docx": "docx",
+    ".pptx": "pptx",
     ".md": "text",
     ".markdown": "text",
     ".txt": "text",
@@ -52,7 +60,7 @@ class DocumentText:
     #: Its own title (a PDF's or Word file's properties, a page's <title>), if it has one.
     title: str | None
     text: str
-    #: PDF pages, or None.
+    #: PDF pages (or a deck's slides), or None.
     pages: int | None
     #: Pages that had no text (a scanned page is a picture of text).
     empty_pages: int = 0
@@ -82,6 +90,8 @@ def document_text(path: Path) -> DocumentText:
         return pdf_text(data, path.name)
     if kind == "docx":
         return docx_text(data, path.name)
+    if kind == "pptx":
+        return pptx_text(data, path.name)
     if kind == "html":
         return _html_text(data, path.name)
     return DocumentText(title=None, text=data.decode("utf-8", errors="replace"), pages=None)
@@ -119,13 +129,19 @@ def pdf_text(data: bytes, name: str = "the PDF") -> DocumentText:
     return DocumentText(title=_clean(title), text=body, pages=count, empty_pages=empty)
 
 
+def _unpacked(data: bytes, name: str) -> None:
+    """A zip (Word, PowerPoint) whose parts add up past the limit is refused before it is opened:
+    a zip bomb."""
+    with zipfile.ZipFile(io.BytesIO(data)) as packed:
+        unpacked = sum(i.file_size for i in packed.infolist())
+    if unpacked > MAX_UNPACKED_BYTES:
+        msg = f"{name} unpacks to more than {MAX_UNPACKED_BYTES // 1_000_000} MB; not read"
+        raise DocumentError(msg)
+
+
 def docx_text(data: bytes, name: str = "the Word file") -> DocumentText:
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as packed:
-            unpacked = sum(i.file_size for i in packed.infolist())
-        if unpacked > MAX_UNPACKED_BYTES:
-            msg = f"{name} unpacks to more than {MAX_UNPACKED_BYTES // 1_000_000} MB; not read"
-            raise DocumentError(msg)
+        _unpacked(data, name)
         doc = Document(io.BytesIO(data))
         lines = [line for block in doc.iter_inner_content() for line in _block(block)]
         title = doc.core_properties.title
@@ -150,6 +166,52 @@ def _block(block: Paragraph | Table) -> list[str]:
         return [text]
     rows = [" | ".join(cell.text.strip() for cell in row.cells) for row in block.rows]
     return ["", *rows, ""]
+
+
+def pptx_text(data: bytes, name: str = "the deck") -> DocumentText:
+    """Each slide's words in order (title first, then its shapes top to bottom, tables as rows),
+    then its speaker notes."""
+    try:
+        _unpacked(data, name)
+        deck = Presentation(io.BytesIO(data))
+        slides: list[str] = []
+        for n, slide in enumerate(deck.slides, 1):
+            title = slide.shapes.title
+            lines = [f"[slide {n}]"]
+            if title is not None and title.has_text_frame and title.text_frame.text.strip():
+                lines.append(f"# {' '.join(title.text_frame.text.split())}")
+            shapes = sorted(
+                (s for s in slide.shapes if title is None or s.shape_id != title.shape_id),
+                key=lambda s: (s.top or 0, s.left or 0),
+            )
+            for shape in shapes:
+                lines.extend(_shape_lines(shape))
+            if slide.has_notes_slide:
+                notes = slide.notes_slide.notes_text_frame
+                said = notes.text.strip() if notes is not None else ""
+                if said:
+                    lines.append(f"Notes: {said}")
+            slides.append("\n".join(lines))
+        title_text = deck.core_properties.title
+    except DocumentError:
+        raise
+    except (zipfile.BadZipFile, PackageNotFoundError, KeyError, ValueError, OSError) as exc:
+        msg = f"{name} is not a PowerPoint file Enzo can read ({type(exc).__name__})"
+        raise DocumentError(msg) from exc
+    return DocumentText(
+        title=_clean(title_text), text="\n\n".join(slides).strip(), pages=len(slides)
+    )
+
+
+def _shape_lines(shape: BaseShape) -> list[str]:
+    if isinstance(shape, GroupShape):
+        return [line for inner in shape.shapes for line in _shape_lines(inner)]
+    if isinstance(shape, GraphicFrame) and shape.has_table:
+        return [" | ".join(cell.text.strip() for cell in row.cells) for row in shape.table.rows]
+    frame = getattr(shape, "text_frame", None) if shape.has_text_frame else None
+    if frame is None:
+        return []
+    return [p.text.strip() for p in frame.paragraphs if p.text.strip()]
 
 
 def _html_text(data: bytes, name: str) -> DocumentText:
