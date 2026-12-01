@@ -88,6 +88,8 @@ def evidence(report: VerifyReport, check: str) -> str:
 # ---------- a working Enzo passes every box ----------
 
 
+# 24 checks through the real loop: ~22 s alone, past the default 30 s under a loaded full run.
+@pytest.mark.timeout(120)
 def test_every_check_passes_offline_on_two_brains(database_url: str, tmp_path: Path) -> None:
     report = verify(database_url, tmp_path / "run")
     assert [name for name, _, _ in report.boxes()] == list(checks.NAMES)
