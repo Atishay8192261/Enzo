@@ -31,7 +31,7 @@ GitHub issue.
 - Spending: every real message costs money on Atishay's own accounts. Prefer the fast and balanced
   tiers for routine tests, and tell him before a test that sends long prompts or many turns.
 
-## What Enzo is today (2026-11-20)
+## What Enzo is today (2026-12-01)
 
 Enzo is a personal AI agent with a swappable model "brain". There are three running pieces:
 
@@ -43,6 +43,12 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 
 **Works now:**
 
+- **Documents, Library and cards (new, ADR 0042, 0044).** Word and PDF files made and edited by Enzo, PDFs and Word files
+  read, CSV sheets and web pages; everything a reply delivers is kept in the Library (`/library`, web Library panel);
+  choices and products come as cards with citations. Steps: journey 19.
+- **Images and videos (new, ADR 0045).** Made with his own OpenAI or xAI key, the cost shown on a card first, a daily
+  limit (`/media`, `/media limit`). Steps: journey 20.
+- **Telegram (new, ADR 0046).** His own bot from @BotFather talks to his Enzo, paired to him only. Steps: journey 21.
 - **Desktop apps (new, ADR 0035).** Follow `docs/ops/desktop.md` "Laptop test (macOS)" steps 1–8. Watch: the key
   watcher with only Accessibility granted, the front app (AXFrontmost), Retina coordinates, sandboxed Save panels.
   The "Enzo is using your computer: <app>" sign shows in the terminal and web; Esc stops it. `enzo doctor` checks
@@ -190,7 +196,8 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 
 - **Tools so far:** web search, reading pages, files in `~/Enzo`, GitHub (with a token), memory,
   reminders, scheduled tasks, Gmail and Google Calendar (with his own Google OAuth client), the browser,
-  desktop apps, workflows, people and tracked items.
+  desktop apps, workflows, people and tracked items, documents (Word, PDF, CSV, web pages), images and
+  videos, Telegram. No slide decks yet.
 - **Memory:** search by meaning is English only; memories about people from before ADR 0036 stay free text.
 - **Not yet verified against the real APIs:** Grok, Kimi, and switching models inside one
   conversation.
@@ -442,7 +449,37 @@ For each journey:
       nothing; ask again and `y` shows the output. No tool names anywhere.
     - "compare prices for <an item>": a step "Following the playbook for comparing prices", then
       totals with links and the date checked.
-19. **Usability verdict.** After a session, write 5 to 10 bullets with Atishay:
+19. **Documents, Library and cards (ADR 0042, 0044).**
+    - "write a one-page report on <topic> as a Word document", then "the same as a PDF": both arrive attached and open
+      cleanly in Word and Preview (headings, lists, a table, links that work). Ask to change one section: only that
+      part changes, and the previous version is kept.
+    - Open the .docx in Word, change a word, save; then ask Enzo to edit it: it must refuse to overwrite his change
+      and offer a new version.
+    - Put a Markdown file in `~/Enzo` and ask for it "as a Word file": `export_document` makes it.
+    - Drop a PDF into the web chat (or drag a .docx into the terminal) and ask about it: the answer quotes it. Point
+      at `~/Downloads/<file>.pdf`: a card asks first, naming that exact file.
+    - "compare 2 kettles under £40 and make a sheet": a card with the options, citations like `[site/path]`, and a
+      CSV sheet attached. Terminal: a card block under the reply.
+    - Library: web Library panel (and its icon at phone width), terminal `/library`: Open, Save a copy, Remove (asks).
+      Web Goals panel lists his goals.
+    - New chat: "what did we decide in my <topic> chat?": Enzo reads that chat and names it.
+20. **Images and videos (ADR 0045).** With an OpenAI or xAI key connected:
+    - "make an image of a lighthouse at dusk": a card with the cost and today's total first; after "y" the picture
+      shows in the chat and is saved in `~/Enzo`. `/media` shows the real cost afterwards.
+    - `/media limit 0.01`: the next request is refused before any card. Set it back after.
+    - A realistic photo of a celebrity is refused in plain words.
+    - xAI: "make a 5 second video of waves": it plays in the web app. Note how long it took.
+21. **Telegram (ADR 0046).**
+    - @BotFather `/newbot` → token; `/login telegram` (the key stays hidden); `/start` the bot from his phone; it
+      replies with a code; `/telegram pair <code>` in the terminal (or the web Accounts panel).
+    - Chat from the phone: the reply streams, then arrives formatted; memory and goals are the same as on the laptop.
+    - "delete plan.md" from the phone: Yes/No buttons; "No" deletes nothing.
+    - "remind me in 2 minutes to stretch" from the phone: the reminder arrives on the phone. `/telegram deliver off`
+      stops reminders going there.
+    - Add the bot to a group: silent unless @mentioned; a private detail waits for "Post it". A stranger messaging
+      the bot gets nothing.
+    - `enzo doctor` shows the Telegram line. `/logout telegram` stops the bot.
+22. **Usability verdict.** After a session, write 5 to 10 bullets with Atishay:
     - Could he use this every day?
     - What is missing first?
     - What annoyed him?

@@ -30,8 +30,9 @@ Library belong to the surfaces work, in its own modules.
    in `fonts/LICENSE-DejaVu.txt`) so text is not limited to Latin-1; headings become bookmarks;
    links are live. Letter or A4. Neither file names who made it (no author, creator, producer;
    python-docx's default "python-docx" author is cleared).
-3. **Tools** (toolbox `documents`): `create_document` (the extension picks .docx or .pdf; fails
-   if the file exists), `edit_document` (replace / insert before / insert after / delete by block
+3. **Tools** (`enzo.documents.office`; toolbox `documents`, one toolbox for everything about
+   documents, shared with ADR 0042's reading, sheets and web pages): `create_document` (the
+   extension picks .docx or .pdf; fails if the file exists), `edit_document` (replace / insert before / insert after / delete by block
    number, numbers meaning the blocks before any change; or a new title), `document_outline`
    (numbered blocks; fenced: text may have come from the web), `export_document` (a Markdown file
    in the Enzo folder → .docx/.pdf; a picture on its own line that is inside the folder is placed,
