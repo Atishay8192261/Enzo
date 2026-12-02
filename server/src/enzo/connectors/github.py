@@ -124,9 +124,56 @@ def _unwrap_diff(raw: str) -> str:
     return diff if isinstance(diff, str) else raw
 
 
+#: The fine-grained token permission each tool needs, from GitHub's "Permissions required for
+#: fine-grained personal access tokens" page (read 2026-12-02).
+_PERMISSIONS = {
+    **dict.fromkeys(
+        ("get_file_contents", "list_branches", "list_commits", "get_commit", "list_releases"),
+        "Contents: read",
+    ),
+    **dict.fromkeys(
+        ("create_branch", "create_or_update_file", "push_files", "merge_pull_request"),
+        "Contents: read and write",
+    ),
+    **dict.fromkeys(("list_issues", "issue_read", "search_issues"), "Issues: read"),
+    **dict.fromkeys(("issue_write", "add_issue_comment"), "Issues: read and write"),
+    **dict.fromkeys(("list_pull_requests", "pull_request_read"), "Pull requests: read"),
+    **dict.fromkeys(
+        ("create_pull_request", "update_pull_request", "add_reply_to_pull_request_comment"),
+        "Pull requests: read and write",
+    ),
+    **dict.fromkeys(("actions_list", "actions_get", "get_job_logs"), "Actions: read"),
+}
+
+
+def explain_refusal(tool_name: str, args: dict[str, Any], text: str) -> str | None:
+    """A token refusal in plain words: the permission the token lacks (#88)."""
+    if "not accessible by personal access token" not in text.lower():
+        return None
+    method = args.get("method")
+    if tool_name == "pull_request_read" and method == "get_check_runs":
+        # GitHub's docs: check runs are readable only with GitHub App tokens (read 2026-12-02).
+        return (
+            "GitHub does not let fine-grained tokens read check runs. Read the pull request's "
+            "commit status instead (the token needs Commit statuses: read), and its GitHub "
+            "Actions runs for the branch (Actions: read)."
+        )
+    needed = "Commit statuses: read" if method == "get_status" else _PERMISSIONS.get(tool_name)
+    where = "/".join(str(args[k]) for k in ("owner", "repo") if k in args) or "this repository"
+    lacks = f"the {needed} permission" if needed else "a permission this needs"
+    return (
+        f"The GitHub token lacks {lacks} for {where}. Add it to the token on GitHub (Settings → "
+        "Developer settings → Fine-grained tokens), then try again."
+    )
+
+
 def github_server() -> McpServer:
     return McpServer(
-        name="github", label="GitHub", allow=ALLOWED, prepare={"merge_pull_request": pin_merge}
+        name="github",
+        label="GitHub",
+        allow=ALLOWED,
+        prepare={"merge_pull_request": pin_merge},
+        explain=explain_refusal,
     )
 
 
