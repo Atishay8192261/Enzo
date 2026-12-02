@@ -28,7 +28,7 @@ import httpx2
 import mcp_types as types
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
-from pydantic import BaseModel
+from pydantic import BaseModel, JsonValue
 
 from enzo.brain.models import TOOL_NAME_PATTERN
 from enzo.tools.registry import JsonArgs, Outgoing, Prepared, Tool
@@ -42,10 +42,12 @@ type ClientFactory = Callable[[], Client]
 
 
 class McpResult(BaseModel):
-    """What the brain sees: the server's text, and its structured data when it sends some."""
+    """What the brain sees: the server's text, and its structured data when it sends some.
+
+    Structured data is any JSON: GitHub's server sends a bare list for its list tools (#88)."""
 
     text: str
-    data: dict[str, Any] | None = None
+    data: JsonValue = None
 
     def payload(self) -> Any:  # noqa: ANN401 - whatever the server sent
         """The structured data, else the text read as JSON (servers send one or both)."""
@@ -123,6 +125,9 @@ class McpServer:
     #: fills (None: free text, like an email's body; "Location": a field asking for a place).
     #: A write without an entry has all its text checked for private details (ADR 0029).
     outbound: Mapping[str, Mapping[str, str | None]] = field(default_factory=dict)
+    #: A refusal in plain words, from the server-side tool, its arguments and the server's error
+    #: text: e.g. the token permission it lacks. None leaves the error as the server said it.
+    explain: Callable[[str, dict[str, Any], str], str | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,7 +257,7 @@ class McpConnector:
             if seen:
                 last = seen[-1]
                 msg = f"{self.server.label} refused the request (HTTP {last.status}): {last.text}"
-                raise ConnectorError(msg, stop=stop) from exc
+                raise ConnectorError(self._explained(msg, name, arguments), stop=stop) from exc
             msg = f"could not reach {self.server.label} ({type(exc).__name__})"
             raise ConnectorError(msg, stop=stop) from exc
         finally:
@@ -260,8 +265,13 @@ class McpConnector:
         text = _text(result)
         if result.is_error:
             stop = self._notice_failure(text, seen)
-            raise ConnectorError(f"{self.server.label} said: {text[:500]}", stop=stop)
+            msg = f"{self.server.label} said: {text[:500]}"
+            raise ConnectorError(self._explained(msg, name, arguments), stop=stop)
         return McpResult(text=text, data=result.structured_content)
+
+    def _explained(self, message: str, name: str, arguments: dict[str, Any]) -> str:
+        why = self.server.explain(name, arguments, message) if self.server.explain else None
+        return f"{message}\n{why}" if why else message
 
     def _check_running(self) -> None:
         if self._clock() < self._stopped_until:
