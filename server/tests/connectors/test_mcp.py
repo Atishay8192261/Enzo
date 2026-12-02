@@ -46,6 +46,9 @@ async def test_only_allowed_tools_with_the_right_gates() -> None:
         "github_pull_request_read",
         "github_merge_pull_request",
         "github_issue_read",
+        "github_list_branches",
+        "github_list_pull_requests",
+        "github_get_file_contents",
     }  # delete_repository is not on the allowlist
     assert not tools["github_get_me"].requires_approval  # marked read-only by the server
     assert tools["github_merge_pull_request"].requires_approval  # unmarked: ask (safe default)
@@ -102,6 +105,42 @@ async def test_a_rejected_token_stops_until_reconnected() -> None:
     clock.now += 10 * RATE_LIMIT_PAUSE_S
     with pytest.raises(ConnectorStoppedError, match="reconnect with /login github"):
         await hub.call("get_me", {})
+
+
+async def test_list_reads_take_githubs_json_arrays() -> None:
+    """#88: GitHub's server sends a bare JSON array as structured content for list tools."""
+    hub, state = connector()
+    registry = ToolRegistry(await hub.tools())
+    branches = await registry.execute(call("github_list_branches", owner="o", repo="r"))
+    assert branches.status == "ok", branches.result.content
+    assert '"name":"main"' in branches.result.content
+    pulls = await registry.execute(call("github_list_pull_requests", "c2", owner="o", repo="r"))
+    assert pulls.status == "ok", pulls.result.content
+    files = await registry.execute(call("github_get_file_contents", "c3", owner="o", repo="r"))
+    assert files.status == "ok", files.result.content
+    assert "README.md" in files.result.content
+    result = await hub.call("list_branches", {"owner": "o", "repo": "r"})
+    assert result.payload() == state.branches  # the list itself, not text to re-read
+
+
+@pytest.mark.parametrize(
+    ("method", "named"),
+    [
+        ("get_status", "lacks the Commit statuses: read permission for o/r"),
+        ("get_check_runs", "does not let fine-grained tokens read check runs"),
+        ("get", "lacks the Pull requests: read permission for o/r"),
+    ],
+)
+async def test_a_token_refusal_names_the_missing_permission(method: str, named: str) -> None:
+    """#88: a 403 from a fine-grained token says which permission to add, and stops nothing."""
+    hub, state = connector()
+    state.forbidden = {f"pull_request_read:{method}"}
+    args = {"method": method, "owner": "o", "repo": "r", "pullNumber": 1}
+    with pytest.raises(ConnectorError, match=named) as raised:
+        await hub.call("pull_request_read", args)
+    assert raised.value.stop is None
+    assert "403 Resource not accessible" in str(raised.value)  # GitHub's own words stay
+    await hub.call("get_me", {})  # the connector still runs
 
 
 async def test_numbers_in_ordinary_errors_do_not_stop_the_connector() -> None:

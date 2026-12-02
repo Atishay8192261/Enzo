@@ -5,7 +5,7 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 ## What Enzo can do on GitHub
 
 - **Read:** your profile, files, branches, commits, issues, pull requests (details, diff, files,
-  reviews, comments, CI check runs), Actions runs and job logs, releases and tags.
+  reviews, comments, commit status), Actions runs and job logs, releases and tags.
 - **Write, each one after your approval:**
   - create a repository or a branch; commit files (create or update, or push several);
   - open, edit or comment on issues and pull requests; reply to review comments;
@@ -22,8 +22,11 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
      - Contents: read and write (branches, commits, releases)
      - Pull requests: read and write
      - Issues: read and write
-     - Actions: read
+     - Actions: read (GitHub Actions runs and logs: this is how Enzo sees CI results)
+     - Commit statuses: read (CI services that report a commit status)
      - Metadata: read (always on)
+   - GitHub does not let fine-grained tokens read **check runs** (only GitHub Apps can; GitHub's
+     docs, read 2026-12-02). Enzo reads CI from the Actions runs and the commit status instead.
 2. Connect it: `/login github` in the terminal app (hidden prompt), or **Accounts → github** on the
    web. Enzo checks it with `GET /user` first, then keeps it in your keychain (or the encrypted
    vault). It never appears in chats or logs.
@@ -60,6 +63,7 @@ check it. Show diffs and logs only when asked, or on an approval card.
 | --- | --- |
 | `/check github` | Calls `GET /user`. "The key works", or the reason it failed |
 | Token rejected (401, bad credentials) | Stops all GitHub actions and says to reconnect with `/login github` |
+| A permission is missing (403 "Resource not accessible by personal access token") | Says which permission to add to the token (e.g. Commit statuses: read); nothing stops |
 | Rate limited | Stops all GitHub actions for 15 minutes. Nothing is retried; it reports what was done |
 | GitHub's MCP server unreachable at startup | The gateway starts without GitHub tools and logs `connector unavailable` |
 | A merge or branch delete cannot be checked | Nothing is asked and nothing runs; the brain is told why |
