@@ -578,6 +578,7 @@ class ConversationService:
                 self.counter,
                 record=summaries[-1] if summaries else None,
                 store=self.outputs,
+                tools=self.registry.all(),
             )
             task, why = classify(self.router.config, prompt)
             log.info(
