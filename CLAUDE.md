@@ -293,7 +293,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -398,6 +398,23 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Old tool results are not repeated (ADR 0024 #15, `[context] retire_chars`, `Tool.observes`). Claude 5.5 thinking binds
   its prefix: never edit messages before it client-side; the open turn's views stay until the turn ends. Cost numbers are
   pinned in `tests/compaction/test_cost.py` (update `PINNED` after a deliberate change).
+- Guided setup (ADR 0048): `clients/cli/src/Setup.tsx`, texts in `setup.ts`; the gateway's `/setup` remembers completion in
+  `setup.json` next to `connections.json`; `/setup/desktop` runs doctor's permission checks; `enzo setup` passes `--setup`. The
+  chat stays mounted under the setup, hidden and unfocused (unmounting reorders key handlers; Ctrl+C then quits). CLI test
+  fake needs `setup`, `finishSetup`, `desktopPermissions`; `screen(..., { setup: "now" })` opens it.
+- The search model is in Enzo's own release (`enzo-model-all-MiniLM-L6-v2-7dbbc90.tar.gz`): release first, then the source;
+  `ENZO_RELEASE_BASE` mirrors the release. `install.sh` asks for an arm64 Python on Apple Silicon (#84);
+  `server/src/enzo/deploy/install.sh` stays a byte-identical copy. Cloud sessions: the proxy answers
+  `GET api.github.com/user` for any token, so a GitHub key check here proves nothing.
+- Session approvals (ADR 0049, migration 0023): `SessionRule` / `AlwaysAsks` come from `Tool.session`, `Prepared.session` or
+  `Tool.always_asks`; rules live only in `ConversationService.grants` (lost on restart), reach the loop as
+  `run_turn(granted=…)`, read live; a call a rule lets through gets its own `scope='rule'` row via `SessionApproved` before
+  it runs. Risky commands use `enzo.tools.risky.risk`; anything the privacy check flags never gets a rule. Telegram button
+  data `a:y|s|n:<approval id>:<chat>` and `r:<rule id>:<chat>`.
+- Playbooks (ADR 0050): `enzo.skills.user.Playbooks` (`config_dir/skills`, user files override by name); `ToolRegistry.swap`
+  rebuilds `use_skill`; `Coach` notes via `service.add_message_notes`; `save_playbook` (toolbox "playbooks") always asks with
+  the diff; `read_document(private=)` and `shell_tools`/`code_tools(private=)` keep the settings folder out of reach;
+  `ENZO_NO_EDITOR` stops `/playbooks/{name}/open` opening an editor. Tests sharing the DB use unique ask words.
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
@@ -535,6 +552,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   .pptx. Polish: web diffs, web Projects and media limit, internal pins hidden, reopened-chat step words, "not run".
 - [x] Laptop fixes 2026-12-03: #86 desktop clicks through system overlays, #83, #89 phone check, #90 recall stemming, #85,
   #88 GitHub lists + permissions, #91 compare starts the workflow, #92 old tool results retired (−19 to −47% tokens).
-- [ ] Next (decisions 2026-12-03): guided `enzo setup`, three-choice approvals, user-owned playbooks, search model in Enzo's
-  release; #84, #93, #87; #92 rest (per-reply cost, helper token cap, Claude context editing).
+- [x] Guided first run (decision 2026-12-03, ADR 0048): `enzo setup` / `/setup`, each step checked ✓ with Try again/Skip, a
+  tour; search model hosted in Enzo's release; #84 arm64 Python on Apple Silicon.
+- [x] Three-choice approvals (ADR 0049): once / for this session / decline; risky always asks with the reason shown;
+  `/approvals`. User-owned playbooks (ADR 0050): `~/.config/enzo/skills`, suggested from repeated asks, saved only by a diff
+  card, `/playbooks`.
+- [ ] Next: #93, #87; #92 rest (per-reply cost, helper token cap, Claude context editing); a web playbooks panel.
 - Then continue in the order of the spec §17 checklist.
