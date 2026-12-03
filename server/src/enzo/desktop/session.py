@@ -45,6 +45,7 @@ from enzo.desktop.base import (
     Tree,
     Window,
     same_app,
+    window_at,
 )
 from enzo.desktop.rules import refused, secret_of
 from enzo.images.sizing import fit
@@ -469,14 +470,28 @@ class Desktops:
             masked_shot, capture, windows, mine, secret, self._visions
         )
         task.shot = Shot(width, height, capture.screen)
+        # How image points map to the screen, for the laptop test (#86): points, the screen's
+        # pixels per point (2 on Retina), and the size the brain got.
+        screen = capture.screen
+        log.info(
+            "desktop.shot",
+            extra={
+                "screen": [screen.x, screen.y, screen.w, screen.h],
+                "pixels": [capture.width, capture.height],
+                "backing_scale": round(capture.width / screen.w, 3),
+                "sent": [width, height],
+            },
+        )
         return png
 
     async def at(self, task: DesktopTask, x: float, y: float) -> tuple[App | None, Window | None]:
         """The app whose window is at this point on screen (None: no window, the desktop)."""
 
         def find(b: Backend) -> tuple[App | None, Window | None]:
-            window = next((w for w in b.windows() if w.rect.contains(x, y)), None)
+            windows = b.windows()
+            window = window_at(windows, x, y)
             if window is None:
+                log.warning("desktop.no_window", extra={"x": x, "y": y, "windows": seen(windows)})
                 return None, None
             if window.helper and task.current is not None:
                 return task.current, window
@@ -586,6 +601,25 @@ def shot_size(width: int, height: int, visions: Sequence[VisionConfig]) -> tuple
     return w, h
 
 
+def seen(windows: Sequence[Window]) -> list[dict[str, object]]:
+    """Windows as a log shows them: owner, pid, frame and kind; never titles (they can hold
+    an email's subject)."""
+
+    def kind(w: Window) -> str:
+        flags = (("system", w.system), ("helper", w.helper), ("overlay", w.overlay))
+        return next((name for name, on in flags if on), "app")
+
+    return [
+        {
+            "owner": w.owner,
+            "pid": w.pid,
+            "rect": [w.rect.x, w.rect.y, w.rect.w, w.rect.h],
+            "kind": kind(w),
+        }
+        for w in windows
+    ]
+
+
 def masked_shot(
     capture: Capture,
     windows: Sequence[Window],
@@ -610,6 +644,8 @@ def masked_shot(
     keep = Image.new("L", image.size, 0)
     draw = ImageDraw.Draw(keep)
     for window in reversed(windows):  # back to front
+        if window.overlay and window.rect.covers(capture.screen):
+            continue  # a see-through layer (the Dock's): blacking it would black out everything
         visible = window.system or window.helper or window.pid in mine
         draw.rectangle(box(window.rect), fill=255 if visible else 0)
     for rect in secret:

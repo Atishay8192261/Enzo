@@ -284,11 +284,11 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             x, y = t.shot.to_screen(args.x or 0.0, args.y or 0.0)
             node = None
         owner, window = await desktops.at(t, x, y)
+        if window is not None and window.system:
+            owner = app  # the menu bar belongs to the app in front (it is no app's own)
         if window is None or owner is None:
             msg = "there is no window at that point; look at the screen again"
             raise DesktopError(msg)
-        if window.system:
-            owner = app  # the menu bar belongs to the app in front
         if owner.pid == app.pid and node is None and tree is not None:
             node = target_at(tree.nodes, x, y)
         label = plain_words((node.name if node else "") or args.element, 60)
