@@ -63,9 +63,11 @@ describe("Enzo using the browser, in the terminal", () => {
         done({ stop: "approval_pending", text: "Waiting" }),
       ),
     );
-    await using s = await screen(fakeClient({ send, stop }), { height: 44 });
+    const bell = mock(() => {});
+    await using s = await screen(fakeClient({ send, stop }), { height: 44, bell });
     await enter(s, "buy the kettle");
-    await until(s, "Approve this action?");
+    await until(s, "Enzo is waiting for your OK"); // the user watches the page (#87)
+    expect(bell).toHaveBeenCalledTimes(1);
     const card = await until(s, "Waiting for your approval."); // the turn is paused, not running
     expect(card).toContain("Click “Place order” on shop.example: it buys or pays for something");
     expect(card).toContain("card number ending 4242");

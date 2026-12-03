@@ -47,6 +47,7 @@ from enzo.desktop.base import (
     same_app,
     window_at,
 )
+from enzo.desktop.overlay import NoSigns, Signs
 from enzo.desktop.rules import refused, secret_of
 from enzo.images.sizing import fit
 from enzo.schedule.notify import Notify, silent
@@ -68,6 +69,8 @@ OPEN_WAIT_S = 15.0
 SETTLE_S = 0.35
 #: Text typed per backend call: a stop is noticed between chunks.
 TYPE_CHUNK = 40
+#: The ring's size around a point with no element (points).
+SPOT = 28.0
 
 
 class ScreenView(BaseModel):
@@ -184,8 +187,11 @@ class Desktops:
         notify_user: Notify = silent,
         idle_close_s: float = IDLE_CLOSE_S,
         settle_s: float = SETTLE_S,
+        signs: Callable[[], Signs] = NoSigns,
     ) -> None:
         self._make = backend
+        self._make_signs = signs
+        self._signs: Signs | None = None
         self._backend: Backend | None = None
         self._visions = tuple(visions)
         self._notify_user = notify_user
@@ -280,6 +286,8 @@ class Desktops:
         stop_key, self._stop_key = self._stop_key, None
         with contextlib.suppress(DesktopError):
             await self.run(lambda b: _let_go(b, stop_key))
+        with contextlib.suppress(DesktopError):
+            await self.run(lambda _b: self._drop_signs())
         log.info("desktop.close", extra={"why": why})
         task.sign(None)
         return True
@@ -292,6 +300,11 @@ class Desktops:
             with contextlib.suppress(Exception):
                 await asyncio.get_running_loop().run_in_executor(self._pool, backend.close)
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _drop_signs(self) -> None:
+        signs, self._signs = self._signs, None
+        if signs is not None:
+            signs.close()
 
     def _key_pressed(self) -> None:
         """The user pressed Esc somewhere (on the stop key's own thread)."""
@@ -373,6 +386,7 @@ class Desktops:
             app = await self._wait_for(name)
         task.current = app
         task.sign(app.name)
+        await self._show(task, sign=app.name)
         await self.run(lambda b: b.activate(app))
         await asyncio.sleep(self._settle_s)
         return app
@@ -417,6 +431,7 @@ class Desktops:
             await asyncio.sleep(self._settle_s)
             task.note(f"Enzo brought {app.name} back to the front.")
         task.sign(app.name)
+        await self._show(task, sign=app.name)
         return app
 
     # -- what is on screen ------------------------------------------------------------------
@@ -455,7 +470,8 @@ class Desktops:
         await self.front(task)
 
         def take(b: Backend) -> tuple[Capture, list[Window], set[int], list[Rect]]:
-            capture = b.capture()
+            with (self._signs or NoSigns()).hidden():  # the brain never sees Enzo's own sign
+                capture = b.capture()
             windows = b.windows()
             mine = {a.pid for a in b.apps() if task.approves(a)}
             secret: list[Rect] = []
@@ -514,12 +530,24 @@ class Desktops:
         await asyncio.sleep(self._settle_s)
 
     async def click(
-        self, task: DesktopTask, x: float, y: float, *, button: Button, count: int
+        self,
+        task: DesktopTask,
+        x: float,
+        y: float,
+        *,
+        button: Button,
+        count: int,
+        around: Rect | None = None,
     ) -> None:
+        """Click at a point; the ring shows ``around`` it (the element), or the point itself."""
+        await self._show(task, ring=around or _spot(x, y))
         await self.act(task, lambda b: b.click(x, y, button=button, count=count))
 
-    async def type(self, task: DesktopTask, text: str) -> None:
-        """Type text: lines are joined with Shift+Enter, a line break that never sends."""
+    async def type(self, task: DesktopTask, text: str, into: Rect | None = None) -> None:
+        """Type text: lines are joined with Shift+Enter, a line break that never sends. The
+        ring shows the field ``into`` when it is known."""
+        if into is not None:
+            await self._show(task, ring=into)
 
         def typing(b: Backend) -> None:
             for i, line in enumerate(text.split("\n")):
@@ -542,7 +570,33 @@ class Desktops:
         await self.act(task, pressing)
 
     async def scroll(self, task: DesktopTask, x: float, y: float, dy: int, dx: int) -> None:
+        await self._show(task, ring=_spot(x, y))
         await self.act(task, lambda b: b.scroll(x, y, dy, dx))
+
+    # -- the sign on the screen (#87) --------------------------------------------------------
+
+    async def _show(
+        self, task: DesktopTask, *, sign: str | None = None, ring: Rect | None = None
+    ) -> None:
+        """Show on the screen itself which app Enzo uses, and where it acts next. The sign is
+        made, used and closed on the desktop thread only, so a closed task never brings it
+        back."""
+
+        def show(_b: Backend) -> None:
+            if task.closed:
+                return
+            signs = self._signs = self._signs or self._make_signs()
+            if sign is not None:
+                signs.sign(f"Enzo is using {plain_words(sign, 40)} · esc stops")
+            if ring is not None:
+                signs.ring(ring)
+
+        await self.run(show)
+
+
+def _spot(x: float, y: float) -> Rect:
+    """A small square around a point, for a step that has no element (a click by position)."""
+    return Rect(x - SPOT / 2, y - SPOT / 2, SPOT, SPOT)
 
 
 def _let_go(backend: Backend, stop_key: StopKey | None) -> None:

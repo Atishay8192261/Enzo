@@ -82,6 +82,26 @@
     point maps back through the screen's size in points, so the backing scale never enters a
     click. `desktop.shot` logs the mapping; `desktop.no_window` logs the point and the windows.
 
+12. **Following Enzo in the app (#87):** the user watches the app, not the chat, so:
+    - A card in the middle of a computer or browser task is also a desktop notification
+      ("Enzo is waiting for your OK", "<app or site> · approve or decline in Enzo"; the task's own
+      card is not: the user just asked). In the terminal it rings the bell once and has a double
+      border titled "Enzo is waiting for your OK"; cards outside a task stay as they were.
+    - Each desktop step says "· via Enzo's desktop control" (the step's own words are cut first,
+      never that).
+    - On the screen itself: a pill at the top ("Enzo is using Notes · esc stops") and an orange
+      ring around the element of each click, typed field or scroll (a small square for a click by
+      position). A helper process draws them (`enzo.desktop.overlay`; AppKit needs a main thread
+      of its own, the gateway's runs asyncio), told by JSON lines on stdin and answering `ok` once
+      drawn. macOS: borderless non-activating panels at the status-bar level on every Space,
+      ignoring the mouse, kept out of screen sharing; an accessory app, so the window list counts
+      them as overlays (#11). X11: override-redirect windows with an empty input shape. They hide
+      while Enzo takes a screenshot (the brain never sees them) and go with the task; all sign
+      calls run on the desktop thread, so a step still on its way when the task closed never
+      brings them back. A helper that cannot start or stops answering (2 s) is dropped and the
+      task goes on: the chat still has the sign.
+    - Not built: the persona in the status bar (no decision yet).
+
 ## Limits (honest)
 
 - macOS is verified only against PyObjC's metadata here; the laptop test runs it for real
@@ -98,6 +118,9 @@
   front of apps is inferred from the code and the issue, not yet seen in a laptop log.
 - A stop pressed while a card waits ends the task but no open stream hears it until the next turn.
 - Typed text is in the call's arguments (transcript, card details), as with the browser.
+- The macOS pill and ring (#87) are written against AppKit's API but run only on the laptop
+  test; X11 is tested on Xvfb with a real app. Each screenshot hides them for a moment (a short
+  flicker). They show on the main display only.
 
 ## Consequences
 

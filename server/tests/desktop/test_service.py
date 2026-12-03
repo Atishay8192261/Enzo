@@ -16,8 +16,8 @@ from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
 from enzo.agent.service import ConversationService, ServiceEvent
 from enzo.brain import Message
 from enzo.context import ComputerInUse, conversation_var
-from enzo.desktop.base import DesktopError, Rect, Window
-from enzo.desktop.session import Desktops
+from enzo.desktop.base import Capture, DesktopError, Rect, Window
+from enzo.desktop.session import Desktops, DesktopTask
 from enzo.desktop.tools import desktop_tools
 from enzo.gateway.conversations import _sse
 from enzo.images.store import ImageStore
@@ -25,7 +25,7 @@ from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
 from enzo.tools.registry import MAX_ACTIVITY
 from tests.browser.helpers import unfence
-from tests.desktop.fakes import FakeDesktop, messages, postbox, terminal
+from tests.desktop.fakes import FakeDesktop, FakeSigns, messages, postbox, terminal
 from tests.desktop.helpers import (
     ScreenBrain,
     call,
@@ -424,6 +424,56 @@ async def test_a_card_inside_the_task_reaches_the_user_who_is_watching_the_app(
             ("Enzo is using your computer", "Postbox · press Esc to stop it"),
             ("Enzo is waiting for your OK", "Postbox · approve or decline in Enzo"),
         ]
+    finally:
+        await desktops.close_all()
+
+
+async def test_the_screen_shows_the_app_and_where_enzo_acts_but_never_to_the_brain(
+    store: Store, fake: FakeDesktop
+) -> None:
+    # #87: a pill names the app, a ring marks the element of each step; both hide while Enzo
+    # takes a screenshot, and go with the task.
+    seen: list[str] = []
+    made: list[FakeSigns] = []
+
+    def signs() -> FakeSigns:
+        made.append(FakeSigns(seen))
+        return made[-1]
+
+    def captured() -> Capture:
+        seen.append("capture")
+        return real_capture()
+
+    real_capture, fake.capture = fake.capture, captured  # type: ignore[method-assign]
+    desktops = Desktops(lambda: fake, visions=[], settle_s=0, signs=signs)
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "To", "computer_type", "t1", text="bob@example.com"),
+            on("button", "Send", "computer_click", "k1", element="Send"),
+            Message.assistant("Sent."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    try:
+        steps = await approved(store, svc, chat, await drain(await svc.send(chat, "send it")))
+        assert cards(steps)  # Send waits for its yes
+        to, send = fake.element("To").rect, fake.element("Send").rect
+        assert seen == ["sign Enzo is using Postbox · esc stops", f"ring {to}"]
+        seen.clear()
+        await desktops.screenshot(desktops.get(chat))
+        assert seen == ["hidden", "capture", "shown"]
+        seen.clear()
+        await approved(store, svc, chat, steps)
+        assert seen == [f"ring {send}", "closed"]
+        assert len(made) == 1
+        # A step that was still on its way when the task closed never brings the sign back.
+        task = DesktopTask(chat, "t", ["Postbox"])
+        task.closed = True
+        with pytest.raises(DesktopError, match="has ended"):
+            await desktops.click(task, 1, 1, button="left", count=1)
+        assert len(made) == 1
     finally:
         await desktops.close_all()
 
