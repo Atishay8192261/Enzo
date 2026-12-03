@@ -33,7 +33,7 @@ from pathlib import Path
 
 import httpx2
 
-from enzo import __version__, launcher, logs, tui
+from enzo import __version__, launcher, logs, rosetta, tui
 from enzo.config import Settings
 from enzo.deploy import record
 from enzo.deploy.remote import DeployError
@@ -531,7 +531,13 @@ def update() -> int:
     if uv is None or "uv" not in sys.prefix.split(os.sep):
         print(f"Update by running the install command again:\n  {INSTALL}")
         return 0
-    code = subprocess.call([uv, "tool", "upgrade", "enzo-agent"])  # noqa: S603 - uv itself
+    if rosetta.under_rosetta():
+        # An install from before #84 runs on an Intel Python: install again on a native one.
+        print("Moving Enzo to a native Apple Silicon Python (search by meaning needs it)…")
+        argv = [uv, "tool", "install", "--upgrade", "--python", rosetta.ARM64_PYTHON, "enzo-agent"]
+    else:
+        argv = [uv, "tool", "upgrade", "enzo-agent"]
+    code = subprocess.call(argv)  # noqa: S603 - uv itself
     if code != 0:
         return code
     now = installed_version()
@@ -723,6 +729,12 @@ def _check_search() -> tuple[str, str]:
         return (
             NOTE,
             "Search by meaning: off (ENZO_EMBEDDINGS=off): Enzo finds things by their words",
+        )
+    if rosetta.under_rosetta():  # #84: ONNX Runtime has no build for darwin-x64
+        return BAD, (
+            "Search by meaning: off, because Enzo runs on the Intel (x86_64) build of Python "
+            "under Rosetta on this Apple Silicon Mac; Enzo finds things by their words. Fix: run "
+            "`enzo update` (it moves Enzo to a native Apple Silicon Python; your data stays)"
         )
     try:
         import onnxruntime  # noqa: F401, PLC0415 - is there a build for this computer?

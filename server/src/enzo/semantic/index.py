@@ -35,6 +35,7 @@ from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from enzo import rosetta
 from enzo.brain.models import Message
 from enzo.people.records import KIND_WORDS
 from enzo.semantic.chunking import (
@@ -683,9 +684,16 @@ def status_line(status: IndexStatus) -> str:
             "Enzo finds memories, past chats and documents by their words."
         )
     if status.state == "unavailable":
+        # #84: the Intel build of Python on an Apple Silicon Mac has no ONNX Runtime; a fix exists.
+        fix = (
+            " It runs on the Intel build of Python under Rosetta here: run `enzo update` in a "
+            "terminal to move Enzo to a native Apple Silicon Python."
+            if rosetta.under_rosetta()
+            else ""
+        )
         return (
             "Search by meaning does not run on this computer, so Enzo finds memories, past chats "
-            "and documents by their words."
+            f"and documents by their words.{fix}"
         )
     return "Search by meaning is off (ENZO_EMBEDDINGS=off): Enzo finds things by their words."
 
