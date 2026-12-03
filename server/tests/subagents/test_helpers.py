@@ -3,8 +3,10 @@ closed cleanly"): the real service, store and tools, with a brain that answers e
 own script."""
 
 import asyncio
+import dataclasses
 import json
 import logging
+import uuid
 from datetime import UTC, datetime
 
 import pytest
@@ -148,11 +150,13 @@ async def test_a_helper_past_its_token_limit_stops_after_that_step(store: Store)
     assert "did laptop A" in review  # and what it found before the limit
 
 
+@pytest.mark.parametrize("closes_meanwhile", [False, True])
 async def test_a_coordinator_past_its_limit_stops_before_reviewing_its_helpers(
-    store: Store,
+    store: Store, *, closes_meanwhile: bool
 ) -> None:
     """#92: its last reply (no tool call, so no step) crosses the limit while its helpers
-    work; when they finish, it stops instead of paying for one more model call."""
+    work; when they finish, it stops instead of paying for one more model call, and hands on
+    every report, also one whose helper closed while the last one's end was being handled."""
     r = rig(
         store,
         {
@@ -188,6 +192,7 @@ async def test_a_coordinator_past_its_limit_stops_before_reviewing_its_helpers(
     )
     reply = r.brain.hold("Plan the trip:", 2)
     flights = r.brain.hold("Find flights", 1)
+    hotels = r.brain.hold("Find hotels", 1)
     chat = await store.create_conversation()
     await drain(await r.service.send(chat, f"Plan my trip to Lisbon and {MAIN}"))
     await r.until(lambda: r.brain.asked["Plan the trip:"] == 2)  # its step is saved and checked
@@ -198,8 +203,29 @@ async def test_a_coordinator_past_its_limit_stops_before_reviewing_its_helpers(
     r.helpers._tokens = used + 1
     reply.set()
     await r.until(lambda: len(r.brain.answered("Plan the trip:")) == 2)
-    flights.set()
+    parts = {h.title: h for h in await r.helpers.store.open() if h.depth == 2}
+    if closes_meanwhile:
+        # Flights closes right after the hotels' end read the reports that were in.
+        real = r.helpers.store.undelivered
+
+        async def undelivered(parent_id: uuid.UUID) -> list[Helper]:
+            found = await real(parent_id)
+            if parent_id == coordinator.chat_id and parts["Flights"].open:
+                parts["Flights"] = dataclasses.replace(parts["Flights"], status="done")
+                await r.helpers.store.close(
+                    parts["Flights"].id, "done", report="Flight at 9am, $300."
+                )
+            return found
+
+        r.helpers.store.undelivered = undelivered  # type: ignore[method-assign]
+        hotels.set()
+    else:
+        flights.set()
+        await r.settled(parts["Flights"].id, "done")
+        hotels.set()
     await r.settled(coordinator.id, "stopped")
+    await r.until(lambda: len(r.brain.answered(MAIN)) == 3)
+    flights.set()
     await r.idle()
     assert r.brain.asked["Plan the trip:"] == 2  # no review call past the limit
     closed = await r.helpers.store.get(coordinator.id)
