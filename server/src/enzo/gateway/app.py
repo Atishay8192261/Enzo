@@ -44,6 +44,7 @@ from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
 from enzo.gateway.files import file_routes
+from enzo.gateway.firstrun import setup_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
@@ -214,6 +215,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(telegram_routes(auth))
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
+    app.include_router(setup_routes(auth, cfg))
 
 
 @asynccontextmanager
