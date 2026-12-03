@@ -25,6 +25,7 @@ from enzo.privacy.detect import (
     detect_all,
     is_name,
     people_in,
+    phones_in,
     relation_of,
 )
 from enzo.privacy.rules import Rules
@@ -109,11 +110,11 @@ class Discretion:
             ]
         for p in people_in(said):
             people.setdefault(p.name, p)
+        texts = [*(f.text for f in facts), *(d.text for d in details), *said]
         return Known(
             people=tuple(people.values()),
-            addresses=tuple(
-                addresses_in([*(f.text for f in facts), *(d.text for d in details), *said])
-            ),
+            addresses=tuple(addresses_in(texts)),
+            phones=tuple(phones_in(texts)),
             memories=(*(Remembered(f.id, f.text) for f in facts), *details),
             rules=tuple(r.terms for r in rules),
         )

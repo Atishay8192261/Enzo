@@ -163,7 +163,26 @@ _PASSWORD = re.compile(
     r"2fa code|cvv|cvc|api key|secret key|access token|recovery code)s?\s*(?:is|was|:|=)\s*\S+",
     _I,
 )
-_PHONE = re.compile(r"(?<![\w+])\+?\d[\d ().-]{6,}\d(?!\w)")
+#: A phone number as people write one (#89): international ("+44 20 7946 0018"), North American
+#: in groups ("(415) 555-0123", "415.555.0123"), or national after a trunk 0 in groups ("020 7946
+#: 0018", "06 12 34 56 78"). Never part of a longer list of numbers ("128 256 512 1024").
+_PHONE = re.compile(
+    r"(?<![\w+])(?<!\d[ .-])(?:"
+    r"\+\d{1,3}(?:[ .-]?\(?\d+\)?)+"
+    r"|\(?[2-9]\d{2}\)?[ .-]?[2-9]\d{2}[ .-]\d{4}"
+    r"|\(?0\d{1,4}\)?(?:[ .-]\d{2,8}){1,4}"
+    r")(?![\w+])(?![ .-]?\d)"
+)
+#: A bare run of digits is a phone number only where a word says so ("call me on 4155550123").
+_PHONE_CUE = re.compile(
+    r"\b(?:call|phone|tel|telephone|mobile|cell|text|sms|whatsapp|fax|my number)\b"
+    r"(?:\W+(?!\d)\w+){0,3}?\W+(\+?\d{7,15})(?![\w+])",
+    _I,
+)
+#: Groups of digits, to find a number the user gave however it is written.
+_DIGIT_GROUPS = re.compile(r"(?<![\w+])\+?\(?\d+\)?(?:[ .-]\(?\d+\)?)*(?!\w)")
+#: Fewest digits a number the user gave has without its country code or trunk 0.
+MIN_PHONE_DIGITS = 7
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
 
 #: What a form field asks for, by its label, name or autocomplete hint: a detail of that kind
@@ -306,6 +325,8 @@ class Known:
     people: tuple[Person, ...] = ()
     #: Street addresses and postcodes the user gave (memory or this chat): theirs.
     addresses: tuple[str, ...] = ()
+    #: Phone numbers the user gave (memory, people, this chat), as digits.
+    phones: tuple[str, ...] = ()
     memories: tuple[Remembered, ...] = ()
     rules: tuple[RuleTerms, ...] = ()
 
@@ -333,7 +354,7 @@ def detect(outgoing: Outgoing, known: Known) -> list[Finding]:
         return []
     found = [
         *_topics(text),
-        *_identifiers(text, known),
+        *_identifiers(text, known, outgoing.channel),
         *_people(text, known),
         *_rule_words(text, known),
     ]
@@ -366,6 +387,12 @@ def people_in(texts: Iterable[str], *, loose: bool = False) -> list[Person]:
             if name.casefold() not in _STOP:
                 found.setdefault(name, Person(name, m.group(1).lower()))
     return list(found.values())
+
+
+def phones_in(texts: Iterable[str]) -> list[str]:
+    """Phone numbers in the user's own words (memory, people, this chat), as digits."""
+    found = [_digits(text[a:b]) for text in texts for a, b in _phone_numbers(text, cued=True)]
+    return list(dict.fromkeys(found))
 
 
 def addresses_in(texts: Iterable[str]) -> list[str]:
@@ -405,15 +432,66 @@ def _topics(text: str) -> list[Finding]:
     ]
 
 
-def _identifiers(text: str, known: Known) -> list[Finding]:
+def _identifiers(text: str, known: Known, channel: Channel) -> list[Finding]:
     out = _addresses(text, known) + _numbers(text)
     for m in _EMAIL.finditer(text):
         out.append(Finding("contact", _short(m.group()), span=(m.start(), m.end())))
-    for m in _PHONE.finditer(text):
-        digits = re.sub(r"\D", "", m.group())
-        if 8 <= len(digits) <= 15 and not _within(m.start(), out):
-            out.append(Finding("contact", _short(m.group()), span=(m.start(), m.end())))
+    # A page address is full of ids and dates: a bare run of digits there is never a phone.
+    phones = [*_known_phones(text, known), *_phone_numbers(text, cued=channel != "address")]
+    for start, end in phones:
+        if not _within(start, out):
+            out.append(Finding("contact", _short(text[start:end]), span=(start, end)))
     return out
+
+
+def _phone_numbers(text: str, *, cued: bool) -> list[tuple[int, int]]:
+    """Where the text has a phone number by its shape; with ``cued``, also a bare run of digits
+    a word calls one ("call me on 4155550123")."""
+    out = [m.span() for m in _PHONE.finditer(text) if _phone_shaped(m.group())]
+    if cued:
+        out += [m.span(1) for m in _PHONE_CUE.finditer(text)]
+    return out
+
+
+def _phone_shaped(number: str) -> bool:
+    digits = _digits(number)
+    if number.startswith("+"):
+        return 8 <= len(digits) <= 15  # E.164 allows 15
+    if digits.startswith("0"):
+        return 9 <= len(digits) <= 12  # a national number with its trunk 0
+    return True  # North American: ten digits by its shape
+
+
+def _known_phones(text: str, known: Known) -> list[tuple[int, int]]:
+    """Where the text has a number the user gave, however it is written ("+1 415 555 0123" is
+    also "415-555-0123" and "4155550123"), even in a page address."""
+    if not known.phones:
+        return []
+    out: list[tuple[int, int]] = []
+    for m in _DIGIT_GROUPS.finditer(text):
+        groups = [
+            (g.start() + m.start(), g.end() + m.start()) for g in re.finditer(r"\d+", m.group())
+        ]
+        last = len(groups) - 1
+        longest_first = [(a, b) for a in range(last + 1) for b in range(last, a - 1, -1)]
+        for i, j in longest_first:
+            digits = "".join(text[start:end] for start, end in groups[i : j + 1])
+            if any(_same_phone(digits, phone) for phone in known.phones):
+                out.append(
+                    (m.start() if i == 0 else groups[i][0], m.end() if j == last else groups[j][1])
+                )
+                break
+    return out
+
+
+def _same_phone(a: str, b: str) -> bool:
+    """Two numbers are one phone when one is the other with a country code or trunk 0 added."""
+    short, long = sorted((a.lstrip("0"), b.lstrip("0")), key=len)
+    return len(short) >= MIN_PHONE_DIGITS and long.endswith(short) and len(long) - len(short) <= 3
+
+
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text)
 
 
 def _addresses(text: str, known: Known) -> list[Finding]:

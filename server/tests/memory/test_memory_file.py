@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 
 from enzo import logs
-from enzo.brain import Message
+from enzo.brain import BrainResponse, Message
 from enzo.brain.fake import ScriptedBrain
 from enzo.memory import Fact, Memory
 from enzo.store.repository import Store
-from tests.gateway.test_api import client, new_conversation
-from tests.memory.test_memory import memory_part, service
+from tests.gateway.test_api import client, events, new_conversation
+from tests.memory.test_memory import memory_part, remember, service
 from tests.test_logs import reset
 
 
@@ -62,6 +62,50 @@ async def test_a_hand_edit_is_what_the_next_message_carries(store: Store, memory
     assert current.said_by == "user"
     assert current.edited_by_hand
     assert current.learned_at.date() == datetime.now(UTC).date()
+
+
+class Barista(ScriptedBrain):
+    """Answers "what should I order?" from what came with the message, as a model would: the
+    user's coffee when a memory of it is there, a guess when not."""
+
+    async def chat(self, messages: Sequence[Message], **kwargs: object) -> BrainResponse:
+        response = await super().chat(messages, **kwargs)  # type: ignore[arg-type]
+        if response.message.tool_calls or "order?" not in messages[-1].text:
+            return response
+        known = memory_part(messages[-1])
+        guess = "A cortado with whole milk, your usual." if "cortado" in known else "A cappuccino."
+        return response.model_copy(update={"message": Message.assistant(guess)})
+
+
+async def test_a_hand_edited_preference_answers_a_question_that_never_names_it(
+    store: Store, memory: Memory
+) -> None:
+    """Regression (#90): the user's coffee was in memory, yet "I'm at a cafe, what coffee should
+    I order?" got a guess. Recall stemmed the message's words twice ("coffee" became "coff"),
+    so a memory about coffee never came with a question about coffee."""
+    brain = Barista(
+        [
+            Message.assistant(
+                tool_calls=(remember("c1", "Favorite coffee is a flat white with oat milk."),)
+            ),
+            Message.assistant("I'll remember that."),
+            Message.assistant("(the answer comes from what the message carries)"),
+        ]
+    )
+    async with client(service(store, memory, brain)) as c:
+        first = await new_conversation(c)
+        said = "remember this: my favorite coffee is a flat white with oat milk"
+        await c.post(f"/conversations/{first}/turns", json={"message": said})
+        edit(memory, "a flat white with oat milk.", "a cortado with whole milk.")
+        listed = (await c.get("/memory")).json()["memories"]
+        assert [m["text"] for m in listed] == ["Favorite coffee is a cortado with whole milk."]
+        second = await new_conversation(c)
+        ask = {"message": "I'm at a cafe, what coffee should I order?"}
+        reply = await c.post(f"/conversations/{second}/turns", json=ask)
+    assert events(reply.text)[-1][1]["text"] == "A cortado with whole milk, your usual."
+    sent = memory_part(brain.calls[-1].messages[-1])  # what the provider was sent
+    assert "Favorite coffee is a cortado with whole milk." in sent
+    assert "flat white" not in sent
 
 
 async def test_changed_added_and_removed_lines_become_the_users_corrections(

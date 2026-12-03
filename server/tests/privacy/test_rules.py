@@ -223,9 +223,11 @@ async def test_the_check_knows_people_and_addresses_from_memory_and_the_chat(
     memory = Memory(store.engine, tmp_path / "Enzo")
     wife = await memory.remember("Wife, pregnant (due in March).", kind="person", about="Saoirse")
     await memory.remember("Lives at 27 Quillon Road.", kind="about")
-    history = [Message.user("My brother Tadhg is visiting next week.")]
+    await memory.remember("Mobile number is +1 415 555 0123.", kind="about")
+    history = [Message.user("My brother Tadhg is visiting next week. Call him on 020 7946 0018.")]
     known = await Discretion(rules, memory).known(history)
     assert Person("Saoirse", "wife", wife.id) in known.people
     assert Person("Tadhg", "brother") in known.people
     assert "27 Quillon Road" in known.addresses
+    assert set(known.phones) == {"14155550123", "02079460018"}
     assert any(m.text == "Lives at 27 Quillon Road." for m in known.memories)
