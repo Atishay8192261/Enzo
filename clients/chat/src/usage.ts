@@ -22,9 +22,14 @@ export function formatMoney(usd: number): string {
   return `$${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2)}`;
 }
 
-/** Who paid, in words: "$0.0021", "ChatGPT plan", "$0.01 + ChatGPT plan", "cost unknown". */
+/**
+ * Who paid, in words: "$0.0021", "ChatGPT plan (≈ $0.40 on an API key)", "$0.01 + ChatGPT plan",
+ * "cost unknown". On the plan, the estimate teaches what heavy tasks cost (#92).
+ */
 export function formatSpend(usage: Usage): string {
-  const plan = usage.plan ? "ChatGPT plan" : "";
+  const estimate = usage.plan_estimate_usd;
+  const onKey = estimate ? ` (≈ ${formatMoney(estimate)} on an API key)` : "";
+  const plan = usage.plan ? `ChatGPT plan${onKey}` : "";
   if (usage.cost_usd === null) return plan ? `${plan} + cost unknown` : "cost unknown";
   if (usage.cost_usd === 0) return plan || (usage.calls > 0 ? "no charge" : "");
   return plan ? `${formatMoney(usage.cost_usd)} + ${plan}` : formatMoney(usage.cost_usd);

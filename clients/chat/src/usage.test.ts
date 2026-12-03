@@ -42,6 +42,13 @@ describe("usage in words (#49)", () => {
     expect(formatSpend({ ...used, cost_usd: 0.42 })).toBe("$0.42");
     expect(formatSpend({ ...used, cost_usd: 0, plan: true })).toBe("ChatGPT plan");
     expect(formatSpend({ ...used, cost_usd: 0.01, plan: true })).toBe("$0.01 + ChatGPT plan");
+    // #92: what the plan's reply would cost on an API key, so heavy tasks show their price.
+    expect(formatSpend({ ...used, cost_usd: 0, plan: true, plan_estimate_usd: 0.4 })).toBe(
+      "ChatGPT plan (≈ $0.40 on an API key)",
+    );
+    expect(formatSpend({ ...used, cost_usd: 0, plan: true, plan_estimate_usd: null })).toBe(
+      "ChatGPT plan",
+    );
     expect(formatSpend({ ...used, cost_usd: null })).toBe("cost unknown");
     expect(formatSpend({ ...used, cost_usd: 0 })).toBe("no charge");
     expect(formatSpend(NO_USAGE)).toBe(""); // nothing was asked of any model

@@ -33,6 +33,8 @@ class _Call(Protocol):
     def cost_usd(self) -> float | Decimal | None: ...
     @property
     def billing(self) -> str: ...
+    @property
+    def api_cost_usd(self) -> float | Decimal | None: ...
 
 
 class UsageOut(BaseModel):
@@ -46,6 +48,9 @@ class UsageOut(BaseModel):
     cost_usd: float | None = 0.0
     #: Some call was paid by the user's ChatGPT plan: there is no per-token price for it.
     plan: bool = False
+    #: What the plan's calls would have cost on an API key (#92): an estimate at published
+    #: prices. None without plan calls, or when one has no published price.
+    plan_estimate_usd: float | None = None
     #: The models that answered, in the order they first did.
     models: list[str] = Field(default_factory=list)
     #: Time spent waiting for brains (tools and approvals not included).
@@ -64,6 +69,7 @@ def usage_of(calls: Iterable[_Call]) -> UsageOut:
     calls = list(calls)
     usage = UsageOut(calls=len(calls))
     costs: list[float | None] = []
+    estimates: list[float | None] = []
     for c in calls:
         usage.input_tokens += c.input_tokens
         usage.output_tokens += c.output_tokens
@@ -71,11 +77,15 @@ def usage_of(calls: Iterable[_Call]) -> UsageOut:
         usage.model_ms += c.latency_ms
         if c.billing == "plan":
             usage.plan = True
+            if c.outcome == "ok":
+                estimates.append(None if c.api_cost_usd is None else float(c.api_cost_usd))
         else:
             costs.append(None if c.cost_usd is None else float(c.cost_usd))
         if c.outcome == "ok" and c.model not in usage.models:
             usage.models.append(c.model)
     usage.cost_usd = None if any(c is None for c in costs) else sum(c or 0.0 for c in costs)
+    if estimates and all(e is not None for e in estimates):
+        usage.plan_estimate_usd = sum(e or 0.0 for e in estimates)
     usage.started_at = min((c.started_at for c in calls), default=None)
     return usage
 

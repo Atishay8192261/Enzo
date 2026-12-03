@@ -114,6 +114,8 @@ class BrainCallRow(Base):
     fallback_from: Mapped[str | None] = mapped_column(Text)
     #: "usage" (per-token, on a key) or "plan" (the user's subscription: no per-token cost).
     billing: Mapped[str] = mapped_column(Text, server_default="usage")
+    #: A plan call's price on an API key, as an estimate (#92); None otherwise.
+    api_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8))
     #: The run (one send or resume) that made this call: the same id as its log lines (#48).
     turn_id: Mapped[str | None] = mapped_column(Text, index=True)
 

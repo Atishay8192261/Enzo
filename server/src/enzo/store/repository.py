@@ -498,6 +498,7 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
         error=c.error,
         fallback_from=c.fallback_from,
         billing=c.billing,
+        api_cost_usd=None if c.api_cost_usd is None else Decimal(repr(c.api_cost_usd)),
     )
 
 
