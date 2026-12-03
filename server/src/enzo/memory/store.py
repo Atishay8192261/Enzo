@@ -201,7 +201,9 @@ class Memory:
                     text(
                         """
                         WITH q AS (
-                            SELECT to_tsquery('english', string_agg(quote_literal(l), ' | '))
+                            -- The lexemes are stemmed already: 'simple' keeps them as they are
+                            -- ('english' would stem them again: "coffe" became "coff", #90).
+                            SELECT to_tsquery('simple', string_agg(quote_literal(l), ' | '))
                                 AS query
                             FROM unnest(tsvector_to_array(to_tsvector('english', :query))) AS l
                         )
