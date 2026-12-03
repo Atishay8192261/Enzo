@@ -586,3 +586,14 @@ check the colored diff at phone width.
 - Workflows (#91): "compare these: <2 links>" starts the workflow (`/runs` lists it), product names, not URLs, in the table.
 - Cost (#92): compare tokens per reply for a 10-step desktop task and a long chat against #92's numbers.
 
+### Guided setup, three-choice approvals, playbooks (ADR 0048–0050)
+
+- Delete `~/.config/enzo/setup.json`, run `enzo`: the guided setup. A wrong key first (✗ with the fix), then the right one
+  (✓); skip Search; Google and Telegram with real accounts, pair the bot; Mac step: open the panes, check again after a
+  restart; finish the tour; `enzo` again goes to the chat. `enzo doctor` shows darwin-arm64 and search by meaning ✓ (no
+  `semantic.model_source_failed` in `enzo logs`). On an old Intel install: doctor ✗ Rosetta → `enzo update` → ✓.
+- Approve `pytest` (or `echo hi`) for this session in the terminal (`s`), web and Telegram: it reruns without a card; `rm` /
+  `git push` still ask with the reason shown; `/approvals revoke` works; a gateway restart forgets the rule.
+- Ask for the same thing three times and approve the playbook card: the file appears in `~/.config/enzo/skills`,
+  `/playbooks edit` opens it in TextEdit, and a hand edit is followed on the next message.
+
