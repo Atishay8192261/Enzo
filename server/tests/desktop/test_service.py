@@ -16,7 +16,7 @@ from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
 from enzo.agent.service import ConversationService, ServiceEvent
 from enzo.brain import Message
 from enzo.context import ComputerInUse, conversation_var
-from enzo.desktop.base import DesktopError, Rect
+from enzo.desktop.base import DesktopError, Rect, Window
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
 from enzo.gateway.conversations import _sse
@@ -488,6 +488,81 @@ async def test_a_click_whose_target_moved_after_its_check_is_not_done(
     with pytest.raises(DesktopError, match="the screen changed"):
         await click.handler(prepared.args)
     assert "pressed Save draft" not in fake.log
+
+
+WHOLE_SCREEN = Rect(0, 0, 1000, 800)
+
+
+def dock(rect: Rect = WHOLE_SCREEN) -> Window:
+    """macOS's Dock layer: a window of the system in front of every app (layer 20)."""
+    return Window(612, rect, "Dock", overlay=True, owner="Dock")
+
+
+async def test_clicks_pass_through_the_systems_overlay_in_front_of_every_app(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    """#86: on a Mac every click failed with "there is no window at that point"."""
+    fake.overlays = [dock()]
+    t = desktops.get(await started_task(desktops))
+    tools = ToolRegistry(desktop_tools(desktops))
+    click, scroll = tools.get("computer_click"), tools.get("computer_scroll")
+    assert click is not None
+    assert click.prepare is not None
+    assert scroll is not None
+    prepared = await click.prepare(click.params.model_validate({"ref": "c6", "element": "Save"}))
+    await click.handler(prepared.args)
+    assert "pressed Save draft" in fake.log
+    await scroll.handler(scroll.params.model_validate({"direction": "down"}))
+    assert "scrolled 5,0 at 300,250" in fake.log
+    # The screenshot shows the task's app through the overlay; a small one (a banner) stays black.
+    fake.overlays.append(dock(Rect(450, 100, 50, 50)))
+    shot = Image.open(io.BytesIO(await desktops.screenshot(t))).convert("RGB")
+    assert shot.getpixel((120, 110)) == (40, 120, 200)
+    assert shot.getpixel((470, 120)) == (0, 0, 0)
+
+
+async def test_a_click_on_the_menu_bar_belongs_to_the_app_in_front(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    t = desktops.get(await started_task(desktops))
+    await desktops.screenshot(t)  # a click by point needs one
+    click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+    assert click is not None
+    assert click.prepare is not None
+    args = click.params.model_validate({"x": 30, "y": 10, "element": "File menu"})
+    await click.handler((await click.prepare(args)).args)
+    assert "clicked the desktop at 30,10" in fake.log
+
+
+async def test_the_log_says_how_points_map_and_what_was_there_when_no_window_was(
+    fake: FakeDesktop, desktops: Desktops, caplog: pytest.LogCaptureFixture
+) -> None:
+    """For the next laptop run (#86): the screen in points, its pixels per point, the image's
+    size; and on a miss, the point and every window's owner and frame (never titles)."""
+    fake.scale = 2.0
+    fake.overlays = [dock()]
+    t = desktops.get(await started_task(desktops))
+    caplog.set_level("INFO", logger="enzo.desktop")
+    await desktops.screenshot(t)
+    (shot,) = [r for r in caplog.records if r.getMessage() == "desktop.shot"]
+    assert (shot.screen, shot.pixels, shot.backing_scale, shot.sent) == (  # type: ignore[attr-defined]
+        [0, 0, 1000, 800],
+        [2000, 1600],
+        2.0,
+        [1280, 1024],
+    )
+    click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+    assert click is not None
+    assert click.prepare is not None
+    with pytest.raises(DesktopError, match="no window at that point"):
+        await click.prepare(click.params.model_validate({"x": 64, "y": 768, "element": "x"}))
+    (miss,) = [r for r in caplog.records if r.getMessage() == "desktop.no_window"]
+    assert (miss.x, miss.y) == (50, 600)  # type: ignore[attr-defined]
+    assert miss.windows[:2] == [  # type: ignore[attr-defined]
+        {"owner": "", "pid": -1, "rect": [0, 0, 1000, 20], "kind": "system"},
+        {"owner": "Dock", "pid": 612, "rect": [0, 0, 1000, 800], "kind": "overlay"},
+    ]
+    assert "Mum" not in str(miss.windows)  # type: ignore[attr-defined]
 
 
 async def test_a_stop_while_typing_ends_it_before_the_next_words(

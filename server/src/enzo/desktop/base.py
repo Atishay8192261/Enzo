@@ -29,6 +29,14 @@ class Rect:
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
 
+    def covers(self, other: "Rect") -> bool:
+        return (
+            self.x <= other.x
+            and self.y <= other.y
+            and other.x + other.w <= self.x + self.w
+            and other.y + other.h <= self.y + self.h
+        )
+
     @property
     def center(self) -> tuple[float, float]:
         return self.x + self.w / 2, self.y + self.h / 2
@@ -68,6 +76,17 @@ class Window:
     #: A system helper that shows a dialog for the app in front (macOS's Save panel service):
     #: it belongs to that app for the task's rules.
     helper: bool = False
+    #: A window of the system that is no app's (macOS's Dock, Notification Center, Control
+    #: Center): see-through where it draws nothing, so never where a click lands (#86).
+    overlay: bool = False
+    #: The process that owns it, for logs ("Dock").
+    owner: str = ""
+
+
+def window_at(windows: Sequence[Window], x: float, y: float) -> Window | None:
+    """The window a click at this point lands in: the frontmost one holding it, passing
+    through the system's overlays (a full-screen Dock layer sits in front of every app)."""
+    return next((w for w in windows if not w.overlay and w.rect.contains(x, y)), None)
 
 
 @dataclass(eq=False, slots=True)

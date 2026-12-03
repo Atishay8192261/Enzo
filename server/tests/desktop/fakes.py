@@ -109,6 +109,8 @@ class FakeDesktop:
         self.closed = False
         #: Called after each input event (a test changes the screen "while Enzo works").
         self.after: Callable[[str], None] | None = None
+        #: The system's windows in front of every app (macOS's Dock layer); drawn as nothing.
+        self.overlays: list[Window] = []
 
     def front(self) -> FakeApp:
         return self.running[self.stack[-1]]
@@ -141,7 +143,7 @@ class FakeDesktop:
         return Capture(out.getvalue(), w, h, self.screen())
 
     def windows(self) -> list[Window]:
-        found = [Window(-1, Rect(0, 0, 1000, 20), "Menubar", system=True)]
+        found = [Window(-1, Rect(0, 0, 1000, 20), "Menubar", system=True), *self.overlays]
         found += [
             Window(pid, self.running[pid].window, self.running[pid].title)
             for pid in reversed(self.stack)
