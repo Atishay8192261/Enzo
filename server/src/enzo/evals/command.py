@@ -5,6 +5,7 @@
     enzo eval --task memory        only some tasks (an id, a prefix, or a category)
     enzo eval --offline            skip the tasks that need the internet
     enzo eval --compare A B        before/after per task; exits 1 if the pass rate dropped
+                                   or the same model used 20% more tokens (#92)
     enzo eval --runs               the saved runs
 
 Results go to ``~/.local/share/enzo/evals/<run>.json`` and ``.md`` (the folder is the user's
@@ -25,6 +26,7 @@ from enzo.brain.factory import build_brain, has_key
 from enzo.config import Settings
 from enzo.evals.harness import run_suite, standard_tools
 from enzo.evals.results import (
+    TOKEN_BUDGET,
     BrainResult,
     RunResult,
     TaskResult,
@@ -246,17 +248,24 @@ def compare_runs(before: str, after: str, folder: Path | None = None) -> int:
     if not pairs:
         print(f"{BAD} The two runs tested no model in common: compare runs of the same model.")
         return 1
-    dropped = False
+    dropped = heavier = False
     for old, new in pairs:
         result = compare(a, b, old, new)
         print(render_comparison(result))
         dropped = dropped or result.dropped
+        heavier = heavier or result.over_budget
     if dropped:
         print(
             f"\n{BAD} The pass rate dropped. Find out why before shipping this change (spec §13.2)."
         )
+    if heavier:
+        print(
+            f"\n{BAD} The same model used more tokens than the budget allows "
+            f"(+{TOKEN_BUDGET:.0%}): find out why before shipping this change (#92)."
+        )
+    if dropped or heavier:
         return 1
-    print(f"\n{OK} No drop in the pass rate.")
+    print(f"\n{OK} No drop in the pass rate, and tokens within the budget.")
     return 0
 
 

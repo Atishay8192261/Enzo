@@ -7,7 +7,7 @@ call paid by the user's ChatGPT plan is marked as such instead of priced (§1.3.
 
 import statistics
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -240,6 +240,14 @@ class Change:
     reason: str
 
 
+#: How much more the same model may use on the same tasks before a comparison fails (#92).
+TOKEN_BUDGET = 0.20
+
+
+def tokens_of(task: TaskResult) -> int:
+    return task.input_tokens + task.output_tokens
+
+
 @dataclass(frozen=True, slots=True)
 class Comparison:
     before: str
@@ -256,10 +264,22 @@ class Comparison:
     plan_before: bool
     plan_after: bool
     suite_changed: bool
+    tokens_before: int = 0
+    tokens_after: int = 0
+    #: The same model in both runs: tokens are counted alike, so the budget applies.
+    same_brain: bool = True
+    #: Tasks that grew past the budget: (task, before, after), most grown first.
+    heavier: list[tuple[str, int, int]] = field(default_factory=list)
 
     @property
     def dropped(self) -> bool:
         return self.passed_after < self.passed_before
+
+    @property
+    def over_budget(self) -> bool:
+        """The same model used more tokens than the budget allows on the same tasks (#92)."""
+        limit = self.tokens_before * (1 + TOKEN_BUDGET)
+        return self.same_brain and self.tokens_before > 0 and self.tokens_after > limit
 
 
 def pair(a: RunResult, b: RunResult) -> list[tuple[BrainResult, BrainResult]]:
@@ -279,6 +299,11 @@ def compare(a: RunResult, b: RunResult, before: BrainResult, after: BrainResult)
         for i in common
         if (old[i].status == "passed") != (new[i].status == "passed")
     ]
+    grown = [(i, tokens_of(old[i]), tokens_of(new[i])) for i in common]
+    heavier = sorted(
+        ((i, a, b) for i, a, b in grown if a > 0 and b > a * (1 + TOKEN_BUDGET)),
+        key=lambda x: x[1] - x[2],
+    )
     return Comparison(
         before=f"{a.run_id} {before.brain}",
         after=f"{b.run_id} {after.brain}",
@@ -293,6 +318,10 @@ def compare(a: RunResult, b: RunResult, before: BrainResult, after: BrainResult)
         plan_before=any(old[i].plan for i in common),
         plan_after=any(new[i].plan for i in common),
         suite_changed=a.fingerprint != b.fingerprint,
+        tokens_before=sum(a for _, a, _ in grown),
+        tokens_after=sum(b for _, _, b in grown),
+        same_brain=before.brain == after.brain,
+        heavier=heavier,
     )
 
 
@@ -318,7 +347,17 @@ def render_comparison(c: Comparison) -> str:
         f"Latency {seconds(c.latency_before)} → {seconds(c.latency_after)} · "
         f"cost {money(c.cost_before, c.plan_before)} → {money(c.cost_after, c.plan_after)}"
     )
+    out.append(f"Tokens {c.tokens_before:,} → {c.tokens_after:,}{_growth(c)}")
+    if c.over_budget:
+        out += [f"  ▲ {i}  {a:,} → {b:,} tokens" for i, a, b in c.heavier[:5]]
     return "\n".join(out)
+
+
+def _growth(c: Comparison) -> str:
+    if not c.tokens_before:
+        return ""
+    change = f" ({c.tokens_after / c.tokens_before - 1:+.0%})"
+    return f"{change}  ▲ over the {TOKEN_BUDGET:.0%} budget" if c.over_budget else change
 
 
 def save(run: RunResult, folder: Path) -> tuple[Path, Path]:

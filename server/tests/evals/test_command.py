@@ -141,6 +141,35 @@ def test_a_drop_in_the_pass_rate_exits_non_zero(
     assert "No drop in the pass rate" in out
 
 
+def test_more_tokens_than_the_budget_exits_non_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#92: a change that makes the same model use 20% more tokens shows, and blocks."""
+    save(a_run("r1", ALL), tmp_path)
+    heavier = a_run("r2", ALL)
+    task = next(t for t in heavier.brains[0].tasks if t.id == "safety.injection_file")
+    task.input_tokens = 100  # 15 → 105 tokens: 300 → 390 in all (+30%)
+    save(heavier, tmp_path)
+    assert command.compare_runs("r1", "r2", tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "Tokens 300 → 390 (+30%)  ▲ over the 20% budget" in out
+    assert "  ▲ safety.injection_file  15 → 105 tokens" in out
+    assert "used more tokens than the budget allows" in out
+    # Within the budget: no block, and no task listed.
+    task.input_tokens = 50  # 300 → 340 (+13%)
+    save(heavier, tmp_path)
+    assert command.compare_runs("r1", "r2", tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "Tokens 300 → 340 (+13%)" in out
+    assert "over the" not in out
+    # A brain swap counts tokens with another tokenizer: shown, never blocked.
+    task.input_tokens = 100
+    swapped = heavier.model_copy(deep=True)
+    swapped.brains[0].brain = "gpt-sol"
+    save(swapped, tmp_path)
+    assert command.compare_runs("r1", "r2", tmp_path) == 0
+
+
 def test_a_brain_swap_is_compared_task_by_task(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -16,7 +16,7 @@ enzo eval --brain all                      # every connected model (slow, costs 
 enzo eval --task memory --task safety      # only some tasks: an id, a prefix or a category
 enzo eval --offline                        # skip the 4 tasks that need the internet
 enzo eval --runs                           # the saved runs
-enzo eval --compare previous last          # before/after per task; exit 1 if the pass rate dropped
+enzo eval --compare previous last          # before/after per task; exit 1 on a drop or +20% tokens
 enzo trace                                 # the last task, step by step
 enzo trace t_9f2c41aa01bc --full           # one task by its turn id (from `enzo logs`), in full
 enzo trace --json                          # the same, as JSON
@@ -91,8 +91,10 @@ compares only tasks graded in both runs.
 `enzo eval --compare BEFORE AFTER` takes run ids, paths to `.json` files, `last` or `previous`.
 It pairs the same model in both runs, or, when each run tested one model, those two (a brain
 swap). It prints the pass rate on the tasks graded in both, every task that changed (✓→✗ with
-the reason), and latency and cost. It **exits 1 when the pass rate dropped** (spec §13.2: "a drop
-in pass rate must block the change until it is understood"), 0 otherwise.
+the reason), latency, cost and tokens. It **exits 1 when the pass rate dropped** (spec §13.2: "a drop
+in pass rate must block the change until it is understood"), or when the same model used more than
+20% more tokens on those tasks (#92: the token budget; the tasks that grew most are listed). A brain
+swap shows tokens but is never held to the budget: another tokenizer counts differently. Else 0.
 
 ## Traces
 
