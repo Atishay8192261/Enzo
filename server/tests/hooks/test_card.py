@@ -46,4 +46,5 @@ def test_a_pull_request_watch_card_keeps_its_own_fields() -> None:
     pr |= {"repo": "ana/app", "number": 7, "rule": "changes", "threshold": None}
     shown = shown_arguments(WatchParams, pr)
     assert (shown["repo"], shown["number"], shown["watch_for"]) == ("ana/app", 7, "checks")
-    assert "days" not in shown and "url" not in shown
+    assert "days" not in shown
+    assert "url" not in shown
