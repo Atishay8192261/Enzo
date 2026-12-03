@@ -597,3 +597,15 @@ check the colored diff at phone width.
 - Ask for the same thing three times and approve the playbook card: the file appears in `~/.config/enzo/skills`,
   `/playbooks edit` opens it in TextEdit, and a hand edit is followed on the next message.
 
+
+### Polish of 2026-12-03 (#93)
+
+- `/projects add ~`: the refusal reads "Enzo does not work in ~: …", with no "failed: HTTP 422".
+- `/library` (also `/helpers`, `/runs`), then type a message and press Enter on "Nothing matches": the list closes and the
+  text is back in the input; Enter sends it. Typing `/` in a list closes it and starts a command.
+- "Watch the price of <a product page>": the card lists only the page's fields (no `repo`, `number`, `watch_for`, nulls).
+- "Compare 3 laptops in a table with links": in the terminal, each long link becomes a number in the table, and the whole
+  address is listed under the table on a line of its own (click or copy it whole).
+- "Use Terminal to …": the reply says why Enzo won't (it could run commands or answer Enzo's own approvals).
+- Web at 800 px and at phone width: the header stays on one row (the model menu shrinks; icons below 680 px).
+- Still open in #93: notifications from "Script Editor" on macOS (needs a Mac to build and verify a named sender).
