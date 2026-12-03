@@ -192,7 +192,12 @@ export function BrowserSign({ site }: { site: string }) {
   );
 }
 
-/** The terminal's bell: a sound, or a flash or a Dock bounce, as the terminal is set up. */
+/**
+ * The terminal's bell: a sound, or a flash or a Dock bounce, as the terminal is set up. The
+ * gateway already shows a desktop notification for the same card, so this is not OpenTUI's
+ * `triggerNotification` (a second one, and only in terminals that answer its query). OpenTUI
+ * has no bell of its own, so the one byte goes straight to stdout.
+ */
 function ringBell(): void {
   process.stdout.write("\x07");
 }
