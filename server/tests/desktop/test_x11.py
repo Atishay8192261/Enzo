@@ -2,12 +2,21 @@
 bus, and Postbox (tests/desktop/postbox.py)."""
 
 import asyncio
+import importlib.util
 import io
+import os
+import sys
 import time
 from collections.abc import Iterator
 
 import pytest
 from PIL import Image
+
+# python-xlib is installed on Linux only (#83): skip elsewhere, but never on Linux CI.
+if importlib.util.find_spec("Xlib") is None and not (
+    os.environ.get("CI") and sys.platform == "linux"
+):
+    pytest.skip("python-xlib is installed on Linux only", allow_module_level=True)
 
 from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
 from enzo.brain import Message
