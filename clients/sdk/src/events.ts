@@ -113,6 +113,9 @@ export interface Usage {
   cost_usd: number | null;
   /** The user's ChatGPT plan paid for some of it: there is no per-token price for that. */
   plan: boolean;
+  /** What the plan's calls would have cost on an API key, at published prices (#92); null or
+   * absent without plan calls or a price. */
+  plan_estimate_usd?: number | null;
   /** The models that answered, in order. */
   models: string[];
   /** Time spent waiting for the models (tools and approvals not included). */

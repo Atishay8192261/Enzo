@@ -43,6 +43,7 @@ class Call:
     cached_input_tokens: int = 0
     cost_usd: float | None = 0.01
     billing: str = "usage"
+    api_cost_usd: float | None = None
 
 
 def test_usage_adds_up_and_never_invents_a_price() -> None:
@@ -66,6 +67,21 @@ def test_usage_adds_up_and_never_invents_a_price() -> None:
     assert usage_of([*calls, Call(at(4), cost_usd=None)]).cost_usd is None
     empty = usage_of([])
     assert (empty.cost_usd, empty.calls, empty.started_at) == (0.0, 0, None)
+
+
+def test_plan_calls_carry_what_they_would_cost_on_a_key() -> None:
+    """#92: on the plan a reply is free, but users should learn what it would cost."""
+    plan = [
+        Call(at(0), billing="plan", cost_usd=None, api_cost_usd=0.25),
+        Call(at(1), billing="plan", cost_usd=None, api_cost_usd=0.15),
+        Call(at(2), billing="plan", outcome="connection", cost_usd=None),  # failed: no tokens
+    ]
+    u = usage_of(plan)
+    assert u.plan_estimate_usd is not None
+    assert round(u.plan_estimate_usd, 6) == 0.4
+    assert usage_of([Call(at(0))]).plan_estimate_usd is None  # no plan call: nothing to estimate
+    unpriced = Call(at(3), billing="plan", cost_usd=None, api_cost_usd=None)
+    assert usage_of([*plan, unpriced]).plan_estimate_usd is None  # never a guess
 
 
 def test_calls_belong_to_the_user_message_they_answered() -> None:
@@ -177,6 +193,7 @@ async def test_a_cut_off_plan_reply_leaves_the_chat_on_the_plan(store: Store) ->
         )[-1]
         assert kind == "done"
         assert (done["plan"], done["cost_usd"]) == (True, 0)  # "Using ChatGPT plan"
+        assert done["usage"]["plan_estimate_usd"] is None  # the cut-off call has no tokens
         assert (done["brain"], done["model"]) == ("main", "gpt-x")  # names the brain that failed
         chat = (await c.get(f"/conversations/{cid}/usage")).json()
         assert [(u["plan"], u["cost_usd"]) for u in [chat["total"], *chat["turns"]]] == [
@@ -184,6 +201,8 @@ async def test_a_cut_off_plan_reply_leaves_the_chat_on_the_plan(store: Store) ->
             (True, 0),
             (True, 0),
         ]
+        # Reopened from the ledger: the first reply's price on a key is kept (#92).
+        assert chat["turns"][0]["plan_estimate_usd"] > 0
 
 
 async def test_tool_calls_keep_when_each_started(store: Store) -> None:

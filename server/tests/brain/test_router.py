@@ -160,6 +160,13 @@ async def test_a_plan_paid_reply_has_no_per_token_cost() -> None:
     (rec,) = routed.attempts
     assert (rec.billing, rec.cost_usd) == ("plan", None)  # priced brain, yet the plan pays
     assert rec.input_tokens > 0  # usage is still recorded
+    # What it would have cost on an API key, at the brain's published price (#92).
+    expected = (rec.input_tokens * 1.0 + rec.output_tokens * 2.0) / 1_000_000
+    assert rec.api_cost_usd == pytest.approx(expected)
+    on_key = await router({"m-main": ScriptedBrain([Message.assistant("hi")])}).chat(
+        "hard", [Message.user("x")], max_output_tokens=10
+    )
+    assert on_key.attempts[0].api_cost_usd is None  # a key's call has its real cost instead
 
 
 async def test_transient_failure_falls_back_exactly_once_and_is_recorded() -> None:

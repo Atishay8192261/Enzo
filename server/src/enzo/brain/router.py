@@ -65,6 +65,9 @@ class CallRecord:
     fallback_from: str | None = None
     #: "plan": paid by the user's subscription (a ChatGPT sign-in), so no per-token cost exists.
     billing: Literal["usage", "plan"] = "usage"
+    #: A plan call: what it would have cost on an API key at the brain's published price
+    #: (#92), so users learn what heavy tasks cost. None for usage calls or without a price.
+    api_cost_usd: float | None = None
     #: Time from the call's start to its first word of text; None when it sent no text (a
     #: reply that only calls tools). Logged and measured by evals; not stored in the ledger.
     first_token_ms: float | None = None
@@ -522,6 +525,11 @@ class Router:
             ),
             fallback_from=attempt.fallback_from,
             billing=response.billing,
+            api_cost_usd=(
+                cost_usd(usage, self._config.brains[attempt.brain].pricing)
+                if response.billing == "plan"
+                else None
+            ),
             first_token_ms=first_token_ms,
         )
         self._emit(record)
