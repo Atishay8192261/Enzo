@@ -494,6 +494,7 @@ def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Noti
         bus,
         max_working=cfg.helpers_max,
         steps=cfg.helper_steps,
+        tokens=cfg.helper_tokens or None,
         notify=notify,
     )
     for t in in_toolbox("helpers", subagent_tools(helpers)):

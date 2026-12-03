@@ -32,6 +32,7 @@ async def test_helpers_are_listed_stopped_and_shown_in_their_chats(store: Store)
                 Message.assistant("On it."),
             ],
         },
+        tokens=900_000,
     )
     second = r.brain.hold(WORK, 2)
     chat = await store.create_conversation()
@@ -47,6 +48,10 @@ async def test_helpers_are_listed_stopped_and_shown_in_their_chats(store: Store)
             1,
         )
         assert h["conversation_id"] == h["parent_id"] == str(chat)
+        # Its running total and the limit it stops at (#92).
+        used = sum(x.input_tokens + x.output_tokens for x in await store.brain_calls(h["chat_id"]))
+        assert (h["tokens"], h["token_limit"]) == (used, 900_000)
+        assert used > 0
         # Its chat shows its brief for what it is: not something the user typed.
         shown = (await c.get(f"/conversations/{h['chat_id']}/messages")).json()
         assert shown[0]["origin"] == "brief"

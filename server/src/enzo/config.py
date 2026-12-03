@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     helpers_max: int = Field(default=4, ge=1, le=16)
     #: Steps one helper's turn may take before it stops and reports what it has.
     helper_steps: int = Field(default=30, ge=1, le=200)
+    #: Tokens (in + out) one helper may use before it stops (#92): a long task on an API key
+    #: costs real money. 0: no limit.
+    helper_tokens: int = Field(default=1_000_000, ge=0, le=50_000_000)
     #: The Telegram Bot API (ADR 0046). Only a local test server may use plain http.
     telegram_api: str = "https://api.telegram.org"
     #: Host names the gateway answers to (DNS-rebinding defence). Local only unless changed.

@@ -32,6 +32,11 @@ class HelperOut(BaseModel):
     calls: int
     cost_usd: float | None
     plan: bool
+    #: On the plan: what its calls would cost on an API key (#92); None: no published price.
+    plan_estimate_usd: float | None = None
+    #: Tokens (in + out) it used so far, and the limit it stops at (#92); None: no limit.
+    tokens: int = 0
+    token_limit: int | None = None
     #: While it waits: the action it asks the user to approve, in plain words.
     waiting: str | None = None
 
@@ -131,5 +136,8 @@ async def _out(h: Subagents, x: Helper) -> HelperOut:
         calls=used.calls,
         cost_usd=used.cost_usd,
         plan=used.plan,
+        plan_estimate_usd=used.plan_estimate_usd,
+        tokens=used.input_tokens + used.output_tokens,
+        token_limit=h.token_limit,
         waiting=waiting,
     )

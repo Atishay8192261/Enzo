@@ -110,6 +110,62 @@ async def test_long_work_goes_to_a_helper_the_chat_stays_free_and_the_report_com
     assert t.ran == [("step", "laptop A")]
 
 
+async def test_a_helper_past_its_token_limit_stops_after_that_step(store: Store) -> None:
+    """#92: a long helper on an API key costs real money, so it stops at its token limit."""
+    r = rig(
+        store,
+        {
+            LAPTOPS: [
+                calls(call("step", "s1", value="laptop A")),
+                calls(call("step", "s2", value="laptop B")),
+                Message.assistant("B is best."),
+            ],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} (A to E)."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("It stopped at its limit; laptop A is checked."),
+            ],
+        },
+        tokens=200,  # the brief alone is longer: the first step already passes it
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Look at five laptops and {MAIN}"))
+    (helper,) = await r.helpers.store.recent(1)
+    await r.settled(helper.id, "stopped")
+    await r.idle()
+    assert t.ran == [("step", "laptop A")]  # nothing after the step that passed the limit
+    closed = await r.helpers.store.get(helper.id)
+    assert closed is not None
+    assert closed.stopped_by == "limit"
+    assert closed.report is not None
+    assert closed.report.startswith("Stopped before it finished: it reached its token limit (")
+    assert closed.report.endswith(" of 200 tokens).")
+    (notice,) = await r.helpers.store.notices(chat)
+    assert notice.text.startswith(f"Stopped helper #{helper.id} “Compare 5 laptops”: it reached")
+    assert "token limit" in notice.text
+    assert "token limit" in last_user_text(r.brain.answered(MAIN)[-1])  # the parent is told
+
+
+async def test_a_helper_under_its_token_limit_finishes(store: Store) -> None:
+    r = rig(
+        store,
+        {
+            LAPTOPS: [calls(call("step", "s1", value="laptop A")), Message.assistant("A.")],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} (A to E)."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("A."),
+            ],
+        },
+        tokens=1_000_000,
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Look at five laptops and {MAIN}"))
+    (helper,) = await r.helpers.store.recent(1)
+    await r.settled(helper.id, "done")
+    await r.idle()
+
+
 async def test_a_message_sent_while_a_report_is_reviewed_waits_instead_of_being_refused(
     store: Store,
 ) -> None:

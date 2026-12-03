@@ -1112,13 +1112,18 @@ export const HELPER_STATUS: Record<Helper["status"], string> = {
   interrupted: "interrupted",
 };
 
-/** A helper's line in the lists: "working · 4 steps · $0.02". */
+/** A helper's line in the lists: "working · 4 steps · 312k of 1.0M tokens · $0.02". */
 export function helperLine(h: Helper): string {
   const steps = `${h.steps} step${h.steps === 1 ? "" : "s"}`;
-  const cost = h.plan ? "ChatGPT plan" : h.cost_usd === null ? "cost unknown" : null;
+  const limit = h.token_limit ? ` of ${formatTokens(h.token_limit)}` : "";
+  const tokens = h.tokens ? [`${formatTokens(h.tokens)}${limit} tokens`] : [];
+  const estimate = h.plan_estimate_usd;
+  const onKey = estimate ? ` (≈ ${formatMoney(estimate)} on an API key)` : "";
+  const cost = h.plan ? `ChatGPT plan${onKey}` : h.cost_usd === null ? "cost unknown" : null;
   const spent = cost ?? (h.cost_usd ? `$${h.cost_usd.toFixed(2)}` : null);
   const asks = h.status === "waiting" && h.waiting ? `: ${h.waiting}` : "";
-  return [`${HELPER_STATUS[h.status]}${asks}`, steps, ...(spent ? [spent] : [])].join(" · ");
+  const parts = [`${HELPER_STATUS[h.status]}${asks}`, steps, ...tokens];
+  return [...parts, ...(spent ? [spent] : [])].join(" · ");
 }
 
 /** A reminder or task as one line: "Fri 21 Nov 09:00 · Call mom". */

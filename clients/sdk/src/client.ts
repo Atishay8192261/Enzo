@@ -387,6 +387,11 @@ export interface Helper {
   calls: number;
   cost_usd: number | null;
   plan: boolean;
+  /** On the plan: what its calls would cost on an API key (#92); null: no published price. */
+  plan_estimate_usd?: number | null;
+  /** Tokens (in + out) it used so far, and the limit it stops at (#92); null: no limit. */
+  tokens?: number;
+  token_limit?: number | null;
   /** While it waits: the action it asks the user to approve, in plain words. */
   waiting: string | null;
 }
