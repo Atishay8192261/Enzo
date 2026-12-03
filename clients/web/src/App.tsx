@@ -165,13 +165,14 @@ export function App({
   const setText = (change: Change<string>) => edit("text", change);
   const setAttached = (change: Change<Attached[]>) => edit("attached", change);
   const setDocs = (change: Change<Dropped[]>) => edit("docs", change);
-  // What was written before the first chat opened (the gateway was away) belongs to it.
-  const before = useRef(here);
-  useEffect(() => {
-    if (before.current === "" && here !== "")
+  // What was written before the first chat opened (the gateway was away) belongs to it. Moved
+  // during render, so no frame ever shows an empty box.
+  const [opened, setOpened] = useState(here);
+  if (opened !== here) {
+    setOpened(here);
+    if (opened === "")
       setDrafts(({ "": first, ...rest }) => (first ? { ...rest, [here]: first } : rest));
-    before.current = here;
-  }, [here]);
+  }
   const [imageError, setImageError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
