@@ -194,7 +194,10 @@ describe("GatewayClient", () => {
       baseUrl: "http://enzo",
       fetch: fakeFetch((url) => {
         if (url.endsWith("/setup/desktop")) {
-          return Response.json({ ok: false, checks: [{ ok: false, line: "Accessibility is off" }] });
+          return Response.json({
+            ok: false,
+            checks: [{ ok: false, line: "Accessibility is off" }],
+          });
         }
         return Response.json({ done: url.endsWith("/done"), finished_at: null, mac: true });
       }, seen),

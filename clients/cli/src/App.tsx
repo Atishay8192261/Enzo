@@ -16,6 +16,7 @@ import {
   type PrivacyClient,
   type ProjectsClient,
   type ScheduleClient,
+  type SetupClient,
   type Start,
   signInWithChatGPT,
   signInWithGoogle,
@@ -74,6 +75,7 @@ import { KeyPrompt } from "./KeyPrompt.tsx";
 import { downloadsDir, itemChoices, libraryChoices, openCopy, saveCopy } from "./library.ts";
 import { type Choice, Picker } from "./Picker.tsx";
 import { Prompt } from "./Prompt.tsx";
+import { Setup } from "./Setup.tsx";
 import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "./Transcript.tsx";
 import { COLOR, markdownStyle } from "./theme.ts";
 
@@ -84,6 +86,11 @@ export const PALETTE: Choice[] = [
   { label: "Connect an account", description: "ChatGPT plan or an API key", value: "/login" },
   { label: "Disconnect an account", value: "/logout" },
   { label: "Accounts", description: "what is connected", value: "/connections" },
+  {
+    label: "Set up Enzo",
+    description: "accounts, search, Google, GitHub, Telegram",
+    value: "/setup",
+  },
   { label: "Models by tier", description: "fast, balanced, powerful", value: "/models" },
   { label: "Copy the last reply", value: "/copy" },
   { label: "Copy the last code block", value: "/copy code" },
@@ -216,6 +223,7 @@ export function App({
   start = "fresh",
   readClipboard = readClipboardImage,
   downloads = downloadsDir,
+  setup = "auto",
 }: {
   client: ChatClient &
     AccountsClient &
@@ -231,7 +239,8 @@ export function App({
     WorkflowsClient &
     TelegramClient &
     ImagesClient &
-    LibraryClient;
+    LibraryClient &
+    SetupClient;
   memory: ConversationMemory;
   onQuit: () => void;
   /** Opens sign-in pages; tests pass a fake. */
@@ -249,6 +258,8 @@ export function App({
   readClipboard?: () => Promise<ClipboardImage | null>;
   /** Where "Save a copy" puts Library files; tests pass a folder of their own. */
   downloads?: () => string;
+  /** The guided setup (ADR 0048): `auto` until it was finished once, `now` (`enzo setup`). */
+  setup?: "auto" | "now";
 }) {
   const chat = useChat(client, memory, "cli", {
     start,
@@ -297,6 +308,11 @@ export function App({
   const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
   const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  // The guided setup, over everything else while it runs; null: closed. `mac`: its Mac step.
+  const [setupOpen, setSetupOpen] = useState<{ mac: boolean } | null>(null);
+  const setupAsked = useRef(false);
+  // Until the gateway says whether setup runs, the chat is not drawn: it would flash first.
+  const [setupKnown, setSetupKnown] = useState(false);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const approval = state.approvals[0];
@@ -350,6 +366,20 @@ export function App({
     if (opened && state.online) loadChats();
   }, [opened, state.online, loadChats]);
   const lastChat = chats.find((c) => c.id !== state.conversationId);
+  // The first `enzo` (and `enzo setup`) opens the guided setup once the gateway answers.
+  useEffect(() => {
+    if (!opened || !state.online || setupAsked.current) return;
+    setupAsked.current = true;
+    client
+      .setup()
+      .then(
+        (s) => {
+          if (setup === "now" || !s.done) setSetupOpen({ mac: s.mac });
+        },
+        () => {}, // an older gateway: the chat as before
+      )
+      .finally(() => setSetupKnown(true));
+  }, [opened, state.online, client, setup]);
   const accountsChanged = useCallback(() => {
     loadAccounts();
     refreshBrains().catch(() => {});
@@ -692,6 +722,11 @@ export function App({
     },
     resend,
     accountsChanged,
+    openSetup: async () => {
+      const s = await client.setup();
+      setSetupOpen({ mac: s.mac });
+      return null;
+    },
     quit: onQuit,
   });
 
@@ -785,15 +820,15 @@ export function App({
 
   // Keys for the whole app. The input, the slash popup and dialogs see each key first and
   // mark the ones they used, so a key does one thing only.
-  const latest = useRef({ approval, state, stop, decide, login, picker });
-  latest.current = { approval, state, stop, decide, login, picker };
+  const latest = useRef({ approval, state, stop, decide, login, picker, setupOpen });
+  latest.current = { approval, state, stop, decide, login, picker, setupOpen };
   useKeyboard((key) => {
     const now = latest.current;
     if (key.ctrl && key.name === "d") {
       key.preventDefault();
       return onQuit();
     }
-    if (key.defaultPrevented || now.login || now.picker) return;
+    if (key.defaultPrevented || now.login || now.picker || now.setupOpen) return;
     if (key.ctrl && key.name === "p") {
       key.preventDefault();
       return setPicker("palette");
@@ -962,6 +997,9 @@ export function App({
   };
 
   const offline = !state.online || state.status === "offline";
+  // The setup covers the chat; so does a blank screen until the gateway says whether it runs
+  // (the chat would flash first).
+  const covered = setupOpen !== null || (!setupKnown && !offline);
   const host = gatewayUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const banner = offline ? (
     <box flexDirection="column" paddingLeft={3} paddingTop={1} flexShrink={0}>
@@ -989,7 +1027,7 @@ export function App({
   ) : (
     <Prompt
       // Typing always works, also while a card waits for an answer (#55).
-      focused={!picker}
+      focused={!picker && !covered}
       placeholder={
         approval
           ? "y approves · n declines · or type a new message"
@@ -1040,88 +1078,105 @@ export function App({
   const waiting = busy && state.items.at(-1)?.role === "user";
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a terminal box, not a DOM element
-    <box
-      flexDirection="column"
-      width="100%"
-      height="100%"
-      onMouseUp={() => {
-        // Selecting text with the mouse copies it (#35).
-        const selected = renderer.getSelection()?.getSelectedText();
-        if (selected) void copySelection(selected);
-      }}
-    >
-      {empty ? null : <Header state={state} width={width} />}
-      <box flexDirection="row" flexGrow={1} minHeight={0}>
-        <box
-          flexDirection="column"
-          flexGrow={1}
-          minWidth={0}
-          paddingLeft={2}
-          paddingRight={2}
-          paddingBottom={1}
-        >
-          {empty ? (
-            <Home
-              state={state}
-              connections={connections}
-              lastChat={lastChat ?? null}
-              version={version}
-              width={width}
-              height={height}
-              prompt={
-                <>
-                  {banner}
-                  {prompt}
-                </>
-              }
-            />
-          ) : (
-            <>
-              <scrollbox ref={scroll} flexGrow={1} stickyScroll stickyStart="bottom">
-                {transcript}
-                {waiting ? <EnzoHeader /> : null}
-                {state.draft ? (
-                  <ReplyBlock
-                    item={{ role: "assistant", text: state.draft }}
-                    markdown={markdown}
-                    details={false}
-                    streaming
-                  />
-                ) : null}
-                {busy && !state.draft && !running ? <Thinking /> : null}
-                {state.error ? (
-                  <box paddingLeft={3} marginTop={1}>
-                    <text fg={COLOR.error}>{state.error}</text>
-                  </box>
-                ) : null}
-                <box height={1} />
-              </scrollbox>
-              {approval ? <ApprovalCard approval={approval} /> : null}
-              {state.browser ? <BrowserSign site={state.browser} /> : null}
-              {state.computer ? <ComputerSign app={state.computer} /> : null}
-              {banner}
-              <box height={1} />
-              {prompt}
-            </>
-          )}
+    <>
+      {setupOpen ? (
+        <box flexDirection="column" width="100%" height="100%">
+          <Setup
+            client={client}
+            mac={setupOpen.mac}
+            openUrl={openUrl}
+            onDone={() => {
+              setSetupOpen(null);
+              accountsChanged();
+            }}
+          />
         </box>
-        {showSidebar && !empty ? <Sidebar state={state} connections={connections} /> : null}
-      </box>
-      <StatusBar state={state} connections={connections} width={width} flash={flash} />
-      {picker ? (
-        <Picker
-          // A new list starts fresh: nothing typed into the last one carries over.
-          key={picker}
-          title={PICKER_TITLE[picker]}
-          choices={choices(picker)}
-          onClose={() => setPicker(null)}
-          onPick={(choice) => {
-            setPicker(null);
-            void runLine(choice.value);
-          }}
-        />
       ) : null}
-    </box>
+      {/* The chat stays mounted under the setup (hidden): its key handlers keep their order. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a terminal box, not a DOM element */}
+      <box
+        visible={!covered}
+        flexDirection="column"
+        width="100%"
+        height="100%"
+        onMouseUp={() => {
+          // Selecting text with the mouse copies it (#35).
+          const selected = renderer.getSelection()?.getSelectedText();
+          if (selected) void copySelection(selected);
+        }}
+      >
+        {empty ? null : <Header state={state} width={width} />}
+        <box flexDirection="row" flexGrow={1} minHeight={0}>
+          <box
+            flexDirection="column"
+            flexGrow={1}
+            minWidth={0}
+            paddingLeft={2}
+            paddingRight={2}
+            paddingBottom={1}
+          >
+            {empty ? (
+              <Home
+                state={state}
+                connections={connections}
+                lastChat={lastChat ?? null}
+                version={version}
+                width={width}
+                height={height}
+                prompt={
+                  <>
+                    {banner}
+                    {prompt}
+                  </>
+                }
+              />
+            ) : (
+              <>
+                <scrollbox ref={scroll} flexGrow={1} stickyScroll stickyStart="bottom">
+                  {transcript}
+                  {waiting ? <EnzoHeader /> : null}
+                  {state.draft ? (
+                    <ReplyBlock
+                      item={{ role: "assistant", text: state.draft }}
+                      markdown={markdown}
+                      details={false}
+                      streaming
+                    />
+                  ) : null}
+                  {busy && !state.draft && !running ? <Thinking /> : null}
+                  {state.error ? (
+                    <box paddingLeft={3} marginTop={1}>
+                      <text fg={COLOR.error}>{state.error}</text>
+                    </box>
+                  ) : null}
+                  <box height={1} />
+                </scrollbox>
+                {approval ? <ApprovalCard approval={approval} /> : null}
+                {state.browser ? <BrowserSign site={state.browser} /> : null}
+                {state.computer ? <ComputerSign app={state.computer} /> : null}
+                {banner}
+                <box height={1} />
+                {prompt}
+              </>
+            )}
+          </box>
+          {showSidebar && !empty ? <Sidebar state={state} connections={connections} /> : null}
+        </box>
+        <StatusBar state={state} connections={connections} width={width} flash={flash} />
+        {picker ? (
+          <Picker
+            // A new list starts fresh: nothing typed into the last one carries over.
+            key={picker}
+            title={PICKER_TITLE[picker]}
+            choices={choices(picker)}
+            onClose={() => setPicker(null)}
+            onPick={(choice) => {
+              setPicker(null);
+              void runLine(choice.value);
+            }}
+          />
+        ) : null}
+      </box>
+    </>
   );
 }

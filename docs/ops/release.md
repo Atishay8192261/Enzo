@@ -53,6 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh
 enzo doctor && enzo
 ```
 
+The first `enzo` opens the guided setup (ADR 0048); `enzo setup` runs it again. On an Apple Silicon
+Mac, `install.sh` installs Enzo on a native arm64 Python (#84): `enzo doctor` shows `darwin-arm64`.
+
 ## Rehearsing without publishing
 
 Every PR that touches the release (the workflow, `install.sh`, the launcher, the terminal app) runs

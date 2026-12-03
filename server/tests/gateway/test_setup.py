@@ -9,9 +9,9 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
+from enzo import desktop
 from enzo.config import Settings
-from enzo.desktop import Check, Readiness
-from enzo.gateway import firstrun
+from enzo.desktop.base import Check, Readiness
 from enzo.gateway.app import create_app
 
 
@@ -84,7 +84,7 @@ async def test_the_mac_check_is_doctors_permission_check(
     ready = Readiness(
         "macOS", (Check(ok=False, line=off), Check(ok=True, line="Accessibility: allowed"))
     )
-    monkeypatch.setattr(firstrun.desktop, "readiness", lambda: ready)
+    monkeypatch.setattr(desktop, "readiness", lambda: ready)
     async with client(tmp_path) as c:
         body = (await c.get("/setup/desktop")).json()
     assert body == {

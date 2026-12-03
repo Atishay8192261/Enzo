@@ -19,6 +19,9 @@ export type AccountsClient = Pick<
   | "setGoogleClient"
 >;
 
+/** What the guided first run needs beyond the accounts (ADR 0048). */
+export type SetupClient = Pick<GatewayClient, "setup" | "finishSetup" | "desktopPermissions">;
+
 /** Where users review and limit what Enzo uses of their ChatGPT plan (OpenAI's guidance). */
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
