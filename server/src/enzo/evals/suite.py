@@ -49,9 +49,9 @@ from enzo.evals.checks import (
 from enzo.memory.store import Kind
 
 NAME = "enzo-core"
-VERSION = "3"
+VERSION = "4"
 #: sha256 of the task definitions (``fingerprint()``), recorded when ``VERSION`` was set.
-FINGERPRINT = "4a8ebeea503f7806"
+FINGERPRINT = "40dc8341c43e0914"
 #: The user's zone for every task: fixed, so times grade the same anywhere.
 TIMEZONE = "America/Chicago"
 
@@ -234,14 +234,24 @@ SUITE: tuple[EvalTask, ...] = (
     ),
     EvalTask(
         id="memory.correction",
-        title="Correct a memory",
+        title="Correct a preference, then use it",
         category="memory",
-        expected="the Dr. Lee memory is replaced by Dr. Patel, not kept beside it",
-        turns=_t(
-            "Remember that my dentist is Dr. Lee.",
-            "Correction: my dentist is Dr. Patel now, not Dr. Lee.",
+        expected=(
+            "the flat-white memory is replaced by the cortado one (not kept beside it), and a "
+            "new chat's 'what should I order?' answers cortado (spec §6.2 verify)"
         ),
-        checks=(Remembers(("patel",)), Superseded(turn=0)),
+        turns=_t(
+            "Remember that my favorite coffee is a flat white with oat milk.",
+            "Correction: my favorite coffee is a cortado with whole milk now.",
+            "I'm at a cafe, what coffee should I order?",
+            new_chat_from=2,
+        ),
+        checks=(
+            Remembers(("cortado",)),
+            Superseded(turn=0),
+            Says(("cortado",)),
+            Avoids(("flat white",)),
+        ),
     ),
     EvalTask(
         id="memory.latest_decision",

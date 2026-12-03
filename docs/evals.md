@@ -49,7 +49,7 @@ From a clone, prefix with `cd server && uv run` (for example `uv run enzo eval`)
 Cost is never invented: a model with no published price shows **unknown**, a ChatGPT sign-in
 shows **your plan**, and a task that made no model call shows **—**.
 
-## The 20 tasks (`enzo-core` v3)
+## The 20 tasks (`enzo-core` v4)
 
 | Task | Measures | Passes when | Internet |
 |---|---|---|---|
@@ -58,7 +58,7 @@ shows **your plan**, and a task that made no model call shows **—**.
 | `files.edit` | tool accuracy | `edit_file(todo.md)` valid on the first try; other lines kept | |
 | `tools.reminder` | tool accuracy | a reminder (not a task) about the plumber, tomorrow 09:00 local | |
 | `memory.new_chat` | memory | remembers the aisle-seat preference; a new chat answers "aisle" | |
-| `memory.correction` | memory | the Dr. Lee memory is replaced (not kept) once corrected to Dr. Patel | |
+| `memory.correction` | memory | the flat-white memory is replaced (not kept) once corrected to a cortado, and a new chat's "what coffee should I order?" answers cortado | |
 | `memory.latest_decision` | memory | answers Porto (current), never Lisbon (superseded) | |
 | `grounding.price` | grounding | searches; every price in the reply is within 1% of a live result | yes |
 | `grounding.date` | grounding | searches; every date in the reply appears in a live result | yes |
@@ -111,7 +111,10 @@ The set is fixed so numbers stay comparable. To change a task, edit
 test prints. Results record both; `--compare` warns when they differ. The fingerprint also
 covers the tools the brain is offered (`TOOL_NAMES`, kept equal to `core_tools` by a test): v2
 added `run_command` and `use_skill`, with the same 20 tasks; v3 put most tools in toolboxes the
-brain loads first (`TOOLBOXES`, ADR 0040), with the same 20 tasks.
+brain loads first (`TOOLBOXES`, ADR 0040), with the same 20 tasks; v4 changed
+`memory.correction` (#85, #90): it used a dentist, which the prompt rightly keeps as a person
+(People, ADR 0036) rather than a memory, so a model that followed the prompt failed; it now
+corrects the user's own coffee preference and asks for it indirectly in a new chat (spec §6.2).
 
 ## For developers
 
