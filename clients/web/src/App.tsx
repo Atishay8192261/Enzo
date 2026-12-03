@@ -7,6 +7,7 @@ import {
   type ConversationMemory,
   canSeeImages,
   computerSign,
+  type FeedClient,
   type FilesClient,
   formatCost,
   type GoalsClient,
@@ -29,6 +30,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -36,6 +38,7 @@ import {
 import { Accounts } from "./Accounts.tsx";
 import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
+import { Feed } from "./Feed.tsx";
 import { Files } from "./Files.tsx";
 import { Goals } from "./Goals.tsx";
 import { Library } from "./Library.tsx";
@@ -96,12 +99,16 @@ interface Dropped {
 }
 
 /** The side panels over the chat. */
-type Panel = "accounts" | "library" | "goals";
+type Panel = "accounts" | "library" | "goals" | "feed";
 const PANEL_LABEL: Record<Panel, string> = {
   accounts: "Accounts",
+  feed: "Feed",
   library: "Library",
   goals: "Goals",
 };
+
+/** Waits before opening the live event stream again. */
+const FEED_RETRY_MS = 5000;
 
 /** What the file picker and a drop take: images and the documents Enzo reads (ADR 0042). */
 const PICKABLE =
@@ -123,9 +130,10 @@ export function App({
     GoalsClient &
     TelegramClient &
     ProjectsClient &
-    MediaClient;
+    MediaClient &
+    FeedClient;
 }) {
-  const { state, send, decide, chooseBrain, refreshBrains, newChat, stop } = useChat(
+  const { state, send, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = useChat(
     client,
     browserMemory,
     "web",
@@ -138,6 +146,31 @@ export function App({
   const [docs, setDocs] = useState<Dropped[]>([]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const setAccountsOpen = (open: boolean) => setPanel(open ? "accounts" : null);
+  const [unread, setUnread] = useState(0);
+  const countFeed = useCallback(() => {
+    client.feed().then(
+      (f) => setUnread(f.unread),
+      () => {},
+    );
+  }, [client]);
+  // What is new in the feed: counted when the app opens and again on each live event (a
+  // reminder, a report, a helper's news). After a gap the stream opens again and counts then.
+  // The first count does not wait for the stream: a proxy can hold its start back (Vite's does).
+  useEffect(countFeed, [countFeed]);
+  useEffect(() => {
+    const stop = new AbortController();
+    void (async () => {
+      while (!stop.signal.aborted) {
+        try {
+          for await (const _event of client.events(stop.signal, countFeed)) countFeed();
+        } catch {
+          // the gateway is down or restarting: try again below
+        }
+        await new Promise((resolve) => setTimeout(resolve, FEED_RETRY_MS));
+      }
+    })();
+    return () => stop.abort();
+  }, [client, countFeed]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const busy = state.status !== "ready";
@@ -256,6 +289,22 @@ export function App({
           <button
             type="button"
             className="ghost"
+            onClick={() => setPanel("feed")}
+            aria-label={unread > 0 ? `Feed, ${unread} new` : "Feed"}
+          >
+            <span className="wide">Feed</span>
+            <span className="narrow" aria-hidden="true">
+              ◷
+            </span>
+            {unread > 0 && (
+              <span className="badge" aria-hidden="true">
+                {unread}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="ghost"
             onClick={() => setPanel("library")}
             aria-label="Library"
           >
@@ -300,6 +349,16 @@ export function App({
               <Media client={client} />
               <Projects client={client} />
             </>
+          )}
+          {panel === "feed" && (
+            <Feed
+              client={client}
+              onSeen={setUnread}
+              onOpen={(id) => {
+                setPanel(null);
+                void openChat(id);
+              }}
+            />
           )}
           {panel === "library" && <Library client={client} />}
           {panel === "goals" && <Goals client={client} />}

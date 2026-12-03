@@ -671,6 +671,42 @@ export interface StoredMessage {
   cards?: Card[];
 }
 
+/** One thing Enzo did on its own, in the chat it arrived in (spec §10.1). */
+export interface FeedItem {
+  kind: "reminder" | "task" | "watch" | "helper" | "workflow";
+  /** A reminder: delivered. A task run: reported, finished, needs_approval or failed. A watch:
+   * reported, needs_approval, failed or stopped. A helper or a run: waiting, done, failed,
+   * stopped or interrupted. */
+  outcome: string;
+  /** A task: what it does. A watch: what it watches. */
+  task: string | null;
+  /** A reminder's words or a report; a helper's or a run's line, worded whole. */
+  text: string;
+  /** It arrived well after its time: Enzo was not running then. */
+  late: boolean;
+  /** When a reminder, task or watch was due, in the user's zone: "Fri 09:00". */
+  due: string | null;
+  /** When it arrived. */
+  at: string;
+  /** The chat it arrived in: opening the item opens it. */
+  conversation_id: string;
+  chat_title: string | null;
+  /** A task's, watch's or helper's own chat, where the whole run can be read. */
+  chat_id: string | null;
+  /** Something waits for the user's approval. */
+  needs_you: boolean;
+  /** It arrived after the user last looked at the feed. */
+  new: boolean;
+}
+
+export interface Feed {
+  /** Newest first. */
+  items: FeedItem[];
+  /** How many of these are new. */
+  unread: number;
+  seen_at: string | null;
+}
+
 /** What the Library holds (spec §10.2, ADR 0042). */
 export type LibraryKind = "document" | "sheet" | "deck" | "web_page" | "other";
 
@@ -1312,6 +1348,16 @@ export class GatewayClient {
 
   resume(id: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     return this.#stream(`/conversations/${enc(id)}/resume`, undefined, signal);
+  }
+
+  /** What Enzo did on its own in every chat, newest first, with what is new (spec §10.1). */
+  feed(limit?: number): Promise<Feed> {
+    return this.#json("GET", `/feed${limit ? `?limit=${limit}` : ""}`) as Promise<Feed>;
+  }
+
+  /** The user saw the feed up to `until` (the newest item shown): what came later stays new. */
+  feedSeen(until: string): Promise<Feed> {
+    return this.#json("POST", "/feed/seen", { until }) as Promise<Feed>;
   }
 
   /** What the Library holds, newest first; `query` searches titles, places and text. */

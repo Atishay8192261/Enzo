@@ -2,6 +2,7 @@ import type {
   AccountsClient,
   ApprovalsClient,
   ChatClient,
+  FeedClient,
   FilesClient,
   GoalsClient,
   ImagesClient,
@@ -11,7 +12,16 @@ import type {
   TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
-import type { AgentEvent, Card, Goal, LibraryItem, MediaOverview, Project } from "@enzo/sdk";
+import type {
+  AgentEvent,
+  Card,
+  FeedItem,
+  GatewayEvent,
+  Goal,
+  LibraryItem,
+  MediaOverview,
+  Project,
+} from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -35,7 +45,18 @@ type Client = ChatClient &
   GoalsClient &
   TelegramClient &
   ProjectsClient &
-  MediaClient;
+  MediaClient &
+  FeedClient;
+
+/** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
+ * the app closes it. */
+async function* quiet(signal?: AbortSignal, opened?: () => void): AsyncGenerator<GatewayEvent> {
+  opened?.();
+  await new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    signal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
 
 async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
@@ -118,6 +139,9 @@ function client(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     goals: vi.fn(async () => ({ goals: [], file: null })),
+    feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    events: quiet,
     telegram: vi.fn(async () => TELEGRAM),
     pairTelegram: vi.fn(none),
     unpairTelegram: vi.fn(none),
@@ -351,6 +375,110 @@ describe("the Goals view (spec §10.2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close goals" }));
     fireEvent.click(screen.getByRole("button", { name: "Library" }));
     expect(await screen.findByRole("dialog", { name: "Library" })).toBeTruthy();
+  });
+});
+
+describe("the feed (spec §10.1)", () => {
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const reminder: FeedItem = {
+    kind: "reminder",
+    outcome: "delivered",
+    task: null,
+    text: "Water the plants",
+    late: false,
+    due: "Thu 09:00",
+    at: minutesAgo(120),
+    conversation_id: "c-home",
+    chat_title: "Home",
+    chat_id: null,
+    needs_you: false,
+    new: false,
+  };
+  const waiting: FeedItem = {
+    ...reminder,
+    kind: "task",
+    outcome: "needs_approval",
+    task: "Book the cheapest fare to Lisbon",
+    text: "",
+    at: minutesAgo(5),
+    conversation_id: "c-trip",
+    chat_title: "Trip to Lisbon",
+    chat_id: "c-task",
+    needs_you: true,
+    new: true,
+  };
+  const feedOf = (items: FeedItem[]) => ({
+    items,
+    unread: items.filter((i) => i.new).length,
+    seen_at: null,
+  });
+
+  it("counts what is new, lists it, marks it seen and opens the chat an item came from", async () => {
+    const feed = vi.fn(async () => feedOf([waiting, reminder]));
+    const feedSeen = vi.fn(async () => feedOf([{ ...waiting, new: false }, reminder]));
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: "Trip to Lisbon",
+      brain: null,
+    }));
+    render(<App client={client({ feed, feedSeen, conversation })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Feed, 1 new" }));
+    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    expect(
+      await within(panel).findByText(
+        "Book the cheapest fare to Lisbon: it waits for your approval in its own chat.",
+      ),
+    ).toBeTruthy();
+    expect(within(panel).getByText("Reminder: Water the plants")).toBeTruthy();
+    expect(within(panel).getByText("Needs your OK")).toBeTruthy();
+    expect(within(panel).getAllByText("New")).toHaveLength(1);
+    expect(panel.textContent).toContain("in “Home” · 2 h ago");
+    await waitFor(() => expect(feedSeen).toHaveBeenCalledWith(waiting.at));
+    expect(await screen.findByRole("button", { name: "Feed" })).toBeTruthy(); // nothing new now
+    fireEvent.click(within(panel).getByText("Reminder: Water the plants"));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
+    expect(screen.queryByRole("dialog", { name: "Feed" })).toBeNull();
+  });
+
+  it("counts again when news arrives while the app is open", async () => {
+    let now = feedOf([reminder]);
+    const feed = vi.fn(async () => now);
+    let push: (event: GatewayEvent) => void = () => {};
+    async function* live(signal?: AbortSignal, opened?: () => void): AsyncGenerator<GatewayEvent> {
+      opened?.();
+      while (!signal?.aborted) {
+        yield await new Promise<GatewayEvent>((resolve) => {
+          push = resolve;
+        });
+      }
+    }
+    render(<App client={client({ feed, events: live })} />);
+    expect(await screen.findByRole("button", { name: "Feed" })).toBeTruthy();
+    await waitFor(() => expect(feed).toHaveBeenCalled());
+    now = feedOf([waiting, reminder]);
+    push({
+      kind: "reminder",
+      reminder: 1,
+      conversation_id: "c-home",
+      words: "Water the plants",
+    } as GatewayEvent);
+    expect(await screen.findByRole("button", { name: "Feed, 1 new" })).toBeTruthy();
+  });
+
+  it("counts at the start even when the live stream is held back (a proxy can)", async () => {
+    const feed = vi.fn(async () => feedOf([waiting]));
+    async function* held(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
+      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
+    }
+    render(<App client={client({ feed, events: held })} />);
+    expect(await screen.findByRole("button", { name: "Feed, 1 new" })).toBeTruthy();
+  });
+
+  it("says so when nothing happened yet", async () => {
+    render(<App client={client()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Feed" }));
+    expect(await screen.findByText(/Nothing yet\. Reminders, scheduled reports/)).toBeTruthy();
   });
 });
 

@@ -622,3 +622,13 @@ check the colored diff at phone width.
   element points to y flipped wrongly), paste `enzo logs -n 200 --json | grep desktop.overlay` and a screenshot into #87.
 - Browser: "Buy the cheapest USB-C cable on <a shop> but ask before paying": at the payment card a notification says
   "Enzo is waiting for your OK · <site>", and the terminal bell rings once.
+
+### The feed (ADR 0051)
+
+- Set two reminders a minute apart in two different chats ("remind me in 1 minute to stretch"), quit Enzo, wait 3
+  minutes, run `enzo`: the status bar says "2 new in /feed". `/feed` lists both, newest first, each "in “<chat>”";
+  Enter opens that chat and the count goes away.
+- Web (`enzo web`): the Feed button shows the same count; the panel lists them; clicking one opens its chat.
+- A scheduled task that needs an approval shows "waits for your approval in its own chat" in the feed ("Needs your
+  OK" on web). File an issue if anything Enzo did on its own is missing, or if something you did shows as new.
+

@@ -418,6 +418,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Cards hide null arguments and, via a params classmethod `shown_fields(arguments)`, fields that do not apply (a page watch
   has no GitHub fields). Terminal replies: `linksOutOfTables` (links.ts) numbers long links in table rows and lists them
   under the table. A `Picker`'s `onLeave` gives typed text back to the input (`Prompt` `restore` / `onRestored`).
+- Feed (ADR 0051): each store's `latest(limit)` sits next to its per-chat query (same wording); the seen mark lives in
+  `feed.json` (config dir; test `Settings(config_dir=tmp)` or the real one is written). Picker rows that run the same
+  command need `Choice.key`. Vite's dev proxy holds the `/events` stream's headers until the first event: count at start
+  without waiting for `opened`. Web test fakes need `feed`, `feedSeen`, `events` (`quiet` calls `opened`).
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
 - The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
@@ -570,5 +574,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] #87 following Enzo in the app: a mid-task card notifies (desktop and browser), rings the terminal bell and stands out;
   "via Enzo's desktop control" on each step; a pill and a ring on the screen (X11 tested, macOS pending the laptop).
   The persona in the status bar waits for Atishay.
-- [ ] Next: Claude context editing (#92); a web playbooks panel.
+- [x] Feed (spec §10.1, ADR 0051): `GET /feed` gathers reminders, task/watch reports and how helpers and runs ended across
+  chats, newest first, "new" after a seen mark (`feed.json`); terminal `/feed` + "N new in /feed", web Feed panel + badge.
+- [ ] Next (decision 2026-12-03, "credible features like Muse"): voice notes, a daily brief; later the persona and other
+  "thoughtful features"; Claude context editing (#92); a web playbooks panel.
 - Then continue in the order of the spec §17 checklist.

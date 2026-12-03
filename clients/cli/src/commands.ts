@@ -8,6 +8,7 @@ import {
   describeConnection,
   describeTelegram,
   dollarWords,
+  type FeedClient,
   formatDuration,
   formatMoney,
   formatTokens,
@@ -83,7 +84,8 @@ export type PickerKind =
   | "library"
   | "libitem"
   | "libremove"
-  | "playbookdelete";
+  | "playbookdelete"
+  | "feed";
 
 export interface CommandContext {
   client: ChatClient &
@@ -100,6 +102,7 @@ export interface CommandContext {
     HelpersClient &
     WorkflowsClient &
     LibraryClient &
+    FeedClient &
     TelegramClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
@@ -178,6 +181,8 @@ export interface CommandContext {
   pickStep(run: number): Promise<Reply>;
   /** The Library, or the items with these words, to pick one from; or why there is none. */
   pickLibrary(words: string): Promise<Reply>;
+  /** What Enzo did on its own, newest first, to open one's chat; or that there is nothing. */
+  pickFeed(): Promise<Reply>;
   /** What can be done with this item: open, save a copy, remove. */
   libraryItem(id: number): Promise<Reply>;
   /** Open a copy of it in the computer's own app. */
@@ -719,6 +724,12 @@ const COMMANDS: Record<string, Command> = {
     args: 0,
     also: ["stop"],
     run: (ctx, arg) => ctx.pickHelper(arg === "stop"),
+  },
+  "/feed": {
+    usage: "/feed",
+    summary: "what Enzo did on its own in every chat: reminders, reports, helpers' results",
+    args: 0,
+    run: (ctx) => ctx.pickFeed(),
   },
   "/library": {
     usage: "/library [words]",

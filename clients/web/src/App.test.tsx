@@ -2,6 +2,7 @@ import type {
   AccountsClient,
   ApprovalsClient,
   ChatClient,
+  FeedClient,
   FilesClient,
   GoalsClient,
   ImagesClient,
@@ -16,6 +17,7 @@ import {
   type Brain,
   type Conversation,
   GatewayError,
+  type GatewayEvent,
   type StoredMessage,
 } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -52,6 +54,16 @@ const BRAINS: Brain[] = [
 ];
 const CONVERSATION: Conversation = { id: "c1", kind: "main", title: null, brain: null };
 
+/** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
+ * the app closes it. */
+async function* quiet(signal?: AbortSignal, opened?: () => void): AsyncGenerator<GatewayEvent> {
+  opened?.();
+  await new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    signal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+
 async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
 }
@@ -65,7 +77,8 @@ type Client = ChatClient &
   GoalsClient &
   TelegramClient &
   ProjectsClient &
-  MediaClient;
+  MediaClient &
+  FeedClient;
 
 const MEDIA = {
   spent_today_usd: 0,
@@ -169,6 +182,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     goals: vi.fn(async () => ({ goals: [], file: null })),
+    feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    events: quiet,
     ...overrides,
   };
 }

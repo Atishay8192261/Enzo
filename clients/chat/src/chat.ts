@@ -704,7 +704,9 @@ export function eventText(event: GatewayEvent): string | null {
 }
 
 /** What a reminder or task report says in a chat's timeline; null for a quiet run. */
-export function noticeText(n: ScheduledNotice): string | null {
+export function noticeText(
+  n: Pick<ScheduledNotice, "kind" | "task" | "text" | "late" | "due" | "outcome">,
+): string | null {
   if (n.kind === "reminder") {
     return `Reminder: ${n.late ? `${n.text} (late: due ${n.due}, Enzo wasn't running)` : n.text}`;
   }
