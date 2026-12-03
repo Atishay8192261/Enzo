@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
@@ -450,26 +450,47 @@ class Schedule:
 
     async def delivered(self, conversation_id: uuid.UUID) -> list[Notice]:
         """Reminders and task reports that arrived in a chat, in order: shown in its timeline."""
+        query = (
+            select(JobRunRow, JobRow)
+            .join(JobRow, JobRow.id == JobRunRow.job_id)
+            .where(JobRunRow.conversation_id == conversation_id)
+            .order_by(JobRunRow.delivered_at, JobRunRow.id)
+        )
+        return [n for _, n in await self._notices(query)]
+
+    async def latest(self, limit: int) -> list[tuple[uuid.UUID, Notice]]:
+        """The latest reminders and task reports in every chat, newest first, each with the
+        chat it arrived in (the feed); quiet runs are left out."""
+        query = (
+            select(JobRunRow, JobRow)
+            .join(JobRow, JobRow.id == JobRunRow.job_id)
+            .where(JobRunRow.outcome != "quiet", JobRunRow.conversation_id.is_not(None))
+            .order_by(JobRunRow.delivered_at.desc(), JobRunRow.id.desc())
+            .limit(limit)
+        )
+        return [(c, n) for c, n in await self._notices(query) if c is not None]
+
+    async def _notices(
+        self, query: Select[JobRunRow, JobRow]
+    ) -> list[tuple[uuid.UUID | None, Notice]]:
         async with self._sessions() as session:
-            rows = await session.execute(
-                select(JobRunRow, JobRow)
-                .join(JobRow, JobRow.id == JobRunRow.job_id)
-                .where(JobRunRow.conversation_id == conversation_id)
-                .order_by(JobRunRow.delivered_at, JobRunRow.id)
-            )
+            rows = await session.execute(query)
             return [
-                Notice(
-                    kind=job.kind,  # type: ignore[arg-type]  # the table's check keeps it
-                    job_id=job.id,
-                    task=job.text if job.kind == "task" else None,
-                    text=run.text,
-                    due_at=run.due_at,
-                    delivered_at=run.delivered_at,
-                    late=run.late,
-                    after=run.after,
-                    outcome=run.outcome,
-                    chat_id=job.chat_id,
-                    timezone=job.timezone,
+                (
+                    run.conversation_id,
+                    Notice(
+                        kind=job.kind,  # type: ignore[arg-type]  # the table's check keeps it
+                        job_id=job.id,
+                        task=job.text if job.kind == "task" else None,
+                        text=run.text,
+                        due_at=run.due_at,
+                        delivered_at=run.delivered_at,
+                        late=run.late,
+                        after=run.after,
+                        outcome=run.outcome,
+                        chat_id=job.chat_id,
+                        timezone=job.timezone,
+                    ),
                 )
                 for run, job in rows
             ]

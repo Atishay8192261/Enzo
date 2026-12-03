@@ -1,7 +1,7 @@
 """The store: transcripts, call ledgers and approval records in Postgres (spec §11.2)."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -115,6 +115,16 @@ class Store:
             ChatSummary(c.id, c.title, c.brain, c.created_at, active, count)
             for c, active, count in rows
         ]
+
+    async def titles(self, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str | None]:
+        """The titles of these chats; a chat in the trash (or gone) is left out."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(Conversation.id, Conversation.title).where(
+                    Conversation.id.in_(set(ids)), Conversation.archived_at.is_(None)
+                )
+            )
+            return {row.id: row.title for row in rows}
 
     async def rename(self, conversation_id: uuid.UUID, title: str) -> None:
         await self._update(conversation_id, title=title)

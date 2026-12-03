@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import Select, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -548,28 +548,49 @@ class Hooks:
 
     async def reported(self, conversation_id: uuid.UUID) -> list[Reported]:
         """Wake reports and stops that arrived in a chat, in order: shown in its timeline."""
-        async with self._sessions() as session:
-            rows = await session.execute(
-                select(HookEventRow, HookRow)
-                .join(HookRow, HookRow.id == HookEventRow.hook_id)
-                .where(
-                    HookEventRow.conversation_id == conversation_id,
-                    HookEventRow.state == "done",
-                )
-                .order_by(HookEventRow.delivered_at, HookEventRow.id)
+        query = (
+            select(HookEventRow, HookRow)
+            .join(HookRow, HookRow.id == HookEventRow.hook_id)
+            .where(
+                HookEventRow.conversation_id == conversation_id,
+                HookEventRow.state == "done",
             )
+            .order_by(HookEventRow.delivered_at, HookEventRow.id)
+        )
+        return [r for _, r in await self._reported(query)]
+
+    async def latest(self, limit: int) -> list[tuple[uuid.UUID, Reported]]:
+        """The latest wake reports and stops in every chat, newest first, each with the chat it
+        arrived in (the feed)."""
+        query = (
+            select(HookEventRow, HookRow)
+            .join(HookRow, HookRow.id == HookEventRow.hook_id)
+            .where(HookEventRow.state == "done", HookEventRow.conversation_id.is_not(None))
+            .order_by(HookEventRow.delivered_at.desc(), HookEventRow.id.desc())
+            .limit(limit)
+        )
+        return [(c, r) for c, r in await self._reported(query) if c is not None]
+
+    async def _reported(
+        self, query: Select[HookEventRow, HookRow]
+    ) -> list[tuple[uuid.UUID | None, Reported]]:
+        async with self._sessions() as session:
+            rows = await session.execute(query)
             return [
-                Reported(
-                    hook_id=row.id,
-                    what=row.what,
-                    text=event.text or "",
-                    detected_at=event.detected_at,
-                    delivered_at=event.delivered_at or event.detected_at,
-                    late=event.late,
-                    position=event.position or 0,
-                    outcome=event.outcome or "reported",
-                    chat_id=row.chat_id,
-                    timezone=row.timezone,
+                (
+                    event.conversation_id,
+                    Reported(
+                        hook_id=row.id,
+                        what=row.what,
+                        text=event.text or "",
+                        detected_at=event.detected_at,
+                        delivered_at=event.delivered_at or event.detected_at,
+                        late=event.late,
+                        position=event.position or 0,
+                        outcome=event.outcome or "reported",
+                        chat_id=row.chat_id,
+                        timezone=row.timezone,
+                    ),
                 )
                 for event, row in rows
             ]

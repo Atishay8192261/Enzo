@@ -28,6 +28,8 @@ type NoticeKind = Literal[
     "started", "waiting", "resumed", "done", "failed", "stopped", "interrupted"
 ]
 
+#: Lines the feed leaves out: they follow from something the user did.
+QUIET: tuple[NoticeKind, ...] = ("started", "resumed")
 OPEN_RUN: tuple[RunStatus, ...] = ("running", "waiting")
 OPEN_STEP: tuple[StepStatus, ...] = ("pending", "working", "waiting")
 ACTIVE_STEP: tuple[StepStatus, ...] = ("working", "waiting")
@@ -376,6 +378,18 @@ class WorkflowStore:
                 .order_by(WorkflowNoticeRow.id)
             )
             return [_notice(r) for r in rows]
+
+    async def latest(self, limit: int) -> list[tuple[uuid.UUID, Notice]]:
+        """The latest lines about runs in every chat, newest first, each with the chat it
+        arrived in (the feed); a run starting or going on again is left out."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(WorkflowNoticeRow)
+                .where(WorkflowNoticeRow.kind.not_in(QUIET))
+                .order_by(WorkflowNoticeRow.id.desc())
+                .limit(limit)
+            )
+            return [(r.conversation_id, _notice(r)) for r in rows]
 
     async def _runs(self, *conditions: object) -> list[Run]:
         async with self._sessions() as session:

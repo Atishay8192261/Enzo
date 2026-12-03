@@ -21,6 +21,9 @@ type NoticeKind = Literal[
     "started", "waiting", "done", "failed", "stopped", "interrupted", "resumed"
 ]
 
+#: Lines the feed leaves out: they follow from something the user did.
+QUIET: tuple[NoticeKind, ...] = ("started", "resumed")
+
 #: Still at work: working, or waiting for the user's approval of one of its steps.
 OPEN: tuple[Status, ...] = ("working", "waiting")
 
@@ -259,6 +262,33 @@ class HelperStore:
                     n.after,
                     n.created_at,
                     chat,
+                )
+                for n, chat in rows
+            ]
+
+    async def latest(self, limit: int) -> list[tuple[uuid.UUID, Notice]]:
+        """The latest lines about helpers in every chat, newest first, each with the chat it
+        arrived in (the feed). A helper starting or going on again is left out: the user
+        asked for it, or saw it in the chat."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(HelperNoticeRow, HelperRow.chat_id)
+                .join(HelperRow, HelperRow.id == HelperNoticeRow.helper_id)
+                .where(HelperNoticeRow.kind.not_in(QUIET))
+                .order_by(HelperNoticeRow.id.desc())
+                .limit(limit)
+            )
+            return [
+                (
+                    n.conversation_id,
+                    Notice(
+                        n.helper_id,
+                        n.kind,  # type: ignore[arg-type]  # the table's check keeps it
+                        n.text,
+                        n.after,
+                        n.created_at,
+                        chat,
+                    ),
                 )
                 for n, chat in rows
             ]
