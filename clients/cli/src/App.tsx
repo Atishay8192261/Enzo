@@ -14,6 +14,7 @@ import {
   type MediaClient,
   type MemoryClient,
   type PeopleClient,
+  type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
   type ScheduleClient,
@@ -157,6 +158,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   library: "Your Library: pick one",
   libitem: "What to do with it?",
   libremove: "Move it to the trash?",
+  playbookdelete: "Delete this playbook?",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -231,6 +233,7 @@ export function App({
 }: {
   client: ChatClient &
     ApprovalsClient &
+    PlaybooksClient &
     AccountsClient &
     ChatsClient &
     MemoryClient &
@@ -312,6 +315,7 @@ export function App({
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
   const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
+  const [deletingPlaybook, setDeletingPlaybook] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   // The guided setup, over everything else while it runs; null: closed. `mac`: its Mac step.
   const [setupOpen, setSetupOpen] = useState<{ mac: boolean } | null>(null);
@@ -700,6 +704,26 @@ export function App({
       return `Moved “${item.title}” to the trash. It can still be recovered from the .enzo/trash folder in your Enzo folder.`;
     },
     keepLibraryItem: () => setLibRemoving(null),
+    askDeletePlaybook: async (name) => {
+      const p = await client.playbook(name);
+      if (p.source === "built-in") {
+        return {
+          text: `${name} is built in: it can't be deleted. /playbooks edit ${name} makes your own copy.`,
+          error: true,
+        };
+      }
+      setDeletingPlaybook(name);
+      setPicker("playbookdelete");
+      return null;
+    },
+    deletePlaybook: async () => {
+      const name = deletingPlaybook;
+      if (!name) return null;
+      setDeletingPlaybook(null);
+      await client.deletePlaybook(name);
+      return `Deleted your playbook ${name}.`;
+    },
+    keepPlaybook: () => setDeletingPlaybook(null),
     pickStep: async (id) => {
       const run = await client.workflowRun(id);
       setSteps(run);
@@ -886,6 +910,16 @@ export function App({
     if (kind === "palette") return PALETTE;
     if (kind === "library") return libraryChoices(libItems);
     if (kind === "libitem") return libPicked ? itemChoices(libPicked) : [];
+    if (kind === "playbookdelete") {
+      // Keeping it is first: a stray Enter never deletes anything.
+      return [
+        { label: "No, keep it", value: "/playbooks delete keep" },
+        {
+          label: `Yes, delete your playbook ${deletingPlaybook ?? ""}`,
+          value: "/playbooks delete confirm",
+        },
+      ];
+    }
     if (kind === "libremove") {
       // Keeping it is first: a stray Enter never removes anything.
       const what = libRemoving?.title ?? "";

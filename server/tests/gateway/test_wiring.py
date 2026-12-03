@@ -172,6 +172,7 @@ async def test_the_app_registers_the_core_tools(
             "enable_watch",
             "list_watches",
             "cancel_watch",
+            "save_playbook",
             "read_document",
             "create_sheet",
             "create_web_page",
@@ -219,6 +220,7 @@ async def test_the_app_registers_the_core_tools(
             "privacy": 2,
             "code": 13,
             "watches": 4,
+            "playbooks": 1,
             "documents": 10,
             "chats": 2,
             "cards": 1,
@@ -284,6 +286,7 @@ async def test_the_app_registers_the_core_tools(
         "git_commit",
         "watch",
         "enable_watch",
+        "save_playbook",  # the exact file on a card, never for the session (ADR 0050)
     ]
     # Everything that sends text to a third party is checked first (§12.5, ADR 0029).
     assert outward == [

@@ -36,6 +36,7 @@ from enzo.tools.shell import (
     MAX_COMMAND_TIMEOUT_S,
     CommandResult,
     command_rule,
+    refuse_private,
     run,
 )
 
@@ -227,8 +228,11 @@ class Committed(BaseModel):
     files: list[str]
 
 
-def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - closures
-    """The code steps over the user's granted projects."""
+def code_tools(  # noqa: PLR0915 - closures
+    projects: Projects, *, private: Sequence[Path] = ()
+) -> list[Tool[Any, Any]]:
+    """The code steps over the user's granted projects. ``private``: folders a command may never
+    name (Enzo's settings, where the user's playbooks are; ADR 0050)."""
     rg = ripgrep()
 
     # -- projects ---------------------------------------------------------------------------
@@ -453,6 +457,7 @@ def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - c
     async def prepare_command(args: CommandParams) -> Prepared[CommandParams]:
         project = await projects.find(args.project)
         folder = _folder(project, args.folder)
+        refuse_private(args.command, private)
         if pushes(args.command):
             msg = (
                 "Enzo does not push from a project; tell the user the commits are ready and "

@@ -1,0 +1,153 @@
+"""Enzo learns playbooks from the user (decision 2026-12-03, ADR 0050).
+
+Two notes ride with the user's message, for the brain only; nothing is saved here:
+
+- **A repeated ask.** When this is at least the third time in ``WINDOW`` that the user asks for the
+  same kind of thing (most of the words of the shorter ask are in the other, at least two), and no
+  playbook covers it, and Enzo has not offered a playbook since the first of those asks: offer to
+  save the steps as a playbook (``save_playbook``, a card with the exact file).
+- **A correction.** When the reply before followed a playbook, a correction of how it went is a
+  reason to offer a change to that playbook (the card shows the diff).
+
+The comparison is by words, not meaning: it errs towards saying nothing (an unwanted suggestion
+every few messages is worse than a missed one).
+"""
+
+import json
+import re
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+
+from enzo.brain.models import Message, ToolCall
+from enzo.skills import Skill
+from enzo.skills.user import Playbooks
+from enzo.store.repository import Store
+from enzo.tools.registry import ToolRegistry
+
+#: How far back a repeated ask counts, and how many past asks are compared.
+WINDOW = timedelta(days=60)
+PAST_ASKS = 400
+#: The third time is the charm: two earlier asks like this one.
+REPEATS = 2
+#: Share of the shorter ask's words that must be in the other.
+OVERLAP = 0.6
+_WORD = re.compile(r"[a-z][a-z']+")
+_STOP_WORDS = """a an the and or but if then so to of in on at by for with from about into over
+    under up
+    down out off is are was were be been being am do does did done have has had can could will
+    would shall should may might must i me my mine you your yours we us our it its this that these
+    those there here what which who whom whose when where why how all any each every some no not
+    please thanks thank just also too very really again now today tomorrow tonight like want need
+    help let make get give tell show send me hi hey ok okay enzo"""
+_STOP = frozenset(_STOP_WORDS.split())
+
+
+def words(text: str) -> frozenset[str]:
+    """The content words of an ask, roughly stemmed (plural and -ing/-ed endings dropped)."""
+    out = set()
+    for found in _WORD.findall(text.lower()):
+        if found in _STOP or len(found) < 3:
+            continue
+        stem = found
+        for end in ("ing", "ed", "es", "s"):
+            if found.endswith(end) and len(found) - len(end) >= 3:
+                stem = found[: -len(end)]
+                break
+        out.add(stem)
+    return frozenset(out)
+
+
+def similar(a: frozenset[str], b: frozenset[str]) -> bool:
+    shared = len(a & b)
+    return shared >= 2 and shared >= OVERLAP * min(len(a), len(b))
+
+
+def covered(ask: frozenset[str], skills: Sequence[Skill]) -> Skill | None:
+    """A playbook whose title and "when" line are about this ask."""
+    for s in skills:
+        if similar(ask, words(f"{s.title} {s.when}")):
+            return s
+    return None
+
+
+class Coach:
+    """Notes that let the brain offer a playbook, or a change to one (never saves anything)."""
+
+    def __init__(self, store: Store, playbooks: Playbooks, registry: ToolRegistry) -> None:
+        self.store = store
+        self.playbooks = playbooks
+        self.registry = registry
+
+    async def note(
+        self, text: str, history: Sequence[Message], origin: str, now: datetime | None = None
+    ) -> str | None:
+        """Before each new message: playbooks edited by hand count from now on; and, for the
+        user's own message only, the notes above."""
+        self.playbooks.refresh(self.registry)
+        if origin != "user":
+            return None
+        notes = [n for n in (self._correction(history), await self._repeated(text, now)) if n]
+        return "\n".join(notes) or None
+
+    async def _repeated(self, text: str, now: datetime | None) -> str | None:
+        ask = words(text)
+        if len(ask) < 2:
+            return None
+        now = now or datetime.now(UTC)
+        past = [
+            (at, said)
+            for at, said in await self.store.user_asks(now - WINDOW, PAST_ASKS)
+            if similar(ask, words(said))
+        ]
+        if len(past) < REPEATS or covered(ask, self.playbooks.skills()) is not None:
+            return None
+        first = min(at for at, _ in past)
+        if await self.store.asked_since("save_playbook", first):
+            return None  # offered already for these asks: once is enough
+        earlier = "; ".join(
+            f"“{_clip(said)}” on {at.date().isoformat()} ({at.strftime('%A')})"
+            for at, said in sorted(past)[-3:]
+        )
+        return (
+            f"The user has asked for this kind of thing {len(past) + 1} times now (earlier: "
+            f"{earlier}). Do what they ask first. Then, in your reply, offer to save the steps "
+            "as a playbook so it goes the same way every time (say when they usually ask, if "
+            "the days show a routine). If they want it, load the playbooks toolbox and call "
+            "save_playbook with a short name and the whole file: 'title:' and 'when:' lines, a "
+            "'---' line, '## Steps' (numbered), '## Check before saying it is done' and "
+            "'## Present'. The user approves the exact file on a card; never save without it."
+        )
+
+    def _correction(self, history: Sequence[Message]) -> str | None:
+        followed = last_playbook(history)
+        if followed is None:
+            return None
+        return (
+            f"Your last reply followed the playbook “{followed}”. If this message corrects how "
+            "you did it (a step to add, skip or change, how to present it), do it their way, "
+            "then offer to change that playbook: load the playbooks toolbox and call "
+            f"save_playbook with name “{followed}” and the whole new file. The card shows the "
+            "user the change; nothing changes without their yes."
+        )
+
+
+def last_playbook(history: Sequence[Message]) -> str | None:
+    """The playbook the last turn loaded (``use_skill``), if any."""
+    last_user = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
+    if last_user is None:
+        return None
+    for m in history[last_user + 1 :]:
+        for part in m.parts:
+            if isinstance(part, ToolCall) and part.name == "use_skill":
+                try:
+                    name = json.loads(part.arguments_json).get("name")
+                except ValueError:
+                    continue
+                if isinstance(name, str):
+                    return name
+    return None
+
+
+def _clip(text: str, n: int = 80) -> str:
+    one = " ".join(text.split())
+    return one if len(one) <= n else one[: n - 1] + "…"

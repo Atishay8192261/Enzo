@@ -31,6 +31,12 @@ export type ChatClient = Pick<
   | "conversationScheduled"
 >;
 
+/** The user's playbooks: list, show, open in an editor, delete (ADR 0050). */
+export type PlaybooksClient = Pick<
+  GatewayClient,
+  "playbooks" | "playbook" | "openPlaybook" | "deletePlaybook"
+>;
+
 /** What the user approved for this session in a chat, and revoking it (ADR 0049). */
 export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSessionApproval">;
 
