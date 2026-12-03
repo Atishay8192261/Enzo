@@ -32,6 +32,18 @@ check_platform() {
   esac
 }
 
+# The Python to ask uv for. On an Apple Silicon Mac, a native arm64 one, even when an Intel
+# (x86_64) Python is on PATH (Intel Homebrew) or this shell runs under Rosetta: Enzo would
+# otherwise run under Rosetta, where search by meaning cannot run (no ONNX Runtime build, #84).
+# uv downloads that Python if the Mac has none.
+python_request() {
+  if [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    echo cpython-3.13-macos-aarch64
+  else
+    echo 3.13
+  fi
+}
+
 find_uv() {
   for candidate in "$(command -v uv 2>/dev/null || true)" "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
@@ -58,7 +70,7 @@ main() {
   check_platform
   ensure_uv
   package=${ENZO_PACKAGE:-enzo-agent}
-  "$UV" tool install --upgrade --python 3.13 "$package" || fail "uv could not install $package."
+  "$UV" tool install --upgrade --python "$(python_request)" "$package" || fail "uv could not install $package."
   bin=$("$UV" tool dir --bin)
   say ""
   if command -v enzo >/dev/null 2>&1; then
