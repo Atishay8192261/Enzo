@@ -61,8 +61,21 @@ search, a page address, a typed form field) would carry it with no card at all.
 9. **Logs:** `privacy.flagged` (kinds, count, rule ids, channels), `privacy.rule_saved`,
    `privacy.rule_removed`, `privacy.unchecked`: never the words.
 
+   **Phone numbers (amended 2026-12-02, #89):** a run of digits is not a phone number. Flagged:
+   a number the user gave Enzo (memory, people, this chat), however it is written and wherever
+   it appears, page addresses included; and real phone shapes: `+` and 8 to 15 digits, North
+   American groups ("(415) 555-0123", "415.555.0123"), or a trunk 0 with groups and 9 to 12
+   digits ("020 7946 0018"), never inside a longer list of numbers. A bare run of digits counts
+   only after a word that says so ("call me on 4155550123"), and never in a page address. So
+   article ids, prices, sizes, ISBNs, dates, SKUs and order numbers pass. Google's libphonenumber
+   (`phonenumberslite`, a 0.5 MB wheel) was weighed: it needs the user's region for national numbers,
+   which Enzo does not know, so hand-built shapes plus the user's own numbers are used.
+
 ## Limits (honest)
 
+- A national phone number written without separators and without a word like "call" is missed
+  unless the user gave it to Enzo; three numbers that happen to look like "512 256 1024" (a
+  North American shape) are flagged.
 - Words, not meaning. Missed: a detail in other words ("we're expecting", "my numbers came back
   high"), a name Enzo never heard, a detail split across fields. Flagged anyway: a word in
   another sense ("a cancer charity run"), a name that is also a word at the start of a sentence
