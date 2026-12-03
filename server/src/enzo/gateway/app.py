@@ -36,6 +36,7 @@ from enzo.config import Settings
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.desktop import backend as desktop_backend
+from enzo.desktop.overlay import Overlay
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
 from enzo.documents.office import office_tools
@@ -529,7 +530,9 @@ def _desktops(cfg: Settings, config: BrainsConfig, notify: Notify) -> Desktops |
     on = cfg.desktop if cfg.desktop is not None else has_display()
     if not on:
         return None
-    return Desktops(desktop_backend, visions=list(config.vision.values()), notify_user=notify)
+    return Desktops(
+        desktop_backend, visions=list(config.vision.values()), notify_user=notify, signs=Overlay
+    )
 
 
 def _watcher(

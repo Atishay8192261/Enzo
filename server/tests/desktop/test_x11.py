@@ -21,6 +21,7 @@ if importlib.util.find_spec("Xlib") is None and not (
 from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
 from enzo.brain import Message
 from enzo.desktop.base import App, Combo, parse_combo
+from enzo.desktop.overlay import Overlay
 from enzo.desktop.session import Desktops
 from enzo.desktop.x11 import X11Backend
 from enzo.images.store import ImageStore
@@ -139,6 +140,47 @@ def test_the_screenshot_hides_the_password_field_and_everything_but_the_app(
     assert shot.getpixel((1200, 700)) == (0, 0, 0)  # no app's window there
 
 
+def test_the_sign_shows_on_screen_takes_no_clicks_and_hides_for_a_screenshot(
+    backend: X11Backend, x_env: XDesk
+) -> None:
+    # #87: the pill and the ring are real windows over the app that no click can land on, and
+    # they are gone from the screen while Enzo takes a screenshot.
+    from Xlib import X, display  # noqa: PLC0415 - Linux only, like the module
+    from Xlib.ext import shape  # noqa: PLC0415
+
+    tree = backend.tree(postbox(backend), 200)
+    assert tree is not None
+    to = next(n.rect for n in tree.nodes if n.name == "To" and n.editable)
+    assert to is not None
+    sign = Overlay(answer_s=5)
+    pill = (640, 22)  # the middle of the pill, at the top of the 1280-wide screen
+    d = display.Display(x_env.display)
+    try:
+        sign.sign("Enzo is using Postbox · esc stops")
+        sign.ring(to)
+        ours = [w for w in d.screen().root.query_tree().children if w.get_wm_name() == "Enzo"]
+        assert len(ours) == 5  # the pill and the ring's four sides
+        assert all(w.get_attributes().map_state == X.IsViewable for w in ours)
+        assert all(w.shape_get_rectangles(shape.SK.Input).rectangles == [] for w in ours)
+        shown = Image.open(io.BytesIO(backend.capture().png)).convert("RGB")
+        assert shown.getpixel(pill) == (0x1F, 0x1F, 0x23)
+        ring = shown.getpixel((round(to.x) - 5, round(to.y + to.h / 2)))
+        assert ring == (0xFF, 0x9F, 0x0A)
+        with sign.hidden():
+            hidden = Image.open(io.BytesIO(backend.capture().png)).convert("RGB")
+        assert hidden.getpixel(pill) != shown.getpixel(pill)
+        assert hidden.getpixel((round(to.x) - 5, round(to.y + to.h / 2))) != ring
+        # A click on the field inside the ring still reaches the app.
+        clear(backend)
+        backend.click(*to.center, button="left", count=1)
+        backend.type_text("ok", lambda: False)
+        time.sleep(0.3)
+        assert values(backend)["To"] == "ok"
+    finally:
+        sign.close()
+        d.close()
+
+
 def test_esc_from_the_user_stops_but_enzos_own_esc_does_not(
     backend: X11Backend, x_env: XDesk
 ) -> None:
@@ -165,7 +207,8 @@ async def test_a_real_app_one_card_for_the_task_and_send_waits_for_its_own_yes(
 ) -> None:
     await asyncio.to_thread(clear, backend)
     before = len(xdesk.sent())
-    desktops = Desktops(lambda: backend, settle_s=0.2)
+    # With the real sign on the screen (#87): it never gets in the task's way.
+    desktops = Desktops(lambda: backend, settle_s=0.2, signs=Overlay)
     brain = ScreenBrain(
         [
             start(),
@@ -190,6 +233,7 @@ async def test_a_real_app_one_card_for_the_task_and_send_waits_for_its_own_yes(
         assert send.request.summary == "Click “Send” in Postbox: it sends or posts something"
         assert "To: bob@example.com" in (send.request.detail or "")
         assert len(xdesk.sent()) == before  # nothing sent yet
+        assert len(await asyncio.to_thread(enzo_windows, xdesk)) == 5  # the pill and the ring
         await store.decide(chat, send.request.id, approved=True)
         end = await drain(await svc.resume(chat))
         assert isinstance(end[-1], TurnDone)
@@ -203,8 +247,25 @@ async def test_a_real_app_one_card_for_the_task_and_send_waits_for_its_own_yes(
                 "password": False,
             }
         ]
+        assert not await asyncio.to_thread(enzo_windows, xdesk)  # the sign went with the task
     finally:
         await desktops.close_all()
+
+
+def enzo_windows(xdesk: XDesk) -> list[object]:
+    """The sign's windows on the screen now."""
+    from Xlib import X, display  # noqa: PLC0415 - Linux only, like the module
+
+    d = display.Display(xdesk.display)
+    try:
+        children = d.screen().root.query_tree().children
+        return [
+            w
+            for w in children
+            if w.get_wm_name() == "Enzo" and w.get_attributes().map_state == X.IsViewable
+        ]
+    finally:
+        d.close()
 
 
 def test_calls_on_a_missing_display_say_so(monkeypatch: pytest.MonkeyPatch) -> None:

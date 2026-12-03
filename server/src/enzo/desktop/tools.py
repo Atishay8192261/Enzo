@@ -377,12 +377,15 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             if args.add_app:
                 t.allow(args.add_app)
                 t.current = owner
+            around = None
             if args.ref is not None:
-                x, y = current_node(t, t.tree, args.ref).rect.center  # type: ignore[union-attr]
+                around = current_node(t, t.tree, args.ref).rect
+                x, y = around.center  # type: ignore[union-attr]
             else:
                 assert t.shot is not None  # click_check needs one  # noqa: S101
                 x, y = t.shot.to_screen(args.x or 0.0, args.y or 0.0)
-            await desktops.click(t, x, y, button=args.button, count=2 if args.double else 1)
+            count = 2 if args.double else 1
+            await desktops.click(t, x, y, button=args.button, count=count, around=around)
             return await desktops.view(t)
 
     # -- typing -----------------------------------------------------------------------------
@@ -469,13 +472,14 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             pin, node, _app = await type_check(t, args)
             if pin != args.seen:
                 raise changed()
-            if args.ref is not None and node is not None and node.rect and not node.focused:
-                x, y = node.rect.center
-                await desktops.click(t, x, y, button="left", count=1)
+            into = node.rect if node is not None else None
+            if args.ref is not None and into is not None and node and not node.focused:
+                x, y = into.center
+                await desktops.click(t, x, y, button="left", count=1, around=into)
             if args.replace:
                 await desktops.press(t, Combo(frozenset({desktops.primary}), "a"))
                 await desktops.press(t, Combo(frozenset(), "backspace"))
-            await desktops.type(t, args.text)
+            await desktops.type(t, args.text, into=into)
             return await desktops.view(t)
 
     # -- keys -------------------------------------------------------------------------------

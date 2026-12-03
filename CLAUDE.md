@@ -419,6 +419,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   has no GitHub fields). Terminal replies: `linksOutOfTables` (links.ts) numbers long links in table rows and lists them
   under the table. A `Picker`'s `onLeave` gives typed text back to the input (`Prompt` `restore` / `onRestored`).
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
+- The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
+  `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
+  desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code
+  points, not a str (its stubs are wrong). Real-X11 tests find the sign's windows by the name "Enzo".
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -563,5 +567,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] #92 cost: plan replies show what an API key would have cost (`brain_calls.api_cost_usd`, migration 0024), a token
   limit per helper (`ENZO_HELPER_TOKENS`, 1M; the parent reviews a limit stop) with tokens in `/helpers`, and a 20% token
   budget in `enzo eval --compare` (same model only).
-- [ ] Next: #87; Claude context editing (#92); a web playbooks panel.
+- [x] #87 following Enzo in the app: a mid-task card notifies (desktop and browser), rings the terminal bell and stands out;
+  "via Enzo's desktop control" on each step; a pill and a ring on the screen (X11 tested, macOS pending the laptop).
+  The persona in the status bar waits for Atishay.
+- [ ] Next: Claude context editing (#92); a web playbooks panel.
 - Then continue in the order of the spec §17 checklist.

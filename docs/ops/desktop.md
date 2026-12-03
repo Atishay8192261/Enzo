@@ -48,3 +48,10 @@ display and how many apps share their elements.
    second and the sign goes. Then press Esc in Enzo's terminal during another task: same.
 8. Ask it to use Terminal, Safari or System Settings: it refuses in plain words.
 9. `enzo logs` holds no image data and no typed passwords.
+10. Following Enzo (#87), with Notes in front and Enzo's terminal behind it: "Write a note in Notes, then
+    click Delete Note". Check: a dark pill at the top of the screen says "Enzo is using Notes · esc stops";
+    an orange ring moves to each field and button Enzo uses; clicks and typing still land (the pill and
+    ring never take a click); each step in the chat ends "· via Enzo's desktop control". When the delete
+    asks, a notification says "Enzo is waiting for your OK", the terminal bell rings once and the card has
+    a double border titled the same. Ask "look at my screen": the description never mentions an orange
+    ring or Enzo's pill. Decline, then press Esc in Notes: the pill and ring are gone.

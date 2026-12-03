@@ -1,8 +1,9 @@
 """A desktop for tests (ADR 0035): apps with windows and elements that clicks and keys change,
 drawn as coloured boxes, with a log of everything Enzo did to them."""
 
+import contextlib
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw
@@ -266,3 +267,31 @@ class FakeDesktop:
 
     def close(self) -> None:
         self.closed = True
+
+
+class FakeSigns:
+    """The sign on the screen (#87): ``seen`` lists each change to what the screen shows."""
+
+    def __init__(self, seen: list[str]) -> None:
+        self.seen = seen
+        self.shows: dict[str, object] = {}
+
+    def sign(self, text: str | None) -> None:
+        self._show("sign", text)
+
+    def ring(self, rect: Rect | None) -> None:
+        self._show("ring", rect)
+
+    def _show(self, what: str, value: object) -> None:
+        if self.shows.get(what) != value:
+            self.shows[what] = value
+            self.seen.append(f"{what} {value}")
+
+    @contextlib.contextmanager
+    def hidden(self) -> Iterator[None]:
+        self.seen.append("hidden")
+        yield
+        self.seen.append("shown")
+
+    def close(self) -> None:
+        self.seen.append("closed")

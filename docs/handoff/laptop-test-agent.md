@@ -614,3 +614,11 @@ check the colored diff at phone width.
 - "Use Terminal to …": the reply says why Enzo won't (it could run commands or answer Enzo's own approvals).
 - Web at 800 px and at phone width: the header stays on one row (the model menu shrinks; icons below 680 px).
 - Still open in #93: notifications from "Script Editor" on macOS (needs a Mac to build and verify a named sender).
+
+### Following Enzo on the screen (#87)
+
+- Run step 10 of `docs/ops/desktop.md` (pill, ring, "via Enzo's desktop control", the waiting notification, bell and
+  card). The macOS pill and ring have never run on a Mac: if they do not show, or show in the wrong place (a ring off its
+  element points to y flipped wrongly), paste `enzo logs -n 200 --json | grep desktop.overlay` and a screenshot into #87.
+- Browser: "Buy the cheapest USB-C cable on <a shop> but ask before paying": at the payment card a notification says
+  "Enzo is waiting for your OK · <site>", and the terminal bell rings once.
