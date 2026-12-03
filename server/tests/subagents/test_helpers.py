@@ -139,11 +139,75 @@ async def test_a_helper_past_its_token_limit_stops_after_that_step(store: Store)
     assert closed.stopped_by == "limit"
     assert closed.report is not None
     assert closed.report.startswith("Stopped before it finished: it reached its token limit (")
-    assert closed.report.endswith(" of 200 tokens).")
+    assert " of 200 tokens).\n\nWhat it found so far:\n" in closed.report
     (notice,) = await r.helpers.store.notices(chat)
     assert notice.text.startswith(f"Stopped helper #{helper.id} “Compare 5 laptops”: it reached")
     assert "token limit" in notice.text
-    assert "token limit" in last_user_text(r.brain.answered(MAIN)[-1])  # the parent is told
+    review = last_user_text(r.brain.answered(MAIN)[-1])
+    assert "token limit" in review  # the parent is told why
+    assert "did laptop A" in review  # and what it found before the limit
+
+
+async def test_a_coordinator_past_its_limit_stops_before_reviewing_its_helpers(
+    store: Store,
+) -> None:
+    """#92: its last reply (no tool call, so no step) crosses the limit while its helpers
+    work; when they finish, it stops instead of paying for one more model call."""
+    r = rig(
+        store,
+        {
+            "Find flights": [Message.assistant("Flight at 9am, $300.")],
+            "Find hotels": [Message.assistant("Hotel at $120 a night.")],
+            "Plan the trip:": [
+                calls(
+                    call(
+                        "delegate",
+                        "c1",
+                        title="Flights",
+                        task="Find flights to Lisbon.",
+                        limits="$400",
+                    ),
+                    call(
+                        "delegate",
+                        "c2",
+                        title="Hotels",
+                        task="Find hotels in Lisbon.",
+                        limits="$150",
+                    ),
+                ),
+                Message.assistant("Handed out both parts."),
+                Message.assistant("Plan: the 9am flight."),  # never asked for
+            ],
+            MAIN: [
+                delegate("d1", "Plan the trip", "Plan the trip: flights and hotels in Lisbon."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("It stopped at its limit; a 9am flight costs $300."),
+            ],
+        },
+        tokens=1_000_000,
+    )
+    reply = r.brain.hold("Plan the trip:", 2)
+    flights = r.brain.hold("Find flights", 1)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Plan my trip to Lisbon and {MAIN}"))
+    await r.until(lambda: r.brain.asked["Plan the trip:"] == 2)  # its step is saved and checked
+    coordinator = next(h for h in await r.helpers.store.open() if h.depth == 1)
+    assert coordinator.chat_id is not None
+    calls_so_far = await store.brain_calls(coordinator.chat_id)
+    used = sum(c.input_tokens + c.output_tokens for c in calls_so_far)
+    r.helpers._tokens = used + 1
+    reply.set()
+    await r.until(lambda: len(r.brain.answered("Plan the trip:")) == 2)
+    flights.set()
+    await r.settled(coordinator.id, "stopped")
+    await r.idle()
+    assert r.brain.asked["Plan the trip:"] == 2  # no review call past the limit
+    closed = await r.helpers.store.get(coordinator.id)
+    assert closed is not None
+    assert closed.stopped_by == "limit"
+    review = last_user_text(r.brain.answered(MAIN)[-1])
+    assert "token limit" in review
+    assert "Flight at 9am, $300." in review  # its helper's report is handed on, not lost
 
 
 async def test_a_helper_under_its_token_limit_finishes(store: Store) -> None:

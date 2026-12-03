@@ -43,8 +43,10 @@
    turns without saving more, so nothing half-done is kept.
 8. **Limits:** at most `ENZO_HELPERS_MAX` (4) working at once, `ENZO_HELPER_STEPS` (30) steps per
    turn, and `ENZO_HELPER_TOKENS` (1,000,000; 0 = none) tokens in + out per helper (#92, added
-   2026-12-03): past it, the helper stops after that step (`stopped_by = "limit"`) and, unlike a
-   stop by the user, its parent reviews the report and tells the user. Their model calls go through
+   2026-12-03): past it, the helper stops after that step (`stopped_by = "limit"`); a coordinator
+   past it stops before reviewing its helpers' reports (no model call past the limit). The report
+   carries what it found so far (its replies, results and helpers' reports, the last 4,000
+   characters) and, unlike a stop by the user, its parent reviews it and tells the user. Their model calls go through
    the user's own accounts and are recorded in the ledger under the helper's chat; `/helpers`
    shows steps, tokens of the limit, and cost (on the plan, what an API key would have cost). The gateway kept on in the
    background does not stop while helper work runs.
