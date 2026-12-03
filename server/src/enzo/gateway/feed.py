@@ -1,0 +1,208 @@
+"""``/feed``: what Enzo did on its own, across every chat, newest first (spec §10.1).
+
+Reminders, scheduled task reports, watch reports, and how helpers and workflow runs ended each
+arrive in one chat's timeline. The feed gathers them, so the user sees in one place what
+happened while they were away, and opens the chat an item arrived in. Items newer than the
+"seen" mark are new; the apps move the mark when the user has looked.
+"""
+
+import asyncio
+import json
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Query, Request, params
+from pydantic import AwareDatetime, BaseModel
+
+from enzo.config import Settings
+from enzo.gateway.conversations import ServiceDep
+from enzo.paths import private_dir
+from enzo.schedule import Background
+from enzo.schedule.recurrence import zone
+from enzo.subagents import Subagents
+from enzo.workflows import Workflows
+
+#: In Enzo's settings folder, next to setup.json. Holds no secret.
+FEED_FILE = "feed.json"
+
+type Kind = Literal["reminder", "task", "watch", "helper", "workflow"]
+
+
+class FeedItemOut(BaseModel):
+    kind: Kind
+    #: A reminder: delivered. A task run: reported, finished, needs_approval or failed. A watch:
+    #: reported, needs_approval, failed or stopped. A helper or a run: waiting, done, failed,
+    #: stopped or interrupted.
+    outcome: str
+    #: A task: what it does. A watch: what it watches.
+    task: str | None
+    #: A reminder's words or a report; a helper's or a run's line, worded whole.
+    text: str
+    #: It arrived well after its time: Enzo was not running then.
+    late: bool
+    #: When a reminder, task or watch was due, in the user's zone: "Fri 09:00".
+    due: str | None
+    #: When it arrived.
+    at: datetime
+    #: The chat it arrived in: opening the item opens this chat.
+    conversation_id: uuid.UUID
+    chat_title: str | None
+    #: A task's, watch's or helper's own chat, where the whole run can be read.
+    chat_id: uuid.UUID | None
+    #: Something waits for the user's approval.
+    needs_you: bool
+    #: Newer than the seen mark.
+    new: bool
+
+
+class FeedOut(BaseModel):
+    items: list[FeedItemOut]
+    #: How many of these items are new.
+    unread: int
+    seen_at: datetime | None
+
+
+class SeenIn(BaseModel):
+    #: The newest item the user saw: anything that arrived after it stays new.
+    until: AwareDatetime
+
+
+def seen_at(config_dir: Path) -> datetime | None:
+    try:
+        raw = json.loads((config_dir / FEED_FILE).read_text(encoding="utf-8"))
+        return datetime.fromisoformat(raw["seen_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def mark_seen(config_dir: Path, until: datetime) -> datetime:
+    """Move the mark forward (never back, never past now)."""
+    old = seen_at(config_dir)
+    mark = min(until, datetime.now(UTC))
+    if old is not None and old >= mark:
+        return old
+    path = private_dir(config_dir) / FEED_FILE
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps({"seen_at": mark.isoformat()}) + "\n", encoding="utf-8")
+    temp.replace(path)
+    return mark
+
+
+async def gather(request: Request, limit: int) -> list[FeedItemOut]:
+    """The latest items from each kind of background work, before titles and the new flag."""
+    state = request.app.state
+    bg: Background | None = getattr(state, "background", None)
+    helpers: Subagents | None = getattr(state, "helpers", None)
+    workflows: Workflows | None = getattr(state, "workflows", None)
+    found: list[FeedItemOut] = []
+    if bg is not None:
+        found += [
+            _item(
+                n.kind,
+                n.outcome,
+                chat,
+                n.delivered_at,
+                n.text,
+                task=n.task,
+                late=n.late,
+                own=n.chat_id,
+                due=_when(n.due_at, n.timezone),
+            )
+            for chat, n in await bg.schedule.latest(limit)
+        ]
+        if bg.watcher is not None:
+            found += [
+                _item(
+                    "watch",
+                    r.outcome,
+                    chat,
+                    r.delivered_at,
+                    r.text,
+                    task=r.what,
+                    late=r.late,
+                    own=r.chat_id,
+                    due=_when(r.detected_at, r.timezone),
+                )
+                for chat, r in await bg.watcher.hooks.latest(limit)
+            ]
+    if helpers is not None:
+        found += [
+            _item("helper", h.kind, chat, h.created_at, h.text, own=h.chat_id)
+            for chat, h in await helpers.store.latest(limit)
+        ]
+    if workflows is not None:
+        found += [
+            _item("workflow", w.kind, chat, w.created_at, w.text)
+            for chat, w in await workflows.store.latest(limit)
+        ]
+    found.sort(key=lambda i: i.at, reverse=True)
+    return found[:limit]
+
+
+def _when(at: datetime, timezone: str) -> str:
+    return f"{at.astimezone(zone(timezone)):%a %H:%M}"
+
+
+def _item(  # noqa: PLR0913 - one item's fields
+    kind: Kind,
+    outcome: str,
+    chat: uuid.UUID,
+    at: datetime,
+    text: str,
+    *,
+    task: str | None = None,
+    late: bool = False,
+    own: uuid.UUID | None = None,
+    due: str | None = None,
+) -> FeedItemOut:
+    return FeedItemOut(
+        kind=kind,
+        outcome=outcome,
+        task=task,
+        text=text,
+        late=late,
+        due=due,
+        at=at,
+        conversation_id=chat,
+        chat_title=None,
+        chat_id=own,
+        needs_you=outcome in ("needs_approval", "waiting"),
+        new=False,
+    )
+
+
+def feed_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
+    router = APIRouter(prefix="/feed", dependencies=[auth])
+
+    async def feed(request: Request, s: ServiceDep, limit: int) -> FeedOut:
+        found = await gather(request, limit)
+        titles = await s.store.titles(i.conversation_id for i in found)
+        mark = await asyncio.to_thread(seen_at, cfg.config_dir)
+        if mark is None:  # the first look: what came before the feed existed is not new
+            mark = await asyncio.to_thread(mark_seen, cfg.config_dir, datetime.now(UTC))
+        items = [
+            i.model_copy(update={"chat_title": titles[i.conversation_id], "new": i.at > mark})
+            for i in found
+            if i.conversation_id in titles  # a chat in the trash takes its items with it
+        ]
+        return FeedOut(items=items, unread=sum(i.new for i in items), seen_at=mark)
+
+    @router.get("")
+    async def get_feed(
+        request: Request, s: ServiceDep, limit: Annotated[int, Query(ge=1, le=200)] = 50
+    ) -> FeedOut:
+        return await feed(request, s, limit)
+
+    @router.post("/seen")
+    async def seen(
+        body: SeenIn,
+        request: Request,
+        s: ServiceDep,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> FeedOut:
+        await asyncio.to_thread(mark_seen, cfg.config_dir, body.until)
+        return await feed(request, s, limit)
+
+    return router
