@@ -2,6 +2,7 @@
 
 enzo           the terminal app, in a new chat (the gateway and its database start with it)
 enzo -c        the terminal app, in the last chat (--continue)
+enzo setup     the guided setup again (the first `enzo` runs it): accounts, then extras
 enzo web       the web app in your browser
 enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
@@ -70,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     connect_parser.add_argument("host", nargs="?", help="where it runs (default: the deployed one)")
     connect_parser.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="reopen your last chat"
+    )
+    commands.add_parser(
+        "setup", help="the guided setup: your model account, then search, Google, GitHub, Telegram"
     )
     commands.add_parser("web", help="open the web app in your browser")
     deploy_parser = commands.add_parser(
@@ -182,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         None: lambda: chat(last=args.last, remote=args.remote, local=args.local),
         "chat": lambda: chat(last=args.last, remote=args.remote, local=args.local),
         "connect": lambda: chat(last=args.last, remote=args.host or "", local=False),
+        "setup": lambda: chat(remote=args.remote, local=args.local, setup=True),
         "web": lambda: web(remote=args.remote, local=args.local),
         "deploy": lambda: run_deploy(args),
         "doctor": doctor,
@@ -222,14 +227,19 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         return 1
 
 
-def chat(*, last: bool = False, remote: str | None = None, local: bool = False) -> int:
+def chat(
+    *, last: bool = False, remote: str | None = None, local: bool = False, setup: bool = False
+) -> int:
     """The terminal app: a new chat, or with ``last`` the chat used last (#57). Once Enzo is
-    deployed (or with ``remote``), the always-on Enzo through SSH; ``local``: this computer's."""
+    deployed (or with ``remote``), the always-on Enzo through SSH; ``local``: this computer's.
+    ``setup``: the guided setup first, even when it was finished before (ADR 0048)."""
     with httpx2.Client(timeout=httpx2.Timeout(30.0, connect=15.0)) as http:
         app = tui.ensure(data_dir(), http, progress=print)
     with _gateway(_deployment(remote, local=local)) as gateway, _ignoring_interrupts():
         env = {**os.environ, "ENZO_GATEWAY_URL": gateway.url}
         argv = [str(app), "--continue"] if last else [str(app)]
+        if setup:
+            argv.append("--setup")
         return subprocess.call(argv, env=env)  # noqa: S603 - our own verified binary
 
 
