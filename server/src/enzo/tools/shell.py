@@ -23,7 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import Outgoing, Tool, tool
+from enzo.tools.registry import Outgoing, SessionRule, Tool, tool
+from enzo.tools.risky import always_asks
 
 #: Settings a command may see from the gateway's environment; everything else stays out.
 PASSED_ENV = (
@@ -83,6 +84,14 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
     """``run_command``, confined to the Enzo folder at ``root``."""
     workspace = Workspace(root)
 
+    def same_command(params: ShellParams) -> SessionRule | None:
+        """The exact same command in the same folder (ADR 0049)."""
+        try:
+            folder = workspace.resolve(params.folder, folder_ok=True)
+        except FileToolError:
+            return None
+        return command_rule(params.command, folder)
+
     @tool(
         name="run_command",
         description=(
@@ -98,6 +107,7 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
         summary=_summary,
         activity=_activity,
         outbound=_outbound,
+        session=same_command,
     )
     async def run_command(params: ShellParams) -> CommandResult:
         folder = workspace.resolve(params.folder, folder_ok=True)
@@ -107,6 +117,16 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
         return await run(params.command, folder, params.timeout_s)
 
     return [run_command]
+
+
+def command_rule(command: str, folder: Path) -> SessionRule | None:
+    """What approving ``command`` for the session covers: that exact text in that folder, never a
+    command that deletes, sends, pushes, merges or publishes (it asks every time, ADR 0049)."""
+    text = command.strip()
+    if always_asks(text):
+        return None
+    first = text.splitlines()[0][:120] if text else ""
+    return SessionRule(key=f"command\n{folder}\n{text}", words=f"{first} in {shown(folder)}")
 
 
 async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:

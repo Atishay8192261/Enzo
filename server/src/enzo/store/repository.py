@@ -260,6 +260,7 @@ class Store:
                                 "summary": p.summary,
                                 "detail": p.detail,
                                 "privacy": list(p.privacy) or None,
+                                "session": _rule(p),
                             }
                             for p in pending
                         ]
@@ -267,8 +268,17 @@ class Store:
                     .on_conflict_do_nothing()
                 )
 
-    async def decide(self, conversation_id: uuid.UUID, approval_id: str, *, approved: bool) -> None:
-        """Record the user's decision. A decision is final: it is never overwritten."""
+    async def decide(
+        self,
+        conversation_id: uuid.UUID,
+        approval_id: str,
+        *,
+        approved: bool,
+        scope: Literal["once", "session"] = "once",
+    ) -> ApprovalRow:
+        """Record the user's decision. A decision is final: it is never overwritten.
+        ``scope="session"``: approved for this session too (ADR 0049); only a card that
+        offered it can be, and only with a yes. Returns the decided row."""
         async with self._sessions.begin() as session:
             row = await session.get(
                 ApprovalRow, (conversation_id, approval_id), with_for_update=True
@@ -279,8 +289,40 @@ class Store:
             if row.approved is not None:
                 msg = f"approval {approval_id} was already decided"
                 raise ApprovalError(msg)
+            if scope == "session" and (not approved or row.session is None):
+                msg = "this action asks every time: it cannot be approved for the session"
+                raise ApprovalError(msg)
             row.approved = approved
             row.decided_at = datetime.now(UTC)
+            row.scope = scope
+            return row
+
+    async def approved_by_rule(
+        self, conversation_id: uuid.UUID, request: ApprovalRequest, *, granted_by: str
+    ) -> None:
+        """Record a call the user's session rule approved without a card (ADR 0049): its own
+        row, decided, naming the approval where the user made the rule."""
+        now = datetime.now(UTC)
+        async with self._sessions.begin() as session:
+            await session.execute(
+                insert(ApprovalRow)
+                .values(
+                    conversation_id=conversation_id,
+                    id=request.id,
+                    tool=request.tool,
+                    arguments=request.arguments,
+                    call_id=request.call.id,
+                    summary=request.summary,
+                    detail=request.detail,
+                    session=_rule(request),
+                    approved=True,
+                    requested_at=now,
+                    decided_at=now,
+                    scope="rule",
+                    granted_by=granted_by,
+                )
+                .on_conflict_do_nothing()
+            )
 
     async def decisions(self, conversation_id: uuid.UUID) -> dict[str, bool]:
         """Only recorded decisions count as consent (spec §12.2)."""
@@ -412,3 +454,8 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
         fallback_from=c.fallback_from,
         billing=c.billing,
     )
+
+
+def _rule(request: ApprovalRequest) -> dict[str, str] | None:
+    rule = request.session
+    return None if rule is None else {"key": rule.key, "words": rule.words}

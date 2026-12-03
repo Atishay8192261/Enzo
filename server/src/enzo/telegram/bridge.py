@@ -37,7 +37,13 @@ from typing import Any, Literal
 import httpx2
 
 from enzo.agent.approvals import ApprovalRequest
-from enzo.agent.loop import ApprovalNeeded, ToolStarted, TurnDone, TurnOutcome
+from enzo.agent.loop import (
+    ApprovalNeeded,
+    SessionApproved,
+    ToolStarted,
+    TurnDone,
+    TurnOutcome,
+)
 from enzo.agent.service import (
     ConversationService,
     ImageNotFoundError,
@@ -470,12 +476,15 @@ class Telegram:
                 await api.typing(chat_id)  # "Thinking…"
         written, step = "", ""
         outcome: TurnOutcome | None = None
+        covered: set[str] = set()  # steps a session approval let through (ADR 0049)
         async for event in events:
             match event:
                 case TextDelta(text=text):
                     written += text
-                case ToolStarted(label=label):
-                    step = label
+                case SessionApproved(request=request):
+                    covered.add(request.call.id)
+                case ToolStarted(call=call, label=label):
+                    step = label + (" (approved for this session)" if call.id in covered else "")
                 case ApprovalNeeded(request=request):
                     await self._ask(conversation, request, group=group)
                 case TurnDone(outcome=done):
@@ -483,8 +492,6 @@ class Telegram:
                 case TurnFailed(message=message):
                     await self._say(chat_id if not group else self._owner_chat(), message)
                     return
-                case _:
-                    pass
             if draft is not None and outcome is None:
                 await draft.show(written + (f"\n\n… {step}" if step else ""))
         if outcome is not None:
@@ -563,12 +570,19 @@ class Telegram:
         exact = json.dumps(shown, indent=1, ensure_ascii=False)
         parts.append(f"<blockquote expandable>{html.escape(plain(exact, 1500))}</blockquote>")
         key = _key(conversation)
-        await self._say(
-            owner,
-            "\n".join(p for p in parts if p),
-            html_=True,
-            buttons=[[("Yes, go ahead", f"a:y:{r.id}:{key}"), ("No", f"a:n:{r.id}:{key}")]],
-        )
+        # Three choices (ADR 0049); a risky action, or one carrying a private detail, has no
+        # "for this session": it asks every time.
+        row = [("Approve once", f"a:y:{r.id}:{key}")]
+        if r.session is not None:
+            parts.append(
+                f"<i>For this session also approves {html.escape(r.session.words)} in this chat, "
+                "until Enzo restarts.</i>"
+            )
+            row.append(("For this session", f"a:s:{r.id}:{key}"))
+        else:
+            parts.append("<i>Enzo asks every time for this.</i>")
+        row.append(("Decline", f"a:n:{r.id}:{key}"))
+        await self._say(owner, "\n".join(p for p in parts if p), html_=True, buttons=[row])
 
     async def _on_button(self, cq: CallbackQuery) -> None:
         api, bot = self.api, self.bot
@@ -599,20 +613,24 @@ class Telegram:
     async def _decide(self, data: str) -> str:
         parts = data.split(":")
         bot = self.bot
-        if len(parts) != 4 or parts[1] not in ("y", "n") or bot is None:
+        if len(parts) != 4 or parts[1] not in ("y", "s", "n") or bot is None:
             return "That button is no longer in use."
-        approved = parts[1] == "y"
+        approved, session = parts[1] in ("y", "s"), parts[1] == "s"
         conversation = _unkey(parts[3])
         target = await self.store.chat_of(bot.bot_id, conversation) if conversation else None
         if conversation is None or target is None:
             return "That button is no longer in use."
         try:
-            await self._service.store.decide(conversation, parts[2], approved=approved)
+            grant = await self._service.decide(
+                conversation, parts[2], approved=approved, session=session
+            )
         except ApprovalError:
             return "That was already decided."
-        log.info("telegram.decided", extra={"approved": approved})
+        log.info("telegram.decided", extra={"approved": approved, "session": session})
         if not await self._service.store.pending_approvals(conversation):
             self._spawn(self._in_order(target, lambda: self._resume(target, conversation)))
+        if grant is not None:
+            return f"Approved for this session: {plain(grant.rule.words, 150)}."
         return "Yes: going ahead." if approved else "No: Enzo won't do it."
 
     async def _resume(self, chat_id: int, conversation: uuid.UUID) -> None:
