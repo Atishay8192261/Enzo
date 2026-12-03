@@ -250,3 +250,29 @@ async def test_the_feed_needs_the_token(feed: Rig) -> None:
         until = {"until": datetime.now(UTC).isoformat()}
         assert (await c.post("/feed/seen", json=until)).status_code == 401
     assert not (feed.config_dir / "feed.json").exists()
+
+
+async def test_a_trashed_chat_never_crowds_out_the_others(feed: Rig) -> None:
+    """Each source's limit counts only chats that are not in the trash (Devin, PR #101)."""
+    kept = await feed.chat("Groceries")
+    busy = await feed.chat("Hourly")
+    await feed.run(kept, "reminder", "Buy milk", "delivered", 1)
+    await feed.watch(kept, "The price fell.", "reported", 1)
+    await feed.helper(kept, "done", "A helper finished: Milk")
+    await feed.workflow(kept, "done", "Compare finished")
+    for n in range(5):  # newer than everything above, more than the limit
+        await feed.run(busy, "reminder", f"Stretch {n}", "delivered", 10 + n)
+        await feed.watch(busy, f"Changed {n}", "reported", 10 + n)
+        await feed.helper(busy, "done", f"A helper finished: {n}")
+        await feed.workflow(busy, "done", f"Run {n} finished")
+    await feed.store.move_to_trash(busy)
+
+    async with feed.client() as c:
+        items = (await get(c, limit=4))["items"]
+
+    assert sorted(i["text"] for i in items) == [
+        "A helper finished: Milk",
+        "Buy milk",
+        "Compare finished",
+        "The price fell.",
+    ]
