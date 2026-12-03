@@ -15,6 +15,7 @@ import { NO_USAGE } from "@enzo/chat";
 import type {
   AgentEvent,
   Card,
+  Conversation,
   FeedItem,
   GatewayEvent,
   Goal,
@@ -473,6 +474,81 @@ describe("the feed (spec §10.1)", () => {
     }
     render(<App client={client({ feed, events: held })} />);
     expect(await screen.findByRole("button", { name: "Feed, 1 new" })).toBeTruthy();
+  });
+
+  it("never carries an unsent draft into the chat an item opens, and keeps it for its own", async () => {
+    const work: FeedItem = { ...reminder, text: "Send the invoice", conversation_id: "c1" };
+    const feed = vi.fn(async () => feedOf([reminder, work]));
+    const send = vi.fn((_id: string, _text: string) => events({ ...DONE, text: "Done." }));
+    let saved: (file: unknown) => void = () => {};
+    const uploadDocument = vi.fn(
+      (_d: unknown, o: { name: string }) =>
+        new Promise((resolve) => {
+          saved = () => resolve({ path: `Documents/${o.name}`, name: o.name });
+        }),
+    );
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(
+      <App client={client({ feed, send, conversation, uploadDocument } as Partial<Client>)} />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "Here is the invoice" } });
+    const pdf = new File(["%PDF"], "invoice.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Image or document file"), { target: { files: [pdf] } });
+    await waitFor(() => expect(uploadDocument).toHaveBeenCalled());
+
+    const open = async (text: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Feed/ }));
+      const panel = await screen.findByRole("dialog", { name: "Feed" });
+      fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
+    };
+    await open("Water the plants");
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(""),
+    );
+    expect(screen.queryByRole("list", { name: "Documents to send" })).toBeNull();
+    saved(null); // the upload ends while the user is in the other chat
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Thanks" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]?.slice(0, 2)).toEqual(["c-home", "Thanks"]);
+
+    await open("Send the invoice");
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+        "Here is the invoice",
+      ),
+    );
+    const chips = screen.getByRole("list", { name: "Documents to send" });
+    expect(within(chips).getByText(/invoice\.pdf/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.slice(0, 2)).toEqual([
+      "c1",
+      "Here is the invoice\n\nAttached: Documents/invoice.pdf",
+    ]);
+  });
+
+  it("keeps what was typed while the first chat was still opening", async () => {
+    let opened: () => void = () => {};
+    const createConversation = vi.fn(
+      () =>
+        new Promise<Conversation>((resolve) => {
+          opened = () => resolve({ id: "c1", kind: "main", title: null, brain: null });
+        }),
+    );
+    render(<App client={client({ createConversation })} />);
+    await waitFor(() => expect(createConversation).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Plan my week" } });
+    opened();
+    expect(await screen.findByRole("region", { name: "Welcome" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Plan my week");
   });
 
   it("says so when nothing happened yet", async () => {
