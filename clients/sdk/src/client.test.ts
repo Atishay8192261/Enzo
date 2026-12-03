@@ -188,6 +188,30 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("asks whether setup was finished, finishes it and checks the Mac permissions", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url) => {
+        if (url.endsWith("/setup/desktop")) {
+          return Response.json({
+            ok: false,
+            checks: [{ ok: false, line: "Accessibility is off" }],
+          });
+        }
+        return Response.json({ done: url.endsWith("/done"), finished_at: null, mac: true });
+      }, seen),
+    });
+    expect((await client.setup()).done).toBe(false);
+    expect((await client.finishSetup()).done).toBe(true);
+    expect((await client.desktopPermissions()).checks[0]?.line).toBe("Accessibility is off");
+    expect(seen.map((x) => `${x.init.method} ${x.url}`)).toEqual([
+      "GET http://enzo/setup",
+      "POST http://enzo/setup/done",
+      "GET http://enzo/setup/desktop",
+    ]);
+  });
+
   it("handles empty 204 replies", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",
