@@ -302,6 +302,9 @@ export function helperOf(id: number, more: Partial<Helper> = {}): Helper {
     calls: 5,
     cost_usd: 0.02,
     plan: false,
+    plan_estimate_usd: null,
+    tokens: 0,
+    token_limit: null,
     waiting: null,
     ...more,
   };

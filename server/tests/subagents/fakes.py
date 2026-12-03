@@ -146,6 +146,7 @@ def rig(
     *,
     max_working: int = 4,
     steps: int = 30,
+    tokens: int | None = None,
     service: ConversationService | None = None,
 ) -> Rig:
     brain = RoutedBrain(routes)
@@ -160,7 +161,13 @@ def rig(
         return True
 
     helpers = Subagents(
-        svc, HelperStore(store.engine), bus, max_working=max_working, steps=steps, notify=notify
+        svc,
+        HelperStore(store.engine),
+        bus,
+        max_working=max_working,
+        steps=steps,
+        tokens=tokens,
+        notify=notify,
     )
     for x in subagent_tools(helpers):
         svc.registry.register(x)

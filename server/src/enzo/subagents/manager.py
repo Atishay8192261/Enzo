@@ -95,6 +95,7 @@ class Subagents:
         *,
         max_working: int = 4,
         steps: int = 30,
+        tokens: int | None = None,
         notify: Notify = silent,
     ) -> None:
         self.service = service
@@ -102,6 +103,7 @@ class Subagents:
         self._bus = bus
         self._max = max_working
         self._steps = steps
+        self._tokens = tokens  # per helper, input + output (#92); None: no limit
         self._notify = notify
         #: Turns this started in the background (helpers' work, reviews), still running.
         self._tasks: dict[asyncio.Task[None], uuid.UUID] = {}
@@ -266,6 +268,11 @@ class Subagents:
             return
         await _drain(events)
 
+    @property
+    def token_limit(self) -> int | None:
+        """Tokens (in + out) one helper may use before it stops (#92); None: no limit."""
+        return self._tokens
+
     # The brain's view of each turn (TurnPlanner).
 
     async def plan(self, conversation_id: uuid.UUID, *, message: bool) -> TurnPlan:
@@ -301,10 +308,20 @@ class Subagents:
         )
 
     async def step_saved(self, conversation_id: uuid.UUID) -> None:
-        """A helper finished a step: open apps showing its chat can show it."""
+        """A helper finished a step: open apps showing its chat can show it. Past its token
+        limit it stops there (#92): what it has done so far is kept in its chat."""
         helper = await self.store.by_chat(conversation_id)
-        if helper is not None and helper.open:
-            self._publish(helper, "working")
+        if helper is None or not helper.open:
+            return
+        if self._tokens is not None:
+            calls = await self.service.store.brain_calls(conversation_id)
+            used = sum(c.input_tokens + c.output_tokens for c in calls)
+            if used > self._tokens:
+                log.info("child.token_limit", extra={"helper": helper.id, "tokens": used})
+                why = f"it reached its token limit ({used:,} of {self._tokens:,} tokens)"
+                await self._stop(helper, "limit", why=why)
+                return
+        self._publish(helper, "working")
 
     async def turn_done(
         self, conversation_id: uuid.UUID, plan: TurnPlan, outcome: TurnOutcome | None
@@ -394,10 +411,9 @@ class Subagents:
         await self._stop(helper, by)
         return await self.store.get(helper_id) or helper
 
-    async def _stop(self, helper: Helper, by: str) -> None:
-        closed = await self.store.close(
-            helper.id, "stopped", report="Stopped before it finished.", stopped_by=by
-        )
+    async def _stop(self, helper: Helper, by: str, *, why: str | None = None) -> None:
+        report = f"Stopped before it finished: {why}." if why else "Stopped before it finished."
+        closed = await self.store.close(helper.id, "stopped", report=report, stopped_by=by)
         if closed is None:  # closed already
             return
         log.info("child.stopped", extra={"helper": helper.id, "by": by, "ms": _ms(helper)})
@@ -405,7 +421,8 @@ class Subagents:
         if chat is not None:
             await self.service.stop(chat)  # cuts off the model at once; nothing new starts
             await self.service.store.drop_pending(chat)  # its cards go: it is closed
-        await self._say(closed, "stopped", f"Stopped helper #{helper.id} “{helper.title}”.")
+        words = f"Stopped helper #{helper.id} “{helper.title}”"
+        await self._say(closed, "stopped", f"{words}: {why}." if why else f"{words}.")
         for child in await self.store.open_children(helper.id):
             await self._stop(child, "coordinator")
         await self._settle(closed.parent_id)
@@ -453,7 +470,8 @@ class Subagents:
                 return
             due = reports
         else:
-            due = [r for r in reports if r.status in REVIEWED]
+            # A stop at its token limit is news to the user, unlike their own stop.
+            due = [r for r in reports if r.status in REVIEWED or r.stopped_by == "limit"]
         due = [r for r in due if r.id not in self._offered]
         if not due or self.service.busy(chat) or await self.service.pending_approvals(chat):
             return

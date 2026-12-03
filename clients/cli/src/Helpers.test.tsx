@@ -46,6 +46,16 @@ describe("helpers in the terminal (spec §9.5)", () => {
     expect(chat).not.toContain("This chat is a helper's"); // the brain's note stays out of sight
   });
 
+  it("each line shows the tokens a helper used, its limit, and what the plan saved (#92)", () => {
+    expect(helperLine(helperOf(3, { tokens: 312_000, token_limit: 1_000_000 }))).toBe(
+      "working · 4 steps · 312k of 1.0M tokens · $0.02",
+    );
+    const plan = { plan: true, cost_usd: 0, plan_estimate_usd: 0.9, tokens: 12_345 };
+    expect(helperLine(helperOf(4, plan))).toBe(
+      "working · 4 steps · 12.3k tokens · ChatGPT plan (≈ $0.90 on an API key)",
+    );
+  });
+
   it("/helpers stop stops the one picked", async () => {
     const stopHelper = mock(async (id: number) => ({
       stopped: true,
