@@ -293,7 +293,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -560,5 +560,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Three-choice approvals (ADR 0049): once / for this session / decline; risky always asks with the reason shown;
   `/approvals`. User-owned playbooks (ADR 0050): `~/.config/enzo/skills`, suggested from repeated asks, saved only by a diff
   card, `/playbooks`.
-- [ ] Next: #93, #87; #92 rest (per-reply cost, helper token cap, Claude context editing); a web playbooks panel.
+- [x] #92 cost: plan replies show what an API key would have cost (`brain_calls.api_cost_usd`, migration 0024), a token
+  limit per helper (`ENZO_HELPER_TOKENS`, 1M; the parent reviews a limit stop) with tokens in `/helpers`, and a 20% token
+  budget in `enzo eval --compare` (same model only).
+- [ ] Next: #87; Claude context editing (#92); a web playbooks panel.
 - Then continue in the order of the spec §17 checklist.

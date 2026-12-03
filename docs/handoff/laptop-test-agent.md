@@ -584,7 +584,12 @@ check the colored diff at phone width.
 - GitHub (#88): make the token with "Commit statuses: read"; list branches/PRs work; "Has CI passed?" answers from commit
   status and Actions runs; a check-runs 403 names the permission.
 - Workflows (#91): "compare these: <2 links>" starts the workflow (`/runs` lists it), product names, not URLs, in the table.
-- Cost (#92): compare tokens per reply for a 10-step desktop task and a long chat against #92's numbers.
+- Cost (#92): compare tokens per reply for a 10-step desktop task and a long chat against #92's numbers. On the
+  ChatGPT plan, the line under each reply and `/usage` read "ChatGPT plan (≈ $0.40 on an API key)".
+- Helpers (#92): "Research these 5 laptops and compare them": `/helpers` shows "… · 312k of 1.0M tokens · ChatGPT plan
+  (≈ $…)". Then `enzo stop` and `ENZO_HELPER_TOKENS=50000 enzo`, ask again: the helper stops at its limit, the chat
+  says "Stopped helper #…: it reached its token limit (… of 50,000 tokens)" and Enzo tells you what it got.
+- `enzo eval --compare previous last` prints "Tokens A → B (+x%)"; +20% or more on the same model exits 1.
 
 ### Guided setup, three-choice approvals, playbooks (ADR 0048–0050)
 
