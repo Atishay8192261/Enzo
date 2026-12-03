@@ -311,6 +311,8 @@ export function App({
   // The guided setup, over everything else while it runs; null: closed. `mac`: its Mac step.
   const [setupOpen, setSetupOpen] = useState<{ mac: boolean } | null>(null);
   const setupAsked = useRef(false);
+  // Until the gateway says whether setup runs, the chat is not drawn: it would flash first.
+  const [setupKnown, setSetupKnown] = useState(false);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const approval = state.approvals[0];
@@ -368,12 +370,15 @@ export function App({
   useEffect(() => {
     if (!opened || !state.online || setupAsked.current) return;
     setupAsked.current = true;
-    client.setup().then(
-      (s) => {
-        if (setup === "now" || !s.done) setSetupOpen({ mac: s.mac });
-      },
-      () => {}, // an older gateway, or none: the chat as before
-    );
+    client
+      .setup()
+      .then(
+        (s) => {
+          if (setup === "now" || !s.done) setSetupOpen({ mac: s.mac });
+        },
+        () => {}, // an older gateway: the chat as before
+      )
+      .finally(() => setSetupKnown(true));
   }, [opened, state.online, client, setup]);
   const accountsChanged = useCallback(() => {
     loadAccounts();
@@ -992,6 +997,9 @@ export function App({
   };
 
   const offline = !state.online || state.status === "offline";
+  // The setup covers the chat; so does a blank screen until the gateway says whether it runs
+  // (the chat would flash first).
+  const covered = setupOpen !== null || (!setupKnown && !offline);
   const host = gatewayUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const banner = offline ? (
     <box flexDirection="column" paddingLeft={3} paddingTop={1} flexShrink={0}>
@@ -1019,7 +1027,7 @@ export function App({
   ) : (
     <Prompt
       // Typing always works, also while a card waits for an answer (#55).
-      focused={!picker}
+      focused={!picker && !covered}
       placeholder={
         approval
           ? "y approves · n declines · or type a new message"
@@ -1069,105 +1077,106 @@ export function App({
     transcript.push(<CommandCard key={`card-${card.id}`} card={card} />);
   const waiting = busy && state.items.at(-1)?.role === "user";
 
-  if (setupOpen) {
-    return (
-      <box flexDirection="column" width="100%" height="100%">
-        <Setup
-          client={client}
-          mac={setupOpen.mac}
-          openUrl={openUrl}
-          onDone={() => {
-            setSetupOpen(null);
-            accountsChanged();
-          }}
-        />
-      </box>
-    );
-  }
-
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a terminal box, not a DOM element
-    <box
-      flexDirection="column"
-      width="100%"
-      height="100%"
-      onMouseUp={() => {
-        // Selecting text with the mouse copies it (#35).
-        const selected = renderer.getSelection()?.getSelectedText();
-        if (selected) void copySelection(selected);
-      }}
-    >
-      {empty ? null : <Header state={state} width={width} />}
-      <box flexDirection="row" flexGrow={1} minHeight={0}>
-        <box
-          flexDirection="column"
-          flexGrow={1}
-          minWidth={0}
-          paddingLeft={2}
-          paddingRight={2}
-          paddingBottom={1}
-        >
-          {empty ? (
-            <Home
-              state={state}
-              connections={connections}
-              lastChat={lastChat ?? null}
-              version={version}
-              width={width}
-              height={height}
-              prompt={
-                <>
-                  {banner}
-                  {prompt}
-                </>
-              }
-            />
-          ) : (
-            <>
-              <scrollbox ref={scroll} flexGrow={1} stickyScroll stickyStart="bottom">
-                {transcript}
-                {waiting ? <EnzoHeader /> : null}
-                {state.draft ? (
-                  <ReplyBlock
-                    item={{ role: "assistant", text: state.draft }}
-                    markdown={markdown}
-                    details={false}
-                    streaming
-                  />
-                ) : null}
-                {busy && !state.draft && !running ? <Thinking /> : null}
-                {state.error ? (
-                  <box paddingLeft={3} marginTop={1}>
-                    <text fg={COLOR.error}>{state.error}</text>
-                  </box>
-                ) : null}
-                <box height={1} />
-              </scrollbox>
-              {approval ? <ApprovalCard approval={approval} /> : null}
-              {state.browser ? <BrowserSign site={state.browser} /> : null}
-              {state.computer ? <ComputerSign app={state.computer} /> : null}
-              {banner}
-              <box height={1} />
-              {prompt}
-            </>
-          )}
+    <>
+      {setupOpen ? (
+        <box flexDirection="column" width="100%" height="100%">
+          <Setup
+            client={client}
+            mac={setupOpen.mac}
+            openUrl={openUrl}
+            onDone={() => {
+              setSetupOpen(null);
+              accountsChanged();
+            }}
+          />
         </box>
-        {showSidebar && !empty ? <Sidebar state={state} connections={connections} /> : null}
-      </box>
-      <StatusBar state={state} connections={connections} width={width} flash={flash} />
-      {picker ? (
-        <Picker
-          // A new list starts fresh: nothing typed into the last one carries over.
-          key={picker}
-          title={PICKER_TITLE[picker]}
-          choices={choices(picker)}
-          onClose={() => setPicker(null)}
-          onPick={(choice) => {
-            setPicker(null);
-            void runLine(choice.value);
-          }}
-        />
       ) : null}
-    </box>
+      {/* The chat stays mounted under the setup (hidden): its key handlers keep their order. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a terminal box, not a DOM element */}
+      <box
+        visible={!covered}
+        flexDirection="column"
+        width="100%"
+        height="100%"
+        onMouseUp={() => {
+          // Selecting text with the mouse copies it (#35).
+          const selected = renderer.getSelection()?.getSelectedText();
+          if (selected) void copySelection(selected);
+        }}
+      >
+        {empty ? null : <Header state={state} width={width} />}
+        <box flexDirection="row" flexGrow={1} minHeight={0}>
+          <box
+            flexDirection="column"
+            flexGrow={1}
+            minWidth={0}
+            paddingLeft={2}
+            paddingRight={2}
+            paddingBottom={1}
+          >
+            {empty ? (
+              <Home
+                state={state}
+                connections={connections}
+                lastChat={lastChat ?? null}
+                version={version}
+                width={width}
+                height={height}
+                prompt={
+                  <>
+                    {banner}
+                    {prompt}
+                  </>
+                }
+              />
+            ) : (
+              <>
+                <scrollbox ref={scroll} flexGrow={1} stickyScroll stickyStart="bottom">
+                  {transcript}
+                  {waiting ? <EnzoHeader /> : null}
+                  {state.draft ? (
+                    <ReplyBlock
+                      item={{ role: "assistant", text: state.draft }}
+                      markdown={markdown}
+                      details={false}
+                      streaming
+                    />
+                  ) : null}
+                  {busy && !state.draft && !running ? <Thinking /> : null}
+                  {state.error ? (
+                    <box paddingLeft={3} marginTop={1}>
+                      <text fg={COLOR.error}>{state.error}</text>
+                    </box>
+                  ) : null}
+                  <box height={1} />
+                </scrollbox>
+                {approval ? <ApprovalCard approval={approval} /> : null}
+                {state.browser ? <BrowserSign site={state.browser} /> : null}
+                {state.computer ? <ComputerSign app={state.computer} /> : null}
+                {banner}
+                <box height={1} />
+                {prompt}
+              </>
+            )}
+          </box>
+          {showSidebar && !empty ? <Sidebar state={state} connections={connections} /> : null}
+        </box>
+        <StatusBar state={state} connections={connections} width={width} flash={flash} />
+        {picker ? (
+          <Picker
+            // A new list starts fresh: nothing typed into the last one carries over.
+            key={picker}
+            title={PICKER_TITLE[picker]}
+            choices={choices(picker)}
+            onClose={() => setPicker(null)}
+            onPick={(choice) => {
+              setPicker(null);
+              void runLine(choice.value);
+            }}
+          />
+        ) : null}
+      </box>
+    </>
   );
 }
