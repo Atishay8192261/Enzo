@@ -2,6 +2,7 @@
 import { mock } from "bun:test";
 import type {
   AccountsClient,
+  ApprovalsClient,
   ChatClient,
   ChatsClient,
   ConversationMemory,
@@ -202,6 +203,7 @@ export function memory(start: string | null = null): ConversationMemory {
 }
 
 export type Client = ChatClient &
+  ApprovalsClient &
   AccountsClient &
   ChatsClient &
   MemoryClient &
@@ -437,6 +439,8 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     send: () => events(),
     resume: () => events(),
     decide: mock(async () => {}),
+    sessionApprovals: mock(async () => []),
+    revokeSessionApproval: mock(async () => {}),
     stop: mock(async () => false),
     ...overrides,
   };

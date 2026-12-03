@@ -372,6 +372,7 @@ class McpConnector:
             returns=McpResult,
             handler=handler,
             requires_approval=not read_only,
+            always_asks="it sends or changes something in your account",
             timeout_s=120,
             untrusted_output=True,
             summary=summary,

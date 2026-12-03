@@ -1,5 +1,6 @@
 import type {
   AccountsClient,
+  ApprovalsClient,
   ChatClient,
   FilesClient,
   GoalsClient,
@@ -56,6 +57,7 @@ async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
 }
 
 type Client = ChatClient &
+  ApprovalsClient &
   AccountsClient &
   ImagesClient &
   FilesClient &
@@ -143,6 +145,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     send: () => events(),
     resume: () => events(),
     decide: vi.fn(async () => {}),
+    sessionApprovals: vi.fn(async () => []),
+    revokeSessionApproval: vi.fn(async () => {}),
     stop: vi.fn(async () => false),
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],
@@ -389,9 +393,9 @@ describe("App", () => {
     // What private detail it sends, said plainly (ADR 0029).
     const details = within(card).getByRole("list", { name: "Private details" });
     expect(details.textContent).toBe("This includes a health detail: “my wife is pregnant”");
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve once" }));
     expect(await screen.findByText("Sent.")).toBeDefined();
-    expect(decide).toHaveBeenCalledWith("c1", "appr_1", true);
+    expect(decide).toHaveBeenCalledWith("c1", "appr_1", true, false);
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
   });
 
@@ -744,5 +748,73 @@ describe("images in the web app (#53, ADR 0033)", () => {
       await screen.findByText("Couldn't attach shot.png: That file isn't an image Enzo can read."),
     ).toBeTruthy();
     expect(screen.queryByRole("img", { name: "shot.png" })).toBeNull();
+  });
+  it("offers three choices; approve for this session, then revoke it (ADR 0049)", async () => {
+    const decide = vi.fn(async () => {});
+    let rules = [{ id: "rule_1", words: "pytest in ~/Enzo", since: "2026-12-03" }];
+    const revokeSessionApproval = vi.fn(async () => {
+      rules = [];
+    });
+    const waiting = {
+      type: "done" as const,
+      stop: "approval_pending" as const,
+      text: "Waiting",
+      steps: 1,
+      cost_usd: null,
+      brain: null,
+      model: null,
+      failure: null,
+      plan: false,
+      usage: NO_USAGE,
+    };
+    const card = (id: string, session: string | null, always: string | null): AgentEvent => ({
+      type: "approval_needed",
+      id,
+      tool: "run_command",
+      summary: `Run this command: ${session ? "pytest" : "git push"}`,
+      detail: null,
+      arguments: {},
+      privacy: [],
+      session,
+      always_asks: always,
+    });
+    let turn = 0;
+    const client = fakeClient({
+      decide,
+      revokeSessionApproval,
+      sessionApprovals: vi.fn(async () => (decide.mock.calls.length ? rules : [])),
+      send: () => {
+        turn += 1;
+        return turn === 1
+          ? events(card("a1", "pytest in ~/Enzo", null), waiting)
+          : events(card("a2", null, "pushes"), waiting);
+      },
+      resume: () => events({ ...waiting, stop: "final_answer", text: "Tests pass." }),
+    });
+    render(<App client={client} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "test it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("region", { name: "Approval needed" });
+    const session = screen.getByRole("button", { name: "Approve for this session" });
+    expect((session as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText(/also approves pytest in ~\/Enzo/)).toBeDefined();
+    fireEvent.click(session);
+    expect(await screen.findByText("Tests pass.")).toBeDefined();
+    expect(decide).toHaveBeenCalledWith("c1", "a1", true, true);
+    const list = await screen.findByRole("region", { name: "Approved for this session" });
+    expect(list.textContent).toContain("pytest in ~/Enzo");
+
+    // A risky action: the choice is there but disabled, with the reason.
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "push it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText(/always asks \(pushes\)/);
+    const off = screen.getByRole("button", { name: "Approve for this session" });
+    expect((off as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(within(list).getByRole("button", { name: "Ask again" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Approved for this session" })).toBeNull(),
+    );
+    expect(revokeSessionApproval).toHaveBeenCalledWith("c1", "rule_1");
   });
 });

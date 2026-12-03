@@ -575,8 +575,43 @@ button.link {
 }
 .approval .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 6px;
+}
+.approval button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.approval .session-note {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.session-approvals {
+  max-width: 46rem;
+  margin: 8px auto;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.9rem;
+}
+.session-approvals .label {
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+.session-approvals ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.session-approvals li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- composer ---------- */

@@ -41,7 +41,14 @@ from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var
 from enzo.privacy.check import Verdict
 from enzo.tools.focus import focused, loaded_toolboxes
-from enzo.tools.registry import Outgoing, ToolOutcome, ToolRegistry, plain_words
+from enzo.tools.registry import (
+    AlwaysAsks,
+    Outgoing,
+    SessionRule,
+    ToolOutcome,
+    ToolRegistry,
+    plain_words,
+)
 
 log = logging.getLogger(__name__)
 
@@ -535,10 +542,14 @@ async def _ask_for(
         summary = tool.summary(args)
     if session is None and tool.session is not None:
         session = tool.session(args)
+    rule = session if isinstance(session, SessionRule) else None
+    always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
     # What the privacy check flags always asks: a session approval never covers it (ADR 0049).
     if verdict.lines:
-        session = None
-    request = approval_request(call, args, summary, detail, privacy=verdict.lines, session=session)
+        rule, always = None, "it includes a private detail"
+    request = approval_request(
+        call, args, summary, detail, privacy=verdict.lines, session=rule, always=always
+    )
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
 
 

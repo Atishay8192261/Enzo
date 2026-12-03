@@ -515,7 +515,7 @@ class ConversationService:
         row = await self.store.decide(
             conversation_id, approval_id, approved=approved, scope="session" if session else "once"
         )
-        if not session or row.session is None:
+        if not session or row.session is None or "key" not in row.session:
             return None
         rule = SessionRule(key=row.session["key"], words=row.session["words"])
         return self.grants.add(conversation_id, rule, tool=row.tool, approval=row.id)

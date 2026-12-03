@@ -245,6 +245,7 @@ def schedule_tools(
             "they did not say). For a watch, give stop_when. Plain reminders use remind."
         ),
         requires_approval=True,
+        always_asks="it starts work on its own later",
         summary=task_plan,
         activity=scheduling,
     )

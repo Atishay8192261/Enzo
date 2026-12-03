@@ -31,6 +31,9 @@ export type ChatClient = Pick<
   | "conversationScheduled"
 >;
 
+/** What the user approved for this session in a chat, and revoking it (ADR 0049). */
+export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSessionApproval">;
+
 /** Listing and tidying past chats (#38): not every surface has these yet. */
 export type ChatsClient = Pick<
   GatewayClient,
@@ -200,6 +203,18 @@ export interface PendingApproval {
   detail: string | null;
   /** Private details the action includes ("This includes a health detail: …", ADR 0029). */
   privacy: string[];
+  /** What "Approve for this session" also covers ("pytest in ~/code/calc"); null: the card
+   * offers it disabled, because this action asks every time (ADR 0049). */
+  session?: string | null;
+  /** Why it asks every time, when `session` is null: "deletes", "sends something". */
+  alwaysAsks?: string | null;
+}
+
+/** The session choice on a card: its label, and whether it can be picked (ADR 0049). */
+export function sessionChoice(a: PendingApproval): { label: string; enabled: boolean } {
+  if (a.session) return { label: `Approve for this session: ${a.session}`, enabled: true };
+  const why = a.alwaysAsks ?? "Enzo asks every time for this kind of action";
+  return { label: `For this session: not available, always asks (${why})`, enabled: false };
 }
 
 /** What the approval card says: the tool's plain description, never a bare tool name (§10.3). */
@@ -295,7 +310,8 @@ export type ChatAction =
   | { type: "resuming"; at?: number }
   | { type: "brain_chosen"; brain: string | null }
   | { type: "brains_loaded"; brains: Brain[] }
-  | { type: "approval_decided"; id: string; approved: boolean }
+  /** `session`: approved for this session too (ADR 0049). */
+  | { type: "approval_decided"; id: string; approved: boolean; session?: boolean }
   /** `chat`: the chat the stream belongs to; ignored once another chat is on screen. */
   | { type: "event"; event: AgentEvent; at?: number; chat?: string | null }
   | { type: "scheduled"; text: string }
@@ -508,7 +524,10 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
             ...state.items,
             {
               role: "notice",
-              text: `${action.approved ? "Approved" : "Declined"}: ${describeApproval(decided)}`,
+              text:
+                action.session && decided.session
+                  ? `Approved for this session: ${decided.session}`
+                  : `${action.approved ? "Approved" : "Declined"}: ${describeApproval(decided)}`,
             },
           ]
         : state.items;
@@ -562,13 +581,21 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
     }
     case "approval_needed": {
       const { id, tool, summary, detail, privacy } = event;
+      const session = event.session ?? null;
+      const alwaysAsks = event.always_asks ?? null;
       return {
         ...state,
         approvals: [
           ...state.approvals,
-          { id, tool, arguments: event.arguments, summary, detail, privacy },
+          { id, tool, arguments: event.arguments, summary, detail, privacy, session, alwaysAsks },
         ],
       };
+    }
+    case "session_approved": {
+      // The step after this runs without a card: the chat says which approval covered it.
+      const items = keepDraft(state, [...state.items]);
+      items.push({ role: "notice", text: `Approved for this session: ${event.words}` });
+      return { ...state, items, draft: "" };
     }
     case "done": {
       const notice = STOP_NOTICES[event.stop];

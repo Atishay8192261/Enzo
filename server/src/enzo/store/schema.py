@@ -163,8 +163,8 @@ class ApprovalRow(Base):
     approved: Mapped[bool | None]
     requested_at: Mapped[datetime] = _created_at()
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    #: What "Approve for this session" would cover, ``{"key", "words"}`` (ADR 0049); NULL: this
-    #: action asks every time.
+    #: What "Approve for this session" would cover, ``{"key", "words"}`` (ADR 0049), or why this
+    #: action asks every time, ``{"always": reason}``.
     session: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     #: How it was decided: "once" or "session" by the user on its card, or "rule": without a card,
     #: by the session rule made on approval ``granted_by``. NULL before ADR 0049.

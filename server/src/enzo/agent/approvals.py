@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from enzo.brain.models import ToolCall
-from enzo.tools.registry import SessionRule, shown_arguments
+from enzo.tools.registry import ASKS_EVERY_TIME, SessionRule, shown_arguments
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +42,8 @@ class ApprovalRequest:
     #: What "Approve for this session" would cover (ADR 0049); None: this action asks every
     #: time (risky, or it carries a private detail). Not part of the id.
     session: SessionRule | None = None
+    #: When ``session`` is None: why, in plain words for the card ("deletes").
+    always: str | None = None
 
 
 def approval_request(
@@ -52,6 +54,7 @@ def approval_request(
     *,
     privacy: Sequence[str] = (),
     session: SessionRule | None = None,
+    always: str | None = None,
 ) -> ApprovalRequest:
     arguments = args.model_dump(mode="json")
     canonical = json.dumps(
@@ -68,4 +71,5 @@ def approval_request(
         privacy=tuple(privacy),
         shown=shown_arguments(type(args), arguments),
         session=session,
+        always=None if session is not None else (always or ASKS_EVERY_TIME),
     )
