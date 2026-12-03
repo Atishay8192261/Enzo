@@ -165,6 +165,19 @@ describe("long links in tables (#93)", () => {
     );
   });
 
+  it("keeps parentheses that belong to an address", () => {
+    const wiki = "https://en.wikipedia.org/wiki/ThinkPad_X1_(series)_laptops";
+    const md = `| X1 | [Wikipedia](${wiki}) | ${wiki} |`;
+    expect(linksOutOfTables(md)).toBe(
+      ["| X1 | Wikipedia [1] | [2] |", "", `1. ${wiki}`, `2. ${wiki}`, ""].join("\n"),
+    );
+  });
+
+  it("leaves code spans and ~~~ fences byte for byte", () => {
+    const md = [`| fetch | \`curl ${hp}\` |`, "~~~text", `| code | ${hp} |`, "~~~"].join("\n");
+    expect(linksOutOfTables(md)).toBe(md);
+  });
+
   it("leaves short links, links outside tables and code alone", () => {
     const md = [
       `See ${hp} and [docs](${dell}).`,

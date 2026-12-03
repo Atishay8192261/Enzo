@@ -43,8 +43,11 @@ export function urlsOnTheirOwnLines(
   return out;
 }
 
-const TITLED = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
-const BARE = /(?<![(\w])https?:\/\/[^\s|)]+/g;
+// An address may hold balanced parentheses ("ThinkPad_X1_(series)").
+const TITLED = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
+const BARE = /(?<![(\w])https?:\/\/(?:[^\s|()`]|\([^\s|()`]*\))+/g;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+const CODE = /(`[^`]*`)/; // split keeps code spans at odd places
 
 /**
  * Moves long links out of table rows (#93): a table cell has no room for a line of its own, so a
@@ -56,7 +59,7 @@ export function linksOutOfTables(markdown: string): string {
   const out: string[] = [];
   let listed: string[] = [];
   let n = 0;
-  let fenced = false;
+  let fence: string | null = null;
   const flush = () => {
     if (listed.length > 0) out.push("", ...listed, "");
     listed = [];
@@ -66,20 +69,27 @@ export function linksOutOfTables(markdown: string): string {
     listed.push(`${n}. ${url}`);
     return `[${n}]`;
   };
+  const links = (text: string) =>
+    text
+      .replace(TITLED, (whole, title: string, url: string) =>
+        url.length >= LONG_URL ? `${title} ${number(url)}` : whole,
+      )
+      .replace(BARE, (url) => (url.length >= LONG_URL ? number(url) : url));
   for (const line of markdown.split("\n")) {
-    if (line.trimStart().startsWith("```")) fenced = !fenced;
-    if (fenced || !line.trimStart().startsWith("|")) {
-      flush();
-      out.push(line);
+    const mark = FENCE.exec(line)?.[1];
+    if (mark && (fence === null || (mark[0] === fence[0] && mark.length >= fence.length))) {
+      fence = fence === null ? mark : null;
+    } else if (fence === null && line.trimStart().startsWith("|")) {
+      out.push(
+        line
+          .split(CODE)
+          .map((part, i) => (i % 2 === 1 ? part : links(part)))
+          .join(""),
+      );
       continue;
     }
-    out.push(
-      line
-        .replace(TITLED, (whole, title: string, url: string) =>
-          url.length >= LONG_URL ? `${title} ${number(url)}` : whole,
-        )
-        .replace(BARE, (url) => (url.length >= LONG_URL ? number(url) : url)),
-    );
+    flush();
+    out.push(line);
   }
   flush();
   return out.join("\n");

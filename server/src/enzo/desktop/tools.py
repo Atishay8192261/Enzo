@@ -198,7 +198,10 @@ class Look(ImageResult):
 
 def wont(app: str, why: str) -> str:
     """A refused app, said so the reply tells the user why (#93: not only "I couldn't")."""
-    return f"Enzo does not use {app}: {why}. Tell the user exactly that reason; do not try another way."
+    return (
+        f"Enzo does not use {app}: {why}. "
+        "Tell the user exactly that reason; do not try another way."
+    )
 
 
 def desktop_tools(  # noqa: PLR0915 - one closure per tool
