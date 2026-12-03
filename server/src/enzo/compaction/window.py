@@ -18,7 +18,7 @@ conversation's brain), never another provider, with no fallback. If writing it f
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import cast
+from typing import Any, cast
 
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
@@ -43,11 +43,13 @@ from enzo.compaction.summary import (
 )
 from enzo.compaction.view import (
     Compaction,
+    Retire,
     build_view,
     split_lead,
     turn_positions,
     without_replay,
 )
+from enzo.tools.registry import Tool
 from enzo.tools.stored import OutputStore
 
 log = logging.getLogger("enzo.compaction")
@@ -110,13 +112,25 @@ class ContextWindow:
         *,
         record: Compaction | None = None,
         store: OutputStore | None = None,
+        tools: Sequence[Tool[Any, Any]] = (),
     ) -> None:
+        """``tools``: the chat's tools, for which old results stop being repeated (#92)."""
         self._router = router
         self._counter = counter
         self._store = store
         self._ctx = router.config.context
         self.record = record
         self.made: list[Compaction] = []
+        self._retire = (
+            Retire(
+                store,
+                self._ctx.retire_chars,
+                observes={t.name: t.observes for t in tools if t.observes},
+                keep=frozenset(t.name for t in tools if t.keep_whole),
+            )
+            if store is not None
+            else None
+        )
 
     def view(self, messages: Sequence[Message]) -> list[Message]:
         return build_view(
@@ -124,6 +138,7 @@ class ContextWindow:
             self.record,
             paste_limit=self._store.paste_inline_chars if self._store else None,
             shorten=self._store.shorten_paste if self._store else None,
+            retire=self._retire,
         )
 
     def learn(

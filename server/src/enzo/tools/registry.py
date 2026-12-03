@@ -149,6 +149,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     delivers: Callable[[P], str] | None = None
     #: The toolbox it comes in (ADR 0040): offered once the brain loads it. None: always offered.
     toolbox: str | None = None
+    #: Its result is a view of something live ("screen", "browser"): a newer result of the same
+    #: kind replaces it, so the prompt stops repeating it (#92).
+    observes: str | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user

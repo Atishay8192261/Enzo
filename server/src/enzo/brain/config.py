@@ -137,6 +137,9 @@ class ContextConfig(_Strict):
     excerpt_chars: int = Field(default=4_000, gt=0)
     #: The most that recalled memories and past-chat excerpts may add to a message, in tokens.
     recall_tokens: int = Field(default=1_500, gt=0)
+    #: A longer tool result (or one with images) is not repeated once its turn ended or a newer
+    #: view replaced it: the prompt keeps a pointer to the stored whole (#92).
+    retire_chars: int = Field(default=1_500, gt=0)
 
     @model_validator(mode="after")
     def _is_consistent(self) -> Self:

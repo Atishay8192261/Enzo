@@ -505,7 +505,11 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
             images=(kept.part(),),
         )
 
-    return [*steps, dataclasses.replace(browser_screenshot, needs_vision=True)]
+    # Each step shows the page as it is now: a newer view replaces the older ones (#92).
+    viewed = [
+        dataclasses.replace(t, observes="browser") if t.returns is PageView else t for t in steps
+    ]
+    return [*viewed, dataclasses.replace(browser_screenshot, needs_vision=True, observes="browser")]
 
 
 def _scrolling(args: ScrollParams) -> str:
