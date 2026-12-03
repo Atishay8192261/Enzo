@@ -415,6 +415,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   rebuilds `use_skill`; `Coach` notes via `service.add_message_notes`; `save_playbook` (toolbox "playbooks") always asks with
   the diff; `read_document(private=)` and `shell_tools`/`code_tools(private=)` keep the settings folder out of reach;
   `ENZO_NO_EDITOR` stops `/playbooks/{name}/open` opening an editor. Tests sharing the DB use unique ask words.
+- Cards hide null arguments and, via a params classmethod `shown_fields(arguments)`, fields that do not apply (a page watch
+  has no GitHub fields). Terminal replies: `linksOutOfTables` (links.ts) numbers long links in table rows and lists them
+  under the table. A `Picker`'s `onLeave` gives typed text back to the input (`Prompt` `restore` / `onRestored`).
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
