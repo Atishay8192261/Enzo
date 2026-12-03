@@ -573,6 +573,39 @@ describe("the feed (spec §10.1)", () => {
     expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
   });
 
+  it("picking an item of the chat already open shows it there, with no step back", async () => {
+    const here: FeedItem = { ...reminder, conversation_id: "c1" };
+    const feed = vi.fn(async () => feedOf([here]));
+    let delivered = false; // the reminder arrives after the chat opened
+    const conversationScheduled = vi.fn(async () =>
+      delivered
+        ? [
+            {
+              kind: "reminder" as const,
+              task: null,
+              text: "Water the plants",
+              due_at: here.at,
+              delivered_at: here.at,
+              late: false,
+              after: 0,
+              outcome: "delivered" as const,
+              due: "Thu 09:00",
+              chat_id: null,
+            },
+          ]
+        : [],
+    );
+    render(<App client={client({ feed, conversationScheduled })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    delivered = true;
+    fireEvent.click(await screen.findByRole("button", { name: /^Feed/ }));
+    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
+    await waitFor(() => expect(conversationScheduled).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Water the plants/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+  });
+
   it("keeps what was typed while the first chat was still opening", async () => {
     let opened: () => void = () => {};
     const createConversation = vi.fn(
