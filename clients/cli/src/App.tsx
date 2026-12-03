@@ -288,6 +288,8 @@ export function App({
     google?: GoogleAccess;
   } | null>(null);
   const [picker, setPicker] = useState<PickerKind | "palette" | null>(null);
+  // Text typed into a picker that was meant for the chat goes back to the input (#93).
+  const [restore, setRestore] = useState<{ text: string } | null>(null);
   const [sidebar, setSidebar] = useState<boolean | null>(null); // null: by terminal width
   const [details, setDetails] = useState(true);
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
@@ -1091,6 +1093,8 @@ export function App({
       images={images}
       canSee={canSeeImages(state)}
       onNotice={(text) => say(text)}
+      restore={restore}
+      onRestored={() => setRestore(null)}
     />
   );
 
@@ -1220,6 +1224,10 @@ export function App({
             title={PICKER_TITLE[picker]}
             choices={choices(picker)}
             onClose={() => setPicker(null)}
+            onLeave={(typed) => {
+              setPicker(null);
+              setRestore({ text: typed });
+            }}
             onPick={(choice) => {
               setPicker(null);
               void runLine(choice.value);

@@ -23,6 +23,7 @@ import {
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  reasonOf,
   resolveChoice,
   type ScheduleClient,
   type TelegramClient,
@@ -914,7 +915,8 @@ async function safely(run: () => Reply | Promise<Reply>): Promise<Reply> {
   try {
     return await run();
   } catch (e: unknown) {
-    return error(e instanceof Error ? e.message : String(e));
+    // The gateway's own words, without "/projects failed: HTTP 422:" (#93).
+    return error(reasonOf(e));
   }
 }
 

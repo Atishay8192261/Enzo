@@ -14,7 +14,7 @@ import type { DeliveredFile, Card as ReplyCard } from "@enzo/sdk";
 import type { SyntaxStyle } from "@opentui/core";
 import { useEffect, useState } from "react";
 import type { Reply } from "./commands.ts";
-import { urlsOnTheirOwnLines } from "./links.ts";
+import { linksOutOfTables, urlsOnTheirOwnLines } from "./links.ts";
 import { COLOR, fg } from "./theme.ts";
 
 /** A command's output, kept in the chat under the command that made it (#36). */
@@ -114,7 +114,7 @@ export function ReplyBlock({
   return (
     <box paddingLeft={2} flexShrink={0} flexDirection="column">
       <markdown
-        content={placeCitations(item.text)}
+        content={linksOutOfTables(placeCitations(item.text))}
         syntaxStyle={markdown}
         conceal
         streaming={streaming}
