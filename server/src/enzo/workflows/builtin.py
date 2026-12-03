@@ -9,8 +9,11 @@ from enzo.workflows.definition import Input, Step, Workflow
 COMPARE_PRODUCTS = Workflow(
     name="compare-products",
     title="Compare products",
-    about="Reads each product page you give it, then compares them side by side.",
-    version=1,
+    about=(
+        "Reads each product page you give it, then compares them side by side: for “compare "
+        "these: <links>”."
+    ),
+    version=2,
     inputs=(
         Input("pages", "the product pages to compare (their links)", many=True, max_items=8),
         Input("wants", "what matters to you, like a budget or a feature", default="nothing given"),
@@ -41,7 +44,8 @@ COMPARE_PRODUCTS = Workflow(
             brief=(
                 "Compare these products for the user. Use only the notes below: each was read "
                 "from its own page.\n\n{steps.read}\n\nWhat matters to the user: {input.wants}\n\n"
-                "Answer with a short table (name, price, in stock, details), then in two lines "
+                "Answer with a short table (name, price, in stock, details; name each product by "
+                "its name, never its link), then in two lines "
                 "which one fits best and why. Name any page that could not be read. Add no facts "
                 "that are not in the notes."
             ),
