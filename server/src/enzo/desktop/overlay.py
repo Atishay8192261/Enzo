@@ -69,7 +69,9 @@ class Overlay:
         self._ring: Rect | None = None
 
     def sign(self, text: str | None) -> None:
-        if text != self._sign:
+        """Sent on every step, even unchanged: it lifts the sign above an app that came up
+        over it (X11 without a window manager stacks a raised app on top)."""
+        if text is not None or self._sign is not None:
             self._sign = text
             self._send({"sign": text})
 
