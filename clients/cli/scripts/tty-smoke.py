@@ -64,6 +64,13 @@ def wait_for(text: str, timeout: float = 20) -> bool:
     return False
 
 
+end = time.time() + 20
+while time.time() < end and not any(t in screen_text() for t in ("Message Enzo", "Set up Enzo")):
+    pump()
+if "Set up Enzo" in screen_text():  # a gateway that never finished the guided setup (ADR 0048)
+    os.write(fd, b"\x1b")  # skip the steps
+    wait_for("Try asking Enzo")
+    os.write(fd, b"\r")  # the chat
 results = {"prompt shown": wait_for("Message Enzo")}
 results["welcome says how to connect"] = wait_for("/login chatgpt")
 print("=== start screen ===\n" + "\n".join(line.rstrip() for line in term.display[:8]), flush=True)
