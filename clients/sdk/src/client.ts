@@ -590,6 +590,27 @@ export interface ApprovalCard {
   always_asks?: string | null;
 }
 
+/** One of the playbooks Enzo follows (ADR 0050): the user's own file, or a built-in default. */
+export interface Playbook {
+  name: string;
+  /** Null when the user's file does not load (see `problem`). */
+  title: string | null;
+  when: string | null;
+  source: "yours" | "built-in";
+  /** The user's file replaces the built-in playbook of the same name. */
+  replaces_builtin: boolean;
+  /** Where the user's file is, as they would type it; null for a built-in. */
+  location: string | null;
+  /** Why the user's file is not followed; null when it is. */
+  problem: string | null;
+}
+
+export interface PlaybookList {
+  /** The user's playbooks folder, as they would type it. */
+  folder: string;
+  playbooks: Playbook[];
+}
+
 /** A kind of action the user approved for this session in one chat (ADR 0049). */
 export interface SessionApproval {
   id: string;
@@ -1139,6 +1160,29 @@ export class GatewayClient {
       `/conversations/${enc(id)}/approvals/${enc(approvalId)}`,
       session ? { approved, scope: "session" } : { approved },
     );
+  }
+
+  /** The playbooks Enzo follows: the user's own over the built-ins (ADR 0050). */
+  playbooks(): Promise<PlaybookList> {
+    return this.#json("GET", "/playbooks") as Promise<PlaybookList>;
+  }
+
+  playbook(name: string): Promise<Playbook & { text: string }> {
+    return this.#json("GET", `/playbooks/${enc(name)}`) as Promise<Playbook & { text: string }>;
+  }
+
+  /** The user's own file for it (a copy of a built-in first), opened in the computer's editor
+   * when there is one. */
+  openPlaybook(name: string): Promise<{ location: string; opened: boolean }> {
+    return this.#json("POST", `/playbooks/${enc(name)}/open`) as Promise<{
+      location: string;
+      opened: boolean;
+    }>;
+  }
+
+  /** Delete the user's own file (a built-in cannot be deleted). */
+  async deletePlaybook(name: string): Promise<void> {
+    await this.#json("DELETE", `/playbooks/${enc(name)}`);
   }
 
   /** What the user approved for this session in this chat, oldest first (ADR 0049). */

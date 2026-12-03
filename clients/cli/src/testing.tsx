@@ -13,6 +13,7 @@ import type {
   MediaClient,
   MemoryClient,
   PeopleClient,
+  PlaybooksClient,
   PrivacyClient,
   ProjectsClient,
   ScheduleClient,
@@ -203,6 +204,7 @@ export function memory(start: string | null = null): ConversationMemory {
 
 export type Client = ChatClient &
   ApprovalsClient &
+  PlaybooksClient &
   AccountsClient &
   ChatsClient &
   MemoryClient &
@@ -430,6 +432,22 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     resume: () => events(),
     decide: mock(async () => {}),
     sessionApprovals: mock(async () => []),
+    playbooks: mock(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
+    playbook: mock(async (name: string) => ({
+      name,
+      title: name,
+      when: null,
+      source: "built-in" as const,
+      replaces_builtin: false,
+      location: null,
+      problem: null,
+      text: "",
+    })),
+    openPlaybook: mock(async (name: string) => ({
+      location: `~/.config/enzo/skills/${name}.md`,
+      opened: false,
+    })),
+    deletePlaybook: mock(async () => {}),
     revokeSessionApproval: mock(async () => {}),
     stop: mock(async () => false),
     ...overrides,
