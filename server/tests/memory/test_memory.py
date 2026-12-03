@@ -114,6 +114,12 @@ async def test_recall_matches_any_word_in_any_form_and_skips_unrelated_messages(
     assert [f.about for f in await memory.recall("what should I get priya for her birthday")] == [
         "Priya"
     ]  # who it is about counts too
+    # A word whose stem stems again ("coffee" is "coffe", once): asked about indirectly (#90).
+    await memory.remember("Favorite coffee is a cortado with whole milk.", kind="preference")
+    for message in ("I'm at a cafe, what coffee should I order?", "Any good coffees nearby?"):
+        assert [f.text for f in await memory.recall(message)] == [
+            "Favorite coffee is a cortado with whole milk."
+        ], message
     assert await memory.recall("What is a mutex?") == []
     assert await memory.recall("hi, how are you?") == []  # only common words
     assert await memory.recall("") == []
