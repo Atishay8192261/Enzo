@@ -415,7 +415,9 @@ export function App({
               onSeen={setUnread}
               onOpen={(id) => {
                 setPanel(null);
-                if (id !== here) leave(() => openChat(id));
+                // The chat already open is read again (what arrived since shows), with no step back.
+                if (id === here) void openChat(id);
+                else leave(() => openChat(id));
               }}
             />
           )}
