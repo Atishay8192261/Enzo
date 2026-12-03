@@ -38,7 +38,7 @@
    it (409).
 5. **API:** `approval_needed` and `pending_approvals` carry `session` (the words, or null) and `always_asks`; `POST
    /conversations/{id}/approvals/{aid}` takes `{"approved": true, "scope": "session"}`; a new SSE event
-   `session_approved` `{id, tool, words}` comes before the step it lets through. Migration 0024 (down_revision 0022;
+   `session_approved` `{id, tool, words}` comes before the step it lets through. Migration 0023 (down_revision 0022;
    0023 may be taken by another branch) adds `approvals.session`, `scope`, `granted_by`.
 6. **Apps.** Terminal: `y` / `s` / `n` + Enter (the `s` line shows the rule, or "not available, always asks (why)"),
    a line "Approved for this session: …" in the chat when made and before each step it lets through, `/approvals`
