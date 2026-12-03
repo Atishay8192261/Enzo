@@ -255,6 +255,8 @@ async def test_some_apps_are_never_driven_whatever_the_user_approves(
         (refused,) = finished(events)
         assert refused.outcome.status == "failed"
         assert why in refused.outcome.result.content
+        # The reply must say why, not only "I couldn't" (#93).
+        assert "Tell the user exactly that reason" in refused.outcome.result.content
         assert not desktops.active(chat)
     finally:
         await desktops.close_all()
