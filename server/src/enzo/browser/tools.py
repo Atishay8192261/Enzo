@@ -35,6 +35,7 @@ from enzo.context import brain_var, conversation_var, current_conversation
 from enzo.images.store import ImageStore
 from enzo.memory.guard import secret_reason
 from enzo.tools.registry import (
+    AlwaysAsks,
     ImageResult,
     Outgoing,
     Prepared,
@@ -290,6 +291,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
                 summary=plain_words(f"Click “{label}” on {s.site}: {why}", 200),
                 detail=detail,
                 ask=True,
+                session=AlwaysAsks(why),
             )
         return Prepared(pinned)
 
@@ -346,6 +348,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
             summary=plain_words(f"Type {what} into “{label}” on {s.site}{enter}: {why}", 200),
             detail=detail,
             ask=True,
+            session=AlwaysAsks(why),
         )
 
     @tool(

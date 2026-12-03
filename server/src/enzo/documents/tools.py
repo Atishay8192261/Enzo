@@ -22,7 +22,7 @@ from enzo.documents.read import READERS, DocumentError, document_text
 from enzo.library import Library
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import Prepared, Tool, plain_words, tool
+from enzo.tools.registry import Prepared, SessionRule, Tool, plain_words, tool
 
 MAX_COLUMNS = 50
 MAX_ROWS = 5_000
@@ -122,7 +122,11 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
         if inside:
             return Prepared(p)
         pinned = p.model_copy(update={"path": str(real)})
-        return Prepared(pinned, ask=True, summary=f"Read {shown(real)} from your computer")
+        # More documents from the same folder are one kind (ADR 0049).
+        rule = SessionRule(f"read\n{real.parent}", f"reading documents in {shown(real.parent)}")
+        return Prepared(
+            pinned, ask=True, summary=f"Read {shown(real)} from your computer", session=rule
+        )
 
     @tool(
         name="read_document",

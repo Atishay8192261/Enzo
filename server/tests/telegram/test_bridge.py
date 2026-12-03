@@ -438,9 +438,30 @@ async def test_approve_for_this_session_from_telegram(store: Store, tmp_path: Pa
         await until(lambda: "Ran it again." in r.fake.texts(OWNER["id"]))
         assert len(r.fake.cards(OWNER["id"])) == cards  # no new card
 
+        # /approvals lists it with a button that stops it.
+        r.fake.says(OWNER, "/approvals")
+        await settled(r)
+        await until(lambda: len(r.fake.cards(OWNER["id"])) > cards)
+        listing, (stop,) = r.fake.cards(OWNER["id"])[-1]
+        assert "Approved for this session" in r.fake.texts(OWNER["id"])[-1]
+        assert stop.startswith("r:rule_")
+        assert len(stop.encode()) <= 64
+        r.fake.presses(STRANGER, listing, stop)  # only the owner stops anything
+        await settled(r)
+        conversation = r.bridge.bot.conversation_id  # type: ignore[union-attr]
+        assert conversation is not None
+        assert len(r.service.grants.of(conversation)) == 1
+        r.fake.presses(OWNER, listing, stop)
+        await settled(r)
+        assert (
+            r.fake.sent("answerCallbackQuery")[-1]["text"] == "Stopped: Enzo asks for that again."
+        )
+        assert r.service.grants.of(conversation) == []
+        cards = len(r.fake.cards(OWNER["id"]))
+
         r.fake.says(OWNER, "push it")
         await settled(r)
         await until(lambda: len(r.fake.cards(OWNER["id"])) > cards)
         _, push = r.fake.cards(OWNER["id"])[-1]
         assert [b.split(":")[1] for b in push] == ["y", "n"]
-        assert "Enzo asks every time for this." in r.fake.texts(OWNER["id"])[-1]
+        assert "it always asks (pushes)" in r.fake.texts(OWNER["id"])[-1]

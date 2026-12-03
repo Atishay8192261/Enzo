@@ -11,8 +11,8 @@ from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.privacy.check import Verdict
 from enzo.tools import ToolRegistry
-from enzo.tools.registry import Outgoing
-from enzo.tools.risky import always_asks
+from enzo.tools.registry import AlwaysAsks, Outgoing, SessionRule
+from enzo.tools.risky import always_asks, risk
 from enzo.tools.shell import command_rule, shell_tools
 from tests.agent.test_loop import run
 
@@ -52,21 +52,29 @@ SAFE = [
 @pytest.mark.parametrize("command", RISKY)
 def test_risky_commands_always_ask(command: str) -> None:
     assert always_asks(command)
-    assert command_rule(command, Path("/work")) is None
+    assert command_rule(command, Path("/work")) == AlwaysAsks(risk(command) or "")
+    assert risk(command) in {
+        "deletes",
+        "sends something",
+        "pushes",
+        "merges",
+        "publishes",
+        "runs as another user",
+    }
 
 
 @pytest.mark.parametrize("command", SAFE)
 def test_other_commands_can_be_approved_for_the_session(command: str) -> None:
     assert not always_asks(command)
     rule = command_rule(command, Path("/work"))
-    assert rule is not None
+    assert isinstance(rule, SessionRule)
     assert rule.words == f"{command} in /work"
     # The exact text in the exact folder: another folder or another command is another kind.
     other = command_rule(command, Path("/elsewhere"))
-    assert other is not None
+    assert isinstance(other, SessionRule)
     assert other.key != rule.key
     changed = command_rule(command + " -x", Path("/work"))
-    assert changed is not None
+    assert isinstance(changed, SessionRule)
     assert changed.key != rule.key
 
 
@@ -84,7 +92,7 @@ def call(cid: str, command: str) -> ToolCall:
 async def test_a_session_rule_lets_the_same_command_through(tmp_path: Path) -> None:
     registry = ToolRegistry(shell_tools(tmp_path))
     rule = command_rule("echo hi", tmp_path)
-    assert rule is not None
+    assert isinstance(rule, SessionRule)
     brain = ScriptedBrain(
         [Message.assistant(tool_calls=(call("a", "echo hi"),)), Message.assistant("ok")]
     )
@@ -98,7 +106,7 @@ async def test_a_session_rule_lets_the_same_command_through(tmp_path: Path) -> N
 async def test_what_the_privacy_check_flags_always_asks(tmp_path: Path) -> None:
     registry = ToolRegistry(shell_tools(tmp_path))
     rule = command_rule("echo hi", tmp_path)
-    assert rule is not None
+    assert isinstance(rule, SessionRule)
     brain = ScriptedBrain([Message.assistant(tool_calls=(call("b", "echo hi"),))])
     events, out = await run(brain, registry, granted={rule.key}, privacy=Flags())
     assert out.stop == "approval_pending"

@@ -85,6 +85,7 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "c"})).text)
         (push,) = [d for k, d in got if k == "approval_needed"]
         assert push["session"] is None
+        assert push["always_asks"] == "pushes"
         r = await c.post(
             f"/conversations/{cid}/approvals/{push['id']}",
             json={"approved": True, "scope": "session"},
@@ -120,7 +121,11 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         True,
     )
     assert rows["s2"].id != rows["s1"].id  # ADR 0014: one approval per request
-    assert (rows["s3"].scope, rows["s3"].approved, rows["s3"].session) == ("once", False, None)
+    assert (rows["s3"].scope, rows["s3"].approved, rows["s3"].session) == (
+        "once",
+        False,
+        {"always": "pushes"},
+    )
 
 
 async def test_a_deleted_chat_ends_its_session_approvals(store: Store, tmp_path: Path) -> None:

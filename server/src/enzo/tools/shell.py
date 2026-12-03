@@ -23,8 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import Outgoing, SessionRule, Tool, tool
-from enzo.tools.risky import always_asks
+from enzo.tools.registry import AlwaysAsks, Outgoing, SessionRule, Tool, tool
+from enzo.tools.risky import risk
 
 #: Settings a command may see from the gateway's environment; everything else stays out.
 PASSED_ENV = (
@@ -84,7 +84,7 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
     """``run_command``, confined to the Enzo folder at ``root``."""
     workspace = Workspace(root)
 
-    def same_command(params: ShellParams) -> SessionRule | None:
+    def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
         """The exact same command in the same folder (ADR 0049)."""
         try:
             folder = workspace.resolve(params.folder, folder_ok=True)
@@ -119,12 +119,12 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
     return [run_command]
 
 
-def command_rule(command: str, folder: Path) -> SessionRule | None:
+def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:
     """What approving ``command`` for the session covers: that exact text in that folder, never a
     command that deletes, sends, pushes, merges or publishes (it asks every time, ADR 0049)."""
     text = command.strip()
-    if always_asks(text):
-        return None
+    if why := risk(text):
+        return AlwaysAsks(why)
     first = text.splitlines()[0][:120] if text else ""
     return SessionRule(key=f"command\n{folder}\n{text}", words=f"{first} in {shown(folder)}")
 

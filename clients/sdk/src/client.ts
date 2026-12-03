@@ -584,6 +584,18 @@ export interface ApprovalCard {
   detail: string | null;
   /** Private details the action includes, one plain line each (ADR 0029). */
   privacy?: string[];
+  /** What "Approve for this session" also covers; null: it asks every time (ADR 0049). */
+  session?: string | null;
+  /** When `session` is null: why it always asks ("deletes"). */
+  always_asks?: string | null;
+}
+
+/** A kind of action the user approved for this session in one chat (ADR 0049). */
+export interface SessionApproval {
+  id: string;
+  /** The kind, in plain words: "pytest in ~/code/calc". */
+  words: string;
+  since: string;
 }
 
 /** A code project folder the user lets Enzo work in (ADR 0041). */
@@ -1150,10 +1162,25 @@ export class GatewayClient {
     return out.stopping;
   }
 
-  async decide(id: string, approvalId: string, approved: boolean): Promise<void> {
-    await this.#json("POST", `/conversations/${enc(id)}/approvals/${enc(approvalId)}`, {
-      approved,
-    });
+  /** `session`: approve this and the same kind of action in this chat for the session (ADR 0049). */
+  async decide(id: string, approvalId: string, approved: boolean, session = false): Promise<void> {
+    await this.#json(
+      "POST",
+      `/conversations/${enc(id)}/approvals/${enc(approvalId)}`,
+      session ? { approved, scope: "session" } : { approved },
+    );
+  }
+
+  /** What the user approved for this session in this chat, oldest first (ADR 0049). */
+  sessionApprovals(id: string): Promise<SessionApproval[]> {
+    return this.#json("GET", `/conversations/${enc(id)}/session-approvals`) as Promise<
+      SessionApproval[]
+    >;
+  }
+
+  /** Stop one: Enzo asks for that kind of action again. */
+  async revokeSessionApproval(id: string, approvalId: string): Promise<void> {
+    await this.#json("DELETE", `/conversations/${enc(id)}/session-approvals/${enc(approvalId)}`);
   }
 
   connections(): Promise<ProviderConnection[]> {

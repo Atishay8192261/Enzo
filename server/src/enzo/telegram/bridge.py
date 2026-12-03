@@ -92,6 +92,7 @@ HELD_TTL_S = 3600
 COMMANDS = [
     ("new", "Start a fresh chat with Enzo"),
     ("stop", "Stop the reply Enzo is writing"),
+    ("approvals", "What you approved for this session"),
     ("help", "What Enzo can do here"),
 ]
 
@@ -104,6 +105,7 @@ HELP = (
     "Write to Enzo here as you would in the app: same memories, goals and people.\n"
     "• /new starts a fresh chat\n"
     "• /stop stops a reply\n"
+    "• /approvals shows what you approved for this session, to stop it\n"
     "• Send a photo to show Enzo something.\n"
     "When Enzo needs your yes, it asks here with buttons."
 )
@@ -383,6 +385,9 @@ class Telegram:
         if not group and command == "new":
             await self._new_chat(m.chat.id)
             return
+        if not group and command == "approvals":
+            await self._approvals(m.chat.id)
+            return
         self._spawn(self._in_order(m.chat.id, lambda: self._turn(m, group=group)))
 
     async def _turn(self, m: Message, *, group: bool) -> None:
@@ -580,7 +585,8 @@ class Telegram:
             )
             row.append(("For this session", f"a:s:{r.id}:{key}"))
         else:
-            parts.append("<i>Enzo asks every time for this.</i>")
+            why = html.escape(r.always or "")
+            parts.append(f"<i>No “For this session” here: it always asks ({why}).</i>")
         row.append(("Decline", f"a:n:{r.id}:{key}"))
         await self._say(owner, "\n".join(p for p in parts if p), html_=True, buttons=[row])
 
@@ -601,6 +607,8 @@ class Telegram:
             said = await self._decide(data)
         elif data.startswith("p:"):
             said = await self._post_held(data)
+        elif data.startswith("r:"):
+            said = self._revoke(data)
         else:
             said = "That button is no longer in use."
         with contextlib.suppress(TelegramError):
@@ -632,6 +640,33 @@ class Telegram:
         if grant is not None:
             return f"Approved for this session: {plain(grant.rule.words, 150)}."
         return "Yes: going ahead." if approved else "No: Enzo won't do it."
+
+    async def _approvals(self, chat_id: int) -> None:
+        """What the owner approved for this session in this chat, each with a button to stop it
+        (ADR 0049)."""
+        bot = self.bot
+        conversation = bot.conversation_id if bot else None
+        grants = self._service.grants.of(conversation) if conversation else []
+        if conversation is None or not grants:
+            await self._say(
+                chat_id, "Nothing is approved for this session here: Enzo asks before each action."
+            )
+            return
+        key = _key(conversation)
+        lines = [f"{i}. {html.escape(plain(g.rule.words, 200))}" for i, g in enumerate(grants, 1)]
+        await self._say(
+            chat_id,
+            "<b>Approved for this session</b> (until Enzo restarts):\n" + "\n".join(lines),
+            html_=True,
+            buttons=[[(f"Stop {i}", f"r:{g.id}:{key}")] for i, g in enumerate(grants, 1)],
+        )
+
+    def _revoke(self, data: str) -> str:
+        parts = data.split(":")
+        conversation = _unkey(parts[2]) if len(parts) == 3 else None
+        if conversation is None or self._service.grants.revoke(conversation, parts[1]) is None:
+            return "That is no longer approved."
+        return "Stopped: Enzo asks for that again."
 
     async def _resume(self, chat_id: int, conversation: uuid.UUID) -> None:
         try:
