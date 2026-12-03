@@ -47,7 +47,8 @@ export function urlsOnTheirOwnLines(
 const TITLED = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
 const BARE = /(?<![(\w])https?:\/\/(?:[^\s|()`]|\([^\s|()`]*\))+/g;
 const FENCE = /^\s*(`{3,}|~{3,})/;
-const CODE = /(`[^`]*`)/; // split keeps code spans at odd places
+// One pass, whole links first: a link's title may hold code; a code span alone is left as is.
+const PIECE = new RegExp(`${TITLED.source}|\`[^\`]*\`|${BARE.source}`, "g");
 
 /**
  * Moves long links out of table rows (#93): a table cell has no room for a line of its own, so a
@@ -69,23 +70,20 @@ export function linksOutOfTables(markdown: string): string {
     listed.push(`${n}. ${url}`);
     return `[${n}]`;
   };
-  const links = (text: string) =>
-    text
-      .replace(TITLED, (whole, title: string, url: string) =>
-        url.length >= LONG_URL ? `${title} ${number(url)}` : whole,
-      )
-      .replace(BARE, (url) => (url.length >= LONG_URL ? number(url) : url));
+  const links = (row: string) =>
+    row.replace(PIECE, (whole, title?: string, url?: string) => {
+      if (title !== undefined && url !== undefined) {
+        return url.length >= LONG_URL ? `${title} ${number(url)}` : whole;
+      }
+      if (whole.startsWith("`")) return whole; // code
+      return whole.length >= LONG_URL ? number(whole) : whole;
+    });
   for (const line of markdown.split("\n")) {
     const mark = FENCE.exec(line)?.[1];
     if (mark && (fence === null || (mark[0] === fence[0] && mark.length >= fence.length))) {
       fence = fence === null ? mark : null;
     } else if (fence === null && line.trimStart().startsWith("|")) {
-      out.push(
-        line
-          .split(CODE)
-          .map((part, i) => (i % 2 === 1 ? part : links(part)))
-          .join(""),
-      );
+      out.push(links(line));
       continue;
     }
     flush();
