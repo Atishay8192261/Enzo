@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from enzo import cli
+from enzo import __version__, cli
 from enzo.semantic import MINILM, LocalEmbedder, ModelError
 from enzo.semantic.model import ModelFile, ModelSpec, fetch, installed, verify
 
@@ -49,12 +49,71 @@ def serving(body: bytes, status: int = 200) -> tuple[httpx2.Client, list[str]]:
     return httpx2.Client(transport=httpx2.MockTransport(handler)), asked
 
 
+RELEASE = f"https://github.com/Atishay8192261/Enzo/releases/download/v{__version__}/"
+
+
+def by_host(answers: dict[str, tuple[int, bytes]]) -> tuple[httpx2.Client, list[str]]:
+    """Each host answers its own way (status, body); any other host is unreachable."""
+    asked: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        asked.append(str(request.url))
+        if request.url.host not in answers:
+            raise httpx2.ConnectError("unreachable", request=request)
+        status, body = answers[request.url.host]
+        return httpx2.Response(status, content=body)
+
+    return httpx2.Client(transport=httpx2.MockTransport(handler)), asked
+
+
+def test_enzos_own_release_is_tried_first(tmp_path: Path) -> None:
+    body = archive(FILES)
+    spec = spec_for(body)
+    http, asked = by_host({"github.com": (200, body)})
+    fetch(tmp_path, spec, http)
+    assert asked == [f"{RELEASE}enzo-model-all-MiniLM-L6-v2-7dbbc90.tar.gz"]
+    assert installed(tmp_path, spec)
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        (404, b"Not Found"),  # a release made before the model was attached
+        (200, archive({**FILES, "onnx/model.onnx": b"other weights"})),  # not the pinned bytes
+        None,  # GitHub unreachable
+    ],
+)
+def test_the_source_is_tried_when_the_release_does_not_give_the_pinned_model(
+    tmp_path: Path, release: tuple[int, bytes] | None
+) -> None:
+    body = archive(FILES)
+    spec = spec_for(body)
+    answers = {"chroma-onnx-models.s3.amazonaws.com": (200, body)}
+    if release is not None:
+        answers["github.com"] = release
+    http, asked = by_host(answers)
+    fetch(tmp_path, spec, http)
+    assert asked == [f"{RELEASE}{spec.asset}", spec.url]
+    assert (tmp_path / spec.name / "model.onnx").read_bytes() == FILES["onnx/model.onnx"]
+    verify(tmp_path, spec)
+
+
+def test_a_mirror_of_enzos_releases_is_used_like_the_terminal_apps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = archive(FILES)
+    monkeypatch.setenv("ENZO_RELEASE_BASE", "http://127.0.0.1:8899/")
+    http, asked = by_host({"127.0.0.1": (200, body)})
+    fetch(tmp_path, spec_for(body), http)
+    assert asked == [f"http://127.0.0.1:8899/v{__version__}/{MINILM.asset}"]
+
+
 def test_the_model_is_downloaded_checked_and_kept_whole(tmp_path: Path) -> None:
     body = archive(FILES)
     spec = spec_for(body)
     http, asked = serving(body)
     fetch(tmp_path, spec, http)
-    assert asked == [spec.url]
+    assert asked == [f"{RELEASE}{spec.asset}"]
     folder = tmp_path / spec.name
     assert sorted(p.name for p in folder.iterdir()) == ["model.onnx", "tokenizer.json"]
     assert (folder / "model.onnx").read_bytes() == FILES["onnx/model.onnx"]

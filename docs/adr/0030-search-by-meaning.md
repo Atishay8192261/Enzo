@@ -35,6 +35,10 @@ matched (a theatre note answered a plane-seat question). Past chats could not be
    in the background, into `~/.local/share/enzo/models/` (0700). The archive's SHA-256 must match,
    only the two named files are taken from it (never the archive's own paths), each is checked
    again, on every load too. `ENZO_EMBEDDING_MODEL_URL` points at a mirror; the pin still decides.
+   Since ADR 0048 (decision 2026-12-03) Enzo's own GitHub release carries the same archive
+   (`enzo-model-all-MiniLM-L6-v2-7dbbc90.tar.gz`, attached by the release workflow after it checks
+   every pinned hash): Enzo tries `v<its version>` first (`ENZO_RELEASE_BASE` mirrors it, like the
+   terminal app) and the source second; the same hashes decide either way.
    Until it is ready (or where ONNX Runtime has no build), Enzo searches by words exactly as before.
 3. **What is chunked** (`chunks`, migration 0013, one table): current memories (one each; Memory.md
    is the same rows, read back before each search, ADR 0023), goals (title, status, due, steps),

@@ -7,9 +7,14 @@ the terminal app (ADR 0016). Only the two files Enzo runs are kept, each checked
 The archive is the ONNX export of sentence-transformers/all-MiniLM-L6-v2 (revision 7dbbc90,
 Apache-2.0) that Chroma publishes for its own default embedding function; the archive's hash is
 the one pinned in chromadb 1.5.9's source (``onnx_mini_lm_l6_v2.py``, read 2026-11-26).
+
+Enzo's own GitHub release carries the same archive (the release workflow downloads it from the
+source and checks every pinned hash first, ADR 0048): Enzo tries its release first and the
+source second, and the same hashes decide either way.
 """
 
 import hashlib
+import logging
 import os
 import tarfile
 import tempfile
@@ -18,10 +23,14 @@ from pathlib import Path
 
 import httpx2
 
+from enzo import __version__
 from enzo.paths import private_dir
+from enzo.tui import REPO
 
 #: Points at a mirror of the archive (or a local copy). Safe: the pinned hash must still match.
 URL_OVERRIDE = "ENZO_EMBEDDING_MODEL_URL"
+
+log = logging.getLogger("enzo.semantic")
 
 
 class ModelError(Exception):
@@ -74,6 +83,11 @@ class ModelSpec:
     def id(self) -> str:
         """Stored with every vector: a different model (or revision) means embedding again."""
         return f"{self.name}@{self.revision}"
+
+    @property
+    def asset(self) -> str:
+        """The archive's name in Enzo's GitHub release."""
+        return f"enzo-model-{self.name}-{self.revision}.tar.gz"
 
 
 MINILM = ModelSpec(
@@ -130,13 +144,35 @@ def verify(models: Path, spec: ModelSpec) -> None:
             raise ModelError(msg)
 
 
+def sources(spec: ModelSpec) -> list[str]:
+    """Where to download the archive from, in order: Enzo's own release for this version, then
+    the source. ``ENZO_EMBEDDING_MODEL_URL`` replaces both; ``ENZO_RELEASE_BASE`` points at a
+    mirror of Enzo's releases (like the terminal app's download)."""
+    if override := os.environ.get(URL_OVERRIDE):
+        return [override]
+    base = os.environ.get("ENZO_RELEASE_BASE") or f"https://github.com/{REPO}/releases/download"
+    return [f"{base.rstrip('/')}/v{__version__}/{spec.asset}", spec.url]
+
+
 def fetch(models: Path, spec: ModelSpec, http: httpx2.Client) -> None:
     """Download the archive, check it, and keep the model's files (each checked again).
 
+    Each source in turn until one gives the pinned bytes; the last one's failure is raised.
     Blocking: run it in a thread. Nothing is kept from a download that does not match.
     """
+    *first, last = sources(spec)
+    for url in first:
+        try:
+            _fetch_from(url, models, spec, http)
+        except (ModelError, httpx2.HTTPError) as exc:
+            log.info("semantic.model_source_failed", extra={"host": _host(url), "reason": str(exc)})
+        else:
+            return
+    _fetch_from(last, models, spec, http)
+
+
+def _fetch_from(url: str, models: Path, spec: ModelSpec, http: httpx2.Client) -> None:
     folder = private_dir(folder_for(private_dir(models), spec))
-    url = os.environ.get(URL_OVERRIDE) or spec.url
     fd, archive = tempfile.mkstemp(dir=folder, prefix=".download-", suffix=".tar.gz")
     try:
         digest = hashlib.sha256()

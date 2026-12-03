@@ -3,10 +3,11 @@ name: Release
 # A tag v<version> (matching server/pyproject.toml) releases Enzo:
 #   1. the terminal app is compiled for macOS and Linux, smoke-tested, and the macOS builds signed;
 #      pgvector is built for the bundled Postgres on each platform, portable to any processor;
-#   2. the web app is built;
+#   2. the web app is built; the search-by-meaning model is downloaded from its source and checked
+#      against the hashes Enzo pins (ADR 0048);
 #   3. the Python package `enzo-agent` is built with the web app inside and the SHA-256 of every
 #      terminal-app and pgvector build pinned in it, then installed and checked on Linux and macOS;
-#   4. a GitHub release gets the terminal-app and pgvector builds and install.sh;
+#   4. a GitHub release gets the terminal-app and pgvector builds, the model and install.sh;
 #   5. the package is published to PyPI by trusted publishing (no API token).
 # On pull requests that touch the release, steps 1-3 run as a rehearsal: nothing is published.
 
@@ -26,6 +27,7 @@ on:
       - server/src/enzo/tui.py
       - server/src/enzo/bundled_db.py
       - server/src/enzo/bundled_vector.py
+      - server/src/enzo/semantic/model.py
       - server/uv.lock
   workflow_dispatch:
 
@@ -197,6 +199,25 @@ jobs:
           path: clients/web/dist
           if-no-files-found: error
 
+  model:
+    # Enzo's own copy of the search-by-meaning model (all-MiniLM-L6-v2, ADR 0030): Enzo downloads it
+    # from this release first and from the source second, and the pinned hashes decide either way.
+    name: search model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Download it from its source and check every pinned hash
+        run: uv run --project server python -I .github/release/fetch_model.py dist/model
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: model
+          path: dist/model
+          if-no-files-found: error
+
   package:
     name: python package
     needs: [version, tui, pgvector, web]
@@ -257,7 +278,7 @@ jobs:
 
   rehearse:
     name: install rehearsal (${{ matrix.os }})
-    needs: [version, package]
+    needs: [version, package, model]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -284,6 +305,10 @@ jobs:
           pattern: pgvector-*
           path: mirror/v${{ needs.version.outputs.version }}
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: model
+          path: mirror/v${{ needs.version.outputs.version }}
       - name: Install with install.sh, as a user would (from the built wheel)
         run: ENZO_PACKAGE="$(ls "$PWD"/dist/python/enzo_agent-*.whl)" sh install.sh
       - name: A throwaway vault key for this rehearsal (the same for every start below)
@@ -310,6 +335,21 @@ jobs:
           with httpx2.Client() as http:
               print("terminal app ready:", tui.ensure(data_dir(), http, progress=print))
           PY
+      - name: The search model comes from Enzo's release (the mirror), checked by its pinned hashes
+        run: |
+          ENZO_RELEASE_BASE=http://127.0.0.1:8899 "$(uv tool dir)/enzo-agent/bin/python" - <<'PY'
+          import tempfile
+          from pathlib import Path
+          import httpx2
+          from enzo.semantic.model import MINILM, fetch, verify
+          asked = []
+          with httpx2.Client(event_hooks={"request": [lambda r: asked.append(str(r.url))]}) as http:
+              with tempfile.TemporaryDirectory() as models:
+                  fetch(Path(models), MINILM, http)
+                  verify(Path(models), MINILM)
+          assert len(asked) == 1 and asked[0].startswith("http://127.0.0.1:8899/"), asked
+          print("search model ready from the release:", asked[0])
+          PY
       - name: Offline on the first start, the gateway still starts, with pgvector off (words only)
         run: |
           ENZO_RELEASE_BASE=http://127.0.0.1:9 \
@@ -326,7 +366,7 @@ jobs:
   github-release:
     name: GitHub release
     if: github.ref_type == 'tag'
-    needs: [version, package, rehearse]
+    needs: [version, package, model, rehearse]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -347,6 +387,10 @@ jobs:
           pattern: pgvector-*
           path: dist/pgvector
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: model
+          path: dist/model
       - name: Create the release
         run: |
           cat > notes.md <<EOF
@@ -358,10 +402,11 @@ jobs:
 
           Or with uv: \`uv tool install enzo-agent\`. Then run \`enzo\`.
 
-          The terminal-app and pgvector builds below are fetched by \`enzo\` on first run and
-          checked against the SHA-256 pinned in the enzo-agent ${VERSION} package.
+          The terminal-app and pgvector builds and the search-by-meaning model below are
+          fetched by \`enzo\` on first run and checked against the SHA-256 pinned in the
+          enzo-agent ${VERSION} package.
           EOF
-          gh release create "v$VERSION" dist/tui/* dist/pgvector/* install.sh \
+          gh release create "v$VERSION" dist/tui/* dist/pgvector/* dist/model/* install.sh \
             --repo "$GITHUB_REPOSITORY" --title "Enzo $VERSION" --notes-file notes.md --verify-tag
 
   pypi:
