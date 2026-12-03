@@ -34,7 +34,15 @@ from enzo.browser.sites import allowed, split_site
 from enzo.context import brain_var, conversation_var, current_conversation
 from enzo.images.store import ImageStore
 from enzo.memory.guard import secret_reason
-from enzo.tools.registry import ImageResult, Outgoing, Prepared, Tool, plain_words, tool
+from enzo.tools.registry import (
+    ImageResult,
+    Outgoing,
+    Prepared,
+    SessionRule,
+    Tool,
+    plain_words,
+    tool,
+)
 from enzo.tools.web import address_words, page_name, private_addresses
 
 #: What every task's approval card says Enzo will still ask about.
@@ -159,19 +167,28 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         if urlsplit(args.url).scheme not in ("http", "https") or not allowed(args.url, sites):
             msg = "the first page must be an http(s) address on one of the task's sites"
             raise BrowserToolError(msg)
-        lines = []
+        lines, local = [], []
         for site in sites:
-            local = await _local(site)
-            if local and split_site(site)[1] == browsers.own_port:
+            local.append(await _local(site))
+            if local[-1] and split_site(site)[1] == browsers.own_port:
                 msg = f"{site} is Enzo itself; a browser task never opens Enzo's own gateway"
                 raise BrowserToolError(msg)
             lines.append(
-                f"  {site}" + (" (on this computer or your local network)" if local else "")
+                f"  {site}" + (" (on this computer or your local network)" if local[-1] else "")
             )
         detail = "\n".join(
             ["Sites (and their subdomains):", *lines, f"First page: {args.url}", ASKS_AGAIN]
         )
-        return Prepared(args.model_copy(update={"sites": sites}), detail=detail)
+        # Another task on exactly these sites is the same kind (ADR 0049); its risky steps
+        # (buying, sending, a password, leaving the sites) still ask.
+        session = (
+            None
+            if any(local)
+            else SessionRule(
+                f"browser\n{','.join(sorted(sites))}", f"browser tasks on {', '.join(sites)}"
+            )
+        )
+        return Prepared(args.model_copy(update={"sites": sites}), detail=detail, session=session)
 
     @tool(
         name="browser_start",
@@ -221,6 +238,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
                 + "Approving adds it to this task's sites."
             ),
             ask=True,
+            session=None if local else _site_rule(site),
         )
 
     @tool(
@@ -263,6 +281,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
                 ),
                 detail=f"Link: {element.href}\nApproving adds {leave} to this task's sites.",
                 ask=True,
+                session=None if await _local(leave) else _site_rule(leave),
             )
         if why := click_risk(element):
             detail = _form_detail(element) if element.submits and element.form_fields else None
@@ -562,6 +581,11 @@ def _form_detail(element: Element) -> str:
     """What a form will send, field by field, for the approval card (§12.3, §12.5)."""
     to = element.form_action or element.page_url
     return "\n".join([f"This sends to {page_name(to)}:", *form_lines(element.form_fields)])
+
+
+def _site_rule(site: str) -> SessionRule:
+    """Going to this site from a browser task is one kind (ADR 0049)."""
+    return SessionRule(f"browser-site\n{site}", f"opening pages on {site}")
 
 
 async def _local(site: str) -> bool:

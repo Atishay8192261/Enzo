@@ -144,6 +144,7 @@ class ApprovalRow(Base):
     """The approval record: the only thing that counts as consent (spec §12.2)."""
 
     __tablename__ = "approvals"
+    __table_args__ = (CheckConstraint("scope IN ('once', 'session', 'rule')", name="scope"),)
 
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
@@ -158,10 +159,17 @@ class ApprovalRow(Base):
     detail: Mapped[str | None] = mapped_column(Text)
     #: Private details the card says the action includes ("This includes a health detail: …").
     privacy: Mapped[list[str] | None] = mapped_column(JSONB)
-    #: NULL while waiting; set once, by the user.
+    #: NULL while waiting; set once, by the user (or by their session rule, see ``scope``).
     approved: Mapped[bool | None]
     requested_at: Mapped[datetime] = _created_at()
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: What "Approve for this session" would cover, ``{"key", "words"}`` (ADR 0049); NULL: this
+    #: action asks every time.
+    session: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    #: How it was decided: "once" or "session" by the user on its card, or "rule": without a card,
+    #: by the session rule made on approval ``granted_by``. NULL before ADR 0049.
+    scope: Mapped[str | None] = mapped_column(Text)
+    granted_by: Mapped[str | None] = mapped_column(Text)
 
 
 class CompactionRow(Base):

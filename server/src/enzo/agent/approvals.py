@@ -4,6 +4,10 @@ An approval covers one tool call with one exact set of arguments. If any argumen
 changes, so Enzo asks again. The same action asked for again later is a new request with a new id:
 an earlier yes or no never decides it (ADR 0014). A claim of past consent is not consent: only a
 recorded decision for this id counts.
+
+"Approve for this session" (ADR 0049) keeps that: the user's choice is recorded on this request,
+and it adds an explicit rule for the same kind of action in this chat. A later call the rule
+covers gets its own approval record, decided by that rule and naming the request that made it.
 """
 
 import hashlib
@@ -15,7 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from enzo.brain.models import ToolCall
-from enzo.tools.registry import shown_arguments
+from enzo.tools.registry import SessionRule, shown_arguments
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +39,9 @@ class ApprovalRequest:
     #: The arguments as the card shows them: without Enzo's own pins (§10.3). ``arguments``,
     #: which the id covers and the record keeps, still holds them.
     shown: dict[str, Any] | None = None
+    #: What "Approve for this session" would cover (ADR 0049); None: this action asks every
+    #: time (risky, or it carries a private detail). Not part of the id.
+    session: SessionRule | None = None
 
 
 def approval_request(
@@ -44,6 +51,7 @@ def approval_request(
     detail: str | None = None,
     *,
     privacy: Sequence[str] = (),
+    session: SessionRule | None = None,
 ) -> ApprovalRequest:
     arguments = args.model_dump(mode="json")
     canonical = json.dumps(
@@ -59,4 +67,5 @@ def approval_request(
         detail=detail,
         privacy=tuple(privacy),
         shown=shown_arguments(type(args), arguments),
+        session=session,
     )
