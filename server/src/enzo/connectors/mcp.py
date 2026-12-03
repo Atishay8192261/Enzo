@@ -267,7 +267,10 @@ class McpConnector:
             stop = self._notice_failure(text, seen)
             msg = f"{self.server.label} said: {text[:500]}"
             raise ConnectorError(self._explained(msg, name, arguments), stop=stop)
-        return McpResult(text=text, data=result.structured_content)
+        data = result.structured_content
+        if data is not None and _same_json(text, data):
+            data = None  # GitHub sends its JSON twice: once is enough for the brain (#92)
+        return McpResult(text=text, data=data)
 
     def _explained(self, message: str, name: str, arguments: dict[str, Any]) -> str:
         why = self.server.explain(name, arguments, message) if self.server.explain else None
@@ -412,6 +415,14 @@ def _target(args: dict[str, Any]) -> str:
         if key in args:
             return f"{where} #{args[key]}".strip()
     return where
+
+
+def _same_json(text: str, data: object) -> bool:
+    """The text is exactly the structured data, written as JSON."""
+    try:
+        return bool(json.loads(text) == data)
+    except ValueError:
+        return False
 
 
 def _text(result: types.CallToolResult) -> str:

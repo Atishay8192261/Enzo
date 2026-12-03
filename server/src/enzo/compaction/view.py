@@ -13,15 +13,39 @@ compactions, and reasoning replayed from after a compaction stays valid.
   fail the providers' prefix checks. Their words and tool calls stay exactly as they were.
 - A pasted message longer than the paste limit is replaced by its start and a pointer to the
   stored whole (the same id every time: the text's hash).
+- Old tool results are not repeated (#92): a long result from an earlier turn, and a screen or
+  page view a newer one of the same kind replaced, become a pointer to the stored whole. This is a
+  pure function of the transcript too, so each prompt changes only where a result just retired.
+  Replay data that binds its prefix (Claude's preserved thinking) must never follow a changed
+  message: earlier turns lose their replay data from the first retired result on, and the turn in
+  progress retires nothing while such data follows (its thinking must go back unchanged).
 """
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 
-from enzo.brain.models import Message, NativePart, TextPart
-from enzo.compaction.summary import Summary, render
+from enzo.brain.models import Message, NativePart, TextPart, ToolResult
+from enzo.compaction.summary import Summary, render, unfence
+from enzo.tools.stored import IDS, TOOL_NAME, OutputStore
 
 type Shorten = Callable[[str], str]
+
+#: Providers whose replay data records everything before it: Claude's thinking is checked
+#: against its prefix ("Prefix checks on thinking blocks", platform.claude.com, read 2026-12-03).
+BINDS_PREFIX = frozenset({"anthropic"})
+
+
+@dataclass(frozen=True, slots=True)
+class Retire:
+    """Which old tool results the prompt stops repeating in full (#92)."""
+
+    store: OutputStore
+    #: Shorter results (without images) always stay as they are.
+    chars: int
+    #: Tool name → what its result is a view of ("screen", "browser"): a newer one replaces it.
+    observes: Mapping[str, str] = field(default_factory=dict)
+    #: Tools whose results always stay (they say what is loaded, or read stored text).
+    keep: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,12 +114,14 @@ def build_view(
     *,
     paste_limit: int | None = None,
     shorten: Shorten | None = None,
+    retire: Retire | None = None,
 ) -> list[Message]:
     """The prompt for ``messages`` (instructions + conversation) under ``record``."""
     lead, conversation = split_lead(messages)
     view = list(lead)
     if record is not None:
         view.append(summary_message(record.summary))
+    kept: list[tuple[int, Message]] = []
     for stored, (turn, offset) in zip(conversation, turn_positions(conversation), strict=True):
         message: Message | None = stored
         if record is not None:
@@ -109,8 +135,78 @@ def build_view(
             continue
         if message.role == "user" and shorten is not None and paste_limit is not None:
             message = _shorten_paste(message, paste_limit, shorten)
-        view.append(message)
+        kept.append((turn, message))
+    if retire is not None:
+        kept = _retired(kept, retire)
+    view.extend(m for _, m in kept)
     return view
+
+
+_REPLACED = "An earlier view, replaced by a newer one below, is not repeated."
+_EARLIER = "A result from an earlier message is not repeated."
+
+
+def _retired(kept: list[tuple[int, Message]], retire: Retire) -> list[tuple[int, Message]]:
+    """``kept`` with old tool results as pointers, and replay data dropped where they changed."""
+    latest = kept[-1][0] if kept else 0
+    bound_later = False  # prefix-bound replay data comes later in the turn in progress
+    newer: set[str] = set()  # kinds of view a later result shows
+    out: list[tuple[int, Message]] = []
+    first_change: int | None = None  # in earlier turns, where the prompt first differs
+    for at in range(len(kept) - 1, -1, -1):
+        turn, message = kept[at]
+        if turn == latest and any(
+            isinstance(p, NativePart) and p.provider in BINDS_PREFIX for p in message.parts
+        ):
+            bound_later = True
+        parts = list(message.parts)
+        for i in range(len(parts) - 1, -1, -1):
+            part = parts[i]
+            if not isinstance(part, ToolResult) or part.name in retire.keep:
+                continue
+            kind = retire.observes.get(part.name)
+            big = len(part.content) > retire.chars or bool(part.images)
+            why = None
+            if big and kind is not None and kind in newer:
+                why = _REPLACED
+            elif big and turn < latest:
+                why = _EARLIER
+            if kind is not None:
+                newer.add(kind)
+            if why is not None and (turn < latest or not bound_later):
+                parts[i] = _pointer(part, why, retire.store)
+                if turn < latest:
+                    first_change = at
+        out.append((turn, Message(role=message.role, parts=tuple(parts))))
+    out.reverse()
+    if first_change is None:
+        return out
+    # Thinking recorded after a changed message would fail its prefix check: drop it there.
+    cleaned: list[tuple[int, Message]] = out[:first_change]
+    for turn, message in out[first_change:]:
+        plain = without_replay(message) if turn < latest else message
+        if plain is not None:  # None: there was nothing but replay data in it
+            cleaned.append((turn, plain))
+    return cleaned
+
+
+def _pointer(result: ToolResult, why: str, store: OutputStore) -> ToolResult:
+    """The result as a pointer to its stored whole (already stored if it came in shortened)."""
+    known = IDS.findall(result.content)
+    found = store.find(known[-1]) if known else None
+    if found is None:
+        body, untrusted = unfence(result.content)
+        found = store.keep(body, source=result.name, untrusted=untrusted)
+    text = (
+        f"[{why} Enzo kept it ({found.chars:,} characters) as stored text {found.id}: to read "
+        f'it again, call {TOOL_NAME} with id "{found.id}".]'
+    )
+    if result.images:
+        shown = ", ".join(i.id for i in result.images)
+        text += f" [Its screenshot {shown} is not repeated either: view_image shows it again.]"
+    return ToolResult(
+        call_id=result.call_id, name=result.name, content=text, is_error=result.is_error
+    )
 
 
 def _shorten_paste(message: Message, limit: int, shorten: Shorten) -> Message:

@@ -651,7 +651,11 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             images=(kept.part(),),
         )
 
-    return [*steps, dataclasses.replace(computer_look, needs_vision=True)]
+    # Each step shows the screen as it is now: a newer view replaces the older ones (#92).
+    viewed = [
+        dataclasses.replace(t, observes="screen") if t.returns is ScreenView else t for t in steps
+    ]
+    return [*viewed, dataclasses.replace(computer_look, needs_vision=True, observes="screen")]
 
 
 def changed() -> DesktopError:

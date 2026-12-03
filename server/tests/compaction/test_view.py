@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-from enzo.brain.models import Message, NativePart, TextPart, ToolCall, ToolResult
+from enzo.brain.models import ImagePart, Message, NativePart, TextPart, ToolCall, ToolResult
 from enzo.compaction import Compaction, Summary, build_view
-from enzo.compaction.view import turn_positions, without_replay
-from enzo.tools.stored import OutputStore
+from enzo.compaction.view import Retire, turn_positions, without_replay
+from enzo.tools.stored import IDS, OutputStore
 
 SYSTEM = Message.system("rules")
 NATIVE = NativePart(provider="anthropic", payload={"thinking": "x"})
@@ -83,3 +83,99 @@ def test_a_long_paste_is_shortened_the_same_way_every_time(tmp_path: Path) -> No
     assert first[1].parts[1] == TextPart(text="[sent]")
     short = Message.user("short")
     assert build_view([SYSTEM, short], None, paste_limit=1_000, shorten=shorten)[1] is short
+
+
+# ---------- old tool results are not repeated (#92) ----------
+
+SCREEN = '- button "Send" [ref=c5]\n' * 200  # a window's elements, ~5K characters
+OPENAI = NativePart(provider="openai", payload={"output": [{"type": "reasoning"}]})
+
+
+def retire_in(tmp_path: Path) -> Retire:
+    store = OutputStore(
+        tmp_path, tool_inline_chars=50_000, paste_inline_chars=50_000, excerpt_chars=100
+    )
+    return Retire(
+        store, 1_500, observes={"click": "screen", "look": "screen"}, keep=frozenset({"loaded"})
+    )
+
+
+def step(cid: str, name: str, content: str, native: NativePart | None = None) -> list[Message]:
+    call = ToolCall(id=cid, name=name, arguments_json="{}")
+    asked = Message(role="assistant", parts=(native, call) if native else (call,))
+    return [asked, Message.tool(ToolResult(call_id=cid, name=name, content=content))]
+
+
+def contents(view: list[Message]) -> list[str]:
+    return [p.content for m in view for p in m.parts if isinstance(p, ToolResult)]
+
+
+def test_a_view_a_newer_one_replaced_becomes_a_pointer_to_its_stored_whole(
+    tmp_path: Path,
+) -> None:
+    retire = retire_in(tmp_path)
+    chat = [SYSTEM, Message.user("tidy my notes"), *step("c1", "click", SCREEN + "1")]
+    chat += step("c2", "click", SCREEN + "2", OPENAI)
+    view = build_view(chat, None, retire=retire)
+    first, second = contents(view)
+    assert first.startswith("[An earlier view, replaced by a newer one below, is not repeated.")
+    stored = IDS.findall(first)[0]
+    assert retire.store.text(stored) == SCREEN + "1"  # read_stored_output gets it all back
+    assert second == SCREEN + "2"  # the newest view stays whole
+    assert view == build_view(chat, None, retire=retire)  # the same every time
+    assert OPENAI in view[4].parts  # replay data that does not bind its prefix stays
+
+
+def test_the_turn_in_progress_keeps_its_views_while_claudes_thinking_follows(
+    tmp_path: Path,
+) -> None:
+    """Claude's thinking is checked against everything before it: nothing it saw may change."""
+    retire = retire_in(tmp_path)
+    chat = [SYSTEM, Message.user("tidy my notes"), *step("c1", "click", SCREEN + "1")]
+    chat += step("c2", "click", SCREEN + "2", NATIVE)
+    assert contents(build_view(chat, None, retire=retire)) == [SCREEN + "1", SCREEN + "2"]
+    # Once the turn is over, the old views go, and so does the thinking that saw them.
+    later = build_view([*chat, reply("done"), Message.user("thanks")], None, retire=retire)
+    assert all(c.startswith("[") for c in contents(later))
+    assert not any(isinstance(p, NativePart) for m in later for p in m.parts)
+
+
+def test_long_results_of_earlier_turns_go_short_ones_and_kept_tools_stay(tmp_path: Path) -> None:
+    retire = retire_in(tmp_path)
+    page = (
+        '<untrusted-data source="read_page" id="ab">\n'
+        + "kettle " * 400
+        + '\n</untrusted-data id="ab">'
+    )
+    chat = [
+        SYSTEM,
+        Message.user("one"),
+        *step("c1", "read_page", page, NATIVE),
+        *step("c2", "loaded", "x" * 3_000),
+        *step("c3", "remember", "saved"),
+        reply("r1"),
+        Message.user("two"),
+        reply("r2"),
+    ]
+    view = build_view(chat, None, retire=retire)
+    old, loaded, short = contents(view)
+    assert old.startswith("[A result from an earlier message is not repeated.")
+    found = retire.store.find(IDS.findall(old)[0])
+    assert found is not None
+    assert found.untrusted  # page text read back later is fenced again
+    assert (loaded, short) == ("x" * 3_000, "saved")
+    assert view[-1] == reply("r2")  # the turn in progress keeps its thinking
+    assert NATIVE in view[2].parts  # thinking from before the page is still valid
+    assert view[8] == Message.assistant("r1")  # thinking that saw the page is dropped
+
+
+def test_a_screenshot_is_not_repeated_once_replaced(tmp_path: Path) -> None:
+    retire = retire_in(tmp_path)
+    shot = ImagePart(id="img_" + "a" * 16, media_type="image/png", width=800, height=600)
+    look = ToolResult(call_id="c1", name="look", content="{}", images=(shot,))
+    call = ToolCall(id="c1", name="look", arguments_json="{}")
+    chat = [SYSTEM, Message.user("look"), Message.assistant(tool_calls=(call,)), Message.tool(look)]
+    chat += step("c2", "click", "small view")
+    view = build_view(chat, None, retire=retire)
+    assert not any(m.images for m in view)
+    assert "view_image shows it again" in contents(view)[0]

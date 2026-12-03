@@ -113,14 +113,17 @@ async def test_list_reads_take_githubs_json_arrays() -> None:
     registry = ToolRegistry(await hub.tools())
     branches = await registry.execute(call("github_list_branches", owner="o", repo="r"))
     assert branches.status == "ok", branches.result.content
-    assert '"name":"main"' in branches.result.content
+    assert branches.result.content.count("main") == 1  # #92: GitHub's JSON goes once, not twice
     pulls = await registry.execute(call("github_list_pull_requests", "c2", owner="o", repo="r"))
     assert pulls.status == "ok", pulls.result.content
     files = await registry.execute(call("github_get_file_contents", "c3", owner="o", repo="r"))
     assert files.status == "ok", files.result.content
     assert "README.md" in files.result.content
     result = await hub.call("list_branches", {"owner": "o", "repo": "r"})
-    assert result.payload() == state.branches  # the list itself, not text to re-read
+    assert result.payload() == state.branches
+    assert result.data is None  # the same JSON as the text: sent once (#92)
+    listing = await hub.call("get_file_contents", {"owner": "o", "repo": "r", "path": "/"})
+    assert listing.data == [{"type": "file", "name": "README.md", "path": "README.md", "size": 12}]
 
 
 @pytest.mark.parametrize(

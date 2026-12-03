@@ -73,7 +73,14 @@ def fake_github() -> tuple[MCPServer, State]:
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, title="Get file contents"))
     def get_file_contents(owner: str, repo: str, path: str = "/") -> CallToolResult:
         seen("get_file_contents")
-        return _listed([{"type": "file", "name": "README.md", "path": "README.md", "size": 12}])
+        # A directory: the text holds GitHub's whole entries, the structured list drops their
+        # URLs (pkg/github/repositories.go, read 2026-12-02), so the two differ.
+        entry = {"type": "file", "name": "README.md", "path": "README.md", "size": 12}
+        url = "https://api.github.com/repos/o/r/contents/README.md"
+        whole = [{**entry, "url": url, "git_url": url}]
+        return CallToolResult(
+            content=[TextContent(text=json.dumps(whole))], structured_content=[entry]
+        )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, title="Get my profile"))
     def get_me() -> str:
