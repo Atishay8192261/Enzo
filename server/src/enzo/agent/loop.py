@@ -11,7 +11,15 @@
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Container,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -82,6 +90,14 @@ class ApprovalNeeded:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionApproved:
+    """A call runs without a card: the user approved this kind of action for this session
+    (ADR 0049). Yielded just before it runs, so its record is kept first."""
+
+    request: ApprovalRequest
+
+
+@dataclass(frozen=True, slots=True)
 class TurnOutcome:
     stop: StopReason
     #: The final answer, or an honest report of why the turn stopped.
@@ -115,7 +131,9 @@ type Checkpoint = Callable[[Progress], Awaitable[None]]
 
 
 #: ``Compacted``: older turns were summarized before a brain call (spec §5.2).
-type AgentEvent = TextDelta | ToolStarted | ToolFinished | ApprovalNeeded | Compacted | TurnDone
+type AgentEvent = (
+    TextDelta | ToolStarted | ToolFinished | ApprovalNeeded | SessionApproved | Compacted | TurnDone
+)
 
 
 @dataclass
@@ -170,6 +188,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     privacy: OutboundCheck | None = None,
     declined: Collection[str] = (),
     checkpoint: Checkpoint | None = None,
+    granted: Container[str] = (),
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -183,6 +202,9 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     ``declined``: calls the user said no to; they never run, whatever their check says now.
     ``checkpoint``: awaited after each finished step, while the history is consistent (every call
     answered), so a turn saved there can be resumed from that step.
+    ``granted``: the kinds of action the user approved for this session in this chat (session
+    rule keys, read live: a revoked one stops counting at once). A call of such a kind runs
+    without a card; one that asks every time (risky, or carrying a private detail) never does.
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
@@ -210,16 +232,21 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             gates = dict(
                 zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
             )
-            pending = [
+            asking = [
                 g.request for g in gates.values() if g.request and g.request.id not in decided
             ]
+            covered = [r for r in asking if r.session is not None and r.session.key in granted]
+            pending = [r for r in asking if r not in covered]
             if pending:
                 for request in pending:
                     yield ApprovalNeeded(request)
                 names = ", ".join(r.tool for r in pending)
                 yield turn.done("approval_pending", f"Waiting for your approval: {names}.", pending)
                 return
-            async for event in _execute(offered, unanswered, gates, decided, turn, stop):
+            for request in covered:
+                yield SessionApproved(request)
+            yes = {**decided, **{r.id: True for r in covered}}
+            async for event in _execute(offered, unanswered, gates, yes, turn, stop):
                 yield event
                 if isinstance(event, TurnDone):
                     return
@@ -481,6 +508,7 @@ async def _ask_for(
     """
     tool = registry.get(call.name)
     outward = tool is not None and tool.outbound is not None and privacy is not None
+    session = None
     if tool is None or not (tool.requires_approval or tool.prepare or outward):
         return _Gate(None, call)
     checked = registry.validate(call)
@@ -495,7 +523,7 @@ async def _ask_for(
         except Exception as exc:  # a lookup failed: nothing is asked and nothing runs
             return _Gate(None, call, error=f"{type(exc).__name__}: {exc}")
         args, detail, summary = prepared.args, prepared.detail, prepared.summary
-        ask, sends = ask or prepared.ask, prepared.sends
+        ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
@@ -505,7 +533,12 @@ async def _ask_for(
         return _Gate(None, call)  # runs as prepared, without asking
     if summary is None and tool.summary:
         summary = tool.summary(args)
-    request = approval_request(call, args, summary, detail, privacy=verdict.lines)
+    if session is None and tool.session is not None:
+        session = tool.session(args)
+    # What the privacy check flags always asks: a session approval never covers it (ADR 0049).
+    if verdict.lines:
+        session = None
+    request = approval_request(call, args, summary, detail, privacy=verdict.lines, session=session)
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
 
 

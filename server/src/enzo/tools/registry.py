@@ -94,6 +94,17 @@ class Outgoing:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionRule:
+    """What "Approve for this session" covers (ADR 0049): the same kind of action, in this chat,
+    until the gateway restarts or the chat ends. Two calls are the same kind exactly when their
+    ``key`` is equal; ``words`` names the kind for the card and the chat ("pytest in ~/code/calc").
+    A risky action (sending, paying, deleting, pushing, merging) never has one: it always asks."""
+
+    key: str
+    words: str
+
+
+@dataclass(frozen=True, slots=True)
 class Prepared[P: BaseModel]:
     """A call made exact before it runs or the user is asked (e.g. pinned to a commit)."""
 
@@ -109,6 +120,9 @@ class Prepared[P: BaseModel]:
     #: Text the call also sends that is not in its arguments (a forwarded email's own text),
     #: checked for private details with the call's ``outbound`` text (ADR 0029).
     sends: tuple[Outgoing, ...] = ()
+    #: What approving this call "for this session" would also cover (ADR 0049); None: it asks
+    #: every time.
+    session: SessionRule | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +166,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: Its result is a view of something live ("screen", "browser"): a newer result of the same
     #: kind replaces it, so the prompt stops repeating it (#92).
     observes: str | None = None
+    #: The kind of action a call is, from its (prepared) arguments, for "Approve for this
+    #: session" (ADR 0049); a ``prepare`` step may say it instead. None: it asks every time.
+    session: Callable[[P], SessionRule | None] | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -176,6 +193,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     prepare: Callable[[P], Awaitable[Prepared[P]]] | None = None,
     outbound: Callable[[P], Sequence[Outgoing]] | None = None,
     delivers: Callable[[P], str] | None = None,
+    session: Callable[[P], SessionRule | None] | None = None,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -200,6 +218,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             prepare=prepare,
             outbound=outbound,
             delivers=delivers,
+            session=session,
         )
 
     return wrap

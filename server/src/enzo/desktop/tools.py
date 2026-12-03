@@ -30,7 +30,15 @@ from enzo.desktop.rules import (
 from enzo.desktop.session import DEFAULT_CHARS, Desktops, DesktopTask, ScreenView
 from enzo.images.store import ImageStore
 from enzo.memory.guard import secret_reason
-from enzo.tools.registry import ImageResult, Outgoing, Prepared, Tool, plain_words, tool
+from enzo.tools.registry import (
+    ImageResult,
+    Outgoing,
+    Prepared,
+    SessionRule,
+    Tool,
+    plain_words,
+    tool,
+)
 
 #: What every task's approval card says Enzo will still ask about.
 ASKS_AGAIN = (
@@ -226,7 +234,10 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             names.append(installed)
             lines.append(f"  {installed}" + ("" if app else " (Enzo opens it)"))
         detail = "\n".join(["Apps:", *lines, ASKS_AGAIN])
-        return Prepared(args.model_copy(update={"apps": names}), detail=detail)
+        # Another task in exactly these apps is the same kind (ADR 0049); its irreversible
+        # steps still ask.
+        rule = SessionRule(f"computer\n{','.join(sorted(names))}", f"using {', '.join(names)}")
+        return Prepared(args.model_copy(update={"apps": names}), detail=detail, session=rule)
 
     @tool(
         name="computer_start",

@@ -1,0 +1,47 @@
+# ADR 0049 — Approve for this session
+
+- **Status:** Accepted (2026-12-03), server side. Terminal, web and Telegram third button: see "Not done yet".
+- **Decision by Atishay (2026-12-03):** three choices on every card: Approve once · Approve for this session (the same
+  kind of action) · Decline. Risky actions (sending, payments, deleting, `rm`, `git push`, merges) always ask.
+- **Spec:** §12.2 (only the approval record counts; approval covers the exact action), §12.3. Keeps ADR 0014.
+
+## Decision
+
+1. **A session approval is an explicit rule, not a reused decision.** Picking "Approve for this session" approves that
+   request (its row: `approved`, `scope = 'session'`) and adds a rule for the chat (`enzo.agent.grants.SessionGrants`).
+   The loop (`run_turn(granted=…)`) lets a call through without a card only when its kind is in the chat's rules, read
+   live (a revoke counts from the next call). Each call let through gets its **own** approval row (its own id, which
+   covers its call id as ADR 0014 requires), `scope = 'rule'`, `granted_by` = the card that made the rule, written
+   before the call runs (`SessionApproved` event → `Store.approved_by_rule`). Logs: `approval.session_granted`,
+   `approval.session_used`, `approval.session_revoked`, `approval.session_ended` (ids and tools only, never words).
+2. **"This session"** = this chat, until the user revokes it (`GET/DELETE /conversations/{id}/session-approvals`), the
+   chat is deleted (moved to the trash), or the gateway stops (rules live only in memory; a restart asks again).
+3. **"The same kind"**, per tool (`SessionRule.key`, from `Tool.session` or `Prepared.session`):
+   | Action | Same kind = | Card words |
+   |---|---|---|
+   | `run_command`, `run_in_project` | the exact command text in the exact (resolved) folder | `pytest in ~/code/calc` |
+   | `edit_code`, `write_code_file` | changes to the same file of the same project (each still shows in the step and git diff) | `changes to src/calc.py in ~/code/calc` |
+   | `git_commit` | commits in the same project (local, never pushed) | `commits in ~/code/calc` |
+   | `browser_start` | a browser task on exactly the same sites (not local-network sites) | `browser tasks on shop.example` |
+   | browser leaving the task's sites | opening pages on that site (not local-network sites) | `opening pages on other.example` |
+   | `computer_start` | a computer task in exactly the same apps | `using Notes` |
+   Everything else asks every time: deleting files, scheduling tasks and watches, granting a project, media (spends
+   money), raising the media limit, every connector action (email, calendar, GitHub, all sending or posting), saving
+   playbooks, and the risky browser and computer steps (buying, sending, a password, deleting).
+4. **Risky always asks.** A command that deletes, sends/posts, pushes, pulls/merges, publishes or switches user never
+   gets a rule (`enzo.tools.risky.always_asks`: any word anywhere, also inside a quoted command, naming `rm`, `git push`,
+   `curl`, `mail`, `gh`, `sudo`, `publish`, `--delete`, `--hard` …; errs towards asking). Anything the privacy check
+   flags (ADR 0029) has no rule either. Such a card has no "for this session" choice (`session: null`) and the
+   decision endpoint refuses `scope: "session"` for it (409); the apps say "Enzo asks every time for this".
+5. **API:** `approval_needed` and `pending_approvals` carry `session` (the words, or null); `POST
+   /conversations/{id}/approvals/{aid}` takes `{"approved": true, "scope": "session"}`; a new SSE event
+   `session_approved` `{id, tool, words}` comes before the step it lets through. Migration 0024 (down_revision 0022;
+   0023 may be taken by another branch) adds `approvals.session`, `scope`, `granted_by`.
+6. **Telegram:** a card with a rule gets three buttons, `a:y|s|n:<approval id>:<chat>` (still 64 bytes); the draft
+   says "(approved for this session)" on a step a rule let through.
+
+## Consequences
+
+- A command's text decides; a script it runs can still do anything. The first run always shows the exact text.
+- Not done yet (this branch): terminal (`s` key, `/approvals`) and web (third button, revoke list) clients; Telegram has
+  no `/approvals` (rules end with the gateway, or revoke from the terminal or web).
