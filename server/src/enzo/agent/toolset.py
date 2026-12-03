@@ -1,7 +1,7 @@
 """Enzo's own tools, as one set: the gateway runs them for the user, and `enzo eval` runs the
 same set in a throwaway workspace and database, so the evals measure what users get."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     tavily_key: Callable[[], str | None],
     on_set: Callable[[], None] = lambda: None,
     index: SemanticIndex | None = None,
+    private: Sequence[Path] = (),
 ) -> list[Tool[Any, Any]]:
     """Web, files, commands, playbooks, memory, past chats, scheduling, goals, and people and
     what is tracked with them. Connectors (GitHub, Google) come and go with their accounts.
@@ -52,6 +53,6 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
         ),
         *in_toolbox("goals", goal_tools(goals)),
         *in_toolbox("people", people_tools(people, tracked, on_set=on_set)),
-        *in_toolbox("files", shell_tools(workspace)),
+        *in_toolbox("files", shell_tools(workspace, private=private)),
         *skill_tools(),
     ]

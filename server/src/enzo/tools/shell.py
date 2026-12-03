@@ -14,8 +14,10 @@ command can do anything the user can, so there is no list of "safe" ones. Then i
 import asyncio
 import contextlib
 import os
+import re
 import signal
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import AlwaysAsks, Outgoing, SessionRule, Tool, tool
+from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, tool
 from enzo.tools.risky import risk
 
 #: Settings a command may see from the gateway's environment; everything else stays out.
@@ -80,9 +82,15 @@ class CommandResult(BaseModel):
     took_ms: float
 
 
-def shell_tools(root: Path) -> list[Tool[Any, Any]]:
-    """``run_command``, confined to the Enzo folder at ``root``."""
+def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, Any]]:
+    """``run_command``, confined to the Enzo folder at ``root``. A command that names one of
+    ``private`` (Enzo's own settings, where the user's playbooks are) is refused before anyone is
+    asked (ADR 0050)."""
     workspace = Workspace(root)
+
+    async def check(params: ShellParams) -> Prepared[ShellParams]:
+        refuse_private(params.command, private)
+        return Prepared(params)
 
     def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
         """The exact same command in the same folder (ADR 0049)."""
@@ -108,8 +116,10 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
         activity=_activity,
         outbound=_outbound,
         session=same_command,
+        prepare=check,
     )
     async def run_command(params: ShellParams) -> CommandResult:
+        refuse_private(params.command, private)
         folder = workspace.resolve(params.folder, folder_ok=True)
         if not folder.is_dir():
             msg = f"{params.folder} is not a folder in the Enzo folder"
@@ -117,6 +127,27 @@ def shell_tools(root: Path) -> list[Tool[Any, Any]]:
         return await run(params.command, folder, params.timeout_s)
 
     return [run_command]
+
+
+#: Ways a command names Enzo's own settings folder without its full path.
+_SETTINGS = re.compile(r"\.config/+enzo\b|xdg_config_home", re.IGNORECASE)
+
+
+def refuse_private(command: str, private: Sequence[Path]) -> None:
+    """Refuse a command that names Enzo's own settings folder (the user's playbooks, accounts):
+    by its path, as ``~/.config/enzo``, ``$HOME/.config/enzo``, or through ``XDG_CONFIG_HOME``.
+    Its text is all Enzo can check; the user still sees every command first."""
+    if not private:
+        return
+    text = command.casefold()
+    named = [str(p.expanduser()).casefold() for p in private]
+    named += [shown(p.expanduser()).casefold() for p in private]
+    if _SETTINGS.search(command) or any(n in text for n in named):
+        msg = (
+            "Enzo does not run commands that reach its own settings folder (the user's "
+            "playbooks and accounts). The user edits playbooks with /playbooks."
+        )
+        raise FileToolError(msg)
 
 
 def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:

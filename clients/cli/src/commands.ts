@@ -20,6 +20,7 @@ import {
   type MemoryClient,
   PAIR_CODE,
   type PeopleClient,
+  type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
   resolveChoice,
@@ -37,6 +38,7 @@ import type {
   MemoryList,
   PeopleList,
   Person,
+  PlaybookList,
   PrivacyRule,
   Project,
   Remembered,
@@ -79,11 +81,13 @@ export type PickerKind =
   | "steps"
   | "library"
   | "libitem"
-  | "libremove";
+  | "libremove"
+  | "playbookdelete";
 
 export interface CommandContext {
   client: ChatClient &
     ApprovalsClient &
+    PlaybooksClient &
     AccountsClient &
     MemoryClient &
     ScheduleClient &
@@ -185,6 +189,12 @@ export interface CommandContext {
   removeLibraryItem(): Promise<Reply>;
   /** The user kept it. */
   keepLibraryItem(): void;
+  /** Ask before deleting the user's own playbook. */
+  askDeletePlaybook(name: string): Promise<Reply>;
+  /** Delete the playbook the user just confirmed; null: none was being asked about. */
+  deletePlaybook(): Promise<Reply>;
+  /** The user kept it. */
+  keepPlaybook(): void;
   quit(): void;
 }
 
@@ -553,6 +563,35 @@ const COMMANDS: Record<string, Command> = {
       for (const g of chosen) if (g) await ctx.client.revokeSessionApproval(id, g.id);
       const words = chosen.map((g) => g?.words).join("; ");
       return `Enzo asks again for: ${words}`;
+    },
+  },
+  "/playbooks": {
+    usage: "/playbooks [show <name> | edit <name> | delete <name>]",
+    summary: "the steps Enzo follows for kinds of tasks: yours and the built-in ones",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [verb = "", name = "", ...more] = arg.trim().split(/\s+/);
+      if (!verb) return playbooksReply(await ctx.client.playbooks());
+      if (verb === "delete" && name === "keep" && !more.length) {
+        ctx.keepPlaybook();
+        return null;
+      }
+      if (verb === "delete" && name === "confirm" && !more.length) return ctx.deletePlaybook();
+      if (!["show", "edit", "delete"].includes(verb) || !name || more.length) {
+        return error("Usage: /playbooks [show <name> | edit <name> | delete <name>]");
+      }
+      if (verb === "delete") return ctx.askDeletePlaybook(name);
+      if (verb === "show") {
+        const p = await ctx.client.playbook(name);
+        const where = p.location ? `Yours, in ${p.location}` : "Built in (read-only)";
+        return `${p.title ?? p.name} · ${where}\n\n${p.text.trimEnd()}`;
+      }
+      const opened = await ctx.client.openPlaybook(name);
+      return opened.opened
+        ? `Opened in your editor:\n${opened.location}\nEnzo follows your changes from your next message.`
+        : `Edit it in any text editor:\n${opened.location}\nEnzo follows your changes from your next message.`;
     },
   },
   "/projects": {
@@ -937,6 +976,30 @@ export const ruleLine = (r: PrivacyRule) =>
   `${r.text} (${r.scope === "all" ? "every chat" : "this chat"})`;
 
 /** What /privacy shows: the rules that hold in this chat, what each covers, in whose words. */
+/** The playbooks Enzo follows (ADR 0050): the user's own first, then the built-in ones. */
+export function playbooksReply(list: PlaybookList): Reply {
+  const mine = list.playbooks.filter((p) => p.source === "yours");
+  const builtIn = list.playbooks.filter((p) => p.source === "built-in");
+  const lines = [
+    mine.length
+      ? `Your playbooks (${list.folder}):`
+      : `No playbooks of your own yet (${list.folder}).`,
+  ];
+  for (const p of mine) {
+    const replaces = p.replaces_builtin ? " · replaces the built-in one" : "";
+    lines.push(
+      p.problem ? `• ${p.name}: not followed: ${p.problem}` : `• ${p.name}: ${p.title}${replaces}`,
+    );
+  }
+  lines.push("", "Built in (read-only; edit one to make your own copy):");
+  for (const p of builtIn) lines.push(`• ${p.name}: ${p.title}`);
+  lines.push(
+    "",
+    "/playbooks show <name> · edit <name> · delete <name>. Enzo also offers to save one when you ask for the same thing again and again.",
+  );
+  return lines.join("\n");
+}
+
 /** What the user approved for this session in this chat (ADR 0049), numbered to revoke. */
 export function approvalsReply(all: SessionApproval[]): Reply {
   if (all.length === 0) {
