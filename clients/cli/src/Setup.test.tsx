@@ -10,6 +10,7 @@ import {
   paste,
   press,
   screen,
+  settle,
   telegramOf,
   type,
   until,
@@ -52,7 +53,8 @@ function firstRun(over: Partial<Client> = {}, mac = false) {
   };
   const connect = mock(async (provider: string, _key: string) => {
     connectNow(provider);
-    if (provider === "telegram") bot = telegramOf();
+    // Like the bridge: "connecting" until getMe answers, then the bot has its name.
+    if (provider === "telegram") bot = telegramOf({ state: "connecting", bot: null });
     return { replaced: null };
   });
   const pairTelegram = mock(async (code: string, _zone?: string) => {
@@ -74,7 +76,11 @@ function firstRun(over: Partial<Client> = {}, mac = false) {
       ok: true,
       detail: provider === "google" ? "Gmail works. Google Calendar works." : null,
     }),
-    telegram: async () => bot,
+    telegram: async () => {
+      const now = bot;
+      if (bot.state === "connecting") bot = telegramOf();
+      return now;
+    },
     pairTelegram,
     ...over,
   });
@@ -301,11 +307,21 @@ describe("guided setup (ADR 0048)", () => {
     expect(end).toContain("What needs a reply in my inbox today?");
     expect(end).not.toContain("pull requests"); // GitHub was skipped
     expect(end).toContain("✓ Model");
-    expect(end).toContain("– GitHub");
+    expect(end).toContain("○ GitHub"); // not visited: no mark
     expect(finishSetup).not.toHaveBeenCalled();
     await press(s, "RETURN");
     await until(s, "Message Enzo");
     expect(finishSetup).toHaveBeenCalledTimes(1);
+  });
+
+  it("fits the tour to what was set up before too, even when its step was skipped", async () => {
+    const { client, connectNow } = firstRun();
+    connectNow("github");
+    await using s = await screen(client, { ready: "Set up Enzo", width: 80 });
+    await press(s, "ESCAPE");
+    const end = await until(s, "Try asking Enzo");
+    expect(end).toContain("Are my open pull requests passing CI?");
+    expect(end).not.toContain("inbox");
   });
 
   it("says Enzo cannot reply yet when no model account was connected", async () => {
@@ -324,6 +340,36 @@ describe("guided setup (ADR 0048)", () => {
 
     await using again = await screen(fakeClient(), { setup: "now", ready: "Set up Enzo" });
     await until(again, "Your model account");
+  });
+
+  it("draws no chat before the gateway says whether setup runs (no flash of the chat)", async () => {
+    let answer: (s: { done: boolean; finished_at: string | null; mac: boolean }) => void = () => {};
+    const setup = mock(
+      () => new Promise<Awaited<ReturnType<Client["setup"]>>>((r) => (answer = r)),
+    );
+    await using s = await screen(fakeClient({ setup }), { ready: "" });
+    for (let i = 0; i < 100 && setup.mock.calls.length === 0; i++) await settle(s, 20);
+    await settle(s, 200);
+    expect(s.captureCharFrame()).not.toContain("Message Enzo");
+    answer({ done: false, finished_at: null, mac: false });
+    await until(s, "Your model account");
+  });
+
+  it("leaves the chat as it was: nothing typed in setup lands there, Ctrl+C still clears", async () => {
+    const onQuit = mock(() => {});
+    const { client } = firstRun();
+    await using s = await screen(client, { ready: "Set up Enzo", onQuit });
+    await pick(s, "Skip for now");
+    await pick(s, "Skip"); // search: typed keys must not reach the chat's input
+    await press(s, "ESCAPE");
+    await until(s, "Try asking Enzo");
+    await press(s, "RETURN");
+    await until(s, "❯ Message Enzo");
+    await type(s, "oops");
+    await until(s, "❯ oops");
+    await press(s, "c", { ctrl: true });
+    await until(s, "❯ Message Enzo");
+    expect(onQuit).not.toHaveBeenCalled();
   });
 
   it("moves through choices with the arrows too", async () => {

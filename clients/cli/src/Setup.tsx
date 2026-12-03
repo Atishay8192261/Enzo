@@ -139,7 +139,12 @@ export function Setup({
   const checkBot = async () => {
     busy("Checking your Telegram bot…");
     try {
-      const s = await client.telegram();
+      let s = await client.telegram();
+      // Just connected: the bridge asks Telegram who the bot is (getMe) within a moment.
+      for (let i = 0; i < 20 && s.state === "connecting"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        s = await client.telegram();
+      }
       setBot(s);
       const name = s.bot ?? "your bot";
       if (s.problem) return failed("telegram", `${name}: ${s.problem}`);
@@ -176,7 +181,12 @@ export function Setup({
   // Each step starts by checking what is already set up, with the same checks as /check.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per step, on entering it
   useEffect(() => {
-    if (!step) return;
+    if (!step) {
+      // The tour fits what is connected now, also what was set up before this run.
+      void reload();
+      client.telegram().then(setBot, () => {});
+      return;
+    }
     setNote(null);
     setHint([]);
     setSelected(0);
@@ -405,12 +415,7 @@ export function Setup({
       return;
     }
     if (key.name === "escape") {
-      // Skip the rest: straight to the tour (and the chat).
-      setMarks((m) => {
-        const out = { ...m };
-        for (const s of steps.slice(at)) out[s] = out[s] === "done" ? "done" : "skipped";
-        return out;
-      });
+      // Skip the rest: straight to the tour (and the chat). Steps not visited stay unmarked.
       return setAt(steps.length);
     }
     const count = choices.length;
@@ -454,11 +459,10 @@ export function Setup({
   );
 
   if (!step) {
-    const telegram = marks.telegram === "done" ? bot : null;
     const asks = tour({
-      google: marks.google === "done",
-      github: marks.github === "done",
-      telegram,
+      google: marks.google === "done" || connection("google") !== undefined,
+      github: marks.github === "done" || connection("github") !== undefined,
+      telegram: bot,
       mac: marks.mac === "done",
     });
     const noModel = !modelAccounts(connections).some((c) => c.connected);
