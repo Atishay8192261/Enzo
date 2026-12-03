@@ -173,6 +173,19 @@ export function App({
     if (opened === "")
       setDrafts(({ "": first, ...rest }) => (first ? { ...rest, [here]: first } : rest));
   }
+  // The chats the user left, newest last, so Back reaches each one and the draft left there:
+  // the web app has no chat list, and a chat without a feed item has no other way back.
+  const [trail, setTrail] = useState<string[]>([]);
+  const leave = (open: () => Promise<void>) => {
+    if (here) setTrail((left) => [...left, here]);
+    void open();
+  };
+  const back = () => {
+    const previous = trail.at(-1);
+    if (!previous) return;
+    setTrail((left) => left.slice(0, -1));
+    void openChat(previous);
+  };
   const [imageError, setImageError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
@@ -312,6 +325,20 @@ export function App({
           <h1>Enzo</h1>
         </div>
         <div className="actions">
+          {trail.length > 0 && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              onClick={back}
+              aria-label="Back to the previous chat"
+            >
+              <span className="wide">← Back</span>
+              <span className="narrow" aria-hidden="true">
+                ←
+              </span>
+            </button>
+          )}
           <ModelPicker
             brains={state.brains}
             value={state.brain}
@@ -367,7 +394,7 @@ export function App({
               ⚙
             </span>
           </button>
-          <button type="button" className="ghost" disabled={busy} onClick={() => void newChat()}>
+          <button type="button" className="ghost" disabled={busy} onClick={() => leave(newChat)}>
             New chat
           </button>
         </div>
@@ -388,7 +415,7 @@ export function App({
               onSeen={setUnread}
               onOpen={(id) => {
                 setPanel(null);
-                void openChat(id);
+                if (id !== here) leave(() => openChat(id));
               }}
             />
           )}

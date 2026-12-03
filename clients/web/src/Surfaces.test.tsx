@@ -535,6 +535,44 @@ describe("the feed (spec §10.1)", () => {
     ]);
   });
 
+  it("leads back to a chat the feed never lists, and to its draft", async () => {
+    const feed = vi.fn(async () => feedOf([reminder])); // nothing from "c1"
+    let n = 0;
+    const createConversation = vi.fn(async () => ({
+      id: n++ === 0 ? "c1" : "c-new",
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ feed, createConversation, conversation })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    fireEvent.change(box(), { target: { value: "Half-written note" } });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Feed/ }));
+    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
+    await waitFor(() => expect(box().value).toBe(""));
+    // A new chat from there: Back goes one step at a time.
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
+    await waitFor(() => expect(box().value).toBe("Half-written note"));
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+  });
+
   it("keeps what was typed while the first chat was still opening", async () => {
     let opened: () => void = () => {};
     const createConversation = vi.fn(
