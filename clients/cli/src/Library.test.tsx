@@ -10,6 +10,7 @@ import {
   enter,
   events,
   fakeClient,
+  gone,
   paste,
   press,
   screen,
@@ -60,6 +61,29 @@ describe("/library in the terminal (spec §10.2)", () => {
     await until(s, "Saved a copy of “Trip budget”:");
     expect(file).toHaveBeenCalledWith("trip/budget.csv");
     expect(readFileSync(join(downloads, "budget.csv"), "utf8")).toBe("Item,Cost\r\nHotel,300\r\n");
+  });
+
+  it("typing meant for the chat leaves the picker and lands in the input (#93)", async () => {
+    const library = mock(async () => ({ items: [ITEM], folder: "~/Enzo", by_meaning: true }));
+    const send = sender();
+    await using s = await screen(fakeClient({ library, send }));
+    await enter(s, "/library");
+    await until(s, "Your Library: pick one");
+    await type(s, "remind me at noon");
+    await until(s, "Nothing matches.");
+    await press(s, "RETURN");
+    await gone(s, "Your Library: pick one");
+    expect(await until(s, "remind me at noon")).not.toContain("Nothing matches.");
+    await press(s, "RETURN"); // now it is the chat's: Enter sends it
+    for (let i = 0; i < 100 && send.mock.calls.length === 0; i++) await settle(s, 20);
+    expect(send.mock.calls[0]?.[1]).toBe("remind me at noon");
+
+    await enter(s, "/library");
+    await until(s, "Your Library: pick one");
+    await type(s, "/");
+    await gone(s, "Your Library: pick one");
+    await type(s, "help");
+    await until(s, "/help");
   });
 
   it("removes an item only after a yes", async () => {

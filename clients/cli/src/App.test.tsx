@@ -548,6 +548,20 @@ describe("copying (#35)", () => {
     expect(copied).toEqual([reply, "ls -la"]);
   });
 
+  it("a long link in a table is listed whole under it, never wrapped mid-link (#93)", async () => {
+    const hp = "https://www.hp.com/us-en/shop/pdp/hp-envy-x360-2-in-1-laptop-14";
+    const text = [
+      "| Laptop | Screen | Battery | Price | Link |",
+      "|---|---|---|---|---|",
+      `| HP Envy x360 | 14 inch OLED | 12 hours | $899 | [hp.com](${hp}) |`,
+    ].join("\n");
+    const send = () => events(done({ text }));
+    await using s = await screen(fakeClient({ send }), { width: 90 });
+    await enter(s, "compare");
+    const frame = await until(s, "OLED");
+    expect(lines(frame).some((l) => l.includes(hp))).toBe(true);
+  });
+
   it("selecting text with the mouse copies it", async () => {
     const copied: string[] = [];
     const copy = async (text: string) => {

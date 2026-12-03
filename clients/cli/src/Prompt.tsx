@@ -63,6 +63,11 @@ export interface PromptProps {
   canSee?: boolean;
   /** Tells the user something about an image (it could not be attached, the clipboard has none). */
   onNotice?: (text: string, error?: boolean) => void;
+  /** Text given back to the input (typed into a picker that closed); a new object each time. */
+  restore?: { text: string } | null;
+  /** The restored text is in the input: another input (the chat after the opening screen)
+   * must not take it again. */
+  onRestored?: () => void;
 }
 
 /** Said under the chips when the chat's model cannot see images (issue #53: before sending). */
@@ -77,6 +82,8 @@ export function Prompt({
   images,
   canSee = true,
   onNotice,
+  restore,
+  onRestored,
 }: PromptProps) {
   const renderer = useRenderer();
   const kitty = useKittyKeyboard(renderer);
@@ -105,6 +112,15 @@ export function Prompt({
     input.gotoBufferEnd();
     setText(value);
   };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per text given back
+  useEffect(() => {
+    const input = area.current;
+    if (!restore || !input) return;
+    input.insertText(restore.text);
+    setText(input.plainText);
+    onRestored?.();
+  }, [restore]);
 
   const send = (raw: string) => {
     const message = expand(raw, pastes.current);

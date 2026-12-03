@@ -24,11 +24,15 @@ export function Picker({
   choices,
   onPick,
   onClose,
+  onLeave,
 }: {
   title: string;
   choices: Choice[];
   onPick: (choice: Choice) => void;
   onClose: () => void;
+  /** Typing that is not a filter (a "/command", or Enter on "Nothing matches"): close and give
+   * the text back to the chat input (#93). */
+  onLeave?: (typed: string) => void;
 }) {
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState(0);
@@ -59,6 +63,7 @@ export function Picker({
       key.preventDefault();
       const picked = shown[at];
       if (picked) onPick(picked);
+      else if (filter.trim() && onLeave) onLeave(filter);
     }
   });
 
@@ -82,6 +87,7 @@ export function Picker({
           placeholder="Type to filter"
           placeholderColor={COLOR.faint}
           onInput={(value: string) => {
+            if (value.startsWith("/") && onLeave) return onLeave(value);
             setFilter(value);
             setSelected(0);
           }}

@@ -42,3 +42,45 @@ export function urlsOnTheirOwnLines(
   });
   return out;
 }
+
+const TITLED = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+const BARE = /(?<![(\w])https?:\/\/[^\s|)]+/g;
+
+/**
+ * Moves long links out of table rows (#93): a table cell has no room for a line of its own, so a
+ * long address wraps mid-link there and can be neither clicked nor copied. In the row, a titled
+ * link keeps its title and gets a number ("hp.com/laptops [1]"); a bare address becomes the
+ * number. Under the table, each number is listed with its whole address, one per line.
+ */
+export function linksOutOfTables(markdown: string): string {
+  const out: string[] = [];
+  let listed: string[] = [];
+  let n = 0;
+  let fenced = false;
+  const flush = () => {
+    if (listed.length > 0) out.push("", ...listed, "");
+    listed = [];
+  };
+  const number = (url: string) => {
+    n += 1;
+    listed.push(`${n}. ${url}`);
+    return `[${n}]`;
+  };
+  for (const line of markdown.split("\n")) {
+    if (line.trimStart().startsWith("```")) fenced = !fenced;
+    if (fenced || !line.trimStart().startsWith("|")) {
+      flush();
+      out.push(line);
+      continue;
+    }
+    out.push(
+      line
+        .replace(TITLED, (whole, title: string, url: string) =>
+          url.length >= LONG_URL ? `${title} ${number(url)}` : whole,
+        )
+        .replace(BARE, (url) => (url.length >= LONG_URL ? number(url) : url)),
+    );
+  }
+  flush();
+  return out.join("\n");
+}

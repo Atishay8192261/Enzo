@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { lastCodeBlock } from "./clipboard.ts";
 import { COMMAND_LIST, echoOf } from "./commands.ts";
 import { accountName, suggest } from "./complete.ts";
-import { urlsOnTheirOwnLines } from "./links.ts";
+import { linksOutOfTables, urlsOnTheirOwnLines } from "./links.ts";
 import { expand, normalize, shouldCollapse, tagFor } from "./paste.ts";
 import { BRAINS, CONNECTIONS } from "./testing.tsx";
 
@@ -129,6 +129,51 @@ describe("long links (#56)", () => {
     expect(urlsOnTheirOwnLines(titled)).toEqual(titled);
     const cell = [span("Read "), span(url, true)];
     expect(urlsOnTheirOwnLines(cell, { tableCell: true })).toEqual(cell);
+  });
+});
+
+describe("long links in tables (#93)", () => {
+  const hp = "https://www.hp.com/us-en/shop/pdp/hp-envy-x360-2-in-1-laptop-14";
+  const dell = "https://www.dell.com/en-us/shop/laptops/xps-13/spd/xps-13-9350-laptop";
+
+  it("numbers them in the row and lists each whole address under the table", () => {
+    const md = [
+      "Here is the comparison:",
+      "",
+      "| Laptop | Price | Link |",
+      "|---|---|---|",
+      `| HP Envy | $899 | [hp.com/us-en](${hp}) |`,
+      `| Dell XPS | $999 | ${dell} |`,
+      "",
+      "HP is cheaper.",
+    ].join("\n");
+    expect(linksOutOfTables(md)).toBe(
+      [
+        "Here is the comparison:",
+        "",
+        "| Laptop | Price | Link |",
+        "|---|---|---|",
+        "| HP Envy | $899 | hp.com/us-en [1] |",
+        "| Dell XPS | $999 | [2] |",
+        "",
+        `1. ${hp}`,
+        `2. ${dell}`,
+        "",
+        "",
+        "HP is cheaper.",
+      ].join("\n"),
+    );
+  });
+
+  it("leaves short links, links outside tables and code alone", () => {
+    const md = [
+      `See ${hp} and [docs](${dell}).`,
+      "| a | [x](https://x.ai) |",
+      "```",
+      `| code | ${hp} |`,
+      "```",
+    ].join("\n");
+    expect(linksOutOfTables(md)).toBe(md);
   });
 });
 

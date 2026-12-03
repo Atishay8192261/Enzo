@@ -302,6 +302,19 @@ describe("accounts", () => {
     expect(frame).not.toContain(KEY);
   });
 
+  it("a refused command says why, without the request or its HTTP status (#93)", async () => {
+    const grantProject = mock(() =>
+      Promise.reject(
+        new Error("/projects failed: HTTP 422: Enzo does not work in ~: pick a project folder"),
+      ),
+    );
+    await using s = await screen(fakeClient({ grantProject }));
+    await enter(s, "/projects add ~");
+    const frame = await until(s, "Enzo does not work in ~: pick a project folder");
+    expect(frame).not.toContain("HTTP 422");
+    expect(frame).not.toContain("failed:");
+  });
+
   it("/login google asks for the user's own client file, hidden, then signs in", async () => {
     const SETUP = "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md";
     const FILE =
