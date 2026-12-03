@@ -16,7 +16,13 @@ from typing import Any, Literal
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from enzo.store.schema import MessageRow, WorkflowNoticeRow, WorkflowRunRow, WorkflowStepRow
+from enzo.store.schema import (
+    Conversation,
+    MessageRow,
+    WorkflowNoticeRow,
+    WorkflowRunRow,
+    WorkflowStepRow,
+)
 from enzo.workflows.definition import Inputs, Workflow
 
 type RunStatus = Literal["running", "waiting", "done", "failed", "stopped", "interrupted"]
@@ -385,7 +391,8 @@ class WorkflowStore:
         async with self._sessions() as session:
             rows = await session.scalars(
                 select(WorkflowNoticeRow)
-                .where(WorkflowNoticeRow.kind.not_in(QUIET))
+                .join(Conversation, Conversation.id == WorkflowNoticeRow.conversation_id)
+                .where(WorkflowNoticeRow.kind.not_in(QUIET), Conversation.archived_at.is_(None))
                 .order_by(WorkflowNoticeRow.id.desc())
                 .limit(limit)
             )

@@ -22,7 +22,7 @@ from enzo.context import current_conversation, turn_var
 from enzo.memory.guard import secret_reason
 from enzo.schedule.recurrence import Repeat, describe, next_after, zone
 from enzo.store.links import UnknownPersonError, link_people
-from enzo.store.schema import GoalRow, JobRow, JobRunRow, MessageRow
+from enzo.store.schema import Conversation, GoalRow, JobRow, JobRunRow, MessageRow
 
 log = logging.getLogger("enzo.schedule")
 
@@ -464,7 +464,8 @@ class Schedule:
         query = (
             select(JobRunRow, JobRow)
             .join(JobRow, JobRow.id == JobRunRow.job_id)
-            .where(JobRunRow.outcome != "quiet", JobRunRow.conversation_id.is_not(None))
+            .join(Conversation, Conversation.id == JobRunRow.conversation_id)
+            .where(JobRunRow.outcome != "quiet", Conversation.archived_at.is_(None))
             .order_by(JobRunRow.delivered_at.desc(), JobRunRow.id.desc())
             .limit(limit)
         )

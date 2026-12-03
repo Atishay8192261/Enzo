@@ -29,7 +29,7 @@ from enzo.hooks.rules import Rule, Seen, describe, is_change
 from enzo.hooks.sources import TARGET, PollError, Target, scope_of, where
 from enzo.memory.guard import secret_reason
 from enzo.schedule.recurrence import zone
-from enzo.store.schema import HookEventRow, HookRow, MessageRow
+from enzo.store.schema import Conversation, HookEventRow, HookRow, MessageRow
 from enzo.tools.registry import plain_words
 
 log = logging.getLogger("enzo.hooks")
@@ -565,7 +565,8 @@ class Hooks:
         query = (
             select(HookEventRow, HookRow)
             .join(HookRow, HookRow.id == HookEventRow.hook_id)
-            .where(HookEventRow.state == "done", HookEventRow.conversation_id.is_not(None))
+            .join(Conversation, Conversation.id == HookEventRow.conversation_id)
+            .where(HookEventRow.state == "done", Conversation.archived_at.is_(None))
             .order_by(HookEventRow.delivered_at.desc(), HookEventRow.id.desc())
             .limit(limit)
         )

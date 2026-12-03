@@ -13,7 +13,7 @@ from typing import Literal
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from enzo.store.schema import HelperNoticeRow, HelperRow, MessageRow
+from enzo.store.schema import Conversation, HelperNoticeRow, HelperRow, MessageRow
 
 type Status = Literal["working", "waiting", "done", "failed", "stopped", "interrupted"]
 type Closed = Literal["done", "failed", "stopped", "interrupted"]
@@ -274,7 +274,8 @@ class HelperStore:
             rows = await session.execute(
                 select(HelperNoticeRow, HelperRow.chat_id)
                 .join(HelperRow, HelperRow.id == HelperNoticeRow.helper_id)
-                .where(HelperNoticeRow.kind.not_in(QUIET))
+                .join(Conversation, Conversation.id == HelperNoticeRow.conversation_id)
+                .where(HelperNoticeRow.kind.not_in(QUIET), Conversation.archived_at.is_(None))
                 .order_by(HelperNoticeRow.id.desc())
                 .limit(limit)
             )
