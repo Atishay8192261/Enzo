@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel
 
 from enzo.brain.config import VisionConfig
-from enzo.browser.session import hide_card_numbers
+from enzo.browser.session import WAITING, hide_card_numbers
 from enzo.context import ComputerInUse, Notice, notice_var
 from enzo.desktop.base import (
     App,
@@ -319,6 +319,10 @@ class Desktops:
             return
         if stop == "approval_pending":
             self._close_later(conversation)
+            # The user follows Enzo in the app, not in the chat (#87).
+            task = self._tasks[conversation]
+            app = task.current.name if task.current else "Your computer"
+            await self._notify_user(WAITING, f"{app} · approve or decline in Enzo")
             return
         await self.close(conversation, why="turn ended")
 

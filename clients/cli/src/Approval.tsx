@@ -7,14 +7,23 @@ import {
 } from "@enzo/chat";
 import { COLOR } from "./theme.ts";
 
-/** The exact action waiting for a yes or no, with its exact arguments (spec §12.3). */
-export function ApprovalCard({ approval }: { approval: PendingApproval }) {
+/**
+ * The exact action waiting for a yes or no, with its exact arguments (spec §12.3). `urgent`: in
+ * a browser or computer task, where the user watches the app, the card stands out (#87).
+ */
+export function ApprovalCard({
+  approval,
+  urgent = false,
+}: {
+  approval: PendingApproval;
+  urgent?: boolean;
+}) {
   return (
     <box
       border
-      borderStyle="rounded"
+      borderStyle={urgent ? "double" : "rounded"}
       borderColor={COLOR.warn}
-      title=" Approve this action? "
+      title={urgent ? " Enzo is waiting for your OK " : " Approve this action? "}
       paddingLeft={1}
       paddingRight={1}
       marginTop={1}

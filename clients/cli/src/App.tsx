@@ -192,6 +192,11 @@ export function BrowserSign({ site }: { site: string }) {
   );
 }
 
+/** The terminal's bell: a sound, or a flash or a Dock bounce, as the terminal is set up. */
+function ringBell(): void {
+  process.stdout.write("\x07");
+}
+
 /** Shown while Enzo uses the computer for this chat (ADR 0035): which app, and how to stop it. */
 export function ComputerSign({ app }: { app: string }) {
   return (
@@ -230,6 +235,7 @@ export function App({
   readClipboard = readClipboardImage,
   downloads = downloadsDir,
   setup = "auto",
+  bell = ringBell,
 }: {
   client: ChatClient &
     ApprovalsClient &
@@ -268,6 +274,8 @@ export function App({
   downloads?: () => string;
   /** The guided setup (ADR 0048): `auto` until it was finished once, `now` (`enzo setup`). */
   setup?: "auto" | "now";
+  /** Rings the terminal's bell; tests pass a fake. */
+  bell?: () => void;
 }) {
   const chat = useChat(client, memory, "cli", {
     start,
@@ -327,6 +335,15 @@ export function App({
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const approval = state.approvals[0];
+  // In a browser or computer task the user watches the app, not the chat: a card there rings
+  // the terminal's bell once and stands out (#87).
+  const inTask = state.browser !== null || state.computer !== null;
+  const rung = useRef<string | null>(null);
+  useEffect(() => {
+    if (!approval || !inTask || rung.current === approval.id) return;
+    rung.current = approval.id;
+    bell();
+  }, [approval, inTask, bell]);
   const showSidebar = sidebar ?? width >= SIDEBAR_AUTO_WIDTH;
 
   const say = useCallback((text: string) => {
@@ -1205,7 +1222,7 @@ export function App({
                   ) : null}
                   <box height={1} />
                 </scrollbox>
-                {approval ? <ApprovalCard approval={approval} /> : null}
+                {approval ? <ApprovalCard approval={approval} urgent={inTask} /> : null}
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
                 {banner}

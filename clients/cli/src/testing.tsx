@@ -507,6 +507,8 @@ export interface ScreenOptions {
   downloads?: string;
   /** `enzo setup`: the guided setup even when it was finished before. */
   setup?: "auto" | "now";
+  /** The terminal's bell. */
+  bell?: () => void;
 }
 
 /** The app on a test screen, ready to type into. */
@@ -524,6 +526,7 @@ export async function screen(client: Client, options: ScreenOptions = {}): Promi
       readClipboard={options.readClipboard ?? (async () => null)}
       {...(options.downloads ? { downloads: () => options.downloads as string } : {})}
       {...(options.setup ? { setup: options.setup } : {})}
+      bell={options.bell ?? (() => {})}
     />,
     {
       width: options.width ?? 90,

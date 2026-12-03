@@ -82,6 +82,22 @@ async def paused_on_buy_now(
     return svc, chat
 
 
+async def test_a_card_inside_the_task_reaches_the_user_who_is_watching_the_page(
+    store: Store, browsers: Browsers, shop: Running
+) -> None:
+    # #87: the user follows Enzo in the browser window, not in the chat.
+    said: list[tuple[str, str]] = []
+
+    async def notify(title: str, body: str) -> bool:
+        said.append((title, body))
+        return True
+
+    browsers.notify_user = notify
+    await paused_on_buy_now(store, browsers, shop)
+    site = shop.url.removeprefix("http://")
+    assert said == [("Enzo is waiting for your OK", f"{site} · approve or decline in Enzo")]
+
+
 async def test_esc_closes_a_task_that_waits_for_a_yes(
     store: Store, browsers: Browsers, shop: Running
 ) -> None:

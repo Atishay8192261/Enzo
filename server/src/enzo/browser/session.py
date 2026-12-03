@@ -58,6 +58,7 @@ from enzo.browser.rules import (
 from enzo.browser.sites import allowed, host_words, site_of
 from enzo.context import BrowserInUse, notify
 from enzo.paths import private_dir
+from enzo.schedule.notify import Notify, silent
 from enzo.tools.registry import ToolStoppedError, plain_words
 from enzo.tools.web import private_addresses
 
@@ -65,6 +66,8 @@ log = logging.getLogger("enzo.browser")
 
 #: A task waiting for the user's yes keeps its page this long, then closes.
 IDLE_CLOSE_S = 600.0
+#: The notification when a task stops for the user's yes (#87).
+WAITING = "Enzo is waiting for your OK"
 ACTION_TIMEOUT_MS = 15_000
 NAVIGATION_TIMEOUT_MS = 30_000
 #: After a step, wait this long at most for the page to finish loading what it started.
@@ -525,8 +528,10 @@ class Browsers:
         own_port: int | None = None,
         idle_close_s: float = IDLE_CLOSE_S,
         sandbox: bool | None = None,
+        notify_user: Notify = silent,
     ) -> None:
         self.profile = profile
+        self.notify_user = notify_user
         self._executable = executable
         self._headless = headless
         self._own_port = own_port
@@ -669,6 +674,9 @@ class Browsers:
             return
         if stop == "approval_pending":
             self._close_later(conversation)
+            # The user follows Enzo in the browser window, not in the chat (#87).
+            site = self._sessions[conversation].site
+            await self.notify_user(WAITING, f"{site} · approve or decline in Enzo")
             return
         await self.close(conversation, why="turn ended")
 
