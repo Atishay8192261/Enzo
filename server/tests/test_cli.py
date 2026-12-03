@@ -40,6 +40,7 @@ def started(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
         (["--continue"], ["--continue"]),
         (["chat", "--continue"], ["--continue"]),
         (["chat", "-c"], ["--continue"]),
+        (["setup"], ["--setup"]),  # the guided setup again (ADR 0048)
     ],
 )
 def test_a_new_chat_unless_asked_to_continue(

@@ -699,6 +699,21 @@ export interface ConversationUsage {
   turns: Usage[];
 }
 
+/** The guided first run (ADR 0048): finished once, later starts open the chat. */
+export interface SetupStatus {
+  done: boolean;
+  finished_at: string | null;
+  /** The step for macOS permissions applies (a Mac with desktop control on). */
+  mac: boolean;
+}
+
+/** macOS Screen Recording and Accessibility for Enzo, as `enzo doctor` checks them. */
+export interface DesktopPermissions {
+  ok: boolean;
+  /** Each permission: allowed, or off with where to turn it on. */
+  checks: { ok: boolean; line: string }[];
+}
+
 /** A provider account the user can connect. Never carries the secret. */
 /** Talking to Enzo from Telegram (ADR 0046): the user's own bot and who it answers. */
 export interface TelegramStatus {
@@ -1036,6 +1051,21 @@ export class GatewayClient {
   /** Enzo stops answering the paired Telegram account. */
   unpairTelegram(): Promise<TelegramStatus> {
     return this.#json("DELETE", "/telegram/pairing") as Promise<TelegramStatus>;
+  }
+
+  /** Whether the guided setup was finished on this Enzo. */
+  setup(): Promise<SetupStatus> {
+    return this.#json("GET", "/setup") as Promise<SetupStatus>;
+  }
+
+  /** Remember that the guided setup was finished: later starts open the chat. */
+  finishSetup(): Promise<SetupStatus> {
+    return this.#json("POST", "/setup/done") as Promise<SetupStatus>;
+  }
+
+  /** Check the macOS permissions desktop control needs, in the gateway that will use them. */
+  desktopPermissions(): Promise<DesktopPermissions> {
+    return this.#json("GET", "/setup/desktop") as Promise<DesktopPermissions>;
   }
 
   /** Send reminders and reports to Telegram too, or stop. */
