@@ -6,6 +6,7 @@ import type {
   ChatClient,
   ChatsClient,
   ConversationMemory,
+  FeedClient,
   GoalsClient,
   HelpersClient,
   ImagesClient,
@@ -220,6 +221,7 @@ export type Client = ChatClient &
   TelegramClient &
   ImagesClient &
   LibraryClient &
+  FeedClient &
   SetupClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
@@ -400,6 +402,8 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       stripped: [],
     })),
     library: mock(async () => ({ items: [], folder: "~/Enzo", by_meaning: true })),
+    feed: mock(async () => ({ items: [], unread: 0, seen_at: null })),
+    feedSeen: mock(async () => ({ items: [], unread: 0, seen_at: null })),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");

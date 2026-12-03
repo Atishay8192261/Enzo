@@ -2,6 +2,7 @@
 
 export * from "./accounts.ts";
 export * from "./chat.ts";
+export * from "./feed.ts";
 export * from "./models.ts";
 export * from "./present.ts";
 export * from "./telegram.ts";

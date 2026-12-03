@@ -7,6 +7,9 @@ import {
   type ConversationMemory,
   canSeeImages,
   computerSign,
+  type FeedClient,
+  feedPlace,
+  feedText,
   type GoalsClient,
   type HelpersClient,
   type ImagesClient,
@@ -29,6 +32,7 @@ import {
 } from "@enzo/chat";
 import type {
   ChatSummary,
+  FeedItem,
   GoogleAccess,
   Helper,
   LibraryItem,
@@ -159,6 +163,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   libitem: "What to do with it?",
   libremove: "Move it to the trash?",
   playbookdelete: "Delete this playbook?",
+  feed: "What Enzo did on its own: open one's chat",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -259,6 +264,7 @@ export function App({
     TelegramClient &
     ImagesClient &
     LibraryClient &
+    FeedClient &
     SetupClient;
   memory: ConversationMemory;
   onQuit: () => void;
@@ -326,6 +332,9 @@ export function App({
   // Workflows: the runs to pick from, and the run whose steps are listed.
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [steps, setSteps] = useState<WorkflowRunDetail | null>(null);
+  // /feed: what Enzo did on its own, and how much of it is new (the status bar says so).
+  const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
+  const [unread, setUnread] = useState(0);
   // /library: what it holds (or what matched), the one picked, and the one being removed.
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
@@ -358,6 +367,15 @@ export function App({
   }, []);
   useEffect(() => () => void (flashTimer.current && clearTimeout(flashTimer.current)), []);
 
+  // What is new in the feed: read when the chat opens, when the gateway is back, and on each
+  // live event (a reminder, a report, a helper's news).
+  const loadUnread = useCallback(() => {
+    client.feed().then(
+      (f) => setUnread(f.unread),
+      () => {},
+    );
+  }, [client]);
+
   // Reminders arrive while the app is open (spec §9.3): each shows in the chat on screen. The
   // stream ends when the gateway goes away; it is opened again, waiting longer each time.
   const { reminded, refresh } = chat;
@@ -372,6 +390,7 @@ export function App({
           for await (const event of client.events(stop.signal, () => void refresh())) {
             wait = RETRY_MIN_MS;
             reminded(event);
+            loadUnread();
           }
         } catch {
           // the gateway is down or restarting: try again below
@@ -381,7 +400,7 @@ export function App({
       }
     })();
     return () => stop.abort();
-  }, [client, reminded, refresh]);
+  }, [client, reminded, refresh, loadUnread]);
 
   // Accounts drive the status bar, the opening screen and completion: load them when the chat
   // opens, when the gateway is back, and whenever a command connects or disconnects one.
@@ -392,6 +411,9 @@ export function App({
   useEffect(() => {
     if (opened && state.online) loadAccounts();
   }, [opened, state.online, loadAccounts]);
+  useEffect(() => {
+    if (opened && state.online) loadUnread();
+  }, [opened, state.online, loadUnread]);
   const loadChats = useCallback(() => {
     client.conversations(30).then(setChats, () => {});
   }, [client]);
@@ -673,6 +695,18 @@ export function App({
       setPicker(stopping ? "stoprun" : "runs");
       return null;
     },
+    pickFeed: async () => {
+      const { items } = await client.feed();
+      const [newest] = items;
+      if (!newest) {
+        return "Nothing yet. Reminders, scheduled reports, watches and helpers' results show up here.";
+      }
+      setFeedItems(items);
+      setPicker("feed");
+      const seen = await client.feedSeen(newest.at);
+      setUnread(seen.unread);
+      return null;
+    },
     pickLibrary: async (words) => {
       const { items, folder, by_meaning } = await client.library(words);
       if (items.length === 0) {
@@ -933,6 +967,19 @@ export function App({
   const choices = (kind: PickerKind | "palette"): Choice[] => {
     if (kind === "palette") return PALETTE;
     if (kind === "library") return libraryChoices(libItems);
+    if (kind === "feed") {
+      // The words get the whole width, cut so where and when stay on the line.
+      return feedItems.map((item, i) => {
+        const where = ` · ${feedPlace(item)} · ${ago(item.at)}`;
+        const words = feedText(item);
+        const room = Math.max(12, Math.min(76, width - 4) - 9 - where.length); // the frame, the dot
+        return {
+          label: `${item.new ? "● " : "  "}${words.length > room ? `${words.slice(0, room - 1)}…` : words}${where}`,
+          value: `/open ${item.conversation_id}`,
+          key: String(i),
+        };
+      });
+    }
     if (kind === "libitem") return libPicked ? itemChoices(libPicked) : [];
     if (kind === "playbookdelete") {
       // Keeping it is first: a stray Enter never deletes anything.
@@ -1238,7 +1285,13 @@ export function App({
           </box>
           {showSidebar && !empty ? <Sidebar state={state} connections={connections} /> : null}
         </box>
-        <StatusBar state={state} connections={connections} width={width} flash={flash} />
+        <StatusBar
+          state={state}
+          connections={connections}
+          width={width}
+          flash={flash}
+          unread={unread}
+        />
         {picker ? (
           <Picker
             // A new list starts fresh: nothing typed into the last one carries over.

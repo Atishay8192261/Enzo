@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatSpend,
   formatTokens,
+  unreadWords,
 } from "@enzo/chat";
 import type { ChatSummary, ProviderConnection } from "@enzo/sdk";
 import type { ReactNode } from "react";
@@ -87,15 +88,20 @@ export function StatusBar({
   connections,
   width,
   flash,
+  unread = 0,
 }: {
   state: ChatState;
   connections: ProviderConnection[];
   width: number;
   flash: string | null;
+  /** New items in the feed: said early on the line, so it is the last to be cut. */
+  unread?: number;
 }) {
   const used = describeTotals(state.totals);
+  const fresh = unreadWords(unread);
   const parts: [string, string][] = [
     [modelWords(state), COLOR.accent],
+    ...(fresh ? ([[` · ${fresh} in /feed`, COLOR.warn]] as [string, string][]) : []),
     [` · ${accountWords(connections)}`, COLOR.dim],
     ...(used ? ([[` · this chat: ${used}`, COLOR.dim]] as [string, string][]) : []),
   ];

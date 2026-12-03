@@ -11,6 +11,8 @@ export interface Choice {
   group?: string;
   /** Shown dim: it works only after something else (an account) is connected. */
   muted?: boolean;
+  /** Tells apart choices that run the same command (two feed items open the same chat). */
+  key?: string;
 }
 
 const ROWS = 12;
@@ -98,7 +100,7 @@ export function Picker({
           const on = start + i === at;
           const heading = c.group && c.group !== visible[i - 1]?.group ? c.group : null;
           return (
-            <box key={c.value} flexDirection="column" flexShrink={0}>
+            <box key={c.key ?? c.value} flexDirection="column" flexShrink={0}>
               {heading ? (
                 <text fg={COLOR.dim}>
                   <strong>{heading}</strong>
