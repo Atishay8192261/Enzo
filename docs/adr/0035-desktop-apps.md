@@ -72,6 +72,16 @@
 10. **Privacy:** screenshots go only to the chosen vision model, are kept in the image store with
     provenance (tool, brain, chat), and never logged; typed text passes the outbound check.
 
+11. **Where a click lands (#86):** macOS lists the system's own windows with the apps' (the
+    Dock keeps a layer over the whole screen at level 20; Notification Center, Control Center).
+    Windows of a process that is not an app in the Dock are overlays (`enzo.desktop.mac_windows`,
+    pure and tested with window lists as macOS returns them): clicks and scrolls pass through
+    them (`window_at`), and screenshots ignore an overlay covering the whole screen (smaller ones,
+    a banner, stay black). The menu bar belongs to the app in front. Window bounds, AX positions
+    and Quartz mouse events are all global points (top left of the main display); a screenshot
+    point maps back through the screen's size in points, so the backing scale never enters a
+    click. `desktop.shot` logs the mapping; `desktop.no_window` logs the point and the windows.
+
 ## Limits (honest)
 
 - macOS is verified only against PyObjC's metadata here; the laptop test runs it for real
@@ -82,6 +92,10 @@
 - Apps that share no elements get no refs and no secret masking beyond Enzo's text rules.
 - Only the main display; other windows of an approved app may hold password fields Enzo does not
   black out (only front windows are read). A sandboxed app's Save panel is treated as the app's.
+- Overlays (#86): a click by position on the Dock's icons over an app's window counts as the
+  app's; an overlay that covers the whole screen is not blacked out, so what it draws (if it is
+  Notification Center's, a banner) shows over the task's app. Which overlay macOS 26 puts in
+  front of apps is inferred from the code and the issue, not yet seen in a laptop log.
 - A stop pressed while a card waits ends the task but no open stream hears it until the next turn.
 - Typed text is in the call's arguments (transcript, card details), as with the browser.
 
