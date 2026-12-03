@@ -33,8 +33,12 @@ the `pypi` environment is created on the first release. To approve each publish 
    - It builds the four terminal apps (smoke-tested and signed), the web app and the package.
    - It builds pgvector for the bundled Postgres on each platform without processor-specific flags,
      and checks it there (on Linux also under qemu on older CPUs). See ADR 0016 decision 8.
-   - It rehearses the install on Linux and macOS.
-   - It creates the GitHub release with the binaries and `install.sh`, then publishes to PyPI.
+   - It downloads the search-by-meaning model archive (all-MiniLM-L6-v2, ADR 0030) from its source
+     and checks the archive and each file Enzo keeps against the pinned SHA-256
+     (`.github/release/fetch_model.py`). Enzo downloads it from the release first (ADR 0048).
+   - It rehearses the install on Linux and macOS, including the model download from a mirror.
+   - It creates the GitHub release with the binaries, the model and `install.sh`, then publishes
+     to PyPI.
 
 If any step fails, nothing is published after it. Fix it, delete the tag, and tag again. A version
 that reached PyPI can never be uploaded again: release the next version instead.
@@ -53,7 +57,8 @@ enzo doctor && enzo
 
 Every PR that touches the release (the workflow, `install.sh`, the launcher, the terminal app) runs
 the build and install rehearsal. To try a wheel by hand, point the installer at it and serve the
-terminal-app builds from a folder laid out like the release (`v<version>/enzo-tui-<platform>`):
+terminal-app builds (and the model archive) from a folder laid out like the release
+(`v<version>/enzo-tui-<platform>`, `v<version>/enzo-model-…tar.gz`):
 
 ```bash
 ENZO_PACKAGE=dist/python/enzo_agent-0.1.0-py3-none-any.whl sh install.sh
