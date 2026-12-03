@@ -20,7 +20,7 @@ def told(log: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
-def test_the_helper_hears_each_change_once_and_ends_with_the_task(tmp_path: Path) -> None:
+def test_the_helper_hears_each_sign_each_ring_change_and_ends_with_the_task(tmp_path: Path) -> None:
     log = tmp_path / "told"
     o = overlay("ok", log)
     o.ring(None)
@@ -28,11 +28,13 @@ def test_the_helper_hears_each_change_once_and_ends_with_the_task(tmp_path: Path
         pass
     assert told(log) == []  # nothing to show: no helper started
     o.sign("Enzo is using Notes · esc stops")
-    o.sign("Enzo is using Notes · esc stops")
+    o.sign("Enzo is using Notes · esc stops")  # again: lifts it over an app that came up
+    o.ring(Rect(10, 20, 30, 40))
     o.ring(Rect(10, 20, 30, 40))
     with o.hidden():
         pass
     assert told(log) == [
+        {"sign": "Enzo is using Notes · esc stops"},
         {"sign": "Enzo is using Notes · esc stops"},
         {"ring": [10, 20, 30, 40]},
         {"hidden": True},

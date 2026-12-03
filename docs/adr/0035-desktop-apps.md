@@ -96,7 +96,9 @@
       drawn. macOS: borderless non-activating panels at the status-bar level on every Space,
       ignoring the mouse, kept out of screen sharing; an accessory app, so the window list counts
       them as overlays (#11). X11: override-redirect windows with an empty input shape. They hide
-      while Enzo takes a screenshot (the brain never sees them) and go with the task; all sign
+      while Enzo takes a screenshot and reads the window list (the brain never sees them, and
+      they are never masked as an overlay), come up after the app on each step (above it even
+      with no window manager), and go with the task; all sign
       calls run on the desktop thread, so a step still on its way when the task closed never
       brings them back. A helper that cannot start or stops answering (2 s) is dropped and the
       task goes on: the chat still has the sign.

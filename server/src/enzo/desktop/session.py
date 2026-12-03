@@ -386,8 +386,8 @@ class Desktops:
             app = await self._wait_for(name)
         task.current = app
         task.sign(app.name)
-        await self._show(task, sign=app.name)
         await self.run(lambda b: b.activate(app))
+        await self._show(task, sign=app.name)  # after the app came up, so the sign is above it
         await asyncio.sleep(self._settle_s)
         return app
 
@@ -470,9 +470,11 @@ class Desktops:
         await self.front(task)
 
         def take(b: Backend) -> tuple[Capture, list[Window], set[int], list[Rect]]:
-            with (self._signs or NoSigns()).hidden():  # the brain never sees Enzo's own sign
+            # The brain never sees Enzo's own sign, and the windows are read while it is away
+            # too: macOS lists the sign's panels as overlays, which would be blacked out.
+            with (self._signs or NoSigns()).hidden():
                 capture = b.capture()
-            windows = b.windows()
+                windows = b.windows()
             mine = {a.pid for a in b.apps() if task.approves(a)}
             secret: list[Rect] = []
             for app in b.apps():

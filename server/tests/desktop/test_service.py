@@ -16,7 +16,7 @@ from enzo.agent.loop import ApprovalNeeded, ToolFinished, TurnDone
 from enzo.agent.service import ConversationService, ServiceEvent
 from enzo.brain import Message
 from enzo.context import ComputerInUse, conversation_var
-from enzo.desktop.base import Capture, DesktopError, Rect, Window
+from enzo.desktop.base import App, Capture, DesktopError, Rect, Window
 from enzo.desktop.session import Desktops, DesktopTask
 from enzo.desktop.tools import desktop_tools
 from enzo.gateway.conversations import _sse
@@ -444,7 +444,17 @@ async def test_the_screen_shows_the_app_and_where_enzo_acts_but_never_to_the_bra
         seen.append("capture")
         return real_capture()
 
+    def listed() -> list[Window]:
+        seen.append("windows")
+        return real_windows()
+
+    def activated(app: App) -> None:
+        seen.append("activate")
+        real_activate(app)
+
     real_capture, fake.capture = fake.capture, captured  # type: ignore[method-assign]
+    real_windows, fake.windows = fake.windows, listed  # type: ignore[method-assign]
+    real_activate, fake.activate = fake.activate, activated  # type: ignore[method-assign]
     desktops = Desktops(lambda: fake, visions=[], settle_s=0, signs=signs)
     brain = ScreenBrain(
         [
@@ -460,13 +470,17 @@ async def test_the_screen_shows_the_app_and_where_enzo_acts_but_never_to_the_bra
         steps = await approved(store, svc, chat, await drain(await svc.send(chat, "send it")))
         assert cards(steps)  # Send waits for its yes
         to, send = fake.element("To").rect, fake.element("Send").rect
-        assert seen == ["sign Enzo is using Postbox · esc stops", f"ring {to}"]
+        # The sign comes up after the app, so it is above it.
+        shown = [e for e in seen if e != "windows"]
+        assert shown[:2] == ["activate", "sign Enzo is using Postbox · esc stops"]
+        assert shown[-1] == f"ring {to}"
         seen.clear()
         await desktops.screenshot(desktops.get(chat))
-        assert seen == ["hidden", "capture", "shown"]
+        # Windows are listed while the sign is away too (macOS would list it as an overlay).
+        assert seen[: seen.index("shown") + 1] == ["hidden", "capture", "windows", "shown"]
         seen.clear()
         await approved(store, svc, chat, steps)
-        assert seen == [f"ring {send}", "closed"]
+        assert [e for e in seen if e in {f"ring {send}", "closed"}] == [f"ring {send}", "closed"]
         assert len(made) == 1
         # A step that was still on its way when the task closed never brings the sign back.
         task = DesktopTask(chat, "t", ["Postbox"])
