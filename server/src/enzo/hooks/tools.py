@@ -9,7 +9,7 @@
 - Listing and cancelling need no approval, like the scheduled list.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, Self
 
@@ -116,12 +116,31 @@ class WatchParams(_Params):
     )
     local: bool = Field(default=False, description="Leave false; Enzo fills it in.")
 
+    @classmethod
+    def shown_fields(cls, arguments: Mapping[str, Any]) -> set[str]:
+        """What the card shows: only the fields of this kind of watch (#93)."""
+        source = arguments.get("source")
+        return {k for k in cls.model_fields if source in _FOR.get(k, (source,))}
+
     @model_validator(mode="after")
     def _fits(self) -> Self:
         problem = _problem(self)
         if problem:
             raise ValueError(problem)
         return self
+
+
+#: Fields that belong to some kinds of watch only.
+_FOR: dict[str, tuple[str, ...]] = {
+    "url": ("page",),
+    "selector": ("page",),
+    "text": ("page",),
+    "query": ("email", "calendar"),
+    "days": ("calendar",),
+    "repo": ("pull_request",),
+    "number": ("pull_request",),
+    "watch_for": ("pull_request",),
+}
 
 
 def _problem(p: WatchParams) -> str | None:  # noqa: PLR0911 - one rule per line, in order

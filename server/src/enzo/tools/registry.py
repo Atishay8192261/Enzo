@@ -515,9 +515,18 @@ def _pins(params: type[BaseModel]) -> frozenset[str]:
 def shown_arguments(params: type[BaseModel], arguments: dict[str, Any]) -> dict[str, Any]:
     """The arguments as a person sees them on a card: without the pins Enzo adds itself (fields
     kept out of the brain's schema, like a file's ``seen`` hash), which are internal words
-    (§10.3). The stored approval keeps them: they are part of what was approved (§12.2)."""
+    (§10.3). The stored approval keeps them: they are part of what was approved (§12.2).
+    Fields left empty (null) say nothing and are left out too, as are fields the params say do
+    not apply to this call (a ``shown_fields(arguments)`` classmethod, e.g. a page watch's
+    GitHub fields, #93)."""
     hidden = _pins(params)
-    return {k: v for k, v in arguments.items() if k not in hidden}
+    applies = getattr(params, "shown_fields", None)
+    keep = applies(arguments) if callable(applies) else None
+    return {
+        k: v
+        for k, v in arguments.items()
+        if k not in hidden and v is not None and (keep is None or k in keep)
+    }
 
 
 MAX_ACTIVITY = 90

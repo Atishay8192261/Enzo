@@ -196,6 +196,11 @@ class Look(ImageResult):
     )
 
 
+def wont(app: str, why: str) -> str:
+    """A refused app, said so the reply tells the user why (#93: not only "I couldn't")."""
+    return f"Enzo does not use {app}: {why}. Tell the user exactly that reason; do not try another way."
+
+
 def desktop_tools(  # noqa: PLR0915 - one closure per tool
     desktops: Desktops, images: ImageStore | None = None
 ) -> list[Tool[Any, Any]]:
@@ -227,8 +232,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         for name in dict.fromkeys(" ".join(a.split()) for a in args.apps):
             app, installed = await desktops.find(name)
             if (why := refused(name, app)) is not None:
-                msg = f"Enzo does not use {app.name if app else name}: {why}"
-                raise DesktopError(msg)
+                raise DesktopError(wont(app.name if app else name, why))
             if installed is None:
                 msg = f"there is no app called “{name}” on this computer"
                 raise DesktopError(msg)
@@ -324,8 +328,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         current = t.current
         if current is not None and owner.pid != current.pid:
             if (reason := refused(owner.name, owner)) is not None:
-                msg = f"that click lands in {owner.name}, which Enzo does not use: {reason}"
-                raise DesktopError(msg)
+                raise DesktopError(f"that click lands in {wont(owner.name, reason)}")
             if t.approves(owner):
                 msg = (
                     f"that click lands in {owner.name}: open it first so Enzo works there "
@@ -572,8 +575,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         t = task()
         app, installed = await desktops.find(args.name)
         if (why := refused(args.name, app)) is not None:
-            msg = f"Enzo does not use {app.name if app else args.name}: {why}"
-            raise DesktopError(msg)
+            raise DesktopError(wont(app.name if app else args.name, why))
         if installed is None:
             msg = f"there is no app called “{args.name}” on this computer"
             raise DesktopError(msg)
