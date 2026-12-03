@@ -1,0 +1,623 @@
+import {
+  type AccountsClient,
+  localZone,
+  type SetupClient,
+  signInWithChatGPT,
+  signInWithGoogle,
+  type TelegramClient,
+} from "@enzo/chat";
+import type {
+  DesktopPermissions,
+  GoogleAccess,
+  ProviderConnection,
+  TelegramStatus,
+} from "@enzo/sdk";
+import { useKeyboard } from "@opentui/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { KeyPrompt } from "./KeyPrompt.tsx";
+import {
+  connectedAs,
+  keyPage,
+  MAC_SETTINGS,
+  modelAccounts,
+  pairingCode,
+  providerName,
+  STEPS,
+  type StepId,
+  stepsFor,
+  tour,
+} from "./setup.ts";
+import { bg, COLOR, fg } from "./theme.ts";
+
+export type SetupScreenClient = AccountsClient & TelegramClient & SetupClient;
+
+/** What happens when a choice is picked. */
+type Action =
+  | { kind: "next" }
+  | { kind: "skip" }
+  | { kind: "key"; provider: string }
+  | { kind: "chatgpt" }
+  | { kind: "google"; access: GoogleAccess }
+  | { kind: "code" }
+  | { kind: "open"; url: string }
+  | { kind: "permissions" };
+
+interface Choice {
+  label: string;
+  description?: string;
+  action: Action;
+}
+
+/** choose: the list · key: the hidden prompt · code: the pairing code · busy: a check runs. */
+type Phase =
+  | { kind: "choose" }
+  | { kind: "key"; provider: string; google?: GoogleAccess }
+  | { kind: "code" }
+  | { kind: "busy" };
+
+/** The line under a step: what was checked (✓), what failed and how to fix it (✗), or news. */
+interface Note {
+  ok: boolean | null;
+  text: string;
+}
+
+type Mark = "done" | "skipped";
+
+/**
+ * The guided first run (decision 2026-12-03, ADR 0048): a model account, then optional steps,
+ * each with why, how, a check (✓ or what to fix) and skip; a short tour at the end. Every
+ * account is connected with the flows /login uses; keys only ever go through the hidden prompt.
+ */
+export function Setup({
+  client,
+  mac,
+  openUrl,
+  onDone,
+}: {
+  client: SetupScreenClient;
+  /** The step for macOS permissions applies. */
+  mac: boolean;
+  openUrl: (url: string) => Promise<void>;
+  /** Setup was finished (and remembered): open the chat. */
+  onDone: () => void;
+}) {
+  const steps = stepsFor(mac);
+  const [at, setAt] = useState(0);
+  const [marks, setMarks] = useState<Partial<Record<StepId, Mark>>>({});
+  const [phase, setPhase] = useState<Phase>({ kind: "busy" });
+  const [note, setNote] = useState<Note | null>(null);
+  const [hint, setHint] = useState<string[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [connections, setConnections] = useState<ProviderConnection[]>([]);
+  const [bot, setBot] = useState<TelegramStatus | null>(null);
+  const [permissions, setPermissions] = useState<DesktopPermissions | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const last = useRef<Action | null>(null);
+  const step = steps[at];
+
+  const connection = (provider: string) =>
+    connections.find((c) => c.provider === provider && c.connected);
+
+  const reload = useCallback(async () => {
+    const all = await client.connections().catch(() => [] as ProviderConnection[]);
+    setConnections(all);
+    return all;
+  }, [client]);
+
+  const done = (id: StepId, text: string) => {
+    setMarks((m) => ({ ...m, [id]: "done" }));
+    setNote({ ok: true, text });
+    setPhase({ kind: "choose" });
+    setSelected(0);
+  };
+  const failed = (id: StepId, why: string) => {
+    setMarks((m) => ({ ...m, [id]: undefined }));
+    setNote({ ok: false, text: `${why}\n${STEPS[id].fix}` });
+    setPhase({ kind: "choose" });
+    setSelected(0);
+  };
+  const busy = (text: string) => {
+    setNote({ ok: null, text });
+    setPhase({ kind: "busy" });
+  };
+
+  /** The existing check for a connected account: /check (a live call to the provider). */
+  const check = async (id: StepId, provider: string, name: string) => {
+    busy(`Checking ${name}…`);
+    try {
+      const r = await client.checkConnection(provider);
+      const all = await reload();
+      const c = all.find((x) => x.provider === provider);
+      const who = id === "model" && c ? connectedAs(c) : name;
+      if (r.ok) done(id, `${who}: ${r.detail ?? "it works."}`);
+      else failed(id, `${who}: ${r.detail ?? "the check failed."}`);
+    } catch (e: unknown) {
+      failed(id, message(e));
+    }
+  };
+
+  const checkBot = async () => {
+    busy("Checking your Telegram bot…");
+    try {
+      const s = await client.telegram();
+      setBot(s);
+      const name = s.bot ?? "your bot";
+      if (s.problem) return failed("telegram", `${name}: ${s.problem}`);
+      if (s.paired) {
+        return done(
+          "telegram",
+          `${name} answers ${s.owner ?? "you"} on Telegram, and no one else.`,
+        );
+      }
+      // Connected, not paired: the code comes next (the check that the pairing worked).
+      setNote({
+        ok: true,
+        text: `Connected ${name}. Now open it in Telegram and send /start: it answers with a 6-digit code. Type that code here.`,
+      });
+      setPhase({ kind: "code" });
+    } catch (e: unknown) {
+      failed("telegram", message(e));
+    }
+  };
+
+  const checkPermissions = async () => {
+    busy("Checking what macOS allows Enzo…");
+    try {
+      const p = await client.desktopPermissions();
+      setPermissions(p);
+      const lines = p.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.line}`).join("\n");
+      if (p.ok) done("mac", `Enzo may use your Mac's apps.\n${lines}`);
+      else failed("mac", lines);
+    } catch (e: unknown) {
+      failed("mac", message(e));
+    }
+  };
+
+  // Each step starts by checking what is already set up, with the same checks as /check.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per step, on entering it
+  useEffect(() => {
+    if (!step) return;
+    setNote(null);
+    setHint([]);
+    setSelected(0);
+    last.current = null;
+    void (async () => {
+      setPhase({ kind: "busy" });
+      const all = await reload();
+      const has = (p: string) => all.find((c) => c.provider === p && c.connected);
+      if (step === "model") {
+        const c = modelAccounts(all).find((x) => x.connected);
+        if (c) return check("model", c.provider, connectedAs(c));
+      }
+      if (step === "search" && has("tavily")) return check("search", "tavily", "Tavily");
+      if (step === "google" && has("google")) return check("google", "google", "Google");
+      if (step === "github" && has("github")) return check("github", "github", "GitHub");
+      if (step === "telegram" && has("telegram")) return checkBot();
+      if (step === "mac") return checkPermissions();
+      setPhase({ kind: "choose" });
+    })();
+  }, [at]);
+
+  const next = () => setAt((i) => i + 1);
+
+  const run = (action: Action) => {
+    if (!step) return;
+    if (action.kind !== "next" && action.kind !== "skip") last.current = action;
+    switch (action.kind) {
+      case "next":
+      case "skip":
+        setMarks((m) => ({ ...m, [step]: m[step] === "done" ? "done" : "skipped" }));
+        return next();
+      case "key": {
+        const page = step === "model" ? keyPage(action.provider) : null;
+        setHint(page ? [`Make a ${providerName(action.provider)} API key at:`, page] : []);
+        setNote(null);
+        return setPhase({ kind: "key", provider: action.provider });
+      }
+      case "chatgpt":
+        return void chatgpt();
+      case "google":
+        return void google(action.access);
+      case "code":
+        setNote(null);
+        return setPhase({ kind: "code" });
+      case "open":
+        void openUrl(action.url).catch(() => {});
+        setNote({
+          ok: null,
+          text: "Opened System Settings. Turn Enzo's app on there, then choose Check again.",
+        });
+        return;
+      case "permissions":
+        return void checkPermissions();
+    }
+  };
+
+  const chatgpt = async () => {
+    busy("Opening your browser to sign in with ChatGPT…");
+    const result = await signInWithChatGPT(client, {
+      open: openUrl,
+      // The link gets its own line: a terminal must never wrap it into other words.
+      waiting: (url) =>
+        busy(`Finish signing in with ChatGPT in your browser. If no page opened, go to:\n${url}`),
+    });
+    if (!result.ok) return failed("model", result.text);
+    await check("model", "openai", "your ChatGPT plan");
+  };
+
+  const google = async (access: GoogleAccess) => {
+    busy("Opening your browser to sign in with Google…");
+    const result = await signInWithGoogle(client, {
+      access,
+      open: openUrl,
+      waiting: (url) =>
+        busy(`Finish signing in with Google in your browser. If no page opened, go to:\n${url}`),
+    });
+    if (result.needsClient) {
+      setNote(null);
+      setHint(["Paste the whole client file you downloaded in step 4 (the .json file)."]);
+      return setPhase({ kind: "key", provider: "google", google: access });
+    }
+    if (!result.ok) return failed("google", result.text);
+    await check("google", "google", "Google");
+  };
+
+  const submitKey = async (provider: string, value: string, access?: GoogleAccess) => {
+    if (!step) return;
+    setHint([]);
+    if (access) {
+      busy("Saving your Google OAuth client…");
+      try {
+        await client.setGoogleClient(value);
+      } catch (e: unknown) {
+        return failed("google", message(e));
+      }
+      return google(access);
+    }
+    const name = SERVICES[provider] ?? providerName(provider);
+    busy(`Checking your ${provider === "telegram" ? "bot token" : "key"} with ${name}…`);
+    try {
+      await client.connect(provider, value); // checked with the provider before it is saved
+    } catch (e: unknown) {
+      return failed(step, message(e));
+    }
+    if (provider === "telegram") return checkBot();
+    await check(step, provider, name);
+  };
+
+  const pair = async (typed: string) => {
+    const code = pairingCode(typed);
+    if (!code) {
+      setNote({ ok: false, text: "The code is the 6 digits your bot sent, like 123456." });
+      return;
+    }
+    busy("Pairing…");
+    try {
+      const s = await client.pairTelegram(code, localZone());
+      setBot(s);
+      done("telegram", `Paired: Enzo answers ${s.owner ?? "you"} on Telegram, and no one else.`);
+    } catch (e: unknown) {
+      failed("telegram", `${message(e)}\nSend /start to your bot again for a new code.`);
+    }
+  };
+
+  const finish = async () => {
+    if (leaving) return;
+    setLeaving(true);
+    try {
+      await client.finishSetup();
+    } catch {
+      // Not remembered: setup shows again next time, which is the safe side.
+    }
+    onDone();
+  };
+
+  const choices = step ? choicesFor(step) : [];
+
+  function choicesFor(id: StepId): Choice[] {
+    const connect = connectChoices(id);
+    if (note?.ok === true) return [{ label: "Next step", action: { kind: "next" } }, ...connect];
+    const again =
+      note?.ok === false && last.current
+        ? [{ label: "Try again", action: last.current } satisfies Choice]
+        : [];
+    const skip: Choice =
+      id === "model"
+        ? {
+            label: "Skip for now",
+            description: "Enzo can't reply until a model account is connected",
+            action: { kind: "skip" },
+          }
+        : {
+            label: "Skip",
+            description: "you can do it later: enzo setup",
+            action: { kind: "skip" },
+          };
+    return [...again, ...connect, skip];
+  }
+
+  function connectChoices(id: StepId): Choice[] {
+    if (id === "model") {
+      const out: Choice[] = [];
+      const models = modelAccounts(connections.length ? connections : []);
+      if (models.some((c) => c.methods.includes("chatgpt"))) {
+        out.push({
+          label: "Sign in with ChatGPT",
+          description: "your ChatGPT plan pays",
+          action: { kind: "chatgpt" },
+        });
+      }
+      for (const c of models) {
+        if (!c.methods.includes("api_key")) continue;
+        out.push({
+          label: `${providerName(c.provider)} API key`,
+          description: "paste a key (hidden)",
+          action: { kind: "key", provider: c.provider },
+        });
+      }
+      return out;
+    }
+    if (id === "search") {
+      return [{ label: "Paste my Tavily key", action: { kind: "key", provider: "tavily" } }];
+    }
+    if (id === "google") {
+      return [
+        {
+          label: "Sign in with Google",
+          description: "read, send and schedule, each after your yes",
+          action: { kind: "google", access: "full" },
+        },
+        {
+          label: "Sign in with Google, reading only",
+          action: { kind: "google", access: "read" },
+        },
+      ];
+    }
+    if (id === "github") {
+      return [{ label: "Paste my GitHub token", action: { kind: "key", provider: "github" } }];
+    }
+    if (id === "telegram") {
+      const token: Choice = {
+        label: bot?.connected ? "Use another bot" : "Paste my bot token",
+        action: { kind: "key", provider: "telegram" },
+      };
+      return bot?.connected && !bot.paired
+        ? [{ label: "Type the code from my bot", action: { kind: "code" } }, token]
+        : [token];
+    }
+    return [
+      { label: "Check again", action: { kind: "permissions" } },
+      {
+        label: "Open Screen Recording settings",
+        action: { kind: "open", url: MAC_SETTINGS.screen },
+      },
+      { label: "Open Accessibility settings", action: { kind: "open", url: MAC_SETTINGS.access } },
+    ];
+  }
+
+  useKeyboard((key) => {
+    if (!step) {
+      if (key.name === "return" || key.name === "kpenter") void finish();
+      return;
+    }
+    if (phase.kind !== "choose") {
+      if (phase.kind === "code" && key.name === "escape") setPhase({ kind: "choose" });
+      return;
+    }
+    if (key.name === "escape") {
+      // Skip the rest: straight to the tour (and the chat).
+      setMarks((m) => {
+        const out = { ...m };
+        for (const s of steps.slice(at)) out[s] = out[s] === "done" ? "done" : "skipped";
+        return out;
+      });
+      return setAt(steps.length);
+    }
+    const count = choices.length;
+    if (count === 0) return;
+    if (key.name === "up" || key.name === "down") {
+      const delta = key.name === "up" ? -1 : 1;
+      return setSelected((s) => (Math.min(s, count - 1) + delta + count) % count);
+    }
+    const digit = Number(key.sequence);
+    if (key.sequence.length === 1 && digit >= 1 && digit <= count) {
+      const picked = choices[digit - 1];
+      if (picked) run(picked.action);
+      return;
+    }
+    if (key.name === "return" || key.name === "kpenter") {
+      const picked = choices[Math.min(selected, count - 1)];
+      if (picked) run(picked.action);
+    }
+  });
+
+  const progress = (
+    <text>
+      {steps.map((s, i) => {
+        const mark = marks[s];
+        const sign = mark === "done" ? "✓" : mark === "skipped" ? "–" : i === at ? "●" : "○";
+        const color =
+          mark === "done"
+            ? COLOR.ok
+            : i === at
+              ? COLOR.accent
+              : mark === "skipped"
+                ? COLOR.dim
+                : COLOR.faint;
+        return (
+          <span key={s} fg={color}>
+            {`${sign} ${STEPS[s].short}${i < steps.length - 1 ? "  " : ""}`}
+          </span>
+        );
+      })}
+    </text>
+  );
+
+  if (!step) {
+    const telegram = marks.telegram === "done" ? bot : null;
+    const asks = tour({
+      google: marks.google === "done",
+      github: marks.github === "done",
+      telegram,
+      mac: marks.mac === "done",
+    });
+    const noModel = !modelAccounts(connections).some((c) => c.connected);
+    return (
+      <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingTop={1} flexGrow={1}>
+        <text fg={COLOR.accent}>
+          <strong>Set up Enzo</strong>
+        </text>
+        {progress}
+        <box height={1} />
+        <text>
+          <strong>{noModel ? "Almost there" : "You're set up"}</strong>
+        </text>
+        {noModel ? (
+          <text fg={COLOR.warn}>
+            Enzo needs a model account to reply: connect one with /login, or run /setup again.
+          </text>
+        ) : null}
+        <box height={1} />
+        <text>Try asking Enzo:</text>
+        {asks.map((a) => (
+          <text key={a} fg={COLOR.accent2}>{`  • ${a}`}</text>
+        ))}
+        <box height={1} />
+        <text fg={COLOR.dim}>
+          Approvals: Enzo asks before it sends, buys, deletes or changes anything.
+        </text>
+        <text fg={COLOR.dim}>/help lists commands · /setup runs this again any time.</text>
+        <box height={1} />
+        <text fg={COLOR.faint}>enter start chatting</text>
+      </box>
+    );
+  }
+
+  const text = STEPS[step];
+  return (
+    <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingTop={1} flexGrow={1}>
+      <box flexDirection="row" flexShrink={0}>
+        <box flexGrow={1}>
+          <text fg={COLOR.accent}>
+            <strong>Set up Enzo</strong>
+          </text>
+        </box>
+        <text fg={COLOR.dim}>{`step ${at + 1} of ${steps.length}`}</text>
+      </box>
+      {progress}
+      <scrollbox flexGrow={1} minHeight={3} marginTop={1}>
+        <text>
+          <strong>{text.title}</strong>
+        </text>
+        <text fg={COLOR.dim}>{text.why}</text>
+        {text.how.length > 0 ? <box height={1} /> : null}
+        {text.how.map((line) => (
+          <text key={line} {...(line.startsWith("https://") ? { fg: COLOR.link } : {})}>
+            {line}
+          </text>
+        ))}
+        {hint.length > 0 ? <box height={1} /> : null}
+        {hint.map((line) => (
+          <text key={line} {...(line.startsWith("https://") ? { fg: COLOR.link } : {})}>
+            {line}
+          </text>
+        ))}
+        {note ? (
+          <box marginTop={1} flexDirection="column">
+            {note.text.split("\n").map((line, i) => (
+              <text
+                // biome-ignore lint/suspicious/noArrayIndexKey: lines of one note, in order
+                key={i}
+                fg={
+                  line.startsWith("https://")
+                    ? COLOR.link
+                    : note.ok === true
+                      ? COLOR.ok
+                      : note.ok === false
+                        ? COLOR.error
+                        : COLOR.dim
+                }
+              >
+                {i === 0 && note.ok !== null && !/^[✓✗] /.test(line)
+                  ? `${note.ok ? "✓" : "✗"} ${line}`
+                  : line}
+              </text>
+            ))}
+          </box>
+        ) : null}
+      </scrollbox>
+      {phase.kind === "choose" ? (
+        <box flexDirection="column" flexShrink={0} marginTop={1}>
+          {choices.map((c, i) => {
+            const on = i === Math.min(selected, choices.length - 1);
+            return (
+              <box key={c.label} flexDirection="row" {...bg(on ? COLOR.selectedBg : undefined)}>
+                <text {...fg(on ? COLOR.selectedFg : undefined)} wrapMode="none">
+                  {`${on ? "›" : " "} ${i + 1}. ${c.label}`}
+                </text>
+                {c.description ? (
+                  <text fg={on ? COLOR.selectedFg : COLOR.dim} wrapMode="none">
+                    {`  ${c.description}`}
+                  </text>
+                ) : null}
+              </box>
+            );
+          })}
+          <text fg={COLOR.faint}>↑↓ choose · enter pick · esc skip the rest · ctrl+d quit</text>
+        </box>
+      ) : null}
+      {phase.kind === "key" ? (
+        <box flexShrink={0} marginTop={1}>
+          <KeyPrompt
+            provider={phase.provider}
+            what={phase.google ? "Google OAuth client file" : secretName(phase.provider)}
+            onSubmit={(value) => void submitKey(phase.provider, value, phase.google)}
+            onCancel={() => {
+              setHint([]);
+              setNote({ ok: null, text: "Cancelled. Nothing was saved." });
+              setPhase({ kind: "choose" });
+            }}
+          />
+        </box>
+      ) : null}
+      {phase.kind === "code" ? (
+        <box
+          flexShrink={0}
+          marginTop={1}
+          border
+          borderColor="cyan"
+          title="The code your bot sent · Enter pairs · Esc back"
+          height={3}
+        >
+          <input
+            focused
+            placeholder="6 digits, like 123456"
+            placeholderColor={COLOR.faint}
+            onSubmit={(value: string) => void pair(value)}
+          />
+        </box>
+      ) : null}
+    </box>
+  );
+}
+
+/** Services by their account id, as people know them. */
+const SERVICES: Record<string, string> = {
+  tavily: "Tavily",
+  github: "GitHub",
+  telegram: "Telegram",
+};
+
+/** What the hidden prompt asks for (short: a long title does not fit the box at 80 columns). */
+function secretName(provider: string): string {
+  if (provider === "telegram") return "Telegram bot token";
+  if (provider === "github") return "GitHub token";
+  if (provider === "tavily") return "Tavily API key";
+  return `${providerName(provider)} API key`;
+}
+
+/** An error in plain words: the gateway's reason, without the request it answered. */
+function message(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  return text.replace(/^\S+ failed: HTTP \d+: /, "");
+}

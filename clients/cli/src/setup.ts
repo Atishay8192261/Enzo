@@ -137,7 +137,6 @@ export function pairingCode(typed: string): string | null {
 
 /** What was set up, for the tour at the end. */
 export interface SetUp {
-  model: boolean;
   google: boolean;
   github: boolean;
   telegram: TelegramStatus | null;
