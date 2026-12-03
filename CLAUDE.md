@@ -63,6 +63,23 @@ Read this first in every session. It carries the context from earlier sessions.
 - **Images and video** are made with the user's own connected accounts (bring your own account): cost shown first,
   a daily limit, provenance kept.
 
+## Decisions from Atishay (2026-12-03)
+
+- **First run is a guided setup, then the chat** (`enzo setup` re-runs it): a model account first (Sign in with ChatGPT or
+  a key), then optional steps, each with "skip" and "why": Tavily, Google (users bring their own OAuth client: step-by-step
+  help with links and what to click), GitHub, Telegram, Mac permissions. Each step checks it worked (✓) before moving on;
+  a 30-second tour of what to try at the end.
+- **Phone access:** Tailscale (free personal plan), later, once the gateway has a token.
+- **Search by meaning:** keep the proven open model, hosted in Enzo's own GitHub release (no training our own).
+- **Approvals: three choices on every card:** Approve once · Approve for this session (the same kind of action, e.g.
+  `pytest` in this project) · Decline. Risky actions (sending, payments, deleting, `rm`, `git push`, merges) always ask,
+  even after "approve for session".
+- **Playbooks are the user's own from day 1:** Enzo learns from repeated asks and routines and suggests playbooks ("you
+  do this every Sunday: save it?") and edits to existing ones; nothing is saved or changed without an approval card.
+  Users view and edit them (`/playbooks`, plain files) in `~/.config/enzo/skills`, out of reach of Enzo's file tools and
+  web pages. Every install starts clean and personalises to its own user.
+- Send the pixeltable-pgserver upstream report (`-march=native` pgvector).
+
 ## Git and GitHub
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
@@ -364,6 +381,23 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Decks (`enzo.documents.deck`, python-pptx 1.0.2): slides numbered as PowerPoint shows them (title slide = 1). When
   widening layouts, read every placeholder's left/top/width/height before setting any. Tests open files with python-pptx;
   LibreOffice (`soffice --headless --convert-to pdf`) renders them for a visual check.
+- macOS `CGWindowListCopyWindowInfo` lists the system's own windows too (the Dock keeps a whole-screen layer in front of every
+  app): `enzo.desktop.mac_windows.window_of` marks windows of non-Dock-app processes as `overlay`; `window_at` passes clicks
+  through them; `masked_shot` ignores a whole-screen overlay. AX positions, window bounds and Quartz events are all global
+  points. Logs: `desktop.shot` (mapping), `desktop.no_window` (point + windows). Test files needing Linux-only packages
+  skip at module level, except under `CI` on Linux.
+- Phone numbers (ADR 0029, #89): a run of digits is not a phone. `detect.py` flags phone shapes (`+` 8–15 digits, North
+  American groups, leading 0 with groups) and numbers the user gave (`Known.phones` via `phones_in`); a bare run only after
+  "call/phone/…", never in a page address. Corpus: `tests/privacy/test_phones.py`.
+- Memory recall by words (#90): the message's lexemes are already stemmed, so the query uses `to_tsquery('simple', …)`;
+  `'english'` stems them again ("coffe" → "coff") and misses. Eval suite v4: `memory.correction` corrects the user's own
+  coffee preference and asks for it indirectly; facts about another person go to People, not memory.
+- GitHub MCP list tools send a bare JSON array as `structuredContent` (plus the same JSON as text): `McpResult.data` takes
+  any JSON and is dropped when it equals the text. Fine-grained tokens can never read check runs (GitHub App tokens only);
+  commit status needs "Commit statuses: read". `explain_refusal` names the missing permission.
+- Old tool results are not repeated (ADR 0024 #15, `[context] retire_chars`, `Tool.observes`). Claude 5.5 thinking binds
+  its prefix: never edit messages before it client-side; the open turn's views stay until the turn ends. Cost numbers are
+  pinned in `tests/compaction/test_cost.py` (update `PINNED` after a deliberate change).
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
@@ -499,4 +533,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Library documents in search by meaning + PowerPoint decks (spec §6.3, §7.2.2, ADR 0047, migration 0022): hybrid
   Library search, documents cited from `search_past_chats`, recall names related documents only; make/edit by slide/read
   .pptx. Polish: web diffs, web Projects and media limit, internal pins hidden, reopened-chat step words, "not run".
+- [x] Laptop fixes 2026-12-03: #86 desktop clicks through system overlays, #83, #89 phone check, #90 recall stemming, #85,
+  #88 GitHub lists + permissions, #91 compare starts the workflow, #92 old tool results retired (−19 to −47% tokens).
+- [ ] Next (decisions 2026-12-03): guided `enzo setup`, three-choice approvals, user-owned playbooks, search model in Enzo's
+  release; #84, #93, #87; #92 rest (per-reply cost, helper token cap, Claude context editing).
 - Then continue in the order of the spec §17 checklist.

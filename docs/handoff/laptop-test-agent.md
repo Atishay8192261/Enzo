@@ -572,3 +572,17 @@ Drop a PDF, then in a new chat ask about its content in other words: the answer 
 Web Accounts: raise and lower the media limit (raising asks), add then remove a code project; approve a code edit and
 check the colored diff at phone width.
 
+### Fixes of 2026-12-03 (#83–#92)
+
+- Desktop (#86): run step 4 of `docs/ops/desktop.md`: clicks in Notes (New Note, File menu), the `desktop.shot` line in
+  `enzo logs --json`, Notes not black in screenshots; attach any `desktop.no_window` line to #86. On the Mac,
+  `cd server && uv run pytest` collects without the Xlib error (#83).
+- Privacy (#89): "What's in the news today?" and "Research these 5 laptops and compare them" raise no phone-number cards;
+  remember your phone number, then ask Enzo to look it up on the web: that must ask first.
+- Memory (#90, #85): "remember my favorite coffee is a flat white", correct it to a cortado, then in a new chat "I'm at a
+  cafe, what coffee should I order?" → the cortado. `enzo eval --brain gpt-sol` (suite v4): `memory.correction` passes.
+- GitHub (#88): make the token with "Commit statuses: read"; list branches/PRs work; "Has CI passed?" answers from commit
+  status and Actions runs; a check-runs 403 names the permission.
+- Workflows (#91): "compare these: <2 links>" starts the workflow (`/runs` lists it), product names, not URLs, in the table.
+- Cost (#92): compare tokens per reply for a 10-step desktop task and a long chat against #92's numbers.
+
