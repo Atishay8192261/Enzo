@@ -178,6 +178,13 @@ describe("long links in tables (#93)", () => {
     expect(linksOutOfTables(md)).toBe(md);
   });
 
+  it("numbers a link whose title is code, next to a code span it leaves alone", () => {
+    const md = `| hook | [\`useEffect\`](${hp}) | \`curl ${dell}\` |`;
+    expect(linksOutOfTables(md)).toBe(
+      [`| hook | \`useEffect\` [1] | \`curl ${dell}\` |`, "", `1. ${hp}`, ""].join("\n"),
+    );
+  });
+
   it("leaves short links, links outside tables and code alone", () => {
     const md = [
       `See ${hp} and [docs](${dell}).`,
