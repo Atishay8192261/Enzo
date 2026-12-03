@@ -500,6 +500,8 @@ class Subagents:
         if owner is not None:
             if not owner.open or await self.store.open_children(owner.id):
                 return
+            # Read again after that check: a helper that closed meanwhile has its report in.
+            reports = await self.store.undelivered(chat)
             if await self._stopped_at_limit(owner, reports):  # no review past its limit
                 await self.store.delivered([r.id for r in reports])
                 return
