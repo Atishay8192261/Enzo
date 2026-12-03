@@ -83,7 +83,8 @@
     click. `desktop.shot` logs the mapping; `desktop.no_window` logs the point and the windows.
 
 12. **Following Enzo in the app (#87):** the user watches the app, not the chat, so:
-    - A card in the middle of a computer or browser task is also a desktop notification
+    - A card in the middle of a computer or browser task is also a notification on this computer
+      (never Telegram: Atishay, 2026-12-03)
       ("Enzo is waiting for your OK", "<app or site> · approve or decline in Enzo"; the task's own
       card is not: the user just asked). In the terminal it rings the bell once and has a double
       border titled "Enzo is waiting for your OK"; cards outside a task stay as they were.

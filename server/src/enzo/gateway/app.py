@@ -244,13 +244,14 @@ async def _running(
     outputs, index = _context_stores(store, config, cfg)
     memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index)
     # Reminders and reports: a desktop notification, and Telegram when the user wants (ADR 0046).
-    notify = reach = Reach(desktop if cfg.notify else silent)
+    notify = reach = Reach(here := desktop if cfg.notify else silent)  # here: this computer only
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
     finished = FinishedTasks()
-    # Enzo's own browser profile, in its private data folder (ADR 0027).
-    browsers = _browsers(cfg, notify)
+    # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
+    # a browser or desktop task is a notification on this computer only (#87).
+    browsers = _browsers(cfg, here)
     # The user's own desktop apps, one approved task at a time (ADR 0035).
-    desktops = _desktops(cfg, config, notify)
+    desktops = _desktops(cfg, config, notify, here)
     tools = ToolRegistry(
         [
             *core_tools(
@@ -524,14 +525,18 @@ def _projects(app: FastAPI, store: Store, cfg: Settings) -> Projects:
     return projects
 
 
-def _desktops(cfg: Settings, config: BrainsConfig, notify: Notify) -> Desktops | None:
+def _desktops(cfg: Settings, config: BrainsConfig, notify: Notify, here: Notify) -> Desktops | None:
     """The computer's desktop (ADR 0035), where there is one: a Mac, or a Linux desktop.
     Screenshots are sized once for every brain that can see, so positions mean the same."""
     on = cfg.desktop if cfg.desktop is not None else has_display()
     if not on:
         return None
     return Desktops(
-        desktop_backend, visions=list(config.vision.values()), notify_user=notify, signs=Overlay
+        desktop_backend,
+        visions=list(config.vision.values()),
+        notify_user=notify,
+        notify_waiting=here,
+        signs=Overlay,
     )
 
 

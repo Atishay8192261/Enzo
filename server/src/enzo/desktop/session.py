@@ -185,6 +185,7 @@ class Desktops:
         *,
         visions: Sequence[VisionConfig] = (),
         notify_user: Notify = silent,
+        notify_waiting: Notify = silent,
         idle_close_s: float = IDLE_CLOSE_S,
         settle_s: float = SETTLE_S,
         signs: Callable[[], Signs] = NoSigns,
@@ -195,6 +196,8 @@ class Desktops:
         self._backend: Backend | None = None
         self._visions = tuple(visions)
         self._notify_user = notify_user
+        #: A card mid-task: on this computer only, where the user watches the app (#87).
+        self._notify_waiting = notify_waiting
         self._idle_close_s = idle_close_s
         self._settle_s = settle_s
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="enzo-desktop")
@@ -335,7 +338,7 @@ class Desktops:
             # The user follows Enzo in the app, not in the chat (#87).
             task = self._tasks[conversation]
             app = task.current.name if task.current else "Your computer"
-            await self._notify_user(WAITING, f"{app} · approve or decline in Enzo")
+            await self._notify_waiting(WAITING, f"{app} · approve or decline in Enzo")
             return
         await self.close(conversation, why="turn ended")
 
