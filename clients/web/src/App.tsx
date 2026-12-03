@@ -1,5 +1,6 @@
 import {
   type AccountsClient,
+  type ApprovalsClient,
   browserSign,
   CHATGPT_USAGE_URL,
   type ChatClient,
@@ -33,7 +34,7 @@ import {
   useState,
 } from "react";
 import { Accounts } from "./Accounts.tsx";
-import { ApprovalCard } from "./Approval.tsx";
+import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
 import { Files } from "./Files.tsx";
 import { Goals } from "./Goals.tsx";
@@ -114,6 +115,7 @@ export function App({
   client,
 }: {
   client: ChatClient &
+    ApprovalsClient &
     AccountsClient &
     ImagesClient &
     FilesClient &
@@ -410,8 +412,17 @@ export function App({
         </ol>
 
         {state.approvals.map((a) => (
-          <ApprovalCard key={a.id} approval={a} onDecide={(yes) => void decide(a.id, yes)} />
+          <ApprovalCard
+            key={a.id}
+            approval={a}
+            onDecide={(yes, session) => void decide(a.id, yes, session)}
+          />
         ))}
+        <SessionApprovals
+          client={client}
+          chat={state.conversationId}
+          version={state.items.length + state.approvals.length}
+        />
 
         {state.browser && (
           // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.

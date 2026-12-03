@@ -1,5 +1,6 @@
 import {
   type AccountsClient,
+  type ApprovalsClient,
   browserSign,
   type ChatClient,
   type ChatsClient,
@@ -17,6 +18,7 @@ import {
   type ProjectsClient,
   type ScheduleClient,
   type Start,
+  sessionChoice,
   signInWithChatGPT,
   signInWithGoogle,
   type TelegramClient,
@@ -195,6 +197,8 @@ export function ComputerSign({ app }: { app: string }) {
 
 /** Typed alone and sent with Enter while an approval card is open: the answer to the card. */
 export const APPROVAL_WORDS: Record<string, boolean> = { y: true, yes: true, n: false, no: false };
+/** Typed alone with a card open: approve for this session (ADR 0049). */
+const SESSION_WORDS = new Set(["s", "session"]);
 
 /** Typing one of these words alone quits, like a shell (no slash needed). */
 const QUIT_WORDS = new Set(["exit", "quit"]);
@@ -218,6 +222,7 @@ export function App({
   downloads = downloadsDir,
 }: {
   client: ChatClient &
+    ApprovalsClient &
     AccountsClient &
     ChatsClient &
     MemoryClient &
@@ -772,6 +777,15 @@ export function App({
         void decide(approval.id, answer);
         return true;
       }
+      if (SESSION_WORDS.has(line.toLowerCase())) {
+        const choice = sessionChoice(approval);
+        if (choice.enabled) void decide(approval.id, true, true);
+        else
+          say(
+            `Not for this session: this always asks (${approval.alwaysAsks ?? "every time"}). y approves once, n declines.`,
+          );
+        return true;
+      }
     }
     if (state.status === "streaming") {
       // Kept in the input, never lost: it can go as soon as the reply is done.
@@ -992,7 +1006,9 @@ export function App({
       focused={!picker}
       placeholder={
         approval
-          ? "y approves · n declines · or type a new message"
+          ? sessionChoice(approval).enabled
+            ? "y approves once · s for this session · n declines · or type a new message"
+            : "y approves once · n declines · or type a new message"
           : busy
             ? "Enzo is working… (esc stops it)"
             : "Message Enzo, or / for commands"

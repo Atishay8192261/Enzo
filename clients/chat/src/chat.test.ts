@@ -16,6 +16,7 @@ import {
   reduce,
   SOME_STEP,
   STILL_RUNNING,
+  sessionChoice,
   stepLine,
   toItems,
   UNREACHABLE,
@@ -440,11 +441,72 @@ describe("chat reducer", () => {
         detail: null,
         // The card says what private detail it sends (ADR 0029).
         privacy: ["This includes a health detail: “I am pregnant”"],
+        // An older gateway says nothing about the session: the choice shows as not available.
+        session: null,
+        alwaysAsks: null,
       },
     ]);
     expect(plain(s.items).at(-1)).toEqual({ role: "notice", text: "Waiting for your approval." });
     s = reduce(s, { type: "approval_decided", id: "appr_1", approved: true });
     expect(s.approvals).toEqual([]);
+  });
+
+  it("offers approve for this session, or says why it always asks (ADR 0049)", () => {
+    const card = (session: string | null, always_asks: string | null) =>
+      reduce(ready, {
+        type: "event",
+        event: {
+          type: "approval_needed",
+          id: "appr_9",
+          tool: "run_command",
+          summary: "Run this command in your Enzo folder: pytest",
+          detail: null,
+          arguments: { command: "pytest" },
+          privacy: [],
+          session,
+          always_asks,
+        },
+      });
+    const offered = card("pytest in ~/code/calc", null);
+    const [a] = offered.approvals;
+    expect(a && sessionChoice(a)).toEqual({
+      label: "Approve for this session: pytest in ~/code/calc",
+      enabled: true,
+    });
+    const [push] = card(null, "pushes").approvals;
+    expect(push && sessionChoice(push)).toEqual({
+      label: "For this session: not available, always asks (pushes)",
+      enabled: false,
+    });
+    // Approved for the session: the chat says so, with what it covers.
+    const decided = reduce(offered, {
+      type: "approval_decided",
+      id: "appr_9",
+      approved: true,
+      session: true,
+    });
+    expect(plain(decided.items).at(-1)).toEqual({
+      role: "notice",
+      text: "Approved for this session: pytest in ~/code/calc",
+    });
+    // A later step the rule lets through: a line before the step says which approval covered it.
+    let s = reduce(decided, {
+      type: "event",
+      event: {
+        type: "session_approved",
+        id: "c2",
+        tool: "run_command",
+        words: "pytest in ~/code/calc",
+      },
+    });
+    s = reduce(s, {
+      type: "event",
+      event: { type: "tool_started", id: "c2", tool: "run_command", label: "Running pytest" },
+    });
+    expect(plain(s.items).slice(-2)).toEqual([
+      { role: "notice", text: "Approved for this session: pytest in ~/code/calc" },
+      { role: "step", text: "Running pytest", callId: "c2", status: "running" },
+    ]);
   });
 
   it("shows honest failures as notices, not as Enzo's answer", () => {

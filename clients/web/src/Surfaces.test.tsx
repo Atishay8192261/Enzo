@@ -1,5 +1,6 @@
 import type {
   AccountsClient,
+  ApprovalsClient,
   ChatClient,
   FilesClient,
   GoalsClient,
@@ -26,6 +27,7 @@ afterEach(() => {
 });
 
 type Client = ChatClient &
+  ApprovalsClient &
   AccountsClient &
   ImagesClient &
   FilesClient &
@@ -98,6 +100,8 @@ function client(overrides: Partial<Client> = {}): Client {
     send: () => events(),
     resume: () => events(),
     decide: vi.fn(async () => {}),
+    sessionApprovals: vi.fn(async () => []),
+    revokeSessionApproval: vi.fn(async () => {}),
     stop: vi.fn(async () => false),
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],

@@ -114,13 +114,15 @@ async function load(
     items,
     // An approval left open when the app closed is shown again, so it can be answered (#39).
     approvals: (conversation.pending_approvals ?? []).map(
-      ({ id, tool, summary, detail, privacy, ...rest }) => ({
+      ({ id, tool, summary, detail, privacy, session, always_asks, ...rest }) => ({
         id,
         tool,
         arguments: rest.arguments,
         summary,
         detail,
         privacy: privacy ?? [],
+        session: session ?? null,
+        alwaysAsks: always_asks ?? null,
       }),
     ),
     running: conversation.running ?? false,
@@ -274,12 +276,12 @@ export function useChat(
   }, [state.items, send]);
 
   const decide = useCallback(
-    async (approvalId: string, approved: boolean) => {
+    async (approvalId: string, approved: boolean, session = false) => {
       const id = state.conversationId;
       if (!id) return;
       try {
-        await client.decide(id, approvalId, approved);
-        dispatch({ type: "approval_decided", id: approvalId, approved });
+        await client.decide(id, approvalId, approved, session);
+        dispatch({ type: "approval_decided", id: approvalId, approved, session });
         dispatch({ type: "resuming", at: Date.now() });
         await pump(() => client.resume(id), dispatch, { sending: false, chat: id });
       } catch (e: unknown) {
@@ -432,7 +434,7 @@ export function useChat(
     openChat: (conversationId: string) => Promise<void>;
     send: (text: string, images?: string[]) => Promise<void>;
     resend: () => Promise<boolean>;
-    decide: (id: string, approved: boolean) => Promise<void>;
+    decide: (id: string, approved: boolean, session?: boolean) => Promise<void>;
     chooseBrain: (brain: string | null) => Promise<void>;
     refreshBrains: () => Promise<void>;
     newChat: () => Promise<void>;

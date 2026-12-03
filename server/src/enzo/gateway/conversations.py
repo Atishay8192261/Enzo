@@ -88,6 +88,8 @@ class ApprovalOut(BaseModel):
     #: What "Approve for this session" would also cover, in plain words ("pytest in
     #: ~/code/calc"); null: this action asks every time (ADR 0049).
     session: str | None = None
+    #: When ``session`` is null: why this action asks every time, e.g. "deletes".
+    always_asks: str | None = None
 
 
 class ConversationOut(BaseModel):
@@ -196,7 +198,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                     summary=r.summary,
                     detail=r.detail,
                     privacy=r.privacy or [],
-                    session=r.session["words"] if r.session else None,
+                    session=(r.session or {}).get("words"),
+                    always_asks=(r.session or {}).get("always"),
                 )
                 for r in pending
             ],
@@ -381,6 +384,7 @@ def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEve
                 "detail": r.detail,
                 "privacy": list(r.privacy),
                 "session": r.session.words if r.session else None,
+                "always_asks": r.always,
             }
             return ServerSentEvent(event="approval_needed", data=data)
         case SessionApproved(request=r):

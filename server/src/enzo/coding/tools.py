@@ -253,6 +253,7 @@ def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - c
             "want help with). Needed once per folder before any other code step there."
         ),
         requires_approval=True,
+        always_asks="it opens a new folder to Enzo",
         summary=lambda a: plain_words(f"Let Enzo work in the folder {_shown(a.folder)}", 200),
         activity=lambda a: plain_words(f"Asking to work in {_shown(a.folder)}"),
         prepare=prepare_grant,

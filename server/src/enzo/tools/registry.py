@@ -105,6 +105,18 @@ class SessionRule:
 
 
 @dataclass(frozen=True, slots=True)
+class AlwaysAsks:
+    """This call asks every time, and why, in a few plain words for the card: "deletes",
+    "sends something", "pushes" (ADR 0049)."""
+
+    reason: str
+
+
+#: The reason a card gives when a tool says nothing more specific.
+ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
+
+
+@dataclass(frozen=True, slots=True)
 class Prepared[P: BaseModel]:
     """A call made exact before it runs or the user is asked (e.g. pinned to a commit)."""
 
@@ -120,9 +132,9 @@ class Prepared[P: BaseModel]:
     #: Text the call also sends that is not in its arguments (a forwarded email's own text),
     #: checked for private details with the call's ``outbound`` text (ADR 0029).
     sends: tuple[Outgoing, ...] = ()
-    #: What approving this call "for this session" would also cover (ADR 0049); None: it asks
-    #: every time.
-    session: SessionRule | None = None
+    #: What approving this call "for this session" would also cover (ADR 0049), or why it
+    #: asks every time; None: the tool's own answer.
+    session: SessionRule | AlwaysAsks | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +180,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     observes: str | None = None
     #: The kind of action a call is, from its (prepared) arguments, for "Approve for this
     #: session" (ADR 0049); a ``prepare`` step may say it instead. None: it asks every time.
-    session: Callable[[P], SessionRule | None] | None = None
+    session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None
+    #: Why a call of this tool asks every time ("deletes"), when it has no session rule.
+    always_asks: str | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -193,7 +207,8 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     prepare: Callable[[P], Awaitable[Prepared[P]]] | None = None,
     outbound: Callable[[P], Sequence[Outgoing]] | None = None,
     delivers: Callable[[P], str] | None = None,
-    session: Callable[[P], SessionRule | None] | None = None,
+    session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
+    always_asks: str | None = None,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -219,6 +234,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             outbound=outbound,
             delivers=delivers,
             session=session,
+            always_asks=always_asks,
         )
 
     return wrap
@@ -281,6 +297,15 @@ class ToolRegistry:
         for t in incoming:
             staged.register(t)
         self._tools = staged._tools
+
+    def swap(self, t: Tool[Any, Any]) -> None:
+        """Put ``t`` in place of the tool with its name (the user's playbooks changed, ADR 0050),
+        in the same place and toolbox; or add it."""
+        old = self._tools.get(t.name)
+        t.spec()
+        if old is not None:
+            t = dataclasses.replace(t, toolbox=old.toolbox, group=old.group)
+        self._tools[t.name] = t
 
     def get(self, name: str) -> Tool[Any, Any] | None:
         return self._tools.get(name)

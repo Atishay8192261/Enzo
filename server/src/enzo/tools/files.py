@@ -179,6 +179,7 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         name="delete_file",
         description="Delete a file from the workspace (it stays recoverable). Needs approval.",
         requires_approval=True,
+        always_asks="deletes",
         summary=_delete_summary,
         activity=_delete_activity,
     )

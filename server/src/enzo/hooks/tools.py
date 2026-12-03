@@ -342,6 +342,7 @@ def watch_tools(
             "change."
         ),
         requires_approval=True,
+        always_asks="it starts work on its own later",
         summary=lambda p: f"Turn on watch #{p.id}",
         activity=lambda p: f"Turning on watch #{p.id}",
         prepare=prepare_enable,

@@ -1,4 +1,13 @@
-import { describeApproval, diffLine, isDiff, type PendingApproval } from "@enzo/chat";
+import {
+  type ApprovalsClient,
+  describeApproval,
+  diffLine,
+  isDiff,
+  type PendingApproval,
+  sessionChoice,
+} from "@enzo/chat";
+import type { SessionApproval } from "@enzo/sdk";
+import { useCallback, useEffect, useState } from "react";
 
 /** A text diff the user can read: one line each, added lines green, removed red (ADR 0041). */
 function Diff({ text }: { text: string }) {
@@ -23,14 +32,61 @@ function Diff({ text }: { text: string }) {
   );
 }
 
+/**
+ * What the user approved for this session in this chat, each with a button that makes Enzo ask
+ * again (ADR 0049). Reloads whenever `version` changes (a decision, a step a rule let through).
+ */
+export function SessionApprovals({
+  client,
+  chat,
+  version,
+}: {
+  client: ApprovalsClient;
+  chat: string | null;
+  version: number;
+}) {
+  const [all, setAll] = useState<SessionApproval[]>([]);
+  const load = useCallback(async () => {
+    setAll(chat ? await client.sessionApprovals(chat).catch(() => []) : []);
+  }, [client, chat]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the reload signal
+  useEffect(() => {
+    void load();
+  }, [load, version]);
+  if (!chat || all.length === 0) return null;
+  return (
+    <section className="session-approvals" aria-label="Approved for this session">
+      <p className="label">Approved for this session in this chat</p>
+      <ul>
+        {all.map((g) => (
+          <li key={g.id}>
+            <span>{g.words}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                await client.revokeSessionApproval(chat, g.id);
+                await load();
+              }}
+            >
+              Ask again
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The exact action waiting for a yes or no, with its exact details (spec §12.3). */
 export function ApprovalCard({
   approval: a,
   onDecide,
 }: {
   approval: PendingApproval;
-  onDecide: (approved: boolean) => void;
+  /** `session`: approved for this session too (ADR 0049). */
+  onDecide: (approved: boolean, session?: boolean) => void;
 }) {
+  const choice = sessionChoice(a);
   return (
     <section className="approval" aria-label="Approval needed">
       <h2>Approve this action?</h2>
@@ -52,12 +108,25 @@ export function ApprovalCard({
       )}
       <div className="buttons">
         <button type="button" className="primary" onClick={() => onDecide(true)}>
-          Approve
+          Approve once
+        </button>
+        <button
+          type="button"
+          disabled={!choice.enabled}
+          aria-describedby={`session-${a.id}`}
+          onClick={() => onDecide(true, true)}
+        >
+          Approve for this session
         </button>
         <button type="button" onClick={() => onDecide(false)}>
           Decline
         </button>
       </div>
+      <p className="session-note" id={`session-${a.id}`}>
+        {choice.enabled
+          ? `For this session also approves ${a.session} in this chat, until Enzo restarts.`
+          : `Not available for this session: this always asks (${a.alwaysAsks ?? "every time"}).`}
+      </p>
     </section>
   );
 }

@@ -207,7 +207,7 @@ describe("a chat in the terminal", () => {
     expect(card).toContain("y + enter approves");
     await enter(s, "y");
     await until(s, "Sent.");
-    expect(decide).toHaveBeenCalledWith("c1", "appr_1", true);
+    expect(decide).toHaveBeenCalledWith("c1", "appr_1", true, false);
   });
 
   it("typing while a card is open goes into the input; sending it means not this (#55)", async () => {
@@ -272,7 +272,7 @@ describe("a chat in the terminal", () => {
     await until(s, "Approve this action?"); // the fake asks again
     await enter(s, "no");
     await until(s, "Declined: Delete a.md");
-    expect(decide).toHaveBeenCalledWith("c1", "a1", false);
+    expect(decide).toHaveBeenCalledWith("c1", "a1", false, false);
   });
 
   it("a reopened chat shows the approval left open, and y answers it (#39)", async () => {
@@ -300,7 +300,7 @@ describe("a chat in the terminal", () => {
     expect(s.captureCharFrame()).toContain("Delete plan.md");
     await enter(s, "y");
     await until(s, "Approved: Delete plan.md");
-    expect(decide).toHaveBeenCalledWith("c1", "a1", true);
+    expect(decide).toHaveBeenCalledWith("c1", "a1", true, false);
   });
 
   it("marks a refused message not sent and stops the running reply with Esc (#46)", async () => {

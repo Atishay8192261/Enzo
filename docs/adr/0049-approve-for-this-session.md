@@ -1,6 +1,6 @@
 # ADR 0049 — Approve for this session
 
-- **Status:** Accepted (2026-12-03), server side. Terminal, web and Telegram third button: see "Not done yet".
+- **Status:** Accepted (2026-12-03).
 - **Decision by Atishay (2026-12-03):** three choices on every card: Approve once · Approve for this session (the same
   kind of action) · Decline. Risky actions (sending, payments, deleting, `rm`, `git push`, merges) always ask.
 - **Spec:** §12.2 (only the approval record counts; approval covers the exact action), §12.3. Keeps ADR 0014.
@@ -28,20 +28,27 @@
    Everything else asks every time: deleting files, scheduling tasks and watches, granting a project, media (spends
    money), raising the media limit, every connector action (email, calendar, GitHub, all sending or posting), saving
    playbooks, and the risky browser and computer steps (buying, sending, a password, deleting).
-4. **Risky always asks.** A command that deletes, sends/posts, pushes, pulls/merges, publishes or switches user never
-   gets a rule (`enzo.tools.risky.always_asks`: any word anywhere, also inside a quoted command, naming `rm`, `git push`,
-   `curl`, `mail`, `gh`, `sudo`, `publish`, `--delete`, `--hard` …; errs towards asking). Anything the privacy check
-   flags (ADR 0029) has no rule either. Such a card has no "for this session" choice (`session: null`) and the
-   decision endpoint refuses `scope: "session"` for it (409); the apps say "Enzo asks every time for this".
-5. **API:** `approval_needed` and `pending_approvals` carry `session` (the words, or null); `POST
+4. **Risky always asks, and the card says why.** A command that deletes, sends/posts, pushes, pulls/merges, publishes
+   or switches user never gets a rule (`enzo.tools.risky.risk`: any word anywhere, also inside a quoted command, naming
+   `rm`, `git push`, `curl`, `mail`, `gh`, `sudo`, `publish`, `--delete`, `--hard` …; errs towards asking). Anything
+   the privacy check flags (ADR 0029) has no rule either ("it includes a private detail"). Every card still shows all
+   three choices: on such a card the session choice is **disabled, with the reason** (`always_asks`: "deletes",
+   "pushes", "sends something", "it spends money", "it starts work on its own later", …, from `AlwaysAsks` in a
+   prepare step or `Tool.always_asks`; a generic line otherwise). The decision endpoint refuses `scope: "session"` for
+   it (409).
+5. **API:** `approval_needed` and `pending_approvals` carry `session` (the words, or null) and `always_asks`; `POST
    /conversations/{id}/approvals/{aid}` takes `{"approved": true, "scope": "session"}`; a new SSE event
    `session_approved` `{id, tool, words}` comes before the step it lets through. Migration 0024 (down_revision 0022;
    0023 may be taken by another branch) adds `approvals.session`, `scope`, `granted_by`.
-6. **Telegram:** a card with a rule gets three buttons, `a:y|s|n:<approval id>:<chat>` (still 64 bytes); the draft
-   says "(approved for this session)" on a step a rule let through.
+6. **Apps.** Terminal: `y` / `s` / `n` + Enter (the `s` line shows the rule, or "not available, always asks (why)"),
+   a line "Approved for this session: …" in the chat when made and before each step it lets through, `/approvals`
+   (`revoke <n>` / `revoke all`). Web: Approve once · Approve for this session (disabled with the reason) · Decline,
+   and an "Approved for this session in this chat" list with "Ask again". Telegram: three buttons
+   `a:y|s|n:<approval id>:<chat>` (64 bytes) when a rule is offered, else two and the reason in the card; the draft
+   says "(approved for this session)"; `/approvals` lists them with "Stop" buttons (`r:<rule id>:<chat>`).
 
 ## Consequences
 
 - A command's text decides; a script it runs can still do anything. The first run always shows the exact text.
-- Not done yet (this branch): terminal (`s` key, `/approvals`) and web (third button, revoke list) clients; Telegram has
-  no `/approvals` (rules end with the gateway, or revoke from the terminal or web).
+- Reopened chats do not show the "approved for this session" step lines (they come from the live stream); the
+  approvals table has each one.
