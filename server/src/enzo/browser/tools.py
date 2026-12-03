@@ -272,19 +272,26 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         pinned = args.model_copy(
             update={"seen": s.click_pin(element), "target": label, "leave_to": leave}
         )
+        why = click_risk(element)
         if leave is not None:
+            # A risky click asks every time, even on a site approved for the session.
+            risky = f"; {why}" if why else ""
             return Prepared(
                 pinned,
                 summary=plain_words(
                     f"Click “{label}” on {s.site}: it goes to {leave}, which is not one of the "
-                    "sites approved for this task",
+                    f"sites approved for this task{risky}",
                     200,
                 ),
                 detail=f"Link: {element.href}\nApproving adds {leave} to this task's sites.",
                 ask=True,
-                session=None if await _local(leave) else _site_rule(leave),
+                session=AlwaysAsks(why)
+                if why
+                else None
+                if await _local(leave)
+                else _site_rule(leave),
             )
-        if why := click_risk(element):
+        if why:
             detail = _form_detail(element) if element.submits and element.form_fields else None
             return Prepared(
                 pinned,

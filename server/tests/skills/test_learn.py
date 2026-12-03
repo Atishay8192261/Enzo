@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from enzo.agent.approvals import approval_request
-from enzo.brain import Message, ToolCall
+from enzo.brain import Message, ToolCall, ToolResult
 from enzo.skills import skill_tools
 from enzo.skills.learn import Coach, last_playbook, similar, words
 from enzo.skills.user import Playbooks, SaveParams
@@ -87,6 +87,18 @@ def test_a_correction_after_a_playbook_brings_an_edit_suggestion() -> None:
     ]
     assert last_playbook(history) == "fix-code"
     assert last_playbook([*history, Message.user("thanks"), Message.assistant("ok")]) is None
+
+
+def test_a_rejected_playbook_call_is_not_a_playbook_followed() -> None:
+    """A model's malformed call must not break the next message (Devin on PR #96)."""
+    for args in ("null", "[]", '"fix-code"', "3"):
+        bad = ToolCall(id="u3", name="use_skill", arguments_json=args)
+        history = [Message.user("fix it"), Message.assistant(tool_calls=(bad,))]
+        assert last_playbook(history) is None
+    used = ToolCall(id="u4", name="use_skill", arguments_json=json.dumps({"name": "fix-code"}))
+    refused = ToolResult(call_id="u4", name="use_skill", content="no such", is_error=True)
+    history = [Message.user("fix it"), Message.assistant(tool_calls=(used,)), Message.tool(refused)]
+    assert last_playbook(history) is None
 
 
 async def test_the_correction_note_names_the_playbook(store: Store, tmp_path: Path) -> None:

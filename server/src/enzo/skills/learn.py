@@ -18,7 +18,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from enzo.brain.models import Message, ToolCall
+from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.skills import Skill
 from enzo.skills.user import Playbooks
 from enzo.store.repository import Store
@@ -136,13 +136,16 @@ def last_playbook(history: Sequence[Message]) -> str | None:
     last_user = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
     if last_user is None:
         return None
-    for m in history[last_user + 1 :]:
+    turn = history[last_user + 1 :]
+    failed = {p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult) and p.is_error}
+    for m in turn:
         for part in m.parts:
-            if isinstance(part, ToolCall) and part.name == "use_skill":
+            if isinstance(part, ToolCall) and part.name == "use_skill" and part.id not in failed:
                 try:
-                    name = json.loads(part.arguments_json).get("name")
+                    args = json.loads(part.arguments_json)
                 except ValueError:
                     continue
+                name = args.get("name") if isinstance(args, dict) else None
                 if isinstance(name, str):
                     return name
     return None

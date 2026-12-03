@@ -88,6 +88,18 @@ def test_a_broken_file_is_shown_with_why_and_the_builtin_stays(tmp_path: Path) -
     )
 
 
+def test_a_file_in_another_encoding_still_shows(tmp_path: Path) -> None:
+    """Saved as UTF-16 by an editor: listed as broken, and its text still opens (to delete it)."""
+    books, _ = setup(tmp_path)
+    books.folder.mkdir(parents=True)
+    (books.folder / "mine.md").write_text("title: Mine\n", encoding="utf-16")
+    (entry,) = [e for e in books.entries() if e.name == "mine"]
+    assert entry.error is not None
+    text, shown = books.text("mine")
+    assert shown.source == "yours"
+    assert "\ufffd" in text
+
+
 async def test_saving_asks_with_the_exact_file_never_for_the_session(tmp_path: Path) -> None:
     books, registry = setup(tmp_path)
     brain = ScriptedBrain(

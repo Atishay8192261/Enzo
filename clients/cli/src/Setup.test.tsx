@@ -159,6 +159,10 @@ describe("guided setup (ADR 0048)", () => {
     const gh = await until(s, "✗ GitHub: could not check the key with github (connection)");
     expect(gh).toContain("Commit statuses: Read");
     expect(checkConnection.mock.calls.map((c) => c[0])).toEqual(["anthropic", "github"]);
+    // Fixed outside Enzo: the saved account is checked again, without connecting again.
+    await pick(s, "Try again");
+    for (let i = 0; i < 100 && checkConnection.mock.calls.length < 3; i++) await settle(s, 20);
+    expect(checkConnection.mock.calls.map((c) => c[0])).toEqual(["anthropic", "github", "github"]);
   });
 
   it("signs in with ChatGPT and checks the plan", async () => {

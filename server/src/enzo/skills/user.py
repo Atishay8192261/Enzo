@@ -88,7 +88,8 @@ class Playbooks:
         """The file's text as it is now (the user's file, else the built-in's)."""
         entry = self._entry(name)
         if entry.path is not None:
-            return entry.path.read_text(encoding="utf-8"), entry
+            # A file the user saved in another encoding still shows (its error is on the entry).
+            return entry.path.read_text(encoding="utf-8", errors="replace"), entry
         return builtin_text(name), entry
 
     # ---- changing -----------------------------------------------------------------------

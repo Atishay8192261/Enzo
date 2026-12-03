@@ -457,6 +457,9 @@ async def test_approve_for_this_session_from_telegram(store: Store, tmp_path: Pa
             r.fake.sent("answerCallbackQuery")[-1]["text"] == "Stopped: Enzo asks for that again."
         )
         assert r.service.grants.of(conversation) == []
+        # The list keeps its buttons: with two rules, each Stop stops its own (PR #96).
+        listing_id = listing["message_id"]
+        assert all(p["message_id"] != listing_id for p in r.fake.sent("editMessageReplyMarkup"))
         cards = len(r.fake.cards(OWNER["id"]))
 
         r.fake.says(OWNER, "push it")

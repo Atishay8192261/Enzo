@@ -301,10 +301,13 @@ class Store:
         self, conversation_id: uuid.UUID, request: ApprovalRequest, *, granted_by: str
     ) -> None:
         """Record a call the user's session rule approved without a card (ADR 0049): its own
-        row, decided, naming the approval where the user made the rule."""
+        row, decided, naming the approval where the user made the rule. A card already
+        saved for that call and still unanswered is decided by the rule; one the user
+        declined is never overridden: that raises, so the call does not run."""
         now = datetime.now(UTC)
+        decision = {"approved": True, "decided_at": now, "scope": "rule", "granted_by": granted_by}
         async with self._sessions.begin() as session:
-            await session.execute(
+            recorded = await session.scalar(
                 insert(ApprovalRow)
                 .values(
                     conversation_id=conversation_id,
@@ -321,8 +324,18 @@ class Store:
                     scope="rule",
                     granted_by=granted_by,
                 )
-                .on_conflict_do_nothing()
+                .on_conflict_do_update(
+                    index_elements=[ApprovalRow.conversation_id, ApprovalRow.id],
+                    set_=decision,
+                    where=ApprovalRow.approved.is_(None),
+                )
+                .returning(ApprovalRow.id)
             )
+            if recorded is None:
+                row = await session.get(ApprovalRow, (conversation_id, request.id))
+                if row is None or not row.approved:
+                    msg = f"approval {request.id} was declined: a session rule cannot run it"
+                    raise ApprovalError(msg)
 
     async def decisions(self, conversation_id: uuid.UUID) -> dict[str, bool]:
         """Only recorded decisions count as consent (spec §12.2)."""
