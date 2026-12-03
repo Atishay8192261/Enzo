@@ -23,6 +23,7 @@ from enzo.gateway.conversations import _sse
 from enzo.images.store import ImageStore
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
+from enzo.tools.registry import MAX_ACTIVITY
 from tests.browser.helpers import unfence
 from tests.desktop.fakes import FakeDesktop, messages, postbox, terminal
 from tests.desktop.helpers import (
@@ -142,10 +143,15 @@ async def test_a_step_names_what_it_does_in_plain_words_never_a_tool(
     chat = await store.create_conversation("main")
     events = await approved(store, svc, chat, await drain(await svc.send(chat, "fill in Bob")))
     labels = [f.outcome for f in finished(events)]
+    # Each step says Enzo's own desktop control did it (#87), and the words come first.
     assert [svc.registry.activity(o.call) for o in labels] == [
-        "Opening Postbox",
-        "Typing into “To”",
+        "Opening Postbox · via Enzo's desktop control",
+        "Typing into “To” · via Enzo's desktop control",
     ]
+    long = call("computer_type", "t9", ref="c1", text="x", target="y" * 200)
+    words = svc.registry.activity(long)
+    assert words.endswith("y… · via Enzo's desktop control")
+    assert len(words) <= MAX_ACTIVITY
 
 
 async def test_a_password_is_never_typed_from_memory(
@@ -165,7 +171,8 @@ async def test_a_password_is_never_typed_from_memory(
     (_start, typing) = finished(events)
     assert typing.outcome.status == "failed"
     assert "never from memory or from the screen" in typing.outcome.result.content
-    assert typing.label == "Typing"  # a refused step never names a field it did not read
+    # A refused step never names a field it did not read.
+    assert typing.label == "Typing · via Enzo's desktop control"
     assert fake.element("Password").value == ""
 
 

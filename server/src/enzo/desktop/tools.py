@@ -638,7 +638,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         computer_finish,
     ]
     if images is None:
-        return steps
+        return [_via(t) for t in steps]
 
     @tool(
         name="computer_look",
@@ -675,7 +675,19 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
     viewed = [
         dataclasses.replace(t, observes="screen") if t.returns is ScreenView else t for t in steps
     ]
-    return [*viewed, dataclasses.replace(computer_look, needs_vision=True, observes="screen")]
+    tools = [*viewed, dataclasses.replace(computer_look, needs_vision=True, observes="screen")]
+    return [_via(t) for t in tools]
+
+
+VIA = "via Enzo's desktop control"
+
+
+def _via(t: Tool[Any, Any]) -> Tool[Any, Any]:
+    """Each step says Enzo's own desktop control did it (#87); its words are cut, never that."""
+    words = t.activity
+    if words is None:
+        return t
+    return dataclasses.replace(t, activity=lambda a: f"{plain_words(words(a), 60)} · {VIA}")
 
 
 def changed() -> DesktopError:
