@@ -162,11 +162,17 @@ def test_more_tokens_than_the_budget_exits_non_zero(
     out = capsys.readouterr().out
     assert "Tokens 300 → 340 (+13%)" in out
     assert "over the" not in out
-    # A brain swap counts tokens with another tokenizer: shown, never blocked.
+    # A brain swap counts tokens with another tokenizer: shown, never blocked; also when only
+    # the model behind the same brain name changed.
     task.input_tokens = 100
     swapped = heavier.model_copy(deep=True)
     swapped.brains[0].brain = "gpt-sol"
+    swapped.brains[0].model = "gpt-sol-2"
     save(swapped, tmp_path)
+    assert command.compare_runs("r1", "r2", tmp_path) == 0
+    renamed = heavier.model_copy(deep=True)
+    renamed.brains[0].model = "m-2"
+    save(renamed, tmp_path)
     assert command.compare_runs("r1", "r2", tmp_path) == 0
 
 

@@ -29,6 +29,7 @@ from enzo.agent.service import (
     TurnMeta,
     TurnPlan,
 )
+from enzo.brain import ToolResult
 from enzo.context import request_var, timezone_var, turn_var
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import Notify, silent
@@ -44,6 +45,8 @@ MAX_DEPTH = 2
 #: Times a helper picks up again after Enzo stopped while it worked; then it is interrupted.
 MAX_RESTARTS = 2
 #: A turn that ended like this read what it carried: its reports are delivered.
+#: How much of what a helper found comes back when it stops at its token limit (#92).
+FOUND_CHARS = 4000
 DELIVERED = frozenset({"final_answer", "approval_pending", "max_steps", "refusal", "truncated"})
 #: Reports the user's chat reviews on its own (a stop the user asked for is only mentioned).
 REVIEWED: tuple[Closed, ...] = ("done", "failed", "interrupted")
@@ -313,15 +316,40 @@ class Subagents:
         helper = await self.store.by_chat(conversation_id)
         if helper is None or not helper.open:
             return
-        if self._tokens is not None:
-            calls = await self.service.store.brain_calls(conversation_id)
-            used = sum(c.input_tokens + c.output_tokens for c in calls)
-            if used > self._tokens:
-                log.info("child.token_limit", extra={"helper": helper.id, "tokens": used})
-                why = f"it reached its token limit ({used:,} of {self._tokens:,} tokens)"
-                await self._stop(helper, "limit", why=why)
-                return
+        if await self._stopped_at_limit(helper):
+            return
         self._publish(helper, "working")
+
+    async def _stopped_at_limit(self, helper: Helper, reports: Sequence[Helper] = ()) -> bool:
+        """Past its token limit (#92), it stops, handing back what it found so far: its own
+        results and its helpers' ``reports``. False: under the limit (or none is set)."""
+        if self._tokens is None or helper.chat_id is None:
+            return False
+        calls = await self.service.store.brain_calls(helper.chat_id)
+        used = sum(c.input_tokens + c.output_tokens for c in calls)
+        if used <= self._tokens:
+            return False
+        log.info("child.token_limit", extra={"helper": helper.id, "tokens": used})
+        why = f"it reached its token limit ({used:,} of {self._tokens:,} tokens)"
+        found = await self._found_so_far(helper.chat_id, reports)
+        await self._stop(helper, "limit", why=why, found=found)
+        return True
+
+    async def _found_so_far(self, chat: uuid.UUID, reports: Sequence[Helper]) -> str | None:
+        """Its replies, its tools' results and its helpers' reports, the latest kept."""
+        found: list[str] = []
+        for m in await self.service.store.history(chat):
+            if m.role == "assistant" and m.text:
+                found.append(m.text)
+            elif m.role == "tool":
+                found += [
+                    p.content for p in m.parts if isinstance(p, ToolResult) and not p.is_error
+                ]
+        found += [f"Helper #{r.id} “{r.title}”: {r.report}" for r in reports if r.report]
+        text = "\n".join(found)
+        if len(text) > FOUND_CHARS:
+            text = "…" + text[-FOUND_CHARS:]
+        return text or None
 
     async def turn_done(
         self, conversation_id: uuid.UUID, plan: TurnPlan, outcome: TurnOutcome | None
@@ -411,8 +439,12 @@ class Subagents:
         await self._stop(helper, by)
         return await self.store.get(helper_id) or helper
 
-    async def _stop(self, helper: Helper, by: str, *, why: str | None = None) -> None:
+    async def _stop(
+        self, helper: Helper, by: str, *, why: str | None = None, found: str | None = None
+    ) -> None:
         report = f"Stopped before it finished: {why}." if why else "Stopped before it finished."
+        if found:
+            report += f"\n\nWhat it found so far:\n{found}"
         closed = await self.store.close(helper.id, "stopped", report=report, stopped_by=by)
         if closed is None:  # closed already
             return
@@ -467,6 +499,9 @@ class Subagents:
         owner = await self.store.by_chat(chat)
         if owner is not None:
             if not owner.open or await self.store.open_children(owner.id):
+                return
+            if await self._stopped_at_limit(owner, reports):  # no review past its limit
+                await self.store.delivered([r.id for r in reports])
                 return
             due = reports
         else:

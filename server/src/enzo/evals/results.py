@@ -266,7 +266,8 @@ class Comparison:
     suite_changed: bool
     tokens_before: int = 0
     tokens_after: int = 0
-    #: The same model in both runs: tokens are counted alike, so the budget applies.
+    #: The same brain, provider and model in both runs: tokens are counted alike, so the budget
+    #: applies (a new model behind the same brain name is a swap).
     same_brain: bool = True
     #: Tasks that grew past the budget: (task, before, after), most grown first.
     heavier: list[tuple[str, int, int]] = field(default_factory=list)
@@ -320,7 +321,8 @@ def compare(a: RunResult, b: RunResult, before: BrainResult, after: BrainResult)
         suite_changed=a.fingerprint != b.fingerprint,
         tokens_before=sum(a for _, a, _ in grown),
         tokens_after=sum(b for _, _, b in grown),
-        same_brain=before.brain == after.brain,
+        same_brain=(before.brain, before.provider, before.model)
+        == (after.brain, after.provider, after.model),
         heavier=heavier,
     )
 
