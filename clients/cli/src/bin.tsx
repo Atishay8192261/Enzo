@@ -16,6 +16,8 @@ if (process.argv.includes("--version")) {
 const version = typeof ENZO_VERSION === "string" ? ENZO_VERSION : "dev";
 // `enzo` starts a fresh chat; `enzo --continue` reopens the last one (#57).
 const start = process.argv.includes("--continue") || process.argv.includes("-c") ? "last" : "fresh";
+// `enzo setup` runs the guided setup again; the first `enzo` runs it by itself (ADR 0048).
+const setup = process.argv.includes("--setup") ? "now" : "auto";
 const baseUrl = process.env.ENZO_GATEWAY_URL ?? "http://127.0.0.1:8787";
 const token = process.env.ENZO_API_TOKEN;
 const client = new GatewayClient({ baseUrl, ...(token ? { token } : {}) });
@@ -34,5 +36,6 @@ createRoot(renderer).render(
     version={version}
     gatewayUrl={baseUrl}
     start={start}
+    setup={setup}
   />,
 );

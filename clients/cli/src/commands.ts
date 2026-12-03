@@ -116,6 +116,8 @@ export interface CommandContext {
   setDetails(on: boolean | null): boolean;
   /** Send the last message that did not go through again. False: there is none. */
   resend(): Promise<boolean>;
+  /** Open the guided setup (ADR 0048) over the chat. */
+  openSetup(): Promise<Reply>;
   /** Accounts changed (connected, disconnected): reload what depends on them. */
   accountsChanged(): void;
   /** Reopen a past chat (#38). */
@@ -354,6 +356,12 @@ const COMMANDS: Record<string, Command> = {
       }
       return error("Usage: /telegram [pair <code>|deliver on|deliver off|unpair]");
     },
+  },
+  "/setup": {
+    usage: "/setup",
+    summary: "the guided setup: model account, search, Google, GitHub, Telegram",
+    args: 0,
+    run: (ctx) => ctx.openSetup(),
   },
   "/connections": {
     usage: "/connections",

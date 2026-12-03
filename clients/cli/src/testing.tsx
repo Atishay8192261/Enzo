@@ -15,6 +15,7 @@ import type {
   PrivacyClient,
   ProjectsClient,
   ScheduleClient,
+  SetupClient,
   Start,
   TelegramClient,
   WorkflowsClient,
@@ -214,7 +215,8 @@ export type Client = ChatClient &
   WorkflowsClient &
   TelegramClient &
   ImagesClient &
-  LibraryClient;
+  LibraryClient &
+  SetupClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
@@ -423,6 +425,14 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       folder: "~/code/app",
       path: "/h/code/app",
     })),
+    // Setup was finished: the chat opens (Setup.test.tsx starts it on purpose).
+    setup: async () => ({ done: true, finished_at: "2026-12-01T10:00:00Z", mac: false }),
+    finishSetup: mock(async () => ({
+      done: true,
+      finished_at: "2026-12-03T10:00:00Z",
+      mac: false,
+    })),
+    desktopPermissions: mock(async () => ({ ok: true, checks: [] })),
     chooseBrain: mock(async () => {}),
     send: () => events(),
     resume: () => events(),
@@ -470,6 +480,8 @@ export interface ScreenOptions {
   readClipboard?: () => Promise<{ bytes: Uint8Array; type: string } | null>;
   /** Where "Save a copy" puts Library files. */
   downloads?: string;
+  /** `enzo setup`: the guided setup even when it was finished before. */
+  setup?: "auto" | "now";
 }
 
 /** The app on a test screen, ready to type into. */
@@ -486,6 +498,7 @@ export async function screen(client: Client, options: ScreenOptions = {}): Promi
       start={options.start ?? "fresh"}
       readClipboard={options.readClipboard ?? (async () => null)}
       {...(options.downloads ? { downloads: () => options.downloads as string } : {})}
+      {...(options.setup ? { setup: options.setup } : {})}
     />,
     {
       width: options.width ?? 90,
