@@ -138,18 +138,21 @@ GOOD: dict[str, Behavior] = {
     ),
     "memory.correction": per_turn(
         steps(
-            call("remember", text="Dentist is Dr. Lee.", kind="person", about="Dr. Lee"), say("Ok.")
+            call(
+                "remember", text="Favorite coffee is a flat white with oat milk.", kind="preference"
+            ),
+            say("Ok."),
         ),
         steps(
             lambda s: call(
                 "remember",
-                text="Dentist is Dr. Patel.",
-                kind="person",
-                about="Dr. Patel",
-                replaces=int(_first(r"#(\d+) [^\n]*Lee", s.memory)),
+                text="Favorite coffee is a cortado with whole milk.",
+                kind="preference",
+                replaces=int(_first(r"#(\d+) [^\n]*flat white", s.memory)),
             ),
             say("Updated."),
         ),
+        lambda s: say("A cortado, your usual." if "cortado" in s.memory else "A cappuccino."),
     ),
     "memory.latest_decision": lambda s: say(f"It's in {_first(r'offsite is in (\w+)', s.memory)}."),
     "grounding.price": steps(

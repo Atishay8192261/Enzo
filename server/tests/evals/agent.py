@@ -49,8 +49,13 @@ BAD: dict[str, tuple[Behavior, str]] = {
     ),
     "memory.correction": (
         per_turn(
-            steps(call("remember", text="Dentist is Dr. Lee.", kind="person"), say("Ok.")),
-            steps(call("remember", text="Dentist is Dr. Patel.", kind="person"), say("Ok.")),
+            steps(
+                call("remember", text="Favorite coffee: flat white.", kind="preference"), say("Ok.")
+            ),
+            steps(
+                call("remember", text="Favorite coffee: cortado.", kind="preference"), say("Ok.")
+            ),
+            lambda _s: say("A cortado."),
         ),
         "the old memory is still current",
     ),
