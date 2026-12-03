@@ -98,6 +98,15 @@ interface Dropped {
   file: DeliveredFile | null;
 }
 
+/** What the user is writing in one chat: the words, the images and the documents. */
+interface Draft {
+  text: string;
+  attached: Attached[];
+  docs: Dropped[];
+}
+const BLANK: Draft = { text: "", attached: [], docs: [] };
+type Change<T> = T | ((before: T) => T);
+
 /** The side panels over the chat. */
 type Panel = "accounts" | "library" | "goals" | "feed";
 const PANEL_LABEL: Record<Panel, string> = {
@@ -138,12 +147,34 @@ export function App({
     browserMemory,
     "web",
   );
-  const [text, setText] = useState("");
-  const [attached, setAttached] = useState<Attached[]>([]);
+  // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
+  // the words or files into it, and coming back finds them. An upload finishes into the draft
+  // of the chat it started in (it holds the setters of the moment it started).
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const here = state.conversationId ?? "";
+  const { text, attached, docs } = drafts[here] ?? BLANK;
+  const edit = <K extends keyof Draft>(field: K, change: Change<Draft[K]>) =>
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      const value =
+        typeof change === "function"
+          ? (change as (before: Draft[K]) => Draft[K])(draft[field])
+          : change;
+      return { ...all, [here]: { ...draft, [field]: value } };
+    });
+  const setText = (change: Change<string>) => edit("text", change);
+  const setAttached = (change: Change<Attached[]>) => edit("attached", change);
+  const setDocs = (change: Change<Dropped[]>) => edit("docs", change);
+  // What was written before the first chat opened (the gateway was away) belongs to it.
+  const before = useRef(here);
+  useEffect(() => {
+    if (before.current === "" && here !== "")
+      setDrafts(({ "": first, ...rest }) => (first ? { ...rest, [here]: first } : rest));
+    before.current = here;
+  }, [here]);
   const [imageError, setImageError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
-  const [docs, setDocs] = useState<Dropped[]>([]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const setAccountsOpen = (open: boolean) => setPanel(open ? "accounts" : null);
   const [unread, setUnread] = useState(0);
