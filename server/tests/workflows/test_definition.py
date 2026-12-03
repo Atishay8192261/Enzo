@@ -12,7 +12,7 @@ from tests.workflows.fakes import SWEEP
 #: Each built-in's version and fingerprint. A changed definition is a new version: bump its
 #: version, then put the fingerprint the failing test prints here.
 PINNED = {
-    "compare-products": (1, "866ef7808edfc559"),
+    "compare-products": (2, "cb5e3a8e1579f511"),
     "inbox-digest": (1, "0257658dc967cff4"),
     "check-my-prs": (1, "6435facdb337571d"),
 }
