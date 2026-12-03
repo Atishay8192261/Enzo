@@ -576,6 +576,7 @@ def media_tools(media: Media) -> list[Tool[Any, Any]]:
         ),
         activity=lambda p: "Making an image",
         prepare=prepare_image,
+        always_asks="it spends money",
         outbound=_sends,
         delivers=_saved,
         timeout_s=IMAGE_TIMEOUT_S,
@@ -593,6 +594,7 @@ def media_tools(media: Media) -> list[Tool[Any, Any]]:
         ),
         activity=lambda p: "Making a video (this can take a few minutes)",
         prepare=prepare_video,
+        always_asks="it spends money",
         outbound=_sends,
         delivers=_saved,
         timeout_s=VIDEO_TIMEOUT_S,
@@ -627,6 +629,7 @@ def media_tools(media: Media) -> list[Tool[Any, Any]]:
         ),
         activity=lambda p: "Changing the daily limit for images and videos",
         prepare=prepare_limit,
+        always_asks="it lets Enzo spend more",
     )
     async def set_media_limit(p: LimitParams) -> LimitSet:
         new = None if p.daily_usd is None else Decimal(str(p.daily_usd))

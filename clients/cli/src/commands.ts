@@ -1,5 +1,6 @@
 import {
   type AccountsClient,
+  type ApprovalsClient,
   CHATGPT_USAGE_URL,
   type ChatClient,
   describeCatalog,
@@ -40,6 +41,7 @@ import type {
   Project,
   Remembered,
   Scheduled,
+  SessionApproval,
   TrackedItem,
   Watch,
   WatchCheck,
@@ -81,6 +83,7 @@ export type PickerKind =
 
 export interface CommandContext {
   client: ChatClient &
+    ApprovalsClient &
     AccountsClient &
     MemoryClient &
     ScheduleClient &
@@ -520,6 +523,30 @@ const COMMANDS: Record<string, Command> = {
       return ctx.askLift(id);
     },
   },
+  "/approvals": {
+    usage: "/approvals [revoke <number> | revoke all]",
+    summary: "what you approved for this session in this chat (revoke: ask again)",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const id = ctx.chatId;
+      if (!id) return "Nothing is approved for this session in this chat yet.";
+      const all = await ctx.client.sessionApprovals(id);
+      const [verb = "", which = "", ...more] = arg.trim().split(/\s+/);
+      if (!verb) return approvalsReply(all);
+      if (verb !== "revoke" || !which || more.length) {
+        return error("Usage: /approvals [revoke <number> | revoke all]");
+      }
+      const chosen = which === "all" ? all : [all[Number(which) - 1]];
+      if (chosen.length === 0 || chosen.some((g) => !g)) {
+        return error(`There is no session approval ${which}. /approvals lists them.`);
+      }
+      for (const g of chosen) if (g) await ctx.client.revokeSessionApproval(id, g.id);
+      const words = chosen.map((g) => g?.words).join("; ");
+      return `Enzo asks again for: ${words}`;
+    },
+  },
   "/projects": {
     usage: "/projects [add <folder> | remove <number>]",
     summary: "code folders Enzo may work in (add one, or remove one)",
@@ -902,6 +929,19 @@ export const ruleLine = (r: PrivacyRule) =>
   `${r.text} (${r.scope === "all" ? "every chat" : "this chat"})`;
 
 /** What /privacy shows: the rules that hold in this chat, what each covers, in whose words. */
+/** What the user approved for this session in this chat (ADR 0049), numbered to revoke. */
+export function approvalsReply(all: SessionApproval[]): Reply {
+  if (all.length === 0) {
+    return "Nothing is approved for this session in this chat: Enzo asks before each action.";
+  }
+  const lines = ["Approved for this session in this chat (until Enzo restarts):"];
+  all.forEach((g, i) => {
+    lines.push(`${i + 1}. ${g.words}`);
+  });
+  lines.push("", "/approvals revoke <number> makes Enzo ask again (revoke all: every one).");
+  return lines.join("\n");
+}
+
 export function privacyReply(rules: PrivacyRule[]): Reply {
   if (rules.length === 0) {
     return [

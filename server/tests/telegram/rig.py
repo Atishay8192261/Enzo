@@ -23,6 +23,7 @@ from enzo.store.repository import Store
 from enzo.telegram import Telegram, TelegramStore
 from enzo.tools.files import file_tools
 from enzo.tools.registry import ToolRegistry
+from enzo.tools.shell import shell_tools
 from tests.agent import tools as t
 from tests.fakes import fake_key
 from tests.gateway.test_images import config
@@ -73,7 +74,9 @@ async def rig(
     images = ImageStore(tmp_path / "images")
     router = Router(config(), build=build, available=lambda _c: True, images=images)
     memory = Memory(store.engine, tmp_path / "Enzo")
-    registry = ToolRegistry([*t.registry().all(), *file_tools(tmp_path / "Enzo")])
+    registry = ToolRegistry(
+        [*t.registry().all(), *file_tools(tmp_path / "Enzo"), *shell_tools(tmp_path / "Enzo")]
+    )
     service = ConversationService(
         store,
         router,

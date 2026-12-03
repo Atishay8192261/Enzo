@@ -289,7 +289,7 @@ class Store:
             if row.approved is not None:
                 msg = f"approval {approval_id} was already decided"
                 raise ApprovalError(msg)
-            if scope == "session" and (not approved or row.session is None):
+            if scope == "session" and (not approved or "key" not in (row.session or {})):
                 msg = "this action asks every time: it cannot be approved for the session"
                 raise ApprovalError(msg)
             row.approved = approved
@@ -371,6 +371,38 @@ class Store:
                 )
             )
             return int(getattr(result, "rowcount", 0) or 0)
+
+    async def user_asks(self, since: datetime, limit: int) -> list[tuple[datetime, str]]:
+        """What the user typed (not scheduled runs or helpers' briefs), newest first, with when:
+        to see a repeated ask (ADR 0050). Only the words, never the context part."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(MessageRow.created_at, MessageRow.body)
+                .where(
+                    MessageRow.role == "user",
+                    MessageRow.origin == "user",
+                    MessageRow.created_at >= since,
+                )
+                .order_by(MessageRow.created_at.desc())
+                .limit(limit)
+            )
+            out = []
+            for at, body in rows:
+                parts = Message.model_validate(body).parts
+                text = next((p.text for p in parts if isinstance(p, TextPart)), "")
+                if text.strip():
+                    out.append((at, text))
+            return out
+
+    async def asked_since(self, tool: str, since: datetime) -> bool:
+        """A card for ``tool`` was shown at or after ``since`` (decided or not)."""
+        async with self._sessions() as session:
+            found = await session.scalar(
+                select(ApprovalRow.id)
+                .where(ApprovalRow.tool == tool, ApprovalRow.requested_at >= since)
+                .limit(1)
+            )
+            return found is not None
 
     async def brain_calls(self, conversation_id: uuid.UUID) -> list[BrainCallRow]:
         async with self._sessions() as session:
@@ -457,5 +489,8 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
 
 
 def _rule(request: ApprovalRequest) -> dict[str, str] | None:
+    """The card's session choice: the rule it offers, or why it always asks."""
     rule = request.session
-    return None if rule is None else {"key": rule.key, "words": rule.words}
+    if rule is not None:
+        return {"key": rule.key, "words": rule.words}
+    return {"always": request.always} if request.always else None

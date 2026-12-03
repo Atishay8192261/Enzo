@@ -24,7 +24,19 @@ export type AgentEvent =
       detail: string | null;
       /** Private details the action includes, one plain line each (ADR 0029); often empty. */
       privacy: string[];
+      /**
+       * What "Approve for this session" also covers, in plain words ("pytest in ~/code/calc");
+       * null when this action asks every time (ADR 0049). Absent from older gateways.
+       */
+      session?: string | null;
+      /** When `session` is null: why it always asks, in a few words ("deletes"). */
+      always_asks?: string | null;
     }
+  /**
+   * A step runs without a card: the user approved this kind of action for this session
+   * (ADR 0049). `id` is the step's call id; `words` names the kind.
+   */
+  | { type: "session_approved"; id: string; tool: string; words: string }
   | {
       type: "done";
       stop: StopReason;
@@ -153,6 +165,7 @@ const SHAPES: Record<AgentEvent["type"], Shape> = {
     plan: "boolean",
     usage: "object",
   },
+  session_approved: { id: "string", tool: "string", words: "string" },
   compacted: { text: "string", turns: "number", ok: "boolean" },
   error: { message: "string" },
   browser: { site: "string|null" },

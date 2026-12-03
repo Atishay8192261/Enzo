@@ -1,4 +1,10 @@
-import { describeApproval, diffLine, isDiff, type PendingApproval } from "@enzo/chat";
+import {
+  describeApproval,
+  diffLine,
+  isDiff,
+  type PendingApproval,
+  sessionChoice,
+} from "@enzo/chat";
 import { COLOR } from "./theme.ts";
 
 /** The exact action waiting for a yes or no, with its exact arguments (spec §12.3). */
@@ -27,10 +33,22 @@ export function ApprovalCard({ approval }: { approval: PendingApproval }) {
       <text fg={COLOR.dim}>Exact details: {JSON.stringify(approval.arguments, null, 2)}</text>
       {approval.detail ? <Detail text={approval.detail} /> : null}
       <text>
-        <span fg={COLOR.ok}>y</span> + enter approves · <span fg={COLOR.error}>n</span> + enter
+        <span fg={COLOR.ok}>y</span> + enter approves once · <span fg={COLOR.error}>n</span> + enter
         declines · or type a new message instead
       </text>
+      <SessionLine approval={approval} />
     </box>
+  );
+}
+
+/** The third choice (ADR 0049): `s` approves for this session, or why it is not offered. */
+function SessionLine({ approval }: { approval: PendingApproval }) {
+  const choice = sessionChoice(approval);
+  if (!choice.enabled) return <text fg={COLOR.dim}>s: {choice.label}</text>;
+  return (
+    <text>
+      <span fg={COLOR.accent}>s</span> + enter approves for this session: {approval.session}
+    </text>
   );
 }
 

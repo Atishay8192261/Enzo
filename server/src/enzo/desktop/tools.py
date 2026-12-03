@@ -31,6 +31,7 @@ from enzo.desktop.session import DEFAULT_CHARS, Desktops, DesktopTask, ScreenVie
 from enzo.images.store import ImageStore
 from enzo.memory.guard import secret_reason
 from enzo.tools.registry import (
+    AlwaysAsks,
     ImageResult,
     Outgoing,
     Prepared,
@@ -346,6 +347,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
                 summary=plain_words(f"Click “{label}” in {where}: {why}", 200),
                 detail=detail,
                 ask=True,
+                session=AlwaysAsks(why),
             )
         return Prepared(pinned)
 
@@ -432,6 +434,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
                 f"Type {_typed_words(node, args.text)} into “{label}” in {app.name}: {why}", 200
             ),
             ask=True,
+            session=AlwaysAsks(why),
         )
 
     @tool(
@@ -504,6 +507,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             summary=plain_words(f"Press {words} in {app}: {why}", 200),
             detail=detail,
             ask=True,
+            session=AlwaysAsks(why),
         )
 
     @tool(

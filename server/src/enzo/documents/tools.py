@@ -12,6 +12,7 @@
 """
 
 import asyncio
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from enzo.documents.read import READERS, DocumentError, document_text
 from enzo.library import Library
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import Prepared, Tool, plain_words, tool
+from enzo.tools.registry import Prepared, SessionRule, Tool, plain_words, tool
 
 MAX_COLUMNS = 50
 MAX_ROWS = 5_000
@@ -113,16 +114,23 @@ class Kept(BaseModel):
     location: str
 
 
-def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, Any]]:
+def document_tools(
+    workspace: Path, library: Library | None, *, private: Sequence[Path] = ()
+) -> list[Tool[Any, Any]]:
+    """``private``: Enzo's own folders (settings, the user's playbooks): never read (ADR 0050)."""
     files = Workspace(workspace)
 
     async def ask_outside(p: ReadDocumentParams) -> Prepared[ReadDocumentParams]:
         """Inside the Enzo folder: no question. Elsewhere: the exact file, approved first."""
-        real, inside = _locate(files, p.path)
+        real, inside = _locate(files, p.path, private)
         if inside:
             return Prepared(p)
         pinned = p.model_copy(update={"path": str(real)})
-        return Prepared(pinned, ask=True, summary=f"Read {shown(real)} from your computer")
+        # More documents from the same folder are one kind (ADR 0049).
+        rule = SessionRule(f"read\n{real.parent}", f"reading documents in {shown(real.parent)}")
+        return Prepared(
+            pinned, ask=True, summary=f"Read {shown(real)} from your computer", session=rule
+        )
 
     @tool(
         name="read_document",
@@ -139,7 +147,7 @@ def document_tools(workspace: Path, library: Library | None) -> list[Tool[Any, A
         prepare=ask_outside,
     )
     async def read_document(p: ReadDocumentParams) -> DocumentOut:
-        real, _ = _locate(files, p.path)
+        real, _ = _locate(files, p.path, private)
         try:
             doc = await asyncio.to_thread(document_text, real)
         except DocumentError as exc:
@@ -235,7 +243,7 @@ def _keeping(p: KeepParams) -> str:
     return f"Keeping {_name(p.path)} in your Library"
 
 
-def _locate(files: Workspace, path: str) -> tuple[Path, bool]:
+def _locate(files: Workspace, path: str, private: Sequence[Path] = ()) -> tuple[Path, bool]:
     """The real file, and whether it is inside the Enzo folder. A file elsewhere must be a
     document type: nothing else is ever read from outside."""
     if not (Path(path).is_absolute() or path.startswith("~")):
@@ -247,6 +255,9 @@ def _locate(files: Workspace, path: str) -> tuple[Path, bool]:
         inside = real.is_relative_to(root)
         if inside:  # the same rules as a path inside: never Enzo's own hidden folder
             real = files.resolve(real.relative_to(root).as_posix())
+    if any(_within(real, folder) for folder in private):
+        msg = f"{shown(real)} is in Enzo's own settings folder; Enzo never reads it"
+        raise FileToolError(msg)
     if real.suffix.lower() not in READERS:
         kinds = ", ".join(sorted(READERS))
         msg = f"{real.name} is not a document Enzo reads ({kinds})"
@@ -265,3 +276,13 @@ def _made(files: Workspace, path: str, content: str) -> Made:
 
 def _name(path: str) -> str:
     return plain_words(path.replace("\\", "/").rsplit("/", 1)[-1], 60) or "a document"
+
+
+def _within(path: Path, folder: Path) -> bool:
+    """Inside ``folder`` (as its real path, and by case, as macOS compares names)."""
+    real = folder.expanduser().resolve()
+    return (
+        path == real
+        or path.is_relative_to(real)
+        or (str(path).casefold().startswith(str(real).casefold() + "/"))
+    )

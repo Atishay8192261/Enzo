@@ -53,6 +53,7 @@ from enzo.gateway.library import library_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.people import people_routes
+from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
 from enzo.gateway.scheduled import scheduled_routes
@@ -76,6 +77,8 @@ from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
+from enzo.skills.learn import Coach
+from enzo.skills.user import Playbooks, playbook_tools
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.telegram import PROVIDER as TELEGRAM
@@ -199,6 +202,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(conversation_routes(auth))
     app.include_router(approval_routes(auth))
+    app.include_router(playbook_routes(auth))
     app.include_router(image_routes(auth))
     app.include_router(media_routes(auth))
     app.include_router(file_routes(auth))
@@ -333,8 +337,15 @@ def _surfaces(
     service.library = library
     if service.delivery is not None:  # what a reply delivers joins the Library
         service.add_hook(KeepDelivered(library, service.delivery, store))
+    # The user's own playbooks over the built-in ones, and learning new ones (ADR 0050).
+    service.playbooks = playbooks = Playbooks(cfg.config_dir / "skills")
+    playbooks.refresh(service.registry)
+    service.add_message_notes(Coach(store, playbooks, service.registry).note)
     for t in [
-        *in_toolbox("documents", document_tools(cfg.workspace_dir, library)),
+        *in_toolbox("playbooks", playbook_tools(playbooks, service.registry)),
+        *in_toolbox(
+            "documents", document_tools(cfg.workspace_dir, library, private=(cfg.config_dir,))
+        ),
         *in_toolbox("documents", office_tools(cfg.workspace_dir, images)),
         *in_toolbox("chats", chat_tools(store)),
         *in_toolbox("cards", card_tools()),

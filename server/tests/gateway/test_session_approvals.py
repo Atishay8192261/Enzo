@@ -1,0 +1,157 @@
+"""Over HTTP with real Postgres: "Approve for this session" (ADR 0049).
+
+The same command in the same folder runs without a card once approved for the session; a risky
+command (git push) still asks and cannot be approved for the session; a revoke makes it ask
+again; each call the rule lets through is on record, naming the card that made the rule.
+"""
+
+import json
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+
+from enzo.agent.service import ConversationService
+from enzo.brain import Message, ToolCall
+from enzo.brain.config import BrainConfig
+from enzo.brain.provider import BrainProvider
+from enzo.brain.router import Router
+from enzo.store.repository import Store
+from enzo.store.schema import ApprovalRow
+from enzo.tools import ToolRegistry
+from enzo.tools.shell import shell_tools
+from tests.agent.strict import StrictBrain
+from tests.gateway.test_api import client, config, events, new_conversation
+
+
+def run(cid: str, command: str) -> Message:
+    args = json.dumps({"command": command})
+    return Message.assistant(
+        tool_calls=(ToolCall(id=cid, name="run_command", arguments_json=args),)
+    )
+
+
+def service(store: Store, brain: BrainProvider, workspace: Path) -> ConversationService:
+    def build(_c: BrainConfig) -> BrainProvider:
+        return brain
+
+    router = Router(config(), build=build, available=lambda _c: True)
+    return ConversationService(store, router, ToolRegistry(shell_tools(workspace)))
+
+
+def kinds(got: Sequence[tuple[str, dict[str, Any]]]) -> list[str]:
+    return [k for k, _ in got if k != "text"]
+
+
+async def test_approve_for_this_session_covers_the_same_command_only(
+    store: Store, tmp_path: Path
+) -> None:
+    script = [
+        run("s1", "echo hi"),
+        Message.assistant("ran it"),
+        run("s2", "echo hi"),
+        Message.assistant("ran it again"),
+        run("s3", "git push"),
+        Message.assistant("did not push"),
+        run("s4", "echo bye"),
+        run("s5", "echo hi"),
+        Message.assistant("asked again"),
+    ]
+    brain = StrictBrain(script)
+    async with client(service(store, brain, tmp_path)) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "a"})).text)
+        (card,) = [d for k, d in got if k == "approval_needed"]
+        assert card["session"] == f"echo hi in {tmp_path}"
+        r = await c.post(
+            f"/conversations/{cid}/approvals/{card['id']}",
+            json={"approved": True, "scope": "session"},
+        )
+        assert r.status_code == 204
+        done = events((await c.post(f"/conversations/{cid}/resume")).text)
+        assert done[-1][1]["text"] == "ran it"
+        (rule,) = (await c.get(f"/conversations/{cid}/session-approvals")).json()
+        assert rule["words"] == f"echo hi in {tmp_path}"
+
+        # The same command again: no card, and the chat says which approval covered it.
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "b"})).text)
+        assert kinds(got) == ["session_approved", "tool_started", "tool_finished", "done"]
+        assert got[0][1]["words"] == f"echo hi in {tmp_path}"
+        assert got[-1][1]["text"] == "ran it again"
+
+        # git push always asks, and it cannot be approved for the session.
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "c"})).text)
+        (push,) = [d for k, d in got if k == "approval_needed"]
+        assert push["session"] is None
+        assert push["always_asks"] == "pushes"
+        r = await c.post(
+            f"/conversations/{cid}/approvals/{push['id']}",
+            json={"approved": True, "scope": "session"},
+        )
+        assert r.status_code == 409
+        await c.post(f"/conversations/{cid}/approvals/{push['id']}", json={"approved": False})
+        await c.post(f"/conversations/{cid}/resume")
+
+        # Another command is another kind: it asks.
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "d"})).text)
+        assert "approval_needed" in kinds(got)
+
+        # Revoked: the same command asks again.
+        r = await c.delete(f"/conversations/{cid}/session-approvals/{rule['id']}")
+        assert r.status_code == 204
+        assert (await c.get(f"/conversations/{cid}/session-approvals")).json() == []
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "e"})).text)
+        assert "approval_needed" in kinds(got)
+        assert "session_approved" not in kinds(got)
+
+    async with store._sessions() as session:
+        rows = {
+            r.call_id: r
+            for r in await session.scalars(
+                select(ApprovalRow).where(ApprovalRow.conversation_id == uuid.UUID(cid))
+            )
+        }
+    assert (rows["s1"].scope, rows["s1"].approved) == ("session", True)
+    # The call the rule let through has its own record, naming the card that made the rule.
+    assert (rows["s2"].scope, rows["s2"].granted_by, rows["s2"].approved) == (
+        "rule",
+        rows["s1"].id,
+        True,
+    )
+    assert rows["s2"].id != rows["s1"].id  # ADR 0014: one approval per request
+    assert (rows["s3"].scope, rows["s3"].approved, rows["s3"].session) == (
+        "once",
+        False,
+        {"always": "pushes"},
+    )
+
+
+async def test_a_deleted_chat_ends_its_session_approvals(store: Store, tmp_path: Path) -> None:
+    brain = StrictBrain([run("d1", "echo hi"), Message.assistant("ok")])
+    svc = service(store, brain, tmp_path)
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "a"})).text)
+        (card,) = [d for k, d in got if k == "approval_needed"]
+        await c.post(
+            f"/conversations/{cid}/approvals/{card['id']}",
+            json={"approved": True, "scope": "session"},
+        )
+        assert len(svc.grants.of(uuid.UUID(cid))) == 1
+        assert (await c.delete(f"/conversations/{cid}")).status_code == 204
+        assert svc.grants.of(uuid.UUID(cid)) == []
+
+
+async def test_session_needs_a_yes(store: Store, tmp_path: Path) -> None:
+    brain = StrictBrain([run("n1", "echo hi")])
+    async with client(service(store, brain, tmp_path)) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "a"})).text)
+        (card,) = [d for k, d in got if k == "approval_needed"]
+        r = await c.post(
+            f"/conversations/{cid}/approvals/{card['id']}",
+            json={"approved": False, "scope": "session"},
+        )
+        assert r.status_code == 409

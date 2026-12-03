@@ -66,6 +66,7 @@ from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
 from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
+from enzo.skills.user import Playbooks
 from enzo.store.repository import ApprovalError, ConversationInfo, Store
 from enzo.store.schema import ApprovalRow
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
@@ -154,6 +155,8 @@ class TurnPlan:
 
 #: Something each new message in a chat carries for the brain (workflow runs, ADR 0032).
 type NoteSource = Callable[[uuid.UUID], Awaitable[str | None]]
+#: A note from the message itself, the chat so far and who wrote it (playbooks, ADR 0050).
+type MessageNotes = Callable[[str, Sequence[Message], "Origin"], Awaitable[str | None]]
 
 
 class TurnPlanner(Protocol):
@@ -224,6 +227,8 @@ class ConversationService:
         self.delivery = Delivery(registry, workspace) if workspace is not None else None
         #: What the user keeps (ADR 0042); set by the gateway, which owns it.
         self.library: Library | None = None
+        #: The user's playbooks over the built-in ones (ADR 0050); set by the gateway.
+        self.playbooks: Playbooks | None = None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.
@@ -242,11 +247,16 @@ class ConversationService:
         #: Chats where a user's message waits for such a turn to end.
         self._waiting: Counter[uuid.UUID] = Counter()
         self._note_sources: tuple[NoteSource, ...] = ()
+        self._message_notes: tuple[MessageNotes, ...] = ()
         #: What the user approved for this session, per chat (ADR 0049): gone on a restart.
         self.grants = SessionGrants()
 
     def add_hook(self, hook: TurnHooks) -> None:
         self._hooks = (*self._hooks, hook)
+
+    def add_message_notes(self, source: MessageNotes) -> None:
+        """``source`` reads each new message (and the chat before it) and may add a note."""
+        self._message_notes = (*self._message_notes, source)
 
     def add_notes(self, source: NoteSource) -> None:
         """``source`` adds a note for the brain to each new message in a chat."""
@@ -353,6 +363,9 @@ class ConversationService:
         notes += plan.notes
         for source in self._note_sources:
             noted = await source(conversation_id)
+            notes += [noted] if noted else []
+        for read in self._message_notes:
+            noted = await read(text, history, origin)
             notes += [noted] if noted else []
         prompt = compose_prompt(
             system=self._system,
@@ -515,7 +528,7 @@ class ConversationService:
         row = await self.store.decide(
             conversation_id, approval_id, approved=approved, scope="session" if session else "once"
         )
-        if not session or row.session is None:
+        if not session or row.session is None or "key" not in row.session:
             return None
         rule = SessionRule(key=row.session["key"], words=row.session["words"])
         return self.grants.add(conversation_id, rule, tool=row.tool, approval=row.id)

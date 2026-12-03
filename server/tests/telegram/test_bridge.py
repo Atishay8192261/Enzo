@@ -401,3 +401,67 @@ async def test_a_connected_bot_says_so_before_its_first_long_poll_ends(
         r.bridge._poll_s = 30  # a real long poll: nothing arrives for 30 s
         r.bridge.start()
         await until(lambda: r.bridge.state == "ok", wait_s=3)
+
+
+def command(cid: str, text: str) -> ToolCall:
+    return ToolCall(id=cid, name="run_command", arguments_json=json.dumps({"command": text}))
+
+
+async def test_approve_for_this_session_from_telegram(store: Store, tmp_path: Path) -> None:
+    """ADR 0049: a third button; the same command then runs without a card; git push still asks
+    with two buttons only."""
+    script = [
+        Message.assistant(tool_calls=(command("tg1", "echo hi"),)),
+        Message.assistant("Ran it."),
+        Message.assistant(tool_calls=(command("tg2", "echo hi"),)),
+        Message.assistant("Ran it again."),
+        Message.assistant(tool_calls=(command("tg3", "git push"),)),
+    ]
+    async with rig(store, tmp_path, script) as r:
+        (tmp_path / "Enzo").mkdir(exist_ok=True)
+        await paired(r)
+        r.fake.says(OWNER, "run echo")
+        await settled(r)
+        await until(lambda: r.fake.cards(OWNER["id"]))
+        card, buttons = r.fake.cards(OWNER["id"])[-1]
+        assert [b.split(":")[1] for b in buttons] == ["y", "s", "n"]
+        assert all(len(b.encode()) <= 64 for b in buttons)
+        assert "For this session also approves echo hi" in r.fake.texts(OWNER["id"])[-1]
+        r.fake.presses(OWNER, card, buttons[1])
+        await settled(r)
+        await until(lambda: "Ran it." in r.fake.texts(OWNER["id"]))
+        said = r.fake.sent("answerCallbackQuery")[-1]["text"]
+        assert said.startswith("Approved for this session: echo hi in ")
+        cards = len(r.fake.cards(OWNER["id"]))
+        r.fake.says(OWNER, "again")
+        await settled(r)
+        await until(lambda: "Ran it again." in r.fake.texts(OWNER["id"]))
+        assert len(r.fake.cards(OWNER["id"])) == cards  # no new card
+
+        # /approvals lists it with a button that stops it.
+        r.fake.says(OWNER, "/approvals")
+        await settled(r)
+        await until(lambda: len(r.fake.cards(OWNER["id"])) > cards)
+        listing, (stop,) = r.fake.cards(OWNER["id"])[-1]
+        assert "Approved for this session" in r.fake.texts(OWNER["id"])[-1]
+        assert stop.startswith("r:rule_")
+        assert len(stop.encode()) <= 64
+        r.fake.presses(STRANGER, listing, stop)  # only the owner stops anything
+        await settled(r)
+        conversation = r.bridge.bot.conversation_id  # type: ignore[union-attr]
+        assert conversation is not None
+        assert len(r.service.grants.of(conversation)) == 1
+        r.fake.presses(OWNER, listing, stop)
+        await settled(r)
+        assert (
+            r.fake.sent("answerCallbackQuery")[-1]["text"] == "Stopped: Enzo asks for that again."
+        )
+        assert r.service.grants.of(conversation) == []
+        cards = len(r.fake.cards(OWNER["id"]))
+
+        r.fake.says(OWNER, "push it")
+        await settled(r)
+        await until(lambda: len(r.fake.cards(OWNER["id"])) > cards)
+        _, push = r.fake.cards(OWNER["id"])[-1]
+        assert [b.split(":")[1] for b in push] == ["y", "n"]
+        assert "it always asks (pushes)" in r.fake.texts(OWNER["id"])[-1]

@@ -271,6 +271,7 @@ def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> lis
         name="github_delete_branch",
         description="GitHub: delete a branch, e.g. after its pull request merged. Needs approval.",
         requires_approval=True,
+        always_asks="deletes",
         untrusted_output=True,
         summary=_delete_summary,
         prepare=pin_branch,
@@ -287,6 +288,7 @@ def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> lis
         name="github_create_release",
         description="GitHub: create a release and its tag. Publishes it publicly. Needs approval.",
         requires_approval=True,
+        always_asks="publishes",
         untrusted_output=True,
         summary=_release_summary,
     )
