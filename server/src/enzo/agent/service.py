@@ -18,8 +18,17 @@ from typing import Any, Literal, Protocol
 
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
+from enzo.agent.grants import Grant, SessionGrants
 from enzo.agent.history import close_open_calls, open_calls, repair
-from enzo.agent.loop import AgentEvent, Progress, StopReason, TurnDone, TurnOutcome, run_turn
+from enzo.agent.loop import (
+    AgentEvent,
+    Progress,
+    SessionApproved,
+    StopReason,
+    TurnDone,
+    TurnOutcome,
+    run_turn,
+)
 from enzo.agent.prompt import (
     DocumentHint,
     MemorySnippet,
@@ -57,9 +66,9 @@ from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
 from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
-from enzo.store.repository import ConversationInfo, Store
+from enzo.store.repository import ApprovalError, ConversationInfo, Store
 from enzo.store.schema import ApprovalRow
-from enzo.tools.registry import ToolOutcome, ToolRegistry, plain_words
+from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
 
 log = logging.getLogger("enzo.agent.service")
@@ -233,6 +242,8 @@ class ConversationService:
         #: Chats where a user's message waits for such a turn to end.
         self._waiting: Counter[uuid.UUID] = Counter()
         self._note_sources: tuple[NoteSource, ...] = ()
+        #: What the user approved for this session, per chat (ADR 0049): gone on a restart.
+        self.grants = SessionGrants()
 
     def add_hook(self, hook: TurnHooks) -> None:
         self._hooks = (*self._hooks, hook)
@@ -489,6 +500,26 @@ class ConversationService:
         rows = await self.store.pending_approvals(conversation_id)
         return [r for r in rows if r.call_id in waiting]
 
+    async def decide(
+        self,
+        conversation_id: uuid.UUID,
+        approval_id: str,
+        *,
+        approved: bool,
+        session: bool = False,
+    ) -> Grant | None:
+        """Record the user's answer to a card. ``session``: "Approve for this session" (ADR
+        0049): the same kind of action in this chat runs without a card from now on, until
+        revoked, the chat is deleted or the gateway stops. Returns that rule.
+        Raises ``ApprovalError`` for an unknown or decided card, or one that asks every time."""
+        row = await self.store.decide(
+            conversation_id, approval_id, approved=approved, scope="session" if session else "once"
+        )
+        if not session or row.session is None:
+            return None
+        rule = SessionRule(key=row.session["key"], words=row.session["words"])
+        return self.grants.add(conversation_id, rule, tool=row.tool, approval=row.id)
+
     async def wait_idle(self, conversation_id: uuid.UUID) -> None:
         task = self._running.get(conversation_id)
         if task is not None:
@@ -620,7 +651,9 @@ class ConversationService:
                 privacy=self.discretion,
                 declined=declined,
                 checkpoint=checkpoint if plan.checkpoint else None,
+                granted=self.grants.keys(info.id),
             ):
+                await self._on_record(info.id, event)  # a call a session rule lets through
                 if isinstance(event, TurnDone):
                     # Persist, and end what the turn had running, before telling the client.
                     o = event.outcome
@@ -653,6 +686,22 @@ class ConversationService:
                     await self.planner.turn_done(info.id, plan, done)
                 except Exception:  # a planner must never break the turn that ended
                     log.exception("turn planner failed")
+
+    async def _on_record(self, conversation_id: uuid.UUID, event: AgentEvent) -> None:
+        """A call the user's session rule lets through is on record before it runs (ADR 0049)."""
+        if not isinstance(event, SessionApproved):
+            return
+        request = event.request
+        rule = request.session
+        grant = self.grants.get(conversation_id, rule.key) if rule else None
+        if grant is None:  # the loop only lets a call through on a rule this chat holds
+            msg = "a call ran on a session rule this chat does not hold"
+            raise ApprovalError(msg)
+        await self.store.approved_by_rule(conversation_id, request, granted_by=grant.approval)
+        log.info(
+            "approval.session_used",
+            extra={"grant": grant.id, "tool": request.tool, "approval": request.id},
+        )
 
     def _tools_for(self, plan: TurnPlan) -> ToolRegistry:
         """A workflow step may use only its own tools (ADR 0032): any other call never runs."""

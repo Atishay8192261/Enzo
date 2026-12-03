@@ -1,4 +1,5 @@
-"""Conversation endpoints: create, read, choose a brain, run turns over SSE, decide approvals."""
+"""Conversation endpoints: create, read, choose a brain, run turns over SSE (approvals:
+``enzo.gateway.approvals``)."""
 
 import re
 import uuid
@@ -11,7 +12,13 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message
-from enzo.agent.loop import ApprovalNeeded, ToolFinished, ToolStarted, TurnDone
+from enzo.agent.loop import (
+    ApprovalNeeded,
+    SessionApproved,
+    ToolFinished,
+    ToolStarted,
+    TurnDone,
+)
 from enzo.agent.service import (
     ConversationNotFoundError,
     ConversationService,
@@ -28,7 +35,7 @@ from enzo.compaction import Compacted, Compaction
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
-from enzo.store.repository import ApprovalError, ConversationInfo, ConversationKind
+from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.tools.focus import focused
 from enzo.tools.registry import ToolRegistry
 
@@ -78,6 +85,9 @@ class ApprovalOut(BaseModel):
     detail: str | None
     #: Private details the action includes, one plain line each (ADR 0029).
     privacy: list[str] = Field(default_factory=list)
+    #: What "Approve for this session" would also cover, in plain words ("pytest in
+    #: ~/code/calc"); null: this action asks every time (ADR 0049).
+    session: str | None = None
 
 
 class ConversationOut(BaseModel):
@@ -128,10 +138,6 @@ class TurnIn(_In):
         return self
 
 
-class Decision(_In):
-    approved: bool
-
-
 def conversation_routes(auth: params.Depends) -> APIRouter:
     """The ``/conversations`` endpoints, behind the gateway's auth dependency."""
     router = APIRouter(prefix="/conversations", dependencies=[auth])
@@ -171,6 +177,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         """Out of the list, never destroyed: it can still be opened by id."""
         await _require(s, conversation_id)
         await s.store.move_to_trash(conversation_id)
+        s.grants.end(conversation_id)  # what was approved for its session ends with it
 
     @router.get("/{conversation_id}")
     async def get_conversation(conversation_id: uuid.UUID, s: ServiceDep) -> ConversationOut:
@@ -189,6 +196,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                     summary=r.summary,
                     detail=r.detail,
                     privacy=r.privacy or [],
+                    session=r.session["words"] if r.session else None,
                 )
                 for r in pending
             ],
@@ -258,19 +266,6 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
             yield _sse(event, s.delivery)
-
-    @router.post(
-        "/{conversation_id}/approvals/{approval_id}",
-        status_code=204,
-    )
-    async def decide(
-        conversation_id: uuid.UUID, approval_id: str, body: Decision, s: ServiceDep
-    ) -> None:
-        await _require(s, conversation_id)
-        try:
-            await s.store.decide(conversation_id, approval_id, approved=body.approved)
-        except ApprovalError as exc:
-            raise HTTPException(409, str(exc)) from exc
 
     return router
 
@@ -385,8 +380,14 @@ def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEve
                 "summary": r.summary,
                 "detail": r.detail,
                 "privacy": list(r.privacy),
+                "session": r.session.words if r.session else None,
             }
             return ServerSentEvent(event="approval_needed", data=data)
+        case SessionApproved(request=r):
+            # The step runs without a card: the chat says which session approval covered it.
+            words = r.session.words if r.session else ""
+            data = {"id": r.call.id, "tool": r.tool, "words": words}
+            return ServerSentEvent(event="session_approved", data=data)
         case TurnDone(outcome=o):
             # Calls the user's plan paid for have no per-token cost; the rest are summed.
             costs = [c.cost_usd for c in o.brain_calls if c.billing != "plan"]

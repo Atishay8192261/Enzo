@@ -3,6 +3,7 @@
 from enzo.tools.registry import (
     JsonArgs,
     Prepared,
+    SessionRule,
     Tool,
     ToolError,
     ToolOutcome,
@@ -14,6 +15,7 @@ from enzo.tools.registry import (
 __all__ = [
     "JsonArgs",
     "Prepared",
+    "SessionRule",
     "Tool",
     "ToolError",
     "ToolOutcome",

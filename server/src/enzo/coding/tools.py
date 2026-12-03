@@ -29,12 +29,13 @@ from enzo.coding.git import git, head, is_repo
 from enzo.coding.projects import Project, ProjectError, Projects, inside
 from enzo.coding.search import Hit, find, grep, ripgrep
 from enzo.paths import shown
-from enzo.tools.registry import Outgoing, Prepared, Tool, plain_words, tool
+from enzo.tools.registry import Outgoing, Prepared, SessionRule, Tool, plain_words, tool
 from enzo.tools.shell import (
     DEFAULT_COMMAND_TIMEOUT_S,
     MAX_COMMAND_CHARS,
     MAX_COMMAND_TIMEOUT_S,
     CommandResult,
+    command_rule,
     run,
 )
 
@@ -384,6 +385,7 @@ def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - c
             args.model_copy(update={"seen": _pin(project, rel, before)}),
             summary=plain_words(f"Change {rel} in {project.name}", 200),
             detail=_diff(rel, before, after),
+            session=_file_rule(project, rel),
         )
 
     @tool(
@@ -416,6 +418,7 @@ def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - c
             args.model_copy(update={"seen": _pin(project, rel, before)}),
             summary=plain_words(f"{verb} {rel} in {project.name}", 200),
             detail=_diff(rel, before, args.content),
+            session=_file_rule(project, rel),
         )
 
     @tool(
@@ -448,14 +451,14 @@ def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - c
 
     async def prepare_command(args: CommandParams) -> Prepared[CommandParams]:
         project = await projects.find(args.project)
-        _folder(project, args.folder)
+        folder = _folder(project, args.folder)
         if pushes(args.command):
             msg = (
                 "Enzo does not push from a project; tell the user the commits are ready and "
                 "let them push"
             )
             raise ProjectError(msg)
-        return Prepared(args)
+        return Prepared(args, session=command_rule(args.command, folder))
 
     @tool(
         name="run_in_project",
@@ -584,6 +587,8 @@ def code_tools(projects: Projects) -> list[Tool[Any, Any]]:  # noqa: PLR0915 - c
                 200,
             ),
             detail=detail,
+            # Commits stay on this computer: more of them in this project are one kind.
+            session=SessionRule(f"commit\n{project.path}", f"commits in {project.shown}"),
         )
 
     @tool(
@@ -639,6 +644,12 @@ def pushes(command: str) -> bool:
     except ValueError:
         words = command.split()
     return "git" in {PurePosixPath(w).name for w in words} and "push" in words
+
+
+def _file_rule(project: Project, rel: str) -> SessionRule:
+    """Changes to one file of one project are one kind (ADR 0049); each still shows its diff in
+    the chat's step and the project's git diff."""
+    return SessionRule(f"file\n{project.path / rel}", f"changes to {rel} in {project.shown}")
 
 
 def _revoke_words(a: ProjectParams) -> str:
