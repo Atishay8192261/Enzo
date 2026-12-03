@@ -399,12 +399,24 @@ async def test_a_card_inside_the_task_reaches_the_user_who_is_watching_the_app(
     # #87: the user follows Enzo in the app, not in the chat, so a card in the middle of the
     # task is also a desktop notification. The task's own card is not: the user just asked.
     said: list[tuple[str, str]] = []
+    here: list[tuple[str, str]] = []
 
     async def notify(title: str, body: str) -> bool:
         said.append((title, body))
         return True
 
-    desktops = Desktops(lambda: fake, visions=[], settle_s=0, notify_user=notify)
+    async def on_this_computer(title: str, body: str) -> bool:
+        here.append((title, body))
+        return True
+
+    # The waiting card goes to this computer only, never to Telegram (Atishay, 2026-12-03).
+    desktops = Desktops(
+        lambda: fake,
+        visions=[],
+        settle_s=0,
+        notify_user=notify,
+        notify_waiting=on_this_computer,
+    )
     brain = ScreenBrain(
         [
             start(),
@@ -420,10 +432,8 @@ async def test_a_card_inside_the_task_reaches_the_user_who_is_watching_the_app(
         assert said == []
         steps = await approved(store, svc, chat, first)
         assert cards(steps)
-        assert said == [
-            ("Enzo is using your computer", "Postbox · press Esc to stop it"),
-            ("Enzo is waiting for your OK", "Postbox · approve or decline in Enzo"),
-        ]
+        assert said == [("Enzo is using your computer", "Postbox · press Esc to stop it")]
+        assert here == [("Enzo is waiting for your OK", "Postbox · approve or decline in Enzo")]
     finally:
         await desktops.close_all()
 
