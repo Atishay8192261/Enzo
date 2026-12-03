@@ -27,9 +27,11 @@ describe("approve for this session (ADR 0049)", () => {
         events(card("pytest in ~/Enzo", null), done({ stop: "approval_pending", text: "Wait" })),
       resume: () => events(done({ text: "Tests pass." })),
     });
-    await using s = await screen(client, { height: 40 });
+    const bell = mock(() => {});
+    await using s = await screen(client, { height: 40, bell });
     await enter(s, "run the tests");
     const shown = await until(s, "Approve this action?");
+    expect(bell).not.toHaveBeenCalled(); // the user is in the chat: no bell outside a task (#87)
     expect(shown).toContain("y + enter approves once");
     expect(shown).toContain("s + enter approves for this session: pytest in ~/Enzo");
     await enter(s, "s");

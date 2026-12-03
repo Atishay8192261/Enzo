@@ -53,10 +53,15 @@ describe("Enzo using the computer, in the terminal (ADR 0035)", () => {
         done({ stop: "approval_pending", text: "Waiting" }),
       ),
     );
-    await using s = await screen(fakeClient({ send, stop }), { height: 44 });
+    const bell = mock(() => {});
+    await using s = await screen(fakeClient({ send, stop }), { height: 44, bell });
     await enter(s, "send it");
     const card = await until(s, "Waiting for your approval.");
     expect(card).toContain("Click “Send” in Postbox: it sends or posts something");
+    // The user watches the app: the card rings once and stands out (#87).
+    expect(card).toContain("Enzo is waiting for your OK");
+    expect(card).toContain("╔");
+    expect(bell).toHaveBeenCalledTimes(1);
     expect(card).toContain("To: bob@example.com");
     expect(card).toContain("Enzo is using your computer: Postbox");
     await press(s, "ESCAPE");

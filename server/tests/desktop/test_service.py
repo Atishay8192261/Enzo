@@ -386,6 +386,41 @@ async def test_stop_closes_a_task_that_waits_for_a_yes_and_a_new_message_ends_it
     assert "pressed Send" not in fake.log
 
 
+async def test_a_card_inside_the_task_reaches_the_user_who_is_watching_the_app(
+    store: Store, fake: FakeDesktop
+) -> None:
+    # #87: the user follows Enzo in the app, not in the chat, so a card in the middle of the
+    # task is also a desktop notification. The task's own card is not: the user just asked.
+    said: list[tuple[str, str]] = []
+
+    async def notify(title: str, body: str) -> bool:
+        said.append((title, body))
+        return True
+
+    desktops = Desktops(lambda: fake, visions=[], settle_s=0, notify_user=notify)
+    brain = ScreenBrain(
+        [
+            start(),
+            on("button", "Send", "computer_click", "k1", element="Send"),
+            Message.assistant("Sent."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    try:
+        first = await drain(await svc.send(chat, "send it"))
+        assert cards(first)
+        assert said == []
+        steps = await approved(store, svc, chat, first)
+        assert cards(steps)
+        assert said == [
+            ("Enzo is using your computer", "Postbox · press Esc to stop it"),
+            ("Enzo is waiting for your OK", "Postbox · approve or decline in Enzo"),
+        ]
+    finally:
+        await desktops.close_all()
+
+
 async def test_one_task_at_a_time_across_chats(store: Store, desktops: Desktops) -> None:
     brain = ScreenBrain(
         [

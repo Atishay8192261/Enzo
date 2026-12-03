@@ -247,7 +247,7 @@ async def _running(
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027).
-    browsers = _browsers(cfg)
+    browsers = _browsers(cfg, notify)
     # The user's own desktop apps, one approved task at a time (ADR 0035).
     desktops = _desktops(cfg, config, notify)
     tools = ToolRegistry(
@@ -502,13 +502,14 @@ def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Noti
     return helpers
 
 
-def _browsers(cfg: Settings) -> Browsers:
+def _browsers(cfg: Settings, notify: Notify) -> Browsers:
     """Enzo's own browser profile, in its private data folder (ADR 0027)."""
     browsers = Browsers(
         data_dir() / "browser",
         executable=cfg.browser_path,
         headless=cfg.browser_headless,
         own_port=cfg.port,
+        notify_user=notify,
     )
     browsers.recover()  # a browser left behind by a gateway that crashed
     return browsers
