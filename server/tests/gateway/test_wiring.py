@@ -1,5 +1,6 @@
 """The real app wiring: brains use the user's connected key, and key changes apply at once."""
 
+import json
 import os
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.router import NoBrainAvailableError, Router
 from enzo.brain.tokens import estimate_tokens
 from enzo.config import Settings
+from enzo.evals.scripted import _load_first, call
 from enzo.gateway.app import create_app
 from enzo.library import KeepDelivered
 from enzo.tools.focus import focused
@@ -317,3 +319,33 @@ async def test_the_app_registers_the_core_tools(
         "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
     ]
+
+
+async def test_compare_these_links_goes_to_the_compare_products_workflow(
+    database_url: str, tmp_path: Path
+) -> None:
+    """#91: "compare these: <links>" was compared by the main agent (the prompt sent comparisons
+    to the compare-prices playbook), never by the workflow. What a model reads now leads there:
+    the prompt's rule, the catalog line for the toolbox, and the workflow's own description."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        service = app.state.service
+        prompt = service._system
+        assert '"compare these: <links>", start it with run_workflow' in prompt
+        assert "A task one of Enzo's workflows does (below) goes to the workflow instead." in prompt
+        # A model that wants run_workflow finds its toolbox in the catalog (as the scripted agent
+        # does), and after loading it reads which workflow does this.
+        core = focused(service.registry, []).specs()
+        wants = call("run_workflow")
+        load = _load_first(wants, core).tool_calls[0]
+        assert (load.name, json.loads(load.arguments_json)) == (
+            "load_tools",
+            {"toolboxes": ["workflows"]},
+        )
+        loaded = {s.name: s for s in focused(service.registry, ["workflows"]).specs()}
+        about = loaded["run_workflow"].description
+        assert "instead of doing its steps yourself" in about
+        assert "- compare-products: Reads each product page you give it" in about
+        assert "for “compare these: <links>”" in about

@@ -88,6 +88,7 @@ def test_each_rule_sits_under_its_own_heading() -> None:
         "Using the browser",
         "Using the computer",
         "Helpers",
+        "Workflows",
     ]
     # Spec §9.5 and §14 "Subagent drift": the brief carries the limits, the parent never polls,
     # and reviews a report (data, not orders) before passing it on.

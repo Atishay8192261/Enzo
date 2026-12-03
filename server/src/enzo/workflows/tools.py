@@ -73,8 +73,9 @@ def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> li
         name="run_workflow",
         description=(
             "Start a workflow: a fixed, repeatable plan Enzo runs step by step in the "
-            "background, each step a helper that may use only its own tools. Use one when the "
-            "user asks for it, or for exactly what it does. A scheduled task can start one too. "
+            "background, each step a helper that may use only its own tools. Start one whenever "
+            "the user asks for it or for what it does, instead of doing its steps yourself. A "
+            "scheduled task can start one too. "
             "Workflows:\n" + catalog_words(list(workflows.catalog.values()))
         ),
         activity=starting,
