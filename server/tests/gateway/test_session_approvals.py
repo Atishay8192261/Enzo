@@ -155,3 +155,42 @@ async def test_session_needs_a_yes(store: Store, tmp_path: Path) -> None:
             json={"approved": False, "scope": "session"},
         )
         assert r.status_code == 409
+
+
+async def test_a_rule_decides_the_other_card_of_the_same_reply(
+    store: Store, tmp_path: Path
+) -> None:
+    """Two cards of one kind in one reply: approving the first for the session decides the second
+    on record too, not left pending (Devin on PR #96)."""
+    args = json.dumps({"command": "echo hi"})
+    both = Message.assistant(
+        tool_calls=(
+            ToolCall(id="b1", name="run_command", arguments_json=args),
+            ToolCall(id="b2", name="run_command", arguments_json=args),
+        )
+    )
+    brain = StrictBrain([both, Message.assistant("ran both")])
+    async with client(service(store, brain, tmp_path)) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "a"})).text)
+        first, _second = [d for k, d in got if k == "approval_needed"]
+        await c.post(
+            f"/conversations/{cid}/approvals/{first['id']}",
+            json={"approved": True, "scope": "session"},
+        )
+        done = events((await c.post(f"/conversations/{cid}/resume")).text)
+        assert done[-1][1]["text"] == "ran both"
+    chat = uuid.UUID(cid)
+    assert await store.pending_approvals(chat) == []
+    async with store._sessions() as session:
+        rows = {
+            r.call_id: r
+            for r in await session.scalars(
+                select(ApprovalRow).where(ApprovalRow.conversation_id == chat)
+            )
+        }
+    assert (rows["b2"].scope, rows["b2"].approved, rows["b2"].granted_by) == (
+        "rule",
+        True,
+        rows["b1"].id,
+    )

@@ -40,7 +40,8 @@ type Action =
   | { kind: "google"; access: GoogleAccess }
   | { kind: "code" }
   | { kind: "open"; url: string }
-  | { kind: "permissions" };
+  | { kind: "permissions" }
+  | { kind: "recheck"; provider: string; name: string };
 
 interface Choice {
   label: string;
@@ -195,15 +196,27 @@ export function Setup({
       setPhase({ kind: "busy" });
       const all = await reload();
       const has = (p: string) => all.find((c) => c.provider === p && c.connected);
+      // A saved account that fails its check can be checked again ("Try again") once it is
+      // fixed outside Enzo, without connecting it again.
+      const recheck = (provider: string, name: string) => {
+        last.current = { kind: "recheck", provider, name };
+        return check(step, provider, name);
+      };
       if (step === "model") {
         const c = modelAccounts(all).find((x) => x.connected);
-        if (c) return check("model", c.provider, connectedAs(c));
+        if (c) return recheck(c.provider, connectedAs(c));
       }
-      if (step === "search" && has("tavily")) return check("search", "tavily", "Tavily");
-      if (step === "google" && has("google")) return check("google", "google", "Google");
-      if (step === "github" && has("github")) return check("github", "github", "GitHub");
-      if (step === "telegram" && has("telegram")) return checkBot();
-      if (step === "mac") return checkPermissions();
+      if (step === "search" && has("tavily")) return recheck("tavily", "Tavily");
+      if (step === "google" && has("google")) return recheck("google", "Google");
+      if (step === "github" && has("github")) return recheck("github", "GitHub");
+      if (step === "telegram" && has("telegram")) {
+        last.current = { kind: "recheck", provider: "telegram", name: "your Telegram bot" };
+        return checkBot();
+      }
+      if (step === "mac") {
+        last.current = { kind: "permissions" };
+        return checkPermissions();
+      }
       setPhase({ kind: "choose" });
     })();
   }, [at]);
@@ -240,6 +253,10 @@ export function Setup({
         return;
       case "permissions":
         return void checkPermissions();
+      case "recheck":
+        return void (action.provider === "telegram"
+          ? checkBot()
+          : check(step, action.provider, action.name));
     }
   };
 

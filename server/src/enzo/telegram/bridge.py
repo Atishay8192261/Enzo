@@ -614,7 +614,8 @@ class Telegram:
         with contextlib.suppress(TelegramError):
             await api.answer_callback(cq.id, said)
         message_id = card.get("message_id")
-        if isinstance(message_id, int) and isinstance(chat, int):
+        # The /approvals list keeps its other Stop buttons: each stops its own rule.
+        if isinstance(message_id, int) and isinstance(chat, int) and not data.startswith("r:"):
             with contextlib.suppress(TelegramError):
                 await api.drop_buttons(chat, message_id)
 

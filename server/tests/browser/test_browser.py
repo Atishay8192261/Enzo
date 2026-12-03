@@ -270,6 +270,21 @@ async def test_a_link_to_another_site_asks_first(
     assert attacker.record.requests == []
 
 
+async def test_a_risky_link_to_another_site_always_asks(
+    browsers: Browsers, shop: Running, attacker: Running
+) -> None:
+    """Leaving the sites and buying: no site approved for the session covers it (PR #96)."""
+    chat()
+    _, _, _, out = await approve_start(
+        browsers, shop, [click("link", "Buy it there", "l2")], "/deal"
+    )
+    (card,) = out.pending
+    assert card.summary is not None
+    assert card.summary.endswith("; it buys or pays for something")
+    assert (card.session, card.always) == (None, "it buys or pays for something")
+    assert attacker.record.requests == []
+
+
 async def test_a_page_cannot_reach_other_sites_or_the_private_network_on_its_own(
     browsers: Browsers, shop: Running, attacker: Running
 ) -> None:

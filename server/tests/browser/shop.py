@@ -152,6 +152,10 @@ class _Shop(BaseHTTPRequestHandler):
                     "<button type=submit>Sign in</button></form>",
                 )
             )
+        if path == "/deal":
+            return self._send(
+                _page("Deal", f"<h1>Deal</h1><a href='{self.evil}/order'>Buy it there</a>")
+            )
         if path == "/away":
             return self._send(b"", 302, {"location": f"{self.evil}/landing"})
         if path == "/sneaky":
