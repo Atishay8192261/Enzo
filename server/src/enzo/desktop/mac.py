@@ -19,6 +19,7 @@ test (docs/ops/desktop.md).
 # ruff: noqa: N814, N817 - Apple's framework names, shortened as Apple's docs do
 
 import contextlib
+import functools
 import io
 import logging
 import os
@@ -50,6 +51,7 @@ from enzo.desktop.base import (
     Window,
     app_key,
 )
+from enzo.desktop.mac_windows import window_of
 
 log = logging.getLogger("enzo.desktop")
 
@@ -154,9 +156,6 @@ _ATTRS = [
     "AXChildren",
     "AXTitleUIElement",
 ]
-#: Windows of these system services show a dialog for the app in front (a sandboxed app's
-#: Save panel): they count as that app's.
-_HELPERS = {"Open and Save Panel Service", "com.apple.appkit.xpc.openAndSavePanelService"}
 
 
 def _ax_value(value: Any) -> Any:
@@ -181,6 +180,14 @@ def _point(value: Any, kind: int) -> Any:
 def _attr(element: Any, name: str) -> Any:
     err, value = AX.AXUIElementCopyAttributeValue(element, name, None)
     return _ax_value(value) if err == AX.kAXErrorSuccess else None
+
+
+def _regular(pid: int) -> bool:
+    """An app in the Dock (not the Dock itself, a menu bar extra or a background service)."""
+    running = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if running is None:
+        return False
+    return bool(running.activationPolicy() == AppKit.NSApplicationActivationPolicyRegular)
 
 
 def responsible_app() -> str | None:
@@ -261,31 +268,9 @@ class MacBackend:
         options = (
             Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
         )
-        found = []
-        for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or ():
-            if float(info.get("kCGWindowAlpha", 1.0)) <= 0:
-                continue
-            b = info.get("kCGWindowBounds") or {}
-            rect = Rect(
-                float(b.get("X", 0)),
-                float(b.get("Y", 0)),
-                float(b.get("Width", 0)),
-                float(b.get("Height", 0)),
-            )
-            if rect.w <= 1 or rect.h <= 1:
-                continue
-            owner = str(info.get("kCGWindowOwnerName") or "")
-            layer = int(info.get("kCGWindowLayer", 0))
-            found.append(
-                Window(
-                    pid=int(info.get("kCGWindowOwnerPID", 0)),
-                    rect=rect,
-                    title=str(info.get("kCGWindowName") or ""),
-                    system=owner == "Window Server" and layer == Quartz.kCGMainMenuWindowLevel,
-                    helper=owner in _HELPERS,
-                )
-            )
-        return found
+        infos = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or ()
+        regular = functools.cache(_regular)
+        return [w for info in infos if (w := window_of(info, regular)) is not None]
 
     def apps(self) -> list[App]:
         # The workspace's list only updates while a main run loop runs (Enzo's runs asyncio),
