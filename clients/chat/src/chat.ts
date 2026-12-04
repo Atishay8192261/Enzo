@@ -52,6 +52,7 @@ export type ScheduleClient = Pick<
   GatewayClient,
   | "scheduled"
   | "cancelScheduled"
+  | "brief"
   | "events"
   | "watches"
   | "checkWatch"
@@ -324,7 +325,9 @@ export type ChatAction =
   /** A line about a helper (it finished, waits for approval, was stopped). */
   | { type: "notice"; text: string }
   /** A line about a workflow run; a finished run's result is shown under it. */
-  | { type: "workflow"; text: string; run: number; result: string | null };
+  | { type: "workflow"; text: string; run: number; result: string | null }
+  /** The daily brief arrived while a reply streams, or in another chat (ADR 0053). */
+  | { type: "brief"; text: string; late: boolean; due: string };
 
 /** Said when a message is refused because a reply is still being written (HTTP 409). */
 export const BUSY = "Not sent: Enzo is still finishing the last reply.";
@@ -551,6 +554,8 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return { ...state, items: [...state.items, { role: "notice", text: action.text }] };
     case "workflow":
       return { ...state, items: [...state.items, ...workflowItems(action)] };
+    case "brief":
+      return { ...state, items: [...state.items, ...briefItems(action)] };
     case "event":
       // A stream for a chat that is no longer on screen (the user opened another) says nothing.
       if (action.chat && action.chat !== state.conversationId) return state;
@@ -693,6 +698,22 @@ export const scheduledItem = (text: string): ChatItem => ({
 /** A watch's report or stop starts with this (spec §9.4), not the clock of a schedule. */
 export const WATCH_ICON = "👀";
 
+/** The daily brief starts with this (ADR 0053). */
+export const BRIEF_ICON = "🌅";
+
+/** "🌅 Daily brief", with a note when it came late (Enzo was not running at its time). */
+function briefLine(n: { late: boolean; due: string }): string {
+  return `${BRIEF_ICON} Daily brief${n.late ? ` (late: due ${n.due}, Enzo wasn't running)` : ""}`;
+}
+
+/** The daily brief in a chat: a line saying what it is, then the brief itself as a reply. */
+export function briefItems(n: { text: string; late: boolean; due: string }): ChatItem[] {
+  return [
+    { role: "notice", text: briefLine(n), reminder: true },
+    { role: "assistant", text: n.text, by: "daily brief" },
+  ];
+}
+
 /** A line about a workflow run, and a finished run's result as a reply under it (spec §9.6). */
 export function workflowItems(n: Pick<WorkflowNotice, "text" | "run" | "result">): ChatItem[] {
   const line: ChatItem = { role: "notice", text: n.text };
@@ -705,6 +726,7 @@ export function eventText(event: GatewayEvent): string | null {
   if (event.kind === "helper" || event.kind === "workflow") return event.words;
   if (event.kind === "reminder") return `Reminder: ${event.words}`;
   if (event.kind === "watch") return `${WATCH_ICON} ${event.words}`;
+  if (event.kind === "brief") return `${BRIEF_ICON} Daily brief: ${event.words}`;
   return event.outcome === "quiet" ? null : event.words;
 }
 
@@ -716,6 +738,10 @@ export function noticeText(
     return `Reminder: ${n.late ? `${n.text} (late: due ${n.due}, Enzo wasn't running)` : n.text}`;
   }
   if (n.kind === "watch") return `${WATCH_ICON} ${n.text}`; // the gateway words it whole
+  if (n.kind === "brief") {
+    // Its first line ("Fri 5 Dec: 3 events, …"): the whole brief is a reply under the line.
+    return `${briefLine(n)}: ${n.text.split("\n", 1)[0] ?? ""}`;
+  }
   const what = n.task ?? "Scheduled task";
   switch (n.outcome) {
     case "quiet":
@@ -749,6 +775,10 @@ export function toItems(
   const starts: number[] = [];
   // Reminders and task reports sit where they arrived: after that many of the chat's messages.
   const arrive = (n: ScheduledNotice) => {
+    if (n.kind === "brief") {
+      items.push(...briefItems(n));
+      return;
+    }
     const text = noticeText(n);
     if (text) items.push(scheduledItem(text));
   };

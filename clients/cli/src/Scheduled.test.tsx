@@ -242,3 +242,54 @@ describe("/scheduled and /cancel", () => {
     expect(cancelScheduled).not.toHaveBeenCalled();
   });
 });
+
+describe("the daily brief (ADR 0053)", () => {
+  const TEXT = "Fri 4 Dec: 1 event, 2 unread emails.\n\nCalendar today\n- 09:00–09:30 Standup";
+
+  it("/brief shows the day now, in this computer's zone", async () => {
+    const brief = mock(async (_zone?: string) => ({ headline: "Fri 4 Dec", text: TEXT }));
+    await using s = await screen(fakeClient({ brief }), { height: 40 });
+    await enter(s, "/brief");
+    const card = await until(s, "09:00–09:30 Standup");
+    expect(card).toContain("Fri 4 Dec: 1 event, 2 unread emails.");
+    expect(card).toContain("“send me my brief at 7:30”");
+    expect(brief).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+
+  it("arrives whole in the chat on screen", async () => {
+    const events = arriving({
+      kind: "brief",
+      brief: 7,
+      run: 2,
+      outcome: "reported",
+      words: "Fri 4 Dec: 1 event, 2 unread emails.",
+      text: TEXT,
+      late: false,
+      due: "Fri 07:30",
+      conversation_id: "elsewhere",
+    });
+    await using s = await screen(fakeClient({ events }), { height: 40 });
+    const frame = await until(s, "09:00–09:30 Standup");
+    expect(frame).toContain("🌅 Daily brief");
+    expect(frame).toContain("Calendar today");
+  });
+
+  it("/scheduled lists it apart, and /cancel can stop it", async () => {
+    const brief: Scheduled = {
+      ...MOM,
+      id: 12,
+      kind: "brief",
+      text: "Daily brief",
+      next: "Mon 7 Dec 07:30",
+      schedule: "every weekday at 07:30",
+      repeat: "weekdays",
+    };
+    await using s = await screen(fakeClient({ scheduled: async () => [MOM, brief] }), {
+      height: 40,
+    });
+    await enter(s, "/scheduled");
+    const card = await until(s, "Daily brief");
+    expect(card).toContain("• Mon 7 Dec 07:30 · Daily brief");
+    expect(card).toContain("every weekday at 07:30 · #12");
+  });
+});

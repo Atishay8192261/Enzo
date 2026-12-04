@@ -676,6 +676,16 @@ const COMMANDS: Record<string, Command> = {
       return trackedReply(await ctx.client.tracked(done ? "closed" : "open"), done);
     },
   },
+  "/brief": {
+    usage: "/brief",
+    summary: "your day now: calendar, unread email, what is due, goals, birthdays",
+    args: 0,
+    async run(ctx) {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const now = await ctx.client.brief(zone);
+      return `${now.text}\n\nTo get it every morning, tell Enzo, like “send me my brief at 7:30”.`;
+    },
+  },
   "/scheduled": scheduledCommand,
   "/reminders": { ...scheduledCommand, usage: "/reminders", hidden: true },
   "/tasks": { ...scheduledCommand, usage: "/tasks", hidden: true },
@@ -1194,6 +1204,7 @@ export function scheduledReply(all: Scheduled[], watches: Watch[] = []): Reply {
   for (const [kind, heading] of [
     ["reminder", "Reminders"],
     ["task", "Scheduled tasks"],
+    ["brief", "Daily brief"],
   ] as const) {
     const group = all.filter((r) => r.kind === kind);
     if (group.length === 0) continue;

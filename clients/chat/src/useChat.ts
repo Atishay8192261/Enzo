@@ -393,6 +393,15 @@ export function useChat(
         }
         return;
       }
+      if (event.kind === "brief") {
+        // The whole brief shows where the user is; in its own chat, in place once read again.
+        if (here && event.conversation_id === here && latest.current.status !== "streaming") {
+          void refresh();
+        } else {
+          dispatch({ type: "brief", text: event.text, late: event.late, due: event.due });
+        }
+        return;
+      }
       if (
         event.kind === "helper" &&
         here &&

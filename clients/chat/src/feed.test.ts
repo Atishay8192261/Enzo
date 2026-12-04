@@ -33,6 +33,10 @@ describe("the feed (spec §10.1)", () => {
     expect(feedText({ ...reminder, kind: "watch", text: "The price fell to $9." })).toBe(
       "👀 The price fell to $9.",
     );
+    const brief = { ...reminder, kind: "brief", outcome: "reported" } as const;
+    expect(feedText({ ...brief, text: "Fri 4 Dec: 2 events.\n\nCalendar today\n- …" })).toBe(
+      "🌅 Daily brief: Fri 4 Dec: 2 events.",
+    );
     const helper = { ...reminder, kind: "helper", outcome: "done" } as const;
     expect(feedText({ ...helper, text: "A helper finished: Research" })).toBe(
       "A helper finished: Research",
