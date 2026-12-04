@@ -173,7 +173,10 @@ class Brief:
             messages = [m for m in thread.get("messages") or [] if isinstance(m, dict)]
             if not messages:
                 continue
-            newest = messages[0]  # Gmail lists a conversation's newest message first
+            # Gmail lists a conversation's newest message first; it may be the user's own read
+            # reply, so the newest unread one (the labels missing: the newest).
+            unread = [m for m in messages if "UNREAD" in (m.get("labelIds") or [])]
+            newest = (unread or messages)[0]
             subject = shown(newest.get("subject") or "(no subject)", 70)
             lines.append(f"“{subject}” from {_sender(newest.get('sender'))}")
         if len(threads) > EMAILS_SHOWN:

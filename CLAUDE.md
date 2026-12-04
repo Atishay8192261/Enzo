@@ -437,7 +437,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   route that costs money refuses CORS-simple types (none, `text/plain`, forms): a web page could POST them unasked.
 - Daily brief (`enzo.brief`, ADR 0053, migration 0026): a `brief` job kind claimed by the `Briefs` runner worker
   (`claim_tasks(kind="brief")`), put together in code (no model call) through `Sources.call`; outside words pass through
-  `brief.compose.shown` (no `[ ] < > `` \`). Gmail lists a conversation's newest message first. Tests: `tests/brief`
+  `brief.compose.shown` (no `[ ] < > `` \`). Gmail lists a conversation's newest message first (maybe the user's own reply: pick by `UNREAD`
+  label). An approval resumes in a new request: `resume` restores the turn's origin and zone (`_zone_of` reads the context part). Tests: `tests/brief`
   (`Reader` fake by tool name, `Briefs.settle()`); the `/brief` gateway test reuses `tests.gateway.test_feed.Rig`.
 - Installs resolve fresh (no lock): opentelemetry-api 1.46.0 (2026-12-04) broke every FastAPI request (`get_logger`
   TypeError), caught only by the install rehearsal. It is pinned `<1.46` in pyproject until FastAPI catches up.

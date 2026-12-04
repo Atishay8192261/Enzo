@@ -6,6 +6,7 @@ agent still finishes and the turn is saved (§6.1, §9.2). Clients read events f
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from collections import Counter
@@ -466,6 +467,8 @@ class ConversationService:
             last = max((i for i, m in enumerate(stored) if m.role == "user"), default=None)
             origins = await self.store.origins(conversation_id)
             origin_var.set(origins.get(last, "user") if last is not None else None)
+            # And in the user's zone, as when it started: an approved tool runs now (PR #103).
+            timezone_var.set(_zone_of(stored[last]) if last is not None else None)
             history = repair(stored)
             prompt = compose_prompt(
                 system=self._system,
@@ -807,6 +810,16 @@ def _snippet(fact: Fact) -> MemorySnippet:
     where = f" in “{fact.chat}”" if fact.chat else ""
     text = f"{fact.about}: {fact.text}" if fact.about else fact.text
     return MemorySnippet(text, f"{who}{where}", fact.learned_at.date(), fact.id)
+
+
+_ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
+
+
+def _zone_of(message: Message) -> str | None:
+    """The zone a user message was sent from, read back from its context (`_user_message`)."""
+    context = message.parts[-1]
+    found = _ZONE.search(context.text) if isinstance(context, TextPart) else None
+    return found.group(1) if found and found.group(1) != "unknown" else None
 
 
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:
