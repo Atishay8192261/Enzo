@@ -634,6 +634,13 @@ export interface Playbook {
   problem: string | null;
 }
 
+/** A playbook's whole file, as shown to the user. */
+export interface PlaybookText extends Playbook {
+  text: string;
+  /** The user's file as shown (a hash; null: none yet): send it back with an edit. */
+  seen: string | null;
+}
+
 export interface PlaybookList {
   /** The user's playbooks folder, as they would type it. */
   folder: string;
@@ -1290,8 +1297,14 @@ export class GatewayClient {
     return this.#json("GET", "/playbooks") as Promise<PlaybookList>;
   }
 
-  playbook(name: string): Promise<Playbook & { text: string }> {
-    return this.#json("GET", `/playbooks/${enc(name)}`) as Promise<Playbook & { text: string }>;
+  playbook(name: string): Promise<PlaybookText> {
+    return this.#json("GET", `/playbooks/${enc(name)}`) as Promise<PlaybookText>;
+  }
+
+  /** Save the user's own edit (a built-in becomes their copy). Refused (409) when the file
+   * changed since `seen`, or (422) when it would not load: the error says why. */
+  savePlaybook(name: string, text: string, seen: string | null): Promise<PlaybookText> {
+    return this.#json("PUT", `/playbooks/${enc(name)}`, { text, seen }) as Promise<PlaybookText>;
   }
 
   /** The user's own file for it (a copy of a built-in first), opened in the computer's editor

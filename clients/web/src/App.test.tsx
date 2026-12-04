@@ -8,6 +8,7 @@ import type {
   ImagesClient,
   LibraryClient,
   MediaClient,
+  PlaybooksClient,
   ProjectsClient,
   TelegramClient,
 } from "@enzo/chat";
@@ -87,6 +88,7 @@ type Client = ChatClient &
   TelegramClient &
   ProjectsClient &
   MediaClient &
+  PlaybooksClient &
   FeedClient &
   VoiceClient;
 
@@ -123,6 +125,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     revokeProject: vi.fn(),
     media: vi.fn(async () => MEDIA),
     setMediaLimit: vi.fn(async () => MEDIA),
+    playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
+    playbook: vi.fn(),
+    savePlaybook: vi.fn(),
+    openPlaybook: vi.fn(),
+    deletePlaybook: vi.fn(),
     uploadImage: vi.fn(async (_data: unknown, options?: { name?: string }) => ({
       id: "img_0123456789abcdef",
       media_type: "image/png",

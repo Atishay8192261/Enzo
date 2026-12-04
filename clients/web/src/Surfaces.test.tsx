@@ -8,6 +8,7 @@ import type {
   ImagesClient,
   LibraryClient,
   MediaClient,
+  PlaybooksClient,
   ProjectsClient,
   TelegramClient,
 } from "@enzo/chat";
@@ -58,6 +59,7 @@ type Client = ChatClient &
   TelegramClient &
   ProjectsClient &
   MediaClient &
+  PlaybooksClient &
   FeedClient &
   VoiceClient;
 
@@ -168,6 +170,11 @@ function client(overrides: Partial<Client> = {}): Client {
     revokeProject: vi.fn(none),
     media: vi.fn(async () => MEDIA),
     setMediaLimit: vi.fn(none),
+    playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
+    playbook: vi.fn(),
+    savePlaybook: vi.fn(),
+    openPlaybook: vi.fn(),
+    deletePlaybook: vi.fn(),
     ...overrides,
   } as Client;
 }

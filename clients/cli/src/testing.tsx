@@ -463,6 +463,18 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       location: null,
       problem: null,
       text: "",
+      seen: null,
+    })),
+    savePlaybook: mock(async (name: string, text: string) => ({
+      name,
+      title: name,
+      when: null,
+      source: "yours" as const,
+      replaces_builtin: false,
+      location: `~/.config/enzo/skills/${name}.md`,
+      problem: null,
+      text,
+      seen: "saved",
     })),
     openPlaybook: mock(async (name: string) => ({
       location: `~/.config/enzo/skills/${name}.md`,
