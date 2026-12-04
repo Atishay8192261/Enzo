@@ -24,6 +24,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
+import type { VoiceClient } from "./Voice.tsx";
 
 afterEach(() => {
   cleanup();
@@ -68,6 +69,14 @@ async function* events(...list: AgentEvent[]): AsyncGenerator<AgentEvent> {
   for (const e of list) yield e;
 }
 
+const VOICE_OFF = {
+  available: false,
+  reason: "Voice notes need an OpenAI API key: connect one with /login openai.",
+  account: "OpenAI",
+  model: "gpt-transcribe",
+  per_minute_usd: 0.0045,
+};
+
 type Client = ChatClient &
   ApprovalsClient &
   AccountsClient &
@@ -78,7 +87,8 @@ type Client = ChatClient &
   TelegramClient &
   ProjectsClient &
   MediaClient &
-  FeedClient;
+  FeedClient &
+  VoiceClient;
 
 const MEDIA = {
   spent_today_usd: 0,
@@ -185,6 +195,10 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     events: quiet,
+    voice: vi.fn(async () => VOICE_OFF),
+    transcribe: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
     ...overrides,
   };
 }

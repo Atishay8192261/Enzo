@@ -632,3 +632,11 @@ check the colored diff at phone width.
 - A scheduled task that needs an approval shows "waits for your approval in its own chat" in the feed ("Needs your
   OK" on web). File an issue if anything Enzo did on its own is missing, or if something you did shows as new.
 
+### Voice notes (ADR 0052)
+
+- Connect an OpenAI API key (`/login openai`; a ChatGPT sign-in alone is not enough). In the web app (`enzo web`),
+  hover the microphone next to "+": it names OpenAI and $0.0045 a minute. Without a key, pressing it says why.
+- Press it, allow the microphone, say "Remind me to call the dentist tomorrow at nine", press the red timer: the words
+  appear in the message box (nothing is sent). Edit, then send; the reminder is set.
+- Try Safari and Chrome. Deny the microphone once: the app says how to allow it. File an issue if the words are wrong
+  often, if it takes long, or if anything is sent without you pressing Send.
