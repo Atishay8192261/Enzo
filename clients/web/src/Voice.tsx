@@ -81,9 +81,11 @@ export function VoiceButton({
     return () => clearInterval(tick);
   }, [phase, started]);
 
-  // Leaving the page (or the app closing) lets the microphone go.
-  useEffect(
-    () => () => {
+  // Leaving the page (or the app closing) lets the microphone go. Set again on each mount:
+  // React's StrictMode unmounts and mounts once more in development.
+  useEffect(() => {
+    gone.current = false;
+    return () => {
       gone.current = true; // a microphone that opens after this is let go at once
       const r = recorder.current;
       if (r && r.state !== "inactive") {
@@ -91,9 +93,8 @@ export function VoiceButton({
         r.stop();
       }
       for (const t of r?.stream.getTracks() ?? []) t.stop();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const setBusy = (next: Phase) => {
     setPhase(next);
