@@ -61,6 +61,7 @@ from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.telegram import telegram_routes
+from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
@@ -225,6 +226,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
+    app.include_router(voice_routes(auth))
 
 
 @asynccontextmanager
@@ -368,8 +370,10 @@ def _media_tools(
     cfg: Settings,
     images: ImageStore,
 ) -> list[Tool[Any, Any]]:
-    """Images and videos with the user's own accounts, with limits and provenance (ADR 0045)."""
+    """Images and videos with the user's own accounts, with limits and provenance (ADR 0045);
+    voice notes with the same accounts (ADR 0052)."""
     app.state.media = media = build_media(store, config, acct, cfg.workspace_dir, images)
+    app.state.voice = build_voice(store, config, acct)
     return in_toolbox("media", media_tools(media))
 
 

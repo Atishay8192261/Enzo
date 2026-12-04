@@ -262,6 +262,14 @@ source = "platform.kimi.ai vision guide, via search (not reachable from the buil
 # Each costs money on the user's account: the price comes from the provider's page on the date in
 # `source` (no confirmed price: cost unknown). Before each one the user sees the cost and says yes.
 
+[voice]
+# Voice notes become text with the user's own OpenAI key (ADR 0052). gpt-4o-transcribe and
+# whisper-1 are deprecated (shut down 2027-02-26); gpt-transcribe is OpenAI's recommended model.
+provider = "openai"
+model = "gpt-transcribe"
+per_minute = 0.0045
+source = "https://developers.openai.com/api/docs/pricing.md (Transcription: gpt-transcribe $0.0045 / minute) and /api/docs/guides/transcription.md, read 2026-12-04"
+
 [media]
 daily_usd = 2.00  # the daily spending limit until the user sets their own (/media limit)
 

@@ -1115,6 +1115,31 @@ class MediaGenerationRow(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
+class VoiceNoteRow(Base):
+    """One voice note Enzo asked a provider to turn into text (ADR 0052).
+
+    The ledger for voice: which account and model, when, how long the audio was, what it cost and
+    how it ended. Neither the audio nor its words are kept here: the words go with the message the
+    user sends, and the audio is never stored.
+    """
+
+    __tablename__ = "voice_notes"
+    __table_args__ = (CheckConstraint("outcome IN ('transcribed', 'failed')", name="outcome"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    provider: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    latency_ms: Mapped[float]
+    bytes: Mapped[int] = mapped_column(Integer)
+    #: How long the audio was, as the provider reports it (NULL: not reported).
+    seconds: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    #: What it cost (NULL: unknown, never 0).
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8))
+    outcome: Mapped[str] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class MediaLimitRow(Base):
     """The daily spending limit the user set for images and videos (one row; none: default)."""
 
