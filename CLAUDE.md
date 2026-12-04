@@ -439,6 +439,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`claim_tasks(kind="brief")`), put together in code (no model call) through `Sources.call`; outside words pass through
   `brief.compose.shown` (no `[ ] < > `` \`). Gmail lists a conversation's newest message first. Tests: `tests/brief`
   (`Reader` fake by tool name, `Briefs.settle()`); the `/brief` gateway test reuses `tests.gateway.test_feed.Rig`.
+- Installs resolve fresh (no lock): opentelemetry-api 1.46.0 (2026-12-04) broke every FastAPI request (`get_logger`
+  TypeError), caught only by the install rehearsal. It is pinned `<1.46` in pyproject until FastAPI catches up.
 - The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
   desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code
