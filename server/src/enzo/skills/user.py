@@ -99,7 +99,7 @@ class Playbooks:
         None when there was none). Checked to load first."""
         parse(name, content)
         path = self._path(name)
-        if _digest(path) != seen:
+        if digest(path) != seen:
             msg = f"the playbook {name} changed after you saw it; nothing was saved"
             raise PlaybookError(msg)
         private_dir(self.folder)
@@ -166,7 +166,7 @@ def builtin_text(name: str) -> str:
     return (resources.files("enzo.skills") / "playbooks" / f"{name}.md").read_text(encoding="utf-8")
 
 
-def _digest(path: Path) -> str | None:
+def digest(path: Path) -> str | None:
     if not path.is_file():
         return None
     return hashlib.sha256(path.read_bytes()).hexdigest()[:24]
@@ -225,7 +225,7 @@ def playbook_tools(playbooks: Playbooks, registry: ToolRegistry) -> list[Tool[An
             )
         )
         return Prepared(
-            args.model_copy(update={"seen": _digest(path)}),
+            args.model_copy(update={"seen": digest(path)}),
             summary=plain_words(summary, 200),
             detail=diff,
         )
