@@ -173,6 +173,8 @@ async def test_the_app_registers_the_core_tools(
             "enable_watch",
             "list_watches",
             "cancel_watch",
+            "set_daily_brief",
+            "show_brief",
             "save_playbook",
             "read_document",
             "create_sheet",
@@ -212,7 +214,7 @@ async def test_the_app_registers_the_core_tools(
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
         assert {b: len(n) for b, n in registry.toolboxes().items()} == {
             "files": 6,
-            "schedule": 3,
+            "schedule": 5,  # with the daily brief (ADR 0053)
             "goals": 4,
             "people": 7,
             "media": 4,
@@ -292,6 +294,7 @@ async def test_the_app_registers_the_core_tools(
         "git_commit",
         "watch",
         "enable_watch",
+        "set_daily_brief",  # it reads the user's email on its own after (ADR 0053)
         "save_playbook",  # the exact file on a card, never for the session (ADR 0050)
     ]
     # Everything that sends text to a third party is checked first (§12.5, ADR 0029).
@@ -324,6 +327,7 @@ async def test_the_app_registers_the_core_tools(
         "git_diff",
         "git_log",
         "list_watches",  # what a watch last read is outside content
+        "show_brief",  # email subjects and event titles are outside content (ADR 0053)
         "read_document",  # a document's text is outside content (ADR 0042)
         "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
