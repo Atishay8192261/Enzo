@@ -794,6 +794,20 @@ describe("when the gateway can't be reached (#44)", () => {
     expect([s.online, s.status]).toEqual([false, "ready"]);
   });
 
+  it("reading the same chat again keeps a message that did not go through", () => {
+    let s = reduce(ready, { type: "user_sent", text: "what is in this photo?" });
+    s = reduce(s, { type: "unsent", reason: "failed", message: "this model cannot see images" });
+    const reminder: ChatItem = { role: "notice", text: "Reminder: stretch", reminder: true };
+    const again = { type: "connected" as const, brains: [], brain: null, items: [reminder] };
+    const same = reduce(s, { ...again, conversationId: "c1" });
+    expect(plain(same.items)).toEqual([
+      reminder,
+      { role: "user", text: "what is in this photo?", unsent: true },
+    ]);
+    // Another chat starts clean: the message stays with the chat it was written in.
+    expect(plain(reduce(s, { ...again, conversationId: "c2" }).items)).toEqual([reminder]);
+  });
+
   it("coming back offers to send the message that did not go through", () => {
     let s = reduce(ready, { type: "user_sent", text: "hi" });
     s = reduce(s, { type: "unsent", reason: "unreachable" });
