@@ -29,6 +29,7 @@ from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
+from enzo.brief import Brief, Briefs, brief_tools
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import Projects, code_tools
@@ -283,8 +284,9 @@ async def _running(
         ],
         retain=outputs,
     )
-    watcher = _watcher(store, http, tools, runner, cfg, notify)
-    app.state.background = Background(schedule, runner.bus, runner, watcher)
+    app.state.background, watcher = _background(
+        store, http, tools, runner, cfg, notify, goals=goals, people=people
+    )
     app.state.service = service = ConversationService(
         store,
         router,
@@ -329,7 +331,7 @@ async def _running(
         await index.close()
         await runner.stop()
         await tasks.stop()
-        await watcher.stop()
+        await app.state.background.close()  # watches and briefs
         await _close_apps(browsers, desktops)
         await connectors.close()
         await http.aclose()
@@ -562,6 +564,29 @@ def _watcher(
         tools.register(t)
     runner.add(watcher)
     return watcher
+
+
+def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner's clock
+    store: Store,
+    http: httpx2.AsyncClient,
+    tools: ToolRegistry,
+    runner: Runner,
+    cfg: Settings,
+    notify: Notify,
+    *,
+    goals: Goals,
+    people: People,
+) -> tuple[Background, Watcher]:
+    """Watches, then the daily brief (ADR 0053): put together in code on the runner's clock,
+    reading the calendar and email the way a watch does."""
+    watcher = _watcher(store, http, tools, runner, cfg, notify)
+    schedule = runner.schedule
+    brief = Brief(schedule=schedule, goals=goals, people=people, reader=watcher.sources)
+    briefs = Briefs(schedule, brief, runner.bus, notify=notify)
+    for t in in_toolbox("schedule", brief_tools(schedule, brief, on_set=runner.poke)):
+        tools.register(t)
+    runner.add(briefs)
+    return Background(schedule, runner.bus, runner, watcher, briefs), watcher
 
 
 def _google_client(cfg: Settings) -> GoogleClient | None:

@@ -286,7 +286,7 @@ class JobRow(Base):
 
     __tablename__ = "jobs"
     __table_args__ = (
-        CheckConstraint("kind IN ('reminder', 'task')", name="kind"),
+        CheckConstraint("kind IN ('reminder', 'task', 'brief')", name="kind"),
         CheckConstraint(
             "repeat IN ('once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly')",
             name="repeat",

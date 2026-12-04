@@ -38,8 +38,8 @@ TOOLBOXES: dict[str, str] = {
     "connected accounts, with the cost shown first; see or set the daily spending limit",
     "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",
     "computer": "The user's desktop apps (Notes, Mail, Finder, any app): see windows, click, type",
-    "schedule": "Tasks Enzo does on its own later or again and again; list or cancel what is "
-    "scheduled (reminders included)",
+    "schedule": "Tasks Enzo does on its own later or again and again; the user's daily brief (set "
+    "it, or show it now); list or cancel what is scheduled (reminders included)",
     "watches": "Be told when something changes: a page, new emails, the calendar, a pull "
     "request's checks or comments",
     "goals": "The user's goals: create one, record a step done, close one, list them",

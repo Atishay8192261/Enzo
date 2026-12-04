@@ -27,14 +27,14 @@ from enzo.workflows import Workflows
 #: In Enzo's settings folder, next to setup.json. Holds no secret.
 FEED_FILE = "feed.json"
 
-type Kind = Literal["reminder", "task", "watch", "helper", "workflow"]
+type Kind = Literal["reminder", "task", "brief", "watch", "helper", "workflow"]
 
 
 class FeedItemOut(BaseModel):
     kind: Kind
-    #: A reminder: delivered. A task run: reported, finished, needs_approval or failed. A watch:
-    #: reported, needs_approval, failed or stopped. A helper or a run: waiting, done, failed,
-    #: stopped or interrupted.
+    #: A reminder: delivered. A task run: reported, finished, needs_approval or failed. A brief:
+    #: reported or failed. A watch: reported, needs_approval, failed or stopped. A helper or a
+    #: run: waiting, done, failed, stopped or interrupted.
     outcome: str
     #: A task: what it does. A watch: what it watches.
     task: str | None

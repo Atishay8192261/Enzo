@@ -49,7 +49,7 @@ class Runner:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         on_idle: Callable[[], None] | None = None,
     ) -> None:
-        self._schedule = schedule
+        self.schedule = schedule
         self.bus = bus
         self._notify = notify
         self._tick_s = tick_s
@@ -87,7 +87,7 @@ class Runner:
 
     async def tick(self) -> list[Delivery]:
         """Deliver everything due now."""
-        deliveries = await self._schedule.claim_due(self._clock())
+        deliveries = await self.schedule.claim_due(self._clock())
         for d in deliveries:
             log.info(
                 "reminder.delivered",
@@ -96,7 +96,7 @@ class Runner:
             self.bus.publish(Event("reminder", _event(d)))
             await self._notify("Enzo reminder", _words(d))
         if self._on_task is not None:
-            for start in await self._schedule.claim_tasks(self._clock()):
+            for start in await self.schedule.claim_tasks(self._clock()):
                 log.info(
                     "task.start",
                     extra={"task": start.job.id, "run": start.run, "late": start.late},
@@ -108,7 +108,7 @@ class Runner:
 
     async def _loop(self) -> None:
         try:
-            for ended in await self._schedule.recover(self._clock()):
+            for ended in await self.schedule.recover(self._clock()):
                 log.warning(
                     "task.interrupted", extra={"task": ended.job.id, "run_id": ended.run_id}
                 )
@@ -138,7 +138,7 @@ class Runner:
 
     async def next_due(self) -> datetime | None:
         """The soonest reminder, task or other work still to come."""
-        times = [await self._schedule.next_due()]
+        times = [await self.schedule.next_due()]
         times += [await w.next_due() for w in self._workers]
         found = [t for t in times if t is not None]
         return min(found) if found else None
