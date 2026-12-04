@@ -10,6 +10,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from enzo.agent.loop import ApprovalNeeded
+from enzo.agent.service import ConversationService, TurnMeta
+from enzo.brain import Message, ToolCall
+from enzo.brain.fake import ScriptedBrain
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.brief.compose import UNREAD, shown
 from enzo.connectors.mcp import McpResult
@@ -21,6 +25,7 @@ from enzo.people.store import People
 from enzo.schedule import Bus, Event, Schedule
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
+from tests.agent.test_loop import make_router
 from tests.connectors.test_google import google
 from tests.gateway.test_feed import Rig
 from tests.hooks.test_sources import Site
@@ -225,6 +230,43 @@ async def test_a_part_that_cannot_be_read_says_why_and_the_rest_still_comes(
     assert "brief.part_failed" in caplog.text
 
 
+async def test_a_conversation_shows_its_unread_message_not_a_newer_reply(
+    store: Store, schedule: Schedule
+) -> None:
+    """Gmail returns whole conversations: the newest message may be the user's own read reply
+    (PR #103 review). The brief names the newest unread one; it counts conversations, as
+    Gmail's own inbox does."""
+    convo = {
+        "id": "t1",
+        "messageCount": 3,
+        "messages": [
+            {
+                "id": "m3",
+                "subject": "Re: Offer",
+                "sender": "Me <me@example.com>",
+                "labelIds": ["SENT"],
+            },
+            {
+                "id": "m2",
+                "subject": "Offer",
+                "sender": "Dana <d@example.com>",
+                "labelIds": ["UNREAD", "INBOX"],
+            },
+            {
+                "id": "m1",
+                "subject": "Offer",
+                "sender": "Sam <s@example.com>",
+                "labelIds": ["UNREAD", "INBOX"],
+            },
+        ],
+    }
+    reader = Reader(calendar_list_events={}, gmail_search_threads={"threads": [convo]})
+    made = await brief(store, schedule, reader).compose(TZ)
+    assert "“Offer” from Dana" in made.text
+    assert "Me" not in made.text.split("\n\n", 1)[1]
+    assert made.headline.endswith("1 unread email.")
+
+
 async def test_outside_words_stay_inert_one_line_each(store: Store, schedule: Schedule) -> None:
     """An email's subject or an event's title is someone else's text: never a link, an image,
     markup or a new line in the brief, whatever it holds."""
@@ -390,6 +432,39 @@ async def test_setting_the_brief_asks_with_what_it_reads(store: Store, schedule:
     assert second.schedule == "every day at 06:00"
     assert pokes == [1, 1]
     assert now.text.startswith("Fri 4 Dec: 0 events")
+
+
+async def test_an_approved_brief_keeps_the_zone_the_user_asked_in(
+    store: Store, schedule: Schedule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approving is a separate request that resumes the turn: the time the card showed is the
+    user's, never the gateway's own zone (PR #103 review). It holds for every approved tool."""
+    monkeypatch.setattr("enzo.schedule.tools.local_zone", lambda: ZoneInfo("Asia/Tokyo"))
+    reader = Reader(calendar_list_events={}, gmail_search_threads={})
+    brain = ScriptedBrain(
+        [
+            Message.assistant(
+                tool_calls=(
+                    ToolCall(id="b1", name="set_daily_brief", arguments_json='{"at": "07:30"}'),
+                )
+            ),
+            Message.assistant("Set."),
+        ]
+    )
+    svc = ConversationService(
+        store,
+        make_router(brain),
+        ToolRegistry(brief_tools(schedule, brief(store, schedule, reader))),
+    )
+    chat = await store.create_conversation("main")
+    first = [e async for e in await svc.send(chat, "brief me at 7:30", TurnMeta(timezone=TZ))]
+    (card,) = [e.request for e in first if isinstance(e, ApprovalNeeded)]
+    await store.decide(chat, card.id, approved=True)
+    timezone_var.set(None)  # the approval arrives as a request of its own
+    [e async for e in await svc.resume(chat)]
+    (job,) = [j for j in await schedule.active() if j.kind == "brief" and j.conversation_id == chat]
+    assert job.timezone == TZ
+    assert job.schedule == "every day at 07:30"
 
 
 # The gateway: the brief now, and where one arrived (its chat and the feed).
