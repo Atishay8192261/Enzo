@@ -25,6 +25,7 @@ import type {
 } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { Cards } from "./Cards.tsx";
@@ -981,6 +982,17 @@ describe("voice notes (ADR 0052)", () => {
     now.mockReturnValue(began + MAX_MS + 1000);
     await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
     expect(mic.track.stop).toHaveBeenCalled();
+  });
+
+  it("records in development too, where React mounts each part twice (StrictMode)", async () => {
+    microphone(async () => stream().stream);
+    render(
+      <StrictMode>
+        <App client={client({ voice: vi.fn(async () => ON) })} />
+      </StrictMode>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
+    expect(await screen.findByRole("button", { name: "Stop recording" })).toBeTruthy();
   });
 
   it("opens one microphone however fast the button is pressed again", async () => {
