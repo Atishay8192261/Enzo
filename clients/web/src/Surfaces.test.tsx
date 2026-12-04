@@ -24,7 +24,7 @@ import type {
   Project,
 } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { Cards } from "./Cards.tsx";
@@ -981,6 +981,57 @@ describe("voice notes (ADR 0052)", () => {
     now.mockReturnValue(began + MAX_MS + 1000);
     await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
     expect(mic.track.stop).toHaveBeenCalled();
+  });
+
+  it("opens one microphone however fast the button is pressed again", async () => {
+    const mic = stream();
+    const getUserMedia = microphone(async () => mic.stream);
+    const asked: ((s: typeof ON) => void)[] = [];
+    const voice = vi.fn(() => new Promise<typeof ON>((resolve) => asked.push(resolve)));
+    const answer = (s: typeof ON) => {
+      for (const reply of asked.splice(0)) reply(s); // every question still open
+    };
+    render(<App client={client({ voice })} />);
+    const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Voice note" });
+    await waitFor(() => expect(voice).toHaveBeenCalledTimes(1)); // the status at start
+    answer(ON);
+    act(() => {
+      button.click();
+      button.click(); // before React draws the button busy
+    });
+    expect(button.disabled).toBe(true); // while it checks the key
+    answer(ON);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(FakeRecorder.made).toHaveLength(1);
+    expect(mic.track.stop).toHaveBeenCalled();
+  });
+
+  it("never keeps a microphone that opens after the app closed", async () => {
+    const mic = stream();
+    let grant: () => void = () => {};
+    microphone(() => new Promise<MediaStream>((resolve) => (grant = () => resolve(mic.stream))));
+    const { unmount } = render(<App client={client({ voice: vi.fn(async () => ON) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
+    await waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled());
+    unmount(); // the browser was still asking for the microphone
+    grant();
+    await waitFor(() => expect(mic.track.stop).toHaveBeenCalled());
+    expect(FakeRecorder.made).toEqual([]);
+  });
+
+  it("never asks for the microphone once the app closed while the key was checked", async () => {
+    const getUserMedia = microphone(async () => stream().stream);
+    const asked: ((s: typeof ON) => void)[] = [];
+    const voice = vi.fn(() => new Promise<typeof ON>((resolve) => asked.push(resolve)));
+    const { unmount } = render(<App client={client({ voice })} />);
+    const button = await screen.findByRole("button", { name: "Voice note" });
+    fireEvent.click(button);
+    await waitFor(() => expect(voice).toHaveBeenCalledTimes(2));
+    unmount();
+    for (const reply of asked.splice(0)) reply(ON);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(getUserMedia).not.toHaveBeenCalled();
   });
 
   it("lets the microphone go when the app closes mid-recording", async () => {
