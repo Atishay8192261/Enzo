@@ -707,6 +707,27 @@ export interface Feed {
   seen_at: string | null;
 }
 
+/** Whether voice notes work here, with whose account and at what price (ADR 0052). */
+export interface VoiceStatus {
+  available: boolean;
+  /** Why not, in words; null when available. */
+  reason: string | null;
+  /** "OpenAI". */
+  account: string | null;
+  model: string | null;
+  /** The published price per minute of audio; null: unknown. */
+  per_minute_usd: number | null;
+}
+
+/** What a voice note said, for the user to read before sending. */
+export interface VoiceTranscript {
+  text: string;
+  seconds: number | null;
+  /** null: unknown (never 0). */
+  cost_usd: number | null;
+  model: string;
+}
+
 /** What the Library holds (spec §10.2, ADR 0042). */
 export type LibraryKind = "document" | "sheet" | "deck" | "web_page" | "other";
 
@@ -1358,6 +1379,21 @@ export class GatewayClient {
   /** The user saw the feed up to `until` (the newest item shown): what came later stays new. */
   feedSeen(until: string): Promise<Feed> {
     return this.#json("POST", "/feed/seen", { until }) as Promise<Feed>;
+  }
+
+  /** Whether voice notes work, with whose account and at what price (ADR 0052). */
+  voice(): Promise<VoiceStatus> {
+    return this.#json("GET", "/voice") as Promise<VoiceStatus>;
+  }
+
+  /**
+   * A recording becomes text with the user's own account; the gateway reads its type from the
+   * bytes and keeps neither the audio nor the words.
+   */
+  async transcribe(data: Blob | ArrayBuffer | Uint8Array): Promise<VoiceTranscript> {
+    const headers = { "content-type": "application/octet-stream" };
+    const res = await this.#request("POST", "/voice", data, undefined, headers);
+    return (await res.json()) as VoiceTranscript;
   }
 
   /** What the Library holds, newest first; `query` searches titles, places and text. */

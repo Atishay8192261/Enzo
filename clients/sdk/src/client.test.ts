@@ -85,6 +85,34 @@ describe("GatewayClient", () => {
     });
   });
 
+  it("asks whether voice notes work and sends a recording as raw bytes", async () => {
+    const seen: Seen[] = [];
+    const said = { text: "Buy milk", seconds: 2.5, cost_usd: 0.0001875, model: "gpt-transcribe" };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      token: "t",
+      fetch: fakeFetch(
+        (_url, init) =>
+          init.method === "POST"
+            ? Response.json(said)
+            : Response.json({ available: false, reason: "No key.", account: "OpenAI" }),
+        seen,
+      ),
+    });
+    expect((await client.voice()).reason).toBe("No key.");
+    const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]);
+    expect(await client.transcribe(bytes)).toEqual(said);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/voice",
+      "POST http://enzo/voice",
+    ]);
+    expect(seen[1]?.init.body).toBe(bytes);
+    expect(seen[1]?.init.headers).toEqual({
+      "content-type": "application/octet-stream",
+      authorization: "Bearer t",
+    });
+  });
+
   it("reaches the Library and uploads a document with its name in a header", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
