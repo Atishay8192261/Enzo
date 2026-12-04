@@ -132,13 +132,14 @@ class Playbooks:
             # meanwhile is a new file, never the one deleted. A changed file goes back.
             aside = entry.path.with_name(f".{name}.{time.time_ns()}.deleting")
             entry.path.rename(aside)
-            if digest(aside) != seen:
-                try:
-                    os.link(aside, entry.path)  # never over a file saved meanwhile
-                    aside.unlink()
-                except FileExistsError:
-                    msg = f"two versions of the playbook {name} changed while it was deleted"
-                    raise PlaybookError(f"{msg}; the other one is kept at {aside}") from None
+            try:
+                changed = digest(aside) != seen
+            except OSError:
+                _put_back(aside, entry.path)
+                msg = f"the playbook {name} could not be read; nothing was deleted"
+                raise PlaybookError(msg) from None
+            if changed:
+                _put_back(aside, entry.path)
                 msg = f"the playbook {name} changed after you saw it; nothing was deleted"
                 raise PlaybookError(msg)
             aside.unlink()
@@ -190,6 +191,23 @@ class Playbooks:
 
 def builtin_text(name: str) -> str:
     return (resources.files("enzo.skills") / "playbooks" / f"{name}.md").read_text(encoding="utf-8")
+
+
+def _put_back(aside: Path, path: Path) -> None:
+    """A playbook moved aside for a delete that did not happen, back under its name, never over
+    a file saved there meanwhile (then both stay, and the error says where)."""
+    try:
+        os.link(aside, path)
+    except FileExistsError:
+        msg = f"{path.stem} was saved again meanwhile; the earlier version is kept at {aside}"
+        raise PlaybookError(msg) from None
+    except OSError:  # a disk without hard links: a rename, only while nothing is there
+        if path.exists():
+            msg = f"{path.stem} was saved again meanwhile; the earlier version is kept at {aside}"
+            raise PlaybookError(msg) from None
+        aside.rename(path)
+        return
+    aside.unlink()
 
 
 def digest(path: Path) -> str | None:

@@ -12,7 +12,7 @@ from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.documents.tools import document_tools
 from enzo.skills import CHECK_HEADING, SkillError, builtin_skills, skill_tools
-from enzo.skills.user import PlaybookError, Playbooks, builtin_text, playbook_tools
+from enzo.skills.user import PlaybookError, Playbooks, builtin_text, digest, playbook_tools
 from enzo.tools import ToolRegistry
 from enzo.tools.files import file_tools
 from enzo.tools.shell import shell_tools
@@ -181,6 +181,34 @@ async def test_a_playbook_that_would_not_load_is_never_offered(tmp_path: Path) -
     _, out = await run(brain, registry)
     assert out.stop == "final_answer"  # nothing to approve: the brain heard why
     assert "how to check the work" in out.tool_outcomes[0].result.content
+
+
+def test_a_delete_that_cannot_finish_leaves_the_playbook_where_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #104 review: the file is moved aside before it is checked. If it can't be read then,
+    or the disk has no hard links to put it back with, it still goes back under its name."""
+    books, _ = setup(tmp_path)
+    path = books.editable("fix-code")
+    seen = digest(path)
+
+    def unreadable(p: Path) -> str | None:
+        raise PermissionError(13, "Permission denied", str(p))
+
+    monkeypatch.setattr("enzo.skills.user.digest", unreadable)
+    with pytest.raises(PlaybookError, match="nothing was deleted"):
+        books.delete("fix-code", seen=seen)
+    monkeypatch.undo()
+    assert path.read_text() == builtin_text("fix-code")
+
+    def no_hard_links(*_args: object) -> None:
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr("enzo.skills.user.os.link", no_hard_links)
+    with pytest.raises(PlaybookError, match="changed after you saw it"):
+        books.delete("fix-code", seen="something else")
+    assert path.read_text() == builtin_text("fix-code")
+    assert [p.name for p in books.folder.iterdir()] == ["fix-code.md"]  # nothing left aside
 
 
 def test_deleting_removes_only_the_users_file(tmp_path: Path) -> None:
