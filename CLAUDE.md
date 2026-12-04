@@ -298,7 +298,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -435,6 +435,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `MediaRecorder` and `navigator.mediaDevices`; live: Chromium `--use-fake-device-for-media-stream`
   `--use-fake-ui-for-media-stream` and `[voice] base_url` at a mock. `ENZO_VAULT_KEY` must be padded base64. A raw-body
   route that costs money refuses CORS-simple types (none, `text/plain`, forms): a web page could POST them unasked.
+- Daily brief (`enzo.brief`, ADR 0053, migration 0026): a `brief` job kind claimed by the `Briefs` runner worker
+  (`claim_tasks(kind="brief")`), put together in code (no model call) through `Sources.call`; outside words pass through
+  `brief.compose.shown` (no `[ ] < > `` \`). Gmail lists a conversation's newest message first. Tests: `tests/brief`
+  (`Reader` fake by tool name, `Briefs.settle()`); the `/brief` gateway test reuses `tests.gateway.test_feed.Rig`.
 - The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
   desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code
@@ -590,6 +594,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   chats, newest first, "new" after a seen mark (`feed.json`); terminal `/feed` + "N new in /feed", web Feed panel + badge.
 - [x] Voice notes (decision 2026-12-04, ADR 0052): web microphone button, the user's OpenAI key (`gpt-transcribe`), the
   words land in the message box to check, a ledger without words. Speaking back, live voice and the terminal wait.
-- [ ] Next (decision 2026-12-03, "credible features like Muse"): a daily brief; later the persona and other
-  "thoughtful features"; Claude context editing (#92); a web playbooks panel.
+- [x] Daily brief (decision 2026-12-03, ADR 0053): `set_daily_brief` (asks first; one at a time) and `show_brief`, put
+  together in code from the calendar, unread email, what is due, goals and birthdays; chat + feed + notification;
+  terminal `/brief`, `/scheduled` "Daily brief". Real Google account pending the laptop.
+- [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
+  Claude context editing (#92); a web playbooks panel.
 - Then continue in the order of the spec §17 checklist.

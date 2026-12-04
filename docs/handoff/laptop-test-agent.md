@@ -640,3 +640,14 @@ check the colored diff at phone width.
   appear in the message box (nothing is sent). Edit, then send; the reminder is set.
 - Try Safari and Chrome. Deny the microphone once: the app says how to allow it. File an issue if the words are wrong
   often, if it takes long, or if anything is sent without you pressing Send.
+
+### The daily brief (ADR 0053)
+
+- With Google connected (`/login google`), type `/brief`: today's calendar, unread email (newest five), what is due
+  today, goals due within a week and birthdays this week, each under its own heading. Check it against Gmail and
+  Google Calendar. Without Google, the brief says so under "Not included" and still shows the rest.
+- Ask "send me my brief every weekday at 7:30": the card says when and what it reads; approve. `/scheduled` lists it
+  under "Daily brief". Set it for two minutes from now to see it arrive: a notification, then the brief in that chat
+  (in the terminal also in whatever chat is open). Ask for another time: the old one is replaced, not doubled.
+- Quit Enzo over its time, start it later: it comes once, marked late. `/cancel` stops it. File an issue if anything in
+  it is wrong, missing or slow, or if an email's subject shows as a link.
