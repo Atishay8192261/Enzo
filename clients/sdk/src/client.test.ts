@@ -517,7 +517,8 @@ describe("reminders (spec §9.3)", () => {
             'event: reminder\ndata: {"reminder":3,"text":"Call mom","words":"Call mom","late":false,"conversation_id":"c1","next":null}\n\n' +
             'event: task\ndata: {"task":5,"outcome":"reported","words":"Weather: sunny","chat_id":"t1","conversation_id":"c1","stopped":false}\n\n' +
             'event: helper\ndata: {"helper":2,"status":"done","words":"Helper #2 finished.","chat_id":"h2","conversation_id":"c1"}\n\n' +
-            'event: workflow\ndata: {"run":4,"workflow":"compare-products","title":"Compare products","status":"done","words":"Done.","result":"A wins.","conversation_id":"c1"}\n\n',
+            'event: workflow\ndata: {"run":4,"workflow":"compare-products","title":"Compare products","status":"done","words":"Done.","result":"A wins.","conversation_id":"c1"}\n\n' +
+            'event: brief\ndata: {"brief":7,"run":9,"outcome":"reported","words":"Fri 4 Dec: 2 events.","text":"Fri 4 Dec: 2 events.","late":false,"due":"Fri 07:30","conversation_id":"c1"}\n\n',
         ),
       ),
     });
@@ -558,6 +559,17 @@ describe("reminders (spec §9.3)", () => {
         status: "done",
         words: "Done.",
         result: "A wins.",
+        conversation_id: "c1",
+      },
+      {
+        kind: "brief",
+        brief: 7,
+        run: 9,
+        outcome: "reported",
+        words: "Fri 4 Dec: 2 events.",
+        text: "Fri 4 Dec: 2 events.",
+        late: false,
+        due: "Fri 07:30",
         conversation_id: "c1",
       },
     ]);
