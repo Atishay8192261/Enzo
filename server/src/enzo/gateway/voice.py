@@ -72,7 +72,7 @@ def _voice(request: Request) -> Voice:
 
 
 async def _body(request: Request) -> bytes:
-    """The recording, refused as soon as it passes the limit (never read whole into memory)."""
+    """The recording, refused as soon as it passes the limit (never read past it)."""
     too_big = HTTPException(
         413, f"That recording is too long: the most is {MAX_BYTES // 2**20} MB."
     )
