@@ -433,7 +433,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`audio_type`); the words go in the message box, never sent on their own; `voice_notes` keeps no words. This FastAPI
   nests included routers (`_IncludedRouter`): check a route over HTTP, not in `app.routes`. Web tests stub
   `MediaRecorder` and `navigator.mediaDevices`; live: Chromium `--use-fake-device-for-media-stream`
-  `--use-fake-ui-for-media-stream` and `[voice] base_url` at a mock. `ENZO_VAULT_KEY` must be padded base64.
+  `--use-fake-ui-for-media-stream` and `[voice] base_url` at a mock. `ENZO_VAULT_KEY` must be padded base64. A raw-body
+  route that costs money refuses CORS-simple types (none, `text/plain`, forms): a web page could POST them unasked.
 - The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
   desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code

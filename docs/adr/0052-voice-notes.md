@@ -28,6 +28,10 @@ Checked 2026-12-04 on developers.openai.com (`/api/docs/guides/speech-to-text.md
 2. **One request, one charge.** The gateway sends the recording once (`max_retries=0`, the brain transport). Its type
    comes from its bytes (webm from Chrome and Firefox, mp4/m4a from Safari, ogg, wav, flac, mp3), never from a
    header; anything else is refused (415) before anything is sent. Over 25 MB is refused while it streams in (413).
+   The request itself must say `application/octet-stream` or `audio/*`: a web page can send a body without a type, or
+   as text or a form, to any address without the browser asking first, and the gateway has no token by default, so a
+   page the user visits could otherwise spend their credit. A browser sends the app's type to another site only after
+   a CORS check the gateway never answers.
 3. **The words go in the message box, never straight into the chat.** The user reads and edits them, then sends as
    usual: a mishearing never becomes an instruction. Sending waits while a note becomes text.
 4. **Nothing kept but the ledger.** The audio is not stored or logged. Each call is a `voice_notes` row (account,
@@ -36,7 +40,8 @@ Checked 2026-12-04 on developers.openai.com (`/api/docs/guides/speech-to-text.md
 5. **The price before the first word.** The button's hover text names the account and the price per minute from
    `brains.toml [voice]` (sourced and dated, like every price).
 6. **Web first.** A microphone button next to "+": red with a timer while recording, stopped by a press or after 10
-   minutes (a forgotten microphone never runs on; Opus audio stays far below 25 MB). Leaving the page lets the
+   minutes (a forgotten microphone never runs on; Opus audio stays far below 25 MB). Each press asks the gateway again
+   first, so a key disconnected since never opens the microphone for nothing. Leaving the page lets the
    microphone go. The words land in the chat that was open when the recording stopped. Browsers record only on
    localhost or https: elsewhere the button says so.
 

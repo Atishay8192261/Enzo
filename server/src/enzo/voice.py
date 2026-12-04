@@ -124,7 +124,8 @@ class Voice:
             raise VoiceError("Enzo cannot read that kind of recording.", 415)
         began, clock = datetime.now(UTC), time.perf_counter()
         try:
-            made = await self._call(self._client_for(cfg, key), cfg, data, kind)
+            async with self._client_for(cfg, key) as client:
+                made = await self._call(client, cfg, data, kind)
         except VoiceError as exc:
             await self._record(cfg, began, clock, len(data), None, "failed", str(exc))
             raise
