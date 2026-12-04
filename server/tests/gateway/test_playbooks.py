@@ -1,7 +1,9 @@
 """The /playbooks endpoints (ADR 0050): list, show, open (a copy of a built-in first), delete."""
 
 import json
+import tempfile
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -125,3 +127,61 @@ async def test_a_playbook_is_edited_in_the_app_only_over_what_the_user_saw(
         assert plain.status_code == 422
         assert not (tmp_path / "config/skills/web-page.md").exists()
         assert (await c.get("/playbooks/..%2Fsecrets")).status_code == 404
+
+
+async def test_the_app_never_writes_or_deletes_words_the_user_did_not_see(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #104 review: a delete confirmed on an old view, an editor's save landing while the app
+    writes, and a file the list does not show (another case on a Mac's disk) are all kept."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(
+        env="test",
+        database_url=database_url,
+        workspace_dir=tmp_path / "Enzo",
+        config_dir=tmp_path / "config",
+    )
+    app = create_app(settings, accounts=accounts)
+    mine = tmp_path / "config/skills/fix-code.md"
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://e") as c,
+    ):
+        text = (await c.get("/playbooks/fix-code")).json()["text"]
+        seen = (await c.put("/playbooks/fix-code", json={"text": text, "seen": None})).json()[
+            "seen"
+        ]
+
+        # Deleting from a view the editor has since changed: refused, the new words kept.
+        mine.write_text(text + "\n## Added in my editor\n")
+        stale = await c.delete("/playbooks/fix-code", params={"seen": seen})
+        assert stale.status_code == 409
+        assert "Added in my editor" in mine.read_text()
+        fresh = (await c.get("/playbooks/fix-code")).json()["seen"]
+        assert (await c.delete("/playbooks/fix-code", params={"seen": fresh})).status_code == 204
+
+        # The editor saves while the app's words are being written: the app's save is refused.
+        seen = (await c.put("/playbooks/fix-code", json={"text": text, "seen": None})).json()[
+            "seen"
+        ]
+        real = tempfile.mkstemp
+
+        def editor_saves_meanwhile(*args: Any, **kwargs: Any) -> tuple[int, str]:
+            mine.write_text(text + "\n## Saved in my editor meanwhile\n")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr("enzo.skills.user.tempfile.mkstemp", editor_saves_meanwhile)
+        raced = await c.put("/playbooks/fix-code", json={"text": text + "\nweb", "seen": seen})
+        monkeypatch.undo()
+        assert raced.status_code == 409
+        assert "meanwhile" in mine.read_text()
+        assert not [p for p in mine.parent.iterdir() if p.name.startswith(".")]  # no leftovers
+
+        # A file the list leaves out (as `Fix-Code.md` is on a Mac's disk, where it also answers
+        # to fix-code.md): the built-in is shown, with nothing seen, and a copy never replaces it.
+        monkeypatch.setattr("enzo.skills.user.Playbooks._files", lambda _self: [])
+        shown = (await c.get("/playbooks/fix-code")).json()
+        assert (shown["source"], shown["seen"]) == ("built-in", None)
+        copy = await c.put("/playbooks/fix-code", json={"text": text, "seen": shown["seen"]})
+        assert copy.status_code == 409
+        assert "meanwhile" in mine.read_text()

@@ -19,6 +19,7 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
   const [open, setOpen] = useState<PlaybookText | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,6 +61,7 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
     setOpen(null);
     setDraft(null);
     setAsking(false);
+    setLeaving(false);
     setError(null);
     setDone(null);
     void refresh();
@@ -70,9 +72,26 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
     const mine = open.source === "yours";
     return (
       <section className="settings playbooks" aria-label="Playbooks">
-        <button type="button" className="ghost back" onClick={back} disabled={busy}>
+        <button
+          type="button"
+          className="ghost back"
+          disabled={busy}
+          // Typed words are never dropped without a yes.
+          onClick={() => (draft !== null && draft !== open.text ? setLeaving(true) : back())}
+        >
           ← All playbooks
         </button>
+        {leaving && (
+          <div className="buttons">
+            <span>Discard your changes?</span>
+            <button type="button" onClick={back}>
+              Discard
+            </button>
+            <button type="button" onClick={() => setLeaving(false)}>
+              Keep editing
+            </button>
+          </div>
+        )}
         <h2>{title}</h2>
         <small className="muted">{open.location ?? whose(open)}</small>
         {open.problem && <p role="alert">Not followed: {open.problem}</p>}
@@ -93,7 +112,14 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
                   disabled={busy}
                   onClick={() =>
                     void act(async () => {
-                      await client.deletePlaybook(open.name);
+                      try {
+                        // Only the file shown: one changed meanwhile is shown again, not deleted.
+                        await client.deletePlaybook(open.name, open.seen);
+                      } catch (e: unknown) {
+                        setAsking(false);
+                        setOpen(await client.playbook(open.name));
+                        throw e;
+                      }
                       if (open.replaces_builtin) {
                         setOpen(await client.playbook(open.name));
                         setAsking(false);

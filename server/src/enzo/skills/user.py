@@ -84,13 +84,15 @@ class Playbooks:
                 chosen.append(builtins[e.name])
         return chosen
 
-    def text(self, name: str) -> tuple[str, Entry]:
-        """The file's text as it is now (the user's file, else the built-in's)."""
+    def text(self, name: str) -> tuple[str, Entry, str | None]:
+        """The file's text as it is now (the user's file, else the built-in's), and the hash of
+        exactly those bytes to send back with a change (None: the built-in, no file)."""
         entry = self._entry(name)
         if entry.path is not None:
+            raw = entry.path.read_bytes()
             # A file the user saved in another encoding still shows (its error is on the entry).
-            return entry.path.read_text(encoding="utf-8", errors="replace"), entry
-        return builtin_text(name), entry
+            return raw.decode("utf-8", errors="replace"), entry, _hash(raw)
+        return builtin_text(name), entry, None
 
     # ---- changing -----------------------------------------------------------------------
 
@@ -99,21 +101,29 @@ class Playbooks:
         None when there was none). Checked to load first."""
         parse(name, content)
         path = self._path(name)
-        if digest(path) != seen:
-            msg = f"the playbook {name} changed after you saw it; nothing was saved"
-            raise PlaybookError(msg)
         private_dir(self.folder)
         fd, tmp = tempfile.mkstemp(dir=self.folder, prefix=f".{name}.", suffix=".md")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content if content.endswith("\n") else content + "\n")
+        # Checked once the words are ready, right before they replace the file: an editor's save
+        # that landed meanwhile is kept (a replace is atomic; another app can't share a lock).
+        if digest(path) != seen:
+            Path(tmp).unlink()
+            msg = f"the playbook {name} changed after you saw it; nothing was saved"
+            raise PlaybookError(msg)
         Path(tmp).replace(path)
         log.info("playbook.saved", extra={"playbook": name})
         return path
 
-    def delete(self, name: str) -> Entry:
+    def delete(self, name: str, *, seen: str | None = None) -> Entry:
+        """Delete the user's file; given ``seen`` (the hash they were shown), only if it is still
+        that file."""
         entry = self._entry(name)
         if entry.path is None:
             msg = f"{name} is one of Enzo's built-in playbooks: it cannot be deleted"
+            raise PlaybookError(msg)
+        if seen is not None and digest(entry.path) != seen:
+            msg = f"the playbook {name} changed after you saw it; nothing was deleted"
             raise PlaybookError(msg)
         entry.path.unlink()
         log.info("playbook.deleted", extra={"playbook": name})
@@ -167,9 +177,11 @@ def builtin_text(name: str) -> str:
 
 
 def digest(path: Path) -> str | None:
-    if not path.is_file():
-        return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:24]
+    return _hash(path.read_bytes()) if path.is_file() else None
+
+
+def _hash(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()[:24]
 
 
 class SaveParams(BaseModel):
@@ -207,9 +219,9 @@ def playbook_tools(playbooks: Playbooks, registry: ToolRegistry) -> list[Tool[An
             raise PlaybookError(str(exc)) from exc
         path = playbooks.folder / f"{args.name}.md"
         try:
-            before, entry = playbooks.text(args.name)
+            before, entry, seen = playbooks.text(args.name)
         except PlaybookError:
-            before, entry = None, None
+            before, entry, seen = None, None, None
         if entry is None:
             summary = f"Save a new playbook “{skill.title}”"
         elif entry.source == "built-in":
@@ -225,7 +237,7 @@ def playbook_tools(playbooks: Playbooks, registry: ToolRegistry) -> list[Tool[An
             )
         )
         return Prepared(
-            args.model_copy(update={"seen": digest(path)}),
+            args.model_copy(update={"seen": seen}),
             summary=plain_words(summary, 200),
             detail=diff,
         )

@@ -115,8 +115,50 @@ describe("Playbooks (ADR 0050)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await screen.findByText("Deleted “Weekly inbox digest”.");
-    expect(client.deletePlaybook).toHaveBeenCalledWith("weekly-digest");
+    expect(client.deletePlaybook).toHaveBeenCalledWith("weekly-digest", "seen-1");
     expect(screen.getByRole("heading", { name: "Playbooks" })).toBeTruthy(); // back to the list
+  });
+
+  it("a delete confirmed on a file changed meanwhile is refused and the new file shown", async () => {
+    let text = FILE;
+    const client = fake([DIGEST], {
+      playbook: vi.fn(async () => ({ ...DIGEST, text, seen: text === FILE ? "seen-1" : "seen-2" })),
+      deletePlaybook: vi.fn(async () => {
+        throw new GatewayError(
+          "/playbooks/weekly-digest failed: HTTP 409: the playbook weekly-digest changed after you saw it; nothing was deleted",
+          409,
+        );
+      }),
+    });
+    render(<Playbooks client={client} />);
+    await opened("Weekly inbox digest");
+    text = `${FILE}\n2. Added in my editor`;
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "the playbook weekly-digest changed after you saw it; nothing was deleted",
+    );
+    expect(client.deletePlaybook).toHaveBeenCalledWith("weekly-digest", "seen-1");
+    expect(screen.getByText(/Added in my editor/)).toBeTruthy(); // asked again over this one
+    expect(screen.queryByText("Delete “Weekly inbox digest” for good?")).toBeNull();
+  });
+
+  it("leaving the editor with changes asks first; untouched, it just goes back", async () => {
+    render(<Playbooks client={fake([DIGEST])} />);
+    await opened("Weekly inbox digest");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "← All playbooks" }));
+    expect(await screen.findByRole("heading", { name: "Playbooks" })).toBeTruthy();
+    await opened("Weekly inbox digest");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "my careful words" } });
+    fireEvent.click(screen.getByRole("button", { name: "← All playbooks" }));
+    expect(screen.getByText("Discard your changes?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("my careful words");
+    fireEvent.click(screen.getByRole("button", { name: "← All playbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(await screen.findByRole("heading", { name: "Playbooks" })).toBeTruthy();
   });
 
   it("deleting a copy of a built-in one goes back to the built-in one", async () => {
