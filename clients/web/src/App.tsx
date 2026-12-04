@@ -46,6 +46,7 @@ import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Projects } from "./Projects.tsx";
+import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 
 const KEY = "enzo.conversation";
 
@@ -140,7 +141,8 @@ export function App({
     TelegramClient &
     ProjectsClient &
     MediaClient &
-    FeedClient;
+    FeedClient &
+    VoiceClient;
 }) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = useChat(
     client,
@@ -187,6 +189,7 @@ export function App({
     void openChat(previous);
   };
   const [imageError, setImageError] = useState<string | null>(null);
+  const [speaking, setSpeaking] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -228,7 +231,8 @@ export function App({
     end.current?.scrollIntoView?.({ block: "end" });
   }, [state.items.length, state.draft, state.approvals.length, state.working]);
 
-  const uploading = attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
+  const uploading =
+    speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     const ids = attached.flatMap((a) => (a.image ? [a.image.id] : []));
@@ -308,6 +312,12 @@ export function App({
   // Enter sends; Shift+Enter is a new line (and IME composition is left alone).
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
+  };
+
+  /** What the user said joins what they typed, to read before sending. */
+  const heard = (said: string) => {
+    setText((before) => (before.trim() ? `${before.trimEnd()} ${said}` : said));
+    composer.current?.focus();
   };
 
   const suggest = (s: string) => {
@@ -642,6 +652,13 @@ export function App({
               attach([...(e.target.files ?? [])], "file");
               e.target.value = "";
             }}
+          />
+          <VoiceButton
+            client={client}
+            disabled={state.status === "offline"}
+            onText={heard}
+            onError={setImageError}
+            onBusy={setSpeaking}
           />
           <textarea
             ref={composer}

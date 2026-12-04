@@ -23,6 +23,7 @@ import type {
   MediaOverview,
   Project,
 } from "@enzo/sdk";
+import { GatewayError } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -30,12 +31,21 @@ import { Cards } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { MAX_MS, type VoiceClient } from "./Voice.tsx";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.restoreAllMocks();
 });
+
+const VOICE_OFF = {
+  available: false,
+  reason: "Voice notes need an OpenAI API key: connect one with /login openai.",
+  account: "OpenAI",
+  model: "gpt-transcribe",
+  per_minute_usd: 0.0045,
+};
 
 type Client = ChatClient &
   ApprovalsClient &
@@ -47,7 +57,8 @@ type Client = ChatClient &
   TelegramClient &
   ProjectsClient &
   MediaClient &
-  FeedClient;
+  FeedClient &
+  VoiceClient;
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
@@ -143,6 +154,10 @@ function client(overrides: Partial<Client> = {}): Client {
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     events: quiet,
+    voice: vi.fn(async () => VOICE_OFF),
+    transcribe: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
     telegram: vi.fn(async () => TELEGRAM),
     pairTelegram: vi.fn(none),
     unpairTelegram: vi.fn(none),
@@ -742,5 +757,179 @@ describe("the daily limit for images and videos (ADR 0045)", () => {
     fireEvent.click(within(off).getByRole("button", { name: "Cancel" }));
     expect(setMediaLimit).toHaveBeenCalledTimes(1);
     expect(within(section).queryByRole("group", { name: "Spend more?" })).toBeNull();
+  });
+});
+
+describe("voice notes (ADR 0052)", () => {
+  const ON = { ...VOICE_OFF, available: true, reason: null };
+
+  /** A browser microphone: what MediaRecorder hands over when it stops. */
+  class FakeRecorder {
+    static made: FakeRecorder[] = [];
+    state = "inactive";
+    mimeType = "audio/webm;codecs=opus";
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => void) | null = null;
+    constructor(readonly stream: MediaStream) {
+      FakeRecorder.made.push(this);
+    }
+    start() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["webm-bytes"]) });
+      this.onstop?.();
+    }
+  }
+
+  function microphone(getUserMedia: () => Promise<MediaStream>) {
+    FakeRecorder.made = [];
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      mediaDevices: { getUserMedia: vi.fn(getUserMedia) },
+    });
+    return navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+  }
+
+  function stream() {
+    const track = { stop: vi.fn() };
+    return { track, stream: { getTracks: () => [track] } as unknown as MediaStream };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("puts what was said in the message box to check, and sends nothing on its own", async () => {
+    const mic = stream();
+    microphone(async () => mic.stream);
+    let finish: (text: string) => void = () => {};
+    const transcribe = vi.fn(
+      () =>
+        new Promise<{ text: string; seconds: number; cost_usd: number; model: string }>(
+          (resolve) => {
+            finish = (text) => resolve({ text, seconds: 3, cost_usd: 0.000225, model: "m" });
+          },
+        ),
+    );
+    const send = vi.fn(() => events());
+    render(<App client={client({ voice: vi.fn(async () => ON), transcribe, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "Remind me: " } });
+    const button = await screen.findByRole("button", { name: "Voice note" });
+    await waitFor(() =>
+      expect(button.title).toBe("Speak a message: OpenAI turns it into text, $0.0045 a minute"),
+    );
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
+    const audio = (transcribe.mock.calls[0] as unknown as [Blob])[0];
+    expect(audio.type).toBe("audio/webm;codecs=opus");
+    expect(await audio.text()).toBe("webm-bytes");
+    expect(mic.track.stop).toHaveBeenCalled();
+    // While it turns into text, sending and another recording wait.
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+    const working = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Turning the voice note into text",
+    });
+    expect(working.disabled).toBe(true);
+    finish("Buy milk at six.");
+    await waitFor(() => expect(box.value).toBe("Remind me: Buy milk at six."));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("says why when there is no key, asking again first, and never opens the microphone", async () => {
+    const getUserMedia = microphone(async () => stream().stream);
+    const voice = vi.fn(async () => VOICE_OFF);
+    render(<App client={client({ voice })} />);
+    const button = await screen.findByRole("button", { name: "Voice note" });
+    await waitFor(() => expect(button.title).toBe(VOICE_OFF.reason));
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe(VOICE_OFF.reason);
+    expect(voice).toHaveBeenCalledTimes(2);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("starts once a key was connected after the app opened", async () => {
+    microphone(async () => stream().stream);
+    const voice = vi.fn().mockResolvedValueOnce(VOICE_OFF).mockResolvedValue(ON);
+    render(<App client={client({ voice })} />);
+    const button = await screen.findByRole("button", { name: "Voice note" });
+    await waitFor(() => expect(button.title).toBe(VOICE_OFF.reason));
+    fireEvent.click(button);
+    expect(await screen.findByRole("button", { name: "Stop recording" })).toBeTruthy();
+  });
+
+  it("words a refused microphone, a recording OpenAI refused, and one with no words", async () => {
+    microphone(async () => {
+      throw new DOMException("Permission denied", "NotAllowedError");
+    });
+    const transcribe = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new GatewayError(
+          "/voice failed: HTTP 502: OpenAI did not accept the key: check it with /check.",
+          502,
+        ),
+      )
+      .mockResolvedValue({ text: "", seconds: 2, cost_usd: 0.00015, model: "m" });
+    render(<App client={client({ voice: vi.fn(async () => ON), transcribe })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Enzo may not use the microphone: allow it in this site's settings in the browser.",
+    );
+    microphone(async () => stream().stream);
+    fireEvent.click(screen.getByRole("button", { name: "Voice note" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "That voice note did not become text: OpenAI did not accept the key: check it with /check.",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Voice note" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe("Enzo heard no words in that recording."),
+    );
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+  });
+
+  it("stops on its own after ten minutes, so a forgotten microphone never runs on", async () => {
+    const mic = stream();
+    microphone(async () => mic.stream);
+    const transcribe = vi.fn(async () => ({
+      text: "Long",
+      seconds: 600,
+      cost_usd: 0.045,
+      model: "m",
+    }));
+    render(<App client={client({ voice: vi.fn(async () => ON), transcribe })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
+    await screen.findByRole("button", { name: "Stop recording" });
+    const began = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(began + MAX_MS - 1000);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(transcribe).not.toHaveBeenCalled();
+    now.mockReturnValue(began + MAX_MS + 1000);
+    await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
+    expect(mic.track.stop).toHaveBeenCalled();
+  });
+
+  it("lets the microphone go when the app closes mid-recording", async () => {
+    const mic = stream();
+    microphone(async () => mic.stream);
+    const transcribe = vi.fn();
+    const { unmount } = render(
+      <App client={client({ voice: vi.fn(async () => ON), transcribe })} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
+    await screen.findByRole("button", { name: "Stop recording" });
+    unmount();
+    expect(mic.track.stop).toHaveBeenCalled();
+    expect(FakeRecorder.made[0]?.state).toBe("inactive");
+    expect(transcribe).not.toHaveBeenCalled();
   });
 });

@@ -80,6 +80,11 @@ Read this first in every session. It carries the context from earlier sessions.
   web pages. Every install starts clean and personalises to its own user.
 - Send the pixeltable-pgserver upstream report (`-march=native` pgvector).
 
+## Decisions from Atishay (2026-12-04)
+
+- **Voice notes:** speech becomes text with the user's own OpenAI account (an API key; a ChatGPT sign-in does not cover
+  it), web app first; no speaking back yet (OpenAI's speech models shut down 2027-01-06).
+
 ## Git and GitHub
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
@@ -293,7 +298,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -423,6 +428,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   command need `Choice.key`. Vite's dev proxy holds the `/events` stream's headers until the first event: count at start
   without waiting for `opened`. Web test fakes need `feed`, `feedSeen`, `events` (`quiet` calls `opened`).
 - `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
+- Voice notes (`enzo.voice`, ADR 0052, migration 0025): `gpt-transcribe` via `audio.transcriptions.with_raw_response`
+  (read `http_response.json()`); `gpt-4o-transcribe`/`whisper-1` are deprecated. The type comes from the bytes
+  (`audio_type`); the words go in the message box, never sent on their own; `voice_notes` keeps no words. This FastAPI
+  nests included routers (`_IncludedRouter`): check a route over HTTP, not in `app.routes`. Web tests stub
+  `MediaRecorder` and `navigator.mediaDevices`; live: Chromium `--use-fake-device-for-media-stream`
+  `--use-fake-ui-for-media-stream` and `[voice] base_url` at a mock. `ENZO_VAULT_KEY` must be padded base64.
 - The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
   desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code
@@ -576,6 +587,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   The persona in the status bar waits for Atishay.
 - [x] Feed (spec §10.1, ADR 0051): `GET /feed` gathers reminders, task/watch reports and how helpers and runs ended across
   chats, newest first, "new" after a seen mark (`feed.json`); terminal `/feed` + "N new in /feed", web Feed panel + badge.
-- [ ] Next (decision 2026-12-03, "credible features like Muse"): voice notes, a daily brief; later the persona and other
+- [x] Voice notes (decision 2026-12-04, ADR 0052): web microphone button, the user's OpenAI key (`gpt-transcribe`), the
+  words land in the message box to check, a ledger without words. Speaking back, live voice and the terminal wait.
+- [ ] Next (decision 2026-12-03, "credible features like Muse"): a daily brief; later the persona and other
   "thoughtful features"; Claude context editing (#92); a web playbooks panel.
 - Then continue in the order of the spec §17 checklist.

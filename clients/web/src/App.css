@@ -718,6 +718,31 @@ button.link {
   flex: none;
   align-self: flex-end;
 }
+/* The microphone; while recording it turns red and shows how long. */
+.voice {
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 18px;
+  flex: none;
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.voice.recording {
+  padding: 0 12px;
+  border: 0;
+  background: var(--error);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.voice.recording:hover {
+  background: var(--error);
+  opacity: 0.85;
+}
 .meta {
   display: block;
   max-width: 46rem;
