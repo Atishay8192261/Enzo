@@ -113,6 +113,21 @@ describe("GatewayClient", () => {
     });
   });
 
+  it("asks for the daily brief now, in the app's zone", async () => {
+    const seen: Seen[] = [];
+    const now = { headline: "Fri 4 Dec: 2 events.", text: "Fri 4 Dec: 2 events.\n\n…" };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(now), seen),
+    });
+    expect(await client.brief("America/Los_Angeles")).toEqual(now);
+    await client.brief();
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/brief?timezone=America%2FLos_Angeles",
+      "GET http://enzo/brief",
+    ]);
+  });
+
   it("reaches the Library and uploads a document with its name in a header", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

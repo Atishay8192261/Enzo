@@ -94,10 +94,18 @@ export interface MemoryList {
   search?: string | null;
 }
 
-/** A reminder or scheduled task still to come (spec §9.3). */
+/** The daily brief now (ADR 0053): today's calendar, unread email, what is due, goals, birthdays. */
+export interface BriefNow {
+  /** "Fri 5 Dec: 3 events, 4 unread emails." */
+  headline: string;
+  /** The whole brief: plain text that reads as Markdown too. */
+  text: string;
+}
+
+/** A reminder, scheduled task or daily brief still to come (spec §9.3, ADR 0053). */
 export interface Scheduled {
   id: number;
-  kind: "reminder" | "task";
+  kind: "reminder" | "task" | "brief";
   /** A reminder's words, or what a task does on each run. */
   text: string;
   next_at: string | null;
@@ -346,10 +354,11 @@ export type RunOutcome =
 /** A reminder, a task's report or a watch's, that arrived in a chat: shown after `after`
  * messages. */
 export interface ScheduledNotice {
-  kind: "reminder" | "task" | "watch";
+  kind: "reminder" | "task" | "brief" | "watch";
   /** A task: what it does. A watch: what it watches. */
   task: string | null;
-  /** A reminder's words, or the run's report (a watch's is the whole line to show). */
+  /** A reminder's words, or the run's report (a watch's is the whole line to show; a brief's is
+   * the whole brief, plain text that reads as Markdown too). */
   text: string;
   due_at: string;
   delivered_at: string;
@@ -557,6 +566,21 @@ export type GatewayEvent =
       conversation_id: string | null;
     }
   | {
+      kind: "brief";
+      brief: number;
+      run: number;
+      outcome: RunOutcome;
+      /** The first line, with a note when it is late: what a notification says. */
+      words: string;
+      /** The whole brief. */
+      text: string;
+      late: boolean;
+      /** When it was due, in the user's zone: "Fri 07:30". */
+      due: string;
+      /** The chat it was set in, where it arrives. */
+      conversation_id: string | null;
+    }
+  | {
       kind: "watch";
       watch: number;
       outcome: RunOutcome;
@@ -673,7 +697,7 @@ export interface StoredMessage {
 
 /** One thing Enzo did on its own, in the chat it arrived in (spec §10.1). */
 export interface FeedItem {
-  kind: "reminder" | "task" | "watch" | "helper" | "workflow";
+  kind: "reminder" | "task" | "brief" | "watch" | "helper" | "workflow";
   /** A reminder: delivered. A task run: reported, finished, needs_approval or failed. A watch:
    * reported, needs_approval, failed or stopped. A helper or a run: waiting, done, failed,
    * stopped or interrupted. */
@@ -993,6 +1017,12 @@ export class GatewayClient {
   }
 
   /** Reminders and scheduled tasks still to come, soonest first. */
+  /** The daily brief, put together now in the user's zone (ADR 0053). */
+  brief(timezone?: string): Promise<BriefNow> {
+    const query = timezone ? `?timezone=${enc(timezone)}` : "";
+    return this.#json("GET", `/brief${query}`) as Promise<BriefNow>;
+  }
+
   async scheduled(): Promise<Scheduled[]> {
     const body = (await this.#json("GET", "/scheduled")) as { scheduled: Scheduled[] };
     return body.scheduled;

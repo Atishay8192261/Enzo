@@ -1,6 +1,6 @@
 import type { ScheduledNotice, StoredMessage } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
-import { eventText, noticeText, scheduledItem, toItems } from "./chat.ts";
+import { eventText, initialState, noticeText, reduce, scheduledItem, toItems } from "./chat.ts";
 
 const base: ScheduledNotice = {
   kind: "task",
@@ -96,6 +96,52 @@ describe("watches in a chat (spec §9.4)", () => {
       ["notice", "👀 Watch: Tell me the new price."],
       ["assistant", "It is $39.00 now."],
       ["notice", "👀 the kettle's price: now $39.00, under your $40. That was its last wake."],
+    ]);
+  });
+});
+
+describe("the daily brief in a chat (ADR 0053)", () => {
+  const text = "Fri 4 Dec: 2 events, 1 unread email.\n\nCalendar today\n- 09:00–09:30 Standup";
+  const brief: ScheduledNotice = { ...base, kind: "brief", task: null, text, after: 1 };
+
+  it("shows a line, then the whole brief as a reply, where it arrived", () => {
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "brief me at 7:30" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Done." }] },
+    ];
+    const items = toItems(messages, null, [brief]);
+    expect(items.map((i) => [i.role, i.text, i.by])).toEqual([
+      ["user", "brief me at 7:30", undefined],
+      ["notice", "🌅 Daily brief", undefined],
+      ["assistant", text, "daily brief"],
+      ["assistant", "Done.", undefined],
+    ]);
+    const late = toItems([], null, [{ ...brief, late: true, due: "Fri 07:30" }]);
+    expect(late[0]?.text).toBe("🌅 Daily brief (late: due Fri 07:30, Enzo wasn't running)");
+  });
+
+  it("is one line in the feed and in a live notice", () => {
+    expect(noticeText(brief)).toBe("🌅 Daily brief: Fri 4 Dec: 2 events, 1 unread email.");
+    const live = eventText({
+      kind: "brief",
+      brief: 7,
+      run: 3,
+      outcome: "reported",
+      words: "Fri 4 Dec: 2 events.",
+      text,
+      late: false,
+      due: "Fri 07:30",
+      conversation_id: "c1",
+    });
+    expect(live).toBe("🌅 Daily brief: Fri 4 Dec: 2 events.");
+  });
+
+  it("arrives whole in the chat on screen while a reply streams", () => {
+    const open = { ...initialState, status: "streaming" as const, conversationId: "c1" };
+    const next = reduce(open, { type: "brief", text, late: false, due: "Fri 07:30" });
+    expect(next.items.map((i) => [i.role, i.text])).toEqual([
+      ["notice", "🌅 Daily brief"],
+      ["assistant", text],
     ]);
   });
 });
