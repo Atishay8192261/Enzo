@@ -14,6 +14,7 @@ import hashlib
 import logging
 import os
 import tempfile
+import time
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -90,8 +91,10 @@ class Playbooks:
         entry = self._entry(name)
         if entry.path is not None:
             raw = entry.path.read_bytes()
-            # A file the user saved in another encoding still shows (its error is on the entry).
-            return raw.decode("utf-8", errors="replace"), entry, _hash(raw)
+            # A file the user saved in another encoding still shows (its error is on the entry);
+            # its line ends read as text mode reads them, and the hash is of the bytes on disk.
+            text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            return text, entry, _hash(raw)
         return builtin_text(name), entry, None
 
     # ---- changing -----------------------------------------------------------------------
@@ -122,10 +125,23 @@ class Playbooks:
         if entry.path is None:
             msg = f"{name} is one of Enzo's built-in playbooks: it cannot be deleted"
             raise PlaybookError(msg)
-        if seen is not None and digest(entry.path) != seen:
-            msg = f"the playbook {name} changed after you saw it; nothing was deleted"
-            raise PlaybookError(msg)
-        entry.path.unlink()
+        if seen is None:
+            entry.path.unlink()
+        else:
+            # Moved aside first (one atomic step), then checked: an editor's save that lands
+            # meanwhile is a new file, never the one deleted. A changed file goes back.
+            aside = entry.path.with_name(f".{name}.{time.time_ns()}.deleting")
+            entry.path.rename(aside)
+            if digest(aside) != seen:
+                try:
+                    os.link(aside, entry.path)  # never over a file saved meanwhile
+                    aside.unlink()
+                except FileExistsError:
+                    msg = f"two versions of the playbook {name} changed while it was deleted"
+                    raise PlaybookError(f"{msg}; the other one is kept at {aside}") from None
+                msg = f"the playbook {name} changed after you saw it; nothing was deleted"
+                raise PlaybookError(msg)
+            aside.unlink()
         log.info("playbook.deleted", extra={"playbook": name})
         return entry
 

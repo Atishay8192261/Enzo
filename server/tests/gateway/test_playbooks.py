@@ -12,6 +12,7 @@ from enzo.accounts.service import AccountsService
 from enzo.brain.config import load_config
 from enzo.config import Settings
 from enzo.gateway.app import create_app
+from enzo.skills import user
 from tests.accounts.vaults import file_store
 from tests.gateway.test_wiring import accept
 
@@ -159,6 +160,31 @@ async def test_the_app_never_writes_or_deletes_words_the_user_did_not_see(
         assert "Added in my editor" in mine.read_text()
         fresh = (await c.get("/playbooks/fix-code")).json()["seen"]
         assert (await c.delete("/playbooks/fix-code", params={"seen": fresh})).status_code == 204
+
+        # The editor saves right as a delete checks the file: its new words are never deleted.
+        seen = (await c.put("/playbooks/fix-code", json={"text": text, "seen": None})).json()[
+            "seen"
+        ]
+        check = user.digest
+
+        def editor_saves_after_the_check(path: Path) -> str | None:
+            found = check(path)
+            mine.write_text(text + "\n## Saved as the delete ran\n")
+            return found
+
+        monkeypatch.setattr("enzo.skills.user.digest", editor_saves_after_the_check)
+        await c.delete("/playbooks/fix-code", params={"seen": seen})
+        monkeypatch.undo()
+        assert "Saved as the delete ran" in mine.read_text()
+        mine.unlink()
+
+        # A file saved with Windows line ends shows and saves back as it is.
+        mine.write_bytes(text.replace("\n", "\r\n").encode())
+        crlf = (await c.get("/playbooks/fix-code")).json()
+        assert "\r" not in crlf["text"]
+        back = await c.put("/playbooks/fix-code", json={"text": crlf["text"], "seen": crlf["seen"]})
+        assert back.status_code == 200, back.text
+        mine.unlink()
 
         # The editor saves while the app's words are being written: the app's save is refused.
         seen = (await c.put("/playbooks/fix-code", json={"text": text, "seen": None})).json()[
