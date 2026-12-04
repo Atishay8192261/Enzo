@@ -210,6 +210,18 @@ class MediaSection(_Strict):
     models: dict[BrainName, MediaConfig] = Field(default_factory=dict)
 
 
+class VoiceConfig(_Strict):
+    """How voice notes become text, with the user's own account (ADR 0052)."""
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    base_url: str | None = None
+    #: USD per minute of audio as published; None: unknown (never 0).
+    per_minute: float | None = Field(default=None, ge=0)
+    #: Where the price was read, and when.
+    source: str = Field(min_length=1)
+
+
 class RoutingConfig(_Strict):
     #: Tier for any task not listed in ``tasks``.
     default: Tier = "balanced"
@@ -225,6 +237,8 @@ class BrainsConfig(_Strict):
     vision: dict[str, VisionConfig] = Field(default_factory=dict)
     #: Image and video makers (ADR 0045).
     media: MediaSection = Field(default_factory=MediaSection)
+    #: Voice notes: speech to text (ADR 0052); None: no voice notes.
+    voice: VoiceConfig | None = None
 
     @model_validator(mode="after")
     def _vision_profiles_exist(self) -> Self:

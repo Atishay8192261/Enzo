@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from enzo.accounts.service import AccountsService
@@ -270,6 +271,11 @@ async def test_the_app_registers_the_core_tools(
         watcher = app.state.background.watcher
         assert watcher in app.state.background.runner._workers
         assert watcher.sources.own_site(f"http://127.0.0.1:{settings.port}/healthz")
+        # Voice notes become text with the user's own OpenAI key, as shipped (ADR 0052).
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://enzo") as http:
+            voice_status = (await http.get("/voice")).json()
+        assert (voice_status["model"], voice_status["per_minute_usd"]) == ("gpt-transcribe", 0.0045)
     # A task acts on its own: approved first. A browser task is approved once, as a whole.
     # Setting up a watch and turning it on are two separate yeses (spec §9.4, §12.4).
     assert gated == [
