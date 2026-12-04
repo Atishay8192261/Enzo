@@ -7,7 +7,7 @@ export type VoiceClient = Pick<GatewayClient, "voice" | "transcribe">;
 /** A note stops on its own after this long, so a forgotten microphone never runs on. */
 export const MAX_MS = 10 * 60_000;
 
-type Phase = "idle" | "recording" | "transcribing";
+type Phase = "idle" | "starting" | "recording" | "transcribing";
 
 /** "0:07", "12:30". */
 export function clock(ms: number): string {
@@ -60,6 +60,10 @@ export function VoiceButton({
   const [started, setStarted] = useState(0);
   const [now, setNow] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
+  // Claimed at once on a press, before any await: a second press never opens a second
+  // microphone that no Stop could reach.
+  const starting = useRef(false);
+  const gone = useRef(false);
   // The handlers of the latest render: a recording outlives the render that started it.
   const latest = useRef({ onText, onError, onBusy });
   latest.current = { onText, onError, onBusy };
@@ -80,6 +84,7 @@ export function VoiceButton({
   // Leaving the page (or the app closing) lets the microphone go.
   useEffect(
     () => () => {
+      gone.current = true; // a microphone that opens after this is let go at once
       const r = recorder.current;
       if (r && r.state !== "inactive") {
         r.onstop = null;
@@ -110,43 +115,61 @@ export function VoiceButton({
     }
   };
 
-  const start = async () => {
-    onError(null);
+  /** The microphone, once voice notes are known to work here; null: said why. */
+  const open = async (): Promise<MediaStream | null> => {
     // Asked again each time: a key connected or disconnected since (here or elsewhere) counts,
     // and the microphone never opens for a recording that cannot become text.
     const known = await client.voice().catch(() => status);
     setStatus(known);
     if (!known?.available) {
       onError(known?.reason ?? "Voice notes are not available.");
-      return;
+      return null;
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       onError("This browser cannot record here: open Enzo on localhost or over https.");
-      return;
+      return null;
     }
-    let stream: MediaStream;
+    if (gone.current) return null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
       onError(micProblem(err));
-      return;
+      return null;
     }
-    const r = new MediaRecorder(stream);
-    const chunks: Blob[] = [];
-    r.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
-    };
-    r.onstop = () => {
-      for (const t of stream.getTracks()) t.stop();
-      recorder.current = null;
-      void send(new Blob(chunks, { type: r.mimeType }));
-    };
-    recorder.current = r;
-    r.start();
-    const at = Date.now();
-    setStarted(at);
-    setNow(at);
-    setBusy("recording");
+  };
+
+  const start = async () => {
+    if (starting.current || recorder.current) return; // one recording at a time
+    starting.current = true;
+    setPhase("starting");
+    onError(null);
+    try {
+      const stream = await open();
+      if (!stream) return;
+      if (gone.current) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+      const r = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      r.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      r.onstop = () => {
+        for (const t of stream.getTracks()) t.stop();
+        recorder.current = null;
+        void send(new Blob(chunks, { type: r.mimeType }));
+      };
+      recorder.current = r;
+      r.start();
+      const at = Date.now();
+      setStarted(at);
+      setNow(at);
+      setBusy("recording");
+    } finally {
+      starting.current = false;
+      setPhase((p) => (p === "starting" ? "idle" : p));
+    }
   };
 
   if (phase === "recording")
@@ -167,8 +190,8 @@ export function VoiceButton({
       className="voice ghost"
       aria-label={phase === "transcribing" ? "Turning the voice note into text" : "Voice note"}
       title={voiceTitle(status)}
-      aria-busy={phase === "transcribing"}
-      disabled={disabled || phase === "transcribing"}
+      aria-busy={phase !== "idle"}
+      disabled={disabled || phase !== "idle"}
       onClick={() => void start()}
     >
       {phase === "transcribing" ? "…" : <MicIcon />}
