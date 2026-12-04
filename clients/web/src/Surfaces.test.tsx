@@ -917,6 +917,17 @@ describe("voice notes (ADR 0052)", () => {
     expect(await screen.findByRole("button", { name: "Stop recording" })).toBeTruthy();
   });
 
+  it("asks again before recording: a key disconnected since means no microphone", async () => {
+    const getUserMedia = microphone(async () => stream().stream);
+    const voice = vi.fn().mockResolvedValueOnce(ON).mockResolvedValue(VOICE_OFF);
+    render(<App client={client({ voice })} />);
+    const button = await screen.findByRole("button", { name: "Voice note" });
+    await waitFor(() => expect(button.title).toContain("OpenAI turns it into text"));
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe(VOICE_OFF.reason);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
   it("words a refused microphone, a recording OpenAI refused, and one with no words", async () => {
     microphone(async () => {
       throw new DOMException("Permission denied", "NotAllowedError");

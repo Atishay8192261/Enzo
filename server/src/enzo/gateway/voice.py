@@ -50,6 +50,7 @@ def voice_routes(auth: params.Depends) -> APIRouter:
     @router.post("")
     async def transcribe(request: Request) -> TranscriptOut:
         voice = _voice(request)
+        _sent_by_the_app(request)
         try:
             made = await voice.transcribe(await _body(request))
         except VoiceError as exc:
@@ -69,6 +70,16 @@ def _voice(request: Request) -> Voice:
     if not isinstance(voice, Voice):
         raise HTTPException(503, "Voice notes are not set up in this Enzo.")
     return voice
+
+
+def _sent_by_the_app(request: Request) -> None:
+    """Refuse a type any web page may send to another site unasked (no CORS preflight): the
+    gateway has no token by default, and each recording costs the user money. The apps send
+    application/octet-stream, which a browser only sends cross-site after a preflight the
+    gateway never answers."""
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if kind != "application/octet-stream" and not kind.startswith("audio/"):
+        raise HTTPException(415, "Send the recording as application/octet-stream or audio/*.")
 
 
 async def _body(request: Request) -> bytes:

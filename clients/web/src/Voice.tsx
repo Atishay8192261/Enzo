@@ -112,12 +112,10 @@ export function VoiceButton({
 
   const start = async () => {
     onError(null);
-    // A key connected since the app opened counts: ask again before saying no.
-    let known = status;
-    if (!known?.available) {
-      known = await client.voice().catch(() => known);
-      setStatus(known);
-    }
+    // Asked again each time: a key connected or disconnected since (here or elsewhere) counts,
+    // and the microphone never opens for a recording that cannot become text.
+    const known = await client.voice().catch(() => status);
+    setStatus(known);
     if (!known?.available) {
       onError(known?.reason ?? "Voice notes are not available.");
       return;

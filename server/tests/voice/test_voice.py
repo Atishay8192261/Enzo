@@ -37,6 +37,7 @@ class FakeOpenAI:
         }
     )
     requests: list[httpx2.Request] = field(default_factory=list)
+    clients: list[openai.AsyncOpenAI] = field(default_factory=list)
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
@@ -47,12 +48,14 @@ class FakeOpenAI:
         return httpx2.Response(200, json=self.reply)
 
     def client_for(self, cfg: VoiceConfig, key: str) -> openai.AsyncOpenAI:
-        return openai.AsyncOpenAI(
+        made = openai.AsyncOpenAI(
             api_key=key,
             base_url=cfg.base_url,
             max_retries=0,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(self.handler)),
         )
+        self.clients.append(made)
+        return made
 
 
 class Rig:
@@ -64,8 +67,12 @@ class Rig:
         app = FastAPI()
         app.state.voice = self.voice
         app.include_router(voice_routes(Depends(lambda: None)))
+        self.transport = httpx2.ASGITransport(app=app)
+        # As the SDK sends it: a type no web page can send to another site without asking.
         self.http = httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), base_url="http://enzo"
+            transport=self.transport,
+            base_url="http://enzo",
+            headers={"content-type": "application/octet-stream"},
         )
 
     async def rows(self) -> list[VoiceNoteRow]:
@@ -104,6 +111,7 @@ async def test_a_voice_note_becomes_text_and_its_cost_is_recorded(rig: Rig) -> N
     assert b'name="model"\r\n\r\ngpt-transcribe\r\n' in sent.content
     assert b'filename="note.webm"' in sent.content  # its kind comes from its bytes
     assert WEBM in sent.content
+    assert [c.is_closed() for c in rig.openai.clients] == [True]  # each call closes its client
     [row] = await rig.rows()
     assert (row.outcome, row.model, row.bytes, row.seconds, row.cost_usd, row.error) == (
         "transcribed",
@@ -145,6 +153,22 @@ async def test_a_recording_it_cannot_send_is_refused_before_anything_is_sent(rig
         (413, "That recording is too long: the most is 25 MB."),
     ]
     assert rig.openai.requests == []
+
+
+async def test_a_post_another_site_could_send_unasked_is_refused_unsent(rig: Rig) -> None:
+    # A web page may send these to any address without the browser asking the gateway first
+    # (no preflight), so a page the user visits could spend their OpenAI credit (#102).
+    simple = ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]
+    refused = [
+        await rig.http.post("/voice", content=WEBM, headers={"content-type": kind})
+        for kind in simple
+    ]
+    async with httpx2.AsyncClient(transport=rig.transport, base_url="http://enzo") as bare:
+        refused.append(await bare.post("/voice", content=WEBM))  # no type at all
+    assert {(r.status_code, r.json()["detail"]) for r in refused} == {
+        (415, "Send the recording as application/octet-stream or audio/*."),
+    }
+    assert (rig.openai.requests, await rig.rows()) == ([], [])
 
 
 async def test_a_recording_streamed_past_the_limit_is_cut_off_unsent(rig: Rig) -> None:
