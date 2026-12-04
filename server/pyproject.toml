@@ -35,6 +35,9 @@ dependencies = [
     # No ONNX Runtime build for Intel Macs: there search by meaning stays off (ADR 0030).
     "onnxruntime>=1.23.2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "openai>=3.52.0",
+    # FastAPI's own telemetry calls opentelemetry-api's get_logger the 1.45 way; 1.46.0
+    # (2026-12-04) fails every request with a TypeError. Lift when FastAPI supports 1.46.
+    "opentelemetry-api>=1.44.0,<1.46",
     "pgvector>=0.5.1",
     "pillow>=13.0.0",
     "pixeltable-pgserver==0.7.2",
