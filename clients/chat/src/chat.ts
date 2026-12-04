@@ -403,6 +403,10 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       // Also how a new chat starts: nothing from the previous conversation carries over. A
       // reminder that arrived while the app was still opening its chat is kept, not lost.
       const early = state.status === "connecting" ? state.items.filter((i) => i.reminder) : [];
+      // Reading the same chat again (a feed item of it) keeps what never reached the gateway:
+      // it is nowhere else, not in the saved chat and not in the message box (#102).
+      const unsent =
+        action.conversationId === state.conversationId ? state.items.filter((i) => i.unsent) : [];
       return {
         ...state,
         status: "ready",
@@ -417,6 +421,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
             ? [{ role: "notice" as const, text: STILL_RUNNING, offer: "stop" as const }]
             : []),
           ...early,
+          ...unsent,
         ],
         draft: "",
         working: 0,
