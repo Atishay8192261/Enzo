@@ -841,6 +841,60 @@ describe("voice notes (ADR 0052)", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("puts the words in the chat that was open when the recording stopped", async () => {
+    microphone(async () => stream().stream);
+    let finish: () => void = () => {};
+    const transcribe = vi.fn(
+      () =>
+        new Promise<{ text: string; seconds: number; cost_usd: number; model: string }>(
+          (resolve) => {
+            finish = () =>
+              resolve({ text: "Call mum", seconds: 1, cost_usd: 0.000075, model: "m" });
+          },
+        ),
+    );
+    let n = 0;
+    const createConversation = vi.fn(async () => ({
+      id: n++ === 0 ? "c1" : "c2",
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(
+      <App
+        client={client({
+          voice: vi.fn(async () => ON),
+          transcribe,
+          createConversation,
+          conversation,
+        })}
+      />,
+    );
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    await waitFor(() => expect(transcribe).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+    finish();
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Voice note" }).disabled).toBe(
+        false,
+      ),
+    );
+    expect(box().value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(box().value).toBe("Call mum"));
+  });
+
   it("says why when there is no key, asking again first, and never opens the microphone", async () => {
     const getUserMedia = microphone(async () => stream().stream);
     const voice = vi.fn(async () => VOICE_OFF);
