@@ -1,4 +1,4 @@
-"""The user's playbooks (ADR 0050): list, show, open in their editor, delete."""
+"""The user's playbooks (ADR 0050): list, show, edit (in the app or their editor), delete."""
 
 import asyncio
 import logging
@@ -8,10 +8,11 @@ import sys
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, params
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.paths import shown
-from enzo.skills.user import Entry, PlaybookError, Playbooks
+from enzo.skills import SkillError
+from enzo.skills.user import MAX_PLAYBOOK_CHARS, Entry, PlaybookError, Playbooks, digest
 
 log = logging.getLogger("enzo.gateway.playbooks")
 
@@ -32,6 +33,17 @@ class PlaybookOut(BaseModel):
 
 class PlaybookText(PlaybookOut):
     text: str
+    #: The user's file as shown (a hash; null: there is none yet): send it back with an edit.
+    seen: str | None
+
+
+class PlaybookEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: The whole file, as the user typed it.
+    text: str = Field(min_length=1, max_length=MAX_PLAYBOOK_CHARS)
+    #: ``seen`` from when the user opened it: nothing is saved over a newer change.
+    seen: str | None
 
 
 class PlaybooksOut(BaseModel):
@@ -66,10 +78,23 @@ def playbook_routes(auth: params.Depends) -> APIRouter:
     @router.get("/{name}")
     async def show(name: str, request: Request) -> PlaybookText:
         try:
-            text, entry = _playbooks(request).text(name)
+            return _text(_playbooks(request), name)
         except PlaybookError as exc:
             raise HTTPException(404, str(exc)) from exc
-        return PlaybookText(**_out(entry).model_dump(), text=text)
+
+    @router.put("/{name}")
+    async def save(name: str, edit: PlaybookEdit, request: Request) -> PlaybookText:
+        """The user's own edit, typed in the app (a built-in one becomes their copy). Saved only
+        if it loads and the file is still what they opened."""
+        books = _playbooks(request)
+        try:
+            books.save(name, edit.text, seen=edit.seen)
+        except SkillError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except PlaybookError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        books.refresh(request.app.state.service.registry)
+        return _text(books, name)
 
     @router.post("/{name}/open")
     async def open_in_editor(name: str, request: Request) -> Opened:
@@ -93,6 +118,14 @@ def playbook_routes(auth: params.Depends) -> APIRouter:
         books.refresh(request.app.state.service.registry)
 
     return router
+
+
+def _text(books: Playbooks, name: str) -> PlaybookText:
+    path = books.folder / f"{name}.md"
+    # The hash first: a change in between makes a save refused, never one over unseen words.
+    seen = digest(path) if path.is_file() else None
+    text, entry = books.text(name)
+    return PlaybookText(**_out(entry).model_dump(), text=text, seen=seen)
 
 
 def _out(e: Entry) -> PlaybookOut:
