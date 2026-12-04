@@ -41,9 +41,11 @@
    shows the user the exact file first.
 6. **Apps.** `GET /playbooks`, `GET /playbooks/{name}`, `POST /playbooks/{name}/open` (makes the user's own copy of a
    built-in first, then opens it with `open -t` on macOS or `xdg-open`; `ENZO_NO_EDITOR` turns that off),
-   `DELETE /playbooks/{name}` (the user's file only). Terminal: `/playbooks`, `/playbooks show|edit|delete <name>`
+   `DELETE /playbooks/{name}` (the user's file only; with `?seen=`, only if it is still the file shown, as the web app
+   sends it). Terminal: `/playbooks`, `/playbooks show|edit|delete <name>`
    (delete asks, keeping it is the first choice). `PUT /playbooks/{name}` saves the user's own edit from the web app:
-   `{text, seen}`, where `seen` is the file's hash from `GET /playbooks/{name}` (null: no file yet). A file that changed
+   `{text, seen}`, where `seen` is the file's hash from `GET /playbooks/{name}` (null: no file yet). `seen` hashes the very bytes shown (never a path a listed file did not come from). The check
+   runs once the new words are written beside the file, right before they replace it. A file that changed
    since is refused (409, the editor keeps the words), a file that would not load is refused (422, with the reason), and
    only JSON bodies are taken (a web page cannot post it as a simple form). Web: Accounts → Playbooks lists yours and
    the built-in ones, shows a file, edits it (a built-in one as your own copy) and deletes yours after a yes. This is the

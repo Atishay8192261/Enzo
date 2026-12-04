@@ -95,7 +95,7 @@ def test_a_file_in_another_encoding_still_shows(tmp_path: Path) -> None:
     (books.folder / "mine.md").write_text("title: Mine\n", encoding="utf-16")
     (entry,) = [e for e in books.entries() if e.name == "mine"]
     assert entry.error is not None
-    text, shown = books.text("mine")
+    text, shown, _seen = books.text("mine")
     assert shown.source == "yours"
     assert "\ufffd" in text
 
@@ -147,6 +147,26 @@ async def test_a_change_shows_the_diff_and_is_pinned_to_the_file_it_showed(
     _, again = await run(brain2, registry, list(paused.messages), decisions={request.id: True})
     assert again.stop == "approval_pending"  # asks again, with the file as it is now
     assert "mine" in (books.folder / "weekly-inbox-digest.md").read_text()
+
+
+async def test_a_card_for_a_built_in_never_replaces_a_file_it_did_not_show(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a Mac's disk `Fix-Code.md` also answers to fix-code.md but is not listed (PR #104
+    review): the card shows the built-in, so a yes must not replace that file."""
+    books, registry = setup(tmp_path)
+    hidden = books.folder / "fix-code.md"
+    hidden.parent.mkdir(parents=True, exist_ok=True)
+    hidden.write_text("my own words\n")
+    monkeypatch.setattr(Playbooks, "_files", lambda _self: [])
+    mine = builtin_text("fix-code").replace("title: Working on code", "title: Mine")
+    brain = ScriptedBrain([Message.assistant(tool_calls=(save("s1", "fix-code", mine),))])
+    _, paused = await run(brain, registry)
+    (request,) = paused.pending
+    assert request.summary == "Save your own version of the playbook “Mine”"
+    brain2 = ScriptedBrain([Message.assistant("ok")])
+    await run(brain2, registry, list(paused.messages), decisions={request.id: True})
+    assert hidden.read_text() == "my own words\n"
 
 
 async def test_a_playbook_that_would_not_load_is_never_offered(tmp_path: Path) -> None:

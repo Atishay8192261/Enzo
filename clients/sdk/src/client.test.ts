@@ -141,6 +141,20 @@ describe("GatewayClient", () => {
     expect(new Headers(seen[0]?.init.headers).get("content-type")).toBe("application/json");
   });
 
+  it("deletes a playbook only as the app showed it, when it says what it showed", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => new Response(null, { status: 204 }), seen),
+    });
+    await client.deletePlaybook("fix-code", "abc");
+    await client.deletePlaybook("fix-code");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "DELETE http://enzo/playbooks/fix-code?seen=abc",
+      "DELETE http://enzo/playbooks/fix-code",
+    ]);
+  });
+
   it("reaches the Library and uploads a document with its name in a header", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

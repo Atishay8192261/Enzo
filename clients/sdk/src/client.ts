@@ -1316,9 +1316,11 @@ export class GatewayClient {
     }>;
   }
 
-  /** Delete the user's own file (a built-in cannot be deleted). */
-  async deletePlaybook(name: string): Promise<void> {
-    await this.#json("DELETE", `/playbooks/${enc(name)}`);
+  /** Delete the user's own file (a built-in cannot be deleted). With `seen` (the hash the app
+   * showed), only if the file is still that one: else HTTP 409, nothing deleted. */
+  async deletePlaybook(name: string, seen?: string | null): Promise<void> {
+    const query = seen ? `?seen=${enc(seen)}` : "";
+    await this.#json("DELETE", `/playbooks/${enc(name)}${query}`);
   }
 
   /** What the user approved for this session in this chat, oldest first (ADR 0049). */

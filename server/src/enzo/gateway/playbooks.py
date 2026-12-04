@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.paths import shown
 from enzo.skills import SkillError
-from enzo.skills.user import MAX_PLAYBOOK_CHARS, Entry, PlaybookError, Playbooks, digest
+from enzo.skills.user import MAX_PLAYBOOK_CHARS, Entry, PlaybookError, Playbooks
 
 log = logging.getLogger("enzo.gateway.playbooks")
 
@@ -109,10 +109,12 @@ def playbook_routes(auth: params.Depends) -> APIRouter:
         return Opened(location=shown(path), opened=await _open(str(path)))
 
     @router.delete("/{name}", status_code=204)
-    async def delete(name: str, request: Request) -> None:
+    async def delete(name: str, request: Request, seen: str | None = None) -> None:
+        """The user's file. The web app sends what it showed (``seen``); the terminal asks by
+        name, right before."""
         books = _playbooks(request)
         try:
-            books.delete(name)
+            books.delete(name, seen=seen)
         except PlaybookError as exc:
             raise HTTPException(409, str(exc)) from exc
         books.refresh(request.app.state.service.registry)
@@ -121,10 +123,8 @@ def playbook_routes(auth: params.Depends) -> APIRouter:
 
 
 def _text(books: Playbooks, name: str) -> PlaybookText:
-    path = books.folder / f"{name}.md"
-    # The hash first: a change in between makes a save refused, never one over unseen words.
-    seen = digest(path) if path.is_file() else None
-    text, entry = books.text(name)
+    # The hash of the very bytes shown: a save or delete is refused over any other words.
+    text, entry, seen = books.text(name)
     return PlaybookText(**_out(entry).model_dump(), text=text, seen=seen)
 
 
