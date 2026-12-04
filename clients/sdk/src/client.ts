@@ -1066,7 +1066,8 @@ export class GatewayClient {
     if (!res.body) throw new GatewayError("event stream has no body", res.status);
     opened?.();
     for await (const message of parseSse(res.body)) {
-      if (!["reminder", "task", "helper", "watch", "workflow"].includes(message.event)) continue;
+      if (!["reminder", "task", "helper", "watch", "workflow", "brief"].includes(message.event))
+        continue;
       try {
         yield { kind: message.event, ...JSON.parse(message.data) } as GatewayEvent;
       } catch {
