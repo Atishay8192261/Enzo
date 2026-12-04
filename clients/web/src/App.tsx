@@ -15,6 +15,7 @@ import {
   isDocument,
   type LibraryClient,
   type MediaClient,
+  type PlaybooksClient,
   type ProjectsClient,
   STEP_MARK,
   stepLine,
@@ -45,6 +46,7 @@ import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 
@@ -141,6 +143,7 @@ export function App({
     TelegramClient &
     ProjectsClient &
     MediaClient &
+    PlaybooksClient &
     FeedClient &
     VoiceClient;
 }) {
@@ -417,6 +420,7 @@ export function App({
               <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
               <Media client={client} />
               <Projects client={client} />
+              <Playbooks client={client} />
             </>
           )}
           {panel === "feed" && (

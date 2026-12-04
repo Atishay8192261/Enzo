@@ -600,6 +600,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Daily brief (decision 2026-12-03, ADR 0053): `set_daily_brief` (asks first; one at a time) and `show_brief`, put
   together in code from the calendar, unread email, what is due, goals and birthdays; chat + feed + notification;
   terminal `/brief`, `/scheduled` "Daily brief". Real Google account pending the laptop.
+- [x] Web playbooks panel (ADR 0050): Accounts → Playbooks lists, shows, edits (a built-in one as your own copy) and deletes;
+  `PUT /playbooks/{name}` saves only over the file the user saw (409) and only a file that loads (422).
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
-  Claude context editing (#92); a web playbooks panel.
+  Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.

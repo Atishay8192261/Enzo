@@ -601,6 +601,11 @@ check the colored diff at phone width.
   `git push` still ask with the reason shown; `/approvals revoke` works; a gateway restart forgets the rule.
 - Ask for the same thing three times and approve the playbook card: the file appears in `~/.config/enzo/skills`,
   `/playbooks edit` opens it in TextEdit, and a hand edit is followed on the next message.
+- Web app → Accounts → Playbooks: yours and the built-in ones are listed. Open "Working on code", "Edit a copy", add a
+  step, Save: "Saved…", the file appears in `~/.config/enzo/skills/fix-code.md`, and the next coding ask follows it. Edit
+  the same file in TextEdit while the web editor is open, then Save in the web app: it refuses ("changed after you saw
+  it") and keeps your words. Remove the "Check before saying it is done" section and Save: refused with the reason.
+  Delete your copy: back to the built-in one. At phone width the editor fits with no sideways scroll.
 
 
 ### Polish of 2026-12-03 (#93)

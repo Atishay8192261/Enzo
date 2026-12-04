@@ -128,6 +128,19 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("saves the user's own edit of a playbook as JSON, with what they saw", async () => {
+    const seen: Seen[] = [];
+    const saved = { name: "fix-code", text: "title: x", seen: "abc" };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(saved), seen),
+    });
+    expect(await client.savePlaybook("fix-code", "title: x", null)).toEqual(saved);
+    expect(`${seen[0]?.init.method} ${seen[0]?.url}`).toBe("PUT http://enzo/playbooks/fix-code");
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ text: "title: x", seen: null });
+    expect(new Headers(seen[0]?.init.headers).get("content-type")).toBe("application/json");
+  });
+
   it("reaches the Library and uploads a document with its name in a header", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

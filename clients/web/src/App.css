@@ -943,6 +943,48 @@ button.link {
   display: flex;
   gap: 8px;
 }
+/* Playbooks: the file as Enzo reads it, and the user's own edit of it. */
+.settings h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.settings > small {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.playbook-text,
+.playbook-edit {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    12.5px / 1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.playbook-edit {
+  min-height: 22rem;
+  resize: vertical;
+}
+.playbooks .back {
+  margin: 0 0 6px;
+  padding-left: 0;
+}
+.playbooks .buttons {
+  flex-wrap: wrap;
+  align-items: center;
+}
 /* OpenAI's guidelines: a black "Continue with ChatGPT" button (white on dark backgrounds). */
 button.chatgpt {
   width: 100%;

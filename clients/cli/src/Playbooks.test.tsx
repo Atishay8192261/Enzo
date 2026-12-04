@@ -29,6 +29,7 @@ describe("/playbooks (ADR 0050)", () => {
       playbook: async () => ({
         ...MINE,
         text: "title: Weekly inbox digest\n---\n## Steps\n1. Search",
+        seen: "abc",
       }),
     });
     await using s = await screen(client, { height: 40 });
@@ -57,7 +58,7 @@ describe("/playbooks (ADR 0050)", () => {
   it("deletes the user's own playbook only after a yes; keeping it is first", async () => {
     const deletePlaybook = mock(async (_name: string) => {});
     const client = fakeClient({
-      playbook: async () => ({ ...MINE, text: "" }),
+      playbook: async () => ({ ...MINE, text: "", seen: "abc" }),
       deletePlaybook,
     });
     await using s = await screen(client, { height: 30 });
