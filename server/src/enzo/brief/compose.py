@@ -1,0 +1,246 @@
+"""The daily brief, put together in code (ADR 0053): no model call, so it is free, the same
+every time, and nothing it reads (an email's subject, an event's title) can steer anything.
+
+It reads today's calendar and unread email through the connected Google account's read-only
+tools (the same path a watch uses, §8.3), and Enzo's own records: what is due today, goals due
+soon, birthdays this week. A part that cannot be read says why in one line; the rest still
+comes. Outside words are shown as data: one line each, cut short, with nothing that would turn
+into a link or markup in the apps.
+"""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Protocol
+
+from enzo.connectors.mcp import McpResult
+from enzo.goals.store import Goals
+from enzo.hooks.sources import PollError, listed
+from enzo.people.store import People
+from enzo.schedule.recurrence import zone
+from enzo.schedule.store import Schedule
+from enzo.tools.registry import plain_words
+
+log = logging.getLogger("enzo.brief")
+
+#: Unread emails asked for, and shown by subject.
+EMAILS_READ = 20
+EMAILS_SHOWN = 5
+#: Goals due within this many days (or already past) are shown.
+GOALS_AHEAD = 7
+#: Birthdays within this many days, today included.
+BIRTHDAYS_AHEAD = 7
+#: Unread email in the inbox, whenever it came.
+UNREAD = "is:unread in:inbox"
+
+#: Characters that would make a link, an image or markup out of outside words.
+_INERT = str.maketrans({"[": "(", "]": ")", "<": "(", ">": ")", "`": "'", "\\": "/"})
+
+
+class Reader(Protocol):
+    """Reads through a connected account's read-only tools (``hooks.sources.Sources``)."""
+
+    async def call(self, name: str, args: dict[str, Any], service: str) -> McpResult: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Inbox:
+    count: int
+    #: There may be more unread than were read.
+    more: bool
+    #: The newest few: "“Lunch on Friday?” from Bob".
+    lines: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class Composed:
+    #: "Fri 5 Dec: 3 events, 4 unread emails." Plain words: the notification and the feed.
+    headline: str
+    #: The whole brief: the headline, then a few short sections. Reads as plain text and as
+    #: Markdown alike.
+    text: str
+
+
+def shown(text: object, limit: int = 80) -> str:
+    """Outside words on one line, short, inert in Markdown."""
+    return plain_words(str(text or ""), limit).translate(_INERT)
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+class Brief:
+    def __init__(
+        self,
+        *,
+        schedule: Schedule,
+        goals: Goals,
+        people: People,
+        reader: Reader,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._schedule = schedule
+        self._goals = goals
+        self._people = people
+        self._reader = reader
+        self._clock = clock
+
+    async def compose(self, timezone: str) -> Composed:
+        now = self._clock().astimezone(zone(timezone))
+        today = now.date()
+        missing: list[str] = []
+        calendar, email = await asyncio.gather(
+            self._part("Calendar", missing, self._calendar(today, timezone)),
+            self._part("Email", missing, self._email()),
+        )
+        due = await self._part("Due today", missing, self._due(today, timezone))
+        goals = await self._part("Goals", missing, self._goals_due(today))
+        birthdays = await self._part("Birthdays", missing, self._birthdays(today))
+
+        counts: list[str] = []
+        if calendar is not None:
+            counts.append(_plural(len(calendar), "event"))
+        if email is not None:
+            counts.append(_plural(email.count, "unread email") + ("+" if email.more else ""))
+        if due:
+            counts.append(_plural(len(due), "thing", "things") + " due")
+        if goals:
+            counts.append(_plural(len(goals), "goal") + " due soon")
+        if birthdays:
+            counts.append(_plural(len(birthdays), "birthday") + " this week")
+        headline = f"{now:%a %-d %b}: {', '.join(counts) if counts else 'nothing on record'}."
+
+        sections: list[tuple[str, list[str]]] = []
+        if calendar is not None:
+            sections.append(("Calendar today", calendar or ["Nothing on your calendar."]))
+        if due:
+            sections.append(("Due today", due))
+        if email is not None:
+            sections.append(("Unread email", email.lines or ["None."]))
+        if goals:
+            sections.append(("Goals due soon", goals))
+        if birthdays:
+            sections.append(("Birthdays this week", birthdays))
+        if missing:
+            sections.append(("Not included", missing))
+        body = "\n\n".join(
+            "\n".join([title, *(f"- {line}" for line in lines)]) for title, lines in sections
+        )
+        return Composed(headline, f"{headline}\n\n{body}" if body else headline)
+
+    async def _part[T](self, label: str, missing: list[str], work: Awaitable[T]) -> T | None:
+        """One part of the brief; one that cannot be read says why, and the rest still comes."""
+        try:
+            found: T = await work
+        except PollError as exc:
+            missing.append(f"{label}: {shown(exc, 160)}")
+            return None
+        except Exception:
+            log.exception("brief.part_failed", extra={"part": label})
+            missing.append(f"{label}: Enzo could not read it (see enzo logs).")
+            return None
+        return found
+
+    async def _calendar(self, today: date, timezone: str) -> list[str]:
+        start = datetime.combine(today, time())
+        args = {
+            "startTime": start.isoformat(),
+            "endTime": (start + timedelta(days=1)).isoformat(),
+            "timeZone": timezone,
+            "pageSize": 50,
+        }
+        events = listed(
+            await self._reader.call("calendar_list_events", args, "Google Calendar"), "events"
+        )
+        found: list[tuple[str, str]] = []
+        for event in events:
+            if not isinstance(event, dict) or event.get("status") == "cancelled":
+                continue
+            title = shown(event.get("summary") or "(untitled)", 70)
+            found.append(_event_line(event, title, today, timezone))
+        return [line for _, line in sorted(found)]
+
+    async def _email(self) -> Inbox:
+        result = await self._reader.call(
+            "gmail_search_threads", {"query": UNREAD, "pageSize": EMAILS_READ}, "Gmail"
+        )
+        threads = [t for t in listed(result, "threads", "Gmail") if isinstance(t, dict)]
+        lines = []
+        for thread in threads[:EMAILS_SHOWN]:
+            messages = [m for m in thread.get("messages") or [] if isinstance(m, dict)]
+            if not messages:
+                continue
+            newest = messages[0]  # Gmail lists a conversation's newest message first
+            subject = shown(newest.get("subject") or "(no subject)", 70)
+            lines.append(f"“{subject}” from {_sender(newest.get('sender'))}")
+        if len(threads) > EMAILS_SHOWN:
+            lines.append(f"and {len(threads) - EMAILS_SHOWN} more")
+        return Inbox(len(threads), len(threads) >= EMAILS_READ, lines)
+
+    async def _due(self, today: date, timezone: str) -> list[str]:
+        lines = []
+        for job in await self._schedule.active():
+            if job.kind == "brief" or job.next_run_at is None:
+                continue
+            at = job.next_run_at.astimezone(zone(timezone))
+            if at.date() == today:
+                what = "Reminder" if job.kind == "reminder" else "Task"
+                lines.append(f"{at:%H:%M} {what}: {shown(job.text)}")
+        return lines
+
+    async def _goals_due(self, today: date) -> list[str]:
+        lines = []
+        for g in await self._goals.open():
+            if g.due_on is None or g.due_on > today + timedelta(days=GOALS_AHEAD):
+                continue
+            if g.due_on < today:
+                when = f"was due {g.due_on:%a %-d %b}"
+            else:
+                when = "due today" if g.due_on == today else f"due {g.due_on:%a %-d %b}"
+            left = f" ({_plural(len(g.remaining), 'step')} left)" if g.remaining else ""
+            lines.append(f"{shown(g.title)}: {when}{left}")
+        return lines
+
+    async def _birthdays(self, today: date) -> list[str]:
+        found: list[tuple[date, str]] = []
+        for p in await self._people.all():
+            born = p.birthday
+            if born is None:
+                continue
+            day = born.on(today.year)
+            if day < today:
+                day = born.on(today.year + 1)
+            if (day - today).days >= BIRTHDAYS_AHEAD:
+                continue
+            when = "today" if day == today else f"{day:%a %-d %b}"
+            turns = f", turns {day.year - born.year}" if born.year else ""
+            found.append((day, f"{shown(p.name, 40)}: {when}{turns}"))
+        return [line for _, line in sorted(found)]
+
+
+def _sender(raw: object) -> str:
+    """ "Bob Smith <bob@example.com>" → "Bob Smith"; a bare address stays as it is."""
+    words = str(raw or "").strip()
+    name = words.split("<", 1)[0].strip().strip('"') if "<" in words else ""
+    return shown(name or words or "someone", 40)
+
+
+def _event_line(event: dict[str, Any], title: str, today: date, timezone: str) -> tuple[str, str]:
+    """A sort key and a line: "09:00–09:30 Standup", or "All day: Offsite"."""  # noqa: RUF002
+    start, end = event.get("start") or {}, event.get("end") or {}
+    if not isinstance(start, dict) or not start.get("dateTime"):
+        return ("", f"All day: {title}")
+    tz = zone(timezone)
+    try:
+        begins = datetime.fromisoformat(str(start["dateTime"])).astimezone(tz)
+        raw_end = end.get("dateTime") if isinstance(end, dict) else None
+        ends = datetime.fromisoformat(str(raw_end)).astimezone(tz) if raw_end else None
+    except ValueError:
+        return ("~", f"{shown(start.get('dateTime'), 30)} {title}")
+    until = f"–{ends:%H:%M}" if ends and ends.date() == today else ""  # noqa: RUF001
+    if begins.date() < today:
+        return ("", f"Until {ends:%H:%M}: {title}" if until else f"All day: {title}")
+    return (f"{begins:%H:%M}", f"{begins:%H:%M}{until} {title}")

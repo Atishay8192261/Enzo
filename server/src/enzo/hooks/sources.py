@@ -223,7 +223,7 @@ class Sources:
 
     # ---------- connectors ----------
 
-    async def _call(self, name: str, args: dict[str, Any], service: str) -> McpResult:
+    async def call(self, name: str, args: dict[str, Any], service: str) -> McpResult:
         tool = self._tools(name)
         login = "/login github" if service == "GitHub" else "/login google"
         if tool is None:
@@ -242,10 +242,10 @@ class Sources:
         return result
 
     async def _email(self, target: EmailTarget) -> Reading:
-        result = await self._call(
+        result = await self.call(
             "gmail_search_threads", {"query": target.query, "pageSize": 10}, "Gmail"
         )
-        threads = _list(result, "threads", "Gmail")
+        threads = listed(result, "threads", "Gmail")
         items: list[str] = []
         newest: dict[str, Any] | None = None
         for thread in threads:
@@ -273,7 +273,7 @@ class Sources:
         }
         if target.query:
             args["fullText"] = target.query
-        events = _list(await self._call("calendar_list_events", args, "Google Calendar"), "events")
+        events = listed(await self.call("calendar_list_events", args, "Google Calendar"), "events")
         items, upcoming = [], []
         for event in events:
             if not isinstance(event, dict) or not event.get("id"):
@@ -293,13 +293,13 @@ class Sources:
         where_ = {"owner": target.owner, "repo": target.repo, "pullNumber": target.number}
         name = "github_pull_request_read"
         runs = _object(
-            await self._call(name, {"method": "get_check_runs", **where_, "perPage": 100}, "GitHub")
+            await self.call(name, {"method": "get_check_runs", **where_, "perPage": 100}, "GitHub")
         )
         checks = [c for c in runs.get("check_runs") or [] if isinstance(c, dict)]
         if checks:
             state, label = _state_of_runs(checks)
             return Reading(state, label=label)
-        status = _object(await self._call(name, {"method": "get_status", **where_}, "GitHub"))
+        status = _object(await self.call(name, {"method": "get_status", **where_}, "GitHub"))
         state = {"success": "passing", "failure": "failing", "error": "failing"}.get(
             str(status.get("state")), "running"
         )
@@ -312,7 +312,7 @@ class Sources:
         comments: list[dict[str, Any]] = []
         for page in range(1, COMMENT_PAGES + 1):
             args = {"method": "get_comments", **where_, "perPage": COMMENT_PAGE, "page": page}
-            got = _list(await self._call("github_pull_request_read", args, "GitHub"), None)
+            got = listed(await self.call("github_pull_request_read", args, "GitHub"), None)
             comments += [c for c in got if isinstance(c, dict) and c.get("id") is not None]
             if len(got) < COMMENT_PAGE:
                 break
@@ -370,7 +370,7 @@ def _object(result: McpResult) -> dict[str, Any]:
     return data
 
 
-def _list(result: McpResult, key: str | None, service: str = "the service") -> list[Any]:
+def listed(result: McpResult, key: str | None, service: str = "the service") -> list[Any]:
     """A list in the answer (under ``key``, or the answer itself); fails closed on any other
     shape, so a changed answer never looks like "nothing new"."""
     data = _payload(result)

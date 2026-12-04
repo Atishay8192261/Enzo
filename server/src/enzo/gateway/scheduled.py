@@ -1,5 +1,5 @@
-"""``/scheduled`` (list, cancel) for reminders and tasks, each chat's scheduled notices, and
-``/events`` for open apps."""
+"""``/scheduled`` (list, cancel) for reminders, tasks and the daily brief, each chat's scheduled
+notices, ``/brief`` (the brief now) and ``/events`` for open apps."""
 
 import uuid
 from collections.abc import AsyncIterator
@@ -60,6 +60,13 @@ class NoticeOut(BaseModel):
     chat_id: uuid.UUID | None
 
 
+class BriefOut(BaseModel):
+    #: "Fri 5 Dec: 3 events, 4 unread emails." Plain words.
+    headline: str
+    #: The whole brief: plain text that also reads as Markdown.
+    text: str
+
+
 def background(request: Request) -> Background:
     found: Background | None = getattr(request.app.state, "background", None)
     if found is None:
@@ -118,6 +125,14 @@ def scheduled_routes(auth: params.Depends) -> APIRouter:
                 for r in await bg.watcher.hooks.reported(conversation_id)
             ]
         return sorted(found, key=lambda n: n.delivered_at)
+
+    @router.get("/brief")
+    async def brief_now(bg: BackgroundDep, timezone: str | None = None) -> BriefOut:
+        """The brief, put together now (ADR 0053), in the app's zone (else this computer's)."""
+        if bg.briefs is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the brief is not running")
+        made = await bg.briefs.brief.compose(zone(timezone).key)
+        return BriefOut(headline=made.headline, text=made.text)
 
     @router.get("/events", response_class=EventSourceResponse)
     async def events(bg: BackgroundDep) -> AsyncIterator[ServerSentEvent]:

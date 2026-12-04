@@ -1,5 +1,6 @@
 """What the user scheduled (spec §9.2, §9.3), kept in the database so it survives restarts:
-reminders (words to tell them) and tasks (something Enzo does on each run, then reports).
+reminders (words to tell them), tasks (something Enzo does on each run, then reports) and the
+daily brief (ADR 0053: one at a time, put together in code on each run).
 
 A job is due when its ``next_run_at`` has passed. Claiming it moves it on in one transaction, so
 it runs once, even with two gateways (they skip each other's locked rows). One due while Enzo was
@@ -31,7 +32,7 @@ LATE_AFTER = timedelta(minutes=2)
 #: A task whose runs failed this many times in a row is stopped, not left to fail on.
 MAX_FAILURES = 3
 
-type Kind = Literal["reminder", "task"]
+type Kind = Literal["reminder", "task", "brief"]
 type Outcome = Literal["reported", "quiet", "finished", "needs_approval", "failed"]
 
 
@@ -228,6 +229,47 @@ class Schedule:
         )
         return made
 
+    async def set_brief(
+        self,
+        *,
+        at: datetime,
+        timezone: str,
+        repeat: Literal["daily", "weekdays"],
+        now: datetime | None = None,
+    ) -> tuple[Job, list[Job]]:
+        """Set the daily brief, and the brief it replaces (there is one at a time).
+
+        It runs until the user cancels it: it never calls a model, so it costs nothing.
+        """
+        local, first = _first(at, timezone, repeat, 1, None, now or datetime.now(UTC))
+        async with self._sessions.begin() as session:
+            old = list(
+                await session.scalars(
+                    select(JobRow)
+                    .where(JobRow.kind == "brief", JobRow.status == "active")
+                    .with_for_update()
+                )
+            )
+            for row in old:
+                row.status, row.next_run_at = "cancelled", None
+            row = JobRow(
+                conversation_id=current_conversation(),
+                turn_id=turn_var.get(),
+                status="active",
+                kind="brief",
+                text="Daily brief",
+                timezone=timezone,
+                first_at=local,
+                repeat=repeat,
+                every=1,
+                next_run_at=first,
+            )
+            session.add(row)
+            await session.flush()
+            made, replaced = _job(row), [_job(r) for r in old]
+        log.info("brief.set", extra={"brief": made.id, "repeat": repeat})
+        return made, replaced
+
     async def _add(self, *, people: Sequence[int] = (), **fields: object) -> Job:
         async with self._sessions.begin() as session:
             goal = fields.get("goal_id")
@@ -354,15 +396,17 @@ class Schedule:
                 )
         return out
 
-    async def claim_tasks(self, now: datetime | None = None) -> list[TaskStart]:
-        """Start every task that is due and not still running its last run."""
+    async def claim_tasks(
+        self, now: datetime | None = None, *, kind: Literal["task", "brief"] = "task"
+    ) -> list[TaskStart]:
+        """Start every task (or brief) that is due and not still running its last run."""
         now = now or datetime.now(UTC)
         out: list[TaskStart] = []
         async with self._sessions.begin() as session:
             rows = await session.scalars(
                 select(JobRow)
                 .where(
-                    JobRow.kind == "task",
+                    JobRow.kind == kind,
                     JobRow.status == "active",
                     JobRow.next_run_at <= now,
                     JobRow.running_since.is_(None),
