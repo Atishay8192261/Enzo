@@ -101,6 +101,9 @@ GROUP_NOTE = (
     "wrote this message. Do not reveal anything from the user's memory, people, goals or other "
     "private details there unless the user explicitly asks you to share it in this group.]"
 )
+#: How long a stop waits for messages already taken to be answered (the launcher allows 20 s).
+DRAIN_S = 8.0
+
 HELP = (
     "Write to Enzo here as you would in the app: same memories, goals and people.\n"
     "• /new starts a fresh chat\n"
@@ -232,8 +235,13 @@ class Telegram:
         await self._stop_loop()
         self.start()
 
-    async def close(self) -> None:
+    async def close(self, drain_s: float = DRAIN_S) -> None:
+        """Stop reading, let what was already taken finish (the offset is past it: the next
+        gateway never sees it again), then cancel whatever is still going after ``drain_s``."""
         await self._stop_loop()
+        deadline = time.monotonic() + drain_s
+        while self._tasks and (left := deadline - time.monotonic()) > 0:
+            await asyncio.wait(list(self._tasks), timeout=left)
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -285,8 +293,15 @@ class Telegram:
             self.state, self.problem = "ok", None
             self.last_contact = datetime.now(UTC)
             backoff = 1.0
-            for update in updates:
-                await self._take(update)
+            # Handled apart from reading: a stop ends the reading, never a message half done.
+            handling = asyncio.get_running_loop().create_task(self._take_all(updates))
+            self._tasks.add(handling)
+            handling.add_done_callback(self._tasks.discard)
+            await asyncio.shield(handling)
+
+    async def _take_all(self, updates: list[Update]) -> None:
+        for update in updates:
+            await self._take(update)
 
     async def _hello(self, token: str) -> BotApi:
         if self.api is not None and self._token_used == token:
