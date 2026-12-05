@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from enzo.agent.approvals import ApprovalRequest
@@ -39,6 +40,8 @@ class ConversationInfo:
     title: str | None
     brain: str | None
     created_at: datetime
+    #: The user's main chat (ADR 0059).
+    pinned: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,10 +69,14 @@ class ChatSummary:
     last_active: datetime
     #: The user's messages in it.
     messages: int
+    #: The user's main chat (ADR 0059): first in the list, even before its first message.
+    pinned: bool = False
 
 
 #: A chat's title: the first line of its first message, cut to this many characters.
 TITLE_CHARS = 60
+#: The main chat's name when Enzo makes it.
+MAIN_TITLE = "Main chat"
 
 
 def title_from(text: str) -> str | None:
@@ -108,26 +115,72 @@ class Store:
         if row is None:
             return None
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
-        return ConversationInfo(row.id, kind, row.title, row.brain, row.created_at)
+        return ConversationInfo(row.id, kind, row.title, row.brain, row.created_at, row.pinned)
 
     async def chats(self, limit: int = 30) -> list[ChatSummary]:
-        """Chats with at least one message, most recently active first; the trash is left out."""
+        """The main chat first, then chats with at least one message, most recently active
+        first; the trash is left out."""
         last = func.max(MessageRow.created_at)
         users = func.count(MessageRow.id).filter(MessageRow.role == "user")
         query = (
             select(Conversation, last, users)
-            .join(MessageRow, MessageRow.conversation_id == Conversation.id)
+            .outerjoin(MessageRow, MessageRow.conversation_id == Conversation.id)
             .where(Conversation.archived_at.is_(None))
             .group_by(Conversation.id)
-            .order_by(last.desc(), Conversation.id)
+            .having(or_(func.count(MessageRow.id) > 0, Conversation.pinned))
+            .order_by(Conversation.pinned.desc(), last.desc().nulls_last(), Conversation.id)
             .limit(limit)
         )
         async with self._sessions() as session:
             rows = (await session.execute(query)).all()
         return [
-            ChatSummary(c.id, c.title, c.brain, c.created_at, active, count)
-            for c, active, count in rows
+            ChatSummary(c.id, c.title, c.brain, c.created_at, active or c.created_at, n, c.pinned)
+            for c, active, n in rows
         ]
+
+    async def main_chat(self) -> uuid.UUID:
+        """The user's main chat (spec §10.2, ADR 0059), made the first time it is asked for, and
+        again after the last one went to the trash."""
+        for _ in range(2):  # a second caller making it at the same moment: read theirs
+            found = await self._main()
+            if found is not None:
+                return found
+            try:
+                async with self._sessions.begin() as session:
+                    row = Conversation(kind="main", title=MAIN_TITLE, pinned=True)
+                    session.add(row)
+                    await session.flush()
+                    return row.id
+            except IntegrityError:
+                continue
+        msg = "the main chat could not be made"
+        raise RuntimeError(msg)
+
+    async def pin(self, conversation_id: uuid.UUID) -> None:
+        """Make this chat the main one (the one before stays, as an ordinary chat)."""
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.pinned, Conversation.archived_at.is_(None))
+                .values(pinned=False)
+            )
+            result = await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.archived_at.is_(None))
+                .values(pinned=True)
+            )
+            if result.rowcount != 1:  # type: ignore[attr-defined]
+                msg = f"no conversation {conversation_id}"
+                raise KeyError(msg)  # the transaction rolls back: the old main chat stays
+
+    async def _main(self) -> uuid.UUID | None:
+        async with self._sessions() as session:
+            found: uuid.UUID | None = await session.scalar(
+                select(Conversation.id).where(
+                    Conversation.pinned, Conversation.archived_at.is_(None)
+                )
+            )
+            return found
 
     async def titles(self, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str | None]:
         """The titles of these chats; a chat in the trash (or gone) is left out."""

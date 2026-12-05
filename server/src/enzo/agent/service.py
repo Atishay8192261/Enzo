@@ -57,6 +57,7 @@ from enzo.context import (
 )
 from enzo.goals import Goals, goals_note
 from enzo.goals.store import user_today
+from enzo.ideas import Ideas
 from enzo.images.store import ImageStore
 from enzo.library.store import Library
 from enzo.memory import Fact, FileEdits, Memory
@@ -230,6 +231,8 @@ class ConversationService:
         self.library: Library | None = None
         #: The user's playbooks over the built-in ones (ADR 0050); set by the gateway.
         self.playbooks: Playbooks | None = None
+        #: Things to do some day, the user's and Enzo's (ADR 0059); set by the gateway.
+        self.ideas: Ideas | None = None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.
