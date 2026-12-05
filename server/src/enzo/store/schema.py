@@ -48,7 +48,16 @@ class Conversation(Base):
     """Main chat, a side chat, or an external chat Enzo takes part in (spec §10.2)."""
 
     __tablename__ = "conversations"
-    __table_args__ = (CheckConstraint("kind IN ('main', 'side', 'external')", name="kind"),)
+    __table_args__ = (
+        CheckConstraint("kind IN ('main', 'side', 'external')", name="kind"),
+        # One main chat at a time; moving it to the trash frees the place (ADR 0059).
+        Index(
+            "ux_conversations_pinned",
+            "pinned",
+            unique=True,
+            postgresql_where=text("pinned AND archived_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         primary_key=True, server_default=text("gen_random_uuid()")
@@ -60,6 +69,8 @@ class Conversation(Base):
     created_at: Mapped[datetime] = _created_at()
     #: Moved to the trash by the user (#38): left out of the list, still openable by id.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: The user's main chat (spec §10.2, ADR 0059): listed first, opened with /main.
+    pinned: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class MessageRow(Base):
@@ -1163,3 +1174,32 @@ class ProjectRow(Base):
     #: Its name for the user and the brain: the folder's own name.
     name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
+
+
+class IdeaRow(Base):
+    """Something to do some day (ADR 0059): the user's own idea, or a suggestion from Enzo.
+
+    Kept until the user starts it (a new chat with it in the message box) or dismisses it.
+    """
+
+    __tablename__ = "ideas"
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'started', 'dismissed')", name="status"),
+        CheckConstraint("source IN ('user', 'enzo')", name="source"),
+        Index(None, "status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    #: Why Enzo suggests it (none for the user's own ideas).
+    why: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text)
+    #: For a playbook Enzo noticed: the ask the user repeated. A playbook like it is never
+    #: suggested again, taken or dismissed.
+    ask: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default="open")
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = _created_at()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

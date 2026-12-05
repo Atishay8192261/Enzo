@@ -73,6 +73,8 @@ class ChatOut(BaseModel):
     last_active: datetime
     #: How many messages the user sent in it.
     messages: int
+    #: The user's main chat (ADR 0059): listed first.
+    pinned: bool = False
 
 
 class ApprovalOut(BaseModel):
@@ -101,6 +103,12 @@ class ConversationOut(BaseModel):
     pending_approvals: list[ApprovalOut] = Field(default_factory=list)
     #: A reply is being written right now (another window, or one that lost its stream).
     running: bool = False
+    #: The user's main chat (ADR 0059).
+    pinned: bool = False
+
+
+class MainOut(BaseModel):
+    id: uuid.UUID
 
 
 class StopOut(BaseModel):
@@ -156,7 +164,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     async def list_conversations(
         s: ServiceDep, limit: Annotated[int, Query(ge=1, le=100)] = 30
     ) -> list[ChatOut]:
-        """Past chats with at least one message, most recently active first (#38)."""
+        """The main chat, then past chats with at least one message, most recently active
+        first (#38, ADR 0059)."""
         return [
             ChatOut(
                 id=c.id,
@@ -165,9 +174,12 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 created_at=c.created_at,
                 last_active=c.last_active,
                 messages=c.messages,
+                pinned=c.pinned,
             )
             for c in await s.store.chats(limit)
         ]
+
+    _main_chat(router)
 
     @router.patch("/{conversation_id}", status_code=204)
     async def rename(conversation_id: uuid.UUID, body: Rename, s: ServiceDep) -> None:
@@ -204,6 +216,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 for r in pending
             ],
             running=s.running(conversation_id),
+            pinned=info.pinned,
         )
 
     @router.post("/{conversation_id}/stop")
@@ -271,6 +284,24 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             yield _sse(event, s.delivery)
 
     return router
+
+
+def _main_chat(router: APIRouter) -> None:
+    """The main chat (spec §10.2, ADR 0059): open it, or make another chat the main one."""
+
+    @router.post("/main")
+    async def main_chat(s: ServiceDep) -> MainOut:
+        """The user's main chat, made the first time it is asked for."""
+        return MainOut(id=await s.store.main_chat())
+
+    @router.put("/{conversation_id}/pin", status_code=204)
+    async def pin(conversation_id: uuid.UUID, s: ServiceDep) -> None:
+        """Make this chat the main one; the one before stays as an ordinary chat."""
+        await _require(s, conversation_id)
+        try:
+            await s.store.pin(conversation_id)
+        except KeyError as exc:  # in the trash
+            raise HTTPException(404, "this chat is in the trash") from exc
 
 
 async def _require(s: ConversationService, conversation_id: uuid.UUID) -> ConversationInfo:
