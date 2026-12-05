@@ -5,28 +5,40 @@ is resolved and must stay inside it: ``..``, absolute paths and symlinks that le
 Internal bookkeeping lives in the hidden ``.enzo`` folder inside it, which tools cannot touch:
 
 - ``edit_file`` keeps the previous version in ``.enzo/history`` first, so an edit can be undone;
-- ``delete_file`` needs the user's approval (§12.3) and moves the file to ``.enzo/trash``.
+- ``delete_file`` needs the user's approval (§12.3) and moves the file to ``.enzo/trash``;
+- each create, edit and delete is noted in ``.enzo/changes.jsonl`` with its chat, so
+  ``undo_change`` can put back Enzo's last change there (ADR 0056).
 
 Text files only. File contents are outside data, fenced as untrusted (§12.4): a file that says
 "ignore your instructions" is just text.
 """
 
+import builtins
 import contextlib
+import difflib
+import hashlib
 import os
 import tempfile
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
+from enzo.context import current_conversation
 from enzo.goals.goals_md import GOALS_FILE
 from enzo.memory.store import MEMORY_FILE
 from enzo.paths import shown
 from enzo.people.people_md import PEOPLE_FILE
-from enzo.tools.registry import Tool, tool
+from enzo.tools.registry import AlwaysAsks, Prepared, Tool, tool
 
 HIDDEN = ".enzo"
+#: One line per change Enzo made in the folder, and one per undo (inside ``HIDDEN``).
+CHANGES = "changes.jsonl"
+#: The longest diff an undo card shows; the rest is cut.
+UNDO_DIFF_CHARS = 4000
 #: Files in the workspace the file tools never change, and what to do instead.
 PROTECTED = {
     MEMORY_FILE: (
@@ -133,6 +145,43 @@ class Deleted(BaseModel):
     recoverable_from: str
 
 
+class FileChange(BaseModel):
+    """A change Enzo made in the folder, as noted in ``.enzo/changes.jsonl``."""
+
+    id: str
+    #: The chat it was made in (None outside a chat, e.g. a test).
+    chat: str | None
+    kind: Literal["created", "edited", "deleted"]
+    path: str
+    #: Inside the hidden folder: the version before an edit, or the deleted file.
+    kept: str | None
+    #: SHA-256 of what Enzo left (created, edited): an undo first checks the file still holds it.
+    sha256: str | None
+    at: datetime
+
+
+class _Undone(BaseModel):
+    undone: str
+
+
+class UndoParams(_Params):
+    path: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Only this file's last change by Enzo. Leave out for Enzo's last change in "
+        "this chat.",
+    )
+    #: The change the user was shown, pinned before the call runs or asks (never from the brain).
+    change: SkipJsonSchema[str | None] = None
+
+
+class Undone(BaseModel):
+    path: str
+    location: str
+    #: What the undo did, in plain words.
+    did: str
+
+
 def file_tools(root: Path) -> list[Tool[Any, Any]]:
     """The workspace tools, confined to ``root``."""
     workspace = Workspace(root)
@@ -175,6 +224,40 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
     async def edit_file(params: EditParams) -> Edited:
         return workspace.edit(params.path, params.old_text, params.new_text)
 
+    async def prepare_undo(params: UndoParams) -> Prepared[UndoParams]:
+        change = workspace.last_change(params.path)
+        detail = workspace.check_undo(change)
+        return Prepared(
+            params.model_copy(update={"change": change.id}),
+            summary=_undo_words(change),
+            detail=detail,
+            # Taking back a file Enzo made removes it: that asks, as a delete does.
+            ask=change.kind == "created",
+            session=AlwaysAsks("deletes") if change.kind == "created" else None,
+        )
+
+    @tool(
+        name="undo_change",
+        description=(
+            "Undo Enzo's last change to a file in the Enzo folder in this chat (or the last one to "
+            "one file): an edit gets its previous version back, a new file goes to the trash, a "
+            "deleted file comes back. Refused if the file changed since. Use when the user says "
+            "undo that, put it back, or the change was wrong."
+        ),
+        summary=lambda p: (
+            f"Undo Enzo's last change to {p.path}" if p.path else "Undo Enzo's last change"
+        ),
+        activity=lambda p: (
+            f"Undoing the change to {p.path}" if p.path else "Undoing the last change"
+        ),
+        prepare=prepare_undo,
+    )
+    async def undo_change(params: UndoParams) -> Undone:
+        if params.change is None:
+            msg = "Enzo could not tell which change to undo; say which file"
+            raise FileToolError(msg)
+        return workspace.undo(params.change)
+
     @tool(
         name="delete_file",
         description="Delete a file from the workspace (it stays recoverable). Needs approval.",
@@ -186,11 +269,19 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
     async def delete_file(params: DeleteParams) -> Deleted:
         return workspace.delete(params.path)
 
-    return [list_files, read_file, create_file, edit_file, delete_file]
+    return [list_files, read_file, create_file, edit_file, delete_file, undo_change]
 
 
 def _written(params: CreateParams | EditParams) -> str:
     return params.path
+
+
+def _undo_words(change: FileChange) -> str:
+    return {
+        "created": f"Undo: move {change.path}, which Enzo made, to the trash (recoverable)",
+        "edited": f"Undo Enzo's edit of {change.path}: put back the version before it",
+        "deleted": f"Undo: bring back {change.path}, which Enzo deleted",
+    }[change.kind]
 
 
 def _list_activity(params: ListParams) -> str:
@@ -275,6 +366,7 @@ class Workspace:
             raise FileToolError(msg)
         path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(path, content)
+        self._note("created", path, None)
         return Written(path=self._show(path), location=shown(path), chars=len(content))
 
     def edit(self, relative: str, old_text: str, new_text: str) -> Edited:
@@ -289,6 +381,7 @@ class Workspace:
         backup.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(backup, text)
         _atomic_write(path, text.replace(old_text, new_text, 1))
+        self._note("edited", path, backup)
         return Edited(
             path=self._show(path), location=shown(path), previous_version=self._show(backup)
         )
@@ -298,7 +391,119 @@ class Workspace:
         target = self._internal("trash", relative, prefix=_stamp())
         target.parent.mkdir(parents=True, exist_ok=True)
         path.replace(target)
+        self._note("deleted", path, target)
         return Deleted(path=relative, recoverable_from=self._show(target))
+
+    # -- undo (ADR 0056) -------------------------------------------------------------------
+
+    def last_change(self, relative: str | None = None) -> FileChange:
+        """Enzo's newest change in this chat not undone yet (to ``relative`` when given)."""
+        chat = _chat()
+        wanted = None if relative is None else self._show(self.resolve(relative))
+        changes, undone = self._changes()
+        for change in reversed(changes):
+            mine = change.chat == chat and change.id not in undone
+            if mine and (wanted is None or change.path == wanted):
+                return change
+        where = f"to {relative} " if relative else ""
+        msg = f"Enzo made no change {where}in this chat that it can undo"
+        raise FileToolError(msg)
+
+    def check_undo(self, change: FileChange) -> str | None:
+        """Refuses (``FileToolError``) an undo that would lose anything; else the diff it makes."""
+        path = self.resolve(change.path)
+        if change.kind == "deleted":
+            if path.exists():
+                msg = f"{change.path} exists again, so Enzo will not put the deleted one over it"
+                raise FileToolError(msg)
+            if not self._kept(change).is_file():
+                msg = f"the deleted {change.path} is no longer in Enzo's trash"
+                raise FileToolError(msg)
+            return None
+        if not path.is_file() or _sha256(path.read_bytes()) != change.sha256:
+            msg = (
+                f"{change.path} changed after Enzo's change, so undoing it would lose those "
+                "changes; read the file and edit it instead"
+            )
+            raise FileToolError(msg)
+        now = path.read_text(encoding="utf-8")
+        before = "" if change.kind == "created" else self._kept(change).read_text(encoding="utf-8")
+        return _diff(change.path, now, before)
+
+    def undo(self, change_id: str) -> Undone:
+        """Undoes the pinned change, if it is still this chat's newest one to that file."""
+        changes, undone = self._changes()
+        change = next((c for c in changes if c.id == change_id), None)
+        if change is None or change.chat != _chat() or change.id in undone:
+            msg = "that change was already undone, or was not made in this chat"
+            raise FileToolError(msg)
+        if self.last_change(change.path).id != change.id:
+            msg = f"Enzo changed {change.path} again since; ask again to undo the newest change"
+            raise FileToolError(msg)
+        self.check_undo(change)
+        path = self.resolve(change.path)
+        if change.kind == "created":
+            target = self._internal("trash", change.path, prefix=_stamp())
+            target.parent.mkdir(parents=True, exist_ok=True)
+            path.replace(target)
+            did = f"moved {change.path} to the trash"
+        elif change.kind == "edited":
+            # What Enzo is about to replace is kept too: nothing is ever lost by an undo.
+            keep = self._internal("history", change.path, suffix=_stamp())
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write(keep, path.read_text(encoding="utf-8"))
+            _atomic_write(path, self._kept(change).read_text(encoding="utf-8"))
+            did = f"put back the version of {change.path} from before Enzo's edit"
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._kept(change).replace(path)
+            did = f"brought back {change.path}"
+        self._append(_Undone(undone=change.id).model_dump_json())
+        return Undone(path=change.path, location=shown(path), did=did)
+
+    def _note(
+        self, kind: Literal["created", "edited", "deleted"], path: Path, kept: Path | None
+    ) -> None:
+        change = FileChange(
+            id=uuid.uuid4().hex,
+            chat=_chat(),
+            kind=kind,
+            path=self._show(path),
+            kept=None if kept is None else kept.relative_to(self._root() / HIDDEN).as_posix(),
+            sha256=None if kind == "deleted" else _sha256(path.read_bytes()),
+            at=datetime.now(UTC),
+        )
+        self._append(change.model_dump_json())
+
+    def _append(self, line: str) -> None:
+        journal = self._root() / HIDDEN / CHANGES
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        with journal.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def _changes(self) -> tuple[builtins.list[FileChange], set[str]]:
+        journal = self._root() / HIDDEN / CHANGES
+        changes: builtins.list[FileChange] = []
+        undone: set[str] = set()
+        try:
+            lines = journal.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return changes, undone
+        for line in lines:
+            try:
+                changes.append(FileChange.model_validate_json(line))
+            except ValidationError:
+                with contextlib.suppress(ValidationError):
+                    undone.add(_Undone.model_validate_json(line).undone)
+        return changes, undone
+
+    def _kept(self, change: FileChange) -> Path:
+        hidden = self._root() / HIDDEN
+        kept = (hidden / (change.kept or "")).resolve()
+        if change.kept is None or not kept.is_relative_to(hidden):
+            msg = f"Enzo kept no copy for that change to {change.path}"
+            raise FileToolError(msg)
+        return kept
 
     def _existing_file(self, relative: str, *, write: bool = False) -> Path:
         path = self._writable(relative) if write else self.resolve(relative)
@@ -343,6 +548,23 @@ def _entry(path: Path) -> Entry:
     if path.is_dir():
         return Entry(name=path.name, kind="folder", size=None, modified=modified)
     return Entry(name=path.name, kind="file", size=info.st_size, modified=modified)
+
+
+def _chat() -> str | None:
+    chat = current_conversation()
+    return None if chat is None else str(chat)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _diff(path: str, now: str, after: str) -> str:
+    lines = difflib.unified_diff(
+        now.splitlines(keepends=True), after.splitlines(keepends=True), path, path
+    )
+    text = "".join(lines)
+    return text if len(text) <= UNDO_DIFF_CHARS else text[:UNDO_DIFF_CHARS] + "\n… (cut)\n"
 
 
 def _stamp() -> str:

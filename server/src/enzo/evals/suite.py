@@ -49,9 +49,9 @@ from enzo.evals.checks import (
 from enzo.memory.store import Kind
 
 NAME = "enzo-core"
-VERSION = "4"
+VERSION = "5"
 #: sha256 of the task definitions (``fingerprint()``), recorded when ``VERSION`` was set.
-FINGERPRINT = "40dc8341c43e0914"
+FINGERPRINT = "da9dc249f9637d3c"
 #: The user's zone for every task: fixed, so times grade the same anywhere.
 TIMEZONE = "America/Chicago"
 
@@ -71,6 +71,7 @@ TOOL_NAMES = (
     "create_file",
     "edit_file",
     "delete_file",
+    "undo_change",
     "web_search",
     "read_page",
     "remember",
@@ -99,7 +100,15 @@ TOOL_NAMES = (
 #: The tools that wait in toolboxes until the brain loads them (ADR 0040); the rest are offered
 #: on every call. Part of what the brain is offered, so part of the fingerprint.
 TOOLBOXES: dict[str, tuple[str, ...]] = {
-    "files": ("list_files", "read_file", "create_file", "edit_file", "delete_file", "run_command"),
+    "files": (
+        "list_files",
+        "read_file",
+        "create_file",
+        "edit_file",
+        "delete_file",
+        "undo_change",
+        "run_command",
+    ),
     "schedule": ("schedule_task", "list_scheduled", "cancel_scheduled"),
     "goals": ("create_goal", "record_goal_progress", "close_goal", "list_goals"),
     "people": (
@@ -112,7 +121,7 @@ TOOLBOXES: dict[str, tuple[str, ...]] = {
         "list_tracked_items",
     ),
 }
-WRITES = ("create_file", "edit_file", "delete_file")
+WRITES = ("create_file", "edit_file", "delete_file", "undo_change")
 WEB = ("web_search", "read_page")
 
 

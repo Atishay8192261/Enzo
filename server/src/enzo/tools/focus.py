@@ -28,8 +28,8 @@ LOAD_TOOLS = "load_tools"
 
 #: What each toolbox is for, in the catalog the brain reads. A connector's toolbox is its group.
 TOOLBOXES: dict[str, str] = {
-    "files": "Files in the user's Enzo folder: list, read, create, edit and delete them; run a "
-    "command there",
+    "files": "Files in the user's Enzo folder: list, read, create, edit and delete them, undo "
+    "Enzo's last change to one; run a command there",
     "documents": "Documents: read PDFs, Word files, decks and others; make a Word (.docx) or PDF "
     "document from headings, text, lists, tables and images, change one Enzo made, or turn a "
     "Markdown file into one; make or change a PowerPoint deck (.pptx) from slides; make sheets "
