@@ -678,3 +678,10 @@ check the colored diff at phone width.
   file shown as removed; approve, and it is gone from `~/Enzo/notes`.
 - Edit the note yourself in a text editor after Enzo changed it, then ask Enzo to undo: it must refuse and say the
   file changed since. File an issue if an undo ever loses your own words or touches another chat's change.
+
+### Requests from other websites (ADR 0058)
+
+- With Enzo running, open any other website, open its developer console and run
+  `fetch("http://127.0.0.1:8787/conversations", {method: "POST", mode: "no-cors"})`. Enzo's log (`enzo logs`) shows
+  that POST with status 403 and no new chat appears. The web app (`enzo web`) and the terminal keep working as before.
+  File an issue if either of Enzo's own apps is ever refused.

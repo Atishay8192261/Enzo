@@ -458,6 +458,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `prepare` must refuse an unpinned call itself. Eval suite v5 (`undo_change` in the files toolbox). An undo must be the
   newest change to its path across all chats; edits keep raw bytes (`_atomic_write_bytes`); a failed log write puts the
   file back. `.enzo` is refused in any case (macOS volumes ignore case).
+- Origin check (ADR 0058, `enzo.gateway.origin`): POST/PUT/PATCH/DELETE with `Sec-Fetch-Site: cross-site` or an `Origin`
+  whose host is not in `allowed_hosts` get a 403 before any route; no `Origin` (terminal, SDK, curl) passes; GET stays
+  open (sign-in callbacks). It runs in tests too: a test posting with an `Origin` header must use a local one.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -617,6 +620,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Enzo spent on its own, by model, costly chats and by day, in the user's zone; unknown prices and plan calls apart.
 - [x] Undo (ADR 0056): `undo_change` takes back Enzo's last change to a file in this chat (an edit, a new file, a
   delete), walking further back on each ask; refused over a later change; a made file asks like a delete.
+- [x] Origin check (Atishay 2026-12-05, ADR 0058): a web page on another site can no longer change anything through
+  the user's browser (403); the terminal, SDK and Enzo's own web app are unaffected.
 - [ ] Muse tabs (asked 2026-12-05): an **Ideas** view (not in the spec: Enzo's own suggestions, e.g. playbooks it
   noticed, kept until taken or dismissed) and one pinned **main chat** (§10.2; chats start fresh today, ADR 0018). Goals,
   Feed, Library and side chats are built.
