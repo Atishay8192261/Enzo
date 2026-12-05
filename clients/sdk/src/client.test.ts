@@ -258,6 +258,34 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("opens the main chat, pins a chat, and keeps, lists and closes ideas (ADR 0059)", async () => {
+    const seen: Seen[] = [];
+    const idea = { id: 3, text: "Learn the cello", status: "open" };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url, init) => {
+        if (url.endsWith("/conversations/main")) return Response.json({ id: "m1" });
+        if (url.includes("/pin")) return new Response(null, { status: 204 });
+        if (init.method === "GET") return Response.json([idea]);
+        return Response.json(idea);
+      }, seen),
+    });
+    expect(await client.mainChat()).toBe("m1");
+    await client.pinConversation("c 1");
+    expect(await client.ideas()).toEqual([idea]);
+    await client.ideas("closed");
+    expect(await client.addIdea("Learn the cello")).toEqual(idea);
+    await client.closeIdea(3, "dismissed");
+    expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
+      "POST http://enzo/conversations/main ",
+      "PUT http://enzo/conversations/c%201/pin ",
+      "GET http://enzo/ideas?which=open ",
+      "GET http://enzo/ideas?which=closed ",
+      'POST http://enzo/ideas {"text":"Learn the cello"}',
+      'PATCH http://enzo/ideas/3 {"status":"dismissed"}',
+    ]);
+  });
+
   it("asks whether setup was finished, finishes it and checks the Mac permissions", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

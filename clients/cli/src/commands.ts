@@ -3,6 +3,7 @@ import {
   type ApprovalsClient,
   CHATGPT_USAGE_URL,
   type ChatClient,
+  type ChatsClient,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -15,6 +16,7 @@ import {
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
+  type IdeasClient,
   type LibraryClient,
   localZone,
   type MediaClient,
@@ -37,6 +39,7 @@ import type {
   GoalList,
   GoogleAccess,
   Helper,
+  Idea,
   MediaOverview,
   MemoryList,
   PeopleList,
@@ -88,7 +91,9 @@ export type PickerKind =
   | "libitem"
   | "libremove"
   | "playbookdelete"
-  | "feed";
+  | "feed"
+  | "ideas"
+  | "idea";
 
 export interface CommandContext {
   client: ChatClient &
@@ -106,6 +111,8 @@ export interface CommandContext {
     WorkflowsClient &
     LibraryClient &
     FeedClient &
+    ChatsClient &
+    IdeasClient &
     SpendingClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
@@ -186,6 +193,12 @@ export interface CommandContext {
   pickLibrary(words: string): Promise<Reply>;
   /** What Enzo did on its own, newest first, to open one's chat; or that there is nothing. */
   pickFeed(): Promise<Reply>;
+  /** The open ideas to pick one from, or that there is none (ADR 0059). */
+  pickIdeas(): Promise<Reply>;
+  /** What can be done with this idea: start it, dismiss it, keep it. */
+  ideaItem(id: number): Promise<Reply>;
+  /** A new chat with the idea in the message box, to read and send. */
+  startIdea(id: number): Promise<Reply>;
   /** What can be done with this item: open, save a copy, remove. */
   libraryItem(id: number): Promise<Reply>;
   /** Open a copy of it in the computer's own app. */
@@ -729,6 +742,79 @@ const COMMANDS: Record<string, Command> = {
     run(ctx, arg) {
       if (arg && arg !== "later") return error("Usage: /update [later]");
       return ctx.updateEnzo(arg === "later");
+    },
+  },
+  "/main": {
+    usage: "/main",
+    summary: "open your main chat: one long-running chat (made the first time)",
+    args: 0,
+    async run(ctx) {
+      const id = await ctx.client.mainChat();
+      await ctx.openChat(id);
+      // A new main chat says what it is, instead of looking like any fresh chat.
+      const [first] = await ctx.client.conversations(1);
+      return first?.id === id && first.messages === 0
+        ? "Your main chat: one long-running chat for everything. /main opens it from any chat."
+        : null;
+    },
+  },
+  "/pin": {
+    usage: "/pin",
+    summary: "make this chat your main chat",
+    args: 0,
+    async run(ctx) {
+      if (!ctx.chatId) return "Send a message first: a new chat is saved with its first message.";
+      await ctx.client.pinConversation(ctx.chatId);
+      return "This is now your main chat: /main opens it from any chat.";
+    },
+  },
+  "/ideas": {
+    usage: "/ideas [add <idea> | done]",
+    summary: "things to do some day, yours and Enzo's suggestions: start or dismiss one",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      if (!arg) return ctx.pickIdeas();
+      if (arg === "done") return ideasDone(await ctx.client.ideas("closed"));
+      const added = /^add\s+(.+)$/s.exec(arg);
+      if (!added?.[1]) return error("Usage: /ideas [add <idea> | done]");
+      const kept = await ctx.client.addIdea(added[1]);
+      return `Kept in your ideas: “${kept.text}”. /ideas lists them.`;
+    },
+  },
+  "/idea": {
+    usage: "/idea <number>",
+    summary: "what to do with an idea (the /ideas list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      const id = Number(arg);
+      return Number.isInteger(id) && id > 0 ? ctx.ideaItem(id) : error("Usage: /ideas");
+    },
+  },
+  "/ideastart": {
+    usage: "/ideastart <number>",
+    summary: "start an idea in a new chat (the /ideas list uses it)",
+    args: 1,
+    hidden: true,
+    run(ctx, arg) {
+      const id = Number(arg);
+      return Number.isInteger(id) && id > 0 ? ctx.startIdea(id) : error("Usage: /ideas");
+    },
+  },
+  "/ideadrop": {
+    usage: "/ideadrop <number>",
+    summary: "dismiss an idea (the /ideas list uses it)",
+    args: 1,
+    hidden: true,
+    async run(ctx, arg) {
+      const id = Number(arg);
+      if (!Number.isInteger(id) || id < 1) return error("Usage: /ideas");
+      const idea = await ctx.client.closeIdea(id, "dismissed");
+      return idea.source === "enzo"
+        ? `Dismissed: ${idea.text}. Enzo won't suggest it again.`
+        : `Dismissed: ${idea.text}.`;
     },
   },
   "/feed": {
@@ -1458,4 +1544,15 @@ export function trackedReply(items: TrackedItem[], done = false): Reply {
       : "When one is settled, just tell Enzo. /tracked done lists settled ones.",
   );
   return lines.join("\n");
+}
+
+/** Ideas that were started or dismissed, most recent first. */
+export function ideasDone(ideas: Idea[]): Reply {
+  if (ideas.length === 0) return "No started or dismissed ideas yet.";
+  return {
+    rows: ideas.map((i): [string, string] => [
+      i.status === "started" ? "started" : "dismissed",
+      i.source === "enzo" ? `${i.text} (Enzo's suggestion)` : i.text,
+    ]),
+  };
 }

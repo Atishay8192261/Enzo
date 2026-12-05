@@ -322,10 +322,11 @@ export function useChat(
   }, [client, state.conversationId]);
 
   /** Start a new conversation; the old one stays saved on the gateway. */
-  const newChat = useCallback(async () => {
+  /** A new chat; its id once it has one (a fresh chat gets one with its first message). */
+  const newChat = useCallback(async (): Promise<string | null> => {
     if (start === "fresh") {
       dispatch({ type: "connected", ...FRESH, brains: state.brains });
-      return;
+      return null;
     }
     try {
       const conversation = await client.createConversation("main");
@@ -337,8 +338,10 @@ export function useChat(
         brain: conversation.brain,
         items: [],
       });
+      return conversation.id;
     } catch (e: unknown) {
       dispatch({ type: "event", event: { type: "error", message: message(e) } });
+      return null;
     }
   }, [client, memory, state.brains, start]);
 
@@ -446,7 +449,7 @@ export function useChat(
     decide: (id: string, approved: boolean, session?: boolean) => Promise<void>;
     chooseBrain: (brain: string | null) => Promise<void>;
     refreshBrains: () => Promise<void>;
-    newChat: () => Promise<void>;
+    newChat: () => Promise<string | null>;
     stop: () => Promise<boolean>;
   };
 }

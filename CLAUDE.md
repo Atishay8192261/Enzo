@@ -304,7 +304,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -453,6 +453,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Spending (`GET /usage`, ADR 0055): `enzo.gateway.spending` is a pure function over `Store.calls_between` rows (tests
   share one DB: aggregate in memory; the store test uses 2031 timestamps). Unpriced and plan calls are counted apart,
   never $0. A zone mutant is caught only with a non-UTC `TZ`.
+- Ideas (`enzo.ideas`, ADR 0059): rules in `Ideas.add` (one line, ≤300 chars, no secrets, an open duplicate returned);
+  the coach keeps its playbook offer as an Enzo idea and skips any ask like one in `Ideas.asks()`. The main chat is
+  `conversations.pinned` (partial unique index; `Store.main_chat` retries the race). `useChat().newChat()` returns the new
+  id (null for a fresh terminal chat): a draft for the new chat is keyed by it. CLI/web test fakes need `ideas`,
+  `addIdea`, `closeIdea`, `mainChat`, `pinConversation`.
 - Undo (ADR 0056): `Workspace` notes each create/edit/delete in `.enzo/changes.jsonl` (chat from `conversation_var`;
   tests set it with `in_chat()` in `tests/tools/test_undo.py`). `registry.execute` skips `prepare`: a tool that pins in
   `prepare` must refuse an unpinned call itself. Eval suite v5 (`undo_change` in the files toolbox). An undo must be the
@@ -624,9 +629,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   delete), walking further back on each ask; refused over a later change; a made file asks like a delete.
 - [x] Origin check (Atishay 2026-12-05, ADR 0058): a web page on another site can no longer change anything through
   the user's browser (403); the terminal, SDK and Enzo's own web app are unaffected.
-- [ ] Muse tabs (asked 2026-12-05): an **Ideas** view (not in the spec: Enzo's own suggestions, e.g. playbooks it
-  noticed, kept until taken or dismissed) and one pinned **main chat** (§10.2; chats start fresh today, ADR 0018). Goals,
-  Feed, Library and side chats are built.
+- [x] Ideas + main chat (Atishay 2026-12-05, ADR 0059): Ideas hold the user's someday ideas ("idea: …", no date, no
+  target) and Enzo's suggestions with why (the coach's playbooks), open until started (a new chat with it in the box) or
+  dismissed (never suggested again); one main chat (`/main`, `/pin`, web "Main"), first in `/chats`; fresh starts stay.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.

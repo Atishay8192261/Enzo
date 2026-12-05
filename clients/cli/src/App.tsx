@@ -12,6 +12,7 @@ import {
   feedText,
   type GoalsClient,
   type HelpersClient,
+  type IdeasClient,
   type ImagesClient,
   type LibraryClient,
   type MediaClient,
@@ -35,6 +36,7 @@ import type {
   FeedItem,
   GoogleAccess,
   Helper,
+  Idea,
   LibraryItem,
   PrivacyRule,
   ProviderConnection,
@@ -176,6 +178,8 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   libremove: "Move it to the trash?",
   playbookdelete: "Delete this playbook?",
   feed: "What Enzo did on its own: open one's chat",
+  ideas: "Your ideas: pick one",
+  idea: "What to do with it?",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -282,6 +286,7 @@ export function App({
     ImagesClient &
     LibraryClient &
     FeedClient &
+    IdeasClient &
     SetupClient &
     UpdateClient &
     SpendingClient;
@@ -365,6 +370,8 @@ export function App({
   // /library: what it holds (or what matched), the one picked, and the one being removed.
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
+  const [ideas, setIdeas] = useState<Idea[]>([]);
+  const [ideaPicked, setIdeaPicked] = useState<Idea | null>(null);
   const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
   const [deletingPlaybook, setDeletingPlaybook] = useState<string | null>(null);
   // A newer Enzo (ADR 0054): what the gateway found, and the release put off with /update later.
@@ -796,6 +803,30 @@ export function App({
       setUnread(seen.unread);
       return null;
     },
+    pickIdeas: async () => {
+      const open = await client.ideas();
+      if (open.length === 0) {
+        return "No ideas yet. Say “idea: …” in any chat, or /ideas add <idea>. Enzo adds its own suggestions here too.";
+      }
+      setIdeas(open);
+      setPicker("ideas");
+      return null;
+    },
+    ideaItem: async (id) => {
+      const found =
+        ideas.find((i) => i.id === id) ?? (await client.ideas()).find((i) => i.id === id);
+      if (!found) return { text: `There is no open idea #${id}.`, error: true };
+      setIdeaPicked(found);
+      setPicker("idea");
+      return null;
+    },
+    startIdea: async (id) => {
+      const idea = await client.closeIdea(id, "started");
+      await newChat();
+      setCards([]);
+      setRestore({ text: idea.text }); // to read, change and send
+      return null;
+    },
     pickLibrary: async (words) => {
       const { items, folder, by_meaning } = await client.library(words);
       if (items.length === 0) {
@@ -1070,6 +1101,31 @@ export function App({
         };
       });
     }
+    if (kind === "ideas") {
+      // The idea gets the whole width, cut so whose it is stays on the line; Enzo's says why
+      // once picked.
+      return ideas.map((i) => {
+        const whose =
+          i.source === "enzo" ? " · Enzo's suggestion" : ` · yours, ${ago(i.created_at)}`;
+        const room = Math.max(12, Math.min(76, width - 4) - 9 - whose.length);
+        const words = i.text.length > room ? `${i.text.slice(0, room - 1)}…` : i.text;
+        return { label: `${words}${whose}`, value: `/idea ${i.id}` };
+      });
+    }
+    if (kind === "idea") {
+      if (!ideaPicked) return [];
+      return [
+        {
+          label: "Start it: a new chat with it in the message box",
+          value: `/ideastart ${ideaPicked.id}`,
+        },
+        { label: "Dismiss it", value: `/ideadrop ${ideaPicked.id}` },
+        // Why Enzo suggests it, last and dim: picking it only shows this list again.
+        ...(ideaPicked.why
+          ? [{ label: `Why: ${ideaPicked.why}`, value: `/idea ${ideaPicked.id}`, muted: true }]
+          : []),
+      ];
+    }
     if (kind === "libitem") return libPicked ? itemChoices(libPicked) : [];
     if (kind === "playbookdelete") {
       // Keeping it is first: a stray Enter never deletes anything.
@@ -1094,8 +1150,8 @@ export function App({
     }
     if (kind === "chats") {
       return chats.map((c) => ({
-        label: c.title ?? "Untitled chat",
-        description: `${ago(c.last_active)} · ${c.messages} message${c.messages === 1 ? "" : "s"}${c.id === state.conversationId ? " · open now" : ""}`,
+        label: c.pinned ? `★ ${c.title ?? "Main chat"}` : (c.title ?? "Untitled chat"),
+        description: `${c.pinned ? "main chat · " : ""}${ago(c.last_active)} · ${c.messages} message${c.messages === 1 ? "" : "s"}${c.id === state.conversationId ? " · open now" : ""}`,
         value: `/open ${c.id}`,
       }));
     }
