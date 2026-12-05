@@ -43,7 +43,7 @@ export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSe
 /** Listing and tidying past chats (#38): not every surface has these yet. */
 export type ChatsClient = Pick<
   GatewayClient,
-  "conversations" | "renameConversation" | "deleteConversation"
+  "conversations" | "renameConversation" | "deleteConversation" | "mainChat" | "pinConversation"
 >;
 
 /** Reminders, scheduled tasks (spec §9.3) and watches (§9.4): the ones to come, cancelling,
@@ -91,6 +91,9 @@ export type LibraryClient = Pick<
   GatewayClient,
   "library" | "keepInLibrary" | "libraryText" | "removeFromLibrary" | "uploadDocument" | "file"
 >;
+
+/** Things to do some day: the user's own and Enzo's suggestions (ADR 0059). */
+export type IdeasClient = Pick<GatewayClient, "ideas" | "addIdea" | "closeIdea">;
 
 /** The user's goals (spec §6.4): the open ones and the closed ones, with their evidence. */
 export type GoalsClient = Pick<GatewayClient, "goals">;

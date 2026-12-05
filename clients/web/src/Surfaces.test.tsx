@@ -2,9 +2,11 @@ import type {
   AccountsClient,
   ApprovalsClient,
   ChatClient,
+  ChatsClient,
   FeedClient,
   FilesClient,
   GoalsClient,
+  IdeasClient,
   ImagesClient,
   LibraryClient,
   MediaClient,
@@ -20,6 +22,7 @@ import type {
   FeedItem,
   GatewayEvent,
   Goal,
+  Idea,
   LibraryItem,
   MediaOverview,
   Project,
@@ -62,6 +65,8 @@ type Client = ChatClient &
   MediaClient &
   PlaybooksClient &
   FeedClient &
+  IdeasClient &
+  Pick<ChatsClient, "mainChat"> &
   VoiceClient &
   UpdateClient;
 
@@ -89,6 +94,18 @@ const DONE = {
   failure: null,
   plan: false,
   usage: NO_USAGE,
+};
+
+/** An idea as the gateway sends it (ADR 0059). */
+const IDEA: Idea = {
+  id: 1,
+  text: "Learn the cello",
+  why: null,
+  source: "user",
+  status: "open",
+  created_at: new Date().toISOString(),
+  closed_at: null,
+  conversation_id: null,
 };
 
 const NOTHING = {
@@ -169,6 +186,14 @@ function client(overrides: Partial<Client> = {}): Client {
     goals: vi.fn(async () => ({ goals: [], file: null })),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    ideas: vi.fn(async () => []),
+    addIdea: vi.fn(async (text: string) => ({ ...IDEA, text })),
+    closeIdea: vi.fn(async (id: number, status: "started" | "dismissed") => ({
+      ...IDEA,
+      id,
+      status,
+    })),
+    mainChat: vi.fn(async () => "main-chat"),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -611,6 +636,7 @@ describe("the feed (spec §10.1)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
+    console.log("DBG", createConversation.mock.calls.length, (await import("@enzo/chat")) && "");
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Half-written note"));
@@ -1171,5 +1197,107 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
     expect((await within(section).findByRole("alert")).textContent).toContain(
       "Couldn't load what Enzo spent",
     );
+  });
+});
+
+describe("Ideas and the main chat (ADR 0059)", () => {
+  const suggested: Idea = {
+    ...IDEA,
+    id: 5,
+    text: "Make a playbook for “tally my receipts”",
+    why: "You asked for this 3 times (before: Sun 2026-11-22).",
+    source: "enzo",
+  };
+
+  it("lists ideas with Enzo's reasons, keeps a typed one, and starting one fills a new chat's box", async () => {
+    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => ({
+      ...suggested,
+      id,
+      status,
+    }));
+    const addIdea = vi.fn(async (text: string) => ({ ...IDEA, id: 9, text }));
+    let made = 0;
+    const createConversation = vi.fn(async () => ({
+      id: `c-${++made}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(
+      <App
+        client={client({
+          ideas: async () => [suggested, IDEA],
+          closeIdea,
+          addIdea,
+          createConversation,
+          conversation: async (id: string) => ({ id, kind: "main", title: null, brain: null }),
+        })}
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "half-typed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ideas" }));
+    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    expect(await within(panel).findByText("Make a playbook for “tally my receipts”")).toBeTruthy();
+    expect(panel.textContent).toContain("Enzo's suggestion You asked for this 3 times");
+    expect(panel.textContent).toContain("Yours · just now");
+
+    fireEvent.change(within(panel).getByLabelText("A new idea"), {
+      target: { value: "  Visit the glass museum " },
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Keep" }));
+    expect(await within(panel).findByText("Visit the glass museum")).toBeTruthy();
+    expect(addIdea).toHaveBeenCalledWith("Visit the glass museum");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Dismiss: Learn the cello" }));
+    await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(1, "dismissed"));
+    await waitFor(() => expect(within(panel).queryByText("Learn the cello")).toBeNull());
+
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Start: Make a playbook for “tally my receipts”" }),
+    );
+    await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(5, "started"));
+    expect(screen.queryByRole("dialog", { name: "Ideas" })).toBeNull();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe(
+        "Make a playbook for “tally my receipts”",
+      ),
+    );
+    expect(createConversation).toHaveBeenCalled(); // a new chat, with nothing sent yet
+    // The chat left behind kept its own half-typed words: Back finds them.
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("half-typed"),
+    );
+  });
+
+  it("says why an idea was refused", async () => {
+    const addIdea = vi.fn(async () => {
+      throw new GatewayError("HTTP 422: not kept: it looks like a password or code", 422);
+    });
+    render(<App client={client({ addIdea })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ideas" }));
+    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    expect(await within(panel).findByText(/No ideas yet/)).toBeTruthy();
+    fireEvent.change(within(panel).getByLabelText("A new idea"), {
+      target: { value: "my password is hunter2" },
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Keep" }));
+    expect((await within(panel).findByRole("alert")).textContent).toBe(
+      "Couldn't keep it: not kept: it looks like a password or code",
+    );
+  });
+
+  it("opens the main chat from the top bar", async () => {
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: "Main chat",
+      brain: null,
+    }));
+    const mainChat = vi.fn(async () => "main-chat");
+    render(<App client={client({ conversation, mainChat })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Main chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("main-chat"));
+    expect(mainChat).toHaveBeenCalledOnce();
   });
 });

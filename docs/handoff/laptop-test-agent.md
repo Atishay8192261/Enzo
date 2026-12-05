@@ -678,3 +678,14 @@ check the colored diff at phone width.
   file shown as removed; approve, and it is gone from `~/Enzo/notes`.
 - Edit the note yourself in a text editor after Enzo changed it, then ask Enzo to undo: it must refuse and say the
   file changed since. File an issue if an undo ever loses your own words or touches another chat's change.
+
+### Ideas and the main chat (ADR 0059)
+
+- In any chat: "idea: learn to make sourdough". Then `/ideas` (terminal) or Ideas (web top bar): it is listed as yours.
+  Pick it, Start: a new chat opens with the idea in the message box, unsent. `/ideas done` lists it as started.
+- `/ideas add read Dune` keeps one without a model call; Dismiss it: it moves to `/ideas done`.
+- Ask the same thing three times on different days (e.g. "summarize the tech news"): a playbook suggestion appears in
+  Ideas with the reason ("You asked for this 3 times …"). Dismiss it and ask again: it must never come back.
+- `/main` (or Main on web) opens the main chat; it stays first in `/chats` (★) even when empty. In another chat with
+  messages, `/pin` makes that chat the main one. `enzo` still opens a fresh chat. File an issue if a secret
+  ("idea: my password is …") is ever kept, or if two main chats ever appear.

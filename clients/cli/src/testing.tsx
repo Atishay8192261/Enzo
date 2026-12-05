@@ -9,6 +9,7 @@ import type {
   FeedClient,
   GoalsClient,
   HelpersClient,
+  IdeasClient,
   ImagesClient,
   LibraryClient,
   MediaClient,
@@ -30,6 +31,7 @@ import type {
   ConversationUsage,
   GatewayEvent,
   Helper,
+  Idea,
   MediaOverview,
   ProviderConnection,
   Spend,
@@ -234,6 +236,7 @@ export type Client = ChatClient &
   ImagesClient &
   LibraryClient &
   FeedClient &
+  IdeasClient &
   SetupClient &
   UpdateClient &
   SpendingClient;
@@ -326,6 +329,21 @@ export function helperOf(id: number, more: Partial<Helper> = {}): Helper {
   };
 }
 
+/** An idea as the gateway sends it. */
+export function idea(more: Partial<Idea> = {}): Idea {
+  return {
+    id: 1,
+    text: "Learn the cello",
+    why: null,
+    source: "user",
+    status: "open",
+    created_at: new Date().toISOString(),
+    closed_at: null,
+    conversation_id: null,
+    ...more,
+  };
+}
+
 export function fakeClient(overrides: Partial<Client> = {}): Client {
   const usage: ConversationUsage = { total: NONE, turns: [] };
   return {
@@ -368,6 +386,11 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     conversations: async () => [],
     renameConversation: mock(async () => {}),
     deleteConversation: mock(async () => {}),
+    mainChat: mock(async () => "main-chat"),
+    pinConversation: mock(async () => {}),
+    ideas: mock(async () => []),
+    addIdea: mock(async (text: string) => idea({ text })),
+    closeIdea: mock(async (id: number, status: "started" | "dismissed") => idea({ id, status })),
     memories: async () => ({ memories: [], file: "~/Enzo/Memory.md" }),
     goals: async () => ({ goals: [], file: "~/Enzo/Goals.md" }),
     media: async () => MEDIA,

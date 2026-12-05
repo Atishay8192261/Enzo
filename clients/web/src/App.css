@@ -1528,3 +1528,50 @@ fieldset.confirm {
 .project small.inline {
   display: inline;
 }
+
+/* Ideas (ADR 0059): things to do some day, the user's and Enzo's. */
+.idea-add {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.ideas .idea-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+.idea-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.idea-item {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.idea-text {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.idea-item small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.idea-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
