@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { ProviderConnection, TelegramStatus } from "@enzo/sdk";
-import { pairingCode, tour } from "./setup.ts";
+import type { ProviderConnection } from "@enzo/sdk";
+import { tour } from "./setup.ts";
 import {
   arrow,
   type Client,
@@ -11,7 +11,6 @@ import {
   press,
   screen,
   settle,
-  telegramOf,
   type,
   until,
 } from "./testing.tsx";
@@ -35,7 +34,7 @@ function row(provider: string, more: Partial<ProviderConnection> = {}): Provider
 
 /**
  * A gateway where nothing is set up yet: connecting marks an account connected, checks pass
- * unless told otherwise, and the Telegram bot pairs with code 123456.
+ * unless told otherwise.
  */
 function firstRun(over: Partial<Client> = {}, mac = false) {
   const rows = [
@@ -44,23 +43,14 @@ function firstRun(over: Partial<Client> = {}, mac = false) {
     row("tavily", { tools: ["web_search"] }),
     row("github", { tools: ["github"] }),
     row("google", { tools: ["gmail", "calendar"], methods: ["google"] }),
-    row("telegram"),
   ];
-  let bot: TelegramStatus = telegramOf({ connected: false, bot: null, state: "off" });
   const connectNow = (provider: string, method = "api_key") => {
     const r = rows.find((x) => x.provider === provider);
     if (r) Object.assign(r, { connected: true, method });
   };
   const connect = mock(async (provider: string, _key: string) => {
     connectNow(provider);
-    // Like the bridge: "connecting" until getMe answers, then the bot has its name.
-    if (provider === "telegram") bot = telegramOf({ state: "connecting", bot: null });
     return { replaced: null };
-  });
-  const pairTelegram = mock(async (code: string, _zone?: string) => {
-    if (code !== "123456") throw new Error("/telegram/pair failed: HTTP 409: That code is wrong.");
-    bot = telegramOf({ paired: true, owner: "Ana (@ana)" });
-    return bot;
   });
   const finishSetup = mock(async () => ({
     done: true,
@@ -76,15 +66,9 @@ function firstRun(over: Partial<Client> = {}, mac = false) {
       ok: true,
       detail: provider === "google" ? "Gmail works. Google Calendar works." : null,
     }),
-    telegram: async () => {
-      const now = bot;
-      if (bot.state === "connecting") bot = telegramOf();
-      return now;
-    },
-    pairTelegram,
     ...over,
   });
-  return { client, rows, connect, pairTelegram, finishSetup, connectNow };
+  return { client, rows, connect, finishSetup, connectNow };
 }
 
 const pick = async (s: Awaited<ReturnType<typeof screen>>, label: string) => {
@@ -100,7 +84,7 @@ describe("guided setup (ADR 0048)", () => {
     const { client, connect } = firstRun();
     await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
     const first = await until(s, "Your model account");
-    expect(first).toContain("step 1 of 5"); // no Mac step off a Mac
+    expect(first).toContain("step 1 of 4"); // no Mac step off a Mac
     expect(first).toContain("1. Sign in with ChatGPT");
     expect(first).toContain("Claude API key");
     expect(first).toContain("Skip for now");
@@ -236,28 +220,6 @@ describe("guided setup (ADR 0048)", () => {
     expect(setGoogleClient.mock.calls[0]?.[0]).toBe('{"installed":{"client_id":"x"}}');
   });
 
-  it("connects a Telegram bot, then pairs it with the code the bot sent", async () => {
-    const { client, connect, pairTelegram } = firstRun();
-    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 40 });
-    for (const _ of [1, 2, 3, 4]) await pick(s, "Skip");
-    const tg = await until(s, "Telegram (optional)");
-    expect(tg).toContain("https://t.me/BotFather");
-    await pick(s, "Paste my bot token");
-    await until(s, "Paste your Telegram bot token (hidden)");
-    await paste(s, "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-    await press(s, "RETURN");
-    await until(s, "✓ Connected @enzo_test_bot. Now open it in Telegram and send /start");
-    await until(s, "Type that code here.");
-    expect(connect.mock.calls[0]?.[0]).toBe("telegram");
-    await enter(s, "654321");
-    await until(s, "That code is wrong.");
-    await until(s, "Send /start to your bot again for a new code.");
-    await pick(s, "Type the code from my bot");
-    await enter(s, "/telegram pair 123456");
-    await until(s, "✓ Paired: Enzo answers Ana (@ana) on Telegram, and no one else.");
-    expect(pairTelegram.mock.calls.at(-1)?.[0]).toBe("123456");
-  });
-
   it("on a Mac, checks the permissions like doctor and opens System Settings", async () => {
     let allowed = false;
     const opened: string[] = [];
@@ -280,8 +242,8 @@ describe("guided setup (ADR 0048)", () => {
       height: 40,
       openUrl: async (url) => void opened.push(url),
     });
-    expect(await until(s, "step 1 of 6")).toContain("○ Mac");
-    for (const _ of [1, 2, 3, 4, 5]) await pick(s, "Skip");
+    expect(await until(s, "step 1 of 5")).toContain("○ Mac");
+    for (const _ of [1, 2, 3, 4]) await pick(s, "Skip");
     const off = await until(s, "✗ Screen Recording is off");
     expect(off).toContain("Accessibility: allowed");
     expect(off).toContain("If you just turned them on: quit Enzo");
@@ -388,29 +350,17 @@ describe("guided setup (ADR 0048)", () => {
 });
 
 describe("setup words", () => {
-  it("reads the pairing code typed alone or as the whole command", () => {
-    expect(pairingCode("123456")).toBe("123456");
-    expect(pairingCode(" /telegram pair 654321 ")).toBe("654321");
-    expect(pairingCode("12345")).toBeNull();
-    expect(pairingCode("pair 1234567")).toBeNull();
-  });
-
   it("suggests what fits what was connected, at most six", () => {
-    const none = tour({ google: false, github: false, telegram: null, mac: false });
+    const none = tour({ google: false, github: false, mac: false });
     expect(none).toHaveLength(4);
-    const all = tour({
-      google: true,
-      github: true,
-      telegram: telegramOf({ paired: true }),
-      mac: true,
-    });
+    const all = tour({ google: true, github: true, mac: true });
     expect(all).toHaveLength(6);
     expect(all.slice(0, 5)).toEqual([
       "What needs a reply in my inbox today?",
       "What's on my calendar tomorrow?",
       "Are my open pull requests passing CI?",
-      "Every weekday at 8, send me my day's plan on Telegram.",
       "Open Notes and start a shopping list for the weekend.",
+      "Remember that I prefer window seats and vegetarian food.",
     ]);
   });
 });

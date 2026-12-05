@@ -20,7 +20,6 @@ import {
   type SpendingClient,
   STEP_MARK,
   stepLine,
-  type TelegramClient,
   useChat,
   userText,
   withAttached,
@@ -143,7 +142,6 @@ export function App({
     FilesClient &
     LibraryClient &
     GoalsClient &
-    TelegramClient &
     ProjectsClient &
     MediaClient &
     PlaybooksClient &
@@ -432,7 +430,7 @@ export function App({
         <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
           {panel === "accounts" && (
             <>
-              <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
+              <Accounts client={client} onChange={() => void refreshBrains()} />
               <Spending client={client} />
               <Media client={client} />
               <Projects client={client} />

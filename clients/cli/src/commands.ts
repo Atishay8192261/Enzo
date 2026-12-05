@@ -7,7 +7,6 @@ import {
   describeCatalog,
   describeChoice,
   describeConnection,
-  describeTelegram,
   dollarWords,
   type FeedClient,
   formatDuration,
@@ -20,7 +19,6 @@ import {
   localZone,
   type MediaClient,
   type MemoryClient,
-  PAIR_CODE,
   type PeopleClient,
   type PlaybooksClient,
   type PrivacyClient,
@@ -31,7 +29,6 @@ import {
   type SpendingClient,
   spendTokens,
   spendWords,
-  type TelegramClient,
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -109,7 +106,6 @@ export interface CommandContext {
     WorkflowsClient &
     LibraryClient &
     FeedClient &
-    TelegramClient &
     SpendingClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
@@ -339,9 +335,6 @@ const COMMANDS: Record<string, Command> = {
       ctx.startLogin(provider);
       const plan =
         provider === "openai" ? " (or use your ChatGPT plan instead: /login chatgpt)" : "";
-      if (provider === "telegram") {
-        return "Connecting Telegram. Paste your bot's token from @BotFather below; it is never shown or saved in chats.";
-      }
       return `Connecting ${provider}. Paste your API key below; it is never shown or saved in chats.${plan}`;
     },
   },
@@ -360,35 +353,9 @@ const COMMANDS: Record<string, Command> = {
       return signedOut(provider, out);
     },
   },
-  "/telegram": {
-    usage: "/telegram [pair <code>|deliver on|deliver off|unpair]",
-    summary: "talk to Enzo from your own Telegram bot: status, pairing, where reports go",
-    args: 1,
-    optional: true,
-    rest: true,
-    async run(ctx, arg) {
-      const [verb, value, ...more] = arg.trim().split(/\s+/);
-      if (!verb) return describeTelegram(await ctx.client.telegram());
-      if (verb === "pair" && value && PAIR_CODE.test(value) && more.length === 0) {
-        const s = await ctx.client.pairTelegram(value, localZone());
-        return `Paired: Enzo now answers ${s.owner ?? "that account"} on Telegram, and no one else.`;
-      }
-      if (verb === "deliver" && (value === "on" || value === "off") && more.length === 0) {
-        await ctx.client.telegramDeliver(value === "on");
-        return value === "on"
-          ? "Reminders and reports now go to Telegram too."
-          : "Reminders and reports stay here; Telegram is for chatting.";
-      }
-      if (verb === "unpair" && !value) {
-        await ctx.client.unpairTelegram();
-        return "Enzo no longer answers anyone on Telegram. Send /start to the bot to pair again.";
-      }
-      return error("Usage: /telegram [pair <code>|deliver on|deliver off|unpair]");
-    },
-  },
   "/setup": {
     usage: "/setup",
-    summary: "the guided setup: model account, search, Google, GitHub, Telegram",
+    summary: "the guided setup: model account, search, Google, GitHub",
     args: 0,
     run: (ctx) => ctx.openSetup(),
   },

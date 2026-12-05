@@ -20,9 +20,7 @@ so once new code is on disk a running gateway must restart straight away, or old
    it unasked (CORS-simple bodies are refused). It refuses (409):
    - a version other than the newest;
    - while any turn runs (`ConversationService.working()`) or any background work does (`Runner.busy()`:
-     scheduled tasks, helpers, workflows, the daily brief, watches, a Telegram message being handled), since a
-     restart would cut it. A paired Telegram bot keeps a background gateway on (`Runner.add(..., stays_on=…)`), but
-     an idle bot is not work and never holds an update;
+     scheduled tasks, helpers, workflows, the daily brief, watches), since a restart would cut it;
    - while another update is running;
    - where the apps can't install.
 

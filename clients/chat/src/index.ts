@@ -5,6 +5,5 @@ export * from "./chat.ts";
 export * from "./feed.ts";
 export * from "./models.ts";
 export * from "./present.ts";
-export * from "./telegram.ts";
 export * from "./usage.ts";
 export * from "./useChat.ts";

@@ -28,7 +28,6 @@ from enzo.brain.config import BrainsConfig
 from enzo.brain.errors import AuthError, BrainError
 from enzo.config import Settings
 from enzo.connectors.github import check_github_token
-from enzo.telegram.api import check_token
 
 
 def get_accounts(request: Request) -> AccountsService:
@@ -119,13 +118,6 @@ SERVICES = {
         env_var=None,
         methods=("google",),
     ),
-    "telegram": Service(
-        name="telegram",
-        purpose="talk to Enzo from Telegram: your own bot from @BotFather (its token)",
-        tools=(),
-        env_var=None,
-        check=check_token,
-    ),
 }
 
 
@@ -140,6 +132,8 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
             config, None, check_api_key, services=SERVICES, unavailable=str(exc), env=env
         )
     store = CredentialStore(vault, cfg.config_dir / "connections.json")
+    if "telegram" in store.connections():  # removed 2026-12-05: its saved bot token goes too
+        store.disconnect("telegram")
     return AccountsService(config, store, check_api_key, services=SERVICES, env=env)
 
 

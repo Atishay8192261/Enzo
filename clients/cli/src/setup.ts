@@ -2,9 +2,9 @@
  * The guided first run (decision 2026-12-03, ADR 0048): what each step says and asks, in plain
  * words. The screen that runs it is `Setup.tsx`; the account flows are the ones /login uses.
  */
-import type { ProviderConnection, TelegramStatus } from "@enzo/sdk";
+import type { ProviderConnection } from "@enzo/sdk";
 
-export type StepId = "model" | "search" | "google" | "github" | "telegram" | "mac";
+export type StepId = "model" | "search" | "google" | "github" | "mac";
 
 export interface StepText {
   /** In the progress line. */
@@ -63,18 +63,6 @@ export const STEPS: Record<StepId, StepText> = {
     ],
     fix: "Make sure you copied the whole token and it has not expired, then try again.",
   },
-  telegram: {
-    short: "Telegram",
-    title: "Telegram (optional)",
-    why: "Talk to Enzo from your phone through your own Telegram bot. It answers you and no one else.",
-    how: [
-      "1. In Telegram, open @BotFather:",
-      "https://t.me/BotFather",
-      "2. Send /newbot, pick a name, then a username that ends in bot.",
-      "3. Copy the token BotFather sends you.",
-    ],
-    fix: "Copy the whole token again from @BotFather (/mybots → your bot → API Token), then try again.",
-  },
   mac: {
     short: "Mac",
     title: "Let Enzo use your Mac's apps (optional)",
@@ -90,7 +78,7 @@ export const STEPS: Record<StepId, StepText> = {
 
 /** The steps, in order; the Mac step only where it applies. */
 export function stepsFor(mac: boolean): StepId[] {
-  const all: StepId[] = ["model", "search", "google", "github", "telegram", "mac"];
+  const all: StepId[] = ["model", "search", "google", "github", "mac"];
   return mac ? all : all.filter((s) => s !== "mac");
 }
 
@@ -129,17 +117,10 @@ export function connectedAs(c: ProviderConnection): string {
   return c.label ? `${how} (${c.label})` : how;
 }
 
-/** The six-digit code from the bot's message, typed alone or as the whole /telegram pair line. */
-export function pairingCode(typed: string): string | null {
-  const last = typed.trim().split(/\s+/).at(-1) ?? "";
-  return /^\d{6}$/.test(last) ? last : null;
-}
-
 /** What was set up, for the tour at the end. */
 export interface SetUp {
   google: boolean;
   github: boolean;
-  telegram: TelegramStatus | null;
   mac: boolean;
 }
 
@@ -150,9 +131,6 @@ export function tour(done: SetUp): string[] {
     asks.push("What needs a reply in my inbox today?", "What's on my calendar tomorrow?");
   }
   if (done.github) asks.push("Are my open pull requests passing CI?");
-  if (done.telegram?.paired) {
-    asks.push("Every weekday at 8, send me my day's plan on Telegram.");
-  }
   if (done.mac) asks.push("Open Notes and start a shopping list for the weekend.");
   asks.push(
     "Remember that I prefer window seats and vegetarian food.",

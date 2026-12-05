@@ -1152,48 +1152,6 @@ class MediaLimitRow(Base):
     set_at: Mapped[datetime] = _created_at()
 
 
-class TelegramBotRow(Base):
-    """The user's own Telegram bot (ADR 0046): where reading its messages got to, who it answers
-    (the paired owner: one Telegram account and its private chat), and the Enzo chat it talks in.
-    The token itself lives only in the vault."""
-
-    __tablename__ = "telegram_bots"
-
-    #: The bot's own Telegram id (getMe): a token for another bot starts over.
-    bot_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
-    username: Mapped[str | None] = mapped_column(Text)
-    #: The next update to read (getUpdates offset). Moved past an update before it is handled,
-    #: in one statement, so no update is ever handled twice (across restarts too).
-    update_offset: Mapped[int] = mapped_column(BigInteger, server_default="0")
-    owner_user_id: Mapped[int | None] = mapped_column(BigInteger)
-    owner_chat_id: Mapped[int | None] = mapped_column(BigInteger)
-    #: How Telegram names the owner ("Ana (@ana)"), shown in the apps.
-    owner_name: Mapped[str | None] = mapped_column(Text)
-    paired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    #: The user's time zone, from the app they paired in (Telegram does not say it).
-    timezone: Mapped[str | None] = mapped_column(Text)
-    #: Reminders and reports are sent here too (the user's setting).
-    deliver: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
-    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("conversations.id", ondelete="SET NULL")
-    )
-
-
-class TelegramChatRow(Base):
-    """A group the bot is in where the owner talked to it: its own Enzo chat (kind external)."""
-
-    __tablename__ = "telegram_chats"
-
-    bot_id: Mapped[int] = mapped_column(
-        ForeignKey("telegram_bots.bot_id", ondelete="CASCADE"), primary_key=True
-    )
-    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
-    conversation_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
-    )
-    title: Mapped[str | None] = mapped_column(Text)
-
-
 class ProjectRow(Base):
     """A folder the user let Enzo work in (a code project, ADR 0041). Revoking deletes it."""
 

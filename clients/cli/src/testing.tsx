@@ -21,7 +21,6 @@ import type {
   SetupClient,
   SpendingClient,
   Start,
-  TelegramClient,
   WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -34,7 +33,6 @@ import type {
   MediaOverview,
   ProviderConnection,
   Spend,
-  TelegramStatus,
   Usage,
   WorkflowRun,
   WorkflowStep,
@@ -233,7 +231,6 @@ export type Client = ChatClient &
   PeopleClient &
   HelpersClient &
   WorkflowsClient &
-  TelegramClient &
   ImagesClient &
   LibraryClient &
   FeedClient &
@@ -467,10 +464,6 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     forgetMemory: mock(async () => {}),
     privacyRules: async () => [],
     removePrivacyRule: mock(async () => {}),
-    telegram: mock(async () => telegramOf()),
-    pairTelegram: mock(async () => telegramOf({ paired: true, owner: "Ana (@ana)" })),
-    unpairTelegram: mock(async () => telegramOf()),
-    telegramDeliver: mock(async (on: boolean) => telegramOf({ paired: true, deliver: on })),
     projects: async () => [],
     grantProject: mock(async (folder: string) => ({ id: 1, name: "app", folder, path: folder })),
     revokeProject: mock(async () => ({
@@ -523,22 +516,6 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     revokeSessionApproval: mock(async () => {}),
     stop: mock(async () => false),
     ...overrides,
-  };
-}
-
-/** A Telegram status as the gateway sends it: a connected bot, not paired yet. */
-export function telegramOf(more: Partial<TelegramStatus> = {}): TelegramStatus {
-  return {
-    connected: true,
-    state: "ok",
-    bot: "@enzo_test_bot",
-    paired: false,
-    owner: null,
-    deliver: true,
-    waiting: [],
-    last_contact: null,
-    problem: null,
-    ...more,
   };
 }
 

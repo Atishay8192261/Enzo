@@ -59,7 +59,7 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - **Personal agent first;** the coding agent stays minimal (files, `run_command`, GitHub).
 - **Documents beyond text:** Enzo reads PDFs and Word files and makes and edits Word (.docx) and PDF documents.
-- **Messaging surface: Telegram,** through the user's own bot, long-polled from their own machine, paired to them.
+- ~~Messaging surface: Telegram~~: removed 2026-12-05 (see below).
 - **Images and video** are made with the user's own connected accounts (bring your own account): cost shown first,
   a daily limit, provenance kept.
 
@@ -67,7 +67,7 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - **First run is a guided setup, then the chat** (`enzo setup` re-runs it): a model account first (Sign in with ChatGPT or
   a key), then optional steps, each with "skip" and "why": Tavily, Google (users bring their own OAuth client: step-by-step
-  help with links and what to click), GitHub, Telegram, Mac permissions. Each step checks it worked (✓) before moving on;
+  help with links and what to click), GitHub, Mac permissions. Each step checks it worked (✓) before moving on;
   a 30-second tour of what to try at the end.
 - **Phone access:** Tailscale (free personal plan), later, once the gateway has a token.
 - **Search by meaning:** keep the proven open model, hosted in Enzo's own GitHub release (no training our own).
@@ -84,6 +84,12 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - **Voice notes:** speech becomes text with the user's own OpenAI account (an API key; a ChatGPT sign-in does not cover
   it), web app first; no speaking back yet (OpenAI's speech models shut down 2027-01-06).
+
+## Decisions from Atishay (2026-12-05)
+
+- **Telegram is removed entirely** (ADR 0057): no messaging surface for now. A bot token saved before is deleted at start.
+- **Gateway Origin check: yes.** State-changing requests from another website are refused.
+- **Muse tabs:** build an Ideas view and one pinned main chat (Claude decides what Ideas holds).
 
 ## Git and GitHub
 
@@ -298,7 +304,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram, 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -353,25 +359,18 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `@enzo/chat` `placeCitations` / `isCitation` move punctuation before citations, never inside code.
 - `origin_var` (`enzo.context`): who started the turn (set in `send`; `resume` reads the stored origin); chat tools
   (`list_chats`, `read_chat`) run only when it is "user".
-- CLI test fake (`testing.tsx`) needs `file`, library, media and Telegram methods; Library save tests use
-  `screen(..., { downloads })`. Web test clients (`App.test.tsx`, `Surfaces.test.tsx`) need the Telegram methods too.
+- CLI test fake (`testing.tsx`) needs `file`, library and media methods; Library save tests use
+  `screen(..., { downloads })`.
 - Media (`enzo.media`, ADR 0045): makers are `[media.models.*]` in brains.toml. `prepare` pins `maker` only when it asks;
   the handler refuses a call without a pinned maker. xAI reports exact cost in `usage.cost_in_usd_ticks` (1e10 per
   dollar). Tests: `tests/media/fakes.py` (`FakeProviders`); media tests clear the media tables themselves.
 - `npx biome check --write .` rewrites biome.json's `docs/verification/**` glob: run it on `clients` only.
-- Telegram (`enzo.telegram`, ADR 0046): long polling from the gateway (a runner worker); `ENZO_TELEGRAM_API` points at a
-  test server. Tests: `tests/telegram/fake_bot_api.py` (real shapes; `says` / `presses` / `cards`; `offline`),
-  `tests/telegram/rig.py` (`rig`, `paired`, `settled`, `r.again()` = restart). Button data ≤ 64 bytes:
-  `a:y|n:<approval id>:<base64url chat uuid>` is exactly 64. Only the owner, on a card in the owner's chat, decides;
-  group posts use the outbound check's `group` channel; the offset is claimed in the DB before handling. The bot is "ok"
-  as soon as getMe answers; a long poll can take 50 s: never wait on getUpdates for status.
 - Code projects (`enzo.coding`, ADR 0041, migration 0021): folders granted once (`/projects add`, or a `grant_project` card
   naming the real path); never home or anything holding it, `~/Library`, hidden, system or Enzo's own folders (casefold).
   `inside()` refuses `..`, `~`, links out and `.git` in any case. "code" toolbox (13 tools): every change asks with its diff,
   pinned to the file's content; commands use `run_command`'s runner; git runs with `core.fsmonitor=false`,
   `--no-ext-diff --no-textconv`; commit only the named files; no push (a pushing command is refused).
 - Stop cancels a running step too (`_execute` runs under `_stoppable`): the command's group is killed, the step "stopped".
-- `methodName(method, provider)`: a Telegram token reads "bot".
 - Approval cards show `ApprovalRequest.shown` / `ToolRegistry.shown_arguments`: fields kept out of the brain's schema
   (`SkipJsonSchema`, Enzo's own pins) are hidden from people and kept in the stored approval.
 - Closed open calls store `ToolError(error="not_run")` (`enzo.agent.history.not_run`): reopened chats say "not run", never
@@ -414,8 +413,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Session approvals (ADR 0049, migration 0023): `SessionRule` / `AlwaysAsks` come from `Tool.session`, `Prepared.session` or
   `Tool.always_asks`; rules live only in `ConversationService.grants` (lost on restart), reach the loop as
   `run_turn(granted=…)`, read live; a call a rule lets through gets its own `scope='rule'` row via `SessionApproved` before
-  it runs. Risky commands use `enzo.tools.risky.risk`; anything the privacy check flags never gets a rule. Telegram button
-  data `a:y|s|n:<approval id>:<chat>` and `r:<rule id>:<chat>`.
+  it runs. Risky commands use `enzo.tools.risky.risk`; anything the privacy check flags never gets a rule.
 - Playbooks (ADR 0050): `enzo.skills.user.Playbooks` (`config_dir/skills`, user files override by name); `ToolRegistry.swap`
   rebuilds `use_skill`; `Coach` notes via `service.add_message_notes`; `save_playbook` (toolbox "playbooks") always asks with
   the diff; `read_document(private=)` and `shell_tools`/`code_tools(private=)` keep the settings folder out of reach;
@@ -427,7 +425,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `feed.json` (config dir; test `Settings(config_dir=tmp)` or the real one is written). Picker rows that run the same
   command need `Choice.key`. Vite's dev proxy holds the `/events` stream's headers until the first event: count at start
   without waiting for `opened`. Web test fakes need `feed`, `feedSeen`, `events` (`quiet` calls `opened`).
-- `tests/pg.py` `TABLES` lists every table a test fills, children first (`telegram_*`, `media_*`, `library_items` lead).
+- `tests/pg.py` `TABLES` lists every table a test fills, children first (`media_*`, `library_items` lead).
 - Voice notes (`enzo.voice`, ADR 0052, migration 0025): `gpt-transcribe` via `audio.transcriptions.with_raw_response`
   (read `http_response.json()`); `gpt-4o-transcribe`/`whisper-1` are deprecated. The type comes from the bytes
   (`audio_type`); the words go in the message box, never sent on their own; `voice_notes` keeps no words. This FastAPI
@@ -584,11 +582,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Images and videos (decision 2026-11-30, ADR 0045, migration 0019): images via the user's OpenAI (gpt-image-2) or xAI
   key, video via xAI; a card with cost + today's total first; daily limit ($2 default, `/media limit`); realistic images of
   real people refused; provenance in the image store; "media" toolbox. No real provider call yet.
-- [x] Telegram (decision 2026-11-30, spec §10, ADR 0046, migration 0020): the user's own @BotFather bot, `/login telegram`
-  (hidden key, getMe check, vault), pairing by one-time code (`/telegram pair <code>`), only the owner answered; a
-  "Telegram" chat with the same memory/goals/people; streamed drafts then a formatted reply; approvals with Yes/No
-  buttons; groups only when addressed (private details wait for "Post it"); reminders and reports delivered there
-  (`/telegram deliver off`); exactly-once updates; `enzo doctor` line. Real bot untested.
+- [x] Telegram: built (ADR 0046), then removed on Atishay's call 2026-12-05 (ADR 0057, migration 0027).
 - [x] Coding, minimal (decision 2026-11-30, ADR 0041): granted project folders, search/read, edits with a diff card,
   tests through `run_command`, git status/diff/commit (no push), `fix-code` playbook, `/projects`. Stop now ends a running step.
 - [x] Library documents in search by meaning + PowerPoint decks (spec §6.3, §7.2.2, ADR 0047, migration 0022): hybrid

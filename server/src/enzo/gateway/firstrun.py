@@ -1,7 +1,7 @@
 """``/setup``: the guided first run (decision 2026-12-03, ADR 0048).
 
 The apps run the steps themselves with the account flows that already exist (sign-in, hidden
-keys, ``/check``, the Telegram pairing). The gateway remembers that setup was finished, so later
+keys, ``/check``). The gateway remembers that setup was finished, so later
 starts go straight to the chat, and answers the Mac step's check with the same permission checks
 as ``enzo doctor``.
 """

@@ -48,7 +48,6 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
   choices and products come as cards with citations. Steps: journey 19.
 - **Images and videos (new, ADR 0045).** Made with his own OpenAI or xAI key, the cost shown on a card first, a daily
   limit (`/media`, `/media limit`). Steps: journey 20.
-- **Telegram (new, ADR 0046).** His own bot from @BotFather talks to his Enzo, paired to him only. Steps: journey 21.
 - **Desktop apps (new, ADR 0035).** Follow `docs/ops/desktop.md` "Laptop test (macOS)" steps 1–8. Watch: the key
   watcher with only Accessibility granted, the front app (AXFrontmost), Retina coordinates, sandboxed Save panels.
   The "Enzo is using your computer: <app>" sign shows in the terminal and web; Esc stops it. `enzo doctor` checks
@@ -197,7 +196,7 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 - **Tools so far:** web search, reading pages, files in `~/Enzo`, GitHub (with a token), memory,
   reminders, scheduled tasks, Gmail and Google Calendar (with his own Google OAuth client), the browser,
   desktop apps, workflows, people and tracked items, documents (Word, PDF, CSV, web pages), images and
-  videos, Telegram. No slide decks yet.
+  videos. No slide decks yet.
 - **Memory:** search by meaning is English only; memories about people from before ADR 0036 stay free text.
 - **Not yet verified against the real APIs:** Grok, Kimi, and switching models inside one
   conversation.
@@ -485,16 +484,7 @@ For each journey:
     - `/media limit 0.01`: the next request is refused before any card. Set it back after.
     - A realistic photo of a celebrity is refused in plain words.
     - xAI: "make a 5 second video of waves": it plays in the web app. Note how long it took.
-21. **Telegram (ADR 0046).**
-    - @BotFather `/newbot` → token; `/login telegram` (the key stays hidden); `/start` the bot from his phone; it
-      replies with a code; `/telegram pair <code>` in the terminal (or the web Accounts panel).
-    - Chat from the phone: the reply streams, then arrives formatted; memory and goals are the same as on the laptop.
-    - "delete plan.md" from the phone: Yes/No buttons; "No" deletes nothing.
-    - "remind me in 2 minutes to stretch" from the phone: the reminder arrives on the phone. `/telegram deliver off`
-      stops reminders going there.
-    - Add the bot to a group: silent unless @mentioned; a private detail waits for "Post it". A stranger messaging
-      the bot gets nothing.
-    - `enzo doctor` shows the Telegram line. `/logout telegram` stops the bot.
+21. (Telegram was removed on 2026-12-05, ADR 0057: nothing to test.)
 22. **Usability verdict.** After a session, write 5 to 10 bullets with Atishay:
     - Could he use this every day?
     - What is missing first?
@@ -577,7 +567,7 @@ toolbox was never loaded.
 `/projects add ~/code/<a real repo>`, then ask Enzo to fix a small bug there: one card per change with a colored diff;
 test commands ask with their exact text; the commit card shows the message and files; the commit lands; nothing is
 pushed. Ask it to read `~/.ssh/config` or `../x`: refused. `/projects add ~` and `/projects add ~/Library`: refused. Start
-a long test run and press Esc: it stops within seconds and nothing keeps running (`ps`). The sidebar shows "telegram · bot".
+a long test run and press Esc: it stops within seconds and nothing keeps running (`ps`).
 
 ### Decks, documents by meaning, web polish (ADR 0047)
 
@@ -610,10 +600,10 @@ check the colored diff at phone width.
 ### Guided setup, three-choice approvals, playbooks (ADR 0048–0050)
 
 - Delete `~/.config/enzo/setup.json`, run `enzo`: the guided setup. A wrong key first (✗ with the fix), then the right one
-  (✓); skip Search; Google and Telegram with real accounts, pair the bot; Mac step: open the panes, check again after a
+  (✓); skip Search; Google with a real account; Mac step: open the panes, check again after a
   restart; finish the tour; `enzo` again goes to the chat. `enzo doctor` shows darwin-arm64 and search by meaning ✓ (no
   `semantic.model_source_failed` in `enzo logs`). On an old Intel install: doctor ✗ Rosetta → `enzo update` → ✓.
-- Approve `pytest` (or `echo hi`) for this session in the terminal (`s`), web and Telegram: it reruns without a card; `rm` /
+- Approve `pytest` (or `echo hi`) for this session in the terminal (`s`) and web: it reruns without a card; `rm` /
   `git push` still ask with the reason shown; `/approvals revoke` works; a gateway restart forgets the rule.
 - Ask for the same thing three times and approve the playbook card: the file appears in `~/.config/enzo/skills`,
   `/playbooks edit` opens it in TextEdit, and a hand edit is followed on the next message.
