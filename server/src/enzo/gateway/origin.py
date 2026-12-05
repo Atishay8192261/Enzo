@@ -3,8 +3,9 @@
 Any page the user visits can make their browser POST to ``127.0.0.1``. JSON routes already refuse
 bodies a page can send without asking (422), but a bodyless POST (stop a helper, check a watch)
 or a DELETE needs no body. Browsers name the page that sent a request in ``Origin`` (and
-``Sec-Fetch-Site``); Enzo's own apps either send no ``Origin`` (the terminal) or a local one (the
-web app). So a state-changing request from any other origin is refused before it reaches a route.
+``Sec-Fetch-Site``); Enzo's own apps either send no ``Origin`` (the terminal) or the gateway's own
+(the web app). So a state-changing request from any other origin, a local page on another port
+included, is refused before it reaches a route.
 """
 
 from collections.abc import Iterable
@@ -34,10 +35,19 @@ class SameSiteOnly:
 
     def _ours(self, scope: Scope) -> bool:
         headers = dict(scope["headers"])
-        if headers.get(b"sec-fetch-site") == b"cross-site":
+        # "same-site" too: another port on localhost is another program's page.
+        if headers.get(b"sec-fetch-site") in (b"cross-site", b"same-site"):
             return False
         origin = headers.get(b"origin")
         if origin is None:
             return True  # not a web page: the terminal app, the SDK, curl
-        parts = urlsplit(origin.decode("latin-1"))  # "null" (a sandboxed frame) has no host
-        return (parts.hostname or "") in self._hosts
+        # Same origin only: the page must come from the address the request was sent to (the
+        # gateway serving its web app, or Vite's dev server forwarding with the Host kept).
+        # "null" (a sandboxed frame) has no host.
+        parts = urlsplit(origin.decode("latin-1"))
+        host = headers.get(b"host", b"").decode("latin-1").lower()
+        return (
+            parts.scheme == "http"
+            and parts.netloc == host
+            and (parts.hostname or "") in self._hosts
+        )

@@ -16,10 +16,13 @@ nothing: stop a turn, stop a helper, check or cancel something, delete a chat.
 
 1. **One ASGI middleware (`enzo.gateway.origin.SameSiteOnly`) refuses POST, PUT, PATCH and DELETE** from another
    website with a 403 ("refused: this request came from another website") before any route runs.
-2. **"Another website":** `Sec-Fetch-Site: cross-site`, or an `Origin` whose host is not one of the gateway's own host
-   names (`allowed_hosts`: `127.0.0.1`, `localhost`, `::1`). `Origin: null` (a sandboxed frame, a `file:` page) has no
-   host and is refused. The port does not matter: the web app in development is served by Vite on another port and
-   proxies to the gateway with the browser's `Origin`.
+2. **"Another website" is any other origin, not just another domain:** `Sec-Fetch-Site: cross-site` or `same-site`,
+   or an `Origin` that is not exactly `http://` plus the request's own `Host`, with a host name from `allowed_hosts`
+   (`127.0.0.1`, `localhost`, `::1`). The port counts: any program on the computer can serve pages on `localhost`
+   (a dev server, another tool's local page), and such a page could otherwise mark the guided setup done or stop a
+   turn (Devin's review of #109). `Origin: null` (a sandboxed frame, a `file:` page) is refused. Enzo's web app is
+   always same-origin: the gateway serves it, and in development Vite's proxy forwards the request with its own
+   `Host` (`changeOrigin` is off), which matches the page's `Origin`.
 3. **No `Origin` passes.** The terminal app, the SDK in Bun or Node, `curl` and `enzo` commands are not web pages, and
    browsers send `Origin` on every POST/PUT/PATCH/DELETE they make for a page.
 4. **GET stays open.** Sign-in callbacks are pages a provider sends the browser to, and every GET only reads; reading
@@ -34,4 +37,6 @@ nothing: stop a turn, stop a helper, check or cancel something, delete a chat.
   and the host check share; that comes with the gateway token.
 - Verified: `tests/gateway/test_origin.py` (mutations of each rule are caught); live, a real gateway refused
   `Origin: https://evil.example` and `Sec-Fetch-Site: cross-site` with 403 while the web app (Vite, Chromium) created
-  a chat and sent a message; a page served from `127.0.0.2` posting to the gateway from Chromium got 403s.
+  a chat and sent a message; a page served from `127.0.0.2` posting to the gateway from Chromium got 403s; after the
+  same-origin fix, Chromium through Vite's proxy and on the gateway's own page made chats (201) while a page on
+  `localhost:3000` got 403 for a bodyless `POST /setup/done` and `POST /conversations/{id}/stop`.

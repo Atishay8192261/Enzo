@@ -685,3 +685,5 @@ check the colored diff at phone width.
   `fetch("http://127.0.0.1:8787/conversations", {method: "POST", mode: "no-cors"})`. Enzo's log (`enzo logs`) shows
   that POST with status 403 and no new chat appears. The web app (`enzo web`) and the terminal keep working as before.
   File an issue if either of Enzo's own apps is ever refused.
+- Same for a page on another local port: `cd "$(mktemp -d)" && python3 -m http.server 3000`, open
+  `http://localhost:3000`, and run the same `fetch` in its console: 403 too (another port is another website).
