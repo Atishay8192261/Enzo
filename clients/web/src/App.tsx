@@ -4,6 +4,7 @@ import {
   browserSign,
   CHATGPT_USAGE_URL,
   type ChatClient,
+  type ChatsClient,
   type ConversationMemory,
   canSeeImages,
   computerSign,
@@ -11,6 +12,7 @@ import {
   type FilesClient,
   formatCost,
   type GoalsClient,
+  type IdeasClient,
   type ImagesClient,
   isDocument,
   type LibraryClient,
@@ -42,6 +44,7 @@ import { Cards } from "./Cards.tsx";
 import { Feed } from "./Feed.tsx";
 import { Files } from "./Files.tsx";
 import { Goals } from "./Goals.tsx";
+import { Ideas } from "./Ideas.tsx";
 import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
@@ -113,12 +116,13 @@ const BLANK: Draft = { text: "", attached: [], docs: [] };
 type Change<T> = T | ((before: T) => T);
 
 /** The side panels over the chat. */
-type Panel = "accounts" | "library" | "goals" | "feed";
+type Panel = "accounts" | "library" | "goals" | "feed" | "ideas";
 const PANEL_LABEL: Record<Panel, string> = {
   accounts: "Accounts",
   feed: "Feed",
   library: "Library",
   goals: "Goals",
+  ideas: "Ideas",
 };
 
 /** Waits before opening the live event stream again. */
@@ -147,6 +151,8 @@ export function App({
     PlaybooksClient &
     SpendingClient &
     FeedClient &
+    IdeasClient &
+    Pick<ChatsClient, "mainChat"> &
     VoiceClient &
     UpdateClient;
 }) {
@@ -193,7 +199,7 @@ export function App({
   // The chats the user left, newest last, so Back reaches each one and the draft left there:
   // the web app has no chat list, and a chat without a feed item has no other way back.
   const [trail, setTrail] = useState<string[]>([]);
-  const leave = (open: () => Promise<void>) => {
+  const leave = (open: () => Promise<unknown>) => {
     if (here) setTrail((left) => [...left, here]);
     void open();
   };
@@ -401,6 +407,29 @@ export function App({
           <button
             type="button"
             className="ghost"
+            disabled={busy}
+            onClick={() => leave(async () => openChat(await client.mainChat()))}
+            aria-label="Main chat"
+          >
+            <span className="wide">Main</span>
+            <span className="narrow" aria-hidden="true">
+              ⌂
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setPanel("ideas")}
+            aria-label="Ideas"
+          >
+            <span className="wide">Ideas</span>
+            <span className="narrow" aria-hidden="true">
+              ✦
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ghost"
             onClick={() => setPanel("goals")}
             aria-label="Goals"
           >
@@ -451,6 +480,20 @@ export function App({
           )}
           {panel === "library" && <Library client={client} />}
           {panel === "goals" && <Goals client={client} />}
+          {panel === "ideas" && (
+            <Ideas
+              client={client}
+              onStart={(idea) => {
+                setPanel(null);
+                // A new chat with the idea in the message box, to read, change and send.
+                leave(async () => {
+                  const id = (await newChat()) ?? "";
+                  setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
+                  composer.current?.focus();
+                });
+              }}
+            />
+          )}
         </SidePanel>
       )}
 

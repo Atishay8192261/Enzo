@@ -2,9 +2,11 @@ import type {
   AccountsClient,
   ApprovalsClient,
   ChatClient,
+  ChatsClient,
   FeedClient,
   FilesClient,
   GoalsClient,
+  IdeasClient,
   ImagesClient,
   LibraryClient,
   MediaClient,
@@ -19,6 +21,7 @@ import {
   type Conversation,
   GatewayError,
   type GatewayEvent,
+  type Idea,
   type StoredMessage,
 } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -91,8 +94,22 @@ type Client = ChatClient &
   MediaClient &
   PlaybooksClient &
   FeedClient &
+  IdeasClient &
+  Pick<ChatsClient, "mainChat"> &
   VoiceClient &
   UpdateClient;
+
+/** An idea as the gateway sends it (ADR 0059). */
+const IDEA: Idea = {
+  id: 1,
+  text: "Learn the cello",
+  why: null,
+  source: "user",
+  status: "open",
+  created_at: new Date().toISOString(),
+  closed_at: null,
+  conversation_id: null,
+};
 
 const NOTHING = {
   cost_usd: 0,
@@ -211,6 +228,14 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     goals: vi.fn(async () => ({ goals: [], file: null })),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    ideas: vi.fn(async () => []),
+    addIdea: vi.fn(async (text: string) => ({ ...IDEA, text })),
+    closeIdea: vi.fn(async (id: number, status: "started" | "dismissed") => ({
+      ...IDEA,
+      id,
+      status,
+    })),
+    mainChat: vi.fn(async () => "main-chat"),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",

@@ -55,6 +55,8 @@ export interface Conversation {
   pending_approvals?: ApprovalCard[];
   /** A reply is being written right now (another window, or one whose stream was lost). */
   running?: boolean;
+  /** The user's main chat (ADR 0059). */
+  pinned?: boolean;
 }
 
 /** One past chat in the list (#38). */
@@ -67,6 +69,21 @@ export interface ChatSummary {
   last_active: string;
   /** How many messages the user sent in it. */
   messages: number;
+  /** The user's main chat (ADR 0059): listed first, even before its first message. */
+  pinned?: boolean;
+}
+
+/** Something to do some day: the user's own idea, or Enzo's suggestion with why (ADR 0059). */
+export interface Idea {
+  id: number;
+  text: string;
+  /** Why Enzo suggests it; null for the user's own. */
+  why: string | null;
+  source: "user" | "enzo";
+  status: "open" | "started" | "dismissed";
+  created_at: string;
+  closed_at: string | null;
+  conversation_id: string | null;
 }
 
 /** One thing Enzo remembers about the user, with where it came from (spec §6.2). */
@@ -1052,13 +1069,25 @@ export class GatewayClient {
     }) as Promise<Conversation>;
   }
 
-  /** Past chats with at least one message, most recently active first (#38). */
+  /** The main chat first, then past chats with at least one message, most recently active
+   * first (#38, ADR 0059). */
   conversations(limit = 30): Promise<ChatSummary[]> {
     return this.#json("GET", `/conversations?limit=${limit}`) as Promise<ChatSummary[]>;
   }
 
   async renameConversation(id: string, title: string): Promise<void> {
     await this.#json("PATCH", `/conversations/${enc(id)}`, { title });
+  }
+
+  /** The user's main chat, made the first time it is asked for (spec §10.2, ADR 0059). */
+  async mainChat(): Promise<string> {
+    const found = (await this.#json("POST", "/conversations/main")) as { id: string };
+    return found.id;
+  }
+
+  /** Makes this chat the main one; the one before stays as an ordinary chat. */
+  async pinConversation(id: string): Promise<void> {
+    await this.#json("PUT", `/conversations/${enc(id)}/pin`);
   }
 
   /** Moves a chat to the trash: out of the list, never destroyed. */
@@ -1262,6 +1291,21 @@ export class GatewayClient {
   /** Open goals (due soonest first), or closed ones (done and given up, newest first). */
   goals(which: "open" | "closed" = "open"): Promise<GoalList> {
     return this.#json("GET", `/goals?which=${which}`) as Promise<GoalList>;
+  }
+
+  /** Open ideas (newest first), or started and dismissed ones (ADR 0059). */
+  ideas(which: "open" | "closed" = "open"): Promise<Idea[]> {
+    return this.#json("GET", `/ideas?which=${which}`) as Promise<Idea[]>;
+  }
+
+  /** Keeps the user's own idea. */
+  addIdea(text: string): Promise<Idea> {
+    return this.#json("POST", "/ideas", { text }) as Promise<Idea>;
+  }
+
+  /** Started (the user is doing it now) or dismissed (no longer wanted). */
+  closeIdea(id: number, status: "started" | "dismissed"): Promise<Idea> {
+    return this.#json("PATCH", `/ideas/${id}`, { status }) as Promise<Idea>;
   }
 
   /** What images and videos cost today, the daily limit, and what was made (ADR 0045). */
