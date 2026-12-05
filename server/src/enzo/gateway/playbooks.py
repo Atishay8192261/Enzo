@@ -97,7 +97,7 @@ def playbook_routes(auth: params.Depends) -> APIRouter:
         return _text(books, name)
 
     @router.post("/{name}/open")
-    async def open_in_editor(name: str, request: Request) -> Opened:
+    async def open_file(name: str, request: Request) -> Opened:
         """The user's own file (made from the built-in one first), opened in the computer's
         editor for text files when there is one."""
         books = _playbooks(request)
@@ -106,7 +106,7 @@ def playbook_routes(auth: params.Depends) -> APIRouter:
         except PlaybookError as exc:
             raise HTTPException(404, str(exc)) from exc
         books.refresh(request.app.state.service.registry)
-        return Opened(location=shown(path), opened=await _open(str(path)))
+        return Opened(location=shown(path), opened=await open_in_editor(str(path)))
 
     @router.delete("/{name}", status_code=204)
     async def delete(name: str, request: Request, seen: str | None = None) -> None:
@@ -140,7 +140,7 @@ def _out(e: Entry) -> PlaybookOut:
     )
 
 
-async def _open(path: str) -> bool:
+async def open_in_editor(path: str) -> bool:
     """macOS: the default text editor (``open -t``); Linux: ``xdg-open``. No editor: False."""
     if os.environ.get("ENZO_NO_EDITOR"):
         return False

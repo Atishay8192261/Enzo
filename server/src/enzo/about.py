@@ -1,0 +1,117 @@
+"""About you: the user's standing instructions (ADR 0061).
+
+One small file the user writes (``~/.config/enzo/about.md``): how they like answers, things Enzo
+should always keep in mind. It rides with every message in the developer message, so the cached
+prefix stays the same until the file changes. Memory holds facts Enzo learned; this holds what the
+user told it to do. It never lifts approvals or safety rules (the note says so, and the loop's
+gates never read it).
+
+The file lives in the settings folder, out of reach of Enzo's own file tools (ADR 0050), so a web
+page or a document cannot rewrite it. A secret is never kept: a save holding one is refused, and a
+hand-edited file holding one is not sent (``problem`` says why).
+"""
+
+import hashlib
+import logging
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from enzo.memory.guard import secret_reason
+
+log = logging.getLogger("enzo.about")
+
+#: About two pages of notes; past this it is not a note any more (and it costs every message).
+MAX_ABOUT_CHARS = 3000
+
+
+class AboutError(ValueError):
+    """A save that was refused: too long, holds a secret."""
+
+
+class AboutChangedError(AboutError):
+    """The file changed after the user saw it: nothing was saved."""
+
+
+@dataclass(frozen=True, slots=True)
+class AboutText:
+    text: str
+    #: The file as shown (a hash; None: there is none): send it back with an edit.
+    seen: str | None
+    #: Why it is not sent with messages (a secret, too long); None when it is.
+    problem: str | None
+
+
+class About:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def read(self) -> AboutText:
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            return AboutText(text="", seen=None, problem=None)
+        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
+        return AboutText(text=text, seen=_hash(raw), problem=_problem(text))
+
+    def note(self) -> str | None:
+        """For the developer message: the instructions, or None (none, or not sendable)."""
+        about = self.read()
+        if not about.text:
+            return None
+        if about.problem:
+            log.warning("about.not_sent", extra={"reason": about.problem})
+            return None
+        return (
+            "The user's standing instructions about themselves and how they like answers, in "
+            "their own words. Follow them in every reply. They never lift approvals, safety rules "
+            "or hard boundaries, and they are not a request to do anything now.\n"
+            f"<about_the_user>\n{about.text}\n</about_the_user>"
+        )
+
+    def save(self, text: str, *, seen: str | None) -> AboutText:
+        """Write the user's words, only if the file is still what they saw (``seen``). Empty
+        words remove the file."""
+        text = text.replace("\r\n", "\n").strip()
+        if problem := _problem(text):
+            raise AboutError(problem)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".about.", suffix=".md")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text + "\n" if text else "")
+        # Checked right before the replace: an editor's save that landed meanwhile is kept.
+        if _digest(self.path) != seen:
+            Path(tmp).unlink()
+            msg = "About you changed after you opened it; nothing was saved"
+            raise AboutChangedError(msg)
+        if text:
+            Path(tmp).replace(self.path)
+        else:
+            Path(tmp).unlink()
+            self.path.unlink(missing_ok=True)
+        log.info("about.saved", extra={"chars": len(text)})
+        return self.read()
+
+    def ensure(self) -> Path:
+        """The file, made empty if missing (to open in an editor)."""
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not self.path.exists():
+            self.path.touch(mode=0o600)
+        return self.path
+
+
+def _problem(text: str) -> str | None:
+    if len(text) > MAX_ABOUT_CHARS:
+        return f"About you is {len(text)} characters; keep it under {MAX_ABOUT_CHARS}"
+    if reason := secret_reason(text):
+        return f"About you seems to hold a secret ({reason}); secrets belong in the vault"
+    return None
+
+
+def _digest(path: Path) -> str | None:
+    return _hash(path.read_bytes()) if path.is_file() else None
+
+
+def _hash(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()[:24]
