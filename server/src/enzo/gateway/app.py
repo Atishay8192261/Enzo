@@ -52,6 +52,7 @@ from enzo.gateway.firstrun import setup_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
+from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
 from enzo.gateway.media import build_media, media_routes
@@ -72,6 +73,8 @@ from enzo.hooks.sources import Sources
 from enzo.hooks.store import Hooks
 from enzo.hooks.tools import watch_tools
 from enzo.hooks.watcher import Watcher
+from enzo.ideas import Ideas
+from enzo.ideas.tools import idea_tools
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.library import KeepDelivered, Library
@@ -216,6 +219,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(privacy_routes(auth))
     app.include_router(project_routes(auth))
     app.include_router(goal_routes(auth))
+    app.include_router(idea_routes(auth))
     app.include_router(people_routes(auth))
     app.include_router(scheduled_routes(auth))
     app.include_router(helper_routes(auth))
@@ -341,7 +345,7 @@ def _surfaces(
     service: ConversationService, store: Store, cfg: Settings, images: ImageStore
 ) -> None:
     """The Library, documents, other chats and cards (spec §7.2.2, §10.2, §10.3; ADR 0042),
-    and Word and PDF documents (ADR 0044): one "documents" toolbox."""
+    Word and PDF documents (ADR 0044): one "documents" toolbox; and Ideas (ADR 0059)."""
     # Its documents are searched by meaning too (ADR 0047).
     library = Library(store.engine, cfg.workspace_dir, index=service.index)
     service.library = library
@@ -350,9 +354,12 @@ def _surfaces(
     # The user's own playbooks over the built-in ones, and learning new ones (ADR 0050).
     service.playbooks = playbooks = Playbooks(cfg.config_dir / "skills")
     playbooks.refresh(service.registry)
-    service.add_message_notes(Coach(store, playbooks, service.registry).note)
+    # Things to do some day: the user's own, and Enzo's suggestions with why (ADR 0059).
+    service.ideas = ideas = Ideas(store.engine)
+    service.add_message_notes(Coach(store, playbooks, service.registry, ideas).note)
     for t in [
         *in_toolbox("playbooks", playbook_tools(playbooks, service.registry)),
+        *in_toolbox("ideas", idea_tools(ideas)),
         *in_toolbox(
             "documents", document_tools(cfg.workspace_dir, library, private=(cfg.config_dir,))
         ),

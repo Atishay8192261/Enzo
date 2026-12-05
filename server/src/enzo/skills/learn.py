@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.ideas import Ideas
 from enzo.skills import Skill
 from enzo.skills.user import Playbooks
 from enzo.store.repository import Store
@@ -73,10 +74,18 @@ def covered(ask: frozenset[str], skills: Sequence[Skill]) -> Skill | None:
 class Coach:
     """Notes that let the brain offer a playbook, or a change to one (never saves anything)."""
 
-    def __init__(self, store: Store, playbooks: Playbooks, registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        store: Store,
+        playbooks: Playbooks,
+        registry: ToolRegistry,
+        ideas: Ideas | None = None,
+    ) -> None:
         self.store = store
         self.playbooks = playbooks
         self.registry = registry
+        #: Where a suggested playbook is kept until the user takes it or says no (ADR 0059).
+        self.ideas = ideas
 
     async def note(
         self, text: str, history: Sequence[Message], origin: str, now: datetime | None = None
@@ -104,6 +113,16 @@ class Coach:
         first = min(at for at, _ in past)
         if await self.store.asked_since("save_playbook", first):
             return None  # offered already for these asks: once is enough
+        if self.ideas is not None:
+            if any(similar(ask, words(a)) for a in await self.ideas.asks()):
+                return None  # suggested already: waiting in Ideas, started or said no to
+            days = ", ".join(f"{at:%a} {at.date().isoformat()}" for at, _ in sorted(past)[-3:])
+            await self.ideas.add(
+                f"Make a playbook for “{_clip(text, 60)}”",
+                "enzo",
+                why=f"You asked for this {len(past) + 1} times (before: {days}).",
+                ask=text,
+            )
         earlier = "; ".join(
             f"“{_clip(said)}” on {at.date().isoformat()} ({at.strftime('%A')})"
             for at, said in sorted(past)[-3:]
@@ -112,7 +131,8 @@ class Coach:
             f"The user has asked for this kind of thing {len(past) + 1} times now (earlier: "
             f"{earlier}). Do what they ask first. Then, in your reply, offer to save the steps "
             "as a playbook so it goes the same way every time (say when they usually ask, if "
-            "the days show a routine). If they want it, load the playbooks toolbox and call "
+            "the days show a routine; the offer also waits in their Ideas). If they want it, "
+            "load the playbooks toolbox and call "
             "save_playbook with a short name and the whole file: 'title:' and 'when:' lines, a "
             "'---' line, '## Steps' (numbered), '## Check before saying it is done' and "
             "'## Present'. The user approves the exact file on a card; never save without it."
