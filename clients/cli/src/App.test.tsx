@@ -12,6 +12,7 @@ import {
   enter,
   events,
   fakeClient,
+  gone,
   lines,
   memory,
   paste,
@@ -331,7 +332,7 @@ describe("a chat in the terminal", () => {
     expect(frame).toContain("Message Enzo"); // ready to type again
   });
 
-  it("keeps what is typed while a reply streams, and never loses it (#35)", async () => {
+  it("a message sent while a reply streams waits above the input, then goes (ADR 0060)", async () => {
     let finish = () => {};
     const send = sender(() =>
       (async function* () {
@@ -345,21 +346,16 @@ describe("a chat in the terminal", () => {
     await using s = await screen(fakeClient({ send }));
     await enter(s, "first");
     await until(s, "Working on it");
-    await type(s, "second"); // the input stays focused while Enzo writes
-    await act(async () => {
-      s.mockInput.pressEnter();
-    });
-    const frame = await until(s, "Enzo is still replying");
-    expect(frame).toContain("❯ second"); // kept, not sent and not thrown away
-    expect(send).toHaveBeenCalledTimes(1);
+    await enter(s, "second"); // the input stays focused while Enzo writes
+    await enter(s, "and third");
+    const frame = await until(s, "Waiting to send: second…");
+    expect(frame).toContain("esc stops Enzo and sends it now");
+    expect(send).toHaveBeenCalledTimes(1); // not while the reply runs
     finish();
-    await until(s, "└ claude-sonnet-5-5");
-    await act(async () => {
-      s.mockInput.pressEnter();
-    });
+    await gone(s, "Waiting to send");
     await until(s, /you[\s\S]*you/);
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]?.[1]).toBe("second");
+    expect(send.mock.calls[1]?.[1]).toBe("second\n\nand third"); // one message, in order
   });
 });
 

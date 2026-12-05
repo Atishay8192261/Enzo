@@ -7,7 +7,7 @@ import {
   GatewayUnreachableError,
   type Usage,
 } from "@enzo/sdk";
-import { type Dispatch, useCallback, useEffect, useReducer, useRef } from "react";
+import { type Dispatch, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   type ChatAction,
   type ChatClient,
@@ -188,6 +188,13 @@ export interface ChatOptions {
 
 export const HEALTH_EVERY_MS = 3000;
 
+/** A message typed while Enzo replies (ADR 0060): it goes when the reply ends. */
+export interface Queued {
+  text: string;
+  /** Ids of images kept with `uploadImage`, in order. */
+  images: string[];
+}
+
 export function useChat(
   client: ChatClient,
   memory: ConversationMemory,
@@ -266,6 +273,46 @@ export function useChat(
     },
     [client, memory, connected, state.conversationId, state.brain, device],
   );
+
+  // Messages typed while a reply runs wait here, one per chat, and go as one message when the
+  // reply ends and no card waits for an answer (ADR 0060). Stop ends the reply, so they go then.
+  const [queue, setQueue] = useState<Record<string, Queued>>({});
+  const here = state.conversationId;
+  const queued = here ? (queue[here] ?? null) : null;
+
+  /** Send now, or, while Enzo replies in this chat, after the reply (added to what waits). */
+  const sendOrQueue = useCallback(
+    (text: string, images: string[] = []) => {
+      const id = state.conversationId;
+      if (!id || state.status !== "streaming") return void send(text, images);
+      setQueue((all) => {
+        const was = all[id];
+        const next = was
+          ? {
+              text: [was.text, text].filter(Boolean).join("\n\n"),
+              images: [...was.images, ...images],
+            }
+          : { text, images };
+        return { ...all, [id]: next };
+      });
+    },
+    [send, state.conversationId, state.status],
+  );
+
+  /** Take back what waits in this chat (to edit it); null when nothing does. */
+  const unqueue = useCallback((): Queued | null => {
+    if (!here || !queue[here]) return null;
+    const taken = queue[here];
+    setQueue(({ [here]: _, ...rest }) => rest);
+    return taken;
+  }, [here, queue]);
+
+  useEffect(() => {
+    if (!here || !queued || state.status !== "ready" || !state.online) return;
+    if (state.approvals.length > 0) return; // the card first: the answer may change things
+    setQueue(({ [here]: _, ...rest }) => rest);
+    void send(queued.text, queued.images);
+  }, [here, queued, state.status, state.online, state.approvals.length, send]);
 
   /** Send the last message that did not go through again (/retry, #44). False: there is none. */
   const resend = useCallback(async (): Promise<boolean> => {
@@ -439,7 +486,13 @@ export function useChat(
     reminded,
     refresh,
     stop,
+    queued,
+    sendOrQueue,
+    unqueue,
   } satisfies {
+    queued: Queued | null;
+    sendOrQueue: (text: string, images?: string[]) => void;
+    unqueue: () => Queued | null;
     refresh: () => Promise<void>;
     renamed: (title: string) => void;
     reminded: (event: GatewayEvent) => void;

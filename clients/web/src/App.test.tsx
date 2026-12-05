@@ -22,6 +22,7 @@ import {
   GatewayError,
   type GatewayEvent,
   type Idea,
+  type Playbook,
   type StoredMessage,
 } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -914,5 +915,110 @@ describe("images in the web app (#53, ADR 0033)", () => {
       expect(screen.queryByRole("region", { name: "Approved for this session" })).toBeNull(),
     );
     expect(revokeSessionApproval).toHaveBeenCalledWith("c1", "rule_1");
+  });
+});
+
+describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)", () => {
+  const finished = (text: string): AgentEvent => ({
+    type: "done",
+    stop: "final_answer",
+    text,
+    steps: 1,
+    cost_usd: null,
+    brain: "claude-opus",
+    model: "m",
+    failure: null,
+    plan: false,
+    usage: NO_USAGE,
+  });
+  /** The first reply streams a word and waits for `release`; later ones answer at once. */
+  function held() {
+    let release: (text: string) => void = () => {};
+    const send = vi.fn((_id: string, text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        if (send.mock.calls.length > 1) return yield finished(`Done: ${text}`);
+        yield { type: "text", text: "Working on it" };
+        yield finished(await new Promise<string>((r) => (release = r)));
+      })(),
+    );
+    return { send, release: (text: string) => release(text) };
+  }
+  const typeAndEnter = async (text: string) => {
+    const box = await screen.findByLabelText("Message");
+    fireEvent.change(box, { target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+  };
+
+  it("waits while Enzo writes, then goes as one message", async () => {
+    const { send, release } = held();
+    render(<App client={fakeClient({ send })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    await typeAndEnter("second");
+    await typeAndEnter("and third");
+    const waiting = await screen.findByRole("status");
+    expect(waiting.textContent).toContain("Waiting to send: second\n\nand third");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(send).toHaveBeenCalledTimes(1);
+    release("Working on it, done.");
+    expect(await screen.findByText(/Done: second/)).toBeDefined();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]?.[1]).toBe("second\n\nand third"); // one message, in order
+    expect(screen.queryByText(/Waiting to send/)).toBeNull();
+  });
+
+  it("Edit takes it back into the box; Send now stops Enzo and sends it", async () => {
+    const { send, release } = held();
+    const stop = vi.fn(async () => {
+      release("Stopped.");
+      return true;
+    });
+    render(<App client={fakeClient({ send, stop })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    await typeAndEnter("shorter please");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("shorter please");
+    expect(screen.queryByText(/Waiting to send/)).toBeNull();
+    await typeAndEnter("shorter please!");
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(stop).toHaveBeenCalledWith("c1");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("shorter please!");
+  });
+
+  it("lists playbooks for /, Tab completes one, and it is sent as typed", async () => {
+    const book = (name: string, title: string | null): Playbook => ({
+      name,
+      title,
+      when: "x",
+      source: "yours",
+      replaces_builtin: false,
+      location: null,
+      problem: title ? null : "no --- line",
+    });
+    const playbooks = vi.fn(async () => ({
+      folder: "~/x",
+      playbooks: [book("weekly-digest", "Weekly inbox digest"), book("weekly-broken", null)],
+    }));
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Here is your digest.");
+      })(),
+    );
+    render(<App client={fakeClient({ send, playbooks })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(playbooks).toHaveBeenCalled());
+    fireEvent.change(box, { target: { value: "/week" } });
+    const list = await screen.findByRole("list", { name: "Playbooks" });
+    expect(list.textContent).toContain("/weekly-digest");
+    expect(list.textContent).toContain("Weekly inbox digest");
+    expect(list.textContent).not.toContain("weekly-broken"); // a file that does not load
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(box.value).toBe("/weekly-digest ");
+    expect(screen.queryByRole("list", { name: "Playbooks" })).toBeNull();
+    await typeAndEnter("/weekly-digest this week");
+    await screen.findByText("Here is your digest.");
+    expect(send.mock.calls[0]?.[1]).toBe("/weekly-digest this week");
   });
 });

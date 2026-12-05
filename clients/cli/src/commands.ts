@@ -320,7 +320,7 @@ export function signedOut(provider: string, out: Disconnected): Reply {
   );
 }
 
-const COMMANDS: Record<string, Command> = {
+export const COMMANDS: Record<string, Command> = {
   "/login": {
     usage: "/login [provider|chatgpt]",
     summary: "your ChatGPT plan, Google, or a key (hidden)",
