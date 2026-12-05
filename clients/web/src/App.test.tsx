@@ -977,8 +977,12 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     await typeAndEnter("first");
     await screen.findByText("Working on it");
     await typeAndEnter("shorter please");
+    // A draft started meanwhile is kept, after the waiting words.
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "and fun" } });
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("shorter please");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+      "shorter please\n\nand fun",
+    );
     expect(screen.queryByText(/Waiting to send/)).toBeNull();
     await typeAndEnter("shorter please!");
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));

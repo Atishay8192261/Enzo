@@ -63,6 +63,13 @@ def compose_prompt(
     return prompt
 
 
+def context_part(message: Message) -> str | None:
+    """The context a user message was sent with (``[sent …]``, ``service._user_message``): the
+    first text after the user's words and images. Memory and notes ride after it as their own
+    parts, so it is not always the last one; the user's own words are never read as it."""
+    return next((p.text for p in message.parts[1:] if isinstance(p, TextPart)), None)
+
+
 def render_memory(memory: Sequence[MemorySnippet]) -> str:
     lines = [
         f"- {f'#{m.id} ' if m.id else ''}{m.text} "

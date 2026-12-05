@@ -733,7 +733,8 @@ export function App({
                   className="ghost"
                   onClick={() => {
                     const back = unqueue();
-                    if (back) setText(back.text);
+                    // A draft typed meanwhile is kept, after the waiting words.
+                    if (back) setText((draft) => [back.text, draft].filter(Boolean).join("\n\n"));
                     composer.current?.focus();
                   }}
                 >

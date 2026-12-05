@@ -21,8 +21,9 @@ OpenClaw (`/queue`) and Codex let a message wait and go next.
    nothing. The playbook's steps ride in the message's context part (`run_note`), so they are followed without relying
    on a `use_skill` call; the user's words stay as typed. Only the user's own messages run one.
 2. **The coach treats a run as following that playbook:** a correction in the next message offers to change it
-   (`last_playbook` reads the run's mark from the context part, never from the user's words), and a run never counts
-   as a repeated ask (no "make a playbook" suggestion for something that already is one).
+   (`last_playbook` reads the run's mark from the context part, `enzo.agent.prompt.context_part`, never from the
+   user's words; memory and notes ride after that part), and a run, now or earlier, never
+   counts as a repeated ask (no "make a playbook" suggestion for something that already is one).
 3. **Apps.** Terminal: playbooks follow the commands in the `/` popup (`/name …`, "playbook: title"); the app's own
    commands win a name clash, and a playbook file that does not load is not offered. Web: typing `/` lists matching
    playbooks above the box; Tab or a click completes the name. Both re-read the list after each reply (a reply may
@@ -31,7 +32,10 @@ OpenClaw (`/queue`) and Codex let a message wait and go next.
    ("Waiting to send"). More messages join it, separated by a blank line, and go as one message when the reply ends.
    It waits for an open approval card too: the answer may change what the user wants. ↑ (terminal) or Edit (web) takes
    it back into the box; Esc (terminal) or Send now (web) stops the reply, and it goes at once. A waiting message with
-   images cannot be taken back to edit (the box holds only words); it can still be sent at once.
+   images cannot be taken back to edit (the box holds only words); it can still be sent at once. Edit on the web puts it
+   before anything typed in the box meanwhile, never over it. A waiting message stays with its chat: if the user opens
+   another chat, it shows again and goes when they come back (if that reply is still being written then, it shows as
+   not sent, to send again); it is never sent from a chat that is not on screen.
 5. **No steering of a running step.** Codex can put a message into the model's next step mid-turn. In Enzo every user
    message starts a turn (compaction cuts, per-turn usage, the coach), and a user message between a tool result and the
    next model call is not equally safe on all four providers (Claude's thinking prefix in particular). Stop-and-send
