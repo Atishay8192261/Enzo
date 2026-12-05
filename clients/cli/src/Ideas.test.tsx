@@ -6,6 +6,7 @@ import {
   enter,
   fakeClient,
   idea,
+  memory,
   press,
   screen,
   settle,
@@ -124,5 +125,45 @@ describe("the main chat in the terminal (spec §10.2, ADR 0059)", () => {
     const list = await until(s, "★ Main chat");
     expect(list).toContain("main chat · ");
     await settle(s);
+  });
+
+  it("shows a long idea whole before you pick what to do with it", async () => {
+    const long = idea({
+      id: 7,
+      text: "Learn to make sourdough with a starter from scratch, then bake a loaf every Sunday for the family lunch at noon",
+    });
+    await using s = await screen(fakeClient({ ideas: async () => [long] }), { width: 120 });
+    await enter(s, "/ideas");
+    await until(s, "Your ideas: pick one");
+    await press(s, "RETURN");
+    const item = await until(s, "What to do with it?");
+    expect(item).toContain("for the family lunch at noon"); // the end, which the list row cuts
+  });
+
+  it("keeps the idea open when its new chat can't be made", async () => {
+    const closeIdea = mock(async (_id: number, status: "started" | "dismissed") =>
+      idea({ ...MINE, status }),
+    );
+    const createConversation = mock(async () => {
+      throw new Error("offline");
+    });
+    await using s = await screen(
+      fakeClient({
+        ideas: async () => [MINE],
+        closeIdea,
+        createConversation,
+        conversation: async () => ({ ...CONVERSATION, id: "c-old" }),
+      }),
+      { width: 120, memory: memory("c-old"), start: "last" },
+    );
+    await settle(s, 300);
+    await enter(s, "/ideas");
+    await until(s, "Your ideas: pick one");
+    await press(s, "RETURN");
+    await until(s, "What to do with it?");
+    await press(s, "RETURN"); // Start it
+    await until(s, "Couldn't open a new chat, so the idea stays in /ideas");
+    expect(createConversation).toHaveBeenCalled();
+    expect(closeIdea).not.toHaveBeenCalled();
   });
 });

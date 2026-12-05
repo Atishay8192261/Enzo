@@ -117,18 +117,24 @@ class Store:
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
         return ConversationInfo(row.id, kind, row.title, row.brain, row.created_at, row.pinned)
 
-    async def chats(self, limit: int = 30) -> list[ChatSummary]:
-        """The main chat first, then chats with at least one message, most recently active
-        first; the trash is left out."""
+    async def chats(self, limit: int = 30, *, main_first: bool = False) -> list[ChatSummary]:
+        """Chats with at least one message, most recently active first; the trash is left out.
+        ``main_first`` (the apps' list): the main chat comes first, even before its first
+        message."""
         last = func.max(MessageRow.created_at)
         users = func.count(MessageRow.id).filter(MessageRow.role == "user")
+        shown = func.count(MessageRow.id) > 0
         query = (
             select(Conversation, last, users)
             .outerjoin(MessageRow, MessageRow.conversation_id == Conversation.id)
             .where(Conversation.archived_at.is_(None))
             .group_by(Conversation.id)
-            .having(or_(func.count(MessageRow.id) > 0, Conversation.pinned))
-            .order_by(Conversation.pinned.desc(), last.desc().nulls_last(), Conversation.id)
+            .having(or_(shown, Conversation.pinned) if main_first else shown)
+            .order_by(
+                *([Conversation.pinned.desc()] if main_first else []),
+                last.desc().nulls_last(),
+                Conversation.id,
+            )
             .limit(limit)
         )
         async with self._sessions() as session:

@@ -1209,6 +1209,40 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     source: "enzo",
   };
 
+  it("keeps an idea open when its new chat can't be made", async () => {
+    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => ({
+      ...IDEA,
+      id,
+      status,
+    }));
+    let made = 0;
+    const createConversation = vi.fn(async () => {
+      if (++made > 1) throw new Error("offline"); // the first chat opens; the idea's fails
+      return { id: "c-1", kind: "main" as const, title: null, brain: null };
+    });
+    render(
+      <App
+        client={client({
+          ideas: async () => [IDEA],
+          closeIdea,
+          createConversation,
+          conversation: async (id: string) => ({ id, kind: "main", title: null, brain: null }),
+        })}
+      />,
+    );
+    await screen.findByLabelText("Message");
+    fireEvent.click(screen.getByRole("button", { name: "Ideas" }));
+    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
+    expect(
+      await within(panel).findByText(
+        "Couldn't open a new chat for it, so it stays here: try again.",
+      ),
+    ).toBeTruthy();
+    expect(closeIdea).not.toHaveBeenCalled();
+    expect(within(panel).getByText(IDEA.text)).toBeTruthy();
+  });
+
   it("lists ideas with Enzo's reasons, keeps a typed one, and starting one fills a new chat's box", async () => {
     const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => ({
       ...suggested,

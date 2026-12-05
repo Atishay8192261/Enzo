@@ -321,12 +321,13 @@ export function useChat(
     }
   }, [client, state.conversationId]);
 
-  /** Start a new conversation; the old one stays saved on the gateway. */
-  /** A new chat; its id once it has one (a fresh chat gets one with its first message). */
+  /** Start a new conversation; the old one stays saved on the gateway. Resolves to the new
+   * chat's id, "" for a fresh chat (it gets an id with its first message), or null when it could
+   * not be made (the error is shown in the chat, which stays as it was). */
   const newChat = useCallback(async (): Promise<string | null> => {
     if (start === "fresh") {
       dispatch({ type: "connected", ...FRESH, brains: state.brains });
-      return null;
+      return "";
     }
     try {
       const conversation = await client.createConversation("main");

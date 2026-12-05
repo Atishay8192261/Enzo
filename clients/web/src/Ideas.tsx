@@ -12,7 +12,8 @@ export function Ideas({
   onStart,
 }: {
   client: IdeasClient;
-  onStart: (text: string) => void;
+  /** Opens a new chat with the text in its box; false when it could not be made. */
+  onStart: (text: string) => Promise<boolean>;
 }) {
   const [ideas, setIdeas] = useState<Idea[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,9 +46,13 @@ export function Ideas({
 
   const close = async (idea: Idea, status: "started" | "dismissed") => {
     try {
+      // Started only once its new chat exists: if that fails, the idea stays here.
+      if (status === "started" && !(await onStart(idea.text))) {
+        setError("Couldn't open a new chat for it, so it stays here: try again.");
+        return;
+      }
       await client.closeIdea(idea.id, status);
       setIdeas((all) => (all ?? []).filter((i) => i.id !== idea.id));
-      if (status === "started") onStart(idea.text);
     } catch (err: unknown) {
       setError(`Couldn't change it: ${why(err)}`);
     }

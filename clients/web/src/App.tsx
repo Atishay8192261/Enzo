@@ -483,14 +483,15 @@ export function App({
           {panel === "ideas" && (
             <Ideas
               client={client}
-              onStart={(idea) => {
-                setPanel(null);
+              onStart={async (idea) => {
                 // A new chat with the idea in the message box, to read, change and send.
-                leave(async () => {
-                  const id = (await newChat()) ?? "";
-                  setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
-                  composer.current?.focus();
-                });
+                const id = await newChat();
+                if (id === null) return false; // the idea stays open, to try again
+                if (here) setTrail((left) => [...left, here]);
+                setPanel(null);
+                setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
+                composer.current?.focus();
+                return true;
               }}
             />
           )}
