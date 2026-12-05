@@ -1,6 +1,6 @@
 import { reasonOf } from "@enzo/chat";
 import type { GatewayClient, UpdateStatus } from "@enzo/sdk";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** How often the app asks again while it stays open (the gateway asks PyPI at most every 12 h). */
 const CHECK_MS = 60 * 60 * 1000;
@@ -8,6 +8,13 @@ const CHECK_MS = 60 * 60 * 1000;
 const POLL_MS = 1000;
 const WAIT_MS = 3 * 60 * 1000;
 const LATER = "enzo.update.later";
+const HANDOFF = "enzo.update.handoff";
+
+/** What this tab had open and typed, kept across the reload onto the new Enzo. */
+export interface Handoff {
+  chat: string | null;
+  text: string;
+}
 
 export type UpdateClient = Pick<GatewayClient, "update" | "applyUpdate" | "health">;
 
@@ -22,13 +29,22 @@ type Step =
 export function UpdateBanner({
   client,
   reload = () => window.location.reload(),
+  leaving,
 }: {
   client: UpdateClient;
   reload?: () => void;
+  /** What to keep across the reload (this tab's chat and unsent words). */
+  leaving?: () => Handoff;
 }) {
   const [found, setFound] = useState<UpdateStatus | null>(null);
   const [later, setLater] = useState(() => remembered());
   const [step, setStep] = useState<Step>({ kind: "offer" });
+  // Read when the reload comes, so a new render never restarts the wait for the gateway.
+  const latestReload = useRef(reload);
+  latestReload.current = () => {
+    if (leaving) handOff(leaving());
+    reload();
+  };
 
   useEffect(() => {
     const check = () =>
@@ -49,7 +65,7 @@ export function UpdateBanner({
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         const health = await client.health().catch(() => null);
         if (health?.version === step.version) {
-          if (!stopped) reload();
+          if (!stopped) latestReload.current();
           return;
         }
       }
@@ -62,7 +78,7 @@ export function UpdateBanner({
     return () => {
       stopped = true;
     };
-  }, [client, step, reload]);
+  }, [client, step]);
 
   if (!found?.available || found.latest === null) return null;
   const latest = found.latest;
@@ -137,5 +153,29 @@ function remember(version: string) {
     localStorage.setItem(LATER, version);
   } catch {
     // private window: hidden for this visit only
+  }
+}
+
+function handOff(h: Handoff) {
+  try {
+    sessionStorage.setItem(HANDOFF, JSON.stringify(h));
+  } catch {
+    // storage blocked: the words are lost with the page, as on any reload
+  }
+}
+
+/** The handoff from before the reload, once (it is removed as it is read). */
+export function takeHandoff(): Handoff | null {
+  try {
+    const raw = sessionStorage.getItem(HANDOFF);
+    sessionStorage.removeItem(HANDOFF);
+    if (raw === null) return null;
+    const h = JSON.parse(raw) as Partial<Handoff>;
+    return {
+      chat: typeof h.chat === "string" && h.chat ? h.chat : null,
+      text: typeof h.text === "string" ? h.text : "",
+    };
+  } catch {
+    return null;
   }
 }

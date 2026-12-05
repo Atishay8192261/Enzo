@@ -231,11 +231,15 @@ curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh
     Later hides it until a newer release.
   - Terminal (`enzo`): the top line says "↑ Enzo X is out". Click it or type `/update` → "Installing…" →
     "Restarting…" → the app reopens in the same chat on X. `/update later` hides it.
+  - Type a few words without sending, then update (web: Update now; terminal: click the line). After the restart the
+    words are back in the box, in the same chat. With two terminal windows on different chats, the one you updated
+    from reopens its own chat.
   - Start a long reply, then press Update now: it must refuse ("busy") and install nothing.
   - Run `enzo` and `enzo web` together and update from the web: the terminal says "Enzo X is installed · /update to
     restart onto it"; `/update` restarts it.
   - Afterwards `pgrep -fl enzo` shows one gateway, and quitting every app leaves nothing running (Postgres too).
-  - Apple Silicon with an old Intel (Rosetta) install: the update moves it to native Python; doctor's Rosetta line ✓.
+  - Apple Silicon with an old Intel (Rosetta) install: the bar says to run `enzo update` once (no Update now button);
+    that moves it to native Python; doctor's Rosetta line ✓; after that the bar's button works.
   Data lives in `~/.local/share/enzo` and `~/.config/enzo`, files in `~/Enzo`.
 - `enzo logs` (#48): after a chat, it shows what Enzo did, one line per step (turn start, model
   call with tokens and time, tool call, approval wait, turn end). It must never show what you or

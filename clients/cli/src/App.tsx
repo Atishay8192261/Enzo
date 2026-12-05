@@ -90,6 +90,7 @@ import {
 } from "./images.ts";
 import { KeyPrompt } from "./KeyPrompt.tsx";
 import { downloadsDir, itemChoices, libraryChoices, openCopy, saveCopy } from "./library.ts";
+import type { Restart } from "./memory.ts";
 import { type Choice, Picker } from "./Picker.tsx";
 import { Prompt } from "./Prompt.tsx";
 import { Setup } from "./Setup.tsx";
@@ -261,6 +262,8 @@ export function App({
   downloads = downloadsDir,
   setup = "auto",
   bell = ringBell,
+  onRestart = () => {},
+  draft = "",
 }: {
   client: ChatClient &
     ApprovalsClient &
@@ -304,6 +307,11 @@ export function App({
   setup?: "auto" | "now";
   /** Rings the terminal's bell; tests pass a fake. */
   bell?: () => void;
+  /** Before restarting onto a new Enzo: hands this window's chat and unsent text to the next
+   * app (ADR 0054). */
+  onRestart?: (r: Restart) => void;
+  /** Unsent text the app before an update handed over: back in the input. */
+  draft?: string;
 }) {
   const chat = useChat(client, memory, "cli", {
     start,
@@ -325,7 +333,9 @@ export function App({
   } | null>(null);
   const [picker, setPicker] = useState<PickerKind | "palette" | null>(null);
   // Text typed into a picker that was meant for the chat goes back to the input (#93).
-  const [restore, setRestore] = useState<{ text: string } | null>(null);
+  const [restore, setRestore] = useState<{ text: string } | null>(draft ? { text: draft } : null);
+  // What the input holds right now (pastes put back), for the handoff before a restart.
+  const typed = useRef<(() => string) | null>(null);
   const [sidebar, setSidebar] = useState<boolean | null>(null); // null: by terminal width
   const [details, setDetails] = useState(true);
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
@@ -448,10 +458,18 @@ export function App({
 
   /** /update (ADR 0054): install the release shown, wait for the gateway to come back on it,
    * then end with the code that makes the launcher start the app again on the new version. */
+  const restart = () => {
+    onRestart({ chat: state.conversationId, draft: typed.current?.() ?? "" });
+    onQuit(RESTART_CODE);
+  };
   const updateEnzo = async (later: boolean, card: CardHandle): Promise<Reply> => {
-    if (restartNeeded(update, version)) {
-      card.show(`Restarting on Enzo ${update?.current}…`);
-      onQuit(RESTART_CODE);
+    if (update !== null && restartNeeded(update, version)) {
+      if (later) {
+        setLaterFor(update.current);
+        return `Hidden until Enzo starts again. /update restarts on Enzo ${update.current}.`;
+      }
+      card.show(`Restarting on Enzo ${update.current}…`);
+      restart();
       return null;
     }
     const found = await client.update();
@@ -475,7 +493,7 @@ export function App({
       await new Promise((resolve) => setTimeout(resolve, UPDATE_POLL_MS));
       const health = await client.health().catch(() => null);
       if (health?.version === done.version) {
-        onQuit(RESTART_CODE);
+        restart();
         return null;
       }
     }
@@ -1236,6 +1254,7 @@ export function App({
       onNotice={(text) => say(text)}
       restore={restore}
       onRestored={() => setRestore(null)}
+      typed={typed}
     />
   );
 

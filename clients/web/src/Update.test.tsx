@@ -2,10 +2,13 @@ import type { UpdateStatus } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UpdateBanner, type UpdateClient } from "./Update.tsx";
+import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
 
 afterEach(cleanup);
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
 
 const OUT: UpdateStatus = {
   current: "0.2.3",
@@ -47,6 +50,35 @@ describe("UpdateBanner", () => {
     await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 3000 });
   });
 
+  it("keeps this tab's chat and unsent words for the page after the reload", async () => {
+    let version = "0.2.3";
+    const client = fake(OUT, {
+      health: vi.fn(async () => ({ status: "ok" as const, version, env: "production" })),
+    });
+    let kept: unknown = "not read";
+    const reload = vi.fn(() => {
+      kept = sessionStorage.getItem("enzo.update.handoff");
+    });
+    let words = "half";
+    render(
+      <UpdateBanner
+        client={client}
+        reload={reload}
+        leaving={() => ({ chat: "c1", text: words })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Update now" }));
+    await screen.findByText("Enzo 0.3.0 is installed. Restarting…");
+    words = "half a thought"; // typed while it restarts
+    version = "0.3.0";
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 3000 });
+    expect(JSON.parse(kept as string)).toEqual({ chat: "c1", text: "half a thought" });
+    expect(takeHandoff()).toEqual({ chat: "c1", text: "half a thought" });
+    expect(takeHandoff()).toBeNull();
+    sessionStorage.setItem("enzo.update.handoff", "{not json");
+    expect(takeHandoff()).toBeNull();
+  });
+
   it("says nothing when this is the newest Enzo, or when the gateway can't tell", async () => {
     const same = fake({ ...OUT, latest: "0.2.3", available: false });
     const { container } = render(<UpdateBanner client={same} />);
@@ -74,7 +106,8 @@ describe("UpdateBanner", () => {
   });
 
   it("where it can't install, it says how instead of offering a button", async () => {
-    const how = "This is your always-on Enzo: update it from your computer (`enzo deploy update`).";
+    const how =
+      "This is your always-on Enzo: on your computer, run `enzo update`, then `enzo deploy update`.";
     const client = fake({ ...OUT, can_update: false, how });
     render(<UpdateBanner client={client} />);
     expect(await screen.findByText(how)).toBeTruthy();

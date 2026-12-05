@@ -361,6 +361,21 @@ describe("App", () => {
     vi.unstubAllGlobals();
   });
 
+  it("after an update's reload, opens this tab's chat with its unsent words (ADR 0054)", async () => {
+    const conversation = vi.fn(async (id: string) => ({ ...CONVERSATION, id }));
+    localStorage.setItem("enzo.conversation", "other-tab");
+    sessionStorage.setItem(
+      "enzo.update.handoff",
+      JSON.stringify({ chat: "mine", text: "half a thought" }),
+    );
+    render(<App client={fakeClient({ conversation })} />);
+    const box = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("mine"));
+    expect(conversation).not.toHaveBeenCalledWith("other-tab");
+    await waitFor(() => expect(box.value).toBe("half a thought"));
+    expect(sessionStorage.getItem("enzo.update.handoff")).toBeNull(); // once
+  });
+
   it("says plainly when a file could not be saved", async () => {
     const client = fakeClient({
       file: vi.fn(async () => {

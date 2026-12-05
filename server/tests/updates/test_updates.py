@@ -3,6 +3,7 @@ click, refused when it would stop work or install something the user did not see
 
 import asyncio
 import json
+import subprocess
 import time
 from pathlib import Path
 from typing import cast
@@ -141,7 +142,7 @@ async def test_a_check_is_kept_for_twelve_hours(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("where", "argv", "restart", "how"),
     [
-        ("always_on", ["uv"], True, "always-on Enzo: update it from your computer"),
+        ("always_on", ["uv"], True, "run `enzo update`, then `enzo deploy update`"),
         ("copy", None, True, "wasn't installed by the install command"),
         ("by hand", ["uv"], False, "Run `enzo update`, then start Enzo again."),
     ],
@@ -171,17 +172,17 @@ async def test_where_the_apps_cannot_update_they_say_how(
     assert how in refused.json()["detail"]
 
 
-def _never() -> updates.Upgraded:
+def _never(_version: str) -> updates.Upgraded:
     raise AssertionError("nothing may be installed here")
 
 
 async def test_update_installs_what_the_user_saw_then_restarts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: None
 ) -> None:
-    ran: list[bool] = []
+    ran: list[str] = []
 
-    def upgrade() -> updates.Upgraded:
-        ran.append(True)
+    def upgrade(version: str) -> updates.Upgraded:
+        ran.append(version)
         return updates.Upgraded(ok=True, version=NEWER, output="Updated enzo-agent")
 
     monkeypatch.setattr(updates, "upgrade", upgrade)
@@ -190,7 +191,7 @@ async def test_update_installs_what_the_user_saw_then_restarts(
         done = await c.post("/update", json={"version": NEWER})
     assert done.status_code == 200, done.text
     assert done.json() == {"version": NEWER, "restarting": True}
-    assert (ran, rig.restarts) == ([True], 1)
+    assert (ran, rig.restarts) == ([NEWER], 1)
 
 
 async def test_a_turn_that_started_during_the_install_ends_before_the_restart(
@@ -199,7 +200,7 @@ async def test_a_turn_that_started_during_the_install_ends_before_the_restart(
     rig = Rig(tmp_path, Index())
     monkeypatch.setattr(gateway_updates, "IDLE_POLL_S", 0.01)
 
-    def upgrade() -> updates.Upgraded:
+    def upgrade(_version: str) -> updates.Upgraded:
         rig.service.busy = True  # the user sent a message meanwhile
         return updates.Upgraded(ok=True, version=NEWER, output="")
 
@@ -218,6 +219,85 @@ async def test_a_turn_that_started_during_the_install_ends_before_the_restart(
     assert done.json()["restarting"] is True
     assert seen == [0]
     assert rig.restarts == 1
+
+
+class Runner:
+    def __init__(self) -> None:
+        self.running = False
+
+    def busy(self) -> bool:
+        return self.running
+
+
+class Background:
+    """Background work a restart would cut short: a daily brief, a scheduled task, a watch."""
+
+    def __init__(self) -> None:
+        self.runner = Runner()
+
+
+async def test_background_work_holds_the_update_and_the_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: None
+) -> None:
+    rig = Rig(tmp_path, Index())
+    rig.app.state.background = background = Background()
+    monkeypatch.setattr(gateway_updates, "IDLE_POLL_S", 0.01)
+    background.runner.running = True  # a daily brief is reading the calendar
+    monkeypatch.setattr(updates, "upgrade", _never)
+    async with rig.client() as c:
+        refused = await c.post("/update", json={"version": NEWER})
+    assert refused.status_code == 409
+
+    def upgrade(_version: str) -> updates.Upgraded:
+        background.runner.running = True  # a brief started while it installed
+        return updates.Upgraded(ok=True, version=NEWER, output="")
+
+    background.runner.running = False
+    monkeypatch.setattr(updates, "upgrade", upgrade)
+    seen: list[int] = []
+
+    async def brief_ends() -> None:
+        await asyncio.sleep(0.3)
+        seen.append(rig.restarts)
+        background.runner.running = False
+
+    async with rig.client() as c:
+        ending = asyncio.create_task(brief_ends())
+        assert (await c.post("/update", json={"version": NEWER})).status_code == 200
+        await ending
+    assert (seen, rig.restarts) == ([0], 1)
+
+
+def test_the_install_is_pinned_to_the_version_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(
+        updates, "upgrade_argv", lambda: ["/bin/uv", "tool", "upgrade", "enzo-agent"]
+    )
+    monkeypatch.setattr(rosetta, "under_rosetta", lambda: False)
+    monkeypatch.setattr("enzo.updates.subprocess.run", run)
+    monkeypatch.setattr(updates, "installed_version", lambda: "0.3.0")
+    done = updates.upgrade("0.3.0")
+    assert ran == [["/bin/uv", "tool", "upgrade", "enzo-agent==0.3.0"]]
+    assert (done.ok, done.version) == (True, "0.3.0")
+    # A Rosetta install moves with `enzo update` (a reinstall, which would keep a pin).
+    monkeypatch.setattr(rosetta, "under_rosetta", lambda: True)
+    assert updates.upgrade("0.3.0").ok is False
+    assert len(ran) == 1
+
+
+async def test_under_rosetta_the_apps_say_to_run_enzo_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: None
+) -> None:
+    monkeypatch.setattr(rosetta, "under_rosetta", lambda: True)
+    async with Rig(tmp_path, Index()).client() as c:
+        found = (await c.get("/update")).json()
+    assert found["can_update"] is False
+    assert "Run `enzo update` once" in found["how"]
 
 
 async def test_update_is_refused_unless_it_is_the_release_shown_and_enzo_is_idle(
@@ -250,7 +330,9 @@ async def test_a_failed_install_says_why_and_keeps_running(
 ) -> None:
     output = "\n".join(f"line {n}" for n in range(9)) + "\nerror: no space left on device"
     monkeypatch.setattr(
-        updates, "upgrade", lambda: updates.Upgraded(ok=False, version=__version__, output=output)
+        updates,
+        "upgrade",
+        lambda _v: updates.Upgraded(ok=False, version=__version__, output=output),
     )
     rig = Rig(tmp_path, Index())
     async with rig.client() as c:
@@ -267,7 +349,7 @@ async def test_an_install_that_changed_nothing_does_not_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: None
 ) -> None:
     monkeypatch.setattr(
-        updates, "upgrade", lambda: updates.Upgraded(ok=True, version=__version__, output="")
+        updates, "upgrade", lambda _v: updates.Upgraded(ok=True, version=__version__, output="")
     )
     rig = Rig(tmp_path, Index())
     async with rig.client() as c:

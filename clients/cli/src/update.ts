@@ -12,8 +12,8 @@ export function restartNeeded(found: UpdateStatus | null, version: string): bool
   return found !== null && version !== "dev" && newer(found.current, version);
 }
 
-/** The line across the top of the app, or null for none. `hidden`: the release put off with
- * `/update later` (until the app starts again). */
+/** The line across the top of the app, or null for none. `hidden`: the release (or the restart
+ * onto an installed one) put off with `/update later`, until the app starts again. */
 export function updateLine(
   found: UpdateStatus | null,
   version: string,
@@ -21,7 +21,9 @@ export function updateLine(
 ): string | null {
   if (found === null) return null;
   if (restartNeeded(found, version))
-    return `↑ Enzo ${found.current} is installed · click or /update to restart onto it`;
+    return hidden === found.current
+      ? null
+      : `↑ Enzo ${found.current} is installed · click or /update to restart onto it`;
   if (!found.available || found.latest === null || hidden === found.latest) return null;
   const out = `↑ Enzo ${found.latest} is out (you have ${found.current})`;
   return found.can_update ? `${out} · click or /update to install` : `${out} · /update says how`;

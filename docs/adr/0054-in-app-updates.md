@@ -19,13 +19,20 @@ so once new code is on disk a running gateway must restart straight away, or old
 2. **One click installs exactly what was shown.** `POST /update {version}` takes JSON only, so a web page cannot send
    it unasked (CORS-simple bodies are refused). It refuses (409):
    - a version other than the newest;
-   - while any turn runs (`ConversationService.working()`), since a restart would cut it;
+   - while any turn runs (`ConversationService.working()`) or any background work does (`Runner.busy()`:
+     scheduled tasks, helpers, workflows, the daily brief, watches), since a restart would cut it;
    - while another update is running;
    - where the apps can't install.
 
-   A failed install answers 502 with the last lines of uv's output and keeps running.
+   It installs exactly that version (`uv tool upgrade enzo-agent==X`): a release published after the banner was
+   drawn is never installed unseen. uv keeps the tool's own requirement unpinned, so the next `enzo update` still
+   moves on. A failed install answers 502 with the last lines of uv's output and keeps running. The restart waits
+   until nothing runs, including work that started during the install.
 3. **Where the apps can't install, they say how.**
-   - An always-on machine (`enzo serve --service`): `enzo deploy update` from the user's computer.
+   - An always-on machine (`enzo serve --service`): `enzo update`, then `enzo deploy update`, on the user's computer
+     (`enzo deploy update` installs the computer's own version there).
+   - A Mac running Enzo under Rosetta: `enzo update` once, which moves it to the Mac's own Python (#84); the apps
+     never install there.
    - A copy not installed by the install script (a clone; no `uv tool` environment): the install command.
    - A gateway with no restart hook (`enzo-server` by hand): `enzo update`.
 4. **The gateway restarts itself in the same process.** After answering, it stops serving, runs the exit hooks except
@@ -40,12 +47,17 @@ so once new code is on disk a running gateway must restart straight away, or old
    `bundled_db.forget_dead_users` drops gone pids at each start, under pgserver's lock.
 7. **The web app** shows a bar above the top bar: "Enzo X is out (you have Y)", What's new (the release page), Update
    now, Later. Later is remembered per release in the browser. After Update now it polls `/healthz` until the gateway
-   reports the new version, then reloads, which serves the new web app.
+   reports the new version, then reloads, which serves the new web app. Just before the reload it keeps the tab's chat
+   and unsent words in `sessionStorage` (that tab only); the page after the reload opens that chat with the words back.
+   Files attached but not sent are not kept: they would have to be uploaded again.
 8. **The terminal app** shows one line at the top: "↑ Enzo X is out (you have Y) · click or /update to install".
    - `/update` installs, waits for the new gateway, then exits with code 75.
    - The launcher (`enzo`) then `execv`s `enzo -c`. It is the same pid, so it is still counted as an app. The new
-     launcher fetches the new terminal app and reopens the last chat.
-   - `/update later` hides the line until the next start.
+     launcher fetches the new terminal app.
+   - Before exiting, the app writes `restart.json` (settings folder, 0600): its own chat and the unsent words.
+     `enzo -c` takes it once, if under 10 minutes old, and reopens that chat (not the last chat any window used)
+     with the words back in the input. A fresh chat with nothing sent reopens fresh.
+   - `/update later` hides the line until the next start, the restart line included.
    - When the gateway already runs a newer Enzo than the app (updated from the web app), the line says so and
      `/update` only restarts the app.
 
@@ -57,5 +69,7 @@ so once new code is on disk a running gateway must restart straight away, or old
   - web, with Playwright: 0.2.2 → 0.2.99, same gateway pid, page reloaded on the new code; no sideways scroll at
     390 px;
   - terminal, in a pty: 0.2.99 → 0.3.0, same launcher and gateway pids, the 0.3.0 terminal app reopened;
+  - terminal, clicking the line with a chat open and words typed, while another window had moved the last-chat
+    pointer: 0.4.0 → 0.4.1 reopened this window's chat with the words in the input;
   - bundled Postgres, through the API: 0.3.0 → 0.3.1 with an `/events` stream open, chat kept, back in 8 s.
 - Still to try on a real Mac: the Rosetta case (`uv tool install --upgrade --python <arm64>`) and a real PyPI release.
