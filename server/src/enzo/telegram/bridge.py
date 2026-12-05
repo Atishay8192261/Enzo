@@ -220,6 +220,9 @@ class Telegram:
         self._wrong = 0
         self._held: dict[str, Held] = {}
         self._loop: asyncio.Task[None] | None = None
+        #: The updates being handled from the last read (finished on a stop, dropped on a
+        #: change of bot account).
+        self._batch: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
         self._locks: dict[int, asyncio.Lock] = {}
         self._token_used: str | None = None
@@ -260,6 +263,13 @@ class Telegram:
 
     async def _account_changed(self) -> None:
         await self._stop_loop()
+        # Another bot (or none): the old bot's updates must never be claimed against the new
+        # bot's offset, so what was being handled is dropped, not finished.
+        if self._batch is not None:
+            self._batch.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._batch
+            self._batch = None
         self.api, self.me, self.bot, self._token_used = None, None, None, None
         self._pending.clear()
         if self._token() is None:
@@ -295,6 +305,7 @@ class Telegram:
             backoff = 1.0
             # Handled apart from reading: a stop ends the reading, never a message half done.
             handling = asyncio.get_running_loop().create_task(self._take_all(updates))
+            self._batch = handling
             self._tasks.add(handling)
             handling.add_done_callback(self._tasks.discard)
             await asyncio.shield(handling)
