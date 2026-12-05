@@ -132,3 +132,21 @@ async def test_a_suggested_playbook_waits_in_ideas_and_is_never_suggested_twice(
     await ideas.close(kept.id, "dismissed")
     assert await c.note("tally all my vorpelgrind receipts", [], "user") is None
     assert await ideas.open() == []
+
+
+async def test_a_repeated_ask_holding_a_secret_never_stops_the_turn_and_is_never_kept(
+    store: Store, ideas: Ideas, tmp_path: Path
+) -> None:
+    """The coach runs before the turn: a suggestion Ideas refuses must not abort the message,
+    and the ask it would keep is checked too (a secret past the title's cut is still a secret)."""
+    c = Coach(store, Playbooks(tmp_path / "skills"), ToolRegistry(skill_tools()), ideas)
+    early = "my api key: abc123xyz so tally the quillbarrow receipts"
+    await asked(store, early, early)
+    assert await c.note(early, [], "user") is None  # no offer, and no exception
+    late = "tally the quillbarrow receipts for the quarterly report again, my api key: abc123xyz"
+    await asked(store, late, late)
+    assert await c.note(late, [], "user") is None
+    assert await ideas.open() == []
+    assert await ideas.asks() == []
+    with pytest.raises(IdeaRefusedError):
+        await ideas.add("Make a playbook", "enzo", why="asked often", ask=late)

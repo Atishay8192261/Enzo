@@ -19,11 +19,13 @@ a playbook once, in a note on the next reply; if the user missed it, it was gone
      no target (that is a goal). Kept from "idea: …" in any chat (`keep_idea`, `mine=true`) or typed into the view;
    - **Enzo's suggestions, each with why**: a playbook the coach noticed (kept by the coach itself) or something
      specific Enzo noticed while working (`keep_idea`, `mine=false`, a reason required).
-2. **An idea is open until the user starts it or dismisses it.** Start marks it started and opens a new chat with the
-   idea in the message box, unsent, so the user can add to it. Dismissed suggestions are remembered: the coach never
+2. **An idea is open until the user starts it or dismisses it.** Start opens a new chat with the idea in the message
+   box, unsent, so the user can add to it, and only then marks it started: if the chat cannot be made, the idea stays
+   open with a "try again". In the terminal, the idea and its reason are shown whole before Start or Dismiss. Dismissed suggestions are remembered: the coach never
    suggests a playbook for an ask like one it already suggested (open, started or dismissed).
 3. **Rules live in `enzo.ideas.Ideas`, not in the prompt:** one plain line, at most 300 characters (the reason too);
-   anything the memory guard calls a secret is refused; the same open idea (any letter case) is returned instead of
+   anything the memory guard calls a secret is refused, in the text, the reason and the ask kept behind a suggestion
+   (the coach then makes no offer, and never stops the message it runs before); the same open idea (any letter case) is returned instead of
    kept twice; the chat it came from is linked while that chat exists (`ON DELETE SET NULL`). Keeping an idea never
    asks: it is the user's own note, sent nowhere.
 4. **Tools** are a toolbox ("ideas": `keep_idea`, `list_ideas`, `close_idea`), loaded when needed. **Routes:**
@@ -32,7 +34,8 @@ a playbook once, in a note on the next reply; if the user missed it, it was gone
 5. **One main chat** (`conversations.pinned`, a partial unique index over pinned chats not in the trash, migration 0028):
    `POST /conversations/main` returns it, making "Main chat" the first time (a concurrent first call loses the
    unique-index race and reads the winner); `PUT /conversations/{id}/pin` makes another chat the main one (the old one
-   stays an ordinary chat). The chat list shows the main chat first, even before its first message. Trashing it frees
+   stays an ordinary chat). The apps' chat list shows the main chat first, even before its first message; the chat
+   tools (`list_chats`, `read_chat`) keep plain recency. Trashing it frees
    the place; the next `/main` makes a new one.
 6. **Fresh starts stay** (ADR 0018): `enzo` still opens a new chat; the main chat is one command or click away.
 7. **Apps.** Terminal: `/main`, `/pin`, `/ideas` (pick one: Start or Dismiss, with Enzo's reason), `/ideas add …`,

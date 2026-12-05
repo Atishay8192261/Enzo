@@ -10,7 +10,7 @@ Two kinds, side by side:
 An idea is open until the user starts it (a new chat with it in the message box) or dismisses it.
 The rules hold here, for every caller:
 
-- **Never secrets** (spec §11.2): the text and the reason pass the memory guard.
+- **Never secrets** (spec §11.2): the text, the reason and the ask behind it pass the memory guard.
 - **Once.** The same open idea is kept once; a playbook like one already suggested (open, started
   or dismissed) is never suggested again.
 """
@@ -67,7 +67,7 @@ class Ideas:
             raise IdeaRefusedError("an idea needs some words")
         if len(text) > TEXT_CHARS or (why and len(why) > WHY_CHARS):
             raise IdeaRefusedError(f"keep it short: at most {TEXT_CHARS} characters")
-        for words in (text, why or ""):
+        for words in (text, why or "", ask or ""):
             if reason := secret_reason(words):
                 raise IdeaRefusedError(f"not kept: {reason}, and secrets are never kept")
         chat = current_conversation()

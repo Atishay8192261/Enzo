@@ -69,3 +69,15 @@ async def test_the_main_chat_is_made_once_listed_first_and_can_move(store: Store
 async def test_apps_asking_at_once_get_the_same_main_chat(store: Store) -> None:
     found = await asyncio.gather(*(store.main_chat() for _ in range(5)))
     assert len(set(found)) == 1
+
+
+async def test_chat_tools_still_see_recent_chats_first_not_the_main_chat(store: Store) -> None:
+    """Only the apps' chat list puts the main chat first: the tools that look up "the last
+    chat" (list_chats, read_chat) keep recency and skip an empty main chat."""
+    main = await store.main_chat()
+    assert main not in {c.id for c in await store.chats(50)}  # empty: nothing to read
+    await store.save_turn(main, messages=[Message.user("earlier"), Message.assistant("ok")])
+    side = await store.create_conversation(title="side")
+    await store.save_turn(side, messages=[Message.user("hi"), Message.assistant("hello")])
+    assert [c.id for c in await store.chats(1)] == [side]  # the newest, not the pinned one
+    assert [c.id for c in await store.chats(1, main_first=True)] == [main]

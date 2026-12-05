@@ -455,8 +455,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   never $0. A zone mutant is caught only with a non-UTC `TZ`.
 - Ideas (`enzo.ideas`, ADR 0059): rules in `Ideas.add` (one line, ≤300 chars, no secrets, an open duplicate returned);
   the coach keeps its playbook offer as an Enzo idea and skips any ask like one in `Ideas.asks()`. The main chat is
-  `conversations.pinned` (partial unique index; `Store.main_chat` retries the race). `useChat().newChat()` returns the new
-  id (null for a fresh terminal chat): a draft for the new chat is keyed by it. CLI/web test fakes need `ideas`,
+  `conversations.pinned` (partial unique index; `Store.main_chat` retries the race); only the apps' list puts it first
+  (`Store.chats(main_first=True)`), chat tools keep recency. `useChat().newChat()` returns the new id, `""` for a fresh
+  terminal chat, `null` if it failed: Start makes the chat before marking the idea started. The coach's pre-turn note
+  must never raise (it runs before the turn is saved): a refused suggestion is no suggestion. CLI/web test fakes need `ideas`,
   `addIdea`, `closeIdea`, `mainChat`, `pinConversation`.
 - Undo (ADR 0056): `Workspace` notes each create/edit/delete in `.enzo/changes.jsonl` (chat from `conversation_var`;
   tests set it with `in_chat()` in `tests/tools/test_undo.py`). `registry.execute` skips `prepare`: a tool that pins in

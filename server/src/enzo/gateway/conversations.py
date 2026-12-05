@@ -176,7 +176,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 messages=c.messages,
                 pinned=c.pinned,
             )
-            for c in await s.store.chats(limit)
+            for c in await s.store.chats(limit, main_first=True)
         ]
 
     _main_chat(router)

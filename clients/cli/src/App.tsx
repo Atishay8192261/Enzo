@@ -821,8 +821,14 @@ export function App({
       return null;
     },
     startIdea: async (id) => {
+      // Started only once its new chat exists: if that fails, the idea stays in /ideas.
+      if ((await newChat()) === null) {
+        return {
+          text: "Couldn't open a new chat, so the idea stays in /ideas: try again.",
+          error: true,
+        };
+      }
       const idea = await client.closeIdea(id, "started");
-      await newChat();
       setCards([]);
       setRestore({ text: idea.text }); // to read, change and send
       return null;
@@ -1120,10 +1126,6 @@ export function App({
           value: `/ideastart ${ideaPicked.id}`,
         },
         { label: "Dismiss it", value: `/ideadrop ${ideaPicked.id}` },
-        // Why Enzo suggests it, last and dim: picking it only shows this list again.
-        ...(ideaPicked.why
-          ? [{ label: `Why: ${ideaPicked.why}`, value: `/idea ${ideaPicked.id}`, muted: true }]
-          : []),
       ];
     }
     if (kind === "libitem") return libPicked ? itemChoices(libPicked) : [];
@@ -1448,6 +1450,14 @@ export function App({
             // A new list starts fresh: nothing typed into the last one carries over.
             key={picker}
             title={PICKER_TITLE[picker]}
+            // The idea whole (its list row may be cut), and why Enzo suggests it.
+            about={
+              picker === "idea" && ideaPicked
+                ? [ideaPicked.text, ideaPicked.why && `Why: ${ideaPicked.why}`]
+                    .filter(Boolean)
+                    .join("\n")
+                : undefined
+            }
             choices={choices(picker)}
             onClose={() => setPicker(null)}
             onLeave={(typed) => {

@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from enzo.brain.models import Message, ToolCall, ToolResult
-from enzo.ideas import Ideas
+from enzo.ideas import IdeaRefusedError, Ideas
 from enzo.skills import Skill
 from enzo.skills.user import Playbooks
 from enzo.store.repository import Store
@@ -117,12 +117,15 @@ class Coach:
             if any(similar(ask, words(a)) for a in await self.ideas.asks()):
                 return None  # suggested already: waiting in Ideas, started or said no to
             days = ", ".join(f"{at:%a} {at.date().isoformat()}" for at, _ in sorted(past)[-3:])
-            await self.ideas.add(
-                f"Make a playbook for “{_clip(text, 60)}”",
-                "enzo",
-                why=f"You asked for this {len(past) + 1} times (before: {days}).",
-                ask=text,
-            )
+            try:
+                await self.ideas.add(
+                    f"Make a playbook for “{_clip(text, 60)}”",
+                    "enzo",
+                    why=f"You asked for this {len(past) + 1} times (before: {days}).",
+                    ask=text,
+                )
+            except IdeaRefusedError:
+                return None  # the ask holds what looks like a secret: no playbook offer for it
         earlier = "; ".join(
             f"“{_clip(said)}” on {at.date().isoformat()} ({at.strftime('%A')})"
             for at, said in sorted(past)[-3:]

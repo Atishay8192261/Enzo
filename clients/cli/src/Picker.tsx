@@ -27,8 +27,11 @@ export function Picker({
   onPick,
   onClose,
   onLeave,
+  about,
 }: {
   title: string;
+  /** Shown whole above the list (rows are one line each): what the choices are about. */
+  about?: string | undefined;
   choices: Choice[];
   onPick: (choice: Choice) => void;
   onClose: () => void;
@@ -95,6 +98,11 @@ export function Picker({
           }}
         />
         <box height={1} />
+        {about ? (
+          <box marginBottom={1}>
+            <text fg={COLOR.dim}>{about}</text>
+          </box>
+        ) : null}
         {visible.length === 0 ? <text fg={COLOR.dim}>Nothing matches.</text> : null}
         {visible.map((c, i) => {
           const on = start + i === at;
