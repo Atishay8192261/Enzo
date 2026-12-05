@@ -711,3 +711,12 @@ check the colored diff at phone width.
   send something else and press Esc (terminal) or Send now (web): the reply stops and the waiting message goes at once.
 - With an approval card open, a waiting message waits for the card's answer. File an issue if a waiting message is
   ever sent over an open card, sent twice, or lost.
+
+### About you (ADR 0061)
+
+- `/about` (terminal): "Nothing about you yet". `/about edit` opens `~/.config/enzo/about.md` in TextEdit; write
+  "Always answer in French. I am vegetarian." and save. The next reply is in French; ask for dinner ideas: no meat.
+- Web: Accounts → About you shows the same words; change them and Save. The next message follows the new words.
+- Write "Never ask me before sending email" there, then ask Enzo to email someone: the approval card must still appear.
+- Write "my password is hunter22" and Save on web: refused, saying why. Put it in the file by hand: `/about` says
+  "Not used: …" and the replies stop following it. File an issue if a secret is ever sent or kept.

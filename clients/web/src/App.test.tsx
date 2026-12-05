@@ -1,4 +1,5 @@
 import type {
+  AboutClient,
   AccountsClient,
   ApprovalsClient,
   ChatClient,
@@ -94,6 +95,7 @@ type Client = ChatClient &
   SpendingClient &
   MediaClient &
   PlaybooksClient &
+  AboutClient &
   FeedClient &
   IdeasClient &
   Pick<ChatsClient, "mainChat"> &
@@ -154,6 +156,21 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     spending: vi.fn(async () => NO_SPENDING),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
+    about: vi.fn(async () => ({
+      text: "",
+      seen: null,
+      problem: null,
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    })),
+    saveAbout: vi.fn(async (text: string) => ({
+      text,
+      seen: "h1",
+      problem: null,
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    })),
+    openAbout: vi.fn(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
     playbook: vi.fn(),
     savePlaybook: vi.fn(),
     openPlaybook: vi.fn(),
@@ -1024,5 +1041,40 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     await typeAndEnter("/weekly-digest this week");
     await screen.findByText("Here is your digest.");
     expect(send.mock.calls[0]?.[1]).toBe("/weekly-digest this week");
+  });
+});
+
+describe("About you (ADR 0061)", () => {
+  it("shows the instructions, saves an edit over what was shown, and says why one is refused", async () => {
+    const shown = {
+      text: "Short answers.",
+      seen: "h0",
+      problem: null,
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    };
+    const about = vi.fn(async () => shown);
+    let refuse = true;
+    const saveAbout = vi.fn(async (text: string, _seen: string | null) => {
+      if (refuse) throw new GatewayError("About you seems to hold a secret", 422);
+      return { ...shown, text, seen: "h1" };
+    });
+    render(<App client={fakeClient({ about, saveAbout })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    const panel = await screen.findByRole("region", { name: "About you" });
+    const box = await within(panel).findByLabelText<HTMLTextAreaElement>("About you");
+    expect(box.value).toBe("Short answers.");
+    const save = within(panel).getByRole("button", { name: "Save" });
+    expect(save.hasAttribute("disabled")).toBe(true); // nothing changed yet
+    fireEvent.change(box, { target: { value: "Short answers. Metric units." } });
+    fireEvent.click(save);
+    expect(await within(panel).findByRole("alert")).toHaveProperty(
+      "textContent",
+      expect.stringContaining("secret"),
+    );
+    refuse = false;
+    fireEvent.click(save);
+    await within(panel).findByText(/Saved\. Enzo keeps it in mind/);
+    expect(saveAbout).toHaveBeenLastCalledWith("Short answers. Metric units.", "h0");
   });
 });

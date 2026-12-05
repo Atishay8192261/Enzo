@@ -1,4 +1,5 @@
 import {
+  type AboutClient,
   type AccountsClient,
   type ApprovalsClient,
   browserSign,
@@ -290,6 +291,7 @@ export function App({
   client: ChatClient &
     ApprovalsClient &
     PlaybooksClient &
+    AboutClient &
     AccountsClient &
     ChatsClient &
     MemoryClient &

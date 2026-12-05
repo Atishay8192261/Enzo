@@ -1,4 +1,5 @@
 import type {
+  AboutClient,
   AccountsClient,
   ApprovalsClient,
   ChatClient,
@@ -64,6 +65,7 @@ type Client = ChatClient &
   SpendingClient &
   MediaClient &
   PlaybooksClient &
+  AboutClient &
   FeedClient &
   IdeasClient &
   Pick<ChatsClient, "mainChat"> &
@@ -217,6 +219,15 @@ function client(overrides: Partial<Client> = {}): Client {
     spending: vi.fn(async () => NO_SPENDING),
     setMediaLimit: vi.fn(none),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
+    about: vi.fn(async () => ({
+      text: "",
+      seen: null,
+      problem: null,
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    })),
+    saveAbout: vi.fn(),
+    openAbout: vi.fn(),
     playbook: vi.fn(),
     savePlaybook: vi.fn(),
     openPlaybook: vi.fn(),

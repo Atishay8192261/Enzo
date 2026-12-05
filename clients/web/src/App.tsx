@@ -1,4 +1,5 @@
 import {
+  type AboutClient,
   type AccountsClient,
   type ApprovalsClient,
   browserSign,
@@ -38,6 +39,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { About } from "./About.tsx";
 import { Accounts } from "./Accounts.tsx";
 import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
@@ -149,6 +151,7 @@ export function App({
     ProjectsClient &
     MediaClient &
     PlaybooksClient &
+    AboutClient &
     SpendingClient &
     FeedClient &
     IdeasClient &
@@ -483,6 +486,7 @@ export function App({
           {panel === "accounts" && (
             <>
               <Accounts client={client} onChange={() => void refreshBrains()} />
+              <About client={client} />
               <Spending client={client} />
               <Media client={client} />
               <Projects client={client} />

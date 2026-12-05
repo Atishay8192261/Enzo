@@ -472,9 +472,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   first: test the check live with a bodyless `mode: "no-cors"` POST.
 
 - Playbook runs (ADR 0060): `enzo.skills.playbook_run` reads `/name` from the message; the steps ride in the context
-  part (`run_note`) and `last_playbook` reads its mark only from a message's last part when it has more than one (never
-  the user's words). The terminal's own commands win a name clash. Waiting messages live in `useChat` (`sendOrQueue`,
+  part (`run_note`) and `last_playbook` reads its mark from `enzo.agent.prompt.context_part` (the first text part after
+  the words; memory and notes ride after it), never from the user's words. The terminal's own commands win a name clash. Waiting messages live in `useChat` (`sendOrQueue`,
   `unqueue`, `queued`), one per chat, and go only when the chat is ready with no open card.
+- About you (`enzo.about`, ADR 0061): `config_dir/about.md` rides in the developer message via
+  `ConversationService._developer_now()` (install note + `about.note()`), never in the turn or the transcript; a secret or
+  over-long file is not sent (`problem`). CLI/web test fakes need `about`, `saveAbout`, `openAbout`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -643,7 +646,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   dismissed (never suggested again); one main chat (`/main`, `/pin`, web "Main"), first in `/chats`; fresh starts stay.
 - [x] Features from other agents (Atishay 2026-12-05, `docs/research/agent-features-2026-12.md`, ADR 0060): `/name words`
   runs a playbook (its steps sent with the message), and a message sent while Enzo works waits and goes next (↑/Edit
-  takes it back, Esc/Send now stops and sends). Next: the delegation backlog `docs/research/delegation-backlog-2026-12.md` (EZ-01…EZ-20, briefs
+  takes it back, Esc/Send now stops and sends).
+- [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Accounts → About you),
+  sent with every message in the developer message, never lifting approvals; secrets refused. Claude builds EZ-01, 07, 13, 09
+  next. Next: the delegation backlog `docs/research/delegation-backlog-2026-12.md` (EZ-01…EZ-20, briefs
   for build agents such as Antigravity; Claude reviews their PRs).
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).

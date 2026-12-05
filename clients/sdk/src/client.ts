@@ -664,6 +664,19 @@ export interface PlaybookList {
   playbooks: Playbook[];
 }
 
+/** About you (ADR 0061): the user's standing instructions, sent with every message. */
+export interface AboutYou {
+  text: string;
+  /** The file as shown (a hash; null: none yet): send it back with an edit. */
+  seen: string | null;
+  /** Why it is not used (it holds a secret, it is too long); null when it is. */
+  problem: string | null;
+  /** Where the file is, as the user would type it. */
+  location: string;
+  /** The most characters it may hold. */
+  limit: number;
+}
+
 /** A kind of action the user approved for this session in one chat (ADR 0049). */
 export interface SessionApproval {
   id: string;
@@ -1367,6 +1380,22 @@ export class GatewayClient {
       `/conversations/${enc(id)}/approvals/${enc(approvalId)}`,
       session ? { approved, scope: "session" } : { approved },
     );
+  }
+
+  /** About you: the user's standing instructions (ADR 0061). */
+  about(): Promise<AboutYou> {
+    return this.#json("GET", "/about") as Promise<AboutYou>;
+  }
+
+  /** Save the user's words (empty removes them). Refused (409) when the file changed since
+   * `seen`, or (422) when it holds a secret or is too long: the error says why. */
+  saveAbout(text: string, seen: string | null): Promise<AboutYou> {
+    return this.#json("PUT", "/about", { text, seen }) as Promise<AboutYou>;
+  }
+
+  /** The file, opened in the computer's editor when there is one. */
+  openAbout(): Promise<{ location: string; opened: boolean }> {
+    return this.#json("POST", "/about/open") as Promise<{ location: string; opened: boolean }>;
   }
 
   /** The playbooks Enzo follows: the user's own over the built-ins (ADR 0050). */

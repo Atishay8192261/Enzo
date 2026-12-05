@@ -1,4 +1,5 @@
 import {
+  type AboutClient,
   type AccountsClient,
   type ApprovalsClient,
   CHATGPT_USAGE_URL,
@@ -34,6 +35,7 @@ import {
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
+  AboutYou,
   Disconnected,
   Goal,
   GoalList,
@@ -99,6 +101,7 @@ export interface CommandContext {
   client: ChatClient &
     ApprovalsClient &
     PlaybooksClient &
+    AboutClient &
     AccountsClient &
     MemoryClient &
     ScheduleClient &
@@ -559,6 +562,23 @@ export const COMMANDS: Record<string, Command> = {
       for (const g of chosen) if (g) await ctx.client.revokeSessionApproval(id, g.id);
       const words = chosen.map((g) => g?.words).join("; ");
       return `Enzo asks again for: ${words}`;
+    },
+  },
+  "/about": {
+    usage: "/about [edit]",
+    summary: "what Enzo should always keep in mind about you and how you like answers",
+    args: 1,
+    optional: true,
+    async run(ctx, arg) {
+      const verb = arg.trim();
+      if (verb && verb !== "edit") return error("Usage: /about [edit]");
+      if (verb === "edit") {
+        const opened = await ctx.client.openAbout();
+        return opened.opened
+          ? `Opened in your editor:\n${opened.location}\nEnzo follows it from your next message.`
+          : `Edit it in any text editor:\n${opened.location}\nEnzo follows it from your next message.`;
+      }
+      return aboutReply(await ctx.client.about());
     },
   },
   "/playbooks": {
@@ -1081,6 +1101,14 @@ export const ruleLine = (r: PrivacyRule) =>
   `${r.text} (${r.scope === "all" ? "every chat" : "this chat"})`;
 
 /** What /privacy shows: the rules that hold in this chat, what each covers, in whose words. */
+/** About you (ADR 0061): the user's standing instructions, or how to write them. */
+export function aboutReply(about: AboutYou): Reply {
+  if (!about.text)
+    return "Nothing about you yet. Write how you like answers and what Enzo should always keep in mind (up to 3,000 characters): /about edit";
+  const problem = about.problem ? `\nNot used: ${about.problem}.` : "";
+  return `About you (sent with every message; change it with /about edit):${problem}\n\n${about.text}`;
+}
+
 /** The playbooks Enzo follows (ADR 0050): the user's own first, then the built-in ones. */
 export function playbooksReply(list: PlaybookList): Reply {
   const mine = list.playbooks.filter((p) => p.source === "yours");
