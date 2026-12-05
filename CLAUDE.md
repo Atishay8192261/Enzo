@@ -460,9 +460,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `prepare` must refuse an unpinned call itself. Eval suite v5 (`undo_change` in the files toolbox). An undo must be the
   newest change to its path across all chats; edits keep raw bytes (`_atomic_write_bytes`); a failed log write puts the
   file back. `.enzo` is refused in any case (macOS volumes ignore case).
-- Origin check (ADR 0058, `enzo.gateway.origin`): POST/PUT/PATCH/DELETE with `Sec-Fetch-Site: cross-site` or an `Origin`
-  whose host is not in `allowed_hosts` get a 403 before any route; no `Origin` (terminal, SDK, curl) passes; GET stays
-  open (sign-in callbacks). It runs in tests too: a test posting with an `Origin` header must use a local one.
+- Origin check (ADR 0058, `enzo.gateway.origin`): POST/PUT/PATCH/DELETE with `Sec-Fetch-Site` cross-site or same-site,
+  or an `Origin` other than `http://<Host>` (port included: another localhost port is another program), get a 403 before
+  any route; no `Origin` (terminal, SDK, curl) passes; GET stays open (sign-in callbacks). It runs in tests too: a test
+  posting with an `Origin` must send the matching `Host`. A JSON fetch from a page is stopped by the browser's preflight
+  first: test the check live with a bodyless `mode: "no-cors"` POST.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 

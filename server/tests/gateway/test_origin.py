@@ -33,12 +33,44 @@ async def test_a_sandboxed_frame_or_a_cross_site_fetch_is_refused(store: Store) 
         ).status_code == 403
 
 
+async def test_another_local_page_on_another_port_is_refused(store: Store) -> None:
+    """Any program on this computer can serve pages on localhost (a dev server, a tool's local
+    page): the same host on another port is another origin, so its changes are refused too."""
+    async with client(service(store, {})) as c:
+        other = {"Host": "localhost:8787", "Origin": "http://localhost:3000"}
+        assert (
+            await c.post("/conversations", json={"kind": "main"}, headers=other)
+        ).status_code == 403
+        same_site = {"Host": "localhost:8787", "Sec-Fetch-Site": "same-site"}
+        assert (
+            await c.post("/conversations", json={"kind": "main"}, headers=same_site)
+        ).status_code == 403
+        # A page whose own domain was rebound to 127.0.0.1 is same-origin with itself.
+        rebound = {"Host": "evil.example:8787", "Origin": "http://evil.example:8787"}
+        assert (
+            await c.post("/conversations", json={"kind": "main"}, headers=rebound)
+        ).status_code == 403
+        other_scheme = {"Host": "localhost:8787", "Origin": "https://localhost:8787"}
+        assert (
+            await c.post("/conversations", json={"kind": "main"}, headers=other_scheme)
+        ).status_code == 403
+
+
 async def test_enzos_own_apps_and_reads_go_through(store: Store) -> None:
     async with client(service(store, {})) as c:
-        for origin in ("http://127.0.0.1:8787", "http://localhost:5173", "http://[::1]:8787"):
-            r = await c.post("/conversations", json={"kind": "main"}, headers={"Origin": origin})
-            assert r.status_code == 201, origin
-        same = {"Origin": "http://localhost:8787", "Sec-Fetch-Site": "same-origin"}
+        # The gateway serving its web app, or Vite's dev server forwarding it (Host kept).
+        for host in ("127.0.0.1:8787", "localhost:5173", "[::1]:8787", "LOCALHOST:8787"):
+            r = await c.post(
+                "/conversations",
+                json={"kind": "main"},
+                headers={"Host": host, "Origin": f"http://{host.lower()}"},
+            )
+            assert r.status_code == 201, host
+        same = {
+            "Host": "localhost:8787",
+            "Origin": "http://localhost:8787",
+            "Sec-Fetch-Site": "same-origin",
+        }
         assert (
             await c.post("/conversations", json={"kind": "main"}, headers=same)
         ).status_code == 201
