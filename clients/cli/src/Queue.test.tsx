@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { AgentEvent, Playbook } from "@enzo/sdk";
+import type { AboutYou, AgentEvent, Playbook } from "@enzo/sdk";
 import {
   arrow,
   done,
@@ -138,5 +138,36 @@ describe("playbooks as commands (ADR 0060)", () => {
     await enter(s, "/help");
     await until(s, "commands (tab or enter completes)");
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("/about (ADR 0061)", () => {
+  it("shows the instructions, or how to write them, and edit opens the file", async () => {
+    const about = mock(
+      async (): Promise<AboutYou> => ({
+        text: "",
+        seen: null,
+        problem: null,
+        location: "~/.config/enzo/about.md",
+        limit: 3000,
+      }),
+    );
+    const openAbout = mock(async () => ({ location: "~/.config/enzo/about.md", opened: false }));
+    await using s = await screen(fakeClient({ about, openAbout }));
+    await enter(s, "/about");
+    await until(s, "Nothing about you yet");
+    about.mockImplementation(async () => ({
+      text: "Always metric units.",
+      seen: "h1",
+      problem: "it seems to hold a secret",
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    }));
+    await enter(s, "/about");
+    const frame = await until(s, "Always metric units.");
+    expect(frame).toContain("Not used: it seems to hold a secret.");
+    await enter(s, "/about edit");
+    await until(s, "Edit it in any text editor:");
+    expect(openAbout).toHaveBeenCalledTimes(1);
   });
 });

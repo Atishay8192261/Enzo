@@ -37,6 +37,9 @@ export type PlaybooksClient = Pick<
   "playbooks" | "playbook" | "savePlaybook" | "openPlaybook" | "deletePlaybook"
 >;
 
+/** About you: the user's standing instructions (ADR 0061). */
+export type AboutClient = Pick<GatewayClient, "about" | "saveAbout" | "openAbout">;
+
 /** What the user approved for this session in a chat, and revoking it (ADR 0049). */
 export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSessionApproval">;
 

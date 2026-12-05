@@ -96,7 +96,7 @@ Effort:
 | EZ-01 | Add your own MCP servers (connectors you choose) | P1 | L | server + apps | No |
 | EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) | P1 | M | server CLI | No |
 | EZ-03 | Export a chat as Markdown (`/export`, web download) | P1 | S | server + apps | No |
-| EZ-04 | About you: standing instructions read every message | P1 | S | server + apps | No (persona stays separate) |
+| EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
 | EZ-05 | Quiet hours: notices wait in the Feed overnight | P1 | M | server + apps | No |
 | EZ-06 | Deep research: cited report saved as a document | P1 | M | workflows | No |
 | EZ-07 | Import memory from ChatGPT, Claude, Gemini (each one approved) | P1 | M | server + apps | No |
@@ -113,6 +113,10 @@ Effort:
 | EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning | P3 | M | library | No |
 | EZ-19 | Undo for code project edits | P3 | S | coding | No |
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
+
+**Taken by Claude (the main Enzo session), do not start these:** EZ-01, EZ-04 (done: ADR 0061), EZ-07, EZ-09,
+EZ-13. They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
+any build agent; take the next ADR and migration numbers when your PR lands.
 
 **Suggested order (parallel lanes that rarely touch the same files):**
 - Lane A, server-heavy: EZ-02 → EZ-01 → EZ-15.
@@ -283,6 +287,8 @@ real public read-only MCP server if the network allows; otherwise the stdio test
 ---
 
 ### EZ-04 About you: standing instructions
+
+**Done** (ADR 0061). Kept here as the record of what was asked.
 
 **Why:**
 - People want to say once how they like answers ("short bullets", "metric units", "I'm vegetarian, cook for two") and

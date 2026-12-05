@@ -274,6 +274,7 @@ describe("guided setup (ADR 0048)", () => {
     expect(end).not.toContain("pull requests"); // GitHub was skipped
     expect(end).toContain("✓ Model");
     expect(end).toContain("○ GitHub"); // not visited: no mark
+    expect(end).toContain("/about edit"); // standing instructions are offered (ADR 0061)
     expect(finishSetup).not.toHaveBeenCalled();
     await press(s, "RETURN");
     await until(s, "Message Enzo");

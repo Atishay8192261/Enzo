@@ -1,6 +1,7 @@
 /** Helpers for the terminal app's tests: a fake gateway, and driving the screen like a user. */
 import { mock } from "bun:test";
 import type {
+  AboutClient,
   AccountsClient,
   ApprovalsClient,
   ChatClient,
@@ -222,6 +223,7 @@ export const NO_SPEND: Spend = {
 export type Client = ChatClient &
   ApprovalsClient &
   PlaybooksClient &
+  AboutClient &
   AccountsClient &
   ChatsClient &
   MemoryClient &
@@ -509,6 +511,21 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     decide: mock(async () => {}),
     sessionApprovals: mock(async () => []),
     playbooks: mock(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
+    about: mock(async () => ({
+      text: "",
+      seen: null,
+      problem: null,
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    })),
+    saveAbout: mock(async (text: string) => ({
+      text,
+      seen: "h1",
+      problem: null,
+      location: "~/.config/enzo/about.md",
+      limit: 3000,
+    })),
+    openAbout: mock(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
     playbook: mock(async (name: string) => ({
       name,
       title: name,

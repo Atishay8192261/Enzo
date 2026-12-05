@@ -424,6 +424,8 @@ export function Setup({
           <text key={a} fg={COLOR.accent2}>{`  • ${a}`}</text>
         ))}
         <box height={1} />
+        <text>Tell Enzo once how you like answers: /about edit</text>
+        <box height={1} />
         <text fg={COLOR.dim}>
           Approvals: Enzo asks before it sends, buys, deletes or changes anything.
         </text>
