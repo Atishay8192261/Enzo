@@ -11,7 +11,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -68,6 +68,7 @@ from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
 from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
+from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
 from enzo.store.repository import ApprovalError, ConversationInfo, Store
 from enzo.store.schema import ApprovalRow
@@ -323,12 +324,17 @@ class ConversationService:
             history.append(closing)
             dropped = await self.store.drop_pending(conversation_id)
             log.info("moved on", extra={"conversation": str(conversation_id), "dropped": dropped})
-        user = _user_message(text, meta or TurnMeta(), attached)
+        meta = meta or TurnMeta()
+        # "/weekly-review …" runs that playbook: its steps come with the message (ADR 0060).
+        ran = playbook_run(text, self.playbooks.skills()) if self.playbooks else None
+        if ran is not None and origin == "user":
+            meta = replace(meta, note=" ".join(n for n in (meta.note, run_note(ran)) if n))
+        user = _user_message(text, meta, attached)
         # Spec §3 step 2: what Enzo remembers that this message is about. (The chat is set for
         # this request too, so the recall's log line names it.)
         conversation_var.set(str(conversation_id))
         # Tools that deal in times (reminders) read the user's zone from the turn.
-        timezone_var.set((meta or TurnMeta()).timezone)
+        timezone_var.set(meta.timezone)
         # A helper handed work in this turn gets the user's own words with its brief.
         request_var.set(text if origin in ("user", "schedule") else None)
         origin_var.set(origin)

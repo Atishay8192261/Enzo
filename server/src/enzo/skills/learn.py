@@ -18,9 +18,9 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.brain.models import Message, TextPart, ToolCall, ToolResult
 from enzo.ideas import IdeaRefusedError, Ideas
-from enzo.skills import Skill
+from enzo.skills import RAN, Skill, playbook_run
 from enzo.skills.user import Playbooks
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
@@ -95,7 +95,10 @@ class Coach:
         self.playbooks.refresh(self.registry)
         if origin != "user":
             return None
-        notes = [n for n in (self._correction(history), await self._repeated(text, now)) if n]
+        # Running a playbook ("/weekly-review …") is never a reason to suggest one (ADR 0060).
+        ran = playbook_run(text, self.playbooks.skills()) is not None
+        repeated = None if ran else await self._repeated(text, now)
+        notes = [n for n in (self._correction(history), repeated) if n]
         return "\n".join(notes) or None
 
     async def _repeated(self, text: str, now: datetime | None) -> str | None:
@@ -155,10 +158,15 @@ class Coach:
 
 
 def last_playbook(history: Sequence[Message]) -> str | None:
-    """The playbook the last turn loaded (``use_skill``), if any."""
+    """The playbook the last turn followed: run from the apps (``/name``, marked in the message's
+    context) or loaded with ``use_skill``; None if neither."""
     last_user = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
     if last_user is None:
         return None
+    parts = history[last_user].parts
+    context = parts[-1] if len(parts) > 1 else None  # the user's own words are never read here
+    if isinstance(context, TextPart) and (ran := RAN.search(context.text)) is not None:
+        return ran.group(1)
     turn = history[last_user + 1 :]
     failed = {p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult) and p.is_error}
     for m in turn:
