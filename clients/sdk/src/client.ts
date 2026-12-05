@@ -833,6 +833,26 @@ export interface SetupStatus {
   mac: boolean;
 }
 
+/** A newer Enzo release, and whether the apps can install it here (ADR 0054). */
+export interface UpdateStatus {
+  current: string;
+  /** The newest release; null when not known (offline, or checks turned off). */
+  latest: string | null;
+  available: boolean;
+  /** One click installs it here. */
+  can_update: boolean;
+  /** When it can't: what the user does instead. */
+  how: string | null;
+  /** What's new: the release's page. */
+  notes: string;
+}
+
+export interface Updated {
+  version: string;
+  /** The gateway restarts on the new code right after answering. */
+  restarting: boolean;
+}
+
 /** macOS Screen Recording and Accessibility for Enzo, as `enzo doctor` checks them. */
 export interface DesktopPermissions {
   ok: boolean;
@@ -1199,6 +1219,16 @@ export class GatewayClient {
   /** Check the macOS permissions desktop control needs, in the gateway that will use them. */
   desktopPermissions(): Promise<DesktopPermissions> {
     return this.#json("GET", "/setup/desktop") as Promise<DesktopPermissions>;
+  }
+
+  /** Whether a newer Enzo is out (the gateway asks PyPI at most every 12 hours). */
+  update(): Promise<UpdateStatus> {
+    return this.#json("GET", "/update") as Promise<UpdateStatus>;
+  }
+
+  /** Install `version` (the one shown to the user); the gateway then restarts on it. */
+  applyUpdate(version: string): Promise<Updated> {
+    return this.#json("POST", "/update", { version }) as Promise<Updated>;
   }
 
   /** Send reminders and reports to Telegram too, or stop. */

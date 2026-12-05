@@ -282,6 +282,39 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("asks for a newer Enzo and installs exactly the version shown, as JSON", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(
+        (_url, init) =>
+          init.method === "POST"
+            ? Response.json({ version: "0.3.0", restarting: true })
+            : Response.json({
+                current: "0.2.3",
+                latest: "0.3.0",
+                available: true,
+                can_update: true,
+                how: null,
+                notes: "https://github.com/Atishay8192261/Enzo/releases/tag/v0.3.0",
+              }),
+        seen,
+      ),
+    });
+    const found = await client.update();
+    expect(found.available && found.can_update).toBe(true);
+    expect(await client.applyUpdate(found.latest ?? "")).toEqual({
+      version: "0.3.0",
+      restarting: true,
+    });
+    expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
+      "GET http://enzo/update ",
+      'POST http://enzo/update {"version":"0.3.0"}',
+    ]);
+    // JSON, never a CORS-simple body: a web page cannot post it unasked.
+    expect(new Headers(seen[1]?.init.headers).get("content-type")).toBe("application/json");
+  });
+
   it("handles empty 204 replies", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",

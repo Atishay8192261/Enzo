@@ -442,6 +442,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`Reader` fake by tool name, `Briefs.settle()`); the `/brief` gateway test reuses `tests.gateway.test_feed.Rig`.
 - Installs resolve fresh (no lock): opentelemetry-api 1.46.0 (2026-12-04) broke every FastAPI request (`get_logger`
   TypeError), caught only by the install rehearsal. It is pinned `<1.46` in pyproject until FastAPI catches up.
+- In-app updates (`enzo.updates`, `gateway/updates.py`, ADR 0054): `POST /update {version}` installs with `uv tool` and the
+  gateway `os.execv`s itself (same pid; the pid file is kept). The terminal app exits 75 → the launcher execs `enzo -c`.
+  Tests set `ENZO_UPDATE_CHECK=off` (conftest); `ENZO_UPDATE_URL` points at a stand-in index. Live rehearsal: build two
+  wheels with different versions, `uv tool install` from `UV_FIND_LINKS`. uvicorn waits for open streams on a stop:
+  `timeout_graceful_shutdown=5`. pgserver never forgets a killed user's pid: `bundled_db.forget_dead_users` at start.
+  `kill -0` succeeds on a zombie: check the state (`ps -o stat=`) when timing a stop.
 - The sign on the screen (#87, `enzo.desktop.overlay`): a helper process (`python -m enzo.desktop.overlay`, JSON lines in,
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
   desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code
@@ -602,6 +608,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   terminal `/brief`, `/scheduled` "Daily brief". Real Google account pending the laptop.
 - [x] Web playbooks panel (ADR 0050): Accounts → Playbooks lists, shows, edits (a built-in one as your own copy) and deletes;
   `PUT /playbooks/{name}` saves only over the file the user saw (409) and only a file that loads (422).
+- [x] Updates from inside the apps (ADR 0054): a bar in the web app and a top line in the terminal when PyPI has a newer
+  Enzo; one click (or `/update`) installs it and both come back on it; refused while Enzo works. PyPI still has only
+  0.1.0: a release tag is needed before users see anything.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.

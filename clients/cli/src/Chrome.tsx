@@ -83,6 +83,26 @@ export function Header({ state, width }: { state: ChatState; width: number }) {
  * The bottom line, always on screen: which model, which account, what this chat used, and the
  * keys that matter (#35, #49). A short message (copied, …) takes the right side for a moment.
  */
+/** A newer Enzo (ADR 0054): one line across the top. A click runs /update. */
+export function UpdateLine({
+  words,
+  width,
+  onClick,
+}: {
+  words: string;
+  width: number;
+  onClick: () => void;
+}) {
+  const room = Math.max(0, width - 4);
+  const shown = words.length > room ? `${words.slice(0, Math.max(0, room - 1))}…` : words;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a terminal box, not a DOM element
+    <box height={1} paddingLeft={2} paddingRight={2} onMouseUp={onClick}>
+      <text fg={COLOR.accent2}>{shown}</text>
+    </box>
+  );
+}
+
 export function StatusBar({
   state,
   connections,

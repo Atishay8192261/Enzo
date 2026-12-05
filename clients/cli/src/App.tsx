@@ -40,6 +40,7 @@ import type {
   ProviderConnection,
   Remembered,
   Scheduled,
+  UpdateStatus,
   Watch,
   WatchCheck,
   WorkflowRun,
@@ -50,7 +51,16 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./Approval.tsx";
 import { openInBrowser } from "./browser.ts";
-import { ago, chatTitle, Header, Home, SIDEBAR_AUTO_WIDTH, Sidebar, StatusBar } from "./Chrome.tsx";
+import {
+  ago,
+  chatTitle,
+  Header,
+  Home,
+  SIDEBAR_AUTO_WIDTH,
+  Sidebar,
+  StatusBar,
+  UpdateLine,
+} from "./Chrome.tsx";
 import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
@@ -85,6 +95,7 @@ import { Prompt } from "./Prompt.tsx";
 import { Setup } from "./Setup.tsx";
 import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "./Transcript.tsx";
 import { COLOR, markdownStyle } from "./theme.ts";
+import { RESTART_CODE, restartNeeded, type UpdateClient, updateLine } from "./update.ts";
 
 /** Everything the command palette offers (Ctrl+P), each as the command it runs (#35). */
 export const PALETTE: Choice[] = [
@@ -169,6 +180,10 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30_000;
+/** A newer Enzo: how often to ask the gateway, and how to wait while it restarts on one. */
+const UPDATE_EVERY_MS = 60 * 60 * 1000;
+const UPDATE_POLL_MS = 1000;
+const UPDATE_WAIT_MS = 3 * 60 * 1000;
 
 /** Wait, unless the app closes first. */
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -265,9 +280,11 @@ export function App({
     ImagesClient &
     LibraryClient &
     FeedClient &
-    SetupClient;
+    SetupClient &
+    UpdateClient;
   memory: ConversationMemory;
-  onQuit: () => void;
+  /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
+  onQuit: (code?: number) => void;
   /** Opens sign-in pages; tests pass a fake. */
   openUrl?: (url: string) => Promise<void>;
   /** Puts text on the clipboard; tests pass a fake. */
@@ -340,6 +357,9 @@ export function App({
   const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
   const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
   const [deletingPlaybook, setDeletingPlaybook] = useState<string | null>(null);
+  // A newer Enzo (ADR 0054): what the gateway found, and the release put off with /update later.
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [laterFor, setLaterFor] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   // The guided setup, over everything else while it runs; null: closed. `mac`: its Mac step.
   const [setupOpen, setSetupOpen] = useState<{ mac: boolean } | null>(null);
@@ -414,6 +434,57 @@ export function App({
   useEffect(() => {
     if (opened && state.online) loadUnread();
   }, [opened, state.online, loadUnread]);
+  // A newer Enzo: asked when the chat opens, when the gateway is back, and every hour (the
+  // gateway asks PyPI at most every 12 hours).
+  const loadUpdate = useCallback(() => {
+    client.update().then(setUpdate, () => {});
+  }, [client]);
+  useEffect(() => {
+    if (!(opened && state.online)) return;
+    loadUpdate();
+    const every = setInterval(loadUpdate, UPDATE_EVERY_MS);
+    return () => clearInterval(every);
+  }, [opened, state.online, loadUpdate]);
+
+  /** /update (ADR 0054): install the release shown, wait for the gateway to come back on it,
+   * then end with the code that makes the launcher start the app again on the new version. */
+  const updateEnzo = async (later: boolean, card: CardHandle): Promise<Reply> => {
+    if (restartNeeded(update, version)) {
+      card.show(`Restarting on Enzo ${update?.current}…`);
+      onQuit(RESTART_CODE);
+      return null;
+    }
+    const found = await client.update();
+    setUpdate(found);
+    if (!found.available || found.latest === null) {
+      return found.latest === null
+        ? { text: "Couldn't check for a newer Enzo: are you offline?", error: true }
+        : `Enzo ${found.current} is the newest release.`;
+    }
+    if (later) {
+      setLaterFor(found.latest);
+      return `Hidden until Enzo starts again. /update installs Enzo ${found.latest}.`;
+    }
+    if (!found.can_update) return found.how ?? "Run `enzo update`.";
+    card.show(`Installing Enzo ${found.latest}… this can take a minute.`);
+    const done = await client.applyUpdate(found.latest);
+    if (!done.restarting) return `Nothing new was installed (still ${done.version}).`;
+    card.show(`Enzo ${done.version} is installed. Restarting…`);
+    const until = Date.now() + UPDATE_WAIT_MS;
+    while (Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, UPDATE_POLL_MS));
+      const health = await client.health().catch(() => null);
+      if (health?.version === done.version) {
+        onQuit(RESTART_CODE);
+        return null;
+      }
+    }
+    return {
+      text: `Enzo ${done.version} was installed but did not start. Quit, then run enzo again.`,
+      error: true,
+    };
+  };
+
   const loadChats = useCallback(() => {
     client.conversations(30).then(setChats, () => {});
   }, [client]);
@@ -814,7 +885,8 @@ export function App({
       setSetupOpen({ mac: s.mac });
       return null;
     },
-    quit: onQuit,
+    updateEnzo: (later) => updateEnzo(later, card),
+    quit: () => onQuit(),
   });
 
   const runLine = async (line: string) => {
@@ -1199,6 +1271,7 @@ export function App({
   for (const card of cardsAt(-1))
     transcript.push(<CommandCard key={`card-${card.id}`} card={card} />);
   const waiting = busy && state.items.at(-1)?.role === "user";
+  const upLine = updateLine(update, version, laterFor);
 
   return (
     <>
@@ -1228,6 +1301,9 @@ export function App({
           if (selected) void copySelection(selected);
         }}
       >
+        {upLine ? (
+          <UpdateLine words={upLine} width={width} onClick={() => void runLine("/update")} />
+        ) : null}
         {empty ? null : <Header state={state} width={width} />}
         <box flexDirection="row" flexGrow={1} minHeight={0}>
           <box

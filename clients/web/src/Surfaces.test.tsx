@@ -33,6 +33,7 @@ import { Cards } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
+import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
 
 afterEach(() => {
@@ -61,7 +62,8 @@ type Client = ChatClient &
   MediaClient &
   PlaybooksClient &
   FeedClient &
-  VoiceClient;
+  VoiceClient &
+  UpdateClient;
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
@@ -156,6 +158,17 @@ function client(overrides: Partial<Client> = {}): Client {
     goals: vi.fn(async () => ({ goals: [], file: null })),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    update: vi.fn(async () => ({
+      current: "1",
+      latest: "1",
+      available: false,
+      can_update: false,
+      how: null,
+      notes: "https://github.com/Atishay8192261/Enzo/releases",
+    })),
+    applyUpdate: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
     events: quiet,
     voice: vi.fn(async () => VOICE_OFF),
     transcribe: vi.fn(async () => {

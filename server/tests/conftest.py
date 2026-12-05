@@ -12,6 +12,8 @@ from tests.pg import TABLES, alembic_config, create_database, drop_database
 # A gateway started by a test never downloads the embedding model (ADR 0030): tests that need
 # search by meaning give it a fake embedder, or the real model from ENZO_TEST_MODEL_DIR.
 os.environ.setdefault("ENZO_EMBEDDINGS", "off")
+# Nor asks PyPI for a newer Enzo (ADR 0054): update tests turn it on against a fake index.
+os.environ.setdefault("ENZO_UPDATE_CHECK", "off")
 
 
 @pytest.fixture(scope="session")

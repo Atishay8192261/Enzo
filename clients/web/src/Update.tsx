@@ -1,0 +1,141 @@
+import { reasonOf } from "@enzo/chat";
+import type { GatewayClient, UpdateStatus } from "@enzo/sdk";
+import { useEffect, useState } from "react";
+
+/** How often the app asks again while it stays open (the gateway asks PyPI at most every 12 h). */
+const CHECK_MS = 60 * 60 * 1000;
+/** While the gateway restarts on the new version: how often to look, and for how long. */
+const POLL_MS = 1000;
+const WAIT_MS = 3 * 60 * 1000;
+const LATER = "enzo.update.later";
+
+export type UpdateClient = Pick<GatewayClient, "update" | "applyUpdate" | "health">;
+
+type Step =
+  | { kind: "offer" }
+  | { kind: "installing" }
+  | { kind: "restarting"; version: string }
+  | { kind: "failed"; reason: string };
+
+/** "Enzo 0.3.0 is out": a banner across the top, one click installs it and reloads (ADR 0054).
+ * "Later" hides it until a newer release than the one dismissed comes out. */
+export function UpdateBanner({
+  client,
+  reload = () => window.location.reload(),
+}: {
+  client: UpdateClient;
+  reload?: () => void;
+}) {
+  const [found, setFound] = useState<UpdateStatus | null>(null);
+  const [later, setLater] = useState(() => remembered());
+  const [step, setStep] = useState<Step>({ kind: "offer" });
+
+  useEffect(() => {
+    const check = () =>
+      client.update().then(setFound, () => {
+        // offline or an older gateway: no banner
+      });
+    check();
+    const every = setInterval(check, CHECK_MS);
+    return () => clearInterval(every);
+  }, [client]);
+
+  useEffect(() => {
+    if (step.kind !== "restarting") return;
+    let stopped = false;
+    const until = Date.now() + WAIT_MS;
+    void (async () => {
+      while (!stopped && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        const health = await client.health().catch(() => null);
+        if (health?.version === step.version) {
+          if (!stopped) reload();
+          return;
+        }
+      }
+      if (!stopped)
+        setStep({
+          kind: "failed",
+          reason: `Enzo ${step.version} was installed but did not start. Start Enzo again (run enzo).`,
+        });
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, [client, step, reload]);
+
+  if (!found?.available || found.latest === null) return null;
+  const latest = found.latest;
+  if (later === latest && step.kind === "offer") return null;
+
+  const install = async () => {
+    setStep({ kind: "installing" });
+    try {
+      const done = await client.applyUpdate(latest);
+      if (done.restarting) setStep({ kind: "restarting", version: done.version });
+      else
+        setStep({ kind: "failed", reason: `Nothing new was installed (still ${done.version}).` });
+    } catch (e) {
+      setStep({ kind: "failed", reason: reasonOf(e) });
+    }
+  };
+  const dismiss = () => {
+    setLater(latest);
+    remember(latest);
+  };
+
+  return (
+    <div className="update" role="status" aria-label="Update">
+      <p>
+        {step.kind === "installing" ? (
+          `Installing Enzo ${latest}… this can take a minute.`
+        ) : step.kind === "restarting" ? (
+          `Enzo ${step.version} is installed. Restarting…`
+        ) : (
+          <>
+            <strong>Enzo {latest} is out</strong> (you have {found.current}).{" "}
+            <a href={found.notes} target="_blank" rel="noopener noreferrer">
+              What's new
+            </a>
+          </>
+        )}
+      </p>
+      {step.kind === "failed" && (
+        <p className="why" role="alert">
+          {step.reason}
+        </p>
+      )}
+      {!found.can_update && found.how && step.kind === "offer" && (
+        <p className="why">{found.how}</p>
+      )}
+      {(step.kind === "offer" || step.kind === "failed") && (
+        <div className="choices">
+          {found.can_update && (
+            <button type="button" className="primary" onClick={() => void install()}>
+              {step.kind === "failed" ? "Try again" : "Update now"}
+            </button>
+          )}
+          <button type="button" className="ghost" onClick={dismiss}>
+            Later
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function remembered(): string | null {
+  try {
+    return localStorage.getItem(LATER);
+  } catch {
+    return null;
+  }
+}
+
+function remember(version: string) {
+  try {
+    localStorage.setItem(LATER, version);
+  } catch {
+    // private window: hidden for this visit only
+  }
+}

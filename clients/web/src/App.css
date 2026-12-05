@@ -492,6 +492,38 @@ button.link {
   border-color: color-mix(in srgb, var(--warn) 35%, transparent);
 }
 
+/* ---------- update (ADR 0054) ---------- */
+.update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 14px;
+  padding: 8px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  font-size: 14px;
+}
+.update p {
+  margin: 0;
+}
+.update .why {
+  flex-basis: 100%;
+  text-align: center;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.update .why[role="alert"] {
+  color: var(--error);
+}
+.update .choices {
+  display: flex;
+  gap: 8px;
+}
+.update button {
+  padding: 4px 12px;
+}
+
 /* ---------- approval ---------- */
 .approval {
   margin: 18px 0 0 40px;

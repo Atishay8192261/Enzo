@@ -22,7 +22,6 @@ import json
 import logging
 import os
 import platform
-import shutil
 import signal
 import subprocess
 import sys
@@ -34,7 +33,7 @@ from pathlib import Path
 
 import httpx2
 
-from enzo import __version__, launcher, logs, rosetta, tui
+from enzo import __version__, launcher, logs, rosetta, tui, updates
 from enzo.config import Settings
 from enzo.deploy import record
 from enzo.deploy.remote import DeployError
@@ -42,8 +41,8 @@ from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, state_dir
+from enzo.updates import INSTALL, installed_version
 
-INSTALL = "curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh"
 OK, BAD, NOTE = "✓", "✗", "·"
 
 
@@ -227,6 +226,10 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         return 1
 
 
+#: The terminal app's exit code after an update from inside it: start it again (EX_TEMPFAIL).
+RESTART = 75
+
+
 def chat(
     *, last: bool = False, remote: str | None = None, local: bool = False, setup: bool = False
 ) -> int:
@@ -240,7 +243,13 @@ def chat(
         argv = [str(app), "--continue"] if last else [str(app)]
         if setup:
             argv.append("--setup")
-        return subprocess.call(argv, env=env)  # noqa: S603 - our own verified binary
+        code = subprocess.call(argv, env=env)  # noqa: S603 - our own verified binary
+        if code == RESTART:
+            # Updated from the app (ADR 0054): start again on the new code, which fetches the
+            # new terminal app, in the last chat. Same pid: still one of the gateway's apps.
+            again = [sys.executable, "-m", "enzo.cli", "-c", *(["--local"] if local else [])]
+            os.execv(sys.executable, again)  # noqa: S606 - Enzo itself
+        return code
 
 
 def _deployment(remote: str | None, *, local: bool) -> record.Deployment | None:
@@ -317,6 +326,10 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     from enzo.gateway.app import create_app  # noqa: PLC0415
     from enzo.store.migrate import upgrade  # noqa: PLC0415
 
+    # Uvicorn shuts down on SIGTERM, then raises the signal again. Python's default action would
+    # end the process on the spot and skip the exit hooks that stop the bundled Postgres: exit
+    # normally instead, so they run. Set first: a stop can come while the database starts.
+    signal.signal(signal.SIGTERM, _exit_normally)
     # An installed gateway (started by the apps) writes only its log file (#48); `enzo serve`
     # also shows it on screen.
     logs.configure(file=log_file(), stream=None if managed or service else sys.stderr)
@@ -332,10 +345,6 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     if managed:
         launcher.write_own_pid(state_dir())
         atexit.register(launcher.forget_own_pid, state_dir())
-    # Uvicorn shuts down on SIGTERM, then raises the signal again. Python's default action would
-    # end the process on the spot and skip the exit hooks that stop the bundled Postgres: exit
-    # normally instead, so they run.
-    signal.signal(signal.SIGTERM, _exit_normally)
     log.info(
         "gateway.start",
         extra={"version": __version__, "port": settings.port, "ms": _ms_since(began)},
@@ -344,8 +353,35 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     on_idle = (lambda: _stop_if_idle(state_dir())) if managed else None
     app = create_app(settings, on_idle=on_idle)
     # log_config=None: uvicorn keeps the logging set up above instead of installing its own.
-    uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
+    # A stream an app keeps open (/events) would hold a stop forever: close it after 5 s.
+    config = uvicorn.Config(
+        app, settings.host, settings.port, log_config=None, timeout_graceful_shutdown=5
+    )
+    server = uvicorn.Server(config)
+    restart = False
+
+    def restart_soon() -> None:
+        """After an update from the apps (ADR 0054): stop serving, then start again below."""
+        nonlocal restart
+        restart = server.should_exit = True
+
+    app.state.always_on = service  # updated from the user's computer, never from an app
+    app.state.restart = restart_soon
+    server.run()
+    if restart:
+        _restart_on_new_code(log)
     return 0
+
+
+def _restart_on_new_code(log: logging.Logger) -> None:
+    """Start this gateway again on the code just installed, in the same process: the launcher
+    keeps tracking it by its pid, and the apps reconnect. The pid file stays (another app
+    starting meanwhile must not start a second gateway on the same database); the other exit
+    hooks run first (the bundled Postgres stops, and starts again with the new code)."""
+    atexit.unregister(launcher.forget_own_pid)
+    log.info("gateway.restart", extra={"version": __version__})
+    atexit._run_exitfuncs()  # what a normal exit runs (logging's flush last), before the exec
+    os.execv(sys.executable, [sys.executable, "-m", "enzo.cli", *sys.argv[1:]])  # noqa: S606
 
 
 def run_service(
@@ -537,16 +573,12 @@ def doctor() -> int:
 
 
 def update() -> int:
-    uv = shutil.which("uv")
-    if uv is None or "uv" not in sys.prefix.split(os.sep):
+    argv = updates.upgrade_argv()
+    if argv is None:
         print(f"Update by running the install command again:\n  {INSTALL}")
         return 0
     if rosetta.under_rosetta():
-        # An install from before #84 runs on an Intel Python: install again on a native one.
         print("Moving Enzo to a native Apple Silicon Python (search by meaning needs it)…")
-        argv = [uv, "tool", "install", "--upgrade", "--python", rosetta.ARM64_PYTHON, "enzo-agent"]
-    else:
-        argv = [uv, "tool", "upgrade", "enzo-agent"]
     code = subprocess.call(argv)  # noqa: S603 - uv itself
     if code != 0:
         return code
@@ -559,23 +591,6 @@ def update() -> int:
             "app and updates your data."
         )
     return 0
-
-
-def installed_version() -> str | None:
-    """The version on disk now (this process still runs the one it started with)."""
-    found = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-c",
-            "import importlib.metadata as m; print(m.version('enzo-agent'))",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    version = found.stdout.strip()
-    return version if found.returncode == 0 and version else None
 
 
 def web_bundled() -> bool:
