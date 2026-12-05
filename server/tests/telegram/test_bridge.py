@@ -16,7 +16,7 @@ from enzo.telegram.bridge import _key
 from tests.agent import tools as t
 from tests.images.pictures import photo
 from tests.telegram.fake_bot_api import BOT, GROUP, OWNER, STRANGER, private
-from tests.telegram.rig import TOKEN, code_in, paired, rig, settled, until
+from tests.telegram.rig import TOKEN, Rig, code_in, paired, rig, settled, until
 
 
 def email(cid: str, value: str) -> ToolCall:
@@ -492,8 +492,9 @@ async def test_a_stop_lets_messages_already_taken_finish(store: Store, tmp_path:
         await paired(r)
         await settled(r)
         r.fake.gate = asyncio.Event()
+        r.fake.delivered.clear()
         r.fake.says(OWNER, "/help")  # answered on the reading task itself
-        await until(lambda: any(c.method == "sendMessage" for c in r.fake.calls[-3:]))
+        await until(lambda: _sending_help(r))
         closing = asyncio.create_task(r.bridge.close())
         await asyncio.sleep(0.3)
         assert not closing.done()  # waits for the reply on its way
@@ -505,7 +506,39 @@ async def test_a_stop_lets_messages_already_taken_finish(store: Store, tmp_path:
         r.bridge.start()
         await until(lambda: r.bridge.state == "ok")
         r.fake.gate = asyncio.Event()
+        r.fake.delivered.clear()
         r.fake.says(OWNER, "/help")
-        await until(lambda: any(c.method == "sendMessage" for c in r.fake.calls[-3:]))
+        await until(lambda: _sending_help(r))
         await asyncio.wait_for(r.bridge.close(drain_s=0.2), 3)
         r.fake.gate.set()
+
+
+async def test_switching_bots_drops_what_the_old_bot_was_handling(
+    store: Store, tmp_path: Path
+) -> None:
+    """A finished stop drains taken messages, but a new bot account must not: the old batch
+    would claim the old bot's updates against the new bot's offset (ADR 0046)."""
+    import asyncio  # noqa: PLC0415
+
+    from enzo.telegram import PROVIDER  # noqa: PLC0415
+
+    async with rig(store, tmp_path) as r:
+        await paired(r)
+        await settled(r)
+        r.fake.gate = asyncio.Event()
+        r.fake.delivered.clear()
+        r.fake.says(OWNER, "/help")
+        await until(lambda: _sending_help(r))
+        r.bridge.changed(PROVIDER)  # the bot account was connected again
+        await until(lambda: r.bridge.state == "ok" and not r.bridge.busy())
+        r.fake.gate.set()
+        await asyncio.sleep(0.2)
+        assert r.fake.delivered == []  # the old batch was dropped, not finished
+
+
+def _sending_help(r: Rig) -> bool:
+    """The help text's sendMessage has started (and waits at the gate)."""
+    return any(
+        c.method == "sendMessage" and str(c.params.get("text", "")).startswith("Write to Enzo")
+        for c in r.fake.calls
+    )
