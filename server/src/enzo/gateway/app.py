@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from enzo import __version__
+from enzo.about import About
 from enzo.accounts.chatgpt import host_id
 from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
@@ -42,6 +43,7 @@ from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
 from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
+from enzo.gateway.about import about_routes
 from enzo.gateway.approvals import approval_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
@@ -211,6 +213,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(conversation_routes(auth))
     app.include_router(approval_routes(auth))
     app.include_router(playbook_routes(auth))
+    app.include_router(about_routes(auth))
     app.include_router(image_routes(auth))
     app.include_router(media_routes(auth))
     app.include_router(file_routes(auth))
@@ -353,6 +356,7 @@ def _surfaces(
         service.add_hook(KeepDelivered(library, service.delivery, store))
     # The user's own playbooks over the built-in ones, and learning new ones (ADR 0050).
     service.playbooks = playbooks = Playbooks(cfg.config_dir / "skills")
+    service.about = About(cfg.config_dir / "about.md")
     playbooks.refresh(service.registry)
     # Things to do some day: the user's own, and Enzo's suggestions with why (ADR 0059).
     service.ideas = ideas = Ideas(store.engine)

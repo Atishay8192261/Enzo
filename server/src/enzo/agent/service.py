@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from enzo.about import About
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
 from enzo.agent.grants import Grant, SessionGrants
@@ -235,6 +236,8 @@ class ConversationService:
         self.playbooks: Playbooks | None = None
         #: Things to do some day, the user's and Enzo's (ADR 0059); set by the gateway.
         self.ideas: Ideas | None = None
+        #: The user's standing instructions (ADR 0061); set by the gateway.
+        self.about: About | None = None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.
@@ -256,6 +259,12 @@ class ConversationService:
         self._message_notes: tuple[MessageNotes, ...] = ()
         #: What the user approved for this session, per chat (ADR 0049): gone on a restart.
         self.grants = SessionGrants()
+
+    def _developer_now(self) -> str | None:
+        """Facts about this install, then the user's standing instructions, as they read now
+        (ADR 0061): the same bytes on every call until the user changes them."""
+        parts = [p for p in (self._developer, self.about.note() if self.about else None) if p]
+        return "\n\n".join(parts) or None
 
     def add_hook(self, hook: TurnHooks) -> None:
         self._hooks = (*self._hooks, hook)
@@ -380,7 +389,7 @@ class ConversationService:
             notes += [noted] if noted else []
         prompt = compose_prompt(
             system=self._system,
-            developer=self._developer,
+            developer=self._developer_now(),
             memory=memory,
             history=repair(history),
             user_message=user,
@@ -482,7 +491,7 @@ class ConversationService:
             history = repair(stored)
             prompt = compose_prompt(
                 system=self._system,
-                developer=self._developer,
+                developer=self._developer_now(),
                 memory=[],
                 history=history,
                 user_message=None,
