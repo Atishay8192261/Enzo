@@ -7,7 +7,7 @@ From the brain-call ledger. Per chat and per reply, see ``usage.py`` (#49).
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -154,6 +154,15 @@ def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int)
     )
 
 
+def window(instant: datetime, tz: ZoneInfo, days: int) -> tuple[datetime, datetime]:
+    """The calls to count at ``instant``: from midnight ``days - 1`` days ago in ``tz`` to now."""
+    today = instant.astimezone(tz).date()
+    since = datetime.combine(today - timedelta(days=days - 1), datetime.min.time(), tz)
+    # The end is worked out in UTC: local arithmetic drops ``fold`` and, in the hour clocks
+    # repeat in autumn, would end an hour early.
+    return since, instant.astimezone(UTC) + timedelta(seconds=1)
+
+
 def spending_routes(auth: params.Depends) -> APIRouter:
     router = APIRouter(prefix="/usage", tags=["usage"], dependencies=[auth])
 
@@ -169,9 +178,9 @@ def spending_routes(auth: params.Depends) -> APIRouter:
             tz = ZoneInfo(zone)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise HTTPException(422, "Unknown time zone.") from exc
-        now = datetime.now(tz)
-        since = datetime.combine(now.date() - timedelta(days=days - 1), datetime.min.time(), tz)
-        calls = await s.store.calls_between(since, now + timedelta(seconds=1))
-        return spending(calls, now, tz, days)
+        instant = datetime.now(UTC)
+        since, until = window(instant, tz, days)
+        calls = await s.store.calls_between(since, until)
+        return spending(calls, instant.astimezone(tz), tz, days)
 
     return router

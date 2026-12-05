@@ -1136,7 +1136,7 @@ export function spendingReply(s: Spending): Reply {
     const name = c.id === null ? "A deleted chat" : (c.title ?? "Untitled chat");
     lines.push(`· ${name}${c.by_enzo ? " (Enzo's own)" : ""} · ${spendWords(c.spend)}`);
   }
-  lines.push("", "By day:");
+  lines.push("", "By day (last 7 days):");
   for (const d of s.per_day.slice(0, 7)) lines.push(`· ${dayWords(d.day)} · ${line(d.spend)}`);
   return lines.join("\n");
 }

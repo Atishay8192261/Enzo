@@ -9,7 +9,7 @@ from sqlalchemy import insert
 
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
-from enzo.gateway.spending import TOP_CHATS, spend_of, spending
+from enzo.gateway.spending import TOP_CHATS, spend_of, spending, window
 from enzo.store.repository import SpentCall, Store
 from enzo.store.schema import BrainCallRow, MessageRow
 from tests.gateway.test_api import client, events, new_conversation, service
@@ -126,6 +126,8 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
     mine = await store.create_conversation(title="Plan the trip")
     task = await store.create_conversation(title="Check the price")
     silent = await store.create_conversation()  # nothing saved yet
+    binned = await store.create_conversation(title="Surprise party")
+    await store.move_to_trash(binned)
     t = datetime(2031, 3, 12, 10, 0, tzinfo=UTC)
     async with store.engine.begin() as conn:
         await conn.execute(
@@ -142,6 +144,7 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
             row(t + timedelta(minutes=1), chat=task),
             row(t + timedelta(minutes=2), chat=silent),
             row(t + timedelta(minutes=3), chat=None),  # its chat was deleted
+            row(t + timedelta(minutes=4), chat=binned),  # its chat is in the trash
             row(t - timedelta(days=40), chat=mine),  # outside the window
         ):
             await conn.execute(
@@ -155,7 +158,20 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
         (task, "Check the price", True),  # its first message came from a schedule
         (silent, None, False),
         (None, None, False),
+        (None, None, False),  # a chat in the trash reads as deleted: never by its name
     ]
+
+
+def test_the_window_ends_now_even_in_the_hour_clocks_repeat() -> None:
+    """The second 1:30 when New York falls back (fold=1) is 06:30 UTC: the window reaches it."""
+    new_york = ZoneInfo("America/New_York")
+    instant = datetime(2031, 11, 2, 6, 30, tzinfo=UTC)
+    local = instant.astimezone(new_york)
+    assert (local.hour, local.minute, local.fold) == (1, 30, 1)
+    since, until = window(instant, new_york, 1)
+    assert until > instant
+    assert until - instant < timedelta(minutes=1)
+    assert since == datetime(2031, 11, 2, 0, 0, tzinfo=new_york)
 
 
 async def test_the_route_answers_in_the_users_zone_and_checks_its_input(store: Store) -> None:

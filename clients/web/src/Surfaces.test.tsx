@@ -1160,7 +1160,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
       "Plan the trip$1.20",
       "Price watch Enzo's own$0.30",
       "A deleted chat1 call with no known price",
-      "Sat 5 Dec$0.12",
+      "By day (last 7 days)Sat 5 Dec$0.12",
     ])
       expect(text).toContain(part);
     expect(spending).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
