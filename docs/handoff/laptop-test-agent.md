@@ -596,7 +596,7 @@ check the colored diff at phone width.
 - Privacy (#89): "What's in the news today?" and "Research these 5 laptops and compare them" raise no phone-number cards;
   remember your phone number, then ask Enzo to look it up on the web: that must ask first.
 - Memory (#90, #85): "remember my favorite coffee is a flat white", correct it to a cortado, then in a new chat "I'm at a
-  cafe, what coffee should I order?" → the cortado. `enzo eval --brain gpt-sol` (suite v4): `memory.correction` passes.
+  cafe, what coffee should I order?" → the cortado. `enzo eval --brain gpt-sol` (suite v5): `memory.correction` passes.
 - GitHub (#88): make the token with "Commit statuses: read"; list branches/PRs work; "Has CI passed?" answers from commit
   status and Actions runs; a check-runs 403 names the permission.
 - Workflows (#91): "compare these: <2 links>" starts the workflow (`/runs` lists it), product names, not URLs, in the table.
@@ -681,3 +681,10 @@ check the colored diff at phone width.
 - On a ChatGPT sign-in the calls show as "N calls on your ChatGPT plan (≈$x on a key)", never as dollars spent.
 - Web: Accounts → Spending shows the same. After 5 pm in California (or late evening anywhere), check that "Today"
   is your own day, not UTC's. File an issue if a number is wrong or a chat is missing.
+### Undo (ADR 0056)
+
+- "Write a note in notes/test.md with three lines", then "change the second line to …", then "undo that": the note
+  is back as it was, with no card. "Undo that" again: a card asks to move notes/test.md to the trash, with the whole
+  file shown as removed; approve, and it is gone from `~/Enzo/notes`.
+- Edit the note yourself in a text editor after Enzo changed it, then ask Enzo to undo: it must refuse and say the
+  file changed since. File an issue if an undo ever loses your own words or touches another chat's change.

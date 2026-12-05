@@ -107,6 +107,7 @@ async def test_the_app_registers_the_core_tools(
             "create_file",
             "edit_file",
             "delete_file",
+            "undo_change",
             "remember",
             "forget",
             "search_memory",
@@ -213,7 +214,7 @@ async def test_the_app_registers_the_core_tools(
         ]
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
         assert {b: len(n) for b, n in registry.toolboxes().items()} == {
-            "files": 6,
+            "files": 7,
             "schedule": 5,  # with the daily brief (ADR 0053)
             "goals": 4,
             "people": 7,
