@@ -123,8 +123,7 @@ class Runner:
             try:
                 await self.tick()
                 upcoming = await self.next_due()
-                busy = self._busy() or any(w.busy() for w in self._workers)
-                if upcoming is None and not busy and self._on_idle is not None:
+                if upcoming is None and not self.busy() and self._on_idle is not None:
                     self._on_idle()
             except Exception:  # keep delivering: one bad tick must not end reminders
                 log.exception("reminder.tick_failed")
@@ -135,6 +134,10 @@ class Runner:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), wait)
             self._wake.clear()
+
+    def busy(self) -> bool:
+        """Something runs now: a scheduled task's turn, a helper, a workflow, a brief, a watch."""
+        return self._busy() or any(w.busy() for w in self._workers)
 
     async def next_due(self) -> datetime | None:
         """The soonest reminder, task or other work still to come."""

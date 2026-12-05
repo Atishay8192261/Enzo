@@ -99,12 +99,14 @@ class Upgraded:
     output: str
 
 
-def upgrade() -> Upgraded:
-    """Install the newest release over this one. The running process keeps its own code: the
-    caller restarts it (the gateway) or tells the user to (the terminal)."""
+def upgrade(version: str) -> Upgraded:
+    """Install exactly ``version`` (the release the user saw) over this one, even when a newer
+    one came out since. `uv tool upgrade` keeps no pin: `enzo update` still finds later ones.
+    The running process keeps its own code: the gateway restarts itself after this."""
     argv = upgrade_argv()
-    if argv is None:
+    if argv is None or rosetta.under_rosetta():
         return Upgraded(ok=False, version=None, output=f"Run the install command again: {INSTALL}")
+    argv = [*argv[:-1], f"enzo-agent=={version}"]
     done = subprocess.run(argv, capture_output=True, text=True, check=False)  # noqa: S603 - uv
     output = (done.stdout + done.stderr).strip()
     log.info("update.ran", extra={"code": done.returncode})

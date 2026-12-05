@@ -1,8 +1,12 @@
 import { describe, expect, it, mock } from "bun:test";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { UpdateStatus } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
 import { act } from "react";
-import { enter, fakeClient, gone, screen, until } from "./testing.tsx";
+import { fileMemory, opening, type Restart, restartFile } from "./memory.ts";
+import { CONVERSATION, enter, fakeClient, gone, screen, type, until } from "./testing.tsx";
 import { RESTART_CODE, updateLine } from "./update.ts";
 
 // The test screen runs version 0.1.0.
@@ -61,7 +65,8 @@ describe("a newer Enzo in the terminal (ADR 0054)", () => {
   });
 
   it("where it can't install, /update says how and installs nothing", async () => {
-    const how = "This is your always-on Enzo: update it from your computer (`enzo deploy update`).";
+    const how =
+      "This is your always-on Enzo: on your computer, run `enzo update`, then `enzo deploy update`.";
     const applyUpdate = mock(async (version: string) => ({ version, restarting: true }));
     const found = { ...OUT, can_update: false, how };
     const client = fakeClient({ update: mock(async () => found), applyUpdate });
@@ -100,6 +105,45 @@ describe("a newer Enzo in the terminal (ADR 0054)", () => {
     expect(applyUpdate).not.toHaveBeenCalled();
   });
 
+  it("/update later puts off the restart too, and never quits", async () => {
+    const onQuit = mock((_code?: number) => {});
+    const updated = { ...OUT, current: "0.3.0", available: false };
+    await using s = await screen(fakeClient({ update: mock(async () => updated) }), { onQuit });
+    await until(s, "click or /update to restart onto it");
+    await enter(s, "/update later");
+    await until(s, "Hidden until Enzo starts again. /update restarts on Enzo 0.3.0.");
+    await gone(s, "click or /update to restart onto it");
+    expect(onQuit).not.toHaveBeenCalled();
+  });
+
+  it("a restart hands this window's chat and unsent words to the next app", async () => {
+    const onQuit = mock((_code?: number) => {});
+    const onRestart = mock((_r: Restart) => {});
+    const updated = { ...OUT, current: "0.3.0", available: false };
+    const client = fakeClient({ update: mock(async () => updated) });
+    await using s = await screen(client, { onQuit, onRestart });
+    await enter(s, "hello");
+    await until(s, "hello");
+    await type(s, "half a thought");
+    const frame = await until(s, "click or /update to restart onto it");
+    const row = frame.split("\n").findIndex((l) => l.includes("restart onto it"));
+    await act(async () => {
+      await s.mockMouse.click(10, row);
+    });
+    expect(onRestart.mock.calls).toEqual([[{ chat: CONVERSATION.id, draft: "half a thought" }]]);
+    expect(onQuit.mock.calls).toEqual([[RESTART_CODE]]);
+  });
+
+  it("the words handed over are back in the input", async () => {
+    // The placeholder never shows: the input is not empty.
+    await using s = await screen(fakeClient(), {
+      draft: "half a thought",
+      ready: "half a thought",
+    });
+    await enter(s, " more");
+    await until(s, "half a thought more"); // sent as one message
+  });
+
   it("the newest release says so", async () => {
     await using s = await screen(fakeClient());
     await enter(s, "/update");
@@ -117,5 +161,48 @@ describe("updateLine", () => {
     expect(updateLine(OUT, "0.1.0", "0.3.0")).toBeNull();
     expect(updateLine({ ...OUT, latest: "0.3.1" }, "0.1.0", "0.3.0")).toContain("0.3.1 is out");
     expect(updateLine(null, "0.1.0", null)).toBeNull();
+    expect(updateLine(at("0.10.0"), "0.9.0", "0.10.0")).toBeNull(); // the restart put off
+  });
+});
+
+describe("restartFile", () => {
+  it("hands over once, privately, and only while fresh", () => {
+    const dir = mkdtempSync(join(tmpdir(), "enzo-"));
+    let now = 1_000_000;
+    const file = restartFile({ ENZO_CONFIG_DIR: dir }, () => now);
+    expect(file.take()).toBeNull();
+    file.save({ chat: "c-7", draft: "half" });
+    expect(statSync(join(dir, "restart.json")).mode & 0o777).toBe(0o600);
+    expect(file.take()).toEqual({ chat: "c-7", draft: "half" });
+    expect(file.take()).toBeNull(); // taken once
+    file.save({ chat: null, draft: "" });
+    expect(file.take()).toEqual({ chat: null, draft: "" });
+    file.save({ chat: "c-7", draft: "old" });
+    now += 11 * 60 * 1000; // a restart that failed long ago
+    expect(file.take()).toBeNull();
+    writeFileSync(join(dir, "restart.json"), "{not json");
+    expect(file.take()).toBeNull();
+  });
+});
+
+describe("opening", () => {
+  const handing = (r: Restart | null) => ({ take: () => r });
+  it("reopens the updating window's chat with its words, or a fresh one it had not sent", () => {
+    const dir = mkdtempSync(join(tmpdir(), "enzo-"));
+    const memory = fileMemory({ ENZO_CONFIG_DIR: dir });
+    memory.set("other-window");
+    expect(opening(true, memory, handing({ chat: "mine", draft: "hi" }))).toEqual({
+      start: "last",
+      draft: "hi",
+    });
+    expect(memory.get()).toBe("mine");
+    expect(opening(true, memory, handing({ chat: null, draft: "x" }))).toEqual({
+      start: "fresh",
+      draft: "x",
+    });
+    expect(opening(true, memory, handing(null))).toEqual({ start: "last", draft: "" });
+    const untouched = { take: mock(() => null) };
+    expect(opening(false, memory, untouched)).toEqual({ start: "fresh", draft: "" });
+    expect(untouched.take).not.toHaveBeenCalled(); // plain `enzo` leaves a handoff alone
   });
 });

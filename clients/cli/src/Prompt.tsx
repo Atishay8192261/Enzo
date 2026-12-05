@@ -6,7 +6,7 @@ import {
   type TextareaRenderable,
 } from "@opentui/core";
 import { useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { COMMAND_LIST } from "./commands.ts";
 import { type Sources, type Suggestion, suggest } from "./complete.ts";
 import {
@@ -68,6 +68,8 @@ export interface PromptProps {
   /** The restored text is in the input: another input (the chat after the opening screen)
    * must not take it again. */
   onRestored?: () => void;
+  /** Filled with a reader of what the input holds now (pastes put back). */
+  typed?: RefObject<(() => string) | null>;
 }
 
 /** Said under the chips when the chat's model cannot see images (issue #53: before sending). */
@@ -84,6 +86,7 @@ export function Prompt({
   onNotice,
   restore,
   onRestored,
+  typed,
 }: PromptProps) {
   const renderer = useRenderer();
   const kitty = useKittyKeyboard(renderer);
@@ -112,6 +115,15 @@ export function Prompt({
     input.gotoBufferEnd();
     setText(value);
   };
+
+  useEffect(() => {
+    if (!typed) return;
+    const read = () => expand(area.current?.plainText ?? "", pastes.current);
+    typed.current = read;
+    return () => {
+      if (typed.current === read) typed.current = null;
+    };
+  }, [typed]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per text given back
   useEffect(() => {

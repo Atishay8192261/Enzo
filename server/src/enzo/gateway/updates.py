@@ -13,7 +13,7 @@ import httpx2
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, params
 from pydantic import BaseModel, ConfigDict
 
-from enzo import __version__, updates
+from enzo import __version__, rosetta, updates
 from enzo.agent.service import ConversationService
 from enzo.config import Settings
 from enzo.gateway.conversations import ServiceDep
@@ -82,25 +82,32 @@ def update_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
             raise HTTPException(409, f"Enzo {body.version} is not the newest release to install")
         if found.how is not None:
             raise HTTPException(409, found.how)
-        if s.working() or busy.locked():
+        if _working(request, s) or busy.locked():
             raise HTTPException(409, "Enzo is busy with something: update once it is done")
         async with busy:
-            done = await asyncio.to_thread(updates.upgrade)
+            done = await asyncio.to_thread(updates.upgrade, body.version)
         if not done.ok or done.version is None:
             tail = "\n".join(done.output.splitlines()[-5:])
             raise HTTPException(502, f"The update did not install. {tail}".strip())
         restarting = done.version != __version__
         if restarting:
             restart: Callable[[], None] = request.app.state.restart
-            after.add_task(_when_idle, s, restart)  # after the answer is sent
+            after.add_task(_when_idle, lambda: _working(request, s), restart)  # after answering
         return UpdatedOut(version=done.version, restarting=restarting)
 
     return router
 
 
-async def _when_idle(s: ConversationService, restart: Callable[[], None]) -> None:
-    """Restart once nothing runs: a turn may have started while the update installed."""
-    while s.working():  # noqa: ASYNC110 - turns signal no "all done" event; twice a second is plenty
+def _working(request: Request, s: ConversationService) -> bool:
+    """Anything a restart would cut short: a turn in any chat, or background work (a scheduled
+    task, a helper, a workflow, a daily brief, a watch check)."""
+    background = getattr(request.app.state, "background", None)
+    return s.working() or (background is not None and background.runner.busy())
+
+
+async def _when_idle(working: Callable[[], bool], restart: Callable[[], None]) -> None:
+    """Restart once nothing runs: something may have started while the update installed."""
+    while working():  # noqa: ASYNC110 - no single "all done" event exists; twice a second is plenty
         await asyncio.sleep(IDLE_POLL_S)
     restart()
 
@@ -109,7 +116,12 @@ def _how(request: Request) -> str | None:
     """None when the apps can install an update here, else what the user does instead."""
     state = request.app.state
     if getattr(state, "always_on", False):
-        return "This is your always-on Enzo: update it from your computer (`enzo deploy update`)."
+        return (
+            "This is your always-on Enzo: on your computer, run `enzo update`, "
+            "then `enzo deploy update`."
+        )
+    if rosetta.under_rosetta():
+        return "Run `enzo update` once in a terminal: it moves Enzo to your Mac's own Python."
     if updates.upgrade_argv() is None:
         return f"This copy wasn't installed by the install command. Run it again: {updates.INSTALL}"
     if getattr(state, "restart", None) is None:

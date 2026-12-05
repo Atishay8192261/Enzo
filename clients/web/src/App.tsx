@@ -48,7 +48,7 @@ import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
-import { UpdateBanner, type UpdateClient } from "./Update.tsx";
+import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 
 const KEY = "enzo.conversation";
@@ -149,6 +149,12 @@ export function App({
     VoiceClient &
     UpdateClient;
 }) {
+  // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
+  const [handoff] = useState(() => {
+    const h = takeHandoff();
+    if (h?.chat) browserMemory.set(h.chat);
+    return h;
+  });
   const { state, send, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = useChat(
     client,
     browserMemory,
@@ -157,7 +163,10 @@ export function App({
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
   // of the chat it started in (it holds the setters of the moment it started).
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  // Words handed over before the first chat opened belong to it (see `opened` below).
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
+    handoff?.text ? { "": { ...BLANK, text: handoff.text } } : {},
+  );
   const here = state.conversationId ?? "";
   const { text, attached, docs } = drafts[here] ?? BLANK;
   const edit = <K extends keyof Draft>(field: K, change: Change<Draft[K]>) =>
@@ -332,7 +341,7 @@ export function App({
 
   return (
     <div className="app">
-      <UpdateBanner client={client} />
+      <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
       <header className="topbar">
         <div className="brand">
           <span className="mark" aria-hidden="true">

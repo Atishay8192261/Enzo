@@ -42,6 +42,7 @@ import { testRender } from "@opentui/react/test-utils";
 import type React from "react";
 import { act } from "react";
 import { App } from "./App.tsx";
+import type { Restart } from "./memory.ts";
 import type { UpdateClient } from "./update.ts";
 
 export const BRAINS: Brain[] = [
@@ -542,6 +543,10 @@ export interface ScreenOptions {
   setup?: "auto" | "now";
   /** The terminal's bell. */
   bell?: () => void;
+  /** Takes the handoff before a restart onto a new Enzo. */
+  onRestart?: (r: Restart) => void;
+  /** Unsent text handed over by the app before an update. */
+  draft?: string;
 }
 
 /** The app on a test screen, ready to type into. */
@@ -560,6 +565,8 @@ export async function screen(client: Client, options: ScreenOptions = {}): Promi
       {...(options.downloads ? { downloads: () => options.downloads as string } : {})}
       {...(options.setup ? { setup: options.setup } : {})}
       bell={options.bell ?? (() => {})}
+      {...(options.onRestart ? { onRestart: options.onRestart } : {})}
+      {...(options.draft ? { draft: options.draft } : {})}
     />,
     {
       width: options.width ?? 90,
