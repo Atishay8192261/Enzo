@@ -7,13 +7,14 @@ Tests share one database: each ask uses words no other test uses.
 import uuid
 from pathlib import Path
 
-from enzo.agent.service import ConversationService
+from enzo.agent.prompt import compose_prompt
+from enzo.agent.service import ConversationService, TurnMeta, _user_message, _zone_of
 from enzo.brain import Message, TextPart
 from enzo.brain.config import BrainConfig
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
-from enzo.skills import builtin_skills, parse, playbook_run, skill_tools
+from enzo.skills import builtin_skills, parse, playbook_run, run_note, skill_tools
 from enzo.skills.learn import Coach, last_playbook
 from enzo.skills.user import Playbooks
 from enzo.store.repository import Store
@@ -52,7 +53,8 @@ def test_a_message_runs_a_playbook_only_by_its_exact_name() -> None:
     ):
         assert playbook_run(not_a_run, skills) is None, not_a_run
     # A message with only words (a summary of older turns) is never read as a marked run.
-    assert last_playbook([Message.user("The user ran the playbook “sprocket-tally” (A)")]) is None
+    typed = "[sent 2026-12-05T10:00:00] The user ran the playbook “sprocket-tally” (A)"
+    assert last_playbook([Message.user(typed)]) is None
 
 
 async def test_a_slash_run_sends_the_playbook_with_the_message(
@@ -102,5 +104,26 @@ async def test_a_run_counts_as_following_the_playbook_never_as_a_repeated_ask(
     await asked(store, *runs)
     # The third run is not "the third time you asked": it already is a playbook.
     assert await c.note("/sprocket-tally zibberwock gearbox bins", [], "user") is None
-    # The same words without the command would be (the check above has teeth).
-    assert await c.note("tally the zibberwock gearbox bins", [], "user") is not None
+    # Nor are earlier runs counted when the same thing is next asked in plain words.
+    assert await c.note("tally the zibberwock gearbox bins", [], "user") is None
+    # Plain asks are (the checks above have teeth).
+    await asked(store, "tally the quuxbramble gearbox bins", "tally quuxbramble gearbox")
+    assert await c.note("/sprocket-tally quuxbramble gearbox bins", [], "user") is None
+    assert await c.note("tally the quuxbramble gearbox bins", [], "user") is not None
+
+
+def test_a_run_is_read_back_with_notes_after_its_context() -> None:
+    """Memory, goals and other notes ride after the context part (``compose_prompt``), so the
+    run's mark and the zone are found wherever that part is."""
+    meta = TurnMeta(timezone="Europe/Paris", note=run_note(parse("sprocket-tally", BOOK)))
+    composed = compose_prompt(
+        system="s",
+        developer=None,
+        memory=[],
+        history=[],
+        user_message=_user_message("/sprocket-tally bin 4", meta),
+        notes=["Open goals: run 5k"],
+    )[-1]
+    assert composed.parts[-1] == TextPart(text="Open goals: run 5k")
+    assert last_playbook([composed]) == "sprocket-tally"
+    assert _zone_of(composed) == "Europe/Paris"

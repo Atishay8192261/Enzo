@@ -35,6 +35,7 @@ from enzo.agent.prompt import (
     MemorySnippet,
     PastExcerpt,
     compose_prompt,
+    context_part,
     fit_recall,
     render_documents,
     render_past,
@@ -830,8 +831,8 @@ _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
 
 def _zone_of(message: Message) -> str | None:
     """The zone a user message was sent from, read back from its context (`_user_message`)."""
-    context = message.parts[-1]
-    found = _ZONE.search(context.text) if isinstance(context, TextPart) else None
+    context = context_part(message)
+    found = _ZONE.search(context) if context is not None else None
     return found.group(1) if found and found.group(1) != "unknown" else None
 
 

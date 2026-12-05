@@ -18,7 +18,8 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from enzo.brain.models import Message, TextPart, ToolCall, ToolResult
+from enzo.agent.prompt import context_part
+from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.ideas import IdeaRefusedError, Ideas
 from enzo.skills import RAN, Skill, playbook_run
 from enzo.skills.user import Playbooks
@@ -106,12 +107,14 @@ class Coach:
         if len(ask) < 2:
             return None
         now = now or datetime.now(UTC)
+        skills = self.playbooks.skills()
         past = [
             (at, said)
             for at, said in await self.store.user_asks(now - WINDOW, PAST_ASKS)
-            if similar(ask, words(said))
+            # An earlier run already followed a playbook: it is not an ask to make one.
+            if similar(ask, words(said)) and playbook_run(said, skills) is None
         ]
-        if len(past) < REPEATS or covered(ask, self.playbooks.skills()) is not None:
+        if len(past) < REPEATS or covered(ask, skills) is not None:
             return None
         first = min(at for at, _ in past)
         if await self.store.asked_since("save_playbook", first):
@@ -163,9 +166,8 @@ def last_playbook(history: Sequence[Message]) -> str | None:
     last_user = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
     if last_user is None:
         return None
-    parts = history[last_user].parts
-    context = parts[-1] if len(parts) > 1 else None  # the user's own words are never read here
-    if isinstance(context, TextPart) and (ran := RAN.search(context.text)) is not None:
+    context = context_part(history[last_user])  # never the user's own words
+    if context is not None and (ran := RAN.search(context)) is not None:
         return ran.group(1)
     turn = history[last_user + 1 :]
     failed = {p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult) and p.is_error}
