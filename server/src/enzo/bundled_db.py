@@ -7,15 +7,21 @@ start. Its pgvector library is swapped for Enzo's portable build before it start
 (``enzo.bundled_vector``): the wheel's own can crash Postgres on another processor.
 """
 
+import json
 import logging
 import os
 import warnings
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx2
+import psutil
 
 from enzo import bundled_vector
 from enzo.paths import private_dir
+
+if TYPE_CHECKING:
+    from pixeltable_pgserver.postgres_server import PostgresServer
 
 DATABASE = "enzo"
 
@@ -51,6 +57,7 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
         cleanup_mode="stop",
         postgres_version=bundled_vector.POSTGRES,  # the version Enzo's pgvector is built for
     )
+    forget_dead_users(server)
     # Before any migration runs: whether this server's databases may create the extension.
     server.psql(vector.setting())
     exists = server.psql("SELECT 1 FROM pg_database WHERE datname = 'enzo';")
@@ -58,6 +65,29 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
         server.psql("CREATE DATABASE enzo;")
     url: str = server.get_uri(database=DATABASE, driver="asyncpg")
     return url
+
+
+def forget_dead_users(server: "PostgresServer") -> None:
+    """pgserver stops Postgres when the last process using it exits, by the pids it keeps in
+    ``.handle_pids.json``. A gateway that was killed or crashed never takes its pid out, and
+    Postgres would then run on after every later Enzo closed: drop the pids that are gone."""
+    pids: Path = server.global_process_id_list.path
+    with server._lock:
+        try:
+            listed = json.loads(pids.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        alive = [p for p in listed if isinstance(p, int) and _running(p)]
+        if alive != listed:
+            pids.write_text(json.dumps(alive), encoding="utf-8")
+            log.info("database.forgot_dead", extra={"pids": len(listed) - len(alive)})
+
+
+def _running(pid: int) -> bool:
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
 
 
 def _pgvector(data: Path, http: httpx2.Client | None) -> bundled_vector.Status:
