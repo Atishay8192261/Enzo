@@ -457,7 +457,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   never $0. A zone mutant is caught only with a non-UTC `TZ`.
 - Undo (ADR 0056): `Workspace` notes each create/edit/delete in `.enzo/changes.jsonl` (chat from `conversation_var`;
   tests set it with `in_chat()` in `tests/tools/test_undo.py`). `registry.execute` skips `prepare`: a tool that pins in
-  `prepare` must refuse an unpinned call itself. Eval suite v5 (`undo_change` in the files toolbox).
+  `prepare` must refuse an unpinned call itself. Eval suite v5 (`undo_change` in the files toolbox). An undo must be the
+  newest change to its path across all chats; edits keep raw bytes (`_atomic_write_bytes`); a failed log write puts the
+  file back. `.enzo` is refused in any case (macOS volumes ignore case).
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -621,6 +623,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Enzo spent on its own, by model, costly chats and by day, in the user's zone; unknown prices and plan calls apart.
 - [x] Undo (ADR 0056): `undo_change` takes back Enzo's last change to a file in this chat (an edit, a new file, a
   delete), walking further back on each ask; refused over a later change; a made file asks like a delete.
+- [ ] Muse tabs (asked 2026-12-05): an **Ideas** view (not in the spec: Enzo's own suggestions, e.g. playbooks it
+  noticed, kept until taken or dismissed) and one pinned **main chat** (§10.2; chats start fresh today, ADR 0018). Goals,
+  Feed, Library and side chats are built.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.

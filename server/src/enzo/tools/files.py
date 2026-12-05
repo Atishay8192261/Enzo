@@ -20,6 +20,7 @@ import hashlib
 import os
 import tempfile
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -325,7 +326,9 @@ class Workspace:
         if target == root and not folder_ok:
             msg = "that is the workspace folder itself, not a file"
             raise FileToolError(msg)
-        if target != root and target.relative_to(root).parts[0] == HIDDEN:
+        # Any case: on a disk that ignores case (macOS) .ENZO is .enzo, and the change log in
+        # it decides what an undo may restore.
+        if target != root and target.relative_to(root).parts[0].casefold() == HIDDEN:
             msg = f"{relative} is Enzo's internal folder; it cannot be used directly"
             raise FileToolError(msg)
         return target
@@ -379,7 +382,7 @@ class Workspace:
             raise FileToolError(msg)
         backup = self._internal("history", relative, suffix=_stamp())
         backup.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(backup, text)
+        _atomic_write_bytes(backup, path.read_bytes())  # byte for byte: CRLF stays CRLF
         _atomic_write(path, text.replace(old_text, new_text, 1))
         self._note("edited", path, backup)
         return Edited(
@@ -411,7 +414,17 @@ class Workspace:
 
     def check_undo(self, change: FileChange) -> str | None:
         """Refuses (``FileToolError``) an undo that would lose anything; else the diff it makes."""
-        path = self.resolve(change.path)
+        path = self._writable(change.path)
+        changes, undone = self._changes()
+        newest = next(
+            (c for c in reversed(changes) if c.path == change.path and c.id not in undone), None
+        )
+        if newest is None or newest.id != change.id:
+            msg = (
+                f"Enzo changed {change.path} again since (here or in another chat), so this older "
+                "change cannot be undone on its own"
+            )
+            raise FileToolError(msg)
         if change.kind == "deleted":
             if path.exists():
                 msg = f"{change.path} exists again, so Enzo will not put the deleted one over it"
@@ -431,35 +444,44 @@ class Workspace:
         return _diff(change.path, now, before)
 
     def undo(self, change_id: str) -> Undone:
-        """Undoes the pinned change, if it is still this chat's newest one to that file."""
+        """Undoes the pinned change, if it is still the newest one to that file, in any chat."""
         changes, undone = self._changes()
         change = next((c for c in changes if c.id == change_id), None)
         if change is None or change.chat != _chat() or change.id in undone:
             msg = "that change was already undone, or was not made in this chat"
             raise FileToolError(msg)
-        if self.last_change(change.path).id != change.id:
-            msg = f"Enzo changed {change.path} again since; ask again to undo the newest change"
-            raise FileToolError(msg)
         self.check_undo(change)
-        path = self.resolve(change.path)
+        path = self._writable(change.path)
+        did, put_back = self._reverse(change, path)
+        try:
+            self._append(_Undone(undone=change.id).model_dump_json())
+        except OSError as exc:
+            # Unnoted, the undo would stick: the log would still offer this change. Undo it.
+            put_back()
+            msg = f"Enzo could not note the undo, so {change.path} is as it was: {exc.strerror}"
+            raise FileToolError(msg) from exc
+        return Undone(path=change.path, location=shown(path), did=did)
+
+    def _reverse(self, change: FileChange, path: Path) -> tuple[str, Callable[[], object]]:
+        """Reverses ``change`` on disk; returns what it did and how to put the file back."""
         if change.kind == "created":
             target = self._internal("trash", change.path, prefix=_stamp())
             target.parent.mkdir(parents=True, exist_ok=True)
             path.replace(target)
-            did = f"moved {change.path} to the trash"
-        elif change.kind == "edited":
+            return f"moved {change.path} to the trash", lambda: target.replace(path)
+        if change.kind == "edited":
             # What Enzo is about to replace is kept too: nothing is ever lost by an undo.
+            now = path.read_bytes()
             keep = self._internal("history", change.path, suffix=_stamp())
             keep.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write(keep, path.read_text(encoding="utf-8"))
-            _atomic_write(path, self._kept(change).read_text(encoding="utf-8"))
+            _atomic_write_bytes(keep, now)
+            _atomic_write_bytes(path, self._kept(change).read_bytes())
             did = f"put back the version of {change.path} from before Enzo's edit"
-        else:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self._kept(change).replace(path)
-            did = f"brought back {change.path}"
-        self._append(_Undone(undone=change.id).model_dump_json())
-        return Undone(path=change.path, location=shown(path), did=did)
+            return did, lambda: _atomic_write_bytes(path, now)
+        kept = self._kept(change)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        kept.replace(path)
+        return f"brought back {change.path}", lambda: path.replace(kept)
 
     def _note(
         self, kind: Literal["created", "edited", "deleted"], path: Path, kept: Path | None
@@ -573,10 +595,14 @@ def _stamp() -> str:
 
 def _atomic_write(path: Path, text: str) -> None:
     """Write fully or not at all: a crash never leaves half a file."""
+    _atomic_write_bytes(path, text.encode("utf-8"))
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except BaseException:

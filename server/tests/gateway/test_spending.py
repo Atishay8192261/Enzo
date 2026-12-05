@@ -128,6 +128,8 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
     silent = await store.create_conversation()  # nothing saved yet
     binned = await store.create_conversation(title="Surprise party")
     await store.move_to_trash(binned)
+    binned_too = await store.create_conversation(title="Gift ideas")
+    await store.move_to_trash(binned_too)
     t = datetime(2031, 3, 12, 10, 0, tzinfo=UTC)
     async with store.engine.begin() as conn:
         await conn.execute(
@@ -145,6 +147,7 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
             row(t + timedelta(minutes=2), chat=silent),
             row(t + timedelta(minutes=3), chat=None),  # its chat was deleted
             row(t + timedelta(minutes=4), chat=binned),  # its chat is in the trash
+            row(t + timedelta(minutes=5), chat=binned_too),
             row(t - timedelta(days=40), chat=mine),  # outside the window
         ):
             await conn.execute(
@@ -153,13 +156,17 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
                 )
             )
     got = await store.calls_between(t - timedelta(days=1), t + timedelta(hours=1))
-    assert [(c.chat, c.title, c.by_enzo) for c in got] == [
-        (mine, "Plan the trip", False),
-        (task, "Check the price", True),  # its first message came from a schedule
-        (silent, None, False),
-        (None, None, False),
-        (None, None, False),  # a chat in the trash reads as deleted: never by its name
+    assert [(c.chat, c.title, c.by_enzo, c.deleted) for c in got] == [
+        (mine, "Plan the trip", False, False),
+        (task, "Check the price", True, False),  # its first message came from a schedule
+        (silent, None, False, False),
+        (None, None, False, True),
+        # A chat in the trash reads as deleted, never by its name, but stays its own chat.
+        (binned, None, False, True),
+        (binned_too, None, False, True),
     ]
+    ranked = spending(got, NOW, BERLIN, 30).top_chats
+    assert {(c.id, c.deleted) for c in ranked} >= {(binned, True), (binned_too, True), (None, True)}
 
 
 def test_the_window_ends_now_even_in_the_hour_clocks_repeat() -> None:

@@ -856,8 +856,15 @@ export interface Spending {
   per_day: { day: string; spend: Spend }[];
   /** Most spent first. */
   per_model: { model: string; provider: string; spend: Spend }[];
-  /** The chats that cost the most; `id` null: the chat was deleted. */
-  top_chats: { id: string | null; title: string | null; by_enzo: boolean; spend: Spend }[];
+  /** The chats that cost the most; `deleted`: gone or in the trash (never shown by name);
+   * `id` null: deleted for good. */
+  top_chats: {
+    id: string | null;
+    title: string | null;
+    by_enzo: boolean;
+    deleted: boolean;
+    spend: Spend;
+  }[];
 }
 
 /** The guided first run (ADR 0048): finished once, later starts open the chat. */

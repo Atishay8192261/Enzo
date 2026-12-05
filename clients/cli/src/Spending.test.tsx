@@ -40,15 +40,23 @@ const REPORT: Spending = {
       id: "c1",
       title: "Plan the trip",
       by_enzo: false,
+      deleted: false,
       spend: { ...NO_SPEND, calls: 9, cost_usd: 1.2 },
     },
     {
       id: "c2",
       title: "Price watch",
       by_enzo: true,
+      deleted: false,
       spend: { ...NO_SPEND, calls: 6, cost_usd: 0.3 },
     },
-    { id: null, title: null, by_enzo: false, spend: { ...NO_SPEND, calls: 1, unpriced: 1 } },
+    {
+      id: "c3",
+      title: null,
+      by_enzo: false,
+      deleted: true,
+      spend: { ...NO_SPEND, calls: 1, unpriced: 1 },
+    },
   ],
 };
 
