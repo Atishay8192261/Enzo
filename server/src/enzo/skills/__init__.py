@@ -55,6 +55,30 @@ def parse(name: str, text: str) -> Skill:
     return Skill(name=name, title=title, when=when, body=body.strip())
 
 
+#: A message that starts with ``/name`` (then a space, a new line or nothing) runs that playbook.
+_RUN = re.compile(r"^/([a-z][a-z0-9-]{1,40})(?:\s|$)")
+#: How a run is marked in the message's context; read back by the coach (``last_playbook``).
+RAN = re.compile(r"The user ran the playbook “([a-z][a-z0-9-]{1,40})”")
+
+
+def playbook_run(text: str, skills: list[Skill]) -> Skill | None:
+    """The playbook a message runs: it starts with ``/`` and the playbook's name (ADR 0060)."""
+    found = _RUN.match(text)
+    if found is None:
+        return None
+    return next((s for s in skills if s.name == found.group(1)), None)
+
+
+def run_note(skill: Skill) -> str:
+    """For the brain, with the message that ran it: the playbook itself, so it is followed
+    without a ``use_skill`` call the brain might skip."""
+    return (
+        f"The user ran the playbook “{skill.name}” ({skill.title}) with this message: the "
+        f"words after /{skill.name} are what it is for this time. Follow its steps, including "
+        f"its check, now (it is loaded here):\n{skill.body}"
+    )
+
+
 def builtin_skills() -> list[Skill]:
     """The playbooks Enzo ships with, by name."""
     folder = resources.files("enzo.skills") / "playbooks"
