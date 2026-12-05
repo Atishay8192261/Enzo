@@ -468,3 +468,16 @@ async def test_approve_for_this_session_from_telegram(store: Store, tmp_path: Pa
         _, push = r.fake.cards(OWNER["id"])[-1]
         assert [b.split(":")[1] for b in push] == ["y", "n"]
         assert "it always asks (pushes)" in r.fake.texts(OWNER["id"])[-1]
+
+
+async def test_a_paired_bot_keeps_enzo_on_but_is_not_work(store: Store, tmp_path: Path) -> None:
+    """Idle and paired, the bot keeps a background gateway on, yet never holds an update
+    (ADR 0054): its turns count as the chat's own."""
+    async with rig(store, tmp_path) as r:
+        assert not r.bridge.stays_on()
+        await paired(r)
+        await settled(r)
+        assert r.bridge.stays_on()
+        assert not r.bridge.busy()
+        r.token[0] = None  # signed out
+        assert not r.bridge.stays_on()

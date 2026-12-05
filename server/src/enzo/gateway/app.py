@@ -413,7 +413,7 @@ def _telegram(
     )
     app.state.telegram = reach.telegram = telegram
     acct.on_change(telegram.changed)
-    runner.add(telegram)  # paired, it keeps a gateway left on in the background
+    runner.add(telegram, stays_on=telegram.stays_on)  # paired: a background gateway stays on
     telegram.start()
     return telegram
 
