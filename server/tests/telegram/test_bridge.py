@@ -481,3 +481,31 @@ async def test_a_paired_bot_keeps_enzo_on_but_is_not_work(store: Store, tmp_path
         assert not r.bridge.busy()
         r.token[0] = None  # signed out
         assert not r.bridge.stays_on()
+
+
+async def test_a_stop_lets_messages_already_taken_finish(store: Store, tmp_path: Path) -> None:
+    """The offset moves past an update before it is handled, so a stop (a restart onto a new
+    Enzo) must finish what it took, or the reply is lost for good (ADR 0046, 0054)."""
+    import asyncio  # noqa: PLC0415
+
+    async with rig(store, tmp_path) as r:
+        await paired(r)
+        await settled(r)
+        r.fake.gate = asyncio.Event()
+        r.fake.says(OWNER, "/help")  # answered on the reading task itself
+        await until(lambda: any(c.method == "sendMessage" for c in r.fake.calls[-3:]))
+        closing = asyncio.create_task(r.bridge.close())
+        await asyncio.sleep(0.3)
+        assert not closing.done()  # waits for the reply on its way
+        r.fake.gate.set()
+        await asyncio.wait_for(closing, 5)
+        assert any("/new" in t for t in r.fake.delivered)  # the help text arrived
+
+        r.bridge = r.again()  # a reply that never finishes: the stop still ends
+        r.bridge.start()
+        await until(lambda: r.bridge.state == "ok")
+        r.fake.gate = asyncio.Event()
+        r.fake.says(OWNER, "/help")
+        await until(lambda: any(c.method == "sendMessage" for c in r.fake.calls[-3:]))
+        await asyncio.wait_for(r.bridge.close(drain_s=0.2), 3)
+        r.fake.gate.set()

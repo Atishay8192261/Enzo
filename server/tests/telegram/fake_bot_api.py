@@ -58,6 +58,10 @@ class FakeBotApi:
         self._ids = itertools.count(1)
         self._update_ids = itertools.count(500)
         self._new = asyncio.Event()
+        #: Set to an unset event: sendMessage waits for it (a reply still on its way).
+        self.gate: asyncio.Event | None = None
+        #: Texts whose sendMessage finished (``calls`` records them as they start).
+        self.delivered: list[str] = []
         self.app = Starlette(
             routes=[
                 Route("/bot{token}/{method}", self._method, methods=["GET", "POST"]),
@@ -224,6 +228,9 @@ class FakeBotApi:
             return _error(400, "Bad Request: message text is empty")
         if p.get("parse_mode") == "HTML" and "<unclosed" in str(p["text"]):
             return _error(400, "Bad Request: can't parse entities")
+        if self.gate is not None:
+            await self.gate.wait()
+        self.delivered.append(str(p["text"]))
         return {
             "message_id": next(self._ids),
             "from": BOT,
