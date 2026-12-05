@@ -40,3 +40,6 @@ chats, `/copy`, `/retry`, and three-choice approvals with "risky always asks".
   between a tool result and the next model call is not equally safe on all four providers (Claude's thinking prefix
   in particular). Instead, a waiting message can be sent at once: Esc stops the reply and sends it. Revisit if the
   queue is not enough in use.
+
+Next round: `delegation-backlog-2026-12.md` widens this to company products and blogs, and turns the picks into build
+briefs for other agents (#3–#6 above are EZ-03, EZ-05, EZ-07 and EZ-13 there).
