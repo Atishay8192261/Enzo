@@ -3,13 +3,14 @@
 Secrets go in and never come out: responses, errors and logs carry no key.
 """
 
+import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, params
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from enzo.accounts.check import check_api_key, check_tavily_key
 from enzo.accounts.service import (
@@ -28,6 +29,8 @@ from enzo.brain.config import BrainsConfig
 from enzo.brain.errors import AuthError, BrainError
 from enzo.config import Settings
 from enzo.connectors.github import check_github_token
+
+log = logging.getLogger("enzo.gateway.connections")
 
 
 def get_accounts(request: Request) -> AccountsService:
@@ -132,8 +135,11 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
             config, None, check_api_key, services=SERVICES, unavailable=str(exc), env=env
         )
     store = CredentialStore(vault, cfg.config_dir / "connections.json")
-    if "telegram" in store.connections():  # removed 2026-12-05: its saved bot token goes too
-        store.disconnect("telegram")
+    try:
+        if "telegram" in store.connections():  # removed 2026-12-05: its saved bot token goes too
+            store.disconnect("telegram")
+    except (OSError, ValidationError):  # a broken index must not stop Enzo starting
+        log.warning("accounts.telegram_cleanup_failed")
     return AccountsService(config, store, check_api_key, services=SERVICES, env=env)
 
 

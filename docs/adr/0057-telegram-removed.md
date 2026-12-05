@@ -17,7 +17,10 @@ questions (held group replies across restarts) kept growing. Atishay chose to dr
 2. **Migration 0027 drops `telegram_bots` and `telegram_chats`.** Chats that talked through the bot stay as ordinary
    chats: they hold the user's own words.
 3. **A saved bot token is deleted at the next start** (`build_accounts`): a secret for a feature that no longer exists
-   must not linger in the vault.
+   must not linger in the vault. A broken account index never stops Enzo starting: the clean-up is skipped with a
+   warning (`accounts.telegram_cleanup_failed`) and the index is left as it is. Always-on setup (`ensure_vault`) now
+   reads the index's real shape (provider names at the top), so a Mac that keeps accounts in its keychain keeps using
+   it instead of getting a new, empty vault file (that check never matched before).
 4. **The runner's `stays_on` hook goes too:** only the bot used it.
 5. Kept: the memory guard still refuses a Telegram-shaped bot token (any secret stays out of memory), and the `external`
    chat kind stays (spec §10.2).

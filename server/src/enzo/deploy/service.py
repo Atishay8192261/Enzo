@@ -430,9 +430,10 @@ def ensure_vault(config: Path) -> str:
 
 def _has_connections(path: Path) -> bool:
     try:
-        return bool(json.loads(path.read_text(encoding="utf-8")).get("connections"))
-    except (OSError, ValueError, AttributeError):
+        index = json.loads(path.read_text(encoding="utf-8"))  # provider -> what was connected
+    except (OSError, ValueError):
         return False
+    return isinstance(index, dict) and bool(index)
 
 
 def install(
