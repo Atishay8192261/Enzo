@@ -61,6 +61,7 @@ from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
 from enzo.gateway.scheduled import scheduled_routes
+from enzo.gateway.spending import spending_routes
 from enzo.gateway.telegram import telegram_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
@@ -228,6 +229,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
+    app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
 

@@ -1,5 +1,6 @@
-import type { Usage } from "@enzo/sdk";
+import type { GatewayClient, Spend, Usage } from "@enzo/sdk";
 import type { ChatItem } from "./chat.ts";
+import { dollarWords } from "./present.ts";
 
 /** Token counts people can read: 812, 1,388, 12.3k, 1.2M. */
 export function formatTokens(n: number): string {
@@ -72,4 +73,39 @@ export function describeTotals(u: Usage): string {
   const tokens = `${formatTokens(u.input_tokens + u.output_tokens)} tokens`;
   const spend = formatSpend(u);
   return spend ? `${tokens} · ${spend}` : tokens;
+}
+
+/** What Enzo spent across every chat (`GET /usage`). */
+export type SpendingClient = Pick<GatewayClient, "spending">;
+
+/** What some calls cost, in words (`GET /usage`): "$1.20", "$0.40 · 3 calls with no known
+ * price", "18 calls on your ChatGPT plan (≈$0.90 on a key)". An unknown price is never $0. */
+export function spendWords(s: Spend): string {
+  if (s.calls === 0) return "nothing yet";
+  const parts: string[] = [];
+  const keyed = s.calls - s.plan_calls - s.unpriced;
+  if (keyed > 0) parts.push(dollarWords(s.cost_usd));
+  if (s.unpriced > 0)
+    parts.push(`${s.unpriced} ${s.unpriced === 1 ? "call" : "calls"} with no known price`);
+  if (s.plan_calls > 0) {
+    const on = `${s.plan_calls} ${s.plan_calls === 1 ? "call" : "calls"} on your ChatGPT plan`;
+    parts.push(
+      s.plan_estimate_usd > 0 ? `${on} (≈${dollarWords(s.plan_estimate_usd)} on a key)` : on,
+    );
+  }
+  return parts.join(" · ");
+}
+
+/** Tokens in and out together, for a spend line: "34.1k tokens". */
+export function spendTokens(s: Spend): string {
+  return `${formatTokens(s.input_tokens + s.output_tokens)} tokens`;
+}
+
+/** "Sat 5 Dec" for an ISO day (YYYY-MM-DD), read as that calendar day wherever this runs. */
+export function dayWords(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const at = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
+  const weekday = at.toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
+  const month = at.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" });
+  return `${weekday} ${at.getUTCDate()} ${month}`;
 }

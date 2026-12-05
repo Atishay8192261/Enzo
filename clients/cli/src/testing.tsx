@@ -19,6 +19,7 @@ import type {
   ProjectsClient,
   ScheduleClient,
   SetupClient,
+  SpendingClient,
   Start,
   TelegramClient,
   WorkflowsClient,
@@ -32,6 +33,7 @@ import type {
   Helper,
   MediaOverview,
   ProviderConnection,
+  Spend,
   TelegramStatus,
   Usage,
   WorkflowRun,
@@ -206,6 +208,17 @@ export function memory(start: string | null = null): ConversationMemory {
   };
 }
 
+export const NO_SPEND: Spend = {
+  cost_usd: 0,
+  unpriced: 0,
+  plan_calls: 0,
+  plan_estimate_usd: 0,
+  calls: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cached_input_tokens: 0,
+};
+
 export type Client = ChatClient &
   ApprovalsClient &
   PlaybooksClient &
@@ -225,7 +238,8 @@ export type Client = ChatClient &
   LibraryClient &
   FeedClient &
   SetupClient &
-  UpdateClient;
+  UpdateClient &
+  SpendingClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
@@ -422,6 +436,17 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     applyUpdate: mock(async () => {
       throw new Error("not in this test");
     }),
+    spending: mock(async (zone: string, days = 30) => ({
+      zone,
+      days,
+      today: NO_SPEND,
+      week: NO_SPEND,
+      total: NO_SPEND,
+      by_enzo: NO_SPEND,
+      per_day: [],
+      per_model: [],
+      top_chats: [],
+    })),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");

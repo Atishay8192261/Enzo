@@ -1506,3 +1506,25 @@ fieldset.confirm {
   background: var(--warn-soft);
   color: var(--warn);
 }
+/* Spending (ADR 0055): totals as a two-column list, then the same rows as code projects. */
+.settings h3 {
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+.spend-totals {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+  margin: 0;
+}
+.spend-totals dt {
+  color: var(--muted);
+}
+.spend-totals dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project small.inline {
+  display: inline;
+}

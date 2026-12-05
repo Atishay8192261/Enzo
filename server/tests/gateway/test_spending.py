@@ -1,0 +1,175 @@
+"""What Enzo spent across every chat (``GET /usage``, spec §13): by day, model and chat."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import insert
+
+from enzo.brain import Message
+from enzo.brain.fake import ScriptedBrain
+from enzo.gateway.spending import TOP_CHATS, spend_of, spending
+from enzo.store.repository import SpentCall, Store
+from enzo.store.schema import BrainCallRow, MessageRow
+from tests.gateway.test_api import client, events, new_conversation, service
+
+BERLIN = ZoneInfo("Europe/Berlin")
+# Noon in Berlin on 2031-03-12: far from any call another test records.
+NOW = datetime(2031, 3, 12, 12, 0, tzinfo=BERLIN)
+
+
+def row(  # noqa: PLR0913 - one ledger row, every field a test may set
+    at: datetime,
+    *,
+    model: str = "claude-sonnet-5-5",
+    provider: str = "anthropic",
+    cost: str | None = "0.01",
+    billing: str = "usage",
+    api_cost: str | None = None,
+    tokens: tuple[int, int] = (100, 10),
+    chat: uuid.UUID | None = None,
+) -> BrainCallRow:
+    return BrainCallRow(
+        conversation_id=chat,
+        brain=model,
+        provider=provider,
+        model=model,
+        task="chat",
+        attempt=1,
+        started_at=at,
+        latency_ms=50.0,
+        outcome="ok",
+        input_tokens=tokens[0],
+        output_tokens=tokens[1],
+        cached_input_tokens=0,
+        cache_write_input_tokens=0,
+        cost_usd=None if cost is None else Decimal(cost),
+        billing=billing,
+        api_cost_usd=None if api_cost is None else Decimal(api_cost),
+    )
+
+
+def spent(call: BrainCallRow, title: str | None = "chat", *, by_enzo: bool = False) -> SpentCall:
+    return SpentCall(call, call.conversation_id, title, by_enzo)
+
+
+def test_an_unknown_price_is_counted_apart_never_as_zero() -> None:
+    out = spend_of(
+        [
+            row(NOW, cost="0.25"),
+            row(NOW, cost=None),
+            row(NOW, billing="plan", cost=None, api_cost="0.5"),
+            row(NOW, billing="plan", cost=None, api_cost=None),
+        ]
+    )
+    assert out.cost_usd == 0.25  # only what a key paid at a published price
+    assert out.unpriced == 1
+    assert (out.plan_calls, out.plan_estimate_usd) == (2, 0.5)
+    assert (out.calls, out.input_tokens, out.output_tokens) == (4, 400, 40)
+
+
+def test_days_end_at_the_users_midnight() -> None:
+    """23:30 UTC on the 11th is already the 12th in Berlin: it counts as today there."""
+    late = spent(row(datetime(2031, 3, 11, 23, 30, tzinfo=UTC), cost="1"))
+    morning = spent(row(datetime(2031, 3, 11, 9, 0, tzinfo=BERLIN), cost="2"))
+    week_ago = spent(row(datetime(2031, 3, 6, 8, 0, tzinfo=BERLIN), cost="4"))
+    too_old = spent(row(datetime(2031, 3, 5, 23, 0, tzinfo=BERLIN), cost="8"))
+    out = spending([too_old, week_ago, morning, late], NOW, BERLIN, 30)
+    assert out.zone == "Europe/Berlin"
+    assert out.today.cost_usd == 1
+    assert out.week.cost_usd == 1 + 2 + 4  # today and the six days before it
+    assert out.total.cost_usd == 15
+    assert [(d.day.isoformat(), d.spend.cost_usd) for d in out.per_day] == [
+        ("2031-03-12", 1),
+        ("2031-03-11", 2),
+        ("2031-03-06", 4),
+        ("2031-03-05", 8),
+    ]
+
+
+def test_models_and_chats_most_spent_first_and_what_enzo_did_on_its_own() -> None:
+    mine, task = uuid.uuid4(), uuid.uuid4()
+    calls = [
+        spent(row(NOW, model="gpt-6.2-sol", provider="openai", cost="0.1", chat=mine), "Trip"),
+        spent(row(NOW, cost="0.3", chat=task), "Price watch", by_enzo=True),
+        spent(row(NOW, cost="0.3", chat=task), "Price watch", by_enzo=True),
+        # A plan call costs nothing per token, but its estimate still ranks it.
+        spent(row(NOW, model="gpt-6.2-sol", provider="openai", billing="plan", cost=None,
+                  api_cost="0.6", chat=mine), "Trip"),
+    ]  # fmt: skip
+    out = spending(calls, NOW, BERLIN, 30)
+    assert [(m.model, m.provider, m.spend.calls) for m in out.per_model] == [
+        ("gpt-6.2-sol", "openai", 2),
+        ("claude-sonnet-5-5", "anthropic", 2),
+    ]
+    # The trip paid $0.10, the watch $0.60: the plan's $0.60 estimate puts the trip first.
+    assert [(c.id, c.title, c.by_enzo) for c in out.top_chats] == [
+        (mine, "Trip", False),
+        (task, "Price watch", True),
+    ]
+    assert out.top_chats[0].spend.plan_estimate_usd == 0.6
+    assert (out.by_enzo.calls, out.by_enzo.cost_usd) == (2, 0.6)
+
+
+def test_only_the_top_chats_are_listed() -> None:
+    calls = [
+        spent(row(NOW, cost=str(i), chat=uuid.uuid4()), f"chat {i}") for i in range(TOP_CHATS + 3)
+    ]
+    out = spending(calls, NOW, BERLIN, 30)
+    assert len(out.top_chats) == TOP_CHATS
+    assert out.top_chats[0].title == f"chat {TOP_CHATS + 2}"
+    assert out.total.calls == TOP_CHATS + 3  # the totals count every chat
+
+
+async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Store) -> None:
+    mine = await store.create_conversation(title="Plan the trip")
+    task = await store.create_conversation(title="Check the price")
+    silent = await store.create_conversation()  # nothing saved yet
+    t = datetime(2031, 3, 12, 10, 0, tzinfo=UTC)
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            insert(MessageRow),
+            [
+                {"conversation_id": mine, "seq": 0, "role": "user", "body": {}, "origin": "user"},
+                {"conversation_id": task, "seq": 0, "role": "user", "body": {},
+                 "origin": "schedule"},
+                {"conversation_id": task, "seq": 1, "role": "user", "body": {}, "origin": "user"},
+            ],
+        )  # fmt: skip
+        for call in (
+            row(t, chat=mine),
+            row(t + timedelta(minutes=1), chat=task),
+            row(t + timedelta(minutes=2), chat=silent),
+            row(t + timedelta(minutes=3), chat=None),  # its chat was deleted
+            row(t - timedelta(days=40), chat=mine),  # outside the window
+        ):
+            await conn.execute(
+                insert(BrainCallRow).values(
+                    {k: v for k, v in vars(call).items() if not k.startswith("_")}
+                )
+            )
+    got = await store.calls_between(t - timedelta(days=1), t + timedelta(hours=1))
+    assert [(c.chat, c.title, c.by_enzo) for c in got] == [
+        (mine, "Plan the trip", False),
+        (task, "Check the price", True),  # its first message came from a schedule
+        (silent, None, False),
+        (None, None, False),
+    ]
+
+
+async def test_the_route_answers_in_the_users_zone_and_checks_its_input(store: Store) -> None:
+    brain = ScriptedBrain([Message.assistant("hi")])
+    async with client(service(store, {"m-main": brain})) as c:
+        cid = await new_conversation(c)
+        events((await c.post(f"/conversations/{cid}/turns", json={"message": "hello"})).text)
+        got = await c.get("/usage", params={"zone": "Asia/Kolkata", "days": 7})
+        assert got.status_code == 200
+        body = got.json()
+        assert (body["zone"], body["days"]) == ("Asia/Kolkata", 7)
+        assert body["today"]["calls"] >= 1
+        assert body["total"]["calls"] >= body["week"]["calls"] >= body["today"]["calls"]
+        assert any(m["model"] == "scripted-1" for m in body["per_model"])
+        assert (await c.get("/usage", params={"zone": "Mars/Base"})).status_code == 422
+        assert (await c.get("/usage", params={"days": 91})).status_code == 422
+        assert (await c.get("/usage", params={"days": 0})).status_code == 422

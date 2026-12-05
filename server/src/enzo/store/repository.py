@@ -42,6 +42,17 @@ class ConversationInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class SpentCall:
+    """A brain call for the spending view, with the chat it was made in."""
+
+    call: BrainCallRow
+    chat: uuid.UUID | None
+    title: str | None
+    #: The chat was started by Enzo (a scheduled task, a watch, a helper), not by the user.
+    by_enzo: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ChatSummary:
     """One chat in the list of past chats (#38)."""
 
@@ -435,6 +446,28 @@ class Store:
                 .order_by(BrainCallRow.started_at, BrainCallRow.id)
             )
             return list(rows)
+
+    async def calls_between(self, since: datetime, until: datetime) -> list[SpentCall]:
+        """Every brain call started in [since, until), in every chat (the spending view)."""
+        first_origin = (
+            select(MessageRow.origin)
+            .where(MessageRow.conversation_id == BrainCallRow.conversation_id)
+            .order_by(MessageRow.seq)
+            .limit(1)
+            .correlate(BrainCallRow)
+            .scalar_subquery()
+        )
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(BrainCallRow, Conversation.title, first_origin)
+                .outerjoin(Conversation, Conversation.id == BrainCallRow.conversation_id)
+                .where(BrainCallRow.started_at >= since, BrainCallRow.started_at < until)
+                .order_by(BrainCallRow.started_at, BrainCallRow.id)
+            )
+            return [
+                SpentCall(call, call.conversation_id, title, origin not in (None, "user"))
+                for call, title, origin in rows
+            ]
 
     async def saves(self, conversation_id: uuid.UUID) -> list[tuple[datetime, bool]]:
         """When each part of the transcript was saved, in order, and whether it holds a user

@@ -672,3 +672,12 @@ check the colored diff at phone width.
   (in the terminal also in whatever chat is open). Ask for another time: the old one is replaced, not doubled.
 - Quit Enzo over its time, start it later: it comes once, marked late. `/cancel` stops it. File an issue if anything in
   it is wrong, missing or slow, or if an email's subject shows as a link.
+
+### Spending (ADR 0055)
+
+- After a few chats (and a scheduled task or watch), type `/usage`: today, the last 7 and 30 days, "On its own"
+  for what Enzo did by itself, by model, the chats that cost most and by day. Check today's dollars against your
+  provider's usage page (Anthropic console, OpenAI usage): they should match within a cent or two for keyed calls.
+- On a ChatGPT sign-in the calls show as "N calls on your ChatGPT plan (≈$x on a key)", never as dollars spent.
+- Web: Accounts → Spending shows the same. After 5 pm in California (or late evening anywhere), check that "Today"
+  is your own day, not UTC's. File an issue if a number is wrong or a chat is missing.

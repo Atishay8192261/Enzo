@@ -452,6 +452,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `ok` out) draws the pill and ring; `Desktops(signs=…)` (tests: `FakeSigns`, default `NoSigns`); every sign call runs on the
   desktop thread and checks `task.closed`; screenshots run inside `hidden()`. python-xlib's 16-bit text calls take code
   points, not a str (its stubs are wrong). Real-X11 tests find the sign's windows by the name "Enzo".
+- Spending (`GET /usage`, ADR 0055): `enzo.gateway.spending` is a pure function over `Store.calls_between` rows (tests share one DB: aggregate in memory; the store test uses 2031 timestamps). Unpriced calls and plan calls are counted apart, never $0. A test zone mutant is caught only with a non-UTC `TZ`.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -611,6 +612,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Updates from inside the apps (ADR 0054): a bar in the web app and a top line in the terminal when PyPI has a newer
   Enzo; one click (or `/update`) installs it and both come back on it; refused while Enzo works. PyPI still has only
   0.1.0: a release tag is needed before users see anything.
+- [x] Spending (spec §13, ADR 0055): `/usage` in the terminal, Accounts → Spending on web: today, 7 and 30 days, what
+  Enzo spent on its own, by model, costly chats and by day, in the user's zone; unknown prices and plan calls apart.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.

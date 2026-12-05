@@ -825,6 +825,41 @@ export interface ConversationUsage {
   turns: Usage[];
 }
 
+/** What some brain calls cost (`GET /usage`, spec §13). An unpriced call is counted apart,
+ * never as $0. */
+export interface Spend {
+  /** Paid per token on the user's own keys, at published prices. */
+  cost_usd: number;
+  /** Calls on a key with no published price: cost unknown. */
+  unpriced: number;
+  /** Calls paid by the user's ChatGPT plan. */
+  plan_calls: number;
+  /** What those would have cost on an API key, where a price is known (#92). */
+  plan_estimate_usd: number;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+}
+
+/** What Enzo spent on models across every chat, in the user's time zone. */
+export interface Spending {
+  zone: string;
+  days: number;
+  today: Spend;
+  /** Today and the six days before it. */
+  week: Spend;
+  total: Spend;
+  /** In chats Enzo started on its own (scheduled tasks, watches, helpers). */
+  by_enzo: Spend;
+  /** Newest first; days with calls only. `day` is YYYY-MM-DD. */
+  per_day: { day: string; spend: Spend }[];
+  /** Most spent first. */
+  per_model: { model: string; provider: string; spend: Spend }[];
+  /** The chats that cost the most; `id` null: the chat was deleted. */
+  top_chats: { id: string | null; title: string | null; by_enzo: boolean; spend: Spend }[];
+}
+
 /** The guided first run (ADR 0048): finished once, later starts open the chat. */
 export interface SetupStatus {
   done: boolean;
@@ -1450,6 +1485,13 @@ export class GatewayClient {
   /** What Enzo did on its own in every chat, newest first, with what is new (spec §10.1). */
   feed(limit?: number): Promise<Feed> {
     return this.#json("GET", `/feed${limit ? `?limit=${limit}` : ""}`) as Promise<Feed>;
+  }
+
+  /** What Enzo spent on models across every chat over `days` days (spec §13); days end at
+   * midnight in `zone`. */
+  spending(zone: string, days = 30): Promise<Spending> {
+    const q = new URLSearchParams({ zone, days: String(days) });
+    return this.#json("GET", `/usage?${q}`) as Promise<Spending>;
   }
 
   /** The user saw the feed up to `until` (the newest item shown): what came later stays new. */
