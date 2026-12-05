@@ -56,6 +56,7 @@ from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
+from enzo.gateway.origin import SameSiteOnly
 from enzo.gateway.people import people_routes
 from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
@@ -601,10 +602,12 @@ def _google_client(cfg: Settings) -> GoogleClient | None:
 
 
 def _finish(app: FastAPI, cfg: Settings) -> None:
-    """Log redaction, the host check, and the built-in web app."""
+    """Log redaction, the origin and host checks, and the built-in web app."""
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactAuthQuery) for f in access.filters):
         access.addFilter(RedactAuthQuery())
+    # A page on another site can make the browser send requests here: its changes are refused.
+    app.add_middleware(SameSiteOnly, hosts=cfg.allowed_hosts)
     if cfg.env != "test":
         # Only local names reach the gateway: a web page that rebinds its own domain to 127.0.0.1
         # (DNS rebinding) is refused instead of driving Enzo.
