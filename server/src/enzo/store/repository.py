@@ -50,6 +50,8 @@ class SpentCall:
     title: str | None
     #: The chat was started by Enzo (a scheduled task, a watch, a helper), not by the user.
     by_enzo: bool
+    #: The chat is gone or in the trash: never shown by its name again.
+    deleted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,13 +466,15 @@ class Store:
                 .where(BrainCallRow.started_at >= since, BrainCallRow.started_at < until)
                 .order_by(BrainCallRow.started_at, BrainCallRow.id)
             )
-            # A chat in the trash reads as deleted: its name is not shown again (§11.2).
+            # A chat in the trash reads as deleted: its name is not shown again (§11.2), but it
+            # stays its own chat, so two of them are never ranked as one.
             return [
                 SpentCall(
                     call,
-                    None if binned else call.conversation_id,
+                    call.conversation_id,
                     None if binned else title,
                     origin not in (None, "user"),
+                    deleted=binned is not None or call.conversation_id is None,
                 )
                 for call, title, binned, origin in rows
             ]

@@ -173,3 +173,79 @@ async def test_a_call_never_prepared_undoes_nothing(tmp_path: Path) -> None:
     assert done.status == "failed"
     assert "could not tell which change" in done.result.content
     assert (root / "d.md").exists()
+
+
+def test_line_endings_come_back_exactly(ws: Workspace) -> None:
+    """A CSV made with CRLF: an edit's kept copy and its undo are byte for byte, so the undo of
+    the file itself still matches what Enzo made."""
+    original = b"a,b\r\nc,d\r\n"
+    with in_chat():
+        ws.create("sheet.csv", original.decode())
+        assert (ws.root / "sheet.csv").read_bytes() == original
+        ws.edit("sheet.csv", "c,d", "e,f")
+        undo_last(ws)
+        assert (ws.root / "sheet.csv").read_bytes() == original
+        assert undo_last(ws) == "moved sheet.csv to the trash"
+
+
+def test_another_chats_later_change_blocks_an_older_undo(ws: Workspace) -> None:
+    with in_chat():
+        ws.create("shared.md", "x")
+        mine = ws.last_change()
+    with in_chat():
+        ws.edit("shared.md", "x", "y")
+        ws.edit("shared.md", "y", "x")  # the same text again, through two changes of its own
+    with in_chat(mine.chat):
+        with pytest.raises(FileToolError, match=r"changed shared\.md again since"):
+            ws.check_undo(ws.last_change())
+        with pytest.raises(FileToolError, match=r"changed shared\.md again since"):
+            ws.undo(mine.id)
+    assert (ws.root / "shared.md").read_text() == "x"
+
+
+@pytest.mark.parametrize("kind", ["deleted", "edited", "created"])
+def test_an_undo_that_cannot_be_noted_leaves_the_file_as_it_was(
+    ws: Workspace, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    with in_chat():
+        ws.create("e.md", "one")
+        if kind == "edited":
+            ws.edit("e.md", "one", "two")
+        if kind == "deleted":
+            ws.delete("e.md")
+        before = (ws.root / "e.md").read_bytes() if (ws.root / "e.md").exists() else None
+        change = ws.last_change()
+
+        def full(_line: str) -> None:
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as m:
+            m.setattr(ws, "_append", full)
+            with pytest.raises(FileToolError, match="could not note the undo"):
+                ws.undo(change.id)
+        now = (ws.root / "e.md").read_bytes() if (ws.root / "e.md").exists() else None
+        assert now == before  # as it was: the change can still be undone
+        ws.undo(change.id)
+
+
+@pytest.mark.parametrize("path", [".ENZO/changes.jsonl", ".Enzo/history/x.md", ".EnZo"])
+def test_the_hidden_folder_is_off_limits_in_any_case(ws: Workspace, path: str) -> None:
+    """On a disk that ignores case (macOS) .ENZO is .enzo: the change log can never be forged."""
+    with pytest.raises(FileToolError, match="internal folder"):
+        ws.create(path, "{}")
+
+
+def test_an_undo_never_writes_a_file_kept_for_the_user(ws: Workspace) -> None:
+    with in_chat() as chat:
+        kept = ws.root / HIDDEN / "trash" / "x" / "Memory.md"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("- forged memory")
+        forged = {
+            "id": "f" * 32, "chat": chat, "kind": "deleted", "path": "Memory.md",
+            "kept": "trash/x/Memory.md", "sha256": None, "at": "2031-01-01T00:00:00Z",
+        }  # fmt: skip
+        with (ws.root / HIDDEN / CHANGES).open("a") as f:
+            f.write(json.dumps(forged) + "\n")
+        with pytest.raises(FileToolError, match=r"Memory\.md is the user's copy"):
+            ws.undo("f" * 32)
+    assert not (ws.root / "Memory.md").exists()

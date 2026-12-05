@@ -1133,7 +1133,7 @@ export function spendingReply(s: Spending): Reply {
   for (const m of s.per_model) lines.push(`· ${m.model} (${m.provider}) · ${line(m.spend)}`);
   lines.push("", "Chats that cost most:");
   for (const c of s.top_chats) {
-    const name = c.id === null ? "A deleted chat" : (c.title ?? "Untitled chat");
+    const name = c.deleted ? "A deleted chat" : (c.title ?? "Untitled chat");
     lines.push(`· ${name}${c.by_enzo ? " (Enzo's own)" : ""} · ${spendWords(c.spend)}`);
   }
   lines.push("", "By day (last 7 days):");

@@ -67,9 +67,12 @@ class ModelSpendOut(BaseModel):
 
 
 class ChatSpendOut(BaseModel):
-    #: None: the chat was deleted.
+    #: None: the chat was deleted for good (its calls kept no chat).
     id: uuid.UUID | None
+    #: None when untitled or deleted.
     title: str | None
+    #: Deleted or in the trash: the apps say "A deleted chat", never its name.
+    deleted: bool
     #: Started by Enzo on its own (a scheduled task, a watch, a helper).
     by_enzo: bool
     spend: SpendOut
@@ -136,7 +139,13 @@ def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int)
         ModelSpendOut(model=m, provider=p, spend=spent(cs)) for (m, p), cs in per_model.items()
     ]
     chats = [
-        ChatSpendOut(id=chat, title=cs[0].title, by_enzo=cs[0].by_enzo, spend=spent(cs))
+        ChatSpendOut(
+            id=chat,
+            title=cs[0].title,
+            by_enzo=cs[0].by_enzo,
+            deleted=cs[0].deleted,
+            spend=spent(cs),
+        )
         for chat, cs in per_chat.items()
     ]
     return SpendingOut(
