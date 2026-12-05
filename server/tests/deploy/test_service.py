@@ -8,11 +8,20 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from enzo import __version__, launcher
-from enzo.accounts.vault import KEY_FILE, VaultUnavailableError, open_vault, read_key_file
+from enzo.accounts.store import ApiKeyCredential, CredentialStore
+from enzo.accounts.vault import (
+    KEY_FILE,
+    VaultUnavailableError,
+    generate_key,
+    open_vault,
+    read_key_file,
+)
 from enzo.deploy import service
 from tests.deploy import fakes
+from tests.fakes import fake_key
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -232,7 +241,9 @@ def test_a_mac_nobody_is_logged_in_to_says_to_log_in_once(
 
 
 def test_a_machine_with_accounts_in_its_keychain_keeps_them_there(tmp_path: Path) -> None:
-    (tmp_path / "connections.json").write_text('{"connections": {"anthropic": {}}}')
+    elsewhere = open_vault(tmp_path / "keychain", generate_key())  # stands in for the keychain
+    index = CredentialStore(elsewhere, tmp_path / "connections.json")
+    index.connect("anthropic", ApiKeyCredential(api_key=SecretStr(fake_key("anthropic"))))
     assert service.ensure_vault(tmp_path) == "keychain"
     assert not (tmp_path / KEY_FILE).exists()
 

@@ -215,3 +215,26 @@ def test_a_telegram_token_saved_before_its_removal_is_deleted(tmp_path: Path) ->
     assert "telegram" not in store.connections()
     assert vault.get("provider:telegram") is None
     assert store.api_key("anthropic") == KEY  # other accounts are untouched
+
+
+def test_a_broken_account_index_does_not_stop_enzo_starting(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The Telegram clean-up reads the index at start: a broken one is reported and kept."""
+    from enzo.gateway.connections import build_accounts  # noqa: PLC0415
+
+    index = tmp_path / "connections.json"
+    index.write_text("{not json")
+    caplog.set_level(logging.WARNING, logger="enzo.gateway.connections")
+    logger = logging.getLogger("enzo.gateway.connections")
+    logger.addHandler(caplog.handler)
+    try:
+        build_accounts(
+            Settings(config_dir=tmp_path, vault_key=SecretStr(generate_key())), load_config()
+        )
+    finally:
+        logger.removeHandler(caplog.handler)
+
+    assert index.read_text() == "{not json"
+    # Seen once through the handler and once more if propagation is on: a set either way.
+    assert {r.message for r in caplog.records} == {"accounts.telegram_cleanup_failed"}
