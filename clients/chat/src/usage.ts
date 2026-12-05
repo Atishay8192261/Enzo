@@ -84,16 +84,25 @@ export function spendWords(s: Spend): string {
   if (s.calls === 0) return "nothing yet";
   const parts: string[] = [];
   const keyed = s.calls - s.plan_calls - s.unpriced;
-  if (keyed > 0) parts.push(dollarWords(s.cost_usd));
+  if (keyed > 0) parts.push(money(s.cost_usd));
   if (s.unpriced > 0)
     parts.push(`${s.unpriced} ${s.unpriced === 1 ? "call" : "calls"} with no known price`);
   if (s.plan_calls > 0) {
     const on = `${s.plan_calls} ${s.plan_calls === 1 ? "call" : "calls"} on your ChatGPT plan`;
-    parts.push(
-      s.plan_estimate_usd > 0 ? `${on} (≈${dollarWords(s.plan_estimate_usd)} on a key)` : on,
-    );
+    parts.push(s.plan_estimate_usd > 0 ? `${on} (${estimate(s.plan_estimate_usd)} on a key)` : on);
   }
   return parts.join(" · ");
+}
+
+/** Below what tenths of a cent can show, a charge still reads as one, never as $0.00. */
+const TINY = 0.0005;
+
+function money(usd: number): string {
+  return usd > 0 && usd < TINY ? "under $0.001" : dollarWords(usd);
+}
+
+function estimate(usd: number): string {
+  return usd < TINY ? "under $0.001" : `≈${dollarWords(usd)}`;
 }
 
 /** Tokens in and out together, for a spend line: "34.1k tokens". */

@@ -75,7 +75,7 @@ describe("/usage (spec §13)", () => {
 
   it("days read as calendar days, and an empty month says so", () => {
     const text = String(spendingReply(REPORT));
-    expect(text).toContain("· Sat 5 Dec · $0.12");
+    expect(text).toContain("By day (last 7 days):\n· Sat 5 Dec · $0.12");
     expect(text).toContain("· Tue 1 Dec · $0.05");
     expect(spendingReply({ ...REPORT, total: NO_SPEND })).toBe(
       "Enzo has not used a model in the last 30 days.",

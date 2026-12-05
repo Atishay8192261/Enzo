@@ -459,14 +459,20 @@ class Store:
         )
         async with self._sessions() as session:
             rows = await session.execute(
-                select(BrainCallRow, Conversation.title, first_origin)
+                select(BrainCallRow, Conversation.title, Conversation.archived_at, first_origin)
                 .outerjoin(Conversation, Conversation.id == BrainCallRow.conversation_id)
                 .where(BrainCallRow.started_at >= since, BrainCallRow.started_at < until)
                 .order_by(BrainCallRow.started_at, BrainCallRow.id)
             )
+            # A chat in the trash reads as deleted: its name is not shown again (§11.2).
             return [
-                SpentCall(call, call.conversation_id, title, origin not in (None, "user"))
-                for call, title, origin in rows
+                SpentCall(
+                    call,
+                    None if binned else call.conversation_id,
+                    None if binned else title,
+                    origin not in (None, "user"),
+                )
+                for call, title, binned, origin in rows
             ]
 
     async def saves(self, conversation_id: uuid.UUID) -> list[tuple[datetime, bool]]:

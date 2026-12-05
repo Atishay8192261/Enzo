@@ -85,7 +85,7 @@ export function Spending({ client }: { client: SpendingClient }) {
               </li>
             ))}
           </ul>
-          <h3>By day</h3>
+          <h3>By day (last 7 days)</h3>
           <ul className="project-list">
             {report.per_day.slice(0, 7).map((d) => (
               <li key={d.day} className="project">

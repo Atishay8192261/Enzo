@@ -127,6 +127,11 @@ describe("spendWords", () => {
       "18 calls on your ChatGPT plan (≈$0.90 on a key)",
     );
     expect(spendWords({ ...none, calls: 1, plan_calls: 1 })).toBe("1 call on your ChatGPT plan");
+    // A charge too small to show in tenths of a cent is never read as free.
+    expect(spendWords({ ...none, calls: 1, cost_usd: 0.0004 })).toBe("under $0.001");
+    expect(spendWords({ ...none, calls: 1, plan_calls: 1, plan_estimate_usd: 0.0002 })).toBe(
+      "1 call on your ChatGPT plan (under $0.001 on a key)",
+    );
     expect(spendTokens({ ...none, input_tokens: 30_000, output_tokens: 4_100 })).toBe(
       "34.1k tokens",
     );
