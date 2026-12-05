@@ -48,6 +48,7 @@ import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
+import { UpdateBanner, type UpdateClient } from "./Update.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 
 const KEY = "enzo.conversation";
@@ -145,7 +146,8 @@ export function App({
     MediaClient &
     PlaybooksClient &
     FeedClient &
-    VoiceClient;
+    VoiceClient &
+    UpdateClient;
 }) {
   const { state, send, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = useChat(
     client,
@@ -330,6 +332,7 @@ export function App({
 
   return (
     <div className="app">
+      <UpdateBanner client={client} />
       <header className="topbar">
         <div className="brand">
           <span className="mark" aria-hidden="true">

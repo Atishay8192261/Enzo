@@ -504,6 +504,10 @@ class ConversationService:
     def running(self, conversation_id: uuid.UUID) -> bool:
         return conversation_id in self._running or conversation_id in self._claimed
 
+    def working(self) -> bool:
+        """A turn runs in any chat (a reply, a scheduled run, a helper): not a time to restart."""
+        return bool(self._running or self._claimed)
+
     def busy(self, conversation_id: uuid.UUID) -> bool:
         """A turn runs, or the user's message waits to start one: Enzo starts nothing here."""
         return self.running(conversation_id) or self._waiting[conversation_id] > 0

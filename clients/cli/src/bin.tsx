@@ -23,9 +23,10 @@ const token = process.env.ENZO_API_TOKEN;
 const client = new GatewayClient({ baseUrl, ...(token ? { token } : {}) });
 // Ctrl+C belongs to the app: it clears the input, copies a selection, or quits when empty.
 const renderer = await createCliRenderer({ exitOnCtrlC: false });
-const quit = () => {
+// Code 75 after an update from the app: the launcher starts it again on the new Enzo.
+const quit = (code = 0) => {
   renderer.destroy();
-  process.exit(0);
+  process.exit(code);
 };
 createRoot(renderer).render(
   <App

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from enzo import __version__, cli
+from enzo import __version__, cli, updates
 
 
 @pytest.fixture
@@ -83,8 +83,8 @@ def test_once_deployed_enzo_opens_the_always_on_one_and_local_opens_this_compute
 def uv_tool(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Enzo installed as a uv tool, with uv itself faked."""
     runs: list[list[str]] = []
-    monkeypatch.setattr("enzo.cli.shutil.which", lambda _name: "/home/u/.local/bin/uv")
-    monkeypatch.setattr("enzo.cli.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
+    monkeypatch.setattr("enzo.updates.shutil.which", lambda _name: "/home/u/.local/bin/uv")
+    monkeypatch.setattr("enzo.updates.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
 
     def call(argv: list[str]) -> int:
         runs.append(argv)
@@ -115,12 +115,12 @@ def test_update_names_the_new_version(
 def test_a_failed_update_claims_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("enzo.cli.shutil.which", lambda _name: "/home/u/.local/bin/uv")
-    monkeypatch.setattr("enzo.cli.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
+    monkeypatch.setattr("enzo.updates.shutil.which", lambda _name: "/home/u/.local/bin/uv")
+    monkeypatch.setattr("enzo.updates.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
     monkeypatch.setattr("enzo.cli.subprocess.call", lambda _argv: 2)
     assert cli.main(["update"]) == 2
     assert capsys.readouterr().out == ""
 
 
 def test_the_version_on_disk_is_read_fresh() -> None:
-    assert cli.installed_version() == __version__  # this checkout, installed editable
+    assert updates.installed_version() == __version__  # this checkout, installed editable

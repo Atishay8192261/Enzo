@@ -42,6 +42,7 @@ import { testRender } from "@opentui/react/test-utils";
 import type React from "react";
 import { act } from "react";
 import { App } from "./App.tsx";
+import type { UpdateClient } from "./update.ts";
 
 export const BRAINS: Brain[] = [
   {
@@ -222,7 +223,8 @@ export type Client = ChatClient &
   ImagesClient &
   LibraryClient &
   FeedClient &
-  SetupClient;
+  SetupClient &
+  UpdateClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
@@ -408,6 +410,17 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     library: mock(async () => ({ items: [], folder: "~/Enzo", by_meaning: true })),
     feed: mock(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: mock(async () => ({ items: [], unread: 0, seen_at: null })),
+    update: mock(async () => ({
+      current: "0.1.0",
+      latest: "0.1.0",
+      available: false,
+      can_update: false,
+      how: null,
+      notes: "https://github.com/Atishay8192261/Enzo/releases",
+    })),
+    applyUpdate: mock(async () => {
+      throw new Error("not in this test");
+    }),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");
@@ -506,7 +519,7 @@ export function telegramOf(more: Partial<TelegramStatus> = {}): TelegramStatus {
 export type Screen = Awaited<ReturnType<typeof testRender>>;
 
 export interface ScreenOptions {
-  onQuit?: () => void;
+  onQuit?: (code?: number) => void;
   openUrl?: (url: string) => Promise<void>;
   copy?: (text: string) => Promise<boolean>;
   memory?: ConversationMemory;

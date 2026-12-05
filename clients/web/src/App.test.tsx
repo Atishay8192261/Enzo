@@ -25,6 +25,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
+import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
 
 afterEach(() => {
@@ -90,7 +91,8 @@ type Client = ChatClient &
   MediaClient &
   PlaybooksClient &
   FeedClient &
-  VoiceClient;
+  VoiceClient &
+  UpdateClient;
 
 const MEDIA = {
   spent_today_usd: 0,
@@ -201,6 +203,17 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     goals: vi.fn(async () => ({ goals: [], file: null })),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    update: vi.fn(async () => ({
+      current: "1",
+      latest: "1",
+      available: false,
+      can_update: false,
+      how: null,
+      notes: "https://github.com/Atishay8192261/Enzo/releases",
+    })),
+    applyUpdate: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
     events: quiet,
     voice: vi.fn(async () => VOICE_OFF),
     transcribe: vi.fn(async () => {

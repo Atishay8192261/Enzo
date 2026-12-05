@@ -201,6 +201,9 @@ export interface CommandContext {
   deletePlaybook(): Promise<Reply>;
   /** The user kept it. */
   keepPlaybook(): void;
+  /** Install the newer Enzo and restart on it, or with `later` hide the line until the next
+   * start (ADR 0054). Shows progress itself. */
+  updateEnzo(later: boolean): Promise<Reply>;
   quit(): void;
 }
 
@@ -734,6 +737,17 @@ const COMMANDS: Record<string, Command> = {
     args: 0,
     also: ["stop"],
     run: (ctx, arg) => ctx.pickHelper(arg === "stop"),
+  },
+  "/update": {
+    usage: "/update [later]",
+    summary: "install the newer Enzo and restart on it (later: hide the line for now)",
+    args: 1,
+    optional: true,
+    also: ["later"],
+    run(ctx, arg) {
+      if (arg && arg !== "later") return error("Usage: /update [later]");
+      return ctx.updateEnzo(arg === "later");
+    },
   },
   "/feed": {
     usage: "/feed",
