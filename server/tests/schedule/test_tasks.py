@@ -415,3 +415,40 @@ async def test_a_gateway_running_a_task_is_never_idle(schedule: Schedule) -> Non
     finally:
         await runner.stop()
     assert idle
+
+
+class _Idle:
+    """A worker with nothing running and nothing due (a paired Telegram bot between messages)."""
+
+    async def recover(self, now: datetime) -> None: ...
+    async def tick(self, now: datetime) -> None: ...
+    async def next_due(self) -> datetime | None:
+        return None
+
+    def busy(self) -> bool:
+        return False
+
+
+async def test_a_worker_that_stays_on_keeps_the_gateway_on_without_counting_as_busy(
+    schedule: Schedule,
+) -> None:
+    """ADR 0054: staying on for Telegram is not work; an update may still install."""
+    import asyncio  # noqa: PLC0415
+
+    idle: list[bool] = []
+    on = [True]
+    runner = Runner(schedule, Bus(), tick_s=0.05, on_idle=lambda: idle.append(True))
+    runner.add(_Idle(), stays_on=lambda: on[0])
+    runner.start()
+    try:
+        await asyncio.sleep(0.2)
+        assert idle == []  # kept on for the bot
+        assert not runner.busy()  # but nothing runs
+        on[0] = False  # signed out of Telegram
+        for _ in range(40):
+            if idle:
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        await runner.stop()
+    assert idle

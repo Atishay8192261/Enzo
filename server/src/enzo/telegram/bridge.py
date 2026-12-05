@@ -801,6 +801,10 @@ class Telegram:
         return None
 
     def busy(self) -> bool:
+        """A message or button is being handled (its reply still to send): an update waits."""
+        return bool(self._tasks)
+
+    def stays_on(self) -> bool:
         """The owner can write at any time: a gateway left on for Telegram stays on."""
         return self._token() is not None and bool(self.bot and self.bot.paired)
 
