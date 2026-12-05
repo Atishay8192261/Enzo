@@ -11,7 +11,6 @@ import type {
   PlaybooksClient,
   ProjectsClient,
   SpendingClient,
-  TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import type {
@@ -58,7 +57,6 @@ type Client = ChatClient &
   FilesClient &
   LibraryClient &
   GoalsClient &
-  TelegramClient &
   ProjectsClient &
   SpendingClient &
   MediaClient &
@@ -126,18 +124,6 @@ const MEDIA: MediaOverview = {
   recent: [],
 };
 
-const TELEGRAM = {
-  connected: false,
-  state: "off" as const,
-  bot: null,
-  paired: false,
-  owner: null,
-  deliver: true,
-  waiting: [],
-  last_contact: null,
-  problem: null,
-};
-
 function client(overrides: Partial<Client> = {}): Client {
   const conversation = { id: "c1", kind: "main" as const, title: null, brain: null };
   const none = async () => {
@@ -199,10 +185,6 @@ function client(overrides: Partial<Client> = {}): Client {
     transcribe: vi.fn(async () => {
       throw new Error("not in this test");
     }),
-    telegram: vi.fn(async () => TELEGRAM),
-    pairTelegram: vi.fn(none),
-    unpairTelegram: vi.fn(none),
-    telegramDeliver: vi.fn(none),
     projects: vi.fn(async () => []),
     grantProject: vi.fn(none),
     revokeProject: vi.fn(none),

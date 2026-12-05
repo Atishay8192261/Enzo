@@ -62,7 +62,6 @@ from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
-from enzo.gateway.telegram import telegram_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
@@ -88,8 +87,6 @@ from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
-from enzo.telegram import PROVIDER as TELEGRAM
-from enzo.telegram import Telegram, TelegramStore
 from enzo.tools.cards import card_tools
 from enzo.tools.chats import chat_tools
 from enzo.tools.focus import in_toolbox
@@ -224,7 +221,6 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(watch_routes(auth))
     app.include_router(workflow_routes(auth))
     app.include_router(connection_routes(auth))
-    app.include_router(telegram_routes(auth))
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
@@ -252,8 +248,8 @@ async def _running(
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
     memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index)
-    # Reminders and reports: a desktop notification, and Telegram when the user wants (ADR 0046).
-    notify = reach = Reach(here := desktop if cfg.notify else silent)  # here: this computer only
+    # Reminders and reports: a desktop notification.
+    notify = here = desktop if cfg.notify else silent
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
@@ -321,7 +317,6 @@ async def _running(
     await connectors.refresh("github")
     await connectors.refresh("google")
     acct.on_change(connectors.changed)
-    _telegram(app, cfg, service, acct, http, reach, runner)
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover()  # helpers that were working pick up where they stopped
@@ -329,7 +324,6 @@ async def _running(
     try:
         yield
     finally:
-        await app.state.telegram.close()
         await flows.close()
         await helpers.close()
         await index.close()
@@ -381,43 +375,6 @@ def _media_tools(
     app.state.media = media = build_media(store, config, acct, cfg.workspace_dir, images)
     app.state.voice = build_voice(store, config, acct)
     return in_toolbox("media", media_tools(media))
-
-
-class Reach:
-    """Where a reminder or a report reaches the user: the desktop, and their Telegram."""
-
-    def __init__(self, desktop_notify: Notify) -> None:
-        self._desktop = desktop_notify
-        self.telegram: Telegram | None = None
-
-    async def __call__(self, title: str, body: str) -> bool:
-        shown = await self._desktop(title, body)
-        sent = await self.telegram.notify(title, body) if self.telegram else False
-        return shown or sent
-
-
-def _telegram(
-    app: FastAPI,
-    cfg: Settings,
-    service: ConversationService,
-    acct: AccountsService,
-    http: httpx2.AsyncClient,
-    reach: Reach,
-    runner: Runner,
-) -> Telegram:
-    """The user's own Telegram bot, read from this machine by long polling (ADR 0046)."""
-    telegram = Telegram(
-        service,
-        TelegramStore(service.store.engine),
-        lambda: acct.api_key(TELEGRAM),
-        http,
-        base=cfg.telegram_api,
-    )
-    app.state.telegram = reach.telegram = telegram
-    acct.on_change(telegram.changed)
-    runner.add(telegram, stays_on=telegram.stays_on)  # paired: a background gateway stays on
-    telegram.start()
-    return telegram
 
 
 async def _close_apps(browsers: Browsers, desktops: Desktops | None) -> None:

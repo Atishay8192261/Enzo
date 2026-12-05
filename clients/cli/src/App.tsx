@@ -27,7 +27,6 @@ import {
   sessionChoice,
   signInWithChatGPT,
   signInWithGoogle,
-  type TelegramClient,
   useChat,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -108,7 +107,7 @@ export const PALETTE: Choice[] = [
   { label: "Accounts", description: "what is connected", value: "/connections" },
   {
     label: "Set up Enzo",
-    description: "accounts, search, Google, GitHub, Telegram",
+    description: "accounts, search, Google, GitHub",
     value: "/setup",
   },
   { label: "Models by tier", description: "fast, balanced, powerful", value: "/models" },
@@ -280,7 +279,6 @@ export function App({
     ProjectsClient &
     HelpersClient &
     WorkflowsClient &
-    TelegramClient &
     ImagesClient &
     LibraryClient &
     FeedClient &

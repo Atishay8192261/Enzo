@@ -1,6 +1,6 @@
 # ADR 0046 — Telegram: the user's own bot, long-polled from their own machine
 
-- **Status:** Accepted (2026-12-01). Decision by Atishay (2026-11-30): add a messaging surface, Telegram.
+- **Status:** Superseded by ADR 0057 (2026-12-05: Telegram removed). Accepted 2026-12-01. Decision by Atishay (2026-11-30): add a messaging surface, Telegram.
 - **Spec:** §10.1–10.2 (more than one surface, same memory and goals; external chats), §12.2–12.5
   (authority, approvals, discretion), §11.2/§11.3 (secrets only in the vault), §9.2–9.4 (reminders and
   reports reach the user). Builds on ADR 0009 (vault), 0014 (approval ids), 0029 (outbound check),

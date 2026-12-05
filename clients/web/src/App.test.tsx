@@ -11,7 +11,6 @@ import type {
   PlaybooksClient,
   ProjectsClient,
   SpendingClient,
-  TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import {
@@ -87,7 +86,6 @@ type Client = ChatClient &
   FilesClient &
   LibraryClient &
   GoalsClient &
-  TelegramClient &
   ProjectsClient &
   SpendingClient &
   MediaClient &
@@ -129,24 +127,8 @@ const MEDIA = {
   recent: [],
 };
 
-const TELEGRAM = {
-  connected: false,
-  state: "off" as const,
-  bot: null,
-  paired: false,
-  owner: null,
-  deliver: true,
-  waiting: [],
-  last_contact: null,
-  problem: null,
-};
-
 function fakeClient(overrides: Partial<Client> = {}): Client {
   return {
-    telegram: vi.fn(async () => TELEGRAM),
-    pairTelegram: vi.fn(async () => TELEGRAM),
-    unpairTelegram: vi.fn(async () => TELEGRAM),
-    telegramDeliver: vi.fn(async () => TELEGRAM),
     projects: vi.fn(async () => []),
     grantProject: vi.fn(),
     revokeProject: vi.fn(),

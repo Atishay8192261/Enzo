@@ -1,17 +1,10 @@
 import {
   type AccountsClient,
-  localZone,
   type SetupClient,
   signInWithChatGPT,
   signInWithGoogle,
-  type TelegramClient,
 } from "@enzo/chat";
-import type {
-  DesktopPermissions,
-  GoogleAccess,
-  ProviderConnection,
-  TelegramStatus,
-} from "@enzo/sdk";
+import type { DesktopPermissions, GoogleAccess, ProviderConnection } from "@enzo/sdk";
 import { useKeyboard } from "@opentui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyPrompt } from "./KeyPrompt.tsx";
@@ -20,7 +13,6 @@ import {
   keyPage,
   MAC_SETTINGS,
   modelAccounts,
-  pairingCode,
   providerName,
   STEPS,
   type StepId,
@@ -29,7 +21,7 @@ import {
 } from "./setup.ts";
 import { bg, COLOR, fg } from "./theme.ts";
 
-export type SetupScreenClient = AccountsClient & TelegramClient & SetupClient;
+export type SetupScreenClient = AccountsClient & SetupClient;
 
 /** What happens when a choice is picked. */
 type Action =
@@ -38,7 +30,6 @@ type Action =
   | { kind: "key"; provider: string }
   | { kind: "chatgpt" }
   | { kind: "google"; access: GoogleAccess }
-  | { kind: "code" }
   | { kind: "open"; url: string }
   | { kind: "permissions" }
   | { kind: "recheck"; provider: string; name: string };
@@ -49,11 +40,10 @@ interface Choice {
   action: Action;
 }
 
-/** choose: the list · key: the hidden prompt · code: the pairing code · busy: a check runs. */
+/** choose: the list · key: the hidden prompt · busy: a check runs. */
 type Phase =
   | { kind: "choose" }
   | { kind: "key"; provider: string; google?: GoogleAccess }
-  | { kind: "code" }
   | { kind: "busy" };
 
 /** The line under a step: what was checked (✓), what failed and how to fix it (✗), or news. */
@@ -90,7 +80,6 @@ export function Setup({
   const [hint, setHint] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
-  const [bot, setBot] = useState<TelegramStatus | null>(null);
   const [permissions, setPermissions] = useState<DesktopPermissions | null>(null);
   const [leaving, setLeaving] = useState(false);
   const last = useRef<Action | null>(null);
@@ -137,35 +126,6 @@ export function Setup({
     }
   };
 
-  const checkBot = async () => {
-    busy("Checking your Telegram bot…");
-    try {
-      let s = await client.telegram();
-      // Just connected: the bridge asks Telegram who the bot is (getMe) within a moment.
-      for (let i = 0; i < 20 && s.state === "connecting"; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        s = await client.telegram();
-      }
-      setBot(s);
-      const name = s.bot ?? "your bot";
-      if (s.problem) return failed("telegram", `${name}: ${s.problem}`);
-      if (s.paired) {
-        return done(
-          "telegram",
-          `${name} answers ${s.owner ?? "you"} on Telegram, and no one else.`,
-        );
-      }
-      // Connected, not paired: the code comes next (the check that the pairing worked).
-      setNote({
-        ok: true,
-        text: `Connected ${name}. Now open it in Telegram and send /start: it answers with a 6-digit code. Type that code here.`,
-      });
-      setPhase({ kind: "code" });
-    } catch (e: unknown) {
-      failed("telegram", message(e));
-    }
-  };
-
   const checkPermissions = async () => {
     busy("Checking what macOS allows Enzo…");
     try {
@@ -185,7 +145,6 @@ export function Setup({
     if (!step) {
       // The tour fits what is connected now, also what was set up before this run.
       void reload();
-      client.telegram().then(setBot, () => {});
       return;
     }
     setNote(null);
@@ -209,10 +168,6 @@ export function Setup({
       if (step === "search" && has("tavily")) return recheck("tavily", "Tavily");
       if (step === "google" && has("google")) return recheck("google", "Google");
       if (step === "github" && has("github")) return recheck("github", "GitHub");
-      if (step === "telegram" && has("telegram")) {
-        last.current = { kind: "recheck", provider: "telegram", name: "your Telegram bot" };
-        return checkBot();
-      }
       if (step === "mac") {
         last.current = { kind: "permissions" };
         return checkPermissions();
@@ -241,9 +196,6 @@ export function Setup({
         return void chatgpt();
       case "google":
         return void google(action.access);
-      case "code":
-        setNote(null);
-        return setPhase({ kind: "code" });
       case "open":
         void openUrl(action.url).catch(() => {});
         setNote({
@@ -254,9 +206,7 @@ export function Setup({
       case "permissions":
         return void checkPermissions();
       case "recheck":
-        return void (action.provider === "telegram"
-          ? checkBot()
-          : check(step, action.provider, action.name));
+        return void check(step, action.provider, action.name);
     }
   };
 
@@ -302,30 +252,13 @@ export function Setup({
       return google(access);
     }
     const name = SERVICES[provider] ?? providerName(provider);
-    busy(`Checking your ${provider === "telegram" ? "bot token" : "key"} with ${name}…`);
+    busy(`Checking your key with ${name}…`);
     try {
       await client.connect(provider, value); // checked with the provider before it is saved
     } catch (e: unknown) {
       return failed(step, message(e));
     }
-    if (provider === "telegram") return checkBot();
     await check(step, provider, name);
-  };
-
-  const pair = async (typed: string) => {
-    const code = pairingCode(typed);
-    if (!code) {
-      setNote({ ok: false, text: "The code is the 6 digits your bot sent, like 123456." });
-      return;
-    }
-    busy("Pairing…");
-    try {
-      const s = await client.pairTelegram(code, localZone());
-      setBot(s);
-      done("telegram", `Paired: Enzo answers ${s.owner ?? "you"} on Telegram, and no one else.`);
-    } catch (e: unknown) {
-      failed("telegram", `${message(e)}\nSend /start to your bot again for a new code.`);
-    }
   };
 
   const finish = async () => {
@@ -403,15 +336,6 @@ export function Setup({
     if (id === "github") {
       return [{ label: "Paste my GitHub token", action: { kind: "key", provider: "github" } }];
     }
-    if (id === "telegram") {
-      const token: Choice = {
-        label: bot?.connected ? "Use another bot" : "Paste my bot token",
-        action: { kind: "key", provider: "telegram" },
-      };
-      return bot?.connected && !bot.paired
-        ? [{ label: "Type the code from my bot", action: { kind: "code" } }, token]
-        : [token];
-    }
     return [
       { label: "Check again", action: { kind: "permissions" } },
       {
@@ -427,10 +351,7 @@ export function Setup({
       if (key.name === "return" || key.name === "kpenter") void finish();
       return;
     }
-    if (phase.kind !== "choose") {
-      if (phase.kind === "code" && key.name === "escape") setPhase({ kind: "choose" });
-      return;
-    }
+    if (phase.kind !== "choose") return;
     if (key.name === "escape") {
       // Skip the rest: straight to the tour (and the chat). Steps not visited stay unmarked.
       return setAt(steps.length);
@@ -479,7 +400,6 @@ export function Setup({
     const asks = tour({
       google: marks.google === "done" || connection("google") !== undefined,
       github: marks.github === "done" || connection("github") !== undefined,
-      telegram: bot,
       mac: marks.mac === "done",
     });
     const noModel = !modelAccounts(connections).some((c) => c.connected);
@@ -601,23 +521,6 @@ export function Setup({
           />
         </box>
       ) : null}
-      {phase.kind === "code" ? (
-        <box
-          flexShrink={0}
-          marginTop={1}
-          border
-          borderColor="cyan"
-          title="The code your bot sent · Enter pairs · Esc back"
-          height={3}
-        >
-          <input
-            focused
-            placeholder="6 digits, like 123456"
-            placeholderColor={COLOR.faint}
-            onSubmit={(value: string) => void pair(value)}
-          />
-        </box>
-      ) : null}
     </box>
   );
 }
@@ -626,12 +529,10 @@ export function Setup({
 const SERVICES: Record<string, string> = {
   tavily: "Tavily",
   github: "GitHub",
-  telegram: "Telegram",
 };
 
 /** What the hidden prompt asks for (short: a long title does not fit the box at 80 columns). */
 function secretName(provider: string): string {
-  if (provider === "telegram") return "Telegram bot token";
   if (provider === "github") return "GitHub token";
   if (provider === "tavily") return "Tavily API key";
   return `${providerName(provider)} API key`;

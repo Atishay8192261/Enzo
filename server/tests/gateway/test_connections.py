@@ -196,3 +196,22 @@ async def test_a_vault_opened_with_the_wrong_key_says_so(tmp_path: Path) -> None
         r = await c.post("/connections/xai/check")
     assert r.status_code == 500
     assert "wrong ENZO_VAULT_KEY" in r.json()["detail"]
+
+
+def test_a_telegram_token_saved_before_its_removal_is_deleted(tmp_path: Path) -> None:
+    """Telegram was removed (2026-12-05): a bot token saved by an older Enzo never stays behind."""
+    from enzo.accounts.store import ApiKeyCredential  # noqa: PLC0415
+    from enzo.accounts.vault import open_vault  # noqa: PLC0415
+    from enzo.gateway.connections import build_accounts  # noqa: PLC0415
+
+    key = generate_key()
+    vault = open_vault(tmp_path, key)
+    store = CredentialStore(vault, tmp_path / "connections.json")
+    store.connect("telegram", ApiKeyCredential(api_key=SecretStr(fake_key("telegram"))))
+    store.connect("anthropic", ApiKeyCredential(api_key=SecretStr(KEY)))
+
+    build_accounts(Settings(config_dir=tmp_path, vault_key=SecretStr(key)), load_config())
+
+    assert "telegram" not in store.connections()
+    assert vault.get("provider:telegram") is None
+    assert store.api_key("anthropic") == KEY  # other accounts are untouched

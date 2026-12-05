@@ -903,25 +903,6 @@ export interface DesktopPermissions {
 }
 
 /** A provider account the user can connect. Never carries the secret. */
-/** Talking to Enzo from Telegram (ADR 0046): the user's own bot and who it answers. */
-export interface TelegramStatus {
-  /** A bot token is saved (`/login telegram`). */
-  connected: boolean;
-  state: "off" | "connecting" | "ok" | "offline" | "rejected" | "conflict";
-  /** The bot's @name. */
-  bot: string | null;
-  paired: boolean;
-  /** The Telegram account Enzo answers, as Telegram names it. */
-  owner: string | null;
-  /** Reminders and reports are sent to Telegram too. */
-  deliver: boolean;
-  /** Who asked the bot for a pairing code. */
-  waiting: string[];
-  last_contact: string | null;
-  /** What is wrong, in plain words, with how to fix it. */
-  problem: string | null;
-}
-
 export interface ProviderConnection {
   provider: string;
   connected: boolean;
@@ -1233,21 +1214,6 @@ export class GatewayClient {
   }
 
   /** Lifts a discretion rule. */
-  /** The Telegram bot: connected, paired, and whether reports go there. */
-  telegram(): Promise<TelegramStatus> {
-    return this.#json("GET", "/telegram") as Promise<TelegramStatus>;
-  }
-
-  /** Pair the Telegram account that got this code from the bot (six digits). */
-  pairTelegram(code: string, timezone?: string): Promise<TelegramStatus> {
-    return this.#json("POST", "/telegram/pair", { code, timezone }) as Promise<TelegramStatus>;
-  }
-
-  /** Enzo stops answering the paired Telegram account. */
-  unpairTelegram(): Promise<TelegramStatus> {
-    return this.#json("DELETE", "/telegram/pairing") as Promise<TelegramStatus>;
-  }
-
   /** Whether the guided setup was finished on this Enzo. */
   setup(): Promise<SetupStatus> {
     return this.#json("GET", "/setup") as Promise<SetupStatus>;
@@ -1271,11 +1237,6 @@ export class GatewayClient {
   /** Install `version` (the one shown to the user); the gateway then restarts on it. */
   applyUpdate(version: string): Promise<Updated> {
     return this.#json("POST", "/update", { version }) as Promise<Updated>;
-  }
-
-  /** Send reminders and reports to Telegram too, or stop. */
-  telegramDeliver(on: boolean): Promise<TelegramStatus> {
-    return this.#json("PUT", "/telegram/deliver", { on }) as Promise<TelegramStatus>;
   }
 
   async removePrivacyRule(id: number): Promise<void> {

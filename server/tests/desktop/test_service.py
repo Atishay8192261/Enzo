@@ -409,7 +409,7 @@ async def test_a_card_inside_the_task_reaches_the_user_who_is_watching_the_app(
         here.append((title, body))
         return True
 
-    # The waiting card goes to this computer only, never to Telegram (Atishay, 2026-12-03).
+    # The waiting card goes to this computer only (Atishay, 2026-12-03).
     desktops = Desktops(
         lambda: fake,
         visions=[],

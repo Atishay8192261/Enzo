@@ -118,3 +118,12 @@ export function dayWords(day: string): string {
   const month = at.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" });
   return `${weekday} ${at.getUTCDate()} ${month}`;
 }
+
+/** The user's time zone, so days end at their own midnight. */
+export function localZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}

@@ -198,11 +198,10 @@ describe("long links in tables (#93)", () => {
 });
 
 describe("account names in the sidebar", () => {
-  it("calls a Telegram token the bot, and other keys an API key", () => {
+  it("names how an account is connected", () => {
     const [first] = CONNECTIONS;
     if (!first) throw new Error("no fake connections");
-    const bot = { ...first, provider: "telegram", connected: true, method: "api_key" };
-    expect(accountName(bot)).toBe("telegram · bot");
-    expect(accountName({ ...bot, provider: "xai" })).toBe("xai · API key");
+    const key = { ...first, provider: "xai", connected: true, method: "api_key" };
+    expect(accountName(key)).toBe("xai · API key");
   });
 });

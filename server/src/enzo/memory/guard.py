@@ -18,7 +18,7 @@ KEY_SHAPES = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|xai-[A-Za-z0-9]{16,}|"
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|"
     r"AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|tvly-[A-Za-z0-9-]{16,})"
-    r"|\b\d{6,12}:[A-Za-z0-9_-]{30,}"  # a Telegram bot token (ADR 0046)
+    r"|\b\d{6,12}:[A-Za-z0-9_-]{30,}"  # a Telegram bot token
     r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"  # a JSON web token
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )

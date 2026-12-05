@@ -61,7 +61,6 @@ class Runner:
         #: A task run is going: not idle, even with nothing left to schedule.
         self._busy: Callable[[], bool] = lambda: False
         self._workers: list[Worker] = []
-        self._stays_on: list[Callable[[], bool]] = []
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -72,13 +71,9 @@ class Runner:
         """Tasks run through the agent, which is built after the runner: hand it over here."""
         self._on_task, self._busy = on_task, busy
 
-    def add(self, worker: Worker, stays_on: Callable[[], bool] | None = None) -> None:
-        """Drive more background work on this clock (added before ``start``). ``stays_on``: the
-        worker wants a gateway left on in the background to stay on even with nothing running
-        (a paired Telegram bot). That is not work: it never holds an update (ADR 0054)."""
+    def add(self, worker: Worker) -> None:
+        """Drive more background work on this clock (added before ``start``)."""
         self._workers.append(worker)
-        if stays_on is not None:
-            self._stays_on.append(stays_on)
 
     def poke(self) -> None:
         """Something changed (a reminder was set): look again now."""
@@ -128,8 +123,7 @@ class Runner:
             try:
                 await self.tick()
                 upcoming = await self.next_due()
-                kept = any(on() for on in self._stays_on)
-                if upcoming is None and not self.busy() and not kept and self._on_idle is not None:
+                if upcoming is None and not self.busy() and self._on_idle is not None:
                     self._on_idle()
             except Exception:  # keep delivering: one bad tick must not end reminders
                 log.exception("reminder.tick_failed")

@@ -1,5 +1,5 @@
-import type { AccountsClient, TelegramClient } from "@enzo/chat";
-import type { Disconnected, ProviderConnection, TelegramStatus } from "@enzo/sdk";
+import type { AccountsClient } from "@enzo/chat";
+import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts } from "./Accounts.tsx";
@@ -244,47 +244,5 @@ describe("Accounts", () => {
       expect(document.body.textContent).toContain("Connected (Google sign-in, ada@example.com"),
     );
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
-  });
-
-  it("pairs Telegram with the bot's code and chooses where reports go (ADR 0046)", async () => {
-    let status: TelegramStatus = {
-      connected: true,
-      state: "ok",
-      bot: "@enzo_test_bot",
-      paired: false,
-      owner: null,
-      deliver: true,
-      waiting: ["Ana (@ana)"],
-      last_contact: null,
-      problem: null,
-    };
-    const telegram: TelegramClient = {
-      telegram: async () => status,
-      pairTelegram: vi.fn(async () => {
-        status = { ...status, paired: true, owner: "Ana (@ana)", waiting: [] };
-        return status;
-      }),
-      unpairTelegram: vi.fn(async () => status),
-      telegramDeliver: vi.fn(async (on: boolean) => {
-        status = { ...status, deliver: on };
-        return status;
-      }),
-    };
-    const tg = { ...row("telegram", true), models: [], purpose: "talk to Enzo from Telegram" };
-    render(<Accounts client={fake({}, [tg])} telegram={telegram} />);
-    await waitFor(() =>
-      expect(document.body.textContent).toContain("Asked for a code: Ana (@ana)."),
-    );
-    const code = screen.getByLabelText("Telegram pairing code");
-    fireEvent.change(code, { target: { value: "12ab" } });
-    fireEvent.click(screen.getByRole("button", { name: "Pair" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("six digits"));
-    expect(telegram.pairTelegram).not.toHaveBeenCalled();
-    fireEvent.change(code, { target: { value: "123456" } });
-    fireEvent.click(screen.getByRole("button", { name: "Pair" }));
-    await waitFor(() => expect(document.body.textContent).toContain("paired with Ana (@ana)"));
-    expect(vi.mocked(telegram.pairTelegram).mock.calls[0]?.[0]).toBe("123456");
-    fireEvent.click(screen.getByLabelText("Send reminders and reports to Telegram too"));
-    await waitFor(() => expect(telegram.telegramDeliver).toHaveBeenCalledWith(false));
   });
 });
