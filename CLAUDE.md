@@ -471,6 +471,13 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   posting with an `Origin` must send the matching `Host`. A JSON fetch from a page is stopped by the browser's preflight
   first: test the check live with a bodyless `mode: "no-cors"` POST.
 
+- Playbook runs (ADR 0060): `enzo.skills.playbook_run` reads `/name` from the message; the steps ride in the context
+  part (`run_note`) and `last_playbook` reads its mark only from a message's last part when it has more than one (never
+  the user's words). The terminal's own commands win a name clash. Waiting messages live in `useChat` (`sendOrQueue`,
+  `unqueue`, `queued`), one per chat, and go only when the chat is ready with no open card.
+- pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
+  write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
+
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
 - Claude: API key only. Anthropic forbids third-party apps from using Claude.ai subscription login.
@@ -634,6 +641,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Ideas + main chat (Atishay 2026-12-05, ADR 0059): Ideas hold the user's someday ideas ("idea: …", no date, no
   target) and Enzo's suggestions with why (the coach's playbooks), open until started (a new chat with it in the box) or
   dismissed (never suggested again); one main chat (`/main`, `/pin`, web "Main"), first in `/chats`; fresh starts stay.
+- [x] Features from other agents (Atishay 2026-12-05, `docs/research/agent-features-2026-12.md`, ADR 0060): `/name words`
+  runs a playbook (its steps sent with the message), and a message sent while Enzo works waits and goes next (↑/Edit
+  takes it back, Esc/Send now stops and sends). Next from that list: `/export`, quiet hours, memory import, `/fork`.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.

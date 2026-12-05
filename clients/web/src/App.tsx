@@ -26,7 +26,7 @@ import {
   userText,
   withAttached,
 } from "@enzo/chat";
-import type { DeliveredFile, ImageSource, UploadedImage } from "@enzo/sdk";
+import type { DeliveredFile, ImageSource, Playbook, UploadedImage } from "@enzo/sdk";
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -162,11 +162,9 @@ export function App({
     if (h?.chat) browserMemory.set(h.chat);
     return h;
   });
-  const { state, send, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = useChat(
-    client,
-    browserMemory,
-    "web",
-  );
+  const chat = useChat(client, browserMemory, "web");
+  const { state, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = chat;
+  const { queued, sendOrQueue, unqueue } = chat;
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
   // of the chat it started in (it holds the setters of the moment it started).
@@ -260,12 +258,32 @@ export function App({
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
     // Documents the user dropped in are named at the end, for Enzo to read (ADR 0042).
     const value = withAttached(text.trim(), files);
-    if ((!value && ids.length === 0) || busy || uploading) return;
+    // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
+    const waits = state.status === "streaming";
+    if ((!value && ids.length === 0) || (busy && !waits) || uploading) return;
     setText("");
     for (const a of attached) URL.revokeObjectURL(a.preview);
     setAttached([]);
     setDocs([]);
-    void send(value, ids);
+    sendOrQueue(value, ids);
+  };
+
+  // Playbooks are commands too: "/weekly-review …" runs one (ADR 0060). Read again after each
+  // reply, which may have saved one.
+  const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
+  useEffect(() => {
+    if (state.status === "ready")
+      client.playbooks().then(
+        (list) => setPlaybooks(list.playbooks),
+        () => {},
+      );
+  }, [client, state.status]);
+  const commands = /^\/[a-z0-9-]*$/.test(text)
+    ? playbooks.filter((p) => p.title !== null && p.name.startsWith(text.slice(1)))
+    : [];
+  const pickPlaybook = (name: string) => {
+    setText(`/${name} `);
+    composer.current?.focus();
   };
 
   /** A document is saved in the Enzo folder at once, so a problem shows before sending. */
@@ -332,6 +350,11 @@ export function App({
 
   // Enter sends; Shift+Enter is a new line (and IME composition is left alone).
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const [first] = commands;
+    if (e.key === "Tab" && first) {
+      e.preventDefault(); // completes the playbook's name
+      return pickPlaybook(first.name);
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
   };
 
@@ -687,6 +710,42 @@ export function App({
             {imageError}
           </p>
         )}
+        {commands.length > 0 && (
+          <ul className="commands" aria-label="Playbooks">
+            {commands.map((p) => (
+              <li key={p.name}>
+                <button type="button" className="ghost" onClick={() => pickPlaybook(p.name)}>
+                  <strong>/{p.name}</strong> <span>{p.title}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {queued && (
+          <div className="waiting" role="status">
+            <span>
+              Waiting to send: <em>{queued.text}</em>
+            </span>
+            <span className="actions">
+              {queued.images.length === 0 && (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    const back = unqueue();
+                    if (back) setText(back.text);
+                    composer.current?.focus();
+                  }}
+                >
+                  Edit
+                </button>
+              )}
+              <button type="button" className="ghost" onClick={() => void stop()}>
+                Send now
+              </button>
+            </span>
+          </div>
+        )}
         <form
           className="composer"
           onSubmit={submit}
@@ -727,7 +786,13 @@ export function App({
             aria-label="Message"
             rows={1}
             value={text}
-            placeholder={busy ? "Enzo is working…" : "Message Enzo"}
+            placeholder={
+              state.status === "streaming"
+                ? "Enzo is working… a message now waits until it's done"
+                : busy
+                  ? "Enzo is working…"
+                  : "Message Enzo, or / for your playbooks"
+            }
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}

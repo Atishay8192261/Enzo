@@ -702,6 +702,49 @@ button.link {
   background: var(--fg);
   opacity: 0.85;
 }
+/* Playbooks matching a typed "/" (ADR 0060), and a message waiting for the reply to end. */
+.commands {
+  max-width: 46rem;
+  margin: 0 auto 8px;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.commands button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.commands span {
+  color: var(--muted);
+}
+.waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  max-width: 46rem;
+  margin: 0 auto 8px;
+  padding: 6px 8px 6px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.waiting em {
+  color: var(--fg);
+  font-style: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.waiting .actions {
+  display: flex;
+  gap: 6px;
+}
 /* Images waiting to be sent: small previews above the composer. */
 .attachments {
   display: flex;

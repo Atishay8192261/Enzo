@@ -68,6 +68,8 @@ export interface PromptProps {
   /** The restored text is in the input: another input (the chat after the opening screen)
    * must not take it again. */
   onRestored?: () => void;
+  /** ↑ in an empty input takes this back first: the message waiting to send (ADR 0060). */
+  takeBack?: (() => string | null) | undefined;
   /** Filled with a reader of what the input holds now (pastes put back). */
   typed?: RefObject<(() => string) | null>;
 }
@@ -86,6 +88,7 @@ export function Prompt({
   onNotice,
   restore,
   onRestored,
+  takeBack,
   typed,
 }: PromptProps) {
   const renderer = useRenderer();
@@ -245,6 +248,10 @@ export function Prompt({
     if (back === null && (typed !== "" || key.name === "down")) return;
     if (back !== null && typed !== history[back.at]) return; // edited: arrows move the cursor
     key.preventDefault();
+    if (key.name === "up" && back === null) {
+      const waiting = takeBack?.();
+      if (waiting) return replace(waiting);
+    }
     if (key.name === "up") {
       const at = back === null ? history.length - 1 : back.at - 1;
       if (at < 0) return;

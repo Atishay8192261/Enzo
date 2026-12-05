@@ -38,6 +38,7 @@ import type {
   Helper,
   Idea,
   LibraryItem,
+  Playbook,
   PrivacyRule,
   ProviderConnection,
   Remembered,
@@ -82,7 +83,7 @@ import {
   watchLine,
   workflowRunLine,
 } from "./commands.ts";
-import { suggest } from "./complete.ts";
+import { playbookRun, suggest } from "./complete.ts";
 import {
   type ClipboardImage,
   type ImageAttacher,
@@ -239,6 +240,23 @@ export function ComputerSign({ app }: { app: string }) {
   );
 }
 
+/** A message typed while Enzo replies (ADR 0060): its first line, and what can be done with it. */
+export function Waiting({ text }: { text: string }) {
+  const [first = ""] = text.split("\n");
+  const shown = first.length > 60 || text.includes("\n") ? `${first.slice(0, 59)}…` : first;
+  return (
+    <box paddingLeft={1} marginTop={1} flexShrink={0}>
+      <text>
+        <span fg={COLOR.accent}>↳ Waiting to send: </span>
+        <span>{shown}</span>
+      </text>
+      <text fg={COLOR.dim}>
+        goes when Enzo is done · ↑ takes it back to edit · esc stops Enzo and sends it now
+      </text>
+    </box>
+  );
+}
+
 /** Typed alone and sent with Enter while an approval card is open: the answer to the card. */
 export const APPROVAL_WORDS: Record<string, boolean> = { y: true, yes: true, n: false, no: false };
 /** Typed alone with a card open: approve for this session (ADR 0049). */
@@ -323,6 +341,7 @@ export function App({
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
   const { state, send, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = chat;
+  const { queued, sendOrQueue, unqueue } = chat;
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
   const markdown = useMemo(() => markdownStyle(renderer.nativeScene), [renderer]);
@@ -451,6 +470,20 @@ export function App({
   useEffect(() => {
     if (opened && state.online) loadUnread();
   }, [opened, state.online, loadUnread]);
+  // Playbooks are commands too ("/weekly-review …", ADR 0060): read again after each reply, which
+  // may have saved one.
+  const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
+  useEffect(() => {
+    if (opened && state.online && state.status === "ready")
+      client.playbooks().then(
+        (list) => setPlaybooks(list.playbooks),
+        () => {},
+      );
+  }, [client, opened, state.online, state.status]);
+  const sources = useMemo(
+    () => ({ connections, brains: state.brains, playbooks }),
+    [connections, state.brains, playbooks],
+  );
   // A newer Enzo: asked when the chat opens, when the gateway is back, and every hour (the
   // gateway asks PyPI at most every 12 hours).
   const loadUpdate = useCallback(() => {
@@ -1008,7 +1041,7 @@ export function App({
       onQuit();
       return true;
     }
-    if (line.startsWith("/") && attached.length === 0) {
+    if (line.startsWith("/") && attached.length === 0 && !playbookRun(line, playbooks)) {
       void runLine(line);
       return true;
     }
@@ -1032,9 +1065,9 @@ export function App({
       }
     }
     if (state.status === "streaming") {
-      // Kept in the input, never lost: it can go as soon as the reply is done.
-      say("Enzo is still replying: esc stops it, or send when it's done.");
-      return false;
+      // It waits above the input and goes when the reply ends (ADR 0060).
+      sendOrQueue(line, attached);
+      return true;
     }
     scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
     void send(line, attached);
@@ -1043,8 +1076,8 @@ export function App({
 
   // Keys for the whole app. The input, the slash popup and dialogs see each key first and
   // mark the ones they used, so a key does one thing only.
-  const latest = useRef({ approval, state, stop, decide, login, picker, setupOpen });
-  latest.current = { approval, state, stop, decide, login, picker, setupOpen };
+  const latest = useRef({ approval, state, stop, decide, login, picker, setupOpen, queued });
+  latest.current = { approval, state, stop, decide, login, picker, setupOpen, queued };
   useKeyboard((key) => {
     const now = latest.current;
     if (key.ctrl && key.name === "d") {
@@ -1074,7 +1107,11 @@ export function App({
       const waiting = idle && (now.state.browser !== null || now.state.computer !== null);
       const closed =
         now.state.computer !== null ? "Stopped using your computer" : "Closed the browser";
-      const what = waiting ? closed : "Stopping the reply…";
+      const what = waiting
+        ? closed
+        : now.queued
+          ? "Stopping the reply… your waiting message goes next"
+          : "Stopping the reply…";
       void now.stop().then((stopping) => {
         if (stopping) say(what);
       });
@@ -1250,7 +1287,6 @@ export function App({
         { label: `Yes, move “${chatTitle(state, 30)}” to the trash`, value: "/delete confirm" },
       ];
     }
-    const sources = { connections, brains: state.brains };
     return suggest(`/${kind} `, sources).map((s) => {
       const brain = state.brains.find((b) => b.name === s.label);
       return {
@@ -1305,7 +1341,7 @@ export function App({
             : "Message Enzo, or / for commands"
       }
       history={history}
-      sources={{ connections, brains: state.brains }}
+      sources={sources}
       onSubmit={submit}
       images={images}
       canSee={canSeeImages(state)}
@@ -1313,6 +1349,13 @@ export function App({
       restore={restore}
       onRestored={() => setRestore(null)}
       typed={typed}
+      takeBack={() => {
+        if (queued?.images.length) {
+          say("A waiting message with images can't be taken back: esc sends it now.");
+          return null;
+        }
+        return unqueue()?.text ?? null;
+      }}
     />
   );
 
@@ -1430,6 +1473,7 @@ export function App({
                 {approval ? <ApprovalCard approval={approval} urgent={inTask} /> : null}
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
+                {queued ? <Waiting text={queued.text} /> : null}
                 {banner}
                 <box height={1} />
                 {prompt}

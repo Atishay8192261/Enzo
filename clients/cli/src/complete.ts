@@ -1,6 +1,6 @@
 import { methodName, TIER_HINT } from "@enzo/chat";
-import { type Brain, type ProviderConnection, TIERS } from "@enzo/sdk";
-import { COMMAND_LIST } from "./commands.ts";
+import { type Brain, type Playbook, type ProviderConnection, TIERS } from "@enzo/sdk";
+import { COMMAND_LIST, COMMANDS } from "./commands.ts";
 
 /** One line of the slash-command popup (#34). */
 export interface Suggestion {
@@ -15,20 +15,46 @@ export interface Suggestion {
 export interface Sources {
   connections: ProviderConnection[];
   brains: Brain[];
+  /** The playbooks Enzo follows: each is a command too (ADR 0060). */
+  playbooks?: Playbook[];
+}
+
+/**
+ * The playbooks a line can run: loaded, and not named like one of the app's own commands (those
+ * win, so `/help` is always help).
+ */
+export function runnable(playbooks: Playbook[] = []): Playbook[] {
+  return playbooks.filter((p) => p.title !== null && !COMMANDS[`/${p.name}`]);
+}
+
+/** The line runs a playbook: "/weekly-review", or "/compare-prices running shoes". */
+export function playbookRun(line: string, playbooks: Playbook[] = []): boolean {
+  const name = /^\/([a-z][a-z0-9-]{1,40})(?:\s|$)/.exec(line)?.[1];
+  return name !== undefined && runnable(playbooks).some((p) => p.name === name);
 }
 
 /** What the popup lists for the input so far: commands, then each command's arguments. */
-export function suggest(input: string, { connections, brains }: Sources): Suggestion[] {
+export function suggest(input: string, { connections, brains, playbooks }: Sources): Suggestion[] {
   if (!input.startsWith("/") || input.includes("\n")) return [];
   const space = input.indexOf(" ");
   if (space < 0) {
     const typed = input.toLowerCase();
-    return COMMAND_LIST.filter((c) => c.name.startsWith(typed)).map((c) => ({
+    const commands = COMMAND_LIST.filter((c) => c.name.startsWith(typed)).map((c) => ({
       value: c.takesArgument ? `${c.name} ` : c.name,
       label: c.usage,
       description: c.summary,
       complete: !c.takesArgument,
     }));
+    // Then the playbooks: chosen, the words for this time go after the name.
+    const books = runnable(playbooks)
+      .filter((p) => `/${p.name}`.startsWith(typed))
+      .map((p) => ({
+        value: `/${p.name} `,
+        label: `/${p.name} …`,
+        description: `playbook: ${p.title}`,
+        complete: false,
+      }));
+    return [...commands, ...books];
   }
   const command = input.slice(0, space);
   const typed = input

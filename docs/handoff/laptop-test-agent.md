@@ -698,3 +698,16 @@ check the colored diff at phone width.
 - `/main` (or Main on web) opens the main chat; it stays first in `/chats` (★) even when empty. In another chat with
   messages, `/pin` makes that chat the main one. `enzo` still opens a fresh chat. File an issue if a secret
   ("idea: my password is …") is ever kept, or if two main chats ever appear.
+
+### Playbooks as commands, and messages that wait (ADR 0060)
+
+- Type `/` in the terminal: after the commands, each playbook is listed as `/name …` with "playbook: <title>". Pick
+  `/compare-prices`, add "running shoes" and send: the reply follows that playbook (its steps and its check) without
+  being asked to. In the web app, type `/` in the box: the same list appears above it; Tab completes the name.
+- Right after, correct how it went ("skip the shipping costs next time"): Enzo offers to change that playbook on a card.
+- Ask something long ("write a 1,000-word story"), and while it writes, send "make it funny" and then "and short": a
+  "Waiting to send" line shows both; when the reply ends they go as one message. Nothing is ever lost or refused.
+- Again while it writes: send something, then ↑ (terminal) or Edit (web): it is back in the box and is not sent. Then
+  send something else and press Esc (terminal) or Send now (web): the reply stops and the waiting message goes at once.
+- With an approval card open, a waiting message waits for the card's answer. File an issue if a waiting message is
+  ever sent over an open card, sent twice, or lost.
