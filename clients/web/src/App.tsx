@@ -17,6 +17,7 @@ import {
   type MediaClient,
   type PlaybooksClient,
   type ProjectsClient,
+  type SpendingClient,
   STEP_MARK,
   stepLine,
   type TelegramClient,
@@ -48,6 +49,7 @@ import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
+import { Spending } from "./Spending.tsx";
 import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 
@@ -145,6 +147,7 @@ export function App({
     ProjectsClient &
     MediaClient &
     PlaybooksClient &
+    SpendingClient &
     FeedClient &
     VoiceClient &
     UpdateClient;
@@ -430,6 +433,7 @@ export function App({
           {panel === "accounts" && (
             <>
               <Accounts client={client} telegram={client} onChange={() => void refreshBrains()} />
+              <Spending client={client} />
               <Media client={client} />
               <Projects client={client} />
               <Playbooks client={client} />

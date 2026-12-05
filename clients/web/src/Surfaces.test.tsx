@@ -10,6 +10,7 @@ import type {
   MediaClient,
   PlaybooksClient,
   ProjectsClient,
+  SpendingClient,
   TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -59,6 +60,7 @@ type Client = ChatClient &
   GoalsClient &
   TelegramClient &
   ProjectsClient &
+  SpendingClient &
   MediaClient &
   PlaybooksClient &
   FeedClient &
@@ -89,6 +91,29 @@ const DONE = {
   failure: null,
   plan: false,
   usage: NO_USAGE,
+};
+
+const NOTHING = {
+  cost_usd: 0,
+  unpriced: 0,
+  plan_calls: 0,
+  plan_estimate_usd: 0,
+  calls: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cached_input_tokens: 0,
+};
+
+const NO_SPENDING = {
+  zone: "UTC",
+  days: 30,
+  today: NOTHING,
+  week: NOTHING,
+  total: NOTHING,
+  by_enzo: NOTHING,
+  per_day: [],
+  per_model: [],
+  top_chats: [],
 };
 
 const MEDIA: MediaOverview = {
@@ -182,6 +207,7 @@ function client(overrides: Partial<Client> = {}): Client {
     grantProject: vi.fn(none),
     revokeProject: vi.fn(none),
     media: vi.fn(async () => MEDIA),
+    spending: vi.fn(async () => NO_SPENDING),
     setMediaLimit: vi.fn(none),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     playbook: vi.fn(),
@@ -1079,5 +1105,81 @@ describe("voice notes (ADR 0052)", () => {
     expect(mic.track.stop).toHaveBeenCalled();
     expect(FakeRecorder.made[0]?.state).toBe("inactive");
     expect(transcribe).not.toHaveBeenCalled();
+  });
+});
+
+describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
+  it("shows totals, models, costly chats and days in this browser's zone", async () => {
+    const spending = vi.fn(async () => ({
+      ...NO_SPENDING,
+      today: { ...NOTHING, calls: 2, cost_usd: 0.12, input_tokens: 30_000, output_tokens: 4_100 },
+      week: { ...NOTHING, calls: 5, cost_usd: 1.4, input_tokens: 200_000 },
+      total: { ...NOTHING, calls: 9, cost_usd: 4.1, unpriced: 2, input_tokens: 900_000 },
+      by_enzo: { ...NOTHING, calls: 3, cost_usd: 0.3 },
+      per_model: [
+        {
+          model: "gpt-6.2-sol",
+          provider: "openai",
+          spend: {
+            ...NOTHING,
+            calls: 4,
+            plan_calls: 4,
+            plan_estimate_usd: 0.9,
+            input_tokens: 5000,
+          },
+        },
+      ],
+      top_chats: [
+        {
+          id: "c1",
+          title: "Plan the trip",
+          by_enzo: false,
+          spend: { ...NOTHING, calls: 2, cost_usd: 1.2 },
+        },
+        {
+          id: "c2",
+          title: "Price watch",
+          by_enzo: true,
+          spend: { ...NOTHING, calls: 3, cost_usd: 0.3 },
+        },
+        { id: null, title: null, by_enzo: false, spend: { ...NOTHING, calls: 1, unpriced: 1 } },
+      ],
+      per_day: [{ day: "2026-12-05", spend: { ...NOTHING, calls: 2, cost_usd: 0.12 } }],
+    }));
+    const panel = await openAccounts(client({ spending }));
+    const section = await within(panel).findByRole("region", { name: "Spending" });
+    const text = (await within(section).findByText("Chats that cost most")).closest(
+      "section",
+    )?.textContent;
+    for (const part of [
+      "Today$0.12 · 34.1k tokens",
+      "Last 7 days$1.40 · 200k tokens",
+      "Last 30 days$4.10 · 2 calls with no known price · 900k tokens",
+      "On its own$0.30 (scheduled tasks, watches, helpers)",
+      "gpt-6.2-solopenai · 4 calls on your ChatGPT plan (≈$0.90 on a key) · 5,000 tokens",
+      "Plan the trip$1.20",
+      "Price watch Enzo's own$0.30",
+      "A deleted chat1 call with no known price",
+      "Sat 5 Dec$0.12",
+    ])
+      expect(text).toContain(part);
+    expect(spending).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+
+  it("an empty month says so; a failure says why", async () => {
+    let panel = await openAccounts(client());
+    let section = await within(panel).findByRole("region", { name: "Spending" });
+    expect((await within(section).findByText(/has not used a model/)).textContent).toBe(
+      "Enzo has not used a model in the last 30 days.",
+    );
+    cleanup();
+    const spending = vi.fn(async () => {
+      throw new GatewayError("the ledger is unreachable", 500);
+    });
+    panel = await openAccounts(client({ spending }));
+    section = await within(panel).findByRole("region", { name: "Spending" });
+    expect((await within(section).findByRole("alert")).textContent).toContain(
+      "Couldn't load what Enzo spent",
+    );
   });
 });

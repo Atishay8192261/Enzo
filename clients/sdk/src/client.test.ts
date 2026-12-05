@@ -315,6 +315,20 @@ describe("GatewayClient", () => {
     expect(new Headers(seen[1]?.init.headers).get("content-type")).toBe("application/json");
   });
 
+  it("asks what Enzo spent in the user's zone", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ zone: "Asia/Kolkata", days: 7 }), seen),
+    });
+    expect((await client.spending("Asia/Kolkata", 7)).zone).toBe("Asia/Kolkata");
+    await client.spending("America/Los_Angeles");
+    expect(seen.map((x) => `${x.init.method} ${x.url}`)).toEqual([
+      "GET http://enzo/usage?zone=Asia%2FKolkata&days=7",
+      "GET http://enzo/usage?zone=America%2FLos_Angeles&days=30",
+    ]);
+  });
+
   it("handles empty 204 replies", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",

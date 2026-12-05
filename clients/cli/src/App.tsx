@@ -22,6 +22,7 @@ import {
   type ProjectsClient,
   type ScheduleClient,
   type SetupClient,
+  type SpendingClient,
   type Start,
   sessionChoice,
   signInWithChatGPT,
@@ -284,7 +285,8 @@ export function App({
     LibraryClient &
     FeedClient &
     SetupClient &
-    UpdateClient;
+    UpdateClient &
+    SpendingClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
   onQuit: (code?: number) => void;

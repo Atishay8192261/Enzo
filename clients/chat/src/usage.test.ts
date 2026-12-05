@@ -1,3 +1,4 @@
+import type { Spend } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
 import { NO_USAGE } from "./chat.ts";
 import {
@@ -7,6 +8,8 @@ import {
   formatDuration,
   formatSpend,
   formatTokens,
+  spendTokens,
+  spendWords,
 } from "./usage.ts";
 
 const used = {
@@ -97,5 +100,35 @@ describe("usage in words (#49)", () => {
   it("sums a chat up in one line", () => {
     expect(describeTotals({ ...used, cost_usd: 0.04 })).toBe("1,469 tokens · $0.04");
     expect(describeTotals(NO_USAGE)).toBe("");
+  });
+});
+
+describe("spendWords", () => {
+  const none: Spend = {
+    cost_usd: 0,
+    unpriced: 0,
+    plan_calls: 0,
+    plan_estimate_usd: 0,
+    calls: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    cached_input_tokens: 0,
+  };
+  it("says what keys paid, what had no price, and what a plan covered", () => {
+    expect(spendWords(none)).toBe("nothing yet");
+    expect(spendWords({ ...none, calls: 3, cost_usd: 1.2 })).toBe("$1.20");
+    expect(spendWords({ ...none, calls: 2, cost_usd: 0 })).toBe("$0.00"); // priced and free
+    expect(spendWords({ ...none, calls: 3, cost_usd: 0.4, unpriced: 1 })).toBe(
+      "$0.40 · 1 call with no known price",
+    );
+    // Nothing priced was paid: no "$0.00" in front of the unknown.
+    expect(spendWords({ ...none, calls: 2, unpriced: 2 })).toBe("2 calls with no known price");
+    expect(spendWords({ ...none, calls: 18, plan_calls: 18, plan_estimate_usd: 0.9 })).toBe(
+      "18 calls on your ChatGPT plan (≈$0.90 on a key)",
+    );
+    expect(spendWords({ ...none, calls: 1, plan_calls: 1 })).toBe("1 call on your ChatGPT plan");
+    expect(spendTokens({ ...none, input_tokens: 30_000, output_tokens: 4_100 })).toBe(
+      "34.1k tokens",
+    );
   });
 });

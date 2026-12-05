@@ -3,6 +3,7 @@ import {
   type ApprovalsClient,
   CHATGPT_USAGE_URL,
   type ChatClient,
+  dayWords,
   describeCatalog,
   describeChoice,
   describeConnection,
@@ -27,6 +28,9 @@ import {
   reasonOf,
   resolveChoice,
   type ScheduleClient,
+  type SpendingClient,
+  spendTokens,
+  spendWords,
   type TelegramClient,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -46,6 +50,8 @@ import type {
   Remembered,
   Scheduled,
   SessionApproval,
+  Spend,
+  Spending,
   TrackedItem,
   Watch,
   WatchCheck,
@@ -103,7 +109,8 @@ export interface CommandContext {
     WorkflowsClient &
     LibraryClient &
     FeedClient &
-    TelegramClient;
+    TelegramClient &
+    SpendingClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -634,6 +641,14 @@ const COMMANDS: Record<string, Command> = {
       return goalsReply(await ctx.client.goals(done ? "closed" : "open"), done);
     },
   },
+  "/usage": {
+    usage: "/usage",
+    summary: "what Enzo spent on models: today, this week, by model and chat",
+    args: 0,
+    async run(ctx) {
+      return spendingReply(await ctx.client.spending(localZone() ?? "UTC"));
+    },
+  },
   "/media": {
     usage: "/media [limit <dollars>|off]",
     summary: "what images and videos cost today, and the daily limit",
@@ -1099,6 +1114,30 @@ export function mediaReply(m: MediaOverview, done?: string): Reply {
     lines.push(`  ${k.kind} · ${k.account} ${k.model} · ${state}${k.price ? ` · ${k.price}` : ""}`);
   }
   lines.push("Change the limit with /media limit <dollars> (or off).");
+  return lines.join("\n");
+}
+
+/** What /usage shows: today, the week and the month, what Enzo spent on its own, then by
+ * model, the chats that cost most, and the last days. */
+export function spendingReply(s: Spending): Reply {
+  if (s.total.calls === 0) return `Enzo has not used a model in the last ${s.days} days.`;
+  const line = (sp: Spend) => `${spendWords(sp)} · ${spendTokens(sp)}`;
+  const lines = [
+    `Today: ${line(s.today)}`,
+    `Last 7 days: ${line(s.week)}`,
+    `Last ${s.days} days: ${line(s.total)}`,
+  ];
+  if (s.by_enzo.calls > 0)
+    lines.push(`On its own (scheduled tasks, watches, helpers): ${spendWords(s.by_enzo)}`);
+  lines.push("", "By model:");
+  for (const m of s.per_model) lines.push(`· ${m.model} (${m.provider}) · ${line(m.spend)}`);
+  lines.push("", "Chats that cost most:");
+  for (const c of s.top_chats) {
+    const name = c.id === null ? "A deleted chat" : (c.title ?? "Untitled chat");
+    lines.push(`· ${name}${c.by_enzo ? " (Enzo's own)" : ""} · ${spendWords(c.spend)}`);
+  }
+  lines.push("", "By day:");
+  for (const d of s.per_day.slice(0, 7)) lines.push(`· ${dayWords(d.day)} · ${line(d.spend)}`);
   return lines.join("\n");
 }
 

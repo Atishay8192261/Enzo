@@ -10,6 +10,7 @@ import type {
   MediaClient,
   PlaybooksClient,
   ProjectsClient,
+  SpendingClient,
   TelegramClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -88,11 +89,35 @@ type Client = ChatClient &
   GoalsClient &
   TelegramClient &
   ProjectsClient &
+  SpendingClient &
   MediaClient &
   PlaybooksClient &
   FeedClient &
   VoiceClient &
   UpdateClient;
+
+const NOTHING = {
+  cost_usd: 0,
+  unpriced: 0,
+  plan_calls: 0,
+  plan_estimate_usd: 0,
+  calls: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cached_input_tokens: 0,
+};
+
+const NO_SPENDING = {
+  zone: "UTC",
+  days: 30,
+  today: NOTHING,
+  week: NOTHING,
+  total: NOTHING,
+  by_enzo: NOTHING,
+  per_day: [],
+  per_model: [],
+  top_chats: [],
+};
 
 const MEDIA = {
   spent_today_usd: 0,
@@ -126,6 +151,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     grantProject: vi.fn(),
     revokeProject: vi.fn(),
     media: vi.fn(async () => MEDIA),
+    spending: vi.fn(async () => NO_SPENDING),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     playbook: vi.fn(),
