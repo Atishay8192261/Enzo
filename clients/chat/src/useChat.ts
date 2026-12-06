@@ -39,6 +39,7 @@ interface Connection {
   approvals: PendingApproval[];
   running: boolean;
   totals: Usage;
+  temporary: boolean;
 }
 
 /**
@@ -89,6 +90,7 @@ const FRESH: Omit<Connection, "brains"> = {
   approvals: [],
   running: false,
   totals: NO_USAGE,
+  temporary: false,
 };
 
 /** Everything a chat shows when it opens: its words, steps, open cards and what it used. */
@@ -127,6 +129,7 @@ async function load(
     ),
     running: conversation.running ?? false,
     totals: usage?.total ?? NO_USAGE,
+    temporary: conversation.temporary ?? false,
   };
 }
 
@@ -254,7 +257,8 @@ export function useChat(
       if (!id) {
         // A fresh chat becomes real with its first message, with any model chosen before it.
         try {
-          id = (await client.createConversation("main", undefined, state.brain)).id;
+          const made = client.createConversation("main", undefined, state.brain, state.temporary);
+          id = (await made).id;
         } catch (e: unknown) {
           dispatch(
             e instanceof GatewayUnreachableError
@@ -263,7 +267,7 @@ export function useChat(
           );
           return;
         }
-        memory.set(id);
+        if (!state.temporary) memory.set(id); // a temporary chat is not reopened next time
         dispatch({ type: "created", conversationId: id });
       }
       const chat = id;
@@ -271,7 +275,7 @@ export function useChat(
       const context = { timezone, device, ...(images.length ? { images } : {}) };
       await pump(() => client.send(chat, text, context), dispatch, { sending: true, chat });
     },
-    [client, memory, connected, state.conversationId, state.brain, device],
+    [client, memory, connected, state.conversationId, state.brain, state.temporary, device],
   );
 
   // Messages typed while a reply runs wait here, one per chat, and go as one message when the
@@ -370,28 +374,49 @@ export function useChat(
 
   /** Start a new conversation; the old one stays saved on the gateway. Resolves to the new
    * chat's id, "" for a fresh chat (it gets an id with its first message), or null when it could
-   * not be made (the error is shown in the chat, which stays as it was). */
-  const newChat = useCallback(async (): Promise<string | null> => {
-    if (start === "fresh") {
-      dispatch({ type: "connected", ...FRESH, brains: state.brains });
-      return "";
-    }
+   * not be made (the error is shown in the chat, which stays as it was). A `temporary` chat is
+   * not remembered (ADR 0065). */
+  const newChat = useCallback(
+    async ({ temporary = false }: { temporary?: boolean } = {}): Promise<string | null> => {
+      if (start === "fresh") {
+        dispatch({ type: "connected", ...FRESH, brains: state.brains, temporary });
+        return "";
+      }
+      try {
+        const conversation = await client.createConversation("main", undefined, null, temporary);
+        // A temporary chat is not the one the app reopens next time.
+        if (!temporary) memory.set(conversation.id);
+        dispatch({
+          type: "connected",
+          conversationId: conversation.id,
+          brains: state.brains,
+          brain: conversation.brain,
+          items: [],
+          temporary,
+        });
+        return conversation.id;
+      } catch (e: unknown) {
+        dispatch({ type: "event", event: { type: "error", message: message(e) } });
+        return null;
+      }
+    },
+    [client, memory, state.brains, start],
+  );
+
+  /** Make this temporary chat an ordinary one (/keep, "Keep this chat"). False when it failed
+   * (the error is shown in the chat). */
+  const keep = useCallback(async (): Promise<boolean> => {
+    const id = state.conversationId;
     try {
-      const conversation = await client.createConversation("main");
-      memory.set(conversation.id);
-      dispatch({
-        type: "connected",
-        conversationId: conversation.id,
-        brains: state.brains,
-        brain: conversation.brain,
-        items: [],
-      });
-      return conversation.id;
+      if (id) await client.keepConversation(id); // a fresh chat is simply made ordinary
+      if (id) memory.set(id);
+      dispatch({ type: "kept" });
+      return true;
     } catch (e: unknown) {
       dispatch({ type: "event", event: { type: "error", message: message(e) } });
-      return null;
+      return false;
     }
-  }, [client, memory, state.brains, start]);
+  }, [client, memory, state.conversationId]);
 
   /** Open a past chat (#38): its words, steps, open cards and what it used, as it was left. */
   const openChat = useCallback(
@@ -481,6 +506,7 @@ export function useChat(
     chooseBrain,
     refreshBrains,
     newChat,
+    keep,
     openChat,
     renamed,
     reminded,
@@ -503,7 +529,8 @@ export function useChat(
     decide: (id: string, approved: boolean, session?: boolean) => Promise<void>;
     chooseBrain: (brain: string | null) => Promise<void>;
     refreshBrains: () => Promise<void>;
-    newChat: () => Promise<string | null>;
+    newChat: (options?: { temporary?: boolean }) => Promise<string | null>;
+    keep: () => Promise<boolean>;
     stop: () => Promise<boolean>;
   };
 }

@@ -35,6 +35,7 @@ import {
   sessionChoice,
   signInWithChatGPT,
   signInWithGoogle,
+  TEMPORARY_SIGN,
   useChat,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -254,6 +255,18 @@ export function ComputerSign({ app }: { app: string }) {
   );
 }
 
+/** Shown for as long as a temporary chat is open (ADR 0065): what it means, and the way out. */
+export function TemporarySign() {
+  return (
+    <box paddingLeft={1} marginTop={1} flexShrink={0}>
+      <text>
+        <span fg={COLOR.dim}>◌ {TEMPORARY_SIGN}</span>
+        <span fg={COLOR.dim}> · /keep keeps it</span>
+      </text>
+    </box>
+  );
+}
+
 /** A message typed while Enzo replies (ADR 0060): its first line, and what can be done with it. */
 export function Waiting({ text }: { text: string }) {
   const [first = ""] = text.split("\n");
@@ -357,7 +370,8 @@ export function App({
     start,
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
-  const { state, send, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = chat;
+  const { state, send, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
+    chat;
   const { queued, sendOrQueue, unqueue } = chat;
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
@@ -667,9 +681,15 @@ export function App({
     current: state.brain,
     chatId: state.conversationId,
     chooseBrain,
-    newChat: async () => {
-      await newChat();
+    newChat: async (options) => {
+      await newChat(options);
       setCards([]);
+    },
+    temporary: state.temporary,
+    keepChat: async () => {
+      if (!(await keep())) return null; // the error shows in the chat
+      loadChats();
+      return "Kept: an ordinary chat now. Enzo remembers it like any other, and it is in /chats.";
     },
     startLogin: (provider) => setLogin({ provider, card }),
     signInWithGoogle: (access) => googleSignIn(access, card),
@@ -1615,6 +1635,7 @@ export function App({
                 height={height}
                 prompt={
                   <>
+                    {state.temporary ? <TemporarySign /> : null}
                     {banner}
                     {prompt}
                   </>
@@ -1644,6 +1665,7 @@ export function App({
                 {approval ? <ApprovalCard approval={approval} urgent={inTask} /> : null}
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
+                {state.temporary ? <TemporarySign /> : null}
                 {queued ? <Waiting text={queued.text} /> : null}
                 {banner}
                 <box height={1} />

@@ -167,6 +167,7 @@ function client(overrides: Partial<Client> = {}): Client {
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => [],
     createConversation: async () => conversation,
+    keepConversation: vi.fn(async () => {}),
     conversation: async () => conversation,
     messages: async () => [],
     chooseBrain: vi.fn(async () => {}),

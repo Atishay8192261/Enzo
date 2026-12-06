@@ -275,12 +275,16 @@ describe("GatewayClient", () => {
     await client.deleteConversation("c1");
     await client.createConversation("main", undefined, "fast");
     await client.createConversation("main");
+    await client.createConversation("main", undefined, null, true);
+    await client.keepConversation("c 1");
     expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
       "GET http://enzo/conversations?limit=5 ",
       'PATCH http://enzo/conversations/c%201 {"title":"Weekly plan"}',
       "DELETE http://enzo/conversations/c1 ",
       'POST http://enzo/conversations {"kind":"main","brain":"fast"}',
       'POST http://enzo/conversations {"kind":"main"}',
+      'POST http://enzo/conversations {"kind":"main","temporary":true}',
+      "PUT http://enzo/conversations/c%201/keep ",
     ]);
   });
 
