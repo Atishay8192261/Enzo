@@ -24,7 +24,8 @@ Temporary Chat and Claude has incognito chats: no memory made, not in the histor
    won't remember rather than pretending. The coach and other per-message notes are skipped, and its messages never
 count towards a later chat's repeated asks (`Store.user_asks` leaves temporary chats out). A document dropped in it is
 saved in the Enzo folder for Enzo to read but not kept in the Library (`POST /documents?temporary=true`; the apps pass
-the chat's flag, so it works before a fresh terminal chat has an id). Reading still works:
+the chat's flag, so it works before a fresh terminal chat has an id), and never at the path of a kept file that is
+missing now (`Library.paths`, casefolded): that hidden entry would come back holding it. Reading still works:
    Enzo knows the user's memories, About you and past chats in a temporary chat too (it is not a new persona).
 3. **Never found again.** It is left out of `/chats` and the chat tools; nothing reaches the feed from it (it can
    schedule nothing); search by meaning never chunks

@@ -328,3 +328,20 @@ async def test_a_turn_for_a_chat_that_just_expired_is_refused(
     with pytest.raises(ConversationNotFoundError):
         await svc.send(chat, "hello?")
     assert not svc.busy(chat)
+
+
+async def test_a_failed_refresh_never_leaves_the_chat_busy(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database fails (or the request is cancelled) while the chat is made fresh: the chat
+    is free again, never stuck as if a reply were running."""
+    chat = await store.create_conversation(temporary=True)
+
+    async def broken(_id: uuid.UUID) -> bool:
+        raise OSError("the database went away")
+
+    monkeypatch.setattr(store, "touch_temporary", broken)
+    svc = service(store, Recording([]), t.registry())
+    with pytest.raises(OSError, match="went away"):
+        await svc.send(chat, "hello?")
+    assert not svc.busy(chat)
