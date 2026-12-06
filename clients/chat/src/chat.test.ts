@@ -632,6 +632,17 @@ describe("forkPoints (EZ-13)", () => {
     ]);
     expect(forkPoints([])).toEqual([]);
   });
+
+  it("forks the whole chat from the newest typed message, with a helper's report after it", () => {
+    const typed: StoredMessage = { role: "user", parts: [{ type: "text", text: "research it" }] };
+    const report: StoredMessage = {
+      role: "user",
+      parts: [{ type: "text", text: "[helper report]" }],
+      origin: "handoff",
+    };
+    const reply: StoredMessage = { role: "assistant", parts: [{ type: "text", text: "ok" }] };
+    expect(forkPoints([typed, reply, report, reply])).toEqual([{ turns: 2, text: "research it" }]);
+  });
 });
 
 describe("toItems", () => {

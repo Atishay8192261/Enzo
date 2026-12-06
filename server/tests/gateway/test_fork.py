@@ -5,12 +5,16 @@ provider's cache still applies), a call left open at the cut is closed as "not r
 approved for the original's session stays there, and the chat's own discretion rules come along.
 """
 
+import errno
 import json
+import os
+import shutil
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 
 import pytest
+from sqlalchemy import func, select
 
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, TextPart, ToolCall, ToolChoice, ToolSpec
@@ -22,13 +26,14 @@ from enzo.compaction import Compaction, Summary
 from enzo.context import conversation_var
 from enzo.privacy.rules import Rules
 from enzo.store.repository import Store
+from enzo.store.schema import Conversation
 from enzo.tools import ToolRegistry
 from enzo.tools.registry import ToolOutcome
 from enzo.tools.shell import shell_tools
-from enzo.tools.stored import OutputStore
+from enzo.tools.stored import IDS, OutputStore, StoredTextError
 from tests.agent import tools as t
 from tests.agent.strict import StrictBrain
-from tests.gateway.test_api import client, config, events, new_conversation
+from tests.gateway.test_api import client, config, events, new_conversation, spread_service
 
 
 class Recording(StrictBrain):
@@ -226,24 +231,94 @@ async def test_summaries_and_steps_of_the_kept_turns_only(store: Store) -> None:
     assert len(await store.history(cid)) == 12
 
 
-async def test_stored_texts_go_with_the_fork(store: Store, tmp_path: Path) -> None:
-    outputs = OutputStore(tmp_path, tool_inline_chars=10, paste_inline_chars=10, excerpt_chars=5)
-    svc = service(store, Recording([Message.assistant("ok")]), t.registry(), outputs)
-    async with client(svc) as c:
-        cid = await new_conversation(c)
-        await c.post(f"/conversations/{cid}/turns", json={"message": "a"})
-        token = conversation_var.set(cid)
-        try:
-            kept = outputs.keep("a long page " * 50, source="page", untrusted=True)
-        finally:
-            conversation_var.reset(token)
-        fork = (await c.post(f"/conversations/{cid}/fork", json={})).json()["id"]
-    token = conversation_var.set(fork)
+async def stored_ids(store: Store, cid: str) -> list[str]:
+    """The stored-text ids the chat's tool results point to, in order."""
+    return [
+        IDS.findall(m.model_dump_json())[0]
+        for m in await store.history(uuid.UUID(cid))
+        if m.role == "tool" and IDS.findall(m.model_dump_json())
+    ]
+
+
+def read_in(outputs: OutputStore, chat: str, stored: str) -> str:
+    token = conversation_var.set(chat)
     try:
-        assert outputs.text(kept.id) == "a long page " * 50
+        return outputs.text(stored)
     finally:
         conversation_var.reset(token)
+
+
+async def test_stored_texts_go_with_the_fork_up_to_its_cut(store: Store, tmp_path: Path) -> None:
+    outputs = OutputStore(tmp_path, tool_inline_chars=10, paste_inline_chars=10, excerpt_chars=5)
+    script = [
+        call("c1", "step", value="first long page " * 50),
+        Message.assistant("ok"),
+        call("c2", "step", value="second long page " * 50),
+        Message.assistant("ok"),
+    ]
+    svc = service(store, Recording(script), ToolRegistry([t.step], retain=outputs), outputs)
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        for ask in ("read the first", "read the second"):
+            await c.post(f"/conversations/{cid}/turns", json={"message": ask})
+        first, second = await stored_ids(store, cid)
+        fork = (await c.post(f"/conversations/{cid}/fork", json={"turns": 1})).json()["id"]
+    assert "first long page " * 50 in read_in(outputs, fork, first)
+    with pytest.raises(StoredTextError):  # read after the cut: the original's, not the fork's
+        read_in(outputs, fork, second)
+    assert "second long page " * 50 in read_in(outputs, cid, second)
     assert (tmp_path / fork).stat().st_mode & 0o777 == 0o700
+
+
+async def test_a_fork_whose_texts_cannot_be_copied_is_not_saved(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs = OutputStore(tmp_path, tool_inline_chars=10, paste_inline_chars=10, excerpt_chars=5)
+    script = [call("c1", "step", value="a long page " * 50), Message.assistant("ok")]
+    svc = service(store, Recording(script), ToolRegistry([t.step], retain=outputs), outputs)
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "read it"})
+    copied: list[str] = []
+
+    def full_disk(src: Path, dst: Path) -> None:
+        if copied:  # the first file fits, the second does not
+            raise OSError(errno.ENOSPC, "No space left on device")
+        copied.append(str(src))
+        Path(dst).write_bytes(Path(src).read_bytes())
+
+    monkeypatch.setattr(shutil, "copy2", full_disk)
+    with pytest.raises(OSError, match="No space"):
+        await svc.fork(uuid.UUID(cid))
+    assert copied  # it failed half-way, not before starting
+    assert sorted(os.listdir(tmp_path)) == [cid]  # the half copy is gone
+    async with store._sessions() as session:
+        forks = await session.scalar(
+            select(func.count()).select_from(Conversation).where(Conversation.affinity == cid)
+        )
+    assert forks == 0  # and no chat points at texts that are not there
+
+
+async def test_a_fork_goes_on_with_the_original_chats_provider(store: Store) -> None:
+    served: list[str] = []
+    svc, router = spread_service(store, served)
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        turn = await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})
+        first = events(turn.text)[-1][1]["brain"]
+        # Fork until a fork's own id would pick the other provider (1 in 2 each; 40 tries).
+        for _ in range(40):
+            fork = (await c.post(f"/conversations/{cid}/fork", json={})).json()["id"]
+            if router.plan("streaming", affinity=fork).primary != first:
+                break
+        else:
+            pytest.fail("every fork's id picked the original's provider")
+        turn = await c.post(f"/conversations/{fork}/turns", json={"message": "again"})
+        assert events(turn.text)[-1][1]["brain"] == first  # the same provider, its cache warm
+        again = (await c.post(f"/conversations/{fork}/fork", json={})).json()["id"]
+    info = await store.conversation(uuid.UUID(again))
+    assert info is not None
+    assert info.routes_as == cid  # a fork of a fork: still the original
 
 
 async def test_a_fork_is_refused_while_enzo_works_and_for_a_bad_point(store: Store) -> None:

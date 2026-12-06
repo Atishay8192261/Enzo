@@ -438,7 +438,7 @@ class ConversationService:
         task, _ = classify(self.router.config, [Message.user(text or " ")])
         try:
             self.router.plan(
-                task, override=info.brain, affinity=str(info.id), quiet=True, vision=True
+                task, override=info.brain, affinity=info.routes_as, quiet=True, vision=True
             )
         except NoBrainAvailableError:
             return  # nothing connected at all: the turn says so in its usual words
@@ -516,9 +516,20 @@ class ConversationService:
         await self.require(conversation_id)
         if self.busy(conversation_id):
             raise TurnInProgressError(str(conversation_id))
-        forked = await self.store.fork(conversation_id, turns)
-        if self.outputs:
-            self.outputs.copy_chat(conversation_id, forked)
+        outputs, made = self.outputs, list[uuid.UUID]()
+
+        def copy(to: uuid.UUID, ids: set[str]) -> None:
+            made.append(to)  # first: a copy cut short is removed too
+            if outputs:
+                outputs.copy_chat(conversation_id, to, ids)
+
+        try:
+            forked = await self.store.fork(conversation_id, turns, copy=copy)
+        except BaseException:  # the fork was not saved (a full disk): neither are its texts
+            for to in made:
+                if outputs:
+                    outputs.drop_chat(to)
+            raise
         log.info("chat.forked", extra={"conversation": str(conversation_id), "fork": str(forked)})
         return forked
 
@@ -701,7 +712,7 @@ class ConversationService:
                 task=task,
                 decisions=decisions,
                 override=info.brain,
-                affinity=str(info.id),
+                affinity=info.routes_as,
                 max_steps=plan.max_steps or self._max_steps,
                 max_output_tokens=self.router.config.context.reply_tokens,
                 stop=stop,
