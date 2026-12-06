@@ -101,7 +101,7 @@ Effort:
 | EZ-06 | Deep research: cited report saved as a document | P1 | M | workflows | No |
 | EZ-07 | Import memory from ChatGPT, Claude, Gemini (each one approved): done, ADR 0064 | P1 | M | server + apps | No |
 | EZ-08 | `@` file references in the input | P2 | M | apps + server | No |
-| EZ-09 | Temporary chat (no memory, no recall, removed later) | P2 | M | server + apps | Yes: keep how long |
+| EZ-09 | Temporary chat (no memory, no recall, removed later) (**done**, ADR 0065: 7 days) | P2 | M | server + apps | Yes: keep how long |
 | EZ-10 | Search your chats (`/chats words`, web search box) | P2 | S | server + apps | No |
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects | P2 | S | server | No |
 | EZ-12 | Context meter and `/context` | P2 | S | server + apps | No |
@@ -114,7 +114,7 @@ Effort:
 | EZ-19 | Undo for code project edits | P3 | S | coding | No |
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
 
-**Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07 (done: ADR 0064), EZ-09,
+**Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07 (done: ADR 0064), EZ-09 (done: ADR 0065),
 EZ-13 (done: ADR 0063). They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
 any build agent; take the next ADR and migration numbers when your PR lands.
 
