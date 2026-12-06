@@ -9,6 +9,7 @@ import pytest
 
 from enzo.accounts.service import AccountsService
 from enzo.agent.service import ConversationService
+from enzo.agent.temporary import TEMPORARY_NEVER
 from enzo.brain import AuthError
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain
 from enzo.brain.config import BrainConfig, load_config
@@ -100,6 +101,8 @@ async def test_the_app_registers_the_core_tools(
     async with app.router.lifespan_context(app):
         registry = app.state.service.registry
         names = [s.name for s in registry.specs()]
+        # A temporary chat's blocked tools all exist: a renamed one is never let back in (ADR 0065).
+        assert {t.name for t in registry.all()} >= TEMPORARY_NEVER
         assert names == [
             "web_search",
             "read_page",

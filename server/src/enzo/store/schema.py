@@ -74,6 +74,8 @@ class Conversation(Base):
     #: What the router keeps this chat's provider by, when not its own id: a fork's is the
     #: original's, so it goes on with the same provider and its cache (ADR 0063).
     affinity: Mapped[str | None] = mapped_column(Text)
+    #: Enzo learns nothing from it, never finds it again, and deletes it (ADR 0065).
+    temporary: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class MessageRow(Base):

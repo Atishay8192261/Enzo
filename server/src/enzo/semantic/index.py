@@ -301,7 +301,7 @@ class SemanticIndex:
                                 WHERE c.source = 'turn' AND c.conversation_id = m.conversation_id)
                         FROM messages AS m
                         JOIN conversations AS v ON v.id = m.conversation_id
-                        WHERE v.kind <> 'external'
+                        WHERE v.kind <> 'external' AND NOT v.temporary  -- ADR 0065
                         GROUP BY m.conversation_id
                         HAVING max(m.seq) > coalesce(
                             (SELECT max(c.seq_to) FROM chunks AS c
@@ -349,7 +349,9 @@ class SemanticIndex:
             chats = {
                 str(i)
                 for i in await session.scalars(
-                    select(Conversation.id).where(Conversation.kind != "external")
+                    select(Conversation.id).where(
+                        Conversation.kind != "external", ~Conversation.temporary
+                    )
                 )
             }
         found = await asyncio.to_thread(_stored_texts, root, chats, known)

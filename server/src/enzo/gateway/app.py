@@ -7,6 +7,7 @@ import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from importlib import resources
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
@@ -26,6 +27,7 @@ from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
 from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService
+from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
@@ -296,7 +298,7 @@ async def _running(
         retain=outputs,
     )
     app.state.background, watcher = _background(
-        store, http, tools, runner, cfg, notify, goals=goals, people=people
+        store, http, tools, runner, cfg, notify, goals=goals, people=people, stored=outputs.root
     )
     app.state.service = service = ConversationService(
         store,
@@ -569,6 +571,7 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     *,
     goals: Goals,
     people: People,
+    stored: Path,
 ) -> tuple[Background, Watcher]:
     """Watches, then the daily brief (ADR 0053): put together in code on the runner's clock,
     reading the calendar and email the way a watch does."""
@@ -579,6 +582,7 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     for t in in_toolbox("schedule", brief_tools(schedule, brief, on_set=runner.poke)):
         tools.register(t)
     runner.add(briefs)
+    runner.add(TemporaryChats(store, stored))  # deleted days after their last message (ADR 0065)
     return Background(schedule, runner.bus, runner, watcher, briefs), watcher
 
 

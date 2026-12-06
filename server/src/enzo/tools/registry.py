@@ -342,6 +342,14 @@ class ToolRegistry:
             view._tools[name] = dataclasses.replace(t, toolbox=None)  # all offered, no loading
         return view
 
+    def without(self, names: Iterable[str]) -> "ToolRegistry":
+        """A view without these tools (a temporary chat's, ADR 0065): a call to one is an unknown
+        tool and never runs. Unlike ``only``, the rest keep their toolboxes."""
+        left_out = set(names)
+        view = ToolRegistry(retain=self.retain)
+        view._tools = {n: t for n, t in self._tools.items() if n not in left_out}
+        return view
+
     def toolboxes(self) -> dict[str, list[str]]:
         """Each toolbox and its tools' names, in the order they were registered (ADR 0040)."""
         boxes: dict[str, list[str]] = {}

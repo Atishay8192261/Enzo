@@ -57,6 +57,8 @@ class NewConversation(_In):
     title: str | None = Field(default=None, max_length=200)
     #: A model or tier chosen before the first message (the chat is created with it).
     brain: str | None = None
+    #: Enzo learns nothing from it and deletes it later (ADR 0065).
+    temporary: bool = False
 
 
 class Rename(_In):
@@ -105,6 +107,8 @@ class ConversationOut(BaseModel):
     running: bool = False
     #: The user's main chat (ADR 0059).
     pinned: bool = False
+    #: Enzo learns nothing from it and deletes it later (ADR 0065).
+    temporary: bool = False
 
 
 class ForkIn(_In):
@@ -165,9 +169,15 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     @router.post("", status_code=201)
     async def create_conversation(body: NewConversation, s: ServiceDep) -> ConversationOut:
         _known_brain(s, body.brain)
-        conversation_id = await s.store.create_conversation(body.kind, body.title, body.brain)
+        conversation_id = await s.store.create_conversation(
+            body.kind, body.title, body.brain, temporary=body.temporary
+        )
         return ConversationOut(
-            id=conversation_id, kind=body.kind, title=body.title, brain=body.brain
+            id=conversation_id,
+            kind=body.kind,
+            title=body.title,
+            brain=body.brain,
+            temporary=body.temporary,
         )
 
     @router.get("")
@@ -191,6 +201,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
 
     _main_chat(router)
     _fork(router)
+    _temporary(router)
 
     @router.patch("/{conversation_id}", status_code=204)
     async def rename(conversation_id: uuid.UUID, body: Rename, s: ServiceDep) -> None:
@@ -228,6 +239,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             ],
             running=s.running(conversation_id),
             pinned=info.pinned,
+            temporary=info.temporary,
         )
 
     @router.post("/{conversation_id}/stop")
@@ -308,11 +320,22 @@ def _main_chat(router: APIRouter) -> None:
     @router.put("/{conversation_id}/pin", status_code=204)
     async def pin(conversation_id: uuid.UUID, s: ServiceDep) -> None:
         """Make this chat the main one; the one before stays as an ordinary chat."""
-        await _require(s, conversation_id)
+        if (await _require(s, conversation_id)).temporary:
+            raise HTTPException(409, "A temporary chat can't be your main chat: keep it first.")
         try:
             await s.store.pin(conversation_id)
         except KeyError as exc:  # in the trash
             raise HTTPException(404, "this chat is in the trash") from exc
+
+
+def _temporary(router: APIRouter) -> None:
+    """Temporary chats (ADR 0065): made with ``temporary`` on create; kept here."""
+
+    @router.put("/{conversation_id}/keep", status_code=204)
+    async def keep(conversation_id: uuid.UUID, s: ServiceDep) -> None:
+        """A temporary chat becomes an ordinary one: listed, found by search, never deleted."""
+        await _require(s, conversation_id)
+        await s.store.keep(conversation_id)
 
 
 def _fork(router: APIRouter) -> None:

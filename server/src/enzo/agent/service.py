@@ -41,6 +41,7 @@ from enzo.agent.prompt import (
     render_documents,
     render_past,
 )
+from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
 from enzo.brain.models import ImagePart, Message, TextPart
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
@@ -387,9 +388,7 @@ class ConversationService:
         for source in self._note_sources:
             noted = await source(conversation_id)
             notes += [noted] if noted else []
-        for read in self._message_notes:
-            noted = await read(text, history, origin)
-            notes += [noted] if noted else []
+        notes += await self._read_message(info, text, history, origin)
         self._developer_at[conversation_id] = developer = self._developer_now()
         prompt = compose_prompt(
             system=self._system,
@@ -407,6 +406,19 @@ class ConversationService:
         return self._start(
             info, prompt, first_new=saved_from, plan=plan, marked=marked, background=background
         )
+
+    async def _read_message(
+        self, info: ConversationInfo, text: str, history: list[Message], origin: Origin
+    ) -> list[str]:
+        """Notes from what reads each new message (the coach). A temporary chat gets none: its
+        note says Enzo won't remember it, and no suggestion comes of it (ADR 0065)."""
+        if info.temporary:
+            return [TEMPORARY_NOTE]
+        notes = []
+        for read in self._message_notes:
+            noted = await read(text, history, origin)
+            notes += [noted] if noted else []
+        return notes
 
     async def _people(
         self, text: str, origin: Origin, plan: TurnPlan
@@ -707,7 +719,7 @@ class ConversationService:
 
             async for event in run_turn(
                 self.router,
-                self._tools_for(plan),
+                self._tools_for(plan, info),
                 prompt,
                 task=task,
                 decisions=decisions,
@@ -772,11 +784,13 @@ class ConversationService:
             extra={"grant": grant.id, "tool": request.tool, "approval": request.id},
         )
 
-    def _tools_for(self, plan: TurnPlan) -> ToolRegistry:
-        """A workflow step may use only its own tools (ADR 0032): any other call never runs."""
-        if plan.tools is None:
-            return self.registry
-        return self.registry.only(plan.tools, ask=plan.ask)
+    def _tools_for(self, plan: TurnPlan, info: ConversationInfo) -> ToolRegistry:
+        """A workflow step may use only its own tools (ADR 0032): any other call never runs. A
+        temporary chat is never offered a tool that keeps something from it (ADR 0065)."""
+        tools = (
+            self.registry if plan.tools is None else self.registry.only(plan.tools, ask=plan.ask)
+        )
+        return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
     async def _ended(self, conversation_id: uuid.UUID, stop: StopReason | None) -> None:
         for hook in self._hooks:
