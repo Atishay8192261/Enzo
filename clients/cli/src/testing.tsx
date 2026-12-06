@@ -13,6 +13,7 @@ import type {
   HelpersClient,
   IdeasClient,
   ImagesClient,
+  ImportClient,
   LibraryClient,
   MediaClient,
   MemoryClient,
@@ -37,6 +38,7 @@ import type {
   GatewayEvent,
   Helper,
   Idea,
+  ImportRow,
   MediaOverview,
   ProviderConnection,
   Spend,
@@ -229,6 +231,7 @@ export type Client = ChatClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
+  ImportClient &
   AccountsClient &
   ChatsClient &
   MemoryClient &
@@ -559,6 +562,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       throw new Error("no connector");
     }),
     removeConnector: mock(async () => {}),
+    importPrompt: mock(async () => "List everything you remember about me"),
+    readImport: mock(async (): Promise<ImportRow[]> => []),
+    saveImport: mock(async () => ({ memories: 0, people: 0, skipped: [] as string[] })),
     playbook: mock(async (name: string) => ({
       name,
       title: name,

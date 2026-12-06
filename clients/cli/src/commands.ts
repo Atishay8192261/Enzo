@@ -20,6 +20,7 @@ import {
   type GoalsClient,
   type HelpersClient,
   type IdeasClient,
+  type ImportClient,
   type LibraryClient,
   localZone,
   type MediaClient,
@@ -47,6 +48,7 @@ import type {
   GoogleAccess,
   Helper,
   Idea,
+  ImportRow,
   MediaOverview,
   MemoryList,
   PeopleList,
@@ -102,7 +104,8 @@ export type PickerKind =
   | "ideas"
   | "idea"
   | "connector"
-  | "fork";
+  | "fork"
+  | "import";
 
 export interface CommandContext {
   client: ChatClient &
@@ -110,6 +113,7 @@ export interface CommandContext {
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ImportClient &
     AccountsClient &
     MemoryClient &
     ScheduleClient &
@@ -204,7 +208,6 @@ export interface CommandContext {
   pickLibrary(words: string): Promise<Reply>;
   /** What Enzo did on its own, newest first, to open one's chat; or that there is nothing. */
   pickFeed(): Promise<Reply>;
-  /** The open ideas to pick one from, or that there is none (ADR 0059). */
   /** Check a server the user is adding (asking for its key first, hidden, when it needs one),
    * show its tools and ask whether to add it. */
   addConnector(spec: ConnectorSpec, needsKey: boolean): Promise<Reply>;
@@ -212,6 +215,15 @@ export interface CommandContext {
   confirmConnector(): Promise<Reply>;
   /** The user did not add it: nothing is saved. */
   dropConnector(): Reply;
+  /** Read another assistant's answer into rows and ask which to save (ADR 0064). */
+  readImport(source: string, paste: string): Promise<Reply>;
+  /** Tick or untick rows of the import being asked about. */
+  tickImport(rows: number[], on: boolean): Reply;
+  /** Save the ticked rows; null: no import was being asked about. */
+  saveImport(): Promise<Reply>;
+  /** The user saved nothing. */
+  dropImport(): Reply;
+  /** The open ideas to pick one from, or that there is none (ADR 0059). */
   pickIdeas(): Promise<Reply>;
   /** /fork: the user's messages in this chat, to pick where the copy ends (EZ-13). */
   pickFork(): Promise<Reply>;
@@ -262,6 +274,8 @@ interface Command {
   rest?: true;
   /** With `rest`, that text exactly as typed (spaces inside quotes kept), not re-joined words. */
   exact?: true;
+  /** The command card's title shows only this many words after the name (a paste stays off it). */
+  echoWords?: number;
   run(ctx: CommandContext, arg: string): Reply | Promise<Reply>;
 }
 
@@ -517,11 +531,35 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory",
-    summary: "what Enzo remembers about you, and where each came from",
-    args: 0,
-    async run(ctx) {
-      return memoryReply(await ctx.client.memories());
+    usage: "/memory [import]",
+    summary: "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini)",
+    args: 1,
+    optional: true,
+    rest: true,
+    exact: true,
+    echoWords: 2, // "/memory import ChatGPT", never the pasted answer
+    async run(ctx, arg) {
+      if (!arg) return memoryReply(await ctx.client.memories());
+      const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
+      if (!found) return error("Usage: /memory, or /memory import");
+      const [, word = "", rest = ""] = found;
+      if (!word) return importHow(await ctx.client.importPrompt());
+      if (word === "confirm" && !rest) return ctx.saveImport();
+      if (word === "cancel" && !rest) return ctx.dropImport();
+      if (word === "tick" || word === "untick") {
+        const rows = rest
+          .split(/[\s,]+/)
+          .filter(Boolean)
+          .map(Number);
+        if (rows.length === 0 || rows.some((n) => !Number.isInteger(n) || n < 1)) {
+          return error(`Usage: /memory import ${word} <row numbers>, e.g. 2 5`);
+        }
+        return ctx.tickImport(rows, word === "tick");
+      }
+      if (!rest.trim()) {
+        return error(`Paste the answer after the name: /memory import ${word} <paste here>`);
+      }
+      return ctx.readImport(word, rest.trim());
     },
   },
   "/forget": {
@@ -1077,6 +1115,7 @@ export function echoOf(line: string): string {
   if (!command) return name.slice(0, 30);
   const joined = args.join(" ");
   // A name typed for /rename is the user's own words, shown as written (cut short).
+  if (command.echoWords !== undefined) return [name, ...args.slice(0, command.echoWords)].join(" ");
   if (command.rest) return `${name} ${joined}`.trim().slice(0, 60);
   const fits = args.length <= command.args || (command.also?.includes(joined) ?? false);
   return fits ? [name, ...args].join(" ") : name;
@@ -1184,6 +1223,33 @@ export function connectorsReply(all: Connector[]): Reply {
     return typeof line === "string" ? line : line && "text" in line ? line.text : "";
   });
   return ["Your connectors:", ...lines].join("\n");
+}
+
+/** What `/memory import` says first: the prompt to ask, and how to bring the answer back. */
+export function importHow(prompt: string): Reply {
+  return [
+    "Ask ChatGPT, Claude or Gemini this:",
+    "",
+    prompt,
+    "",
+    "Then type /memory import ChatGPT (or Claude, Gemini), paste its answer after it and press Enter.",
+    "Enzo reads it itself (no AI sees it) and shows every line before anything is saved.",
+  ].join("\n");
+}
+
+/** The import card: every row, ticked or not, with why it is marked (ADR 0064). */
+export function importCard(rows: ImportRow[], picked: ReadonlySet<number>): string {
+  const lines = rows.map((r) => {
+    const locked = r.mark === "secret" || r.mark === "instruction";
+    const box = locked ? "✗" : picked.has(r.n) ? "✓" : "·";
+    const date = r.learned ? ` (${r.learned})` : "";
+    return `${box} ${r.n}. ${r.text}${date}${r.note ? ` — ${r.note}` : ""}`;
+  });
+  return [
+    ...lines,
+    "",
+    "✓ saved · not saved ✗ never saved. Change: /memory import tick 2 5 · /memory import untick 1",
+  ].join("\n");
 }
 
 /** Headings for each kind of memory, in the order /memory and Memory.md show them. */
