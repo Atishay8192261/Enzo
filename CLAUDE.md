@@ -495,6 +495,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   nothing but an add/remove bumps `_generation`, so a slow check never reinstalls a removed server. `/healthz` answers
   anyone: check `launcher.listener_is_mine(port)` before sending the gateway token (the terminal app does not yet).
   Terminal commands with `exact: true` get the typed text (quotes, double spaces), not re-joined words.
+- Fork (ADR 0063, `Store.fork`): messages are copied by `INSERT … SELECT` (never parsed, so replay bytes and the
+  prompt cache hold); cut only before a user message; open calls at the cut closed as `NEVER_ANSWERED`; copies
+  summaries with `made_turn < kept`, the copied calls' `tool_calls`, chat discretion rules and stored texts; never
+  session grants or the brain ledger. `ConversationService.fork` refuses while `busy` (409).
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -671,6 +675,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   web Accounts → Connectors; tools shown before saving, key in the vault, reads pinned to the preview and checked for
   private details, changes ask; `enzo doctor` checks each. OAuth servers not yet. Next: the delegation backlog `docs/research/delegation-backlog-2026-12.md` (EZ-01…EZ-20, briefs
   for build agents such as Antigravity; Claude reviews their PRs).
+- [x] Fork a chat (EZ-13, ADR 0063): `/fork [N]` and web "Fork this chat" copy a chat up to a chosen exchange into
+  "<title> (fork)", byte-identical (cache-safe), open approvals closed as "not run", no session grants carried.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - Then continue in the order of the spec §17 checklist.
