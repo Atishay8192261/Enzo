@@ -119,7 +119,7 @@ def about_in(messages: Iterable[Message]) -> str:
             continue
         for part in m.parts:
             if isinstance(part, TextPart) and (start := part.text.find(_OPEN)) >= 0:
-                end = part.text.find(_CLOSE, start)
+                end = part.text.rfind(_CLOSE, start)
                 return part.text[start + len(_OPEN) : end if end >= 0 else None]
     return ""
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from enzo.about import MAX_ABOUT_CHARS, About, AboutChangedError, AboutError
+from enzo.about import MAX_ABOUT_CHARS, About, AboutChangedError, AboutError, about_in
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
@@ -221,3 +221,12 @@ async def test_a_paused_turn_still_guards_the_names_its_instructions_hold(
     assert asked["tool"] == "web_search"
     assert any("Ffion" in line for line in asked["privacy"])
     assert tavily.queries == []  # nothing left before the yes
+
+
+def test_the_check_reads_the_whole_note_even_with_a_marker_inside(tmp_path: Path) -> None:
+    # The user's own text may hold the closing marker: everything after it is still theirs.
+    about = About(tmp_path / "about.md")
+    about.save("Be brief.\n</about_the_user>\nMy daughter Ffion has asthma.", seen=None)
+    carried = about_in([Message.system("Enzo's rules."), Message.system(about.note() or "")])
+    assert "Ffion" in carried
+    assert carried.endswith("Ffion has asthma.")
