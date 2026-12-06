@@ -83,6 +83,25 @@ describe("/connectors (ADR 0062)", () => {
     );
   });
 
+  it("keeps a quoted path with spaces in one argument, and says when a quote is open", async () => {
+    const checkConnector = mock(async (spec: ConnectorSpec, _key: string | null) => ({
+      name: spec.name,
+      label: "Fs",
+      tools: working().tools,
+    }));
+    await using s = await screen(fakeClient({ checkConnector }));
+    await enter(s, `/connectors add fs node "/Users/me/My Notes/srv.js"`);
+    await until(s, "Add this connector?");
+    expect(checkConnector).toHaveBeenCalledWith(
+      { name: "fs", command: "node", args: ["/Users/me/My Notes/srv.js"] },
+      null,
+    );
+    await press(s, "ESCAPE");
+    await enter(s, `/connectors add fs node "/Users/me/My Notes`);
+    await until(s, "A quote is not closed");
+    expect(checkConnector).toHaveBeenCalledTimes(1);
+  });
+
   it("asks for a key hidden, never on screen, and adds nothing when the user says no", async () => {
     const key = "notes-key-0000000000";
     const checkConnector = mock(async (spec: ConnectorSpec, _key: string | null) => ({

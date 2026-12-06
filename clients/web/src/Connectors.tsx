@@ -1,10 +1,12 @@
-import { type ConnectorsClient, readsOf, reasonOf } from "@enzo/chat";
+import { type ConnectorsClient, commandWords, readsOf, reasonOf } from "@enzo/chat";
 import type { Connector, ConnectorPreview, ConnectorSpec } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
-/** The words typed for where the server is: a URL, or a command line (split at spaces). */
+/** The words typed for where the server is: a URL, or a command line (split at spaces;
+ * quotes keep a path with spaces in one piece). Throws when a quote is never closed. */
 export function specOf(name: string, where: string, keyGoes: string): ConnectorSpec {
-  const words = where.trim().split(/\s+/).filter(Boolean);
+  const words = commandWords(where);
+  if (words === null) throw new Error(UNCLOSED);
   const [first = "", ...args] = words;
   const goes = keyGoes.trim();
   if (/^https?:\/\//.test(first)) {
@@ -17,6 +19,8 @@ export function specOf(name: string, where: string, keyGoes: string): ConnectorS
     ...(goes ? { env: goes } : {}),
   };
 }
+
+export const UNCLOSED = "A quote is not closed: close it, or remove it.";
 
 const STATE: Record<Connector["state"], string> = {
   working: "✓ working",

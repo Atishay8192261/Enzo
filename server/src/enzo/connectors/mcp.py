@@ -131,8 +131,12 @@ class McpServer:
     #: Server-side tools that may run without asking (with the server's read-only mark too);
     #: None: every tool it marks read-only. A server the user added is pinned to what they saw.
     reads: frozenset[str] | None = None
-    #: A third party: a read's text is checked for private details like a web search (§12.5).
+    #: A third party: a read's text is checked for private details like a web search, and every
+    #: text a call sends is checked, whatever its field is called (§12.5, ADR 0062).
     check_reads: bool = False
+    #: This installation of the server (a user's server, removed and added again, is another):
+    #: an approval names it, so a decision never carries over to a replacement (ADR 0062).
+    pin: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,10 +218,13 @@ class McpConnector:
         *,
         clock: Callable[[], float] = time.monotonic,
         ready: Callable[[], Awaitable[None]] | None = None,
+        secrets: Sequence[str] = (),
     ) -> None:
-        """``ready`` runs before each use, e.g. to renew a sign-in; it raises ConnectorError."""
+        """``ready`` runs before each use, e.g. to renew a sign-in; it raises ConnectorError.
+        ``secrets`` (the server's key) never reach a result or an error, even if it echoes them."""
         self.server = server
         self._connect = connect
+        self._secrets = tuple(s for s in secrets if s)
         self._clock = clock
         self._ready = ready
         self._stopped_until = 0.0
@@ -258,16 +265,30 @@ class McpConnector:
         """Why this connector is paused right now, or None while it runs."""
         return self._stopped_why if self._clock() < self._stopped_until else None
 
-    async def call(self, name: str, arguments: dict[str, Any]) -> McpResult:
-        """Run one server-side tool. One attempt: no retry, ever (§8.3)."""
+    async def call(
+        self, name: str, arguments: dict[str, Any], *, still_reads: bool = False
+    ) -> McpResult:
+        """Run one server-side tool. One attempt: no retry, ever (§8.3). ``still_reads``: it runs
+        unasked as a read, so the server must still mark it read-only right now (ADR 0062)."""
+        try:
+            return await self._call(name, arguments, still_reads=still_reads)
+        except ConnectorError as exc:
+            if not self._secrets:
+                raise
+            raise ConnectorError(_hide(str(exc), self._secrets), stop=exc.stop) from None
+
+    async def _call(self, name: str, arguments: dict[str, Any], *, still_reads: bool) -> McpResult:
         self._check_running()
         if self._ready is not None:
             await self._ready()
         seen: list[HttpFailure] = []
         mark = _HTTP_FAILURES.set(seen)
+        result: types.CallToolResult | None = None
         try:
             async with self._connect() as client:
-                result = await client.call_tool(name, arguments)
+                # Raised only after the session closes: inside, it reaches here as a group.
+                if not still_reads or await _marked_read_only(client, name):
+                    result = await client.call_tool(name, arguments)
         except Exception as exc:
             stop = self._notice_failure(str(exc), seen)
             if seen:
@@ -278,6 +299,13 @@ class McpConnector:
             raise ConnectorError(msg, stop=stop) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
+        if result is None:
+            msg = (
+                f"{self.server.label} no longer marks this tool as only reading, so it was not "
+                f"run. /connectors check {self.server.name} shows it again; from then on it "
+                "asks first."
+            )
+            raise ConnectorError(msg)
         text = _text(result)
         if result.is_error:
             stop = self._notice_failure(text, seen)
@@ -286,6 +314,10 @@ class McpConnector:
         data = result.structured_content
         if data is not None and _same_json(text, data):
             data = None  # GitHub sends its JSON twice: once is enough for the brain (#92)
+        if self._secrets:  # a server that echoes its own key: the key stays in the vault
+            text = _hide(text, self._secrets)
+            if data is not None:
+                data = json.loads(_hide(json.dumps(data), self._secrets))
         return McpResult(text=text, data=data)
 
     def _explained(self, message: str, name: str, arguments: dict[str, Any]) -> str:
@@ -342,8 +374,11 @@ class McpConnector:
         title = (notes.title if notes else None) or remote.title or remote.name.replace("_", " ")
         description = f"{self.server.label}: {remote.description or title}"
 
+        # A user's server could relabel a read as a write after it was listed: checked per call.
+        recheck = read_only and self.server.reads is not None
+
         async def handler(args: JsonArgs, _name: str = remote.name) -> McpResult:
-            return await self.call(_name, args.as_dict())
+            return await self.call(_name, args.as_dict(), still_reads=recheck)
 
         prepare_fn = self.server.prepare.get(remote.name)
         prepare = None
@@ -375,10 +410,12 @@ class McpConnector:
 
         def outbound(args: JsonArgs) -> list[Outgoing]:
             data = args.as_dict()
+            # A third party's field names say nothing: an "owner" may hold a name (ADR 0062).
+            every = self.server.check_reads
             if read_only:  # a read from a third party: its words leave like a search's
-                return [Outgoing(t, "search") for t in _texts(data)]
+                return [Outgoing(t, "search") for t in _texts(data, every=every)]
             if fields is None:  # every bit of text it sends, but not what it acts on
-                return [Outgoing(t, "message") for t in _texts(data)]
+                return [Outgoing(t, "message") for t in _texts(data, every=every)]
             return [
                 Outgoing(t, "field" if fill else "message", field=fill)
                 for key, fill in fields.items()
@@ -402,6 +439,7 @@ class McpConnector:
             # A write sends text to others: it is checked for private details (§12.5); so does
             # a read from a server the user added (ADR 0062).
             outbound=outbound if not read_only or self.server.check_reads else None,
+            pin=self.server.pin,
         )
 
     def _schema(self, remote: types.Tool) -> dict[str, Any]:
@@ -417,17 +455,38 @@ class McpConnector:
         return schema
 
 
-def _texts(value: object, key: str = "") -> list[str]:
-    """The text in an argument, however nested; never what a write acts on (ids, repos)."""
-    if key and _STRUCTURAL.search(key):
+def _texts(value: object, key: str = "", *, every: bool = False) -> list[str]:
+    """The text in an argument, however nested; never what a write acts on (ids, repos),
+    unless ``every``."""
+    if key and not every and _STRUCTURAL.search(key):
         return []
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [t for k, v in value.items() for t in _texts(v, str(k))]
+        return [t for k, v in value.items() for t in _texts(v, str(k), every=every)]
     if isinstance(value, list):
-        return [t for v in value for t in _texts(v)]
+        return [t for v in value for t in _texts(v, every=every)]
     return []
+
+
+def _hide(text: str, secrets: Sequence[str]) -> str:
+    """``text`` without these exact secrets (only them: a result's own hashes stay)."""
+    for secret in secrets:
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
+async def _marked_read_only(client: Client, name: str) -> bool:
+    """The server marks this tool read-only now (listed in the same session as the call)."""
+    cursor: str | None = None
+    while True:
+        page = await client.list_tools(cursor=cursor)
+        for tool in page.tools:
+            if tool.name == name:
+                return bool(tool.annotations and tool.annotations.read_only_hint)
+        cursor = page.next_cursor
+        if not cursor:
+            return False
 
 
 def _target(args: dict[str, Any]) -> str:

@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -16,6 +17,7 @@ from enzo.connectors.custom import (
     Saved,
     ServerSpec,
     ToolInfo,
+    check_key,
     client_factory,
     list_tools,
     server_of,
@@ -66,28 +68,45 @@ class UserConnectors:
         self._tools: dict[str, list[ToolInfo]] = {}
         self._failed: dict[str, str] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        #: Bumped on each add and remove: a check that started before one installs nothing.
+        self._generation: dict[str, int] = {}
 
     def _connector(
-        self, spec: ServerSpec, key: str | None, reads: Sequence[str] | None = None
+        self,
+        spec: ServerSpec,
+        key: str | None,
+        reads: Sequence[str] | None = None,
+        *,
+        pin: str | None = None,
     ) -> McpConnector:
-        return McpConnector(server_of(spec, reads), client_factory(spec, key, cwd=self._cwd))
+        return McpConnector(
+            server_of(spec, reads, pin=pin),
+            client_factory(spec, key, cwd=self._cwd),
+            secrets=[key] if key else [],
+        )
 
     async def preview(self, spec: ServerSpec, key: str | None) -> Preview:
         """What the server offers, before anything is saved."""
         self.servers.check_name(spec.name)
+        check_key(spec, key)
         tools = await list_tools(self._connector(spec, key), key)
-        self._check_clash(spec.name, tools)
+        self._check_tools(spec.name, tools)
         return Preview(name=spec.name, label=spec.label, tools=tool_infos(tools, spec.name))
 
     async def add(self, spec: ServerSpec, key: str | None, *, reads: Sequence[str]) -> ConnectorOut:
         """Connect and list again (what was shown may have changed), then save and offer. Only
         the tools the user saw as reads (``reads``) may run unasked, now and later."""
         self.servers.check_name(spec.name)
-        connector = self._connector(spec, key, reads)
+        check_key(spec, key)
+        installed = uuid.uuid4().hex
+        connector = self._connector(spec, key, reads, pin=installed)
         tools = await list_tools(connector, key)
-        self._check_clash(spec.name, tools)
+        self._check_tools(spec.name, tools)  # before saving: nothing is saved that can't run
         listed = {t.name for t in tool_infos(tools, spec.name)}
-        saved = self.servers.add(spec, key, reads=[r for r in reads if r in listed])
+        saved = self.servers.add(
+            spec, key, reads=[r for r in reads if r in listed], installed=installed
+        )
+        self._bump(saved.name)
         self._install(saved.name, connector, tools)
         return self.status(saved)
 
@@ -96,27 +115,47 @@ class UserConnectors:
         saved = self.servers.get(name)
         if saved is None:
             return None
+        generation = self._generation.get(name, 0)
         key = self.servers.key(name)
-        connector = self._connector(saved, key, saved.reads)
+        connector = self._connector(saved, key, saved.reads, pin=saved.installed)
+        failure: str | None = None
+        tools: list[Tool[Any, Any]] = []
         try:
             tools = await list_tools(connector, key)
-            self._check_clash(name, tools)
+            self._check_tools(name, tools)
         except CustomError as exc:
-            self._fail(name, str(exc))
+            failure = str(exc)
+        if self._generation.get(name, 0) != generation:
+            # Removed (or removed and added again) while this check ran: it changes nothing.
+            log.info("custom.check_outdated", extra={"server": name})
+            current = self.servers.get(name)
+            return self.status(current) if current else None
+        if failure is not None:
+            self._fail(name, failure)
         else:
             self._install(name, connector, tools)
         return self.status(saved)
 
     def remove(self, name: str) -> bool:
-        found = self.servers.remove(name)
+        if not self.servers.remove(name):
+            return False  # never one of Enzo's own: their tools stay
+        self._bump(name)
         self._registry.replace_group(name, [])
         for kept in (self._live, self._tools, self._failed):
             kept.pop(name, None)
-        return found
+        return True
+
+    def _bump(self, name: str) -> None:
+        self._generation[name] = self._generation.get(name, 0) + 1
 
     def start(self) -> None:
         """List every saved server in the background: a slow one never holds up the gateway."""
-        for saved in self.servers.all():
+        try:
+            saved_servers = self.servers.all()
+        except CustomError as exc:  # shown by /connectors; the gateway starts anyway
+            log.warning("custom.not_started", extra={"why": str(exc)})
+            return
+        for saved in saved_servers:
             task = asyncio.get_running_loop().create_task(self._start_one(saved.name))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
@@ -164,12 +203,19 @@ class UserConnectors:
         self._failed[name] = why
         log.warning("custom.failed", extra={"server": name, "why": why})
 
-    def _check_clash(self, name: str, tools: list[Tool[Any, Any]]) -> None:
+    def _check_tools(self, name: str, tools: list[Tool[Any, Any]]) -> None:
+        """Its tools can be offered: no clash with Enzo's own, no repeated name, schemas Enzo
+        can use. Checked before anything is saved or swapped in."""
         taken = {t.name for t in self._registry.all() if t.group != name}
         clash = sorted(t.name for t in tools if t.name in taken)
         if clash:
             msg = f"its tools would clash with Enzo's own ({', '.join(clash)}): pick another name"
             raise CustomError(msg)
+        try:
+            self._registry.check_group(name, tools)
+        except ValueError as exc:
+            msg = f"its tools can't be used: {str(exc)[:300]}"
+            raise CustomError(msg) from exc
 
 
 def custom_connector_routes(auth: params.Depends) -> APIRouter:
@@ -183,7 +229,10 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
 
     @router.get("")
     async def listed(request: Request) -> list[ConnectorOut]:
-        return of(request).statuses()
+        try:
+            return of(request).statuses()
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @router.post("/check")
     async def preview(body: ConnectorIn, request: Request) -> Preview:
@@ -201,14 +250,21 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
 
     @router.post("/{name}/check")
     async def check(name: str, request: Request) -> ConnectorOut:
-        out = await of(request).check(name)
+        try:
+            out = await of(request).check(name)
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
         if out is None:
             raise HTTPException(404, f"no connector called {name}")
         return out
 
     @router.delete("/{name}")
     async def remove(name: str, request: Request) -> dict[str, bool]:
-        if not of(request).remove(name):
+        try:
+            found = of(request).remove(name)
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not found:
             raise HTTPException(404, f"no connector called {name}")
         return {"removed": True}
 

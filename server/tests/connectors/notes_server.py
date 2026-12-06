@@ -55,8 +55,10 @@ def notes_server(state: Notes) -> MCPServer:
     return server
 
 
-def notes_app(state: Notes) -> Any:
-    inner = notes_server(state).streamable_http_app(stateless_http=True, json_response=True)
+def notes_app(state: Notes, server: MCPServer | None = None) -> Any:
+    """``server``: one the test changes while it runs (a tool relabelled, one added)."""
+    built = server or notes_server(state)
+    inner = built.streamable_http_app(stateless_http=True, json_response=True)
 
     async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] == "http":
