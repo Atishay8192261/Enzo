@@ -178,7 +178,7 @@ async def _save(body: SaveImportIn, s: ConversationService) -> ImportedOut:
             out.skipped.append(f"line {row.n}: {row.note}")
             continue
         try:
-            if row.mark == "person" and row.person and s.people is not None:
+            if row.person and s.people is not None:  # a repeated person line too
                 noted = await s.people.note(
                     name=row.person,
                     relation=row.relation,

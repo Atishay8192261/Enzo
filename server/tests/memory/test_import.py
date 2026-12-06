@@ -189,3 +189,73 @@ async def test_a_line_repeated_in_the_paste_is_saved_once_even_when_both_are_tic
         "Works at a bakery",
         "has a dog",
     ]
+
+
+def test_a_date_that_is_part_of_the_fact_stays_in_it() -> None:
+    rows = candidates(
+        "Moved to Leeds on 2025-03-02\n"
+        "Has lived in Leeds since 2024-11\n"
+        "Started a new job (learned 2024-11)\n"
+        "Likes tea [2025-01-02].\n"
+        "Works at a bakery - added: 2023-05\n"
+        "Is vegetarian, noted 2025-03\n"
+    )
+    assert [(r.text, r.learned) for r in rows] == [
+        ("Moved to Leeds on 2025-03-02", None),  # when it happened, not when it was learned
+        ("Has lived in Leeds since 2024-11", None),
+        ("Started a new job", "2024-11"),
+        ("Likes tea", "2025-01-02"),
+        ("Works at a bakery", "2023-05"),
+        ("Is vegetarian", "2025-03"),
+    ]
+
+
+def test_only_case_spaces_and_end_punctuation_make_two_lines_the_same() -> None:
+    rows = candidates("Budget is $1.50 a day\nBudget is $150 a day\nBudget is  $1.50 A DAY!\n")
+    assert [(r.mark, r.same_as) for r in rows] == [(None, None), (None, None), ("duplicate", 1)]
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ("My sister Ana's birthday is in May", "Ana"),
+        ("My sister Ana\u2019s dog is called Rex", "Ana"),
+        ("My sister Élodie is a doctor", "Élodie"),
+        ("My brother Tom Smith's wife is Jo", "Tom Smith"),
+        ("My sister Ana likes tea", "Ana"),
+        ("My sister is a nurse", None),  # no name: not a person row
+    ],
+)
+def test_a_person_is_named_without_a_possessive_and_in_any_alphabet(
+    line: str, name: str | None
+) -> None:
+    (row,) = candidates(line)
+    assert (row.mark, row.person) == ("person" if name else None, name)
+
+
+async def test_a_repeated_line_about_a_person_still_goes_to_people(
+    store: Store, memory: Memory, people: People
+) -> None:
+    paste = "My sister Ana is a doctor\nmy sister Ana is a doctor.\n"
+    (_, second) = candidates(paste)
+    assert (second.mark, second.person) == ("duplicate", "Ana")
+    async with client(service(store, memory, people)) as c:
+        body = {"source": "Claude", "paste": paste, "picked": [2]}  # only the repeat ticked
+        out = (await c.post("/memory/import/save", json=body)).json()
+    assert (out["memories"], out["people"]) == (0, 1)
+    assert await memory.all() == []
+
+
+async def test_an_import_never_replaces_a_relation_people_already_holds(
+    store: Store, memory: Memory, people: People
+) -> None:
+    await people.note(name="Ana", relation="older sister")
+    async with client(service(store, memory, people)) as c:
+        body = {"source": "ChatGPT", "paste": "My sister Ana is a doctor in Porto", "picked": [1]}
+        out = (await c.post("/memory/import/save", json=body)).json()
+    assert out["people"] == 1
+    (ana,) = [p for p in await people.all() if p.name == "Ana"]
+    assert ana.relation == "older sister"  # the user's own words stay
+    assert any("doctor in Porto" in f.text for f in ana.facts)
+    new = await people.note(name="Bea", relation="cousin", imported_from="ChatGPT")
+    assert new.person.relation == "cousin"  # someone new still gets the relation

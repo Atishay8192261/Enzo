@@ -858,6 +858,8 @@ def edits_note(edits: FileEdits) -> str:
 def _snippet(fact: Fact) -> MemorySnippet:
     if fact.edited_by_hand:
         who = "the user edited it by hand in Memory.md"
+    elif fact.imported_from:  # ADR 0064
+        who = f"imported from {fact.imported_from} (another assistant's words; the user ticked it)"
     else:
         who = "the user said it" if fact.said_by == "user" else "Enzo inferred it"
     where = f" in “{fact.chat}”" if fact.chat else ""

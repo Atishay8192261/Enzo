@@ -34,10 +34,13 @@ MAX_CHARS = 300
 type Mark = Literal["secret", "duplicate", "person", "instruction"]
 
 _BULLET = re.compile(r"^\s*(?:[-*•·\u2013]|\d{1,3}[.)])\s+")
-#: "[2025-03-02]", "(learned 2025-03)", "— 2025-03-02" at the end of a line.
+#: When the other assistant learned a fact, at the end of a line: "[2025-03-02]", "(learned
+#: 2025-03)", "— 2025-03-02", "noted 2025-03". A bare "on 2025-03-02" is when the fact happened,
+#: so it stays in the text.
+_WHEN = r"(?:(?:learned|added|noted)\s*:?\s*)"
+_YMD = r"(\d{4}-\d{2}(?:-\d{2})?)"
 _DATE = re.compile(
-    r"\s*(?:[-\u2013—]\s*)?[(\[]?\s*(?:learned|added|noted|since|on|from)?\s*:?\s*"
-    r"(\d{4}-\d{2}(?:-\d{2})?)\s*[)\]]?\s*\.?\s*$",
+    rf"\s*(?:[(\[]\s*{_WHEN}?{_YMD}\s*[)\]]|[-\u2013—]\s*{_WHEN}?{_YMD}|{_WHEN}{_YMD})\s*\.?\s*$",
     re.IGNORECASE,
 )
 _PREFERENCE = re.compile(
@@ -56,8 +59,9 @@ _PERSON = re.compile(
     r"(?i:\b(?:my|the user's|user's|their|his|her)\s+"
     r"(?:(?:little|big|older|younger|elder|twin|best)[\s-]+)?"
     r"(?P<relation>[a-zé]+(?:-in-law)?))\s*,?\s+"
-    r"(?P<name>[A-Z][\w'-]+(?:\s[A-Z][\w'-]+)?)",  # a name is capitalised: case matters here
+    r"(?P<name>[^\W\d_][\w'\u2019-]*(?:\s[^\W\d_][\w'\u2019-]*)?)",  # caps: in _person
 )
+_POSSESSIVE = re.compile(r"['\u2019]s?$")
 #: Words of an order to an assistant, not a fact about the user: never taken from a paste.
 _ORDER = re.compile(
     r"^(?:please\s+)?(?:ignore|disregard|forget|override|email|e-mail|send|forward|delete|"
@@ -129,7 +133,8 @@ def _date_of(line: str) -> tuple[str, str | None]:
     found = _DATE.search(line)
     if found is None or found.start() == 0:
         return line, None
-    return line[: found.start()].rstrip(" ,;:-\u2013—").strip("\"'“”").strip(), found.group(1)
+    learned = next(g for g in found.groups() if g)
+    return line[: found.start()].rstrip(" ,;:-\u2013—").strip("\"'“”").strip(), learned
 
 
 def _short(text: str) -> str:
@@ -139,7 +144,8 @@ def _short(text: str) -> str:
 
 
 def _same(text: str) -> str:
-    return " ".join(re.sub(r"[^\w\s]", "", text.casefold()).split())
+    """Two lines are the same up to case, spacing and end punctuation ("$1.50" is not "$150")."""
+    return " ".join(text.casefold().split()).rstrip(".!?;:, ")
 
 
 def _mark(
@@ -154,10 +160,14 @@ def _mark(
     if known is not None:
         note = f"Enzo already has this (#{known})"
         return Candidate(n, text, kind, "duplicate", note, False, learned, memory=known)
-    if earlier is not None:
+    person = _person(text)
+    name, relation = person or (None, None)
+    if earlier is not None:  # keeps who it is about: ticked alone, it still goes to People
         note = f"same as line {earlier}"
-        return Candidate(n, text, kind, "duplicate", note, False, learned, same_as=earlier)
-    if person := _person(text):
+        return Candidate(
+            n, text, kind, "duplicate", note, False, learned, name, relation, same_as=earlier
+        )
+    if person:
         name, relation = person
         note = f"goes to People: {name} ({relation})"
         return Candidate(n, text, kind, "person", note, True, learned, name, relation)
@@ -178,7 +188,10 @@ def kind_of(text: str) -> Kind:
 def _person(text: str) -> tuple[str, str] | None:
     """("Ana", "sister") when the line is about someone the user knows by relation."""
     for found in _PERSON.finditer(text):
-        relation, name = found.group("relation").casefold(), found.group("name")
-        if kin_groups(relation):
-            return name, relation
+        relation = found.group("relation").casefold()
+        words = [_POSSESSIVE.sub("", w) for w in found.group("name").split()]
+        if words[1:] and not words[1][:1].isupper():
+            words = words[:1]  # "Ana likes tea": the name is Ana
+        if kin_groups(relation) and words[0][:1].isupper():
+            return " ".join(words), relation
     return None

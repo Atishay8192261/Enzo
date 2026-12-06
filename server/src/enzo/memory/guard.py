@@ -13,6 +13,8 @@ _SECRET_WORDS = re.compile(
     r"\s*(?:is|was|:|=|-)\s*\S+",
     re.IGNORECASE,
 )
+#: Markdown emphasis and code marks, which can sit between a label and its value ("**PIN**: 1").
+_MARKUP = re.compile(r"[*_`~]")
 # Shapes of keys and tokens providers issue, by their published prefixes.
 KEY_SHAPES = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|xai-[A-Za-z0-9]{16,}|"
@@ -32,7 +34,7 @@ def secret_reason(text: str) -> str | None:
     """Why ``text`` must not be kept, or None when it is fine."""
     if KEY_SHAPES.search(text) or _TOKEN.search(text):
         return "it looks like a key or token"
-    if _SECRET_WORDS.search(text):
+    if _SECRET_WORDS.search(text) or _SECRET_WORDS.search(_MARKUP.sub("", text)):
         return "it looks like a password or code"
     if _SSN.search(text):
         return "it looks like a government ID number"
