@@ -8,16 +8,21 @@ from pathlib import Path
 import pytest
 
 from enzo.about import MAX_ABOUT_CHARS, About, AboutChangedError, AboutError
+from enzo.agent.service import ConversationService
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.router import Router
 from enzo.documents.tools import document_tools
+from enzo.privacy import Discretion, Rules
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
 from enzo.tools.shell import shell_tools
 from tests.agent import tools as t
 from tests.agent.test_loop import run
 from tests.fakes import fake_key
-from tests.gateway.test_api import client, events, new_conversation, service
+from tests.gateway.test_api import client, config, events, new_conversation, service
+from tests.privacy import helpers as h
+from tests.privacy.helpers import Tavily
 from tests.skills.test_learn_e2e import said
 from tests.skills.test_playbooks import command
 
@@ -188,3 +193,31 @@ async def test_an_edit_waits_for_the_next_message_not_a_paused_one(
     assert resumed == started
     assert not any(FRENCH in said(m) for m in resumed)
     assert any(FRENCH in said(m) for m in after)
+
+
+async def test_a_paused_turn_still_guards_the_names_its_instructions_hold(
+    store: Store, tmp_path: Path
+) -> None:
+    # The resumed turn keeps the instructions it started with, names included: the check must
+    # know those names even after the user took them out of the file.
+    tavily = Tavily()
+    started = h.email("Running late.", cid="e-about-1")
+    search = h.search("asthma inhalers for Ffion", cid="s-about-1")
+    brain = ScriptedBrain([h.reply(started), h.reply(search), Message.assistant("x")])
+    router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
+    svc = ConversationService(
+        store, router, h.registry(tavily), discretion=Discretion(Rules(store.engine))
+    )
+    svc.about = About(tmp_path / "about.md")
+    first = svc.about.save("My daughter Ffion has asthma.", seen=None)
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "x"})).text)
+        (card,) = [d for k, d in got if k == "approval_needed"]
+        svc.about.save("Be brief.", seen=first.seen)  # Ffion is gone from the file
+        await c.post(f"/conversations/{cid}/approvals/{card['id']}", json={"approved": True})
+        resumed = events((await c.post(f"/conversations/{cid}/resume")).text)
+    (asked,) = [d for k, d in resumed if k == "approval_needed"]
+    assert asked["tool"] == "web_search"
+    assert any("Ffion" in line for line in asked["privacy"])
+    assert tavily.queries == []  # nothing left before the yes

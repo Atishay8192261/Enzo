@@ -11,7 +11,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from enzo.about import About
+from enzo.about import about_in
 from enzo.brain.models import Message, TextPart
 from enzo.context import current_conversation
 from enzo.memory import Memory
@@ -53,18 +53,11 @@ class Discretion:
     """Knows what is private for the user, and checks what is about to be sent."""
 
     def __init__(
-        self,
-        rules: Rules,
-        memory: Memory | None = None,
-        people: People | None = None,
-        *,
-        about: About | None = None,
+        self, rules: Rules, memory: Memory | None = None, people: People | None = None
     ) -> None:
         self.rules = rules
         self._memory = memory
         self._people = people
-        #: The user's standing instructions (ADR 0061): their own words, private like a chat's.
-        self._about = about
 
     async def check(self, outgoing: Sequence[Outgoing], history: Sequence[Message]) -> Verdict:
         if not any(o.text.strip() for o in outgoing):
@@ -98,7 +91,8 @@ class Discretion:
         facts = await self._memory.all() if self._memory is not None else []
         rules = await self.rules.applying(current_conversation())
         said = list(user_words(history))
-        said += [t for t in (self._about.read().text if self._about else "",) if t]
+        # About you as this turn carries it (ADR 0061): the user's own words, private like a chat.
+        said += [t for t in (about_in(history),) if t]
         people: dict[str, Person] = {}
         for fact in facts:
             if fact.kind == "person" and fact.about and is_name(fact.about):

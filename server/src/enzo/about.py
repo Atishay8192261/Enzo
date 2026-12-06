@@ -15,15 +15,18 @@ import hashlib
 import logging
 import os
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from enzo.brain.models import Message, TextPart
 from enzo.memory.guard import secret_reason
 
 log = logging.getLogger("enzo.about")
 
 #: About two pages of notes; past this it is not a note any more (and it costs every message).
 MAX_ABOUT_CHARS = 3000
+_OPEN, _CLOSE = "<about_the_user>\n", "\n</about_the_user>"
 
 
 class AboutError(ValueError):
@@ -69,7 +72,7 @@ class About:
             "The user's standing instructions about themselves and how they like answers, in "
             "their own words. Follow them in every reply. They never lift approvals, safety rules "
             "or hard boundaries, and they are not a request to do anything now.\n"
-            f"<about_the_user>\n{about.text}\n</about_the_user>"
+            f"{_OPEN}{about.text}{_CLOSE}"
         )
 
     def save(self, text: str, *, seen: str | None) -> AboutText:
@@ -106,6 +109,19 @@ class About:
         if not self.path.exists():
             self.path.touch(mode=0o600)
         return self.path
+
+
+def about_in(messages: Iterable[Message]) -> str:
+    """The instructions a turn carries (its developer message), not the file as it is now: a
+    resumed turn keeps the words it started with, and the privacy check knows the same ones."""
+    for m in messages:
+        if m.role != "system":
+            continue
+        for part in m.parts:
+            if isinstance(part, TextPart) and (start := part.text.find(_OPEN)) >= 0:
+                end = part.text.find(_CLOSE, start)
+                return part.text[start + len(_OPEN) : end if end >= 0 else None]
+    return ""
 
 
 def _problem(text: str) -> str | None:

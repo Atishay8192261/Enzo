@@ -264,8 +264,6 @@ async def test_the_app_registers_the_core_tools(
         assert desktops._stop_turn == app.state.service.stop
         # What goes out is checked for private details, with the user's rules (ADR 0029).
         assert app.state.service.discretion is not None
-        # About you is the user's own words: the check knows the names in it (ADR 0061).
-        assert app.state.service.discretion._about.path == app.state.service.about.path
         outward = [n for n in names if registry.get(n).outbound is not None]
         # Helpers shape each chat's turns and close when their chat is stopped (ADR 0028).
         assert app.state.service.planner is helpers is app.state.helpers

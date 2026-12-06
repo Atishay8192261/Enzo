@@ -241,9 +241,11 @@ async def test_the_check_knows_people_and_addresses_from_about_you(
     # About you is the user's own words: a name or address in it is private like one in a chat.
     about = About(tmp_path / "about.md")
     about.save("My daughter Ffion has asthma. We live at 14 Brackley Lane.", seen=None)
-    discretion = Discretion(rules, about=about)
-    known = await discretion.known([])
+    turn = [Message.system("Enzo's rules."), Message.system(about.note() or "")]
+    discretion = Discretion(rules)
+    known = await discretion.known(turn)
     assert Person("Ffion", "daughter") in known.people
     assert "14 Brackley Lane" in known.addresses
-    verdict = await discretion.check([Outgoing("asthma inhalers for Ffion", "search")], [])
+    verdict = await discretion.check([Outgoing("asthma inhalers for Ffion", "search")], turn)
     assert verdict.ask
+    assert Person("Ffion", "daughter") not in (await discretion.known([])).people
