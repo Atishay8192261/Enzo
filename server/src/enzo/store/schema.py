@@ -255,6 +255,8 @@ class MemoryRow(Base):
         ForeignKey("conversations.id", ondelete="SET NULL")
     )
     turn_id: Mapped[str | None] = mapped_column(Text)
+    #: The assistant it was imported from ("ChatGPT"), when the user brought it over (ADR 0064).
+    imported_from: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
     search: Mapped[Any] = mapped_column(
         TSVECTOR,
@@ -652,6 +654,8 @@ class PersonFactRow(Base):
     said_by: Mapped[str] = mapped_column(Text)
     #: When it happened, for an event, when known (§6.5).
     happened_on: Mapped[date | None] = mapped_column(Date)
+    #: Imported from another assistant (ADR 0064): its name, as the user gave it.
+    imported_from: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default="active")
     replaces: Mapped[int | None] = mapped_column(
         ForeignKey("person_facts.id", ondelete="CASCADE"), index=True

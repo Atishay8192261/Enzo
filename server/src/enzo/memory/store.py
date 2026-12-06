@@ -126,6 +126,7 @@ class Memory:
         said_by: SaidBy = "user",
         happened_on: date | None = None,
         replaces: int | None = None,
+        imported_from: str | None = None,
     ) -> Fact:
         text = " ".join(text.split())
         about = " ".join(about.split()) if about else None
@@ -151,6 +152,7 @@ class Memory:
                     replaces=replaces,
                     conversation_id=current_conversation(),
                     turn_id=turn_var.get(),
+                    imported_from=imported_from,
                 )
                 session.add(row)
                 await session.flush()
@@ -518,4 +520,5 @@ def _fact(row: MemoryRow, chat: str | None) -> Fact:
         chat=chat,
         conversation_id=row.conversation_id,
         edited_by_hand=row.turn_id == HAND_EDIT,
+        imported_from=row.imported_from,
     )
