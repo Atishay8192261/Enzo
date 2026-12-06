@@ -478,6 +478,18 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - About you (`enzo.about`, ADR 0061): `config_dir/about.md` rides in the developer message via
   `ConversationService._developer_now()` (install note + `about.note()`), never in the turn or the transcript; a secret or
   over-long file is not sent (`problem`). CLI/web test fakes need `about`, `saveAbout`, `openAbout`.
+- About you in the privacy check: `Discretion` reads the `<about_the_user>` block from the turn's own system messages
+  (`enzo.about.about_in`), never the file; a turn's developer message is kept per chat (`_developer_at`) so a resume
+  after an approval uses the words it started with. `About.read` turns any OSError but a missing file into a `problem`.
+- User connectors (`enzo.connectors.custom`, `gateway/custom_connectors.py`, ADR 0062): config in
+  `config_dir/mcp-servers.json` (0600), key in the vault as `connector:<name>`; tools via `registry.replace_group`.
+  `McpServer.reads` pins which tools may run unasked (what the preview showed, sent back as `reads`; an empty list
+  means every tool asks) and `check_reads` sends reads through the privacy check as `search`. Plain `http://` only to
+  loopback. stdio: `run_command`'s env allowlist + its key, cwd = the Enzo folder (mkdir'd: a fresh install has none),
+  stderr to devnull. Tests: `tests/connectors/notes_server.py` (HTTP with key check/429, or stdio as a script).
+  `McpConnector.tools()` records HTTP failures, so a 401 reads "refused the connection (HTTP 401)".
+  `RESERVED` must hold every built-in toolbox: `ideas` and `playbooks` are not in `TOOLBOXES` (part of the eval
+  fingerprint), so they are listed by hand; `test_wiring` checks every toolbox of the running app is reserved.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -649,7 +661,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   takes it back, Esc/Send now stops and sends).
 - [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Accounts → About you),
   sent with every message in the developer message, never lifting approvals; secrets refused. Claude builds EZ-01, 07, 13, 09
-  next. Next: the delegation backlog `docs/research/delegation-backlog-2026-12.md` (EZ-01…EZ-20, briefs
+  next.
+- [x] Your own connectors (EZ-01, ADR 0062, `docs/connectors/custom-mcp.md`): `/connectors add <name> <url|command>`,
+  web Accounts → Connectors; tools shown before saving, key in the vault, reads pinned to the preview and checked for
+  private details, changes ask; `enzo doctor` checks each. OAuth servers not yet. Next: the delegation backlog `docs/research/delegation-backlog-2026-12.md` (EZ-01…EZ-20, briefs
   for build agents such as Antigravity; Claude reviews their PRs).
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).

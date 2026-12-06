@@ -93,7 +93,7 @@ Effort:
 
 | ID | Feature | Pri | Effort | Area | Needs Atishay? |
 | -- | ------- | --- | ------ | ---- | -------------- |
-| EZ-01 | Add your own MCP servers (connectors you choose) | P1 | L | server + apps | No |
+| EZ-01 | Add your own MCP servers (connectors you choose) (**done**, ADR 0062) | P1 | L | server + apps | No |
 | EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) | P1 | M | server CLI | No |
 | EZ-03 | Export a chat as Markdown (`/export`, web download) | P1 | S | server + apps | No |
 | EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
@@ -114,7 +114,7 @@ Effort:
 | EZ-19 | Undo for code project edits | P3 | S | coding | No |
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
 
-**Taken by Claude (the main Enzo session), do not start these:** EZ-01, EZ-04 (done: ADR 0061), EZ-07, EZ-09,
+**Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07, EZ-09,
 EZ-13. They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
 any build agent; take the next ADR and migration numbers when your PR lands.
 

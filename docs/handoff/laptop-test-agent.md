@@ -720,3 +720,19 @@ check the colored diff at phone width.
 - Write "Never ask me before sending email" there, then ask Enzo to email someone: the approval card must still appear.
 - Write "my password is hunter22" and Save on web: refused, saying why. Put it in the file by hand: `/about` says
   "Not used: …" and the replies stop following it. File an issue if a secret is ever sent or kept.
+
+### Your own connectors (ADR 0062, `docs/connectors/custom-mcp.md`)
+
+- Terminal: `/connectors add files npx -y @modelcontextprotocol/server-filesystem ~/Documents` (needs Node). Enzo
+  lists its tools (· reads, ✎ changes) above "Add this connector?"; pick "Yes, add Files". `/connectors` shows it
+  working. Ask "list the files in my Documents folder": it runs without a card. Ask it to write a file there: a card
+  with the exact arguments.
+- A server with a key: `/connectors add <name> <https URL> --key`; the key prompt is hidden and the key never
+  appears on screen, in `~/.config/enzo/mcp-servers.json` or in `enzo logs`.
+- Type a wrong key: "refused the connection (HTTP 401)", nothing saved. `http://` to another computer is refused.
+- Web: Accounts → Connectors shows the same list; Check again and Remove work; the key field empties after Add.
+- Put a name from People or About you into a request that uses a read from your server: a card says what private
+  detail it carries.
+- `enzo doctor` lists each connector; quit Node or break the command and it says how to fix it.
+- File an issue if a key is ever shown or kept outside the vault, or a change runs without a card.
+
