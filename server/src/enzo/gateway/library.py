@@ -151,7 +151,10 @@ def library_routes(auth: params.Depends) -> APIRouter:
             kinds = ", ".join(sorted(READERS))
             raise HTTPException(415, f"Enzo reads {kinds} files; {name} is not one of them.")
         data = await _body(request)
-        target = _free(library.workspace, f"{DROPPED}/{name}")
+        # A temporary drop never takes a hidden Library file's place: that entry would come
+        # back holding this file (ADR 0065).
+        reserved = await library.paths() if temporary else set()
+        target = _free(library.workspace, f"{DROPPED}/{name}", reserved)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         target.chmod(0o644)
@@ -185,14 +188,20 @@ def safe_name(name: str) -> str:
     return f"{stem}.{ext[:10].strip()}"
 
 
-def _free(workspace: Workspace, relative: str) -> Path:
-    """``relative`` inside the Enzo folder, or ``name (2).pdf`` and so on if it is taken."""
+def _free(workspace: Workspace, relative: str, reserved: set[str]) -> Path:
+    """``relative`` inside the Enzo folder, or ``name (2).pdf`` and so on if it is taken: a
+    file is there, or its path (casefolded) is in ``reserved``."""
     first = workspace.resolve(relative)
-    if not first.exists():
+    folder = relative.rpartition("/")[0]
+
+    def free(path: Path) -> bool:
+        return not path.exists() and f"{folder}/{path.name}".casefold() not in reserved
+
+    if free(first):
         return first
     for n in range(2, 1000):
         candidate = first.with_name(f"{first.stem} ({n}){first.suffix}")
-        if not candidate.exists():
+        if free(candidate):
             return candidate
     raise HTTPException(409, f"Too many files called {first.name} already.")
 

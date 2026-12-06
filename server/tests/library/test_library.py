@@ -240,3 +240,27 @@ async def test_a_document_dropped_in_a_temporary_chat_is_saved_but_not_kept(
         listed = {i["path"] for i in (await c.get("/library")).json()["items"]}
         assert kept.json()["path"] in listed  # an ordinary drop is kept
         assert temp.json()["path"] not in listed
+
+
+async def test_a_temporary_drop_never_takes_the_place_of_a_hidden_library_file(
+    store: Store, folder: Path
+) -> None:
+    """A kept file deleted outside Enzo stays in the Library, hidden until it is back: a
+    temporary drop with the same name must not bring that entry back with its own content."""
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        kept = await c.post(
+            "/documents",
+            content=pdf(["Quarterly blorptax report"]),
+            headers={"x-enzo-file-name": "blorptax.pdf"},
+        )
+        (folder / kept.json()["path"]).unlink()  # deleted in Finder
+        temp = await c.post(
+            "/documents?temporary=true",
+            content=pdf(["Private blorptax scan"]),
+            headers={"x-enzo-file-name": "BLORPTAX.pdf"},  # macOS volumes ignore case
+        )
+        assert temp.status_code == 201, temp.text
+        assert temp.json()["path"].casefold() != kept.json()["path"].casefold()
+        listed = {i["path"] for i in (await c.get("/library")).json()["items"]}
+        assert kept.json()["path"] not in listed  # still hidden
+        assert temp.json()["path"] not in listed

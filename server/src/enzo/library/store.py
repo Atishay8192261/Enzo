@@ -165,6 +165,15 @@ class Library:
         self._wake()  # its text is indexed soon
         return found
 
+    async def paths(self) -> set[str]:
+        """The paths of every kept file, also those missing now (hidden until they are back),
+        casefolded: a place a new file must not take (macOS volumes ignore case)."""
+        async with self._sessions() as session:
+            found = await session.scalars(
+                select(LibraryItemRow.path).where(LibraryItemRow.removed_at.is_(None))
+            )
+            return {p.casefold() for p in found}
+
     async def delivered(self, conversation_id: uuid.UUID, paths: Sequence[str]) -> None:
         """Files a turn delivered (ADR 0038) join the Library. A file that cannot be kept is
         logged, never fatal: the reply has it either way."""
