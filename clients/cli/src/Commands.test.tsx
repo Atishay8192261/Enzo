@@ -99,7 +99,8 @@ describe("the slash-command list (#34)", () => {
   it("Enter runs the chosen line; Up/Down choose; Esc closes the list", async () => {
     const chooseBrain = mock(async (_id: string, _choice: string | null) => {});
     const createConversation = mock(
-      async (_kind?: string, _title?: string, _brain?: string | null) => CONVERSATION,
+      async (_kind?: string, _title?: string, _brain?: string | null, _temporary?: boolean) =>
+        CONVERSATION,
     );
     const send = sender();
     await using s = await screen(fakeClient({ chooseBrain, createConversation, send }));
@@ -118,7 +119,7 @@ describe("the slash-command list (#34)", () => {
     expect(chooseBrain).not.toHaveBeenCalled();
     await enter(s, "hello");
     await until(s, "◆ enzo");
-    expect(createConversation.mock.calls).toEqual([["main", undefined, "balanced"]]);
+    expect(createConversation.mock.calls).toEqual([["main", undefined, "balanced", false]]);
     await type(s, "/");
     await until(s, "/connections");
     await press(s, "ESCAPE");

@@ -20,6 +20,7 @@ export type ChatClient = Pick<
   | "health"
   | "brains"
   | "createConversation"
+  | "keepConversation"
   | "conversation"
   | "messages"
   | "chooseBrain"
@@ -334,7 +335,13 @@ export interface ChatState {
   browser: string | null;
   /** The app Enzo is using on the computer for this chat right now; null when it is not. */
   computer: string | null;
+  /** A temporary chat: Enzo learns nothing from it and deletes it later (EZ-09, ADR 0065). */
+  temporary: boolean;
 }
+
+/** The line every surface shows above a temporary chat (ADR 0065). */
+export const TEMPORARY_SIGN =
+  "Temporary chat: Enzo won't remember it, and deletes it 7 days after the last message.";
 
 /** The sign every surface shows while Enzo uses the computer (ADR 0035). */
 export function computerSign(app: string): string {
@@ -365,6 +372,7 @@ export const initialState: ChatState = {
   firstWordAt: null,
   browser: null,
   computer: null,
+  temporary: false,
 };
 
 export type ChatAction =
@@ -382,11 +390,14 @@ export type ChatAction =
       running?: boolean;
       /** What this chat used before it was opened here. */
       totals?: Usage;
+      temporary?: boolean;
     }
   | { type: "offline"; error: string }
   /** A fresh chat was created by its first message. */
   | { type: "created"; conversationId: string }
   | { type: "renamed"; title: string }
+  /** A temporary chat was kept: an ordinary chat from now on. */
+  | { type: "kept" }
   /** The gateway stopped answering mid-session, or answers again. */
   | { type: "gateway"; online: boolean }
   | { type: "unsent"; reason: "busy" | "failed" | "unreachable"; message?: string }
@@ -516,12 +527,15 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         firstWordAt: null,
         browser: null,
         computer: null,
+        temporary: action.temporary ?? false,
       };
     }
     case "created":
       return { ...state, conversationId: action.conversationId };
     case "renamed":
       return { ...state, title: action.title };
+    case "kept":
+      return { ...state, temporary: false };
     case "offline":
       return {
         ...state,

@@ -228,6 +228,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,
+    keepConversation: vi.fn(async () => {}),
     conversation: async () => CONVERSATION,
     messages: async (): Promise<StoredMessage[]> => [],
     chooseBrain: vi.fn(async () => {}),
@@ -729,6 +730,28 @@ describe("App", () => {
     expect(await screen.findByRole("region", { name: "Welcome" })).toBeDefined();
     expect(createConversation).toHaveBeenCalled();
     expect(localStorage.getItem("enzo.conversation")).toBe(`c${n}`); // reopening finds the new one
+  });
+
+  it("starts a temporary chat that is not reopened next time, until it is kept (EZ-09)", async () => {
+    const createConversation = vi.fn(
+      async (_kind?: string, _title?: string, _brain?: string | null, temporary?: boolean) => ({
+        ...CONVERSATION,
+        id: temporary ? "t1" : "c1",
+        temporary: temporary ?? false,
+      }),
+    );
+    const keepConversation = vi.fn(async (_id: string) => {});
+    render(<App client={fakeClient({ createConversation, keepConversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
+    expect(await screen.findByText(/Temporary chat: Enzo won't remember it/)).toBeDefined();
+    expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true);
+    expect(localStorage.getItem("enzo.conversation")).toBe("c1"); // the last ordinary chat
+    fireEvent.click(screen.getByRole("button", { name: "Keep this chat" }));
+    await waitFor(() => expect(screen.queryByText(/Enzo won't remember it/)).toBeNull());
+    expect(keepConversation).toHaveBeenCalledWith("t1");
+    expect(localStorage.getItem("enzo.conversation")).toBe("t1");
   });
 
   it("welcomes with suggestions, or a way to connect when nothing is", async () => {

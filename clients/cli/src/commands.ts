@@ -134,8 +134,13 @@ export interface CommandContext {
   /** This chat's id; null while it is fresh (created by its first message). */
   chatId: string | null;
   chooseBrain(choice: string | null): Promise<void>;
-  /** Start a new conversation; the current one stays saved. */
-  newChat(): Promise<void>;
+  /** Start a new conversation; the current one stays saved. A `temporary` one is not
+   * remembered (ADR 0065). */
+  newChat(options?: { temporary?: boolean }): Promise<void>;
+  /** This chat is temporary (ADR 0065). */
+  temporary: boolean;
+  /** Make this temporary chat an ordinary one. */
+  keepChat(): Promise<Reply>;
   /** Open the hidden key prompt for a provider. */
   startLogin(provider: string): void;
   /** Sign in with ChatGPT in the browser. Shows progress itself; resolves with the outcome. */
@@ -460,6 +465,24 @@ export const COMMANDS: Record<string, Command> = {
     async run(ctx) {
       await ctx.newChat();
       return null; // the opening screen says it: a fresh chat
+    },
+  },
+  "/temp": {
+    usage: "/temp",
+    summary: "start a temporary chat: Enzo won't remember it, and deletes it after 7 days",
+    args: 0,
+    async run(ctx) {
+      await ctx.newChat({ temporary: true });
+      return null; // the sign above the input says it, for as long as the chat is open
+    },
+  },
+  "/keep": {
+    usage: "/keep",
+    summary: "keep this temporary chat: an ordinary chat from now on",
+    args: 0,
+    run(ctx) {
+      if (!ctx.temporary) return "This chat is already kept: only a /temp chat needs /keep.";
+      return ctx.keepChat();
     },
   },
   "/retry": {

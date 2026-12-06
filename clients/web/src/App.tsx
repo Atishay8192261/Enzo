@@ -25,6 +25,7 @@ import {
   type SpendingClient,
   STEP_MARK,
   stepLine,
+  TEMPORARY_SIGN,
   useChat,
   userText,
   withAttached,
@@ -174,7 +175,7 @@ export function App({
     return h;
   });
   const chat = useChat(client, browserMemory, "web");
-  const { state, decide, chooseBrain, refreshBrains, newChat, openChat, stop } = chat;
+  const { state, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
   const { queued, sendOrQueue, unqueue } = chat;
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
@@ -497,6 +498,19 @@ export function App({
               ⚙
             </span>
           </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => leave(() => newChat({ temporary: true }))}
+            aria-label="Temporary chat"
+            title="Enzo won't remember it"
+          >
+            <span className="wide">Temporary</span>
+            <span className="narrow" aria-hidden="true">
+              ◌
+            </span>
+          </button>
           <button type="button" className="ghost" disabled={busy} onClick={() => leave(newChat)}>
             New chat
           </button>
@@ -677,6 +691,15 @@ export function App({
           version={state.items.length + state.approvals.length}
         />
 
+        {state.temporary && (
+          // For as long as a temporary chat is open (ADR 0065): what it means, and the way out.
+          <p className="banner" role="status">
+            {TEMPORARY_SIGN}
+            <button type="button" className="link" onClick={() => void keep()}>
+              Keep this chat
+            </button>
+          </p>
+        )}
         {state.browser && (
           // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
           <p className="banner browser" role="status">

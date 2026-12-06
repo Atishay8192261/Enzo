@@ -57,6 +57,9 @@ export interface Conversation {
   running?: boolean;
   /** The user's main chat (ADR 0059). */
   pinned?: boolean;
+  /** Enzo learns nothing from it, never lists or finds it, and deletes it some days after its
+   * last message, unless kept (EZ-09, ADR 0065). */
+  temporary?: boolean;
 }
 
 /** One past chat in the list (#38). */
@@ -1135,16 +1138,19 @@ export class GatewayClient {
     return this.#json("GET", "/brains") as Promise<Brain[]>;
   }
 
-  /** A new chat; `brain` is a model or tier chosen before its first message. */
+  /** A new chat; `brain` is a model or tier chosen before its first message; a `temporary`
+   * one is not remembered (EZ-09, ADR 0065). */
   createConversation(
     kind: Conversation["kind"] = "main",
     title?: string,
     brain?: string | null,
+    temporary = false,
   ): Promise<Conversation> {
     return this.#json("POST", "/conversations", {
       kind,
       ...(title ? { title } : {}),
       ...(brain ? { brain } : {}),
+      ...(temporary ? { temporary } : {}),
     }) as Promise<Conversation>;
   }
 
@@ -1167,6 +1173,11 @@ export class GatewayClient {
   /** Makes this chat the main one; the one before stays as an ordinary chat. */
   async pinConversation(id: string): Promise<void> {
     await this.#json("PUT", `/conversations/${enc(id)}/pin`);
+  }
+
+  /** Makes a temporary chat an ordinary one: listed, searchable, never deleted (ADR 0065). */
+  async keepConversation(id: string): Promise<void> {
+    await this.#json("PUT", `/conversations/${enc(id)}/keep`);
   }
 
   /** A new chat holding this one's first `turns` turns (all of them when left out); the
