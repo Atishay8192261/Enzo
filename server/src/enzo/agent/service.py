@@ -259,6 +259,9 @@ class ConversationService:
         self._message_notes: tuple[MessageNotes, ...] = ()
         #: What the user approved for this session, per chat (ADR 0049): gone on a restart.
         self.grants = SessionGrants()
+        #: The developer message each chat's turn started with: a resume continues under the
+        #: same instructions and prefix (ADR 0061); an edit applies from the next message.
+        self._developer_at: dict[uuid.UUID, str | None] = {}
 
     def _developer_now(self) -> str | None:
         """Facts about this install, then the user's standing instructions, as they read now
@@ -387,9 +390,10 @@ class ConversationService:
         for read in self._message_notes:
             noted = await read(text, history, origin)
             notes += [noted] if noted else []
+        self._developer_at[conversation_id] = developer = self._developer_now()
         prompt = compose_prompt(
             system=self._system,
-            developer=self._developer_now(),
+            developer=developer,
             memory=memory,
             history=repair(history),
             user_message=user,
@@ -489,9 +493,12 @@ class ConversationService:
             # And in the user's zone, as when it started: an approved tool runs now (PR #103).
             timezone_var.set(_zone_of(stored[last]) if last is not None else None)
             history = repair(stored)
+            # After a restart the snapshot is gone: the instructions as they read now.
+            at = self._developer_at
+            developer = at[conversation_id] if conversation_id in at else self._developer_now()
             prompt = compose_prompt(
                 system=self._system,
-                developer=self._developer_now(),
+                developer=developer,
                 memory=[],
                 history=history,
                 user_message=None,

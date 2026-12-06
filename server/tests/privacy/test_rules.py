@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from enzo.about import About
 from enzo.brain import Message, ToolCall
 from enzo.context import conversation_var, job_var, said_var
 from enzo.memory import Memory
@@ -17,6 +18,7 @@ from enzo.privacy.rules import said_by_user
 from enzo.privacy.tools import NOT_THEIR_WORDS
 from enzo.store.repository import Store
 from enzo.tools import ToolOutcome, ToolRegistry
+from enzo.tools.registry import Outgoing
 
 HEALTH = "Don't mention my health to anyone, ever."
 
@@ -231,3 +233,17 @@ async def test_the_check_knows_people_and_addresses_from_memory_and_the_chat(
     assert "27 Quillon Road" in known.addresses
     assert set(known.phones) == {"14155550123", "02079460018"}
     assert any(m.text == "Lives at 27 Quillon Road." for m in known.memories)
+
+
+async def test_the_check_knows_people_and_addresses_from_about_you(
+    rules: Rules, tmp_path: Path
+) -> None:
+    # About you is the user's own words: a name or address in it is private like one in a chat.
+    about = About(tmp_path / "about.md")
+    about.save("My daughter Ffion has asthma. We live at 14 Brackley Lane.", seen=None)
+    discretion = Discretion(rules, about=about)
+    known = await discretion.known([])
+    assert Person("Ffion", "daughter") in known.people
+    assert "14 Brackley Lane" in known.addresses
+    verdict = await discretion.check([Outgoing("asthma inhalers for Ffion", "search")], [])
+    assert verdict.ask

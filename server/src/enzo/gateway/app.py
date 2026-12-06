@@ -407,7 +407,8 @@ def _records(
     people = People(store.engine, cfg.workspace_dir, index=index)
     tracked = Tracked(store.engine, index=index)
     # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
-    discretion = Discretion(Rules(store.engine), memory, people)
+    about = About(cfg.config_dir / "about.md")
+    discretion = Discretion(Rules(store.engine), memory, people, about=about)
     return memory, schedule, goals, people, tracked, discretion
 
 
