@@ -304,7 +304,7 @@ export function App({
       const key = nextKey.current++;
       setDocs((all) => [...all, { key, name: file.name, file: null }]);
       client
-        .uploadDocument(file, { name: file.name, type: file.type })
+        .uploadDocument(file, { name: file.name, type: file.type, temporary: state.temporary })
         .then((saved) =>
           setDocs((all) => all.map((d) => (d.key === key ? { ...d, file: saved } : d))),
         )

@@ -197,6 +197,7 @@ describe("GatewayClient", () => {
     await client.removeFromLibrary(3);
     const bytes = new Uint8Array([37, 80, 68, 70]);
     await client.uploadDocument(bytes, { name: "My lease.pdf", type: "application/pdf" });
+    await client.uploadDocument(bytes, { name: "scan.pdf", temporary: true });
     expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "GET http://enzo/library?q=lease+rent&kind=document",
       "GET http://enzo/library",
@@ -204,6 +205,7 @@ describe("GatewayClient", () => {
       "GET http://enzo/library/3/text",
       "DELETE http://enzo/library/3",
       "POST http://enzo/documents",
+      "POST http://enzo/documents?temporary=true",
     ]);
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ path: "notes/a.md" });
     expect(seen[5]?.init.body).toBe(bytes);

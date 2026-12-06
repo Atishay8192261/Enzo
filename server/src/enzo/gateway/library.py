@@ -141,8 +141,10 @@ def library_routes(auth: params.Depends) -> APIRouter:
         request: Request,
         s: ServiceDep,
         x_enzo_file_name: Annotated[str, Header(min_length=1, max_length=1000)],
+        temporary: bool = False,
     ) -> FileOut:
-        """A document the user drops in, saved in their Enzo folder for Enzo to read."""
+        """A document the user drops in, saved in their Enzo folder for Enzo to read.
+        ``temporary``: dropped in a temporary chat (ADR 0065), so not kept in the Library."""
         library = _library(s.library)
         name = safe_name(unquote(x_enzo_file_name))
         if Path(name).suffix.lower() not in READERS:
@@ -154,6 +156,8 @@ def library_routes(auth: params.Depends) -> APIRouter:
         target.write_bytes(data)
         target.chmod(0o644)
         dropped = file_out(target, library.workspace)
+        if temporary:
+            return dropped
         # Kept in the Library, as the user's own: found later by its words and its meaning.
         with contextlib.suppress(LibraryError):
             await library.keep(dropped.path, origin="marked")

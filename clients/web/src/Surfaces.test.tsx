@@ -738,6 +738,7 @@ describe("documents the user drops in (ADR 0042)", () => {
       expect(c.uploadDocument).toHaveBeenCalledWith(pdf, {
         name: "lease.pdf",
         type: "application/pdf",
+        temporary: false,
       }),
     );
     const chips = screen.getByRole("list", { name: "Documents to send" });

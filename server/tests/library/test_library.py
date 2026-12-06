@@ -219,3 +219,24 @@ async def test_a_dropped_document_is_saved_under_documents_with_a_safe_free_name
         assert refused.status_code == 415
         empty = await c.post("/documents", content=b"", headers={"x-enzo-file-name": "a.pdf"})
         assert empty.status_code == 422
+
+
+async def test_a_document_dropped_in_a_temporary_chat_is_saved_but_not_kept(
+    store: Store, folder: Path
+) -> None:
+    """A temporary chat is never found again (ADR 0065): its document is saved for Enzo to read,
+    but not put in the Library, where search would find it after the chat is gone."""
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        temp = await c.post(
+            "/documents?temporary=true",
+            content=pdf(["Biopsy results zyglot"]),
+            headers={"x-enzo-file-name": "biopsy.pdf"},
+        )
+        assert temp.status_code == 201, temp.text
+        assert (folder / temp.json()["path"]).read_bytes().startswith(b"%PDF")
+        kept = await c.post(
+            "/documents", content=pdf(["Lease zyglot"]), headers={"x-enzo-file-name": "lease.pdf"}
+        )
+        listed = {i["path"] for i in (await c.get("/library")).json()["items"]}
+        assert kept.json()["path"] in listed  # an ordinary drop is kept
+        assert temp.json()["path"] not in listed

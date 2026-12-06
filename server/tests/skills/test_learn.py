@@ -124,3 +124,19 @@ async def test_only_what_the_user_typed_counts(store: Store, tmp_path: Path) -> 
             marked=(0, "schedule"),
         )
     assert await coach(store, tmp_path).note("check the snorkelplex prices", [], "user") is None
+
+
+async def test_asks_in_a_temporary_chat_never_count(store: Store, tmp_path: Path) -> None:
+    """A temporary chat is not remembered (ADR 0065): its asks never make a routine, and are
+    never quoted into another chat's prompt."""
+    chat = await store.create_conversation(title="temp", temporary=True)
+    for text in ("summarize my glorvax oncology notes", "summarize the glorvax oncology notes"):
+        await store.save_turn(
+            chat, messages=[Message.user(text), Message.assistant("done")], origin="user"
+        )
+    note = await coach(store, tmp_path).note("summarize my glorvax oncology notes", [], "user")
+    assert note is None
+    await store.keep(chat)  # kept: an ordinary chat, whose asks count
+    note = await coach(store, tmp_path).note("summarize my glorvax oncology notes", [], "user")
+    assert note is not None
+    assert "glorvax oncology" in note

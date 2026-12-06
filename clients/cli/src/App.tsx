@@ -1187,10 +1187,15 @@ export function App({
         const got = await readClipboard();
         return got ? client.uploadImage(got.bytes, { source: "pasted", type: got.type }) : null;
       },
+      // In a temporary chat (ADR 0065) the file is saved but never kept in the Library.
       document: (path) =>
-        uploadDocument((data, options) => client.uploadDocument(data, options), path),
+        uploadDocument(
+          (data, options) =>
+            client.uploadDocument(data, { ...options, temporary: state.temporary }),
+          path,
+        ),
     }),
-    [client, readClipboard],
+    [client, readClipboard, state.temporary],
   );
 
   const submit = (raw: string, attached: string[] = []): boolean => {

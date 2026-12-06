@@ -21,13 +21,20 @@ Temporary Chat and Claude has incognito chats: no memory made, not in the histor
    (`ToolRegistry.without`, which keeps toolboxes): memory, people, goals, ideas and playbook writers, helpers,
    workflows, scheduled tasks, reminders, watches, the daily brief and keeping files in the Library. A test fails if a
    name in the list stops existing. The brain is told in the context part that this chat is temporary, so it says it
-   won't remember rather than pretending. The coach and other per-message notes are skipped. Reading still works:
+   won't remember rather than pretending. The coach and other per-message notes are skipped, and its messages never
+count towards a later chat's repeated asks (`Store.user_asks` leaves temporary chats out). A document dropped in it is
+saved in the Enzo folder for Enzo to read but not kept in the Library (`POST /documents?temporary=true`; the apps pass
+the chat's flag, so it works before a fresh terminal chat has an id). Reading still works:
    Enzo knows the user's memories, About you and past chats in a temporary chat too (it is not a new persona).
 3. **Never found again.** It is left out of `/chats` and the chat tools; nothing reaches the feed from it (it can
    schedule nothing); search by meaning never chunks
    it (`_chunk_turns` and stored texts skip it). Kept, it is indexed on the next pass like any chat.
 4. **Deleted, not skipped:** the transcript is stored as usual (§11.2), and a runner worker deletes a temporary chat
-   `TEMPORARY_DAYS` after its last message (cascades to messages, approvals, step records, chunks; its stored texts
+   `TEMPORARY_DAYS` after its last activity: the later of its last message and `active_at`, which is set when the
+   chat is made (so a fork of an old chat, holding old message times, is fresh) and when a turn is claimed (so a
+   reply under way is never deleted under it). `active_at` is on the row, so a turn claimed while the delete runs
+   keeps the chat (Postgres checks a row changed under a `DELETE` again); a turn for a chat deleted a moment ago is
+   refused as not found. It cascades to messages, approvals, step records, chunks; its stored texts
    folder is removed). The spending ledger keeps its cost rows with no chat (no text in them).
 5. **It cannot be the main chat** (`/pin` refuses: keep it first), and a fork of one is temporary too.
 6. **What stays after the delete, on purpose:** the spending ledger (cost, no words); a privacy rule the user stated
@@ -45,6 +52,8 @@ Temporary Chat and Claude has incognito chats: no memory made, not in the histor
 `server/tests/gateway/test_temporary.py`: nothing remembered and the coach not asked (the brain is offered no keeping
 tool; an ordinary chat is), not listed, can't be main, a fork stays temporary, keep makes it ordinary; search never
 finds it by words or meaning until kept; deleted 7 days after its last message with its stored texts while a newer
-one, an ordinary one and the spending stay; the Library skips its files. `test_wiring` checks every `TEMPORARY_NEVER`
-name exists. Terminal `Temporary.test.tsx`, web `App.test.tsx`, SDK `client.test.ts`. 14 server and 11 client
-mutations are all caught.
+one, an ordinary one and the spending stay; the Library skips its files; a reply under way when the deadline passes
+keeps the chat; a fresh fork of an old one gets its full days. `tests/skills/test_learn.py`: its asks never make a
+routine until kept. `tests/library/test_library.py`: a document dropped in one is saved, not kept. `test_wiring` checks every `TEMPORARY_NEVER`
+name exists. Terminal `Temporary.test.tsx` (also a dragged document), web `App.test.tsx` (also a dropped document),
+SDK `client.test.ts`. Server and client mutations are all caught (counts in the PR).

@@ -1727,13 +1727,15 @@ export class GatewayClient {
    */
   async uploadDocument(
     data: Blob | ArrayBuffer | Uint8Array,
-    { name, type }: { name: string; type?: string },
+    { name, type, temporary = false }: { name: string; type?: string; temporary?: boolean },
   ): Promise<DeliveredFile> {
     const headers: Record<string, string> = {
       "content-type": type || "application/octet-stream",
       "x-enzo-file-name": encodeURIComponent(name),
     };
-    const res = await this.#request("POST", "/documents", data, undefined, headers);
+    // In a temporary chat (ADR 0065) the file is saved but never kept in the Library.
+    const path = temporary ? "/documents?temporary=true" : "/documents";
+    const res = await this.#request("POST", path, data, undefined, headers);
     return (await res.json()) as DeliveredFile;
   }
 

@@ -5,6 +5,7 @@ never finds it again (not listed, never indexed), and deletes it days after its 
 "keep" makes it an ordinary chat.
 """
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
@@ -14,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, insert, select, update
 
-from enzo.agent.service import Origin
+from enzo.agent.service import ConversationNotFoundError, Origin
 from enzo.agent.temporary import TEMPORARY_DAYS, TEMPORARY_NOTE, TemporaryChats
 from enzo.brain import Message, ToolChoice, ToolSpec
 from enzo.brain.models import StreamEvent
@@ -164,7 +165,9 @@ async def test_it_is_deleted_days_after_its_last_message(store: Store, tmp_path:
                 update(MessageRow).where(MessageRow.conversation_id == chat).values(created_at=at)
             )
             await conn.execute(
-                update(Conversation).where(Conversation.id == chat).values(created_at=at)
+                update(Conversation)
+                .where(Conversation.id == chat)
+                .values(created_at=at, active_at=at)
             )
         await conn.execute(
             insert(BrainCallRow).values(
@@ -226,3 +229,102 @@ async def test_files_a_temporary_chat_makes_are_not_kept_in_the_library(store: S
     await hook.turn_ended(temp, "final_answer")
     await hook.turn_ended(normal, "final_answer")
     assert kept.chats == [normal]
+
+
+class Held(Recording):
+    """A recording brain whose reply waits until ``go`` is set."""
+
+    def __init__(self, script: Sequence[Message]) -> None:
+        super().__init__(script)
+        self.asked = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def stream(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSpec] = (),
+        tool_choice: ToolChoice = "auto",
+        max_output_tokens: int,
+    ) -> AsyncIterator[StreamEvent]:
+        self.asked.set()
+        await self.go.wait()
+        async for event in super().stream(
+            messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
+        ):
+            yield event
+
+
+async def aged(store: Store, chat: uuid.UUID, days: int) -> None:
+    """Make ``chat`` look as if nothing happened in it for ``days`` days."""
+    at = datetime.now(UTC) - timedelta(days=days)
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            update(MessageRow).where(MessageRow.conversation_id == chat).values(created_at=at)
+        )
+        await conn.execute(
+            update(Conversation).where(Conversation.id == chat).values(created_at=at, active_at=at)
+        )
+
+
+async def test_a_reply_on_its_way_keeps_the_chat(store: Store) -> None:
+    """A message sent just before the deadline: the chat is not deleted under the reply."""
+    chat = await store.create_conversation(temporary=True)
+    await store.save_turn(chat, messages=[Message.user("hi"), Message.assistant("hello")])
+    await aged(store, chat, TEMPORARY_DAYS + 1)
+    brain = Held([Message.assistant("still here")])
+    svc = service(store, brain, t.registry())
+    stream = await svc.send(chat, "one more thing")
+    drained = asyncio.create_task(_drain(stream))
+    await asyncio.wait_for(brain.asked.wait(), 5)
+    await TemporaryChats(store, None).tick(datetime.now(UTC))  # the deadline passes mid-reply
+    brain.go.set()
+    await asyncio.wait_for(drained, 5)
+    await svc.wait_idle(chat)
+    assert await store.conversation(chat) is not None
+    assert [said(m) for m in await store.history(chat)][-1] == "still here"
+    # Kept for the full time again from this turn on.
+    assert await TemporaryChats(store, None).next_due() is not None
+    await TemporaryChats(store, None).tick(datetime.now(UTC) + timedelta(days=TEMPORARY_DAYS - 1))
+    assert await store.conversation(chat) is not None
+
+
+async def test_a_fresh_fork_of_an_old_temporary_chat_is_fresh(store: Store) -> None:
+    """The fork copies old messages, times and all: it still gets its full days."""
+    chat = await store.create_conversation(temporary=True)
+    for text in ("first", "second"):
+        await store.save_turn(chat, messages=[Message.user(text), Message.assistant("ok")])
+    await aged(store, chat, TEMPORARY_DAYS + 1)
+    fork = await store.fork(chat, 1)
+    await TemporaryChats(store, None).tick(datetime.now(UTC))
+    assert await store.conversation(chat) is None  # the old one goes
+    assert await store.conversation(fork) is not None
+    worker = TemporaryChats(store, None)
+    due = await worker.next_due()
+    assert due is not None
+    assert due > datetime.now(UTC) + timedelta(days=TEMPORARY_DAYS - 1)
+
+
+async def _drain(stream: AsyncIterator[object]) -> None:
+    async for _ in stream:
+        pass
+
+
+async def test_a_turn_for_a_chat_that_just_expired_is_refused(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Expiry won the race: the chat was read just before it was deleted. The turn is refused
+    as not found, and the chat is not left claimed."""
+    chat = await store.create_conversation(temporary=True)
+    stale = await store.conversation(chat)
+    assert chat in await store.delete_temporary(datetime.now(UTC) + timedelta(days=1))
+    assert await store.touch_temporary(chat) is False
+
+    async def read_before_the_delete(_id: uuid.UUID) -> object:
+        return stale
+
+    monkeypatch.setattr(store, "conversation", read_before_the_delete)
+    svc = service(store, Recording([]), t.registry())
+    with pytest.raises(ConversationNotFoundError):
+        await svc.send(chat, "hello?")
+    assert not svc.busy(chat)
