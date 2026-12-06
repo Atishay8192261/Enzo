@@ -107,6 +107,16 @@ class ConversationOut(BaseModel):
     pinned: bool = False
 
 
+class ForkIn(_In):
+    #: Keep the first ``turns`` turns (a turn starts at a user message); none: the whole chat.
+    turns: int | None = Field(default=None, ge=1)
+
+
+class ForkOut(BaseModel):
+    id: uuid.UUID
+    title: str | None
+
+
 class MainOut(BaseModel):
     id: uuid.UUID
 
@@ -180,6 +190,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         ]
 
     _main_chat(router)
+    _fork(router)
 
     @router.patch("/{conversation_id}", status_code=204)
     async def rename(conversation_id: uuid.UUID, body: Rename, s: ServiceDep) -> None:
@@ -302,6 +313,24 @@ def _main_chat(router: APIRouter) -> None:
             await s.store.pin(conversation_id)
         except KeyError as exc:  # in the trash
             raise HTTPException(404, "this chat is in the trash") from exc
+
+
+def _fork(router: APIRouter) -> None:
+    @router.post("/{conversation_id}/fork", status_code=201)
+    async def fork(conversation_id: uuid.UUID, body: ForkIn, s: ServiceDep) -> ForkOut:
+        """A copy of this chat up to a message, to try another way from there (EZ-13)."""
+        try:
+            forked = await s.fork(conversation_id, body.turns)
+        except ConversationNotFoundError as exc:
+            raise HTTPException(404, "conversation not found") from exc
+        except TurnInProgressError as exc:
+            raise HTTPException(
+                409, "Enzo is still working in this chat. Stop it, or wait."
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        info = await _require(s, forked)
+        return ForkOut(id=forked, title=info.title)
 
 
 async def _require(s: ConversationService, conversation_id: uuid.UUID) -> ConversationInfo:

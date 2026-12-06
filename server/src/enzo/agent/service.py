@@ -510,6 +510,18 @@ class ConversationService:
         finally:
             self._claimed.discard(conversation_id)
 
+    async def fork(self, conversation_id: uuid.UUID, turns: int | None = None) -> uuid.UUID:
+        """A new chat that starts as this one did up to ``turns`` turns (EZ-13, ADR 0063).
+        Never while a turn runs or waits here: the copy would miss its end."""
+        await self.require(conversation_id)
+        if self.busy(conversation_id):
+            raise TurnInProgressError(str(conversation_id))
+        forked = await self.store.fork(conversation_id, turns)
+        if self.outputs:
+            self.outputs.copy_chat(conversation_id, forked)
+        log.info("chat.forked", extra={"conversation": str(conversation_id), "fork": str(forked)})
+        return forked
+
     async def stop(self, conversation_id: uuid.UUID) -> bool:
         """Ask the running turn to stop (#46), and end what it left running (the browser).
         What already streamed is kept. False: nothing was running."""

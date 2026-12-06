@@ -1,4 +1,4 @@
-import type { AgentEvent, Usage } from "@enzo/sdk";
+import type { AgentEvent, StoredMessage, Usage } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
 import {
   BACK_ONLINE,
@@ -10,6 +10,7 @@ import {
   computerSign,
   describeApproval,
   fileSize,
+  forkPoints,
   formatCost,
   initialState,
   LOST,
@@ -598,6 +599,38 @@ describe("files a reply made (ADR 0038)", () => {
       "4.2 KB",
       "1.3 MB",
     ]);
+  });
+});
+
+describe("forkPoints (EZ-13)", () => {
+  it("lists what the user typed, newest first, counting every turn the gateway counts", () => {
+    const user = (text: string, origin?: "schedule" | "brief"): StoredMessage => ({
+      role: "user",
+      parts: [{ type: "text", text }],
+      ...(origin ? { origin } : {}),
+    });
+    const reply: StoredMessage = { role: "assistant", parts: [{ type: "text", text: "ok" }] };
+    const pictured: StoredMessage = {
+      role: "user",
+      parts: [{ type: "image", width: 4, height: 4 }],
+    };
+    expect(
+      forkPoints([
+        user("plan a trip"),
+        reply,
+        user("daily check", "schedule"),
+        reply,
+        pictured,
+        reply,
+        user(" try again "),
+        reply,
+      ]),
+    ).toEqual([
+      { turns: 4, text: "try again" },
+      { turns: 3, text: "(images only)" },
+      { turns: 1, text: "plan a trip" },
+    ]);
+    expect(forkPoints([])).toEqual([]);
   });
 });
 

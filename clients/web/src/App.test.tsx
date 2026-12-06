@@ -101,7 +101,7 @@ type Client = ChatClient &
   ConnectorsClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation"> &
   VoiceClient &
   UpdateClient;
 
@@ -262,6 +262,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       status,
     })),
     mainChat: vi.fn(async () => "main-chat"),
+    forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",

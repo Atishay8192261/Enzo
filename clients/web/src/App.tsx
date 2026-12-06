@@ -47,6 +47,7 @@ import { Cards } from "./Cards.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { Feed } from "./Feed.tsx";
 import { Files } from "./Files.tsx";
+import { Fork } from "./Fork.tsx";
 import { Goals } from "./Goals.tsx";
 import { Ideas } from "./Ideas.tsx";
 import { Library } from "./Library.tsx";
@@ -120,13 +121,14 @@ const BLANK: Draft = { text: "", attached: [], docs: [] };
 type Change<T> = T | ((before: T) => T);
 
 /** The side panels over the chat. */
-type Panel = "accounts" | "library" | "goals" | "feed" | "ideas";
+type Panel = "accounts" | "library" | "goals" | "feed" | "ideas" | "fork";
 const PANEL_LABEL: Record<Panel, string> = {
   accounts: "Accounts",
   feed: "Feed",
   library: "Library",
   goals: "Goals",
   ideas: "Ideas",
+  fork: "Fork",
 };
 
 /** Waits before opening the live event stream again. */
@@ -158,7 +160,7 @@ export function App({
     SpendingClient &
     FeedClient &
     IdeasClient &
-    Pick<ChatsClient, "mainChat"> &
+    Pick<ChatsClient, "mainChat" | "forkConversation"> &
     VoiceClient &
     UpdateClient;
 }) {
@@ -445,6 +447,20 @@ export function App({
               ⌂
             </span>
           </button>
+          {here && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              onClick={() => setPanel("fork")}
+              aria-label="Fork this chat"
+            >
+              <span className="wide">Fork</span>
+              <span className="narrow" aria-hidden="true">
+                ⑂
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="ghost"
@@ -506,6 +522,16 @@ export function App({
                 // The chat already open is read again (what arrived since shows), with no step back.
                 if (id === here) void openChat(id);
                 else leave(() => openChat(id));
+              }}
+            />
+          )}
+          {panel === "fork" && here && (
+            <Fork
+              client={client}
+              chat={here}
+              onForked={(id) => {
+                setPanel(null);
+                leave(() => openChat(id));
               }}
             />
           )}

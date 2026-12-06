@@ -7,20 +7,28 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from enzo.agent.approvals import ApprovalRequest
+from enzo.agent.history import NEVER_ANSWERED, close_open_calls
 from enzo.brain.models import Message, TextPart
 from enzo.brain.router import CallRecord
 from enzo.compaction import Compaction, Summary
 from enzo.store.schema import (
     ApprovalRow,
+    Base,
     BrainCallRow,
     CompactionRow,
     Conversation,
+    DiscretionRuleRow,
     MessageRow,
     ToolCallRow,
 )
@@ -77,6 +85,8 @@ class ChatSummary:
 TITLE_CHARS = 60
 #: The main chat's name when Enzo makes it.
 MAIN_TITLE = "Main chat"
+#: Added to a forked chat's title (EZ-13).
+FORK_MARK = " (fork)"
 
 
 def title_from(text: str) -> str | None:
@@ -187,6 +197,104 @@ class Store:
                 )
             )
             return found
+
+    async def fork(self, conversation_id: uuid.UUID, turns: int | None = None) -> uuid.UUID:
+        """A new chat holding this one's first ``turns`` turns (all of them when None), exactly as
+        stored, so its next request starts with the same prefix (EZ-13, ADR 0063).
+
+        A turn starts at a user-role message, as compaction counts them (``turn_positions``).
+        Copied with the messages: the summaries made within them, their steps' records (step
+        times) and the chat's own discretion rules (a fork is never less careful). Not copied:
+        brain calls (the spending stays where it happened), approvals and session rules (each
+        chat asks for itself). Calls left open at the cut are closed as "not run".
+        Raises ``KeyError`` for an unknown chat, ``ValueError`` for ``turns`` out of range.
+        """
+        async with self._sessions.begin() as session:
+            # Locked so a turn cannot be saved half-way through the copy.
+            old = await session.get(Conversation, conversation_id, with_for_update=True)
+            if old is None:
+                msg = f"no conversation {conversation_id}"
+                raise KeyError(msg)
+            rows = (
+                await session.execute(
+                    select(MessageRow.seq, MessageRow.role, MessageRow.body)
+                    .where(MessageRow.conversation_id == conversation_id)
+                    .order_by(MessageRow.seq)
+                )
+            ).all()
+            starts = [r.seq for r in rows if r.role == "user"]
+            if turns is not None and not 1 <= turns <= len(starts):
+                msg = f"this chat has {len(starts)} turns: pick 1 to {len(starts)}"
+                raise ValueError(msg)
+            kept = turns if turns is not None else len(starts)
+            cut = starts[turns] if turns is not None and turns < len(starts) else None
+            copied = [r for r in rows if cut is None or r.seq < cut]
+            if not copied:
+                msg = "this chat has nothing to fork yet"
+                raise ValueError(msg)
+            base = old.title or "Chat"
+            new = Conversation(
+                kind=old.kind,
+                title=base if base.endswith(FORK_MARK) else f"{base}{FORK_MARK}",
+                brain=old.brain,
+            )
+            session.add(new)
+            await session.flush()
+            await session.execute(
+                insert(MessageRow).from_select(
+                    ["conversation_id", "seq", "role", "body", "origin", "created_at"],
+                    select(
+                        literal(new.id),
+                        MessageRow.seq,
+                        MessageRow.role,
+                        MessageRow.body,
+                        MessageRow.origin,
+                        MessageRow.created_at,
+                    ).where(
+                        MessageRow.conversation_id == conversation_id,
+                        *([MessageRow.seq < cut] if cut is not None else []),
+                    ),
+                )
+            )
+            closing = close_open_calls(
+                [Message.model_validate(r.body) for r in copied[-1:]], NEVER_ANSWERED
+            )
+            if closing is not None:
+                session.add(
+                    MessageRow(
+                        conversation_id=new.id,
+                        seq=copied[-1].seq + 1,
+                        role=closing.role,
+                        body=closing.model_dump(mode="json"),
+                    )
+                )
+            await _copy(
+                session,
+                CompactionRow,
+                new.id,
+                CompactionRow.conversation_id == conversation_id,
+                CompactionRow.made_turn < kept,
+            )
+            calls = {
+                c.id
+                for r in copied
+                if r.role == "assistant"
+                for c in Message.model_validate(r.body).tool_calls
+            }
+            await _copy(
+                session,
+                ToolCallRow,
+                new.id,
+                ToolCallRow.conversation_id == conversation_id,
+                ToolCallRow.call_id.in_(calls),
+            )
+            await _copy(
+                session,
+                DiscretionRuleRow,
+                new.id,
+                DiscretionRuleRow.conversation_id == conversation_id,
+            )
+            return new.id
 
     async def titles(self, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str | None]:
         """The titles of these chats; a chat in the trash (or gone) is left out."""
@@ -587,6 +695,19 @@ class Store:
                 .order_by(ToolCallRow.id)
             )
             return list(rows)
+
+
+async def _copy(
+    session: AsyncSession, table: type[Base], chat: uuid.UUID, *where: ColumnElement[bool]
+) -> None:
+    """Copy ``table``'s rows matching ``where`` to ``chat``: every column but the id."""
+    columns = [c.name for c in table.__table__.columns if c.name not in {"id", "conversation_id"}]
+    await session.execute(
+        insert(table).from_select(
+            ["conversation_id", *columns],
+            select(literal(chat), *(table.__table__.c[name] for name in columns)).where(*where),
+        )
+    )
 
 
 def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | None) -> BrainCallRow:
