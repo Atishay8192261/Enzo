@@ -133,3 +133,58 @@ async def test_enzos_own_tools_never_reach_the_file(tmp_path: Path) -> None:
     assert out.stop == "final_answer"  # refused before anyone was asked
     assert all("settings folder" in o.result.content for o in out.tool_outcomes)
     assert about.read().text == FRENCH
+
+
+async def test_an_unreadable_file_never_stops_a_chat(store: Store, tmp_path: Path) -> None:
+    # Optional instructions: a file Enzo cannot read is skipped with a reason, never a failed turn.
+    about = About(tmp_path / "about.md")
+    about.path.mkdir()  # unreadable as a file, even for root (a chmod would not stop root)
+    read = about.read()
+    assert read.text == ""
+    assert read.problem is not None
+    assert "cannot read" in read.problem
+    assert about.note() is None
+    with pytest.raises(AboutError, match="cannot read"):  # a save says why, never a 500
+        about.save(FRENCH, seen=None)
+    brain = ScriptedBrain([Message.assistant("Hello.")])
+    svc = service(store, {"m-main": brain})
+    svc.about = about
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        done = events((await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})).text)
+        assert done[-1][1]["text"] == "Hello."
+        shown = await c.get("/about")
+        assert shown.status_code == 200
+        assert "cannot read" in shown.json()["problem"]
+        refused = await c.put("/about", json={"text": FRENCH, "seen": None})
+        assert refused.status_code == 422
+
+
+async def test_an_edit_waits_for_the_next_message_not_a_paused_one(
+    store: Store, tmp_path: Path
+) -> None:
+    # An approval continues the same turn: same instructions, same prefix (Claude's thinking
+    # is bound to it). The edit applies from the user's next message.
+    email = ToolCall(id="c-about-2", name="send_email", arguments_json='{"value": "hi bob"}')
+    replies = [Message.assistant(tool_calls=(email,)), Message.assistant("sent")]
+    brain = ScriptedBrain([*replies, Message.assistant("Bonjour.")])
+    svc = service(store, {"m-main": brain})
+    svc.about = About(tmp_path / "about.md")
+    first = svc.about.save("Answer in English.", seen=None)
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        got = events(
+            (await c.post(f"/conversations/{cid}/turns", json={"message": "email bob"})).text
+        )
+        (card,) = [d for k, d in got if k == "approval_needed"]
+        r = await c.put("/about", json={"text": FRENCH, "seen": first.seen})
+        assert r.status_code == 200
+        await c.post(f"/conversations/{cid}/approvals/{card['id']}", json={"approved": True})
+        await c.post(f"/conversations/{cid}/resume")
+        await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})
+    started, resumed, after = (
+        [m for m in call.messages if m.role == "system"] for call in brain.calls
+    )
+    assert resumed == started
+    assert not any(FRENCH in said(m) for m in resumed)
+    assert any(FRENCH in said(m) for m in after)

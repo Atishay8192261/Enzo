@@ -35,6 +35,13 @@ persona, which waits for Atishay.
    (ADR 0050), so a web page or a document cannot rewrite the user's instructions (tested with `read_document` and a
    `run_command` that writes to it).
 7. **The setup's last screen** offers it: "Tell Enzo once how you like answers: /about edit".
+8. **One turn, one set of instructions:** each chat's developer message is kept when its turn starts, and a resume
+   (after an approval) reuses it, so an edit made while a card waits applies from the next message and Claude's
+   thinking keeps its prefix. After a restart the snapshot is gone and a resume reads the file as it is then.
+9. **Never in the way:** a file Enzo cannot read (permissions, a folder in its place) is skipped with a reason in
+   `/about` and the log; a chat never fails over it, and a save says why (422) instead of a 500.
+10. **Private like the user's words:** the outbound check (ADR 0029) reads About you with the chat's own messages, so
+    a name or address in it ("my daughter Ffion") makes a search or send that carries it ask first.
 
 ## Considered
 

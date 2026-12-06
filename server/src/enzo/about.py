@@ -52,16 +52,18 @@ class About:
             raw = self.path.read_bytes()
         except FileNotFoundError:
             return AboutText(text="", seen=None, problem=None)
+        except OSError as exc:  # optional: a file Enzo cannot read is skipped, never a failed turn
+            return AboutText(text="", seen=None, problem=_unreadable(self.path, exc))
         text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
         return AboutText(text=text, seen=_hash(raw), problem=_problem(text))
 
     def note(self) -> str | None:
         """For the developer message: the instructions, or None (none, or not sendable)."""
         about = self.read()
-        if not about.text:
-            return None
         if about.problem:
             log.warning("about.not_sent", extra={"reason": about.problem})
+            return None
+        if not about.text:
             return None
         return (
             "The user's standing instructions about themselves and how they like answers, in "
@@ -81,7 +83,12 @@ class About:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text + "\n" if text else "")
         # Checked right before the replace: an editor's save that landed meanwhile is kept.
-        if _digest(self.path) != seen:
+        try:
+            now = _digest(self.path)
+        except OSError as exc:
+            Path(tmp).unlink()
+            raise AboutError(_unreadable(self.path, exc)) from exc
+        if now != seen:
             Path(tmp).unlink()
             msg = "About you changed after you opened it; nothing was saved"
             raise AboutChangedError(msg)
@@ -109,8 +116,16 @@ def _problem(text: str) -> str | None:
     return None
 
 
+def _unreadable(path: Path, exc: OSError) -> str:
+    why = exc.strerror or type(exc).__name__
+    return f"Enzo cannot read {path} ({why}); fix its permissions or remove it"
+
+
 def _digest(path: Path) -> str | None:
-    return _hash(path.read_bytes()) if path.is_file() else None
+    try:
+        return _hash(path.read_bytes())
+    except FileNotFoundError:
+        return None
 
 
 def _hash(raw: bytes) -> str:
