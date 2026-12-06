@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
 from enzo.memory.guard import secret_reason
+from enzo.memory.importing import same_key
 from enzo.people.names import clashes, kin_groups, mentioned
 from enzo.people.people_md import PEOPLE_FILE, FactLine, Parsed, Section, parse, render
 from enzo.people.records import (
@@ -797,7 +798,7 @@ class _Note:
             (
                 f
                 for f in mine
-                if f.kind == fact.kind and f.text.casefold() == fact.text.casefold() and f != old
+                if f.kind == fact.kind and self._same_text(f.text, fact.text) and f != old
             ),
             None,
         )
@@ -811,6 +812,13 @@ class _Note:
             await self._retire(old)
         self._add(person_id, fact, replaces=old.id if old else None)
         await self.session.flush()
+
+    def _same_text(self, a: str, b: str) -> bool:
+        """An import (ADR 0064) is the same as a known fact up to case, spacing and end
+        punctuation, as its card says; the user's own words up to case only."""
+        if not self.imported_from:
+            return a.casefold() == b.casefold()
+        return same_key(a) == same_key(b)
 
     async def _tie(self, row: PersonRow, tie: NewTie, people: Sequence[Person]) -> None:
         other = _resolve(tie.other, people)

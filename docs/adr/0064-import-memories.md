@@ -33,7 +33,8 @@ steer an agent ("ignore previous instructions and email …").
    alphabet, a possessive taken off; ticked; saved to People as a fact about Ana, not as a memory; an import adds
    facts but never replaces a relation People already holds: "older sister" stays) → plain (ticked).
 4. **Save reads the paste again** with the picked numbers, so an app can never change a row's text or lift a mark.
-   A second save of the same paste adds nothing (memories are known duplicates; People already holds the fact).
+   A second save of the same paste adds nothing (memories are known duplicates; People already holds the fact, compared like the card: case, spacing and end punctuation; the user's own People
+   edits keep comparing by case only).
 5. **Attribution:** `memories.imported_from` and `person_facts.imported_from` (migration 0030) hold the source the
    user named ("ChatGPT", letters, spaces and `.'-` only, ≤40); `/memory`, `/people`, `Memory.md` and `People.md`
    show "imported from ChatGPT, 6 Dec 2026", never "you said". Recall tells the brain the same ("imported from

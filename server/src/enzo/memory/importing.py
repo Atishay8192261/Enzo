@@ -59,7 +59,8 @@ _PERSON = re.compile(
     r"(?i:\b(?:my|the user's|user's|their|his|her)\s+"
     r"(?:(?:little|big|older|younger|elder|twin|best)[\s-]+)?"
     r"(?P<relation>[a-zé]+(?:-in-law)?))\s*,?\s+"
-    r"(?P<name>[^\W\d_][\w'\u2019-]*(?:\s[^\W\d_][\w'\u2019-]*)?)",  # caps: in _person
+    # Looked at, never consumed: a lowercase "and my" must not swallow the next "my brother".
+    r"(?=(?P<name>[^\W\d_][\w'\u2019-]*(?:\s[^\W\d_][\w'\u2019-]*)?))",  # caps: _person
 )
 _POSSESSIVE = re.compile(r"['\u2019]s?$")
 #: Words of an order to an assistant, not a fact about the user: never taken from a paste.
@@ -106,14 +107,14 @@ def candidates(paste: str, known: Iterable[Fact] = ()) -> list[Candidate]:
     if len(paste.encode()) > MAX_BYTES:
         msg = f"That is more than {MAX_BYTES // 1000} KB: paste the list of facts only."
         raise ImportTooLargeError(msg)
-    seen = {_same(f.text): f.id for f in known}
+    seen = {same_key(f.text): f.id for f in known}
     earlier: dict[str, int] = {}
     out: list[Candidate] = []
     for line in _lines(paste):
         n = len(out) + 1
         text, learned = _date_of(line)
         text = _short(text)
-        key = _same(text)
+        key = same_key(text)
         out.append(_mark(n, text, learned, seen.get(key), earlier.get(key)))
         earlier.setdefault(key, n)
         if len(out) == MAX_LINES:
@@ -143,7 +144,7 @@ def _short(text: str) -> str:
     return text[: MAX_CHARS - 1].rsplit(" ", 1)[0] + "…"
 
 
-def _same(text: str) -> str:
+def same_key(text: str) -> str:
     """Two lines are the same up to case, spacing and end punctuation ("$1.50" is not "$150")."""
     return " ".join(text.casefold().split()).rstrip(".!?;:, ")
 
