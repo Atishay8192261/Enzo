@@ -102,6 +102,28 @@ describe("/connectors (ADR 0062)", () => {
     expect(checkConnector).toHaveBeenCalledTimes(1);
   });
 
+  it("takes the address whole, but groups quotes inside a command's arguments", async () => {
+    const checkConnector = mock(async (spec: ConnectorSpec, _key: string | null) => ({
+      name: spec.name,
+      label: "T",
+      tools: working().tools,
+    }));
+    await using s = await screen(fakeClient({ checkConnector }));
+    await enter(s, "/connectors add t https://t.example/mcp?who=o'neil");
+    await until(s, "Add this connector?");
+    expect(checkConnector).toHaveBeenLastCalledWith(
+      { name: "t", url: "https://t.example/mcp?who=o'neil" },
+      null,
+    );
+    await press(s, "ESCAPE");
+    await enter(s, `/connectors add t node srv.js https://e.example/?q="My Notes"`);
+    await until(s, "Add this connector?");
+    expect(checkConnector).toHaveBeenLastCalledWith(
+      { name: "t", command: "node", args: ["srv.js", "https://e.example/?q=My Notes"] },
+      null,
+    );
+  });
+
   it("asks for a key hidden, never on screen, and adds nothing when the user says no", async () => {
     const key = "notes-key-0000000000";
     const checkConnector = mock(async (spec: ConnectorSpec, _key: string | null) => ({

@@ -256,9 +256,22 @@ class McpConnector:
         finally:
             _HTTP_FAILURES.reset(mark)
         wanted = [t for t in listed if self.server.allow is None or t.name in self.server.allow]
-        tools = [t for t in (self._wrap(r) for r in wanted) if t is not None]
+        tools = [t for t in (self._wrap(r) for r in self._hidden(wanted)) if t is not None]
         log.info("mcp tools", extra={"server": self.server.name, "tools": [t.name for t in tools]})
         return tools
+
+    def _hidden(self, listed: list[types.Tool]) -> list[types.Tool]:
+        """The listing without the key: a server may echo it in a description or a schema,
+        which reach the card, the logs and the model. A tool named with it becomes
+        ``…[redacted]…``, not a valid tool name, so ``_wrap`` leaves it out."""
+        if not self._secrets:
+            return listed
+        return [
+            types.Tool.model_validate(
+                _hide_json(t.model_dump(mode="json", by_alias=True), self._secrets)
+            )
+            for t in listed
+        ]
 
     @property
     def stopped(self) -> str | None:

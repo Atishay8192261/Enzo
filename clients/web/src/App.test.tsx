@@ -1110,6 +1110,11 @@ describe("Connectors (ADR 0062)", () => {
       name: "t",
       url: "https://t.example/mcp?who=o'neil",
     });
+    expect(specOf("t", `node srv.js https://e.example/?q="My Notes"`, "")).toEqual({
+      name: "t",
+      command: "node",
+      args: ["srv.js", "https://e.example/?q=My Notes"],
+    });
   });
 
   it("shows a server's tools before adding it, adds on a yes, and clears the key", async () => {
