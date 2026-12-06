@@ -317,7 +317,7 @@ class McpConnector:
         if self._secrets:  # a server that echoes its own key: the key stays in the vault
             text = _hide(text, self._secrets)
             if data is not None:
-                data = json.loads(_hide(json.dumps(data), self._secrets))
+                data = _hide_json(data, self._secrets)
         return McpResult(text=text, data=data)
 
     def _explained(self, message: str, name: str, arguments: dict[str, Any]) -> str:
@@ -474,6 +474,18 @@ def _hide(text: str, secrets: Sequence[str]) -> str:
     for secret in secrets:
         text = text.replace(secret, "[redacted]")
     return text
+
+
+def _hide_json(value: JsonValue, secrets: Sequence[str]) -> JsonValue:
+    """``_hide`` on every string (keys too) of structured data; numbers and the rest stay as they
+    are, so the data stays valid JSON."""
+    if isinstance(value, str):
+        return _hide(value, secrets)
+    if isinstance(value, list):
+        return [_hide_json(v, secrets) for v in value]
+    if isinstance(value, dict):
+        return {_hide(k, secrets): _hide_json(v, secrets) for k, v in value.items()}
+    return value
 
 
 async def _marked_read_only(client: Client, name: str) -> bool:

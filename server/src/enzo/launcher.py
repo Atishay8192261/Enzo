@@ -256,6 +256,23 @@ def _alive(pid: int) -> bool:
         return False
 
 
+def listener_is_mine(port: int) -> bool:
+    """A process of this user listens on ``port``. /healthz answers whoever asks, so before a
+    secret goes to the port (the gateway token), check that no other user's program holds it."""
+    me = os.getuid()
+    for process in psutil.process_iter(["uids"]):
+        try:
+            uids = process.info["uids"]
+            if uids is None or uids.real != me:
+                continue
+            listening = process.net_connections(kind="inet")
+        except (psutil.Error, OSError):
+            continue
+        if any(c.status == psutil.CONN_LISTEN and c.laddr.port == port for c in listening):
+            return True
+    return False
+
+
 def port_taken(port: int) -> bool:
     with socket.socket() as probe:
         return probe.connect_ex(("127.0.0.1", port)) == 0

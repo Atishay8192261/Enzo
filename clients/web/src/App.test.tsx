@@ -1106,6 +1106,10 @@ describe("Connectors (ADR 0062)", () => {
       args: ["/Users/me/My Notes/srv.js"],
     });
     expect(() => specOf("fs", `node "/Users/me/My Notes`, "")).toThrow("quote is not closed");
+    expect(specOf("t", "https://t.example/mcp?who=o'neil", "")).toEqual({
+      name: "t",
+      url: "https://t.example/mcp?who=o'neil",
+    });
   });
 
   it("shows a server's tools before adding it, adds on a yes, and clears the key", async () => {

@@ -806,6 +806,9 @@ def _check_connectors() -> list[tuple[str, str]]:
         return []
     base = launcher.url_for(cfg.port)
     token = cfg.api_token.get_secret_value() if cfg.api_token else None
+    if token and not launcher.listener_is_mine(cfg.port):
+        why = f"what answers on port {cfg.port} is not one of your programs; the token was not sent"
+        return [(BAD, f"Connectors: not checked ({why})")]
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         listed = httpx2.get(f"{base}/connectors", headers=headers, timeout=2.0)

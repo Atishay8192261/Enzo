@@ -492,7 +492,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   fingerprint), so they are listed by hand; `test_wiring` checks every toolbox of the running app is reserved.
   An exception raised inside an MCP `Client` session (`async with`) leaves it as an ExceptionGroup ("could not reach"):
   decide inside, raise after it closes. `Tool.pin` (the installation id) is part of the approval id; a check bumps
-  nothing but an add/remove bumps `_generation`, so a slow check never reinstalls a removed server.
+  nothing but an add/remove bumps `_generation`, so a slow check never reinstalls a removed server. `/healthz` answers
+  anyone: check `launcher.listener_is_mine(port)` before sending the gateway token (the terminal app does not yet).
+  Terminal commands with `exact: true` get the typed text (quotes, double spaces), not re-joined words.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 

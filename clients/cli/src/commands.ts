@@ -255,6 +255,8 @@ interface Command {
   hidden?: true;
   /** With `args: 1`, the rest of the line is the argument (a name with spaces). */
   rest?: true;
+  /** With `rest`, that text exactly as typed (spaces inside quotes kept), not re-joined words. */
+  exact?: true;
   run(ctx: CommandContext, arg: string): Reply | Promise<Reply>;
 }
 
@@ -808,6 +810,7 @@ export const COMMANDS: Record<string, Command> = {
     args: 1,
     optional: true,
     rest: true,
+    exact: true,
     async run(ctx, arg) {
       // Quote-aware: a command's path or argument may hold spaces ("~/My Notes").
       const words = commandWords(arg);
@@ -1069,7 +1072,9 @@ export async function runCommand(line: string, ctx: CommandContext): Promise<Rep
   const joined = args.join(" ");
   if (command.rest) {
     if (!joined && !command.optional) return error(`Usage: ${command.usage}`);
-    return safely(() => command.run(ctx, joined));
+    // `exact`: the words as typed (a quoted path keeps its spaces), not re-joined.
+    const text = command.exact ? line.trim().slice(name.length).trim() : joined;
+    return safely(() => command.run(ctx, text));
   }
   const allowed = command.also?.includes(joined) ?? false;
   const count = command.optional && args.length === 0 ? command.args : args.length;

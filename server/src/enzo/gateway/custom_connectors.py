@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, params
+from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, Field, SecretStr
 
 from enzo.connectors.custom import (
@@ -215,6 +216,10 @@ class UserConnectors:
             self._registry.check_group(name, tools)
         except ValueError as exc:
             msg = f"its tools can't be used: {str(exc)[:300]}"
+            raise CustomError(msg) from exc
+        except SchemaError as exc:  # not a ValueError: the schema itself is not JSON Schema
+            why = exc.message[:200]
+            msg = f"its tools can't be used: a tool's arguments are described wrongly ({why})"
             raise CustomError(msg) from exc
 
 
