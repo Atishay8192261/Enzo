@@ -33,12 +33,16 @@ class Fact:
     conversation_id: uuid.UUID | None
     #: The user wrote or changed it in Memory.md by hand (spec §11.2).
     edited_by_hand: bool = False
+    #: The assistant the user imported it from ("ChatGPT"), ADR 0064.
+    imported_from: str | None = None
 
 
 def provenance(fact: Fact) -> str:
     """Where a memory came from, in words: "you said, 20 Nov 2026, in “Trip to NYC”"."""
     if fact.edited_by_hand:
         who = "edited by hand in Memory.md"
+    elif fact.imported_from:
+        who = f"imported from {fact.imported_from}"
     else:
         who = "you said" if fact.said_by == "user" else "Enzo inferred"
     parts = [who, f"{fact.learned_at:%-d %b %Y}"]

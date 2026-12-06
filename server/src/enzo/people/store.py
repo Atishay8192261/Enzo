@@ -195,6 +195,7 @@ class People:
         ties: Sequence[NewTie] = (),
         said_by: SaidBy = "user",
         today: date | None = None,
+        imported_from: str | None = None,
     ) -> Noted:
         """Add someone, or add to and correct what Enzo knows about them."""
         name = _words(name, "A name needs words.") if name is not None else None
@@ -205,7 +206,7 @@ class People:
         async with self._lock:
             await self._read_back()
             async with self._sessions.begin() as session:
-                done = await _Note(session, said_by, today).run(
+                done = await _Note(session, said_by, today, imported_from).run(
                     person, name, relation, aliases, birthday, facts, ties
                 )
             log.info(
@@ -564,6 +565,7 @@ def _fact(row: PersonFactRow, chat: str | None, names: dict[int, str]) -> Person
         chat=chat,
         conversation_id=row.conversation_id,
         edited_by_hand=row.turn_id == HAND_EDIT,
+        imported_from=row.imported_from,
         other_id=row.other_id,
         other_name=names.get(row.other_id) if row.other_id is not None else None,
         holder_name=names.get(row.person_id),
@@ -650,10 +652,17 @@ class _Done:
 class _Note:
     """One call's changes, in one transaction: all of it or none."""
 
-    def __init__(self, session: AsyncSession, said_by: SaidBy, today: date | None) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        said_by: SaidBy,
+        today: date | None,
+        imported_from: str | None = None,
+    ) -> None:
         self.session = session
         self.said_by = said_by
         self.today = today
+        self.imported_from = imported_from
         self.done = _Done()
         self._new: list[PersonFactRow] = []
 
@@ -856,6 +865,7 @@ class _Note:
             year=birthday.year if birthday else None,
             said_by=self.said_by,
             happened_on=fact.happened_on,
+            imported_from=self.imported_from,
             replaces=replaces,
             conversation_id=current_conversation(),
             turn_id=turn_var.get(),

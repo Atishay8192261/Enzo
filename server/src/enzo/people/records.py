@@ -114,6 +114,8 @@ class PersonFact:
     conversation_id: uuid.UUID | None
     #: The user wrote or changed it in People.md by hand (spec §11.2).
     edited_by_hand: bool = False
+    #: Imported from another assistant (ADR 0064): its name.
+    imported_from: str | None = None
     #: A tie: the other person, by number and name; and the name of the one who holds it.
     other_id: int | None = None
     other_name: str | None = None
@@ -131,6 +133,8 @@ def provenance(fact: PersonFact) -> str:
     """Where a fact came from, in words: "you said, 20 Nov 2026, in “Gift ideas”"."""
     if fact.edited_by_hand:
         who = "edited by hand in People.md"
+    elif fact.imported_from:
+        who = f"imported from {fact.imported_from}"
     else:
         who = "you said" if fact.said_by == "user" else "Enzo inferred"
     parts = [who, f"{fact.learned_at:%-d %b %Y}"]

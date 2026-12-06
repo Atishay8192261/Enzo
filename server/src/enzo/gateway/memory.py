@@ -1,15 +1,30 @@
 """``/memory``: what Enzo remembers, with where each fact came from, and forgetting one (§15.2)."""
 
+import logging
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, params, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from enzo.agent.service import ConversationService
 from enzo.gateway.conversations import ServiceDep
 from enzo.memory import Fact, Memory, MemoryRefusedError, provenance
+from enzo.memory.importing import (
+    HIDDEN,
+    MAX_BYTES,
+    PROMPT,
+    Candidate,
+    ImportTooLargeError,
+    candidates,
+)
 from enzo.paths import shown
+from enzo.people.records import PeopleRefusedError
+from enzo.people.store import NewFact
 from enzo.semantic import status_line
+
+log = logging.getLogger("enzo.gateway.memory")
 
 
 class MemoryOut(BaseModel):
@@ -35,6 +50,41 @@ class MemoryListOut(BaseModel):
     search: str | None = None
 
 
+class ImportIn(BaseModel):
+    """A paste from another assistant (ADR 0064): only read, never followed."""
+
+    #: Which assistant it came from, as the user named it: "ChatGPT".
+    source: str = Field(min_length=1, max_length=40, pattern=r"^[\w .'-]+$")
+    paste: str = Field(min_length=1, max_length=MAX_BYTES)
+
+
+class ImportRow(BaseModel):
+    n: int
+    text: str
+    kind: str
+    mark: Literal["secret", "duplicate", "person", "instruction"] | None
+    note: str | None
+    checked: bool
+    learned: str | None
+
+
+class ImportCard(BaseModel):
+    rows: list[ImportRow]
+
+
+class SaveImportIn(ImportIn):
+    #: The rows the user ticked, by number.
+    picked: list[int] = Field(max_length=1000)
+
+
+class ImportedOut(BaseModel):
+    #: Saved as memories, and as facts about people.
+    memories: int
+    people: int
+    #: Rows not saved, in words ("line 4: a secret").
+    skipped: list[str]
+
+
 def memory_routes(auth: params.Depends) -> APIRouter:
     router = APIRouter(prefix="/memory", dependencies=[auth])
 
@@ -46,6 +96,23 @@ def memory_routes(auth: params.Depends) -> APIRouter:
             file=shown(memory.file) if memory.file else None,
             search=status_line(await s.index.status()) if s.index else None,
         )
+
+    @router.get("/import")
+    async def import_prompt() -> dict[str, str]:
+        """What to ask the other assistant."""
+        return {"prompt": PROMPT}
+
+    @router.post("/import")
+    async def import_card(body: ImportIn, s: ServiceDep) -> ImportCard:
+        """The card: each line of the paste with its mark. Nothing is saved."""
+        rows = await _rows(body.paste, _memory(s.memory))
+        return ImportCard(rows=[_row(r) for r in rows])
+
+    @router.post("/import/save")
+    async def import_save(body: SaveImportIn, s: ServiceDep) -> ImportedOut:
+        """Save the ticked rows, read again from the same paste (so nothing the app sends can
+        change a row): never a secret, never twice."""
+        return await _save(body, s)
 
     @router.delete("/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def forget(memory_id: int, s: ServiceDep) -> None:
@@ -76,3 +143,60 @@ def _out(f: Fact) -> MemoryOut:
         conversation_id=f.conversation_id,
         source=provenance(f),
     )
+
+
+async def _rows(paste: str, memory: Memory) -> list[Candidate]:
+    try:
+        return candidates(paste, await memory.all())
+    except ImportTooLargeError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+
+
+def _row(r: Candidate) -> ImportRow:
+    return ImportRow(
+        n=r.n,
+        text=HIDDEN if r.mark == "secret" else r.text,  # the user has it: never sent back
+        kind=r.kind,
+        mark=r.mark,
+        note=r.note,
+        checked=r.checked,
+        learned=r.learned,
+    )
+
+
+async def _save(body: SaveImportIn, s: ConversationService) -> ImportedOut:
+    memory = _memory(s.memory)
+    rows = await _rows(body.paste, memory)  # duplicates of what is saved now are known again
+    picked = set(body.picked)
+    saved: set[int] = set()
+    out = ImportedOut(memories=0, people=0, skipped=[])
+    for row in rows:
+        if row.n not in picked:
+            continue
+        never = row.mark in ("secret", "instruction")  # a paste never gives Enzo orders
+        if never or row.memory is not None or row.same_as in saved:
+            out.skipped.append(f"line {row.n}: {row.note}")
+            continue
+        try:
+            if row.mark == "person" and row.person and s.people is not None:
+                noted = await s.people.note(
+                    name=row.person,
+                    relation=row.relation,
+                    facts=[NewFact("other", row.text)],
+                    imported_from=body.source.strip(),
+                )
+                if not noted.added:
+                    out.skipped.append(f"line {row.n}: People already has this")
+                    continue
+                out.people += 1
+            else:
+                await memory.remember(row.text, kind=row.kind, imported_from=body.source.strip())
+                out.memories += 1
+            saved.add(row.n)
+        except (MemoryRefusedError, PeopleRefusedError) as exc:
+            out.skipped.append(f"line {row.n}: {exc}")
+    log.info(
+        "memory.imported",
+        extra={"memories": out.memories, "people": out.people, "skipped": len(out.skipped)},
+    )
+    return out
