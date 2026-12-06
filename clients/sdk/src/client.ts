@@ -111,6 +111,30 @@ export interface MemoryList {
   search?: string | null;
 }
 
+/** One line of a paste from another assistant, as the import card shows it (ADR 0064). */
+export interface ImportRow {
+  /** Its number on the card, from 1: what `saveImport` picks by. */
+  n: number;
+  text: string;
+  kind: Remembered["kind"];
+  /** secret: never saved; instruction: an order, never followed or saved; duplicate: Enzo
+   * has it already, or an earlier line does; person: goes to People. */
+  mark: "secret" | "duplicate" | "person" | "instruction" | null;
+  /** The mark in words: "goes to People: Ana (sister)". */
+  note: string | null;
+  /** Ticked when the card opens. */
+  checked: boolean;
+  /** The date the other assistant gave ("2025-03-02"). */
+  learned: string | null;
+}
+
+/** What an import saved, and why each skipped row was skipped. */
+export interface Imported {
+  memories: number;
+  people: number;
+  skipped: string[];
+}
+
 /** The daily brief now (ADR 0053): today's calendar, unread email, what is due, goals, birthdays. */
 export interface BriefNow {
   /** "Fri 5 Dec: 3 events, 4 unread emails." */
@@ -1296,6 +1320,29 @@ export class GatewayClient {
   /** Everything Enzo remembers, newest first. */
   memories(): Promise<MemoryList> {
     return this.#json("GET", "/memory") as Promise<MemoryList>;
+  }
+
+  /** What to ask another assistant (ChatGPT, Claude, Gemini) so its answer can be imported. */
+  async importPrompt(): Promise<string> {
+    const { prompt } = (await this.#json("GET", "/memory/import")) as { prompt: string };
+    return prompt;
+  }
+
+  /** Reads a pasted answer into a card of rows to tick. Saves nothing. */
+  async readImport(source: string, paste: string): Promise<ImportRow[]> {
+    const { rows } = (await this.#json("POST", "/memory/import", { source, paste })) as {
+      rows: ImportRow[];
+    };
+    return rows;
+  }
+
+  /** Saves the picked rows of the same paste (read again by Enzo: a row can't be changed). */
+  saveImport(source: string, paste: string, picked: number[]): Promise<Imported> {
+    return this.#json("POST", "/memory/import/save", {
+      source,
+      paste,
+      picked,
+    }) as Promise<Imported>;
   }
 
   /** Forgets a memory for good, with its earlier versions. */

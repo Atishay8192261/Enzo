@@ -388,6 +388,35 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("asks for the import prompt, reads a paste and saves the picked rows (ADR 0064)", async () => {
+    const seen: Seen[] = [];
+    const row = {
+      n: 1,
+      text: "Likes tea",
+      kind: "preference",
+      mark: null,
+      note: null,
+      checked: true,
+      learned: null,
+    };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url, init) => {
+        if (init.method === "GET") return Response.json({ prompt: "List everything" });
+        if (url.endsWith("/save")) return Response.json({ memories: 1, people: 0, skipped: [] });
+        return Response.json({ rows: [row] });
+      }, seen),
+    });
+    expect(await client.importPrompt()).toBe("List everything");
+    expect(await client.readImport("ChatGPT", "- Likes tea")).toEqual([row]);
+    expect((await client.saveImport("ChatGPT", "- Likes tea", [1])).memories).toBe(1);
+    expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
+      "GET http://enzo/memory/import ",
+      'POST http://enzo/memory/import {"source":"ChatGPT","paste":"- Likes tea"}',
+      'POST http://enzo/memory/import/save {"source":"ChatGPT","paste":"- Likes tea","picked":[1]}',
+    ]);
+  });
+
   it("handles empty 204 replies", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",

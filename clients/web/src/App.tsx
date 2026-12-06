@@ -16,6 +16,7 @@ import {
   type GoalsClient,
   type IdeasClient,
   type ImagesClient,
+  type ImportClient,
   isDocument,
   type LibraryClient,
   type MediaClient,
@@ -50,6 +51,7 @@ import { Files } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
 import { Goals } from "./Goals.tsx";
 import { Ideas } from "./Ideas.tsx";
+import { ImportMemories } from "./Import.tsx";
 import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
@@ -157,6 +159,7 @@ export function App({
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ImportClient &
     SpendingClient &
     FeedClient &
     IdeasClient &
@@ -507,6 +510,7 @@ export function App({
               <Accounts client={client} onChange={() => void refreshBrains()} />
               <About client={client} />
               <Connectors client={client} />
+              <ImportMemories client={client} />
               <Spending client={client} />
               <Media client={client} />
               <Projects client={client} />
