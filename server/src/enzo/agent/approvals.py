@@ -46,7 +46,7 @@ class ApprovalRequest:
     always: str | None = None
 
 
-def approval_request(
+def approval_request(  # noqa: PLR0913 - one card's parts, the extras keyword-only
     call: ToolCall,
     args: BaseModel,
     summary: str | None = None,
@@ -55,11 +55,14 @@ def approval_request(
     privacy: Sequence[str] = (),
     session: SessionRule | None = None,
     always: str | None = None,
+    pin: str | None = None,
 ) -> ApprovalRequest:
+    """``pin``: the connector installation the call goes to (ADR 0062), part of the id."""
     arguments = args.model_dump(mode="json")
-    canonical = json.dumps(
-        {"call": call.id, "tool": call.name, "arguments": arguments}, sort_keys=True
-    )
+    exact: dict[str, Any] = {"call": call.id, "tool": call.name, "arguments": arguments}
+    if pin is not None:
+        exact["pin"] = pin
+    canonical = json.dumps(exact, sort_keys=True)
     digest = hashlib.sha256(canonical.encode()).hexdigest()[:32]
     return ApprovalRequest(
         id=f"appr_{digest}",

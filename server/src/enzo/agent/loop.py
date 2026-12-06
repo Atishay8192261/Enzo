@@ -548,7 +548,14 @@ async def _ask_for(
     if verdict.lines:
         rule, always = None, "it includes a private detail"
     request = approval_request(
-        call, args, summary, detail, privacy=verdict.lines, session=rule, always=always
+        call,
+        args,
+        summary,
+        detail,
+        privacy=verdict.lines,
+        session=rule,
+        always=always,
+        pin=tool.pin,
     )
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
 

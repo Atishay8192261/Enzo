@@ -183,6 +183,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None
     #: Why a call of this tool asks every time ("deletes"), when it has no session rule.
     always_asks: str | None = None
+    #: Which installation of a connector this tool calls: an approval names it, so a decision
+    #: never carries over to a server put in its place (ADR 0062). None: not a connector.
+    pin: str | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -287,6 +290,14 @@ class ToolRegistry:
 
     def replace_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
         """Swap a group's tools at once (a connector connected, reconnected or disconnected)."""
+        self._tools = self._staged(group, tools)
+
+    def check_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
+        """Raise ``ValueError`` if ``replace_group`` would (a clash, a repeated name, a bad
+        schema), changing nothing."""
+        self._staged(group, tools)
+
+    def _staged(self, group: str, tools: Iterable[Tool[Any, Any]]) -> dict[str, Tool[Any, Any]]:
         incoming = [dataclasses.replace(t, group=group, toolbox=t.toolbox or group) for t in tools]
         kept = {n: t for n, t in self._tools.items() if t.group != group}
         clash = sorted(t.name for t in incoming if t.name in kept)
@@ -296,7 +307,7 @@ class ToolRegistry:
         staged = ToolRegistry(kept.values())
         for t in incoming:
             staged.register(t)
-        self._tools = staged._tools
+        return staged._tools
 
     def swap(self, t: Tool[Any, Any]) -> None:
         """Put ``t`` in place of the tool with its name (the user's playbooks changed, ADR 0050),

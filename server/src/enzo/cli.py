@@ -801,27 +801,44 @@ def _check_gateway() -> tuple[str, str]:
 
 def _check_connectors() -> list[tuple[str, str]]:
     """The user's own MCP servers (ADR 0062), each connected and listed again (§8.2)."""
-    port = Settings().port
-    if launcher.health(port) is None:
+    cfg = Settings()
+    if launcher.health(cfg.port) is None:
         return []
-    base = launcher.url_for(port)
+    base = launcher.url_for(cfg.port)
+    token = cfg.api_token.get_secret_value() if cfg.api_token else None
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        names = [r["name"] for r in httpx2.get(f"{base}/connectors", timeout=2.0).json()]
+        listed = httpx2.get(f"{base}/connectors", headers=headers, timeout=2.0)
+        if listed.status_code != httpx2.codes.OK:
+            return [(BAD, f"Connectors: could not list them ({_detail(listed)})")]
+        names = [r["name"] for r in listed.json()]
     except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         return []
     out: list[tuple[str, str]] = []
     for name in names:
         try:
-            row = httpx2.post(f"{base}/connectors/{name}/check", timeout=30.0).json()
+            checked = httpx2.post(f"{base}/connectors/{name}/check", headers=headers, timeout=30.0)
+            row = checked.json() if checked.status_code == httpx2.codes.OK else None
         except (httpx2.HTTPError, ValueError) as exc:
             out.append((BAD, f"Connector {name}: could not check ({type(exc).__name__})"))
             continue
-        if row.get("state") == "working":
+        if row is None:
+            out.append((BAD, f"Connector {name}: could not check ({_detail(checked)})"))
+        elif row.get("state") == "working":
             out.append((OK, f"Connector {name}: working · {len(row.get('tools', []))} tools"))
         else:
             why = row.get("detail") or row.get("state")
             out.append((BAD, f"Connector {name}: {why}. Fix it, then: /connectors check {name}"))
     return out
+
+
+def _detail(response: httpx2.Response) -> str:
+    """The gateway's own words for a refusal, else its status code."""
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    return str(detail) if isinstance(detail, str) else f"HTTP {response.status_code}"
 
 
 def _check_always_on() -> tuple[str, str]:

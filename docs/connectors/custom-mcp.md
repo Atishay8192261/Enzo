@@ -16,6 +16,8 @@ Terminal:
 ```
 
 - For a command, put Enzo's options (`--key`, `--env`) before it: every word after the command is the command's own.
+- Quote a path or argument with spaces: `/connectors add fs node "/Users/me/My Notes/server.js"` (also in the web form).
+- A command that needs a key needs `--env NAME`: the variable it reads the key from.
 - `--key` asks for the key in a hidden prompt (it is never drawn or kept in the chat).
 - A URL must be `https://` (plain `http://` only for a server on this computer).
 - A key goes as `Authorization: Bearer <key>` unless you name a header (`--header`); a command gets it in the
@@ -52,3 +54,5 @@ Web: Accounts → Connectors: a name, the address or command, the key if it need
 | could not connect (FileNotFoundError …) | The command is not installed or not on PATH |
 | paused: rate limited | Wait 15 minutes, or `/connectors check <name>` |
 | taken by Enzo's own tools | Pick another name |
+| …mcp-servers.json could not be read | The settings file is damaged: fix or move it; Enzo never writes over it |
+| no longer marks this tool as only reading | The server changed the tool: `/connectors check <name>`; from then on it asks first |

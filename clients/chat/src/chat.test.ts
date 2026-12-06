@@ -6,6 +6,7 @@ import {
   browserSign,
   type ChatItem,
   type ChatState,
+  commandWords,
   computerSign,
   describeApproval,
   fileSize,
@@ -859,5 +860,34 @@ describe("describeApproval", () => {
       "Delete x from your Enzo folder",
     );
     expect(describeApproval({ ...base, summary: null })).toBe('Run "delete file"');
+  });
+});
+
+describe("commandWords", () => {
+  it("splits at spaces and keeps quoted words with spaces whole", () => {
+    expect(commandWords("  add  fs npx -y srv  ")).toEqual(["add", "fs", "npx", "-y", "srv"]);
+    expect(commandWords(`add fs node "/Users/me/My Notes/srv.js" '~/a b'`)).toEqual([
+      "add",
+      "fs",
+      "node",
+      "/Users/me/My Notes/srv.js",
+      "~/a b",
+    ]);
+    expect(commandWords(`say "a \\"quoted\\" word" 'it''s'`)).toEqual([
+      "say",
+      'a "quoted" word',
+      "its",
+    ]);
+    expect(commandWords(`x "" ''`)).toEqual(["x", "", ""]); // an empty argument is still one
+    expect(commandWords(String.raw`run C:\tools\srv.exe`)).toEqual([
+      "run",
+      String.raw`C:\tools\srv.exe`,
+    ]);
+    expect(commandWords("")).toEqual([]);
+  });
+
+  it("refuses a quote that is never closed", () => {
+    expect(commandWords(`add fs node "/Users/me/My Notes`)).toBeNull();
+    expect(commandWords("it's")).toBeNull();
   });
 });

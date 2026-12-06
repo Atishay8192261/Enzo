@@ -39,13 +39,52 @@ export type PlaybooksClient = Pick<
 
 /** About you: the user's standing instructions (ADR 0061). */
 export type AboutClient = Pick<GatewayClient, "about" | "saveAbout" | "openAbout">;
-/** The user's own MCP servers (ADR 0062). */
 /** The tools a connector preview showed as only reading (ADR 0062): sent with the yes, so a
  * server cannot later relabel a write as a read and skip the approval card. */
 export function readsOf(preview: { tools: { name: string; changes: boolean }[] }): string[] {
   return preview.tools.filter((t) => !t.changes).map((t) => t.name);
 }
 
+/**
+ * A typed command line split into words as a shell would for the simple cases: spaces separate,
+ * '…' keeps everything inside, "…" keeps everything but \" and \\. A backslash elsewhere is
+ * kept as it is (a Windows path). `null` when a quote is never closed.
+ */
+export function commandWords(line: string): string[] | null {
+  const words: string[] = [];
+  let word = "";
+  let started = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i] ?? "";
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else word += c;
+    } else if (quote === '"') {
+      const next = line[i + 1];
+      if (c === "\\" && (next === '"' || next === "\\")) {
+        word += next;
+        i++;
+      } else if (c === '"') quote = null;
+      else word += c;
+    } else if (/\s/.test(c)) {
+      if (started) words.push(word);
+      word = "";
+      started = false;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      started = true;
+    } else {
+      word += c;
+      started = true;
+    }
+  }
+  if (quote) return null;
+  if (started) words.push(word);
+  return words;
+}
+
+/** The user's own MCP servers (ADR 0062). */
 export type ConnectorsClient = Pick<
   GatewayClient,
   "connectors" | "checkConnector" | "addConnector" | "recheckConnector" | "removeConnector"

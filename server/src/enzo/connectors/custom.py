@@ -128,6 +128,9 @@ class Saved(ServerSpec):
     added_at: datetime
     #: The tools the user saw as "only reads" when they added it: no other tool runs unasked.
     reads: list[str] = Field(default_factory=list)
+    #: This installation: removed and added again under the same name, it is another, and an
+    #: approval made for the old one does not carry over ("" for servers saved before this).
+    installed: str = ""
 
 
 _SAVED: TypeAdapter[list[Saved]] = TypeAdapter(list[Saved])
@@ -150,13 +153,17 @@ class CustomServers:
         self._reserved = reserved
 
     def all(self) -> list[Saved]:
+        """The saved servers; a CustomError if the file cannot be read, so nothing is written
+        over servers that are there but unreadable (only a missing file is "none")."""
         try:
             return _SAVED.validate_json(self.path.read_bytes())
         except FileNotFoundError:
             return []
-        except (OSError, ValidationError):
+        except (OSError, ValidationError) as exc:
             log.warning("custom.unreadable", extra={"path": str(self.path)})
-            return []
+            why = type(exc).__name__ if isinstance(exc, OSError) else "it is not valid"
+            msg = f"{self.path} could not be read ({why}): fix or move it, then try again"
+            raise CustomError(msg) from None
 
     def get(self, name: str) -> Saved | None:
         return next((s for s in self.all() if s.name == name), None)
@@ -169,8 +176,11 @@ class CustomServers:
             msg = f"there is already a connector called “{name}”: remove it first"
             raise CustomError(msg)
 
-    def add(self, spec: ServerSpec, key: str | None, *, reads: Sequence[str] = ()) -> Saved:
+    def add(
+        self, spec: ServerSpec, key: str | None, *, reads: Sequence[str] = (), installed: str = ""
+    ) -> Saved:
         self.check_name(spec.name)
+        check_key(spec, key)
         if key and self._vault is None:
             msg = "there is no safe place for its key on this computer (no vault)"
             raise CustomError(msg)
@@ -179,6 +189,7 @@ class CustomServers:
             has_key=bool(key),
             added_at=datetime.now(UTC),
             reads=sorted(set(reads)),
+            installed=installed,
         )
         if key and self._vault is not None:
             self._vault.set(_entry(spec.name), key)
@@ -207,10 +218,19 @@ def _entry(name: str) -> str:
     return f"connector:{name}"
 
 
-def server_of(spec: ServerSpec, reads: Sequence[str] | None = None) -> McpServer:
+def check_key(spec: ServerSpec, key: str | None) -> None:
+    """A command has no default place for a key: it needs the variable it reads."""
+    if key and spec.command is not None and not spec.env:
+        msg = "a command gets its key in an environment variable: name it (--env NAME)"
+        raise CustomError(msg)
+
+
+def server_of(
+    spec: ServerSpec, reads: Sequence[str] | None = None, *, pin: str | None = None
+) -> McpServer:
     """Every tool the server lists; arguments it does not list are refused (§12.3). With
     ``reads``, only those may run unasked (what the user saw); a read's words are checked for
-    private details, as the server is a third party (§12.5)."""
+    private details, as the server is a third party (§12.5). ``pin``: this installation."""
     return McpServer(
         name=spec.name,
         label=spec.label,
@@ -218,6 +238,7 @@ def server_of(spec: ServerSpec, reads: Sequence[str] | None = None) -> McpServer
         login=f"/connectors check {spec.name}",
         reads=None if reads is None else frozenset(reads),
         check_reads=True,
+        pin=pin,
     )
 
 

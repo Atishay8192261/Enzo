@@ -1100,6 +1100,12 @@ describe("Connectors (ADR 0062)", () => {
       args: ["-y", "srv", "~/Notes"],
       env: "FS_TOKEN",
     });
+    expect(specOf("fs", `node "/Users/me/My Notes/srv.js"`, "")).toEqual({
+      name: "fs",
+      command: "node",
+      args: ["/Users/me/My Notes/srv.js"],
+    });
+    expect(() => specOf("fs", `node "/Users/me/My Notes`, "")).toThrow("quote is not closed");
   });
 
   it("shows a server's tools before adding it, adds on a yes, and clears the key", async () => {

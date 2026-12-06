@@ -6,6 +6,7 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  commandWords,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -808,7 +809,10 @@ export const COMMANDS: Record<string, Command> = {
     optional: true,
     rest: true,
     async run(ctx, arg) {
-      const [verb = "", ...rest] = arg.trim().split(/\s+/).filter(Boolean);
+      // Quote-aware: a command's path or argument may hold spaces ("~/My Notes").
+      const words = commandWords(arg);
+      if (words === null) return error("A quote is not closed: close it, or remove it.");
+      const [verb = "", ...rest] = words;
       if (!verb) return connectorsReply(await ctx.client.connectors());
       if (verb === "confirm") return ctx.confirmConnector();
       if (verb === "cancel") return ctx.dropConnector();
