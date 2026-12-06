@@ -105,7 +105,7 @@ Effort:
 | EZ-10 | Search your chats (`/chats words`, web search box) | P2 | S | server + apps | No |
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects | P2 | S | server | No |
 | EZ-12 | Context meter and `/context` | P2 | S | server + apps | No |
-| EZ-13 | `/fork`: continue a chat in a new one from a chosen message | P2 | M | server + apps | No |
+| EZ-13 | `/fork`: continue a chat in a new one from a chosen message (**done**, ADR 0063) | P2 | M | server + apps | No |
 | EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves | P2 | M | server CLI | No |
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | P2 | M | brain | No |
 | EZ-16 | Recordings to notes: transcript, summary, action items | P2 | M | voice + documents | No |
@@ -115,7 +115,7 @@ Effort:
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
 
 **Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07, EZ-09,
-EZ-13. They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
+EZ-13 (done: ADR 0063). They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
 any build agent; take the next ADR and migration numbers when your PR lands.
 
 **Suggested order (parallel lanes that rarely touch the same files):**

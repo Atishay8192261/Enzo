@@ -736,3 +736,14 @@ check the colored diff at phone width.
 - `enzo doctor` lists each connector; quit Node or break the command and it says how to fix it.
 - File an issue if a key is ever shown or kept outside the vault, or a change runs without a card.
 
+### Fork a chat (ADR 0063)
+
+- In a chat with 3+ exchanges, `/fork`: a list of your messages, newest first. Pick the second one: the app opens
+  "<title> (fork)" holding the first two exchanges only; `/chats` still has the original, unchanged.
+- In the fork, ask something different from what came next in the original: the reply follows the fork, and the
+  original never sees it. `/fork 1` works without the list.
+- While Enzo is still replying, `/fork`: refused ("still working in this chat"). Approve something "for this session"
+  in a chat, then fork it: in the fork the same kind of action asks again.
+- Fork a chat that stopped at an approval card: the fork shows that step as "not run", and replying works (no error
+  from the provider). File an issue if a fork ever loses its earlier context or fails its first reply.
+- Web: "Fork this chat" in the top bar lists the same messages.
