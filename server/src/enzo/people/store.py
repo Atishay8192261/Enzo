@@ -680,7 +680,8 @@ class _Note:
         row = await self._person(person, name, everyone, (relation, birthday))
         self.done.person_id = row.id
         await self._aliases(row, aliases, everyone)
-        if relation is not None:
+        known = any(f.kind == "relation" for p in everyone if p.id == row.id for f in p.facts)
+        if relation is not None and not (self.imported_from and known):  # an import only adds
             await self._single(row.id, NewFact("relation", relation), everyone)
         if birthday is not None:
             changed = await self._single(

@@ -174,6 +174,10 @@ def test_recalled_memory_says_who_it_came_from() -> None:
     assert snippet.source == "Enzo inferred it in “Birthday ideas”"  # an inference says so (§6.5)
     plain = _snippet(replace(fact, about=None, said_by="user", chat=None))
     assert (plain.text, plain.source) == ("Sister, lives in Austin.", "the user said it")
+    imported = _snippet(replace(fact, about=None, said_by="user", imported_from="ChatGPT"))
+    assert imported.source == (  # another assistant's words, never "the user said it"
+        "imported from ChatGPT (another assistant's words; the user ticked it) in “Birthday ideas”"
+    )
 
 
 async def test_a_memory_records_its_chat_and_run(store: Store, memory: Memory) -> None:
@@ -220,6 +224,9 @@ async def test_the_readable_copy_follows_every_change(memory: Memory, tmp_path: 
         "SSN 123-45-6789",
         "Token " + "ab12" * 10,
         "-----BEGIN RSA PRIVATE KEY-----",
+        "**Password**: hunter2",  # Markdown emphasis never hides a label
+        "__Bank PIN__ - 4321",
+        "`api key` = abc123",
     ],
 )
 async def test_secrets_are_never_kept(memory: Memory, tmp_path: Path, text: str) -> None:
