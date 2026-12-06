@@ -748,6 +748,17 @@ check the colored diff at phone width.
   from the provider). File an issue if a fork ever loses its earlier context or fails its first reply.
 - Web: "Fork this chat" in the top bar lists the same messages.
 
+### Temporary chats (ADR 0065)
+
+- `/temp`: the sign "Temporary chat: Enzo won't remember it …" stays above the input. Say "remember I'm allergic to
+  peanuts": Enzo says it can't in a temporary chat (and mentions `/keep`); `/memory` has nothing new. Ask "remind me
+  tomorrow at 9": the same, and `/scheduled` has nothing new.
+- It is not in `/chats`, and a new chat asking "what did I ask about earlier?" never finds it. `/pin` refuses.
+- `/keep`: the sign goes, it appears in `/chats`, and Enzo can remember things in it again.
+- Quit and run `enzo -c`: it opens the last ordinary chat, never a temporary one. Web: "Temporary" in the top bar, the
+  banner, "Keep this chat".
+- Deletion after 7 days can't be waited for: file an issue only if a temporary chat older than that is still there.
+
 ### Import memories (ADR 0064)
 
 - Web: Accounts → "Bring your memories from another assistant". Copy the prompt, ask it in your real ChatGPT (and

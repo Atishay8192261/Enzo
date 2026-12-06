@@ -1,0 +1,50 @@
+# ADR 0065 — Temporary chats
+
+- **Status:** Accepted (2026-12-06). EZ-09 in `docs/research/delegation-backlog-2026-12.md` (provisionally numbered
+  0068 there; renumbered on landing). Migration 0031. **How long one is kept is Atishay's call:** built with 7 days
+  (the brief's suggestion), one constant (`TEMPORARY_DAYS`) to change.
+- **Spec:** §6 (memory), §11.2 (transcripts are records: stored, then deleted, never skipped).
+- **Builds on:** ADR 0018 (chats and trash), ADR 0030 (search by meaning), ADR 0040 (toolboxes), ADR 0050/0059 (coach).
+
+## Context
+
+Some questions should not shape Enzo: a gift for a partner, a health worry, trying something out. ChatGPT has
+Temporary Chat and Claude has incognito chats: no memory made, not in the history.
+
+## Decisions
+
+1. **A flag on the chat** (`conversations.temporary`, `POST /conversations {temporary: true}`). Terminal `/temp`
+   starts one; web "Temporary" (◌ at phone width). Both show `TEMPORARY_SIGN` (`@enzo/chat`) for as long as it is
+   open, also when it is opened again. `/keep` (web "Keep this chat", `PUT /conversations/{id}/keep`) turns it into
+   an ordinary chat. The apps never remember it as the chat to reopen (`enzo -c`, the web's last chat) until kept.
+2. **Nothing lasting is made from it.** The turn's tools are the registry minus `TEMPORARY_NEVER`
+   (`ToolRegistry.without`, which keeps toolboxes): memory, people, goals, ideas and playbook writers, helpers,
+   workflows, scheduled tasks, reminders, watches, the daily brief and keeping files in the Library. A test fails if a
+   name in the list stops existing. The brain is told in the context part that this chat is temporary, so it says it
+   won't remember rather than pretending. The coach and other per-message notes are skipped. Reading still works:
+   Enzo knows the user's memories, About you and past chats in a temporary chat too (it is not a new persona).
+3. **Never found again.** It is left out of `/chats` and the chat tools; nothing reaches the feed from it (it can
+   schedule nothing); search by meaning never chunks
+   it (`_chunk_turns` and stored texts skip it). Kept, it is indexed on the next pass like any chat.
+4. **Deleted, not skipped:** the transcript is stored as usual (§11.2), and a runner worker deletes a temporary chat
+   `TEMPORARY_DAYS` after its last message (cascades to messages, approvals, step records, chunks; its stored texts
+   folder is removed). The spending ledger keeps its cost rows with no chat (no text in them).
+5. **It cannot be the main chat** (`/pin` refuses: keep it first), and a fork of one is temporary too.
+6. **What stays after the delete, on purpose:** the spending ledger (cost, no words); a privacy rule the user stated
+   for every chat (it protects them; a rule for this chat only goes with it); images the user attached or Enzo made
+   (the image store is shared by content across chats, so one chat's delete can't tell whose they are) and files in
+   the Enzo folder (the user can see and delete those).
+
+## Not built
+
+- An app-wide "always temporary" setting, and a different number of days per chat.
+- Deleting a temporary chat's images: the store would need to know every chat that holds an image.
+
+## Tests
+
+`server/tests/gateway/test_temporary.py`: nothing remembered and the coach not asked (the brain is offered no keeping
+tool; an ordinary chat is), not listed, can't be main, a fork stays temporary, keep makes it ordinary; search never
+finds it by words or meaning until kept; deleted 7 days after its last message with its stored texts while a newer
+one, an ordinary one and the spending stay; the Library skips its files. `test_wiring` checks every `TEMPORARY_NEVER`
+name exists. Terminal `Temporary.test.tsx`, web `App.test.tsx`, SDK `client.test.ts`. 14 server and 11 client
+mutations are all caught.
