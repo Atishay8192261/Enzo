@@ -1,0 +1,135 @@
+import { describe, expect, it, mock } from "bun:test";
+import type { Connector, ConnectorSpec } from "@enzo/sdk";
+import { connectorsReply, parseConnector } from "./commands.ts";
+import { arrow, enter, fakeClient, gone, paste, press, screen, settle, until } from "./testing.tsx";
+
+const working = (more: Partial<Connector> = {}): Connector => ({
+  name: "notes",
+  label: "Notes",
+  transport: "http",
+  where: "https://notes.example/mcp",
+  has_key: true,
+  state: "working",
+  detail: null,
+  tools: [
+    { name: "search_notes", title: "Find notes.", changes: false },
+    { name: "add_note", title: "Add a note.", changes: true },
+  ],
+  ...more,
+});
+
+describe("/connectors add words (ADR 0062)", () => {
+  it("reads a URL or a command, and which way a key goes", () => {
+    expect(parseConnector(["notes", "https://n.example/mcp"])).toEqual({
+      spec: { name: "notes", url: "https://n.example/mcp" },
+      needsKey: false,
+    });
+    expect(parseConnector(["notes", "https://n.example/mcp", "--key"])).toEqual({
+      spec: { name: "notes", url: "https://n.example/mcp" },
+      needsKey: true,
+    });
+    expect(parseConnector(["crm", "--header", "X-Api-Key", "https://c.example/mcp"])).toEqual({
+      spec: { name: "crm", url: "https://c.example/mcp", header: "X-Api-Key" },
+      needsKey: true,
+    });
+    // After a command, every word is the command's own, even one that looks like ours.
+    expect(parseConnector(["fs", "--env", "FS_TOKEN", "npx", "-y", "srv", "--key"])).toEqual({
+      spec: { name: "fs", command: "npx", args: ["-y", "srv", "--key"], env: "FS_TOKEN" },
+      needsKey: true,
+    });
+    expect(parseConnector(["notes"])).toHaveProperty("error");
+    expect(parseConnector(["notes", "--env"])).toHaveProperty("error");
+    expect(parseConnector(["notes", "https://n.example/mcp", "extra"])).toHaveProperty("error");
+  });
+
+  it("lists yours with their state, and says how to add one when there are none", () => {
+    expect(connectorsReply([])).toContain("/connectors add <name> <url> --key");
+    const failed = working({ name: "crm", state: "failed", detail: "could not connect" });
+    expect(connectorsReply([working(), failed])).toBe(
+      [
+        "Your connectors:",
+        "✓ notes · 2 tools · https://notes.example/mcp",
+        "✗ crm: could not connect\nTry again: /connectors check crm",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("/connectors (ADR 0062)", () => {
+  it("shows a server's tools first and adds it only on a yes", async () => {
+    const checkConnector = mock(async (spec: ConnectorSpec, _key: string | null) => ({
+      name: spec.name,
+      label: "Notes",
+      tools: working().tools,
+    }));
+    const addConnector = mock(async (_spec: ConnectorSpec, _key: string | null) => working());
+    await using s = await screen(fakeClient({ checkConnector, addConnector }));
+    await enter(s, "/connectors add notes https://notes.example/mcp");
+    const shown = await until(s, "Add this connector?");
+    expect(shown).toContain("Notes offers 2 tools: 1 only read, 1 change things");
+    expect(shown).toContain("✎ add_note: Add a note.");
+    expect(checkConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://notes.example/mcp" },
+      null,
+    );
+    expect(addConnector).not.toHaveBeenCalled(); // nothing is added by looking
+    await arrow(s, "down");
+    await press(s, "RETURN");
+    await until(s, "Added Notes: 2 tools.");
+    expect(addConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://notes.example/mcp" },
+      null,
+      ["search_notes"],
+    );
+  });
+
+  it("asks for a key hidden, never on screen, and adds nothing when the user says no", async () => {
+    const key = "notes-key-0000000000";
+    const checkConnector = mock(async (spec: ConnectorSpec, _key: string | null) => ({
+      name: spec.name,
+      label: "Notes",
+      tools: working().tools,
+    }));
+    const addConnector = mock(async () => working());
+    await using s = await screen(fakeClient({ checkConnector, addConnector }));
+    await enter(s, "/connectors add notes https://notes.example/mcp --key");
+    await until(s, "Paste your key for notes (hidden)");
+    await paste(s, key);
+    const typed = await until(s, "20 characters");
+    expect(typed).not.toContain(key);
+    await press(s, "RETURN");
+    await until(s, "Add this connector?");
+    expect(checkConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://notes.example/mcp" },
+      key,
+    );
+    await press(s, "RETURN"); // the first choice: don't add it
+    const after = await until(s, "Did not add Notes. Nothing was saved.");
+    expect(addConnector).not.toHaveBeenCalled();
+    expect(after).not.toContain(key);
+  });
+
+  it("says plainly why a server could not be checked, and checks or removes a saved one", async () => {
+    const checkConnector = mock(async () => {
+      throw new Error(
+        "/connectors/check failed: HTTP 422: Notes refused the connection (HTTP 401)",
+      );
+    });
+    const recheckConnector = mock(async () =>
+      working({ state: "failed", detail: "could not connect to Notes (ConnectError)" }),
+    );
+    const removeConnector = mock(async (_name: string) => {});
+    await using s = await screen(fakeClient({ checkConnector, recheckConnector, removeConnector }));
+    await enter(s, "/connectors add notes https://notes.example/mcp");
+    await until(s, "Notes refused the connection (HTTP 401)");
+    await gone(s, "Add this connector?");
+    await enter(s, "/connectors check notes");
+    await until(s, "Try again: /connectors check notes");
+    await enter(s, "/connectors remove notes");
+    await until(s, "Removed notes: its tools and its key are gone.");
+    expect(removeConnector).toHaveBeenCalledWith("notes");
+    await enter(s, "/connectors frobnicate");
+    await settle(s);
+    await until(s, "Usage: /connectors");
+  });
+});

@@ -5,6 +5,7 @@ import {
   browserSign,
   type ChatClient,
   type ChatsClient,
+  type ConnectorsClient,
   type ConversationMemory,
   canSeeImages,
   computerSign,
@@ -22,6 +23,8 @@ import {
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  readsOf,
+  reasonOf,
   type ScheduleClient,
   type SetupClient,
   type SpendingClient,
@@ -34,6 +37,7 @@ import {
 } from "@enzo/chat";
 import type {
   ChatSummary,
+  ConnectorSpec,
   FeedItem,
   GoogleAccess,
   Helper,
@@ -73,6 +77,7 @@ import {
   helperLine,
   memoryLine,
   type PickerKind,
+  previewReply,
   type Reply,
   ruleLine,
   runCommand,
@@ -182,6 +187,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   feed: "What Enzo did on its own: open one's chat",
   ideas: "Your ideas: pick one",
   idea: "What to do with it?",
+  connector: "Add this connector?",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -292,6 +298,7 @@ export function App({
     ApprovalsClient &
     PlaybooksClient &
     AboutClient &
+    ConnectorsClient &
     AccountsClient &
     ChatsClient &
     MemoryClient &
@@ -356,6 +363,18 @@ export function App({
     provider: string;
     card: CardHandle;
     google?: GoogleAccess;
+    /** The prompt takes the key for an MCP server the user is adding (ADR 0062). */
+    connector?: ConnectorSpec;
+  } | null>(null);
+  // A server shown and waiting for the user's yes; its key stays in a ref, never in state.
+  const adding = useRef<{
+    spec: ConnectorSpec;
+    key: string | null;
+    label: string;
+    /** Its tools, shown over the yes/no so the user decides seeing them. */
+    about: string;
+    /** The tools shown as only reading: the only ones that may run unasked. */
+    reads: string[];
   } | null>(null);
   const [picker, setPicker] = useState<PickerKind | "palette" | null>(null);
   // Text typed into a picker that was meant for the chat goes back to the input (#93).
@@ -692,6 +711,26 @@ export function App({
       return `Forgot “${memoryLine(target)}”.`;
     },
     keepMemory: () => setForgetting(null),
+    addConnector: async (spec, needsKey) => {
+      if (needsKey) {
+        setLogin({ provider: spec.name, card, connector: spec });
+        return `Adding ${spec.name}. Paste its key below; it is never shown and goes only to the vault.`;
+      }
+      return previewConnector(spec, null, card);
+    },
+    confirmConnector: async () => {
+      const pending = adding.current;
+      if (!pending) return null;
+      adding.current = null;
+      card.show(`Adding ${pending.label}…`);
+      const added = await client.addConnector(pending.spec, pending.key, pending.reads);
+      return `Added ${added.label}: ${added.tools.length} tools. Ask Enzo to use it; anything that changes something asks you first. /connectors lists yours.`;
+    },
+    dropConnector: () => {
+      const pending = adding.current;
+      adding.current = null;
+      return pending ? `Did not add ${pending.label}. Nothing was saved.` : null;
+    },
     pickRule: async () => {
       const all = await client.privacyRules(state.conversationId);
       if (all.length === 0) return "No privacy rules to lift.";
@@ -1001,6 +1040,20 @@ export function App({
     })();
   };
 
+  /** Connect and list a server the user is adding, then ask whether to add it (ADR 0062). */
+  const previewConnector = async (
+    spec: ConnectorSpec,
+    key: string | null,
+    card: CardHandle,
+  ): Promise<Reply> => {
+    card.show(`Connecting to ${spec.name} and listing its tools…`);
+    const preview = await client.checkConnector(spec, key);
+    const about = previewReply(preview);
+    adding.current = { spec, key, label: preview.label, about, reads: readsOf(preview) };
+    setPicker("connector");
+    return about;
+  };
+
   const saveKey = (provider: string, key: string, card: CardHandle) => {
     setLogin(null);
     card.show(`Checking your key with ${provider}…`);
@@ -1271,6 +1324,13 @@ export function App({
         },
       ];
     }
+    if (kind === "connector") {
+      // Not adding it is first: a stray Enter never adds a server.
+      return [
+        { label: "No, don't add it", value: "/connectors cancel" },
+        { label: `Yes, add ${adding.current?.label ?? "it"}`, value: "/connectors confirm" },
+      ];
+    }
     if (kind === "forget") {
       // Keeping it is first: a stray Enter never forgets anything.
       const what = forgetting ? memoryLine(forgetting) : "";
@@ -1319,9 +1379,17 @@ export function App({
     <KeyPrompt
       provider={login.provider}
       {...(login.google ? { what: "Google OAuth client file" } : {})}
+      {...(login.connector ? { what: `key for ${login.connector.name}` } : {})}
       onSubmit={(key) => {
         const access = login.google;
-        if (access) saveGoogleClient(key, access, login.card);
+        const spec = login.connector;
+        if (spec) {
+          setLogin(null);
+          void previewConnector(spec, key, login.card).then(
+            (r) => r !== null && login.card.show(r),
+            (e: unknown) => login.card.show({ text: reasonOf(e), error: true }),
+          );
+        } else if (access) saveGoogleClient(key, access, login.card);
         else saveKey(login.provider, key, login.card);
       }}
       onCancel={() => {
@@ -1498,11 +1566,13 @@ export function App({
             title={PICKER_TITLE[picker]}
             // The idea whole (its list row may be cut), and why Enzo suggests it.
             about={
-              picker === "idea" && ideaPicked
-                ? [ideaPicked.text, ideaPicked.why && `Why: ${ideaPicked.why}`]
-                    .filter(Boolean)
-                    .join("\n")
-                : undefined
+              picker === "connector"
+                ? adding.current?.about
+                : picker === "idea" && ideaPicked
+                  ? [ideaPicked.text, ideaPicked.why && `Why: ${ideaPicked.why}`]
+                      .filter(Boolean)
+                      .join("\n")
+                  : undefined
             }
             choices={choices(picker)}
             onClose={() => setPicker(null)}

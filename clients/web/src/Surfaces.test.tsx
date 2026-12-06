@@ -4,6 +4,7 @@ import type {
   ApprovalsClient,
   ChatClient,
   ChatsClient,
+  ConnectorsClient,
   FeedClient,
   FilesClient,
   GoalsClient,
@@ -66,6 +67,7 @@ type Client = ChatClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
+  ConnectorsClient &
   FeedClient &
   IdeasClient &
   Pick<ChatsClient, "mainChat"> &
@@ -228,6 +230,11 @@ function client(overrides: Partial<Client> = {}): Client {
     })),
     saveAbout: vi.fn(),
     openAbout: vi.fn(),
+    connectors: vi.fn(async () => []),
+    checkConnector: vi.fn(),
+    addConnector: vi.fn(),
+    recheckConnector: vi.fn(),
+    removeConnector: vi.fn(),
     playbook: vi.fn(),
     savePlaybook: vi.fn(),
     openPlaybook: vi.fn(),

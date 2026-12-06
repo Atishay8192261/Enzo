@@ -1006,6 +1006,26 @@ button.link {
   background: var(--bg);
   color: var(--fg);
 }
+/* Connectors: a command line can be long, and each field gets its own full line. */
+.connector-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.connector-list .muted,
+.connector-list [role="note"] {
+  overflow-wrap: anywhere;
+}
+.settings.connectors form input {
+  flex-basis: 100%;
+}
+.connector-preview ul {
+  list-style: none;
+  padding-left: 0;
+  overflow-wrap: anywhere;
+}
 .spend-more {
   min-width: 0;
   margin: 0;

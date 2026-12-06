@@ -6,6 +6,7 @@ import type {
   ApprovalsClient,
   ChatClient,
   ChatsClient,
+  ConnectorsClient,
   ConversationMemory,
   FeedClient,
   GoalsClient,
@@ -28,6 +29,9 @@ import type {
 import type {
   AgentEvent,
   Brain,
+  Connector,
+  ConnectorPreview,
+  ConnectorSpec,
   Conversation,
   ConversationUsage,
   GatewayEvent,
@@ -224,6 +228,7 @@ export type Client = ChatClient &
   ApprovalsClient &
   PlaybooksClient &
   AboutClient &
+  ConnectorsClient &
   AccountsClient &
   ChatsClient &
   MemoryClient &
@@ -526,6 +531,33 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       limit: 3000,
     })),
     openAbout: mock(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
+    connectors: mock(async (): Promise<Connector[]> => []),
+    checkConnector: mock(
+      async (spec: ConnectorSpec): Promise<ConnectorPreview> => ({
+        name: spec.name,
+        label: "Notes",
+        tools: [
+          { name: "search_notes", title: "Find notes.", changes: false },
+          { name: "add_note", title: "Add a note.", changes: true },
+        ],
+      }),
+    ),
+    addConnector: mock(
+      async (spec: ConnectorSpec): Promise<Connector> => ({
+        name: spec.name,
+        label: "Notes",
+        transport: spec.url ? ("http" as const) : ("stdio" as const),
+        where: spec.url ?? spec.command ?? "",
+        has_key: false,
+        state: "working" as const,
+        detail: null,
+        tools: [],
+      }),
+    ),
+    recheckConnector: mock(async (): Promise<Connector> => {
+      throw new Error("no connector");
+    }),
+    removeConnector: mock(async () => {}),
     playbook: mock(async (name: string) => ({
       name,
       title: name,

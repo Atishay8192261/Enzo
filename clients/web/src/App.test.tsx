@@ -4,6 +4,7 @@ import type {
   ApprovalsClient,
   ChatClient,
   ChatsClient,
+  ConnectorsClient,
   FeedClient,
   FilesClient,
   GoalsClient,
@@ -30,6 +31,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
+import { specOf } from "./Connectors.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
 
@@ -96,6 +98,7 @@ type Client = ChatClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
+  ConnectorsClient &
   FeedClient &
   IdeasClient &
   Pick<ChatsClient, "mainChat"> &
@@ -171,6 +174,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       limit: 3000,
     })),
     openAbout: vi.fn(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
+    connectors: vi.fn(async () => []),
+    checkConnector: vi.fn(),
+    addConnector: vi.fn(),
+    recheckConnector: vi.fn(),
+    removeConnector: vi.fn(async () => {}),
     playbook: vi.fn(),
     savePlaybook: vi.fn(),
     openPlaybook: vi.fn(),
@@ -1076,5 +1084,100 @@ describe("About you (ADR 0061)", () => {
     fireEvent.click(save);
     await within(panel).findByText(/Saved\. Enzo keeps it in mind/);
     expect(saveAbout).toHaveBeenLastCalledWith("Short answers. Metric units.", "h0");
+  });
+});
+
+describe("Connectors (ADR 0062)", () => {
+  it("reads an address or a command line, and where the key goes", () => {
+    expect(specOf(" notes ", "https://n.example/mcp", "X-Api-Key")).toEqual({
+      name: "notes",
+      url: "https://n.example/mcp",
+      header: "X-Api-Key",
+    });
+    expect(specOf("fs", "npx -y  srv  ~/Notes", "FS_TOKEN")).toEqual({
+      name: "fs",
+      command: "npx",
+      args: ["-y", "srv", "~/Notes"],
+      env: "FS_TOKEN",
+    });
+  });
+
+  it("shows a server's tools before adding it, adds on a yes, and clears the key", async () => {
+    const tools = [
+      { name: "search_notes", title: "Find notes.", changes: false },
+      { name: "add_note", title: "Add a note.", changes: true },
+    ];
+    const added = {
+      name: "notes",
+      label: "Notes",
+      transport: "http" as const,
+      where: "https://n.example/mcp",
+      has_key: true,
+      state: "working" as const,
+      detail: null,
+      tools,
+    };
+    const listed: (typeof added)[] = [];
+    const connectors = vi.fn(async () => [...listed]);
+    const checkConnector = vi.fn(async () => ({ name: "notes", label: "Notes", tools }));
+    const addConnector = vi.fn(async () => {
+      listed.push(added);
+      return added;
+    });
+    render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+      target: { value: "notes" },
+    });
+    fireEvent.change(within(panel).getByLabelText("Address or command"), {
+      target: { value: "https://n.example/mcp" },
+    });
+    const key = within(panel).getByLabelText<HTMLInputElement>("Key (optional)");
+    expect(key.type).toBe("password");
+    fireEvent.change(key, { target: { value: "k-123" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Check" }));
+    const shown = await within(panel).findByRole("region", { name: "New connector" });
+    expect(shown.textContent).toContain("1 only read, 1 change things");
+    expect(addConnector).not.toHaveBeenCalled(); // nothing is added by looking
+    expect(checkConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://n.example/mcp" },
+      "k-123",
+    );
+    fireEvent.click(within(shown).getByRole("button", { name: "Add Notes" }));
+    await within(panel).findByText(/Added Notes: 2 tools/);
+    expect(addConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://n.example/mcp" },
+      "k-123",
+      ["search_notes"],
+    );
+    await within(panel).findByText("✓ working");
+    expect(within(panel).getByLabelText<HTMLInputElement>("Key (optional)").value).toBe("");
+  });
+
+  it("adds nothing on Cancel and says why a check failed", async () => {
+    let fail = true;
+    const checkConnector = vi.fn(async () => {
+      if (fail) throw new GatewayError("Notes refused the connection (HTTP 401)", 422);
+      return { name: "notes", label: "Notes", tools: [] };
+    });
+    const addConnector = vi.fn();
+    render(<App client={fakeClient({ checkConnector, addConnector })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+      target: { value: "notes" },
+    });
+    fireEvent.change(within(panel).getByLabelText("Address or command"), {
+      target: { value: "https://n.example/mcp" },
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Check" }));
+    expect((await within(panel).findByRole("alert")).textContent).toContain("HTTP 401");
+    fail = false;
+    fireEvent.click(within(panel).getByRole("button", { name: "Check" }));
+    const shown = await within(panel).findByRole("region", { name: "New connector" });
+    fireEvent.click(within(shown).getByRole("button", { name: "Cancel" }));
+    await within(panel).findByText("Not added. Nothing was saved.");
+    expect(addConnector).not.toHaveBeenCalled();
   });
 });

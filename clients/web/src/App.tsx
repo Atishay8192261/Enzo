@@ -6,6 +6,7 @@ import {
   CHATGPT_USAGE_URL,
   type ChatClient,
   type ChatsClient,
+  type ConnectorsClient,
   type ConversationMemory,
   canSeeImages,
   computerSign,
@@ -43,6 +44,7 @@ import { About } from "./About.tsx";
 import { Accounts } from "./Accounts.tsx";
 import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
+import { Connectors } from "./Connectors.tsx";
 import { Feed } from "./Feed.tsx";
 import { Files } from "./Files.tsx";
 import { Goals } from "./Goals.tsx";
@@ -152,6 +154,7 @@ export function App({
     MediaClient &
     PlaybooksClient &
     AboutClient &
+    ConnectorsClient &
     SpendingClient &
     FeedClient &
     IdeasClient &
@@ -487,6 +490,7 @@ export function App({
             <>
               <Accounts client={client} onChange={() => void refreshBrains()} />
               <About client={client} />
+              <Connectors client={client} />
               <Spending client={client} />
               <Media client={client} />
               <Projects client={client} />

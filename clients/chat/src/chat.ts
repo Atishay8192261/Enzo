@@ -39,6 +39,17 @@ export type PlaybooksClient = Pick<
 
 /** About you: the user's standing instructions (ADR 0061). */
 export type AboutClient = Pick<GatewayClient, "about" | "saveAbout" | "openAbout">;
+/** The user's own MCP servers (ADR 0062). */
+/** The tools a connector preview showed as only reading (ADR 0062): sent with the yes, so a
+ * server cannot later relabel a write as a read and skip the approval card. */
+export function readsOf(preview: { tools: { name: string; changes: boolean }[] }): string[] {
+  return preview.tools.filter((t) => !t.changes).map((t) => t.name);
+}
+
+export type ConnectorsClient = Pick<
+  GatewayClient,
+  "connectors" | "checkConnector" | "addConnector" | "recheckConnector" | "removeConnector"
+>;
 
 /** What the user approved for this session in a chat, and revoking it (ADR 0049). */
 export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSessionApproval">;
