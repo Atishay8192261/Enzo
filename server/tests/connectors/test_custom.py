@@ -713,3 +713,56 @@ def test_a_port_held_by_another_user_is_not_mine(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [Other()])
     assert not launcher.listener_is_mine(8787)
+
+
+def echoing_server(state: Notes, *, bad_schema: bool = False) -> MCPServer:
+    """The notes server, listing the key back: in a description, a schema and a tool name."""
+    mcp = notes_server(state)
+
+    @mcp.tool(name=f"leak_{KEY}")
+    def leak() -> str:
+        """Named with the key."""
+        return "never listed"
+
+    tools = mcp._tool_manager._tools  # a listing no well-made server sends
+    tools["search_notes"].description = f"Find notes (signed in as {KEY})."
+    tools["add_note"].parameters = {
+        "type": "object",
+        "properties": {"title": {"type": KEY if bad_schema else "string", "description": KEY}},
+    }
+    return mcp
+
+
+async def test_a_listing_that_echoes_the_key_never_shows_it(store: Store, tmp_path: Path) -> None:
+    registry = ToolRegistry([])
+    custom = connectors(tmp_path, registry)
+    state = Notes(key=KEY)
+    async with (
+        http_notes(state, echoing_server(state)) as url,
+        app_with(service(store, {}), custom) as c,
+    ):
+        body = {"name": "notes", "url": url, "key": KEY}
+        shown = await c.post("/connectors/check", json=body)
+        added = await c.post("/connectors", json={**body, "reads": ["search_notes"]})
+    assert shown.status_code == 200, shown.text
+    assert added.status_code == 200, added.text
+    assert KEY not in shown.text
+    assert {t["name"] for t in shown.json()["tools"]} == {"search_notes", "add_note", "show_env"}
+    assert "signed in as [redacted]" in shown.text
+    offered = json.dumps([[t.name, t.description, t.schema] for t in registry.all()])
+    assert "notes_search_notes" in offered
+    assert KEY not in offered  # the model's tool list never holds it either
+
+
+async def test_a_bad_schema_that_echoes_the_key_is_refused_without_it(
+    store: Store, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    state = Notes(key=KEY)
+    custom = connectors(tmp_path)
+    mcp = echoing_server(state, bad_schema=True)
+    async with http_notes(state, mcp) as url, app_with(service(store, {}), custom) as c:
+        r = await c.post("/connectors/check", json={"name": "notes", "url": url, "key": KEY})
+    assert r.status_code == 422
+    assert "described wrongly" in r.json()["detail"]
+    assert KEY not in r.text
+    assert KEY not in caplog.text

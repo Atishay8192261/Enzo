@@ -813,7 +813,7 @@ export const COMMANDS: Record<string, Command> = {
     exact: true,
     async run(ctx, arg) {
       // Quote-aware: a command's path or argument may hold spaces ("~/My Notes").
-      const words = commandWords(arg);
+      const words = commandWords(arg, 2); // add <name> <address or command>
       if (words === null) return error("A quote is not closed: close it, or remove it.");
       const [verb = "", ...rest] = words;
       if (!verb) return connectorsReply(await ctx.client.connectors());

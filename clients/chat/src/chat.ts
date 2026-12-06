@@ -48,10 +48,11 @@ export function readsOf(preview: { tools: { name: string; changes: boolean }[] }
 /**
  * A typed command line split into words as a shell would for the simple cases: spaces separate,
  * '…' keeps everything inside, "…" keeps everything but \" and \\. A backslash elsewhere is
- * kept as it is (a Windows path), and a word starting http:// or https:// is taken whole, as an
- * apostrophe is part of an address. `null` when a quote is never closed.
+ * kept as it is (a Windows path). The word at `addressAt` (where the server's address goes) is
+ * taken whole when it starts http:// or https://, as an apostrophe is part of an address; in a
+ * local command's arguments quotes group as usual. `null` when a quote is never closed.
  */
-export function commandWords(line: string): string[] | null {
+export function commandWords(line: string, addressAt = 0): string[] | null {
   const words: string[] = [];
   let word = "";
   let started = false;
@@ -68,7 +69,7 @@ export function commandWords(line: string): string[] | null {
         i++;
       } else if (c === '"') quote = null;
       else word += c;
-    } else if (!started && /^https?:\/\//.test(line.slice(i))) {
+    } else if (!started && words.length === addressAt && /^https?:\/\//.test(line.slice(i))) {
       const address = line.slice(i).match(/^\S+/)?.[0] ?? "";
       words.push(address);
       i += address.length - 1;

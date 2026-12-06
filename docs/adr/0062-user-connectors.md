@@ -23,7 +23,8 @@ outside Enzo's control.
    lists again in case the server changed meanwhile).
 3. **Where things live:** the config (name, URL or command, where the key goes, the reads the user saw) in
    `~/.config/enzo/mcp-servers.json` (0600); the key only in the vault (`connector:<name>`), never in the file, a log,
-   an error or a reply: a server that echoes its own key (in a result or an error) has it replaced by
+   an error or a reply: a server that echoes its own key (in a result, an error, or its tool listing:
+   descriptions and schemas, which reach the card, the logs and the model) has it replaced by
    `[redacted]`, in structured data string by string (numbers stay numbers, the data stays valid). No vault, no key: refused loudly. A settings file that exists but cannot be read is never written
    over: listing, adding and removing say so (422) until the user fixes or moves it; the gateway still starts.
 4. **Transports:** streamable HTTP (`https://`, or `http://` only to this computer: 127.0.0.1, ::1, localhost, so a

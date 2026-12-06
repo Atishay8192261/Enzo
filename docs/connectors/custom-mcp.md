@@ -17,7 +17,8 @@ Terminal:
 
 - For a command, put Enzo's options (`--key`, `--env`) before it: every word after the command is the command's own.
 - Quote a path or argument with spaces: `/connectors add fs node "/Users/me/My Notes/server.js"` (also in the web form).
-  An address is taken as typed (an apostrophe in it is fine).
+  An address is taken as typed (an apostrophe in it is fine). In a command's arguments, quotes group words as
+  usual, an address there included.
 - A command that needs a key needs `--env NAME`: the variable it reads the key from.
 - `--key` asks for the key in a hidden prompt (it is never drawn or kept in the chat).
 - A URL must be `https://` (plain `http://` only for a server on this computer).

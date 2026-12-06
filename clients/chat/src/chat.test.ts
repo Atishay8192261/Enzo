@@ -886,17 +886,33 @@ describe("commandWords", () => {
     expect(commandWords("")).toEqual([]);
   });
 
-  it("takes an address whole: an apostrophe is part of it", () => {
-    expect(commandWords("add t https://t.example/mcp?team='sales' --key")).toEqual([
+  it("takes an address whole only where the address goes: an apostrophe is part of it", () => {
+    expect(commandWords("https://t.example/mcp?who=o'neil")).toEqual([
+      "https://t.example/mcp?who=o'neil",
+    ]);
+    expect(commandWords("add t https://t.example/mcp?team='sales' --key", 2)).toEqual([
       "add",
       "t",
       "https://t.example/mcp?team='sales'",
       "--key",
     ]);
-    expect(commandWords("add t http://127.0.0.1:9/mcp?who=o'neil")).toEqual([
+    expect(commandWords("add t http://127.0.0.1:9/mcp?who=o'neil", 2)).toEqual([
       "add",
       "t",
       "http://127.0.0.1:9/mcp?who=o'neil",
+    ]);
+    // In a local command's arguments, quotes group as usual, an address included.
+    expect(commandWords(`add t node srv.js https://e.example/?q="My Notes"`, 2)).toEqual([
+      "add",
+      "t",
+      "node",
+      "srv.js",
+      "https://e.example/?q=My Notes",
+    ]);
+    expect(commandWords(`node srv.js https://e.example/?q="My Notes"`)).toEqual([
+      "node",
+      "srv.js",
+      "https://e.example/?q=My Notes",
     ]);
   });
 
