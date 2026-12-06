@@ -24,7 +24,7 @@ outside Enzo's control.
 3. **Where things live:** the config (name, URL or command, where the key goes, the reads the user saw) in
    `~/.config/enzo/mcp-servers.json` (0600); the key only in the vault (`connector:<name>`), never in the file, a log,
    an error or a reply: a server that echoes its own key (in a result or an error) has it replaced by
-   `[redacted]`. No vault, no key: refused loudly. A settings file that exists but cannot be read is never written
+   `[redacted]`, in structured data string by string (numbers stay numbers, the data stays valid). No vault, no key: refused loudly. A settings file that exists but cannot be read is never written
    over: listing, adding and removing say so (422) until the user fixes or moves it; the gateway still starts.
 4. **Transports:** streamable HTTP (`https://`, or `http://` only to this computer: 127.0.0.1, ::1, localhost, so a
    key never crosses a network in the clear); the key goes as `Authorization: Bearer <key>` or raw in the header
@@ -56,7 +56,8 @@ outside Enzo's control.
    schema), is refused before anything is saved. Removing a name that is not one of the user's (`github`) changes
    nothing.
 10. **`enzo doctor`** re-checks each server through the gateway (with its token) and says how to fix one that
-   fails, or why the gateway refused the list.
+   fails, or why the gateway refused the list. The token goes only to a port this user's own program listens on
+   (`launcher.listener_is_mine`): `/healthz` answers anyone, so another user's program there gets nothing.
 
 ## Considered
 

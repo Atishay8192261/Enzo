@@ -90,10 +90,10 @@ describe("/connectors (ADR 0062)", () => {
       tools: working().tools,
     }));
     await using s = await screen(fakeClient({ checkConnector }));
-    await enter(s, `/connectors add fs node "/Users/me/My Notes/srv.js"`);
+    await enter(s, `/connectors add fs node "/Users/me/My  Notes/srv.js"`); // two spaces
     await until(s, "Add this connector?");
     expect(checkConnector).toHaveBeenCalledWith(
-      { name: "fs", command: "node", args: ["/Users/me/My Notes/srv.js"] },
+      { name: "fs", command: "node", args: ["/Users/me/My  Notes/srv.js"] },
       null,
     );
     await press(s, "ESCAPE");

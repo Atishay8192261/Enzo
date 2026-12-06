@@ -886,6 +886,20 @@ describe("commandWords", () => {
     expect(commandWords("")).toEqual([]);
   });
 
+  it("takes an address whole: an apostrophe is part of it", () => {
+    expect(commandWords("add t https://t.example/mcp?team='sales' --key")).toEqual([
+      "add",
+      "t",
+      "https://t.example/mcp?team='sales'",
+      "--key",
+    ]);
+    expect(commandWords("add t http://127.0.0.1:9/mcp?who=o'neil")).toEqual([
+      "add",
+      "t",
+      "http://127.0.0.1:9/mcp?who=o'neil",
+    ]);
+  });
+
   it("refuses a quote that is never closed", () => {
     expect(commandWords(`add fs node "/Users/me/My Notes`)).toBeNull();
     expect(commandWords("it's")).toBeNull();

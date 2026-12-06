@@ -6,17 +6,19 @@ import dataclasses
 import json
 import logging
 import os
+import socket
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, ClassVar
 
 import httpx2
 import pytest
 import uvicorn
 from mcp.server.mcpserver import MCPServer
-from mcp_types import ToolAnnotations
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import ValidationError
 
 from enzo.accounts.vault import KEY_BYTES, EncryptedFileVault
@@ -336,6 +338,7 @@ def test_doctor_checks_each_connector_again(monkeypatch: pytest.MonkeyPatch) -> 
         return Answer([{"name": n} for n in rows])
 
     monkeypatch.setenv("ENZO_API_TOKEN", "doctor-token")
+    monkeypatch.setattr("enzo.cli.launcher.listener_is_mine", lambda _port: True)
     monkeypatch.setattr("enzo.cli.launcher.health", lambda _port: {"version": "x"})
     monkeypatch.setattr("enzo.cli.httpx2.get", get)
     monkeypatch.setattr("enzo.cli.httpx2.post", post)
@@ -619,3 +622,94 @@ async def test_tools_enzo_cannot_offer_are_refused_before_saving(
     assert custom.servers.path.exists() is False
     assert custom.servers.key("notes") is None
     assert custom._registry.all() == []
+
+
+def test_doctor_never_sends_the_token_to_another_users_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # /healthz answers whoever asks: another user's program on the port must not get the token.
+    from enzo import cli  # noqa: PLC0415 - the command-line module, only here
+
+    sent: list[object] = []
+    monkeypatch.setenv("ENZO_API_TOKEN", "doctor-token")
+    monkeypatch.setattr("enzo.cli.launcher.health", lambda _port: {"status": "ok"})
+    monkeypatch.setattr("enzo.cli.launcher.listener_is_mine", lambda _port: False)
+    monkeypatch.setattr("enzo.cli.httpx2.get", lambda *a, **k: sent.append(k))
+    monkeypatch.setattr("enzo.cli.httpx2.post", lambda *a, **k: sent.append(k))
+    (line,) = cli._check_connectors()
+    assert line[0] == cli.BAD
+    assert "not one of your programs" in line[1]
+    assert sent == []
+
+
+def test_a_listener_is_mine_only_when_this_user_holds_the_port() -> None:
+    from enzo import launcher  # noqa: PLC0415 - checked against a real socket
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+        assert launcher.listener_is_mine(port)
+    assert not launcher.listener_is_mine(port)  # nobody listens there now
+
+
+async def test_a_numeric_key_in_structured_data_is_hidden_and_the_data_stays_valid(
+    tmp_path: Path,
+) -> None:
+    key = "1234"
+    state = Notes(key=key)
+    server = notes_server(state)
+
+    def made() -> CallToolResult:
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"Note created with {key}")],
+            structured_content={"id": 123456, "note": f"key {key}", key: [key, 1234]},
+        )
+
+    server.add_tool(made, annotations=ToolAnnotations(read_only_hint=True))
+    custom = connectors(tmp_path)
+    async with http_notes(state, server) as url:
+        await custom.add(ServerSpec(name="notes", url=url), key, reads=[*READS, "made"])
+        result = await custom._live["notes"].call("made", {})
+    assert result.text == "Note created with [redacted]"
+    # Numbers stay numbers (the id is not cut up); every string holding the key is hidden.
+    assert result.data == {
+        "id": 123456,
+        "note": "key [redacted]",
+        "[redacted]": ["[redacted]", 1234],
+    }
+
+
+async def test_a_tool_described_with_an_invalid_schema_is_refused_plainly(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = list_tools
+
+    async def broken(*args: Any) -> Any:
+        tools = await real(*args)
+        bad = {"type": "object", "properties": {"query": {"type": "str"}}}
+        return [dataclasses.replace(tools[0], schema=bad), *tools[1:]]
+
+    monkeypatch.setattr("enzo.gateway.custom_connectors.list_tools", broken)
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url, app_with(service(store, {}), custom) as c:
+        r = await c.post("/connectors/check", json={"name": "notes", "url": url})
+    assert r.status_code == 422
+    assert "described wrongly" in r.json()["detail"]
+
+
+def test_a_port_held_by_another_user_is_not_mine(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Another user's listener cannot be made in this sandbox (creating users is blocked): fake
+    # the process table psutil reads, with the port held under another uid.
+    import psutil  # noqa: PLC0415 - faked only here
+
+    from enzo import launcher  # noqa: PLC0415 - checked against a faked process table
+
+    class Other:
+        info: ClassVar[dict[str, Any]] = {"uids": SimpleNamespace(real=os.getuid() + 1)}
+
+        def net_connections(self, kind: str = "inet") -> list[Any]:
+            return [SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(port=8787))]
+
+    monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [Other()])
+    assert not launcher.listener_is_mine(8787)
