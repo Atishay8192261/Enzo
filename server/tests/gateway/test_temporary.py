@@ -1,0 +1,228 @@
+"""Temporary chats over HTTP with real Postgres (EZ-09, ADR 0065).
+
+Enzo learns nothing from one (no tool that keeps something is offered, the coach is not asked),
+never finds it again (not listed, never indexed), and deletes it days after its last message;
+"keep" makes it an ordinary chat.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import func, insert, select, update
+
+from enzo.agent.service import Origin
+from enzo.agent.temporary import TEMPORARY_DAYS, TEMPORARY_NOTE, TemporaryChats
+from enzo.brain import Message, ToolChoice, ToolSpec
+from enzo.brain.models import StreamEvent
+from enzo.context import conversation_var
+from enzo.library.hook import KeepDelivered
+from enzo.memory import Memory
+from enzo.memory.tools import memory_tools
+from enzo.semantic import SemanticIndex
+from enzo.store.repository import Store
+from enzo.store.schema import BrainCallRow, Conversation, MessageRow
+from enzo.tools import ToolRegistry
+from enzo.tools.stored import OutputStore
+from tests.agent import tools as t
+from tests.gateway.test_api import client, new_conversation
+from tests.gateway.test_fork import Recording, call, said, service
+from tests.semantic.embedders import ConceptEmbedder
+
+
+class Offered(Recording):
+    """A recording brain that also keeps the tool names each request offered."""
+
+    def __init__(self, script: Sequence[Message]) -> None:
+        super().__init__(script)
+        self.offered: list[set[str]] = []
+
+    async def stream(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSpec] = (),
+        tool_choice: ToolChoice = "auto",
+        max_output_tokens: int,
+    ) -> AsyncIterator[StreamEvent]:
+        self.offered.append({s.name for s in tools})
+        async for event in super().stream(
+            messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
+        ):
+            yield event
+
+
+@pytest.fixture
+def memory(store: Store, tmp_path: Path) -> Memory:
+    return Memory(store.engine, tmp_path / "Enzo")
+
+
+async def temporary(c: object) -> str:
+    made = await c.post("/conversations", json={"temporary": True})  # type: ignore[attr-defined]
+    assert made.status_code == 201
+    assert made.json()["temporary"] is True
+    return str(made.json()["id"])
+
+
+async def test_nothing_is_remembered_and_the_coach_is_not_asked(
+    store: Store, memory: Memory
+) -> None:
+    brain = Offered(
+        [
+            call("c1", "remember", text="Likes oolong tea", kind="preference"),
+            Message.assistant("I can't remember things in a temporary chat."),
+            Message.assistant("ok"),
+        ]
+    )
+    svc = service(store, brain, ToolRegistry([*memory_tools(memory), t.step]))
+    coached: list[str] = []
+
+    async def coach(text: str, _history: Sequence[Message], _origin: Origin) -> str | None:
+        coached.append(text)
+        return "Suggest a playbook."
+
+    svc.add_message_notes(coach)
+    async with client(svc) as c:
+        cid = await temporary(c)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "remember I like tea"})
+        normal = await new_conversation(c)
+        await c.post(f"/conversations/{normal}/turns", json={"message": "hi"})
+    assert await memory.all() == []  # the brain's call to remember never ran
+    asked, _answered, other = brain.offered
+    assert "remember" not in asked
+    assert "search_memory" in asked  # reading still works
+    assert "step" in asked
+    assert "remember" in other  # an ordinary chat is offered it
+    first = brain.seen[0][-1]
+    assert TEMPORARY_NOTE in said(first)
+    assert "Suggest a playbook." not in said(first)
+    assert coached == ["hi"]  # only the ordinary chat's message was read by the coach
+    assert TEMPORARY_NOTE not in said(brain.seen[2][-1])
+
+
+async def test_it_is_not_listed_cannot_be_main_and_keep_makes_it_ordinary(store: Store) -> None:
+    svc = service(store, Recording([Message.assistant("ok")] * 3), t.registry())
+    async with client(svc) as c:
+        cid = await temporary(c)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "a gift idea"})
+        listed = {x["id"] for x in (await c.get("/conversations")).json()}
+        assert cid not in listed
+        assert uuid.UUID(cid) not in {x.id for x in await store.chats(100)}  # chat tools too
+        pinned = await c.put(f"/conversations/{cid}/pin")
+        assert pinned.status_code == 409
+        fork = (await c.post(f"/conversations/{cid}/fork", json={})).json()["id"]
+        assert (await c.get(f"/conversations/{fork}")).json()["temporary"] is True
+        assert (await c.put(f"/conversations/{cid}/keep")).status_code == 204
+        got = (await c.get(f"/conversations/{cid}")).json()
+        assert got["temporary"] is False
+        assert cid in {x["id"] for x in (await c.get("/conversations")).json()}
+        assert (await c.put(f"/conversations/{cid}/pin")).status_code == 204
+
+
+async def test_search_never_finds_it_until_it_is_kept(store: Store, tmp_path: Path) -> None:
+    stored = OutputStore(
+        tmp_path / "context", tool_inline_chars=10, paste_inline_chars=5_000, excerpt_chars=5
+    )
+    index = SemanticIndex(store.engine, ConceptEmbedder(), stored=stored.root)
+    chat = await store.create_conversation(temporary=True)
+    await store.save_turn(
+        chat, messages=[Message.user("Ramen near the office?"), Message.assistant("Menya Rui.")]
+    )
+    token = conversation_var.set(str(chat))
+    try:
+        stored.keep("a long ramen review " * 20, source="page", untrusted=True)
+    finally:
+        conversation_var.reset(token)
+    await index.sync()
+    for mode in ("search", "recall"):
+        hits = await index.find("ramen noodles", sources={"turn", "stored"}, limit=5, mode=mode)
+        assert hits == [], mode  # by meaning and by words
+    await store.keep(chat)
+    await index.sync()
+    hits = await index.find("ramen noodles", sources={"turn", "stored"}, limit=5, mode="search")
+    assert {h.conversation_id for h in hits} == {chat}
+    assert {h.source for h in hits} == {"turn", "stored"}
+
+
+async def test_it_is_deleted_days_after_its_last_message(store: Store, tmp_path: Path) -> None:
+    now = datetime(2031, 3, 10, 12, tzinfo=UTC)
+    old, recent, ordinary = (
+        await store.create_conversation(temporary=True),
+        await store.create_conversation(temporary=True),
+        await store.create_conversation(),
+    )
+    for chat in (old, recent, ordinary):
+        await store.save_turn(chat, messages=[Message.user("hi"), Message.assistant("hello")])
+    ages = {old: TEMPORARY_DAYS + 1, recent: TEMPORARY_DAYS - 1, ordinary: 400}
+    async with store.engine.begin() as conn:
+        for chat, days in ages.items():
+            at = now - timedelta(days=days)
+            await conn.execute(
+                update(MessageRow).where(MessageRow.conversation_id == chat).values(created_at=at)
+            )
+            await conn.execute(
+                update(Conversation).where(Conversation.id == chat).values(created_at=at)
+            )
+        await conn.execute(
+            insert(BrainCallRow).values(
+                conversation_id=old,
+                brain="b",
+                provider="p",
+                model="m",
+                task="streaming",
+                attempt=1,
+                started_at=now,
+                latency_ms=1,
+                outcome="ok",
+                input_tokens=1,
+                output_tokens=1,
+                cached_input_tokens=0,
+                cache_write_input_tokens=0,
+            )
+        )
+    folder = tmp_path / str(old)
+    folder.mkdir()
+    (folder / "s_0000000000000000.txt").write_text("kept text")
+    worker = TemporaryChats(store, tmp_path)
+    assert await worker.next_due() == now - timedelta(days=1)  # the old one is overdue
+    await worker.tick(now)
+    assert await store.conversation(old) is None
+    assert await store.conversation(recent) is not None  # a day left
+    assert await store.conversation(ordinary) is not None  # never: it is not temporary
+    assert not folder.exists()
+    async with store.engine.connect() as conn:
+        left = await conn.scalar(
+            select(func.count()).select_from(MessageRow).where(MessageRow.conversation_id == old)
+        )
+        spent = await conn.scalar(
+            select(func.count()).select_from(BrainCallRow).where(BrainCallRow.model == "m")
+        )
+    assert left == 0
+    assert spent == 1  # the spending stays, with no chat
+    assert await worker.next_due() == now + timedelta(days=1)  # the recent one, in a day
+
+
+async def test_files_a_temporary_chat_makes_are_not_kept_in_the_library(store: Store) -> None:
+    class Kept:
+        def __init__(self) -> None:
+            self.chats: list[uuid.UUID] = []
+
+        async def delivered(self, chat: uuid.UUID, paths: list[str]) -> None:
+            self.chats.append(chat)
+
+    class OneFile:
+        def of_turn(self, _history: list[Message]) -> list[SimpleNamespace]:
+            return [SimpleNamespace(path="Documents/plan.docx")]
+
+    kept = Kept()
+    hook = KeepDelivered(kept, OneFile(), store)  # type: ignore[arg-type]
+    temp, normal = (
+        await store.create_conversation(temporary=True),
+        await store.create_conversation(),
+    )
+    await hook.turn_ended(temp, "final_answer")
+    await hook.turn_ended(normal, "final_answer")
+    assert kept.chats == [normal]

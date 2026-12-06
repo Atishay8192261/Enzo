@@ -20,6 +20,9 @@ class KeepDelivered:
     async def turn_ended(self, conversation_id: uuid.UUID, stop: StopReason | None) -> None:
         if stop is None:
             return  # it crashed: nothing was saved, so nothing was delivered
+        info = await self._store.conversation(conversation_id)
+        if info is not None and info.temporary:
+            return  # its files stay in the folder; the Library never finds them (ADR 0065)
         history = await self._store.history(conversation_id)
         files = self._delivery.of_turn(history)
         await self._library.delivered(conversation_id, [f.path for f in files])

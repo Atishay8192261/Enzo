@@ -54,6 +54,8 @@ class ConversationInfo:
     pinned: bool = False
     #: Set on a fork: the chat it came from (ADR 0063).
     affinity: str | None = None
+    #: Enzo learns nothing from it and deletes it later (ADR 0065).
+    temporary: bool = False
 
     @property
     def routes_as(self) -> str:
@@ -120,10 +122,15 @@ class Store:
         await self.engine.dispose()
 
     async def create_conversation(
-        self, kind: ConversationKind = "main", title: str | None = None, brain: str | None = None
+        self,
+        kind: ConversationKind = "main",
+        title: str | None = None,
+        brain: str | None = None,
+        *,
+        temporary: bool = False,
     ) -> uuid.UUID:
         async with self._sessions.begin() as session:
-            row = Conversation(kind=kind, title=title, brain=brain)
+            row = Conversation(kind=kind, title=title, brain=brain, temporary=temporary)
             session.add(row)
             await session.flush()
             return row.id
@@ -135,7 +142,14 @@ class Store:
             return None
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
         return ConversationInfo(
-            row.id, kind, row.title, row.brain, row.created_at, row.pinned, row.affinity
+            row.id,
+            kind,
+            row.title,
+            row.brain,
+            row.created_at,
+            row.pinned,
+            row.affinity,
+            row.temporary,
         )
 
     async def chats(self, limit: int = 30, *, main_first: bool = False) -> list[ChatSummary]:
@@ -148,7 +162,7 @@ class Store:
         query = (
             select(Conversation, last, users)
             .outerjoin(MessageRow, MessageRow.conversation_id == Conversation.id)
-            .where(Conversation.archived_at.is_(None))
+            .where(Conversation.archived_at.is_(None), ~Conversation.temporary)
             .group_by(Conversation.id)
             .having(or_(shown, Conversation.pinned) if main_first else shown)
             .order_by(
@@ -193,7 +207,11 @@ class Store:
             )
             result = await session.execute(
                 update(Conversation)
-                .where(Conversation.id == conversation_id, Conversation.archived_at.is_(None))
+                .where(
+                    Conversation.id == conversation_id,
+                    Conversation.archived_at.is_(None),
+                    ~Conversation.temporary,  # kept first: a main chat is never deleted
+                )
                 .values(pinned=True)
             )
             if result.rowcount != 1:  # type: ignore[attr-defined]
@@ -257,6 +275,7 @@ class Store:
                 title=base if base.endswith(FORK_MARK) else f"{base}{FORK_MARK}",
                 brain=old.brain,
                 affinity=old.affinity or str(old.id),
+                temporary=old.temporary,  # a fork of a temporary chat is temporary too
             )
             session.add(new)
             await session.flush()
@@ -337,6 +356,45 @@ class Store:
 
     async def rename(self, conversation_id: uuid.UUID, title: str) -> None:
         await self._update(conversation_id, title=title)
+
+    async def keep(self, conversation_id: uuid.UUID) -> None:
+        """A temporary chat becomes an ordinary one (ADR 0065): listed, found, indexed."""
+        await self._update(conversation_id, temporary=False)
+
+    async def delete_temporary(self, before: datetime) -> list[uuid.UUID]:
+        """Delete the temporary chats with nothing new since ``before`` (ADR 0065): their
+        messages, steps, approvals, summaries and search chunks go with them; the spending
+        ledger keeps its rows with no chat. Returns their ids."""
+        last = (
+            select(func.max(MessageRow.created_at))
+            .where(MessageRow.conversation_id == Conversation.id)
+            .scalar_subquery()
+        )
+        async with self._sessions.begin() as session:
+            gone = await session.scalars(
+                delete(Conversation)
+                .where(
+                    Conversation.temporary, func.coalesce(last, Conversation.created_at) < before
+                )
+                .returning(Conversation.id)
+            )
+            return list(gone)
+
+    async def oldest_temporary(self) -> datetime | None:
+        """When the temporary chat changed longest ago last changed; None: there is none."""
+        last = func.coalesce(func.max(MessageRow.created_at), Conversation.created_at)
+        query = (
+            select(last)
+            .select_from(Conversation)
+            .outerjoin(MessageRow, MessageRow.conversation_id == Conversation.id)
+            .where(Conversation.temporary)
+            .group_by(Conversation.id)
+            .order_by(last)
+            .limit(1)
+        )
+        async with self._sessions() as session:
+            found: datetime | None = await session.scalar(query)
+        return found
 
     async def move_to_trash(self, conversation_id: uuid.UUID) -> None:
         await self._update(conversation_id, archived_at=datetime.now(UTC))
