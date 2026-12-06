@@ -40,8 +40,10 @@ persona, which waits for Atishay.
    thinking keeps its prefix. After a restart the snapshot is gone and a resume reads the file as it is then.
 9. **Never in the way:** a file Enzo cannot read (permissions, a folder in its place) is skipped with a reason in
    `/about` and the log; a chat never fails over it, and a save says why (422) instead of a 500.
-10. **Private like the user's words:** the outbound check (ADR 0029) reads About you with the chat's own messages, so
-    a name or address in it ("my daughter Ffion") makes a search or send that carries it ask first.
+10. **Private like the user's words:** the outbound check (ADR 0029) reads About you as the turn carries it (the
+    `<about_the_user>` block in its developer message, `about_in`), with the chat's own messages, so a name or
+    address in it ("my daughter Ffion") makes a search or send that carries it ask first. It never reads the file:
+    a resumed turn keeps the words it started with, and so does its check, even after the user removed a name.
 
 ## Considered
 
