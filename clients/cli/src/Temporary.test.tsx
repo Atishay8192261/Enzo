@@ -1,4 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Conversation } from "@enzo/sdk";
 import {
   CONVERSATION,
@@ -8,6 +11,7 @@ import {
   fakeClient,
   gone,
   memory,
+  paste,
   screen,
   settle,
   until,
@@ -61,6 +65,20 @@ describe("temporary chats (EZ-09)", () => {
     await enter(s, "/keep");
     await until(s, "This chat is already kept: only a /temp chat needs /keep.");
     expect(keepConversation).not.toHaveBeenCalled();
+  });
+
+  it("a document dragged into one is saved but never kept in the Library", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "enzo-temp-doc-"));
+    const scan = join(dir, "scan.pdf");
+    writeFileSync(scan, "%PDF");
+    const client = fakeClient();
+    await using s = await screen(client, { width: 140 });
+    await enter(s, "/temp");
+    await until(s, SIGN);
+    await paste(s, scan);
+    await until(s, "Attached: Documents/scan.pdf");
+    const [, options] = (client.uploadDocument as ReturnType<typeof mock>).mock.calls[0] ?? [];
+    expect(options).toMatchObject({ name: "scan.pdf", temporary: true });
   });
 
   it("a temporary chat opened again shows its sign", async () => {

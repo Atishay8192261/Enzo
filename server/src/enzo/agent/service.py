@@ -624,6 +624,11 @@ class ConversationService:
         if self.running(conversation_id):
             raise TurnInProgressError(str(conversation_id))
         self._claimed.add(conversation_id)
+        # A temporary chat is fresh again before its reply starts, so expiry never deletes it
+        # under the reply (ADR 0065); if it expired a moment ago, it is gone.
+        if info.temporary and not await self.store.touch_temporary(conversation_id):
+            self._claimed.discard(conversation_id)
+            raise ConversationNotFoundError(str(conversation_id))
         return info
 
     async def _plan(self, conversation_id: uuid.UUID, *, message: bool) -> TurnPlan:

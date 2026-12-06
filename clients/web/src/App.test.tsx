@@ -741,13 +741,32 @@ describe("App", () => {
       }),
     );
     const keepConversation = vi.fn(async (_id: string) => {});
-    render(<App client={fakeClient({ createConversation, keepConversation })} />);
+    const uploadDocument = vi.fn(async (_data: unknown, o: { name: string }) => ({
+      path: `Documents/${o.name}`,
+      name: o.name,
+      location: `~/Enzo/Documents/${o.name}`,
+      bytes: 4,
+      media_type: "application/pdf",
+    }));
+    render(<App client={fakeClient({ createConversation, keepConversation, uploadDocument })} />);
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
     expect(await screen.findByText(/Temporary chat: Enzo won't remember it/)).toBeDefined();
     expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1"); // the last ordinary chat
+    // A document dropped in it is saved for Enzo to read, but never kept in the Library.
+    const scan = new File(["%PDF"], "scan.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Image or document file"), {
+      target: { files: [scan] },
+    });
+    await waitFor(() =>
+      expect(uploadDocument).toHaveBeenCalledWith(scan, {
+        name: "scan.pdf",
+        type: "application/pdf",
+        temporary: true,
+      }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Keep this chat" }));
     await waitFor(() => expect(screen.queryByText(/Enzo won't remember it/)).toBeNull());
     expect(keepConversation).toHaveBeenCalledWith("t1");

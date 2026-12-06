@@ -361,10 +361,26 @@ class Store:
         """A temporary chat becomes an ordinary one (ADR 0065): listed, found, indexed."""
         await self._update(conversation_id, temporary=False)
 
+    async def touch_temporary(self, conversation_id: uuid.UUID) -> bool:
+        """A turn starts in this temporary chat: it is fresh again (ADR 0065). False: it is gone
+        (deleted when it expired)."""
+        async with self._sessions.begin() as session:
+            found = await session.scalar(
+                update(Conversation)
+                .where(Conversation.id == conversation_id)
+                .values(active_at=func.now())
+                .returning(Conversation.id)
+            )
+        return found is not None
+
     async def delete_temporary(self, before: datetime) -> list[uuid.UUID]:
         """Delete the temporary chats with nothing new since ``before`` (ADR 0065): their
         messages, steps, approvals, summaries and search chunks go with them; the spending
-        ledger keeps its rows with no chat. Returns their ids."""
+        ledger keeps its rows with no chat. Returns their ids.
+
+        Nothing new: no message, and no turn started (``active_at``, set when the chat is made
+        and when a turn is claimed). That one is on the row, so a turn that touches it while this
+        runs keeps the chat: Postgres checks a row changed under a DELETE again."""
         last = (
             select(func.max(MessageRow.created_at))
             .where(MessageRow.conversation_id == Conversation.id)
@@ -373,16 +389,14 @@ class Store:
         async with self._sessions.begin() as session:
             gone = await session.scalars(
                 delete(Conversation)
-                .where(
-                    Conversation.temporary, func.coalesce(last, Conversation.created_at) < before
-                )
+                .where(Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
                 .returning(Conversation.id)
             )
             return list(gone)
 
     async def oldest_temporary(self) -> datetime | None:
         """When the temporary chat changed longest ago last changed; None: there is none."""
-        last = func.coalesce(func.max(MessageRow.created_at), Conversation.created_at)
+        last = func.greatest(func.max(MessageRow.created_at), Conversation.active_at)
         query = (
             select(last)
             .select_from(Conversation)
@@ -668,10 +682,12 @@ class Store:
         async with self._sessions() as session:
             rows = await session.execute(
                 select(MessageRow.created_at, MessageRow.body)
+                .join(Conversation, Conversation.id == MessageRow.conversation_id)
                 .where(
                     MessageRow.role == "user",
                     MessageRow.origin == "user",
                     MessageRow.created_at >= since,
+                    ~Conversation.temporary,  # not remembered (ADR 0065): never a routine
                 )
                 .order_by(MessageRow.created_at.desc())
                 .limit(limit)

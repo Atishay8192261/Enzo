@@ -168,7 +168,7 @@ describe("documents dragged onto the terminal (ADR 0042)", () => {
     await paste(s, lease.replaceAll(" ", "\\ "));
     await until(s, "Attached: Documents/My lease.pdf");
     const [, options] = (client.uploadDocument as ReturnType<typeof mock>).mock.calls[0] ?? [];
-    expect(options).toMatchObject({ name: "My lease.pdf" });
+    expect(options).toMatchObject({ name: "My lease.pdf", temporary: false });
     await type(s, "what is the rent?");
     await press(s, "RETURN");
     await settle(s, 100);

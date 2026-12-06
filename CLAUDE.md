@@ -508,8 +508,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Temporary chats (ADR 0065, `enzo.agent.temporary`): the turn's tools are `registry.without(TEMPORARY_NEVER)` (keeps
   toolboxes; `test_wiring` checks every name exists, so a renamed keeping tool fails loudly); the coach is skipped and
   `TEMPORARY_NOTE` rides instead. Every query that lists or indexes chats must skip `conversations.temporary`
-  (`Store.chats`, pin, `_chunk_turns`, stored texts, the Library hook). `TemporaryChats` deletes them by last message;
-  every FK to conversations cascades or sets null, so a delete never fails. CLI/web fakes need `keepConversation`.
+  (`Store.chats`, pin, `_chunk_turns`, stored texts, the Library hook, `user_asks`, `POST /documents?temporary=true`).
+  `TemporaryChats` deletes by `greatest(last message, active_at)`; `_claim` touches `active_at` (on the row, so a
+  concurrent DELETE re-checks it) and a fork gets a fresh one. Every FK to conversations cascades or sets null, so a
+  delete never fails. CLI/web fakes need `keepConversation`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 

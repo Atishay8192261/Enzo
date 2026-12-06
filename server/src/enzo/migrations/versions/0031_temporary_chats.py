@@ -24,8 +24,18 @@ def upgrade() -> None:
         "conversations",
         sa.Column("temporary", sa.Boolean(), server_default=sa.text("false"), nullable=False),
     )
+    op.add_column(
+        "conversations",
+        sa.Column(
+            "active_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+    )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    op.drop_column("conversations", "active_at")
     op.drop_column("conversations", "temporary")

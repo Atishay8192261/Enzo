@@ -76,6 +76,9 @@ class Conversation(Base):
     affinity: Mapped[str | None] = mapped_column(Text)
     #: Enzo learns nothing from it, never finds it again, and deletes it (ADR 0065).
     temporary: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: When a turn last started here (or the chat was made): a temporary chat is never deleted
+    #: while a reply is on its way, and a fresh fork of an old one is fresh (ADR 0065).
+    active_at: Mapped[datetime] = _created_at()
 
 
 class MessageRow(Base):
