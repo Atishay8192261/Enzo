@@ -561,6 +561,7 @@ def doctor() -> int:
         _check_database(),
         _check_search(),
         _check_gateway(),
+        *_check_connectors(),
         _check_log(),
         _check_always_on(),
         *_check_desktop(),
@@ -796,6 +797,31 @@ def _check_gateway() -> tuple[str, str]:
     if watches := launcher.watching(port):
         scheduled += f" · watches on: {watches}"
     return OK, f"Gateway: running {where} · accounts: {accounts}{scheduled}"
+
+
+def _check_connectors() -> list[tuple[str, str]]:
+    """The user's own MCP servers (ADR 0062), each connected and listed again (§8.2)."""
+    port = Settings().port
+    if launcher.health(port) is None:
+        return []
+    base = launcher.url_for(port)
+    try:
+        names = [r["name"] for r in httpx2.get(f"{base}/connectors", timeout=2.0).json()]
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
+        return []
+    out: list[tuple[str, str]] = []
+    for name in names:
+        try:
+            row = httpx2.post(f"{base}/connectors/{name}/check", timeout=30.0).json()
+        except (httpx2.HTTPError, ValueError) as exc:
+            out.append((BAD, f"Connector {name}: could not check ({type(exc).__name__})"))
+            continue
+        if row.get("state") == "working":
+            out.append((OK, f"Connector {name}: working · {len(row.get('tools', []))} tools"))
+        else:
+            why = row.get("detail") or row.get("state")
+            out.append((BAD, f"Connector {name}: {why}. Fix it, then: /connectors check {name}"))
+    return out
 
 
 def _check_always_on() -> tuple[str, str]:

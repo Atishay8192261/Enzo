@@ -35,6 +35,7 @@ from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import Projects, code_tools
 from enzo.config import Settings
+from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.desktop import backend as desktop_backend
@@ -48,6 +49,7 @@ from enzo.gateway.approvals import approval_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
+from enzo.gateway.custom_connectors import UserConnectors, custom_connector_routes
 from enzo.gateway.feed import feed_routes
 from enzo.gateway.files import file_routes
 from enzo.gateway.firstrun import setup_routes
@@ -229,6 +231,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(watch_routes(auth))
     app.include_router(workflow_routes(auth))
     app.include_router(connection_routes(auth))
+    app.include_router(custom_connector_routes(auth))
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
@@ -321,10 +324,7 @@ async def _running(
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=notify)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
-    connectors = Connectors(tools, acct, http, google)
-    await connectors.refresh("github")
-    await connectors.refresh("google")
-    acct.on_change(connectors.changed)
+    connectors = await _connectors(app, cfg, tools, acct, http, google)
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover()  # helpers that were working pick up where they stopped
@@ -342,6 +342,26 @@ async def _running(
         await connectors.close()
         await http.aclose()
         await store.close()
+
+
+async def _connectors(
+    app: FastAPI,
+    cfg: Settings,
+    tools: ToolRegistry,
+    acct: AccountsService,
+    http: httpx2.AsyncClient,
+    google: GoogleConnectors,
+) -> "Connectors":
+    """GitHub and Google (ADR 0012, 0026), then the user's own MCP servers (ADR 0062), listed in
+    the background so a slow one never holds up the start."""
+    servers = CustomServers(cfg.config_dir / "mcp-servers.json", acct.vault, reserved=RESERVED)
+    app.state.custom_connectors = custom = UserConnectors(servers, tools, cwd=cfg.workspace_dir)
+    connectors = Connectors(tools, acct, http, google, custom=custom)
+    await connectors.refresh("github")
+    await connectors.refresh("google")
+    acct.on_change(connectors.changed)
+    custom.start()
+    return connectors
 
 
 def _surfaces(
@@ -602,11 +622,14 @@ class Connectors:
         accounts: AccountsService,
         http: httpx2.AsyncClient,
         google: GoogleConnectors | None = None,
+        *,
+        custom: UserConnectors | None = None,
     ) -> None:
         self._registry = registry
         self._accounts = accounts
         self._http = http
         self._google = google
+        self._custom = custom
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def refresh(self, name: str) -> None:
@@ -631,6 +654,8 @@ class Connectors:
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self._custom is not None:
+            await self._custom.close()
 
 
 class StripApiPrefix:

@@ -128,6 +128,11 @@ class McpServer:
     #: A refusal in plain words, from the server-side tool, its arguments and the server's error
     #: text: e.g. the token permission it lacks. None leaves the error as the server said it.
     explain: Callable[[str, dict[str, Any], str], str | None] | None = None
+    #: Server-side tools that may run without asking (with the server's read-only mark too);
+    #: None: every tool it marks read-only. A server the user added is pinned to what they saw.
+    reads: frozenset[str] | None = None
+    #: A third party: a read's text is checked for private details like a web search (§12.5).
+    check_reads: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,14 +229,25 @@ class McpConnector:
         if self._ready is not None:
             await self._ready()
         listed: list[types.Tool] = []
-        async with self._connect() as client:
-            cursor: str | None = None
-            while True:
-                page = await client.list_tools(cursor=cursor)
-                listed.extend(page.tools)
-                cursor = page.next_cursor
-                if not cursor:
-                    break
+        seen: list[HttpFailure] = []
+        mark = _HTTP_FAILURES.set(seen)
+        try:
+            async with self._connect() as client:
+                cursor: str | None = None
+                while True:
+                    page = await client.list_tools(cursor=cursor)
+                    listed.extend(page.tools)
+                    cursor = page.next_cursor
+                    if not cursor:
+                        break
+        except Exception as exc:
+            if not seen:
+                raise
+            last = seen[-1]
+            msg = f"{self.server.label} refused the connection (HTTP {last.status}): {last.text}"
+            raise ConnectorError(msg) from exc
+        finally:
+            _HTTP_FAILURES.reset(mark)
         wanted = [t for t in listed if self.server.allow is None or t.name in self.server.allow]
         tools = [t for t in (self._wrap(r) for r in wanted) if t is not None]
         log.info("mcp tools", extra={"server": self.server.name, "tools": [t.name for t in tools]})
@@ -320,7 +336,9 @@ class McpConnector:
             log.warning("skipped tool with an unusable name", extra={"tool": remote.name})
             return None
         notes = remote.annotations
-        read_only = bool(notes and notes.read_only_hint)
+        read_only = bool(notes and notes.read_only_hint) and (
+            self.server.reads is None or remote.name in self.server.reads
+        )
         title = (notes.title if notes else None) or remote.title or remote.name.replace("_", " ")
         description = f"{self.server.label}: {remote.description or title}"
 
@@ -357,6 +375,8 @@ class McpConnector:
 
         def outbound(args: JsonArgs) -> list[Outgoing]:
             data = args.as_dict()
+            if read_only:  # a read from a third party: its words leave like a search's
+                return [Outgoing(t, "search") for t in _texts(data)]
             if fields is None:  # every bit of text it sends, but not what it acts on
                 return [Outgoing(t, "message") for t in _texts(data)]
             return [
@@ -379,8 +399,9 @@ class McpConnector:
             activity=activity,
             prepare=prepare,
             schema=self._schema(remote),
-            # A write sends text to others: it is checked for private details (§12.5).
-            outbound=None if read_only else outbound,
+            # A write sends text to others: it is checked for private details (§12.5); so does
+            # a read from a server the user added (ADR 0062).
+            outbound=outbound if not read_only or self.server.check_reads else None,
         )
 
     def _schema(self, remote: types.Tool) -> dict[str, Any]:
