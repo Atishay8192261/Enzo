@@ -10,6 +10,7 @@ import type {
   GoalsClient,
   IdeasClient,
   ImagesClient,
+  ImportClient,
   LibraryClient,
   MediaClient,
   PlaybooksClient,
@@ -69,6 +70,7 @@ type Client = ChatClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
+  ImportClient &
   FeedClient &
   IdeasClient &
   Pick<ChatsClient, "mainChat" | "forkConversation"> &
@@ -237,6 +239,9 @@ function client(overrides: Partial<Client> = {}): Client {
     addConnector: vi.fn(),
     recheckConnector: vi.fn(),
     removeConnector: vi.fn(),
+    importPrompt: vi.fn(async () => ""),
+    readImport: vi.fn(),
+    saveImport: vi.fn(),
     playbook: vi.fn(),
     savePlaybook: vi.fn(),
     openPlaybook: vi.fn(),

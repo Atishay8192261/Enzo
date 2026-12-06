@@ -12,6 +12,7 @@ import {
   fileSize,
   forkPoints,
   formatCost,
+  importedWords,
   initialState,
   LOST,
   NO_USAGE,
@@ -963,5 +964,16 @@ describe("commandWords", () => {
   it("refuses a quote that is never closed", () => {
     expect(commandWords(`add fs node "/Users/me/My Notes`)).toBeNull();
     expect(commandWords("it's")).toBeNull();
+  });
+});
+
+describe("importedWords (ADR 0064)", () => {
+  it("says what an import saved, in one sentence", () => {
+    expect(importedWords({ memories: 7, people: 1 })).toBe(
+      "Saved 7 memories and 1 fact about people.",
+    );
+    expect(importedWords({ memories: 1, people: 0 })).toBe("Saved 1 memory.");
+    expect(importedWords({ memories: 0, people: 2 })).toBe("Saved 2 facts about people.");
+    expect(importedWords({ memories: 0, people: 0 })).toBe("Nothing new to save.");
   });
 });

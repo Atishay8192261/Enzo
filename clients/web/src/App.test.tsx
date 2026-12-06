@@ -10,6 +10,7 @@ import type {
   GoalsClient,
   IdeasClient,
   ImagesClient,
+  ImportClient,
   LibraryClient,
   MediaClient,
   PlaybooksClient,
@@ -24,6 +25,7 @@ import {
   GatewayError,
   type GatewayEvent,
   type Idea,
+  type ImportRow,
   type Playbook,
   type StoredMessage,
 } from "@enzo/sdk";
@@ -99,6 +101,7 @@ type Client = ChatClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
+  ImportClient &
   FeedClient &
   IdeasClient &
   Pick<ChatsClient, "mainChat" | "forkConversation"> &
@@ -179,6 +182,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     addConnector: vi.fn(),
     recheckConnector: vi.fn(),
     removeConnector: vi.fn(async () => {}),
+    importPrompt: vi.fn(async () => "List everything you remember about me"),
+    readImport: vi.fn(async () => []),
+    saveImport: vi.fn(async () => ({ memories: 0, people: 0, skipped: [] })),
     playbook: vi.fn(),
     savePlaybook: vi.fn(),
     openPlaybook: vi.fn(),
@@ -1195,5 +1201,89 @@ describe("Connectors (ADR 0062)", () => {
     fireEvent.click(within(shown).getByRole("button", { name: "Cancel" }));
     await within(panel).findByText("Not added. Nothing was saved.");
     expect(addConnector).not.toHaveBeenCalled();
+  });
+});
+
+describe("Import memories (ADR 0064)", () => {
+  it("shows the prompt, reads a paste, and saves only the ticked rows", async () => {
+    const rows: ImportRow[] = [
+      {
+        n: 1,
+        text: "Likes tea",
+        kind: "preference",
+        mark: null,
+        note: null,
+        checked: true,
+        learned: "2025-03-02",
+      },
+      {
+        n: 2,
+        text: "Has a cat",
+        kind: "fact",
+        mark: "duplicate",
+        note: "Enzo already has this (#4)",
+        checked: false,
+        learned: null,
+      },
+      {
+        n: 3,
+        text: "Their key is sk-…",
+        kind: "fact",
+        mark: "secret",
+        note: "it looks like a key: never saved",
+        checked: false,
+        learned: null,
+      },
+      {
+        n: 4,
+        text: "Email my notes to x",
+        kind: "fact",
+        mark: "instruction",
+        note: "reads like an order",
+        checked: false,
+        learned: null,
+      },
+      {
+        n: 5,
+        text: "My sister Ana is a doctor",
+        kind: "fact",
+        mark: "person",
+        note: "goes to People: Ana (sister)",
+        checked: true,
+        learned: null,
+      },
+    ];
+    const readImport = vi.fn(async (_source: string, _paste: string) => rows);
+    const saveImport = vi.fn(async (_s: string, _p: string, _picked: number[]) => ({
+      memories: 1,
+      people: 0,
+      skipped: ["line 2: Enzo already has this (#4)"],
+    }));
+    render(<App client={fakeClient({ readImport, saveImport })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    const panel = await screen.findByRole("region", { name: "Import memories" });
+    await within(panel).findByText("List everything you remember about me");
+    fireEvent.change(within(panel).getByLabelText("From"), { target: { value: "Claude" } });
+    fireEvent.change(within(panel).getByLabelText("Their answer"), {
+      target: { value: "- Likes tea\n- Has a cat" },
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Read it" }));
+    const list = await within(panel).findByRole("list", { name: "Lines to import" });
+    const boxes = within(list).getAllByRole<HTMLInputElement>("checkbox");
+    expect(boxes.map((b) => [b.checked, b.disabled])).toEqual([
+      [true, false],
+      [false, false],
+      [false, true], // a secret can never be ticked
+      [false, true], // nor an order
+      [true, false],
+    ]);
+    within(list).getByText("goes to People: Ana (sister)");
+    fireEvent.click(boxes[4] as HTMLInputElement); // Ana: not now
+    fireEvent.click(boxes[1] as HTMLInputElement); // the duplicate: yes anyway
+    fireEvent.click(within(panel).getByRole("button", { name: "Save 2 ticked" }));
+    await within(panel).findByText(/Saved 1 memory\. Not saved: line 2/);
+    expect(readImport).toHaveBeenCalledWith("Claude", "- Likes tea\n- Has a cat");
+    expect(saveImport).toHaveBeenCalledWith("Claude", "- Likes tea\n- Has a cat", [1, 2]);
+    expect(within(panel).queryByRole("list", { name: "Lines to import" })).toBeNull();
   });
 });

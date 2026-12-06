@@ -37,6 +37,18 @@ export type PlaybooksClient = Pick<
   "playbooks" | "playbook" | "savePlaybook" | "openPlaybook" | "deletePlaybook"
 >;
 
+/** Memories brought over from another assistant (ADR 0064). */
+export type ImportClient = Pick<GatewayClient, "importPrompt" | "readImport" | "saveImport">;
+
+/** What an import did, in one sentence: "Saved 7 memories and 1 fact about people." */
+export function importedWords({ memories, people }: { memories: number; people: number }): string {
+  const parts = [
+    memories ? `${memories} ${memories === 1 ? "memory" : "memories"}` : "",
+    people ? `${people} ${people === 1 ? "fact" : "facts"} about people` : "",
+  ].filter(Boolean);
+  return parts.length ? `Saved ${parts.join(" and ")}.` : "Nothing new to save.";
+}
+
 /** About you: the user's standing instructions (ADR 0061). */
 export type AboutClient = Pick<GatewayClient, "about" | "saveAbout" | "openAbout">;
 /** The tools a connector preview showed as only reading (ADR 0062): sent with the yes, so a
