@@ -677,6 +677,48 @@ export interface AboutYou {
   limit: number;
 }
 
+/** An MCP server the user adds (ADR 0062): a URL, or a command with its arguments. */
+export interface ConnectorSpec {
+  /** 2-31 lowercase letters, digits or dashes: it names the server's tools and toolbox. */
+  name: string;
+  url?: string;
+  command?: string;
+  args?: string[];
+  /** A URL's header for the key (default `Authorization: Bearer <key>`). */
+  header?: string;
+  /** A command's environment variable for the key. */
+  env?: string;
+}
+
+/** One of a server's tools, as the user is shown it. */
+export interface ConnectorTool {
+  name: string;
+  title: string;
+  /** It changes something, so it asks first; otherwise it only reads. */
+  changes: boolean;
+}
+
+/** What a server offers, before it is saved. */
+export interface ConnectorPreview {
+  name: string;
+  label: string;
+  tools: ConnectorTool[];
+}
+
+/** A server the user added, and how it is doing. */
+export interface Connector {
+  name: string;
+  label: string;
+  transport: "http" | "stdio";
+  /** The URL or the command line (never a key). */
+  where: string;
+  has_key: boolean;
+  state: "working" | "stopped" | "failed" | "checking";
+  /** Why it is stopped or failed. */
+  detail: string | null;
+  tools: ConnectorTool[];
+}
+
 /** A kind of action the user approved for this session in one chat (ADR 0049). */
 export interface SessionApproval {
   id: string;
@@ -1396,6 +1438,35 @@ export class GatewayClient {
   /** The file, opened in the computer's editor when there is one. */
   openAbout(): Promise<{ location: string; opened: boolean }> {
     return this.#json("POST", "/about/open") as Promise<{ location: string; opened: boolean }>;
+  }
+
+  /** The MCP servers the user added (ADR 0062). */
+  connectors(): Promise<Connector[]> {
+    return this.#json("GET", "/connectors") as Promise<Connector[]>;
+  }
+
+  /** Connect and list a server's tools; nothing is saved. A key goes in `key`, never in chat. */
+  checkConnector(spec: ConnectorSpec, key: string | null): Promise<ConnectorPreview> {
+    return this.#json("POST", "/connectors/check", {
+      ...spec,
+      key,
+    }) as Promise<ConnectorPreview>;
+  }
+
+  /** Connect again, then save the server and offer its tools (its key goes to the vault). */
+  /** ``reads``: the tools the preview showed as only reading; no other tool runs unasked. */
+  addConnector(spec: ConnectorSpec, key: string | null, reads: string[]): Promise<Connector> {
+    return this.#json("POST", "/connectors", { ...spec, key, reads }) as Promise<Connector>;
+  }
+
+  /** Connect a saved server again (ends a stop for a rejected key or a rate limit). */
+  recheckConnector(name: string): Promise<Connector> {
+    return this.#json("POST", `/connectors/${enc(name)}/check`) as Promise<Connector>;
+  }
+
+  /** Remove a server, its key and its tools. */
+  async removeConnector(name: string): Promise<void> {
+    await this.#json("DELETE", `/connectors/${enc(name)}`);
   }
 
   /** The playbooks Enzo follows: the user's own over the built-ins (ADR 0050). */

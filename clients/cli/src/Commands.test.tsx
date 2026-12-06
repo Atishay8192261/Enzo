@@ -210,7 +210,7 @@ describe("command output (#36)", () => {
   });
 
   it("/help keeps each wrapped description under its own column", async () => {
-    await using s = await screen(fakeClient(), { width: 80, height: 60 });
+    await using s = await screen(fakeClient(), { width: 80, height: 80 });
     await enter(s, "/help");
     const frame = await until(s, "commands and keys");
     const rows = lines(frame);

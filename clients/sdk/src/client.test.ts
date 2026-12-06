@@ -141,6 +141,32 @@ describe("GatewayClient", () => {
     expect(new Headers(seen[0]?.init.headers).get("content-type")).toBe("application/json");
   });
 
+  it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({}), seen),
+    });
+    const spec = { name: "my-notes", url: "https://notes.example/mcp" };
+    await client.checkConnector(spec, "k-123");
+    await client.addConnector(spec, null, ["search_notes"]);
+    await client.recheckConnector("my-notes");
+    await client.removeConnector("my-notes");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/connectors/check",
+      "POST http://enzo/connectors",
+      "POST http://enzo/connectors/my-notes/check",
+      "DELETE http://enzo/connectors/my-notes",
+    ]);
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ ...spec, key: "k-123" });
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({
+      ...spec,
+      key: null,
+      reads: ["search_notes"],
+    });
+    expect(seen.some((s) => s.url.includes("k-123"))).toBe(false); // never in an address
+  });
+
   it("deletes a playbook only as the app showed it, when it says what it showed", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

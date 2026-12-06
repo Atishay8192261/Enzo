@@ -5,6 +5,7 @@ import {
   CHATGPT_USAGE_URL,
   type ChatClient,
   type ChatsClient,
+  type ConnectorsClient,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -36,6 +37,9 @@ import {
 } from "@enzo/chat";
 import type {
   AboutYou,
+  Connector,
+  ConnectorPreview,
+  ConnectorSpec,
   Disconnected,
   Goal,
   GoalList,
@@ -95,13 +99,15 @@ export type PickerKind =
   | "playbookdelete"
   | "feed"
   | "ideas"
-  | "idea";
+  | "idea"
+  | "connector";
 
 export interface CommandContext {
   client: ChatClient &
     ApprovalsClient &
     PlaybooksClient &
     AboutClient &
+    ConnectorsClient &
     AccountsClient &
     MemoryClient &
     ScheduleClient &
@@ -197,6 +203,13 @@ export interface CommandContext {
   /** What Enzo did on its own, newest first, to open one's chat; or that there is nothing. */
   pickFeed(): Promise<Reply>;
   /** The open ideas to pick one from, or that there is none (ADR 0059). */
+  /** Check a server the user is adding (asking for its key first, hidden, when it needs one),
+   * show its tools and ask whether to add it. */
+  addConnector(spec: ConnectorSpec, needsKey: boolean): Promise<Reply>;
+  /** Add the server the user just confirmed; null: none was being asked about. */
+  confirmConnector(): Promise<Reply>;
+  /** The user did not add it: nothing is saved. */
+  dropConnector(): Reply;
   pickIdeas(): Promise<Reply>;
   /** What can be done with this idea: start it, dismiss it, keep it. */
   ideaItem(id: number): Promise<Reply>;
@@ -788,6 +801,33 @@ export const COMMANDS: Record<string, Command> = {
       return "This is now your main chat: /main opens it from any chat.";
     },
   },
+  "/connectors": {
+    usage: "/connectors [add <name> … | check <name> | remove <name>]",
+    summary: "MCP servers you add yourself: list, add, check or remove one",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [verb = "", ...rest] = arg.trim().split(/\s+/).filter(Boolean);
+      if (!verb) return connectorsReply(await ctx.client.connectors());
+      if (verb === "confirm") return ctx.confirmConnector();
+      if (verb === "cancel") return ctx.dropConnector();
+      if (verb === "add") {
+        const parsed = parseConnector(rest);
+        if ("error" in parsed) return error(parsed.error);
+        return ctx.addConnector(parsed.spec, parsed.needsKey);
+      }
+      const [name] = rest;
+      if (verb === "check" && name && rest.length === 1) {
+        return connectorLine(await ctx.client.recheckConnector(name));
+      }
+      if (verb === "remove" && name && rest.length === 1) {
+        await ctx.client.removeConnector(name);
+        return `Removed ${name}: its tools and its key are gone.`;
+      }
+      return error(`Usage: ${COMMANDS["/connectors"]?.usage}`);
+    },
+  },
   "/ideas": {
     usage: "/ideas [add <idea> | done]",
     summary: "things to do some day, yours and Enzo's suggestions: start or dismiss one",
@@ -1041,6 +1081,82 @@ async function safely(run: () => Reply | Promise<Reply>): Promise<Reply> {
     // The gateway's own words, without "/projects failed: HTTP 422:" (#93).
     return error(reasonOf(e));
   }
+}
+
+const ADD_CONNECTOR =
+  "Usage: /connectors add <name> <url> [--key] [--header <name>]\n" +
+  "   or: /connectors add <name> [--key] [--env <VARIABLE>] <command> [arguments …]";
+
+/** `/connectors add` words: a name, then a URL or a command; `--key` (or a header or a
+ * variable for it) opens the hidden key prompt. A key is never typed on the command line. */
+export function parseConnector(
+  words: string[],
+): { spec: ConnectorSpec; needsKey: boolean } | { error: string } {
+  const [name, ...rest] = words;
+  if (!name || rest.length === 0) return { error: ADD_CONNECTOR };
+  const spec: ConnectorSpec = { name };
+  let needsKey = false;
+  const left: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const word = rest[i] ?? "";
+    // After a command every word is the command's own; around a URL, options are Enzo's.
+    const ours = left.length === 0 || /^https?:\/\//.test(left[0] ?? "");
+    if (ours && word === "--key") needsKey = true;
+    else if (ours && (word === "--header" || word === "--env")) {
+      const value = rest[++i];
+      if (!value) return { error: ADD_CONNECTOR };
+      if (word === "--header") spec.header = value;
+      else spec.env = value;
+      needsKey = true;
+    } else left.push(word);
+  }
+  const [first, ...args] = left;
+  if (!first) return { error: ADD_CONNECTOR };
+  if (/^https?:\/\//.test(first)) {
+    if (args.length > 0) return { error: ADD_CONNECTOR };
+    spec.url = first;
+  } else {
+    spec.command = first;
+    if (args.length > 0) spec.args = args;
+  }
+  return { spec, needsKey };
+}
+
+/** What a server offers, before the user decides: reads run, changes ask first. */
+export function previewReply(p: ConnectorPreview): string {
+  const changes = p.tools.filter((t) => t.changes).length;
+  const reads = p.tools.length - changes;
+  const head = `${p.label} offers ${p.tools.length} tool${p.tools.length === 1 ? "" : "s"}: ${reads} only read, ${changes} change things (Enzo asks you before each of those).`;
+  const lines = p.tools.map((t) => `  ${t.changes ? "✎" : "·"} ${t.name}: ${t.title}`);
+  return [head, ...lines, "Add it?"].join("\n");
+}
+
+/** One server: its state, tools and where it is. */
+export function connectorLine(c: Connector): Reply {
+  if (c.state === "working") {
+    return `✓ ${c.name} · ${c.tools.length} tools · ${c.where}`;
+  }
+  const why = c.detail ?? "checking…";
+  const line = `${c.state === "checking" ? "…" : "✗"} ${c.name}: ${why}`;
+  return c.state === "checking"
+    ? line
+    : { text: `${line}\nTry again: /connectors check ${c.name}`, error: true };
+}
+
+export function connectorsReply(all: Connector[]): Reply {
+  if (all.length === 0) {
+    return [
+      "No connectors of your own yet. Add an MCP server (Notion, Linear, a local one):",
+      "  /connectors add <name> <url> --key",
+      "  /connectors add <name> <command> [arguments …]",
+      "Enzo connects first and shows its tools; nothing is added until you say yes.",
+    ].join("\n");
+  }
+  const lines = all.map((c) => {
+    const line = connectorLine(c);
+    return typeof line === "string" ? line : line && "text" in line ? line.text : "";
+  });
+  return ["Your connectors:", ...lines].join("\n");
 }
 
 /** Headings for each kind of memory, in the order /memory and Memory.md show them. */
