@@ -836,6 +836,10 @@ export function forkPoints(messages: StoredMessage[]): { turns: number; text: st
     const text = m.parts.find((p) => p.type === "text" && p.text)?.text ?? "";
     points.push({ turns, text: text.trim() || "(images only)" });
   }
+  // The newest is "the whole chat": it takes what came after it too (a helper's report and
+  // Enzo's review of it, a scheduled run).
+  const newest = points.at(-1);
+  if (newest) newest.turns = turns;
   return points.reverse();
 }
 

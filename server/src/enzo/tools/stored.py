@@ -119,11 +119,19 @@ class OutputStore:
             return None
         return self.shorten(content, source=source, untrusted=untrusted)
 
-    def copy_chat(self, chat: uuid.UUID, to: uuid.UUID) -> None:
-        """A forked chat gets the texts its messages point to (EZ-13)."""
+    def copy_chat(self, chat: uuid.UUID, to: uuid.UUID, ids: set[str]) -> None:
+        """A forked chat gets the texts its kept messages point to (EZ-13), and no others:
+        a text read after the cut stays the original's."""
         source = self.root / str(chat)
-        if source.is_dir():
-            shutil.copytree(source, private_dir(self.root) / str(to))
+        target = private_dir(private_dir(self.root) / str(to))
+        for stored in sorted(ids):
+            for name in (f"{stored}.txt", f"{stored}.json"):
+                if (source / name).is_file():
+                    shutil.copy2(source / name, target / name)
+
+    def drop_chat(self, chat: uuid.UUID) -> None:
+        """Remove a chat's stored texts (a fork that was not saved)."""
+        shutil.rmtree(self.root / str(chat), ignore_errors=True)
 
     def _folder(self) -> Path:
         chat = conversation_var.get() or UNSCOPED

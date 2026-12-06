@@ -304,7 +304,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat, 0029 fork affinity. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -497,8 +497,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Terminal commands with `exact: true` get the typed text (quotes, double spaces), not re-joined words.
 - Fork (ADR 0063, `Store.fork`): messages are copied by `INSERT … SELECT` (never parsed, so replay bytes and the
   prompt cache hold); cut only before a user message; open calls at the cut closed as `NEVER_ANSWERED`; copies
-  summaries with `made_turn < kept`, the copied calls' `tool_calls`, chat discretion rules and stored texts; never
-  session grants or the brain ledger. `ConversationService.fork` refuses while `busy` (409).
+  summaries with `made_turn < kept`, the copied calls' `tool_calls`, chat discretion rules and the stored texts the
+  kept rows point to (copied by `Store.fork(copy=…)` inside its transaction: a failed copy saves nothing); never
+  session grants or the brain ledger. `ConversationService.fork` refuses while `busy` (409). The router hashes
+  `ConversationInfo.routes_as` (a fork's `affinity` is the original's id), never `str(info.id)`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 

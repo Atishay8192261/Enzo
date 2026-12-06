@@ -1,7 +1,8 @@
 """The store: transcripts, call ledgers and approval records in Postgres (spec §11.2)."""
 
+import json
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -33,6 +34,7 @@ from enzo.store.schema import (
     ToolCallRow,
 )
 from enzo.tools.registry import ToolOutcome
+from enzo.tools.stored import IDS
 
 type ConversationKind = Literal["main", "side", "external"]
 
@@ -50,6 +52,13 @@ class ConversationInfo:
     created_at: datetime
     #: The user's main chat (ADR 0059).
     pinned: bool = False
+    #: Set on a fork: the chat it came from (ADR 0063).
+    affinity: str | None = None
+
+    @property
+    def routes_as(self) -> str:
+        """What the router keeps this chat with one provider by (ADR 0010)."""
+        return self.affinity or str(self.id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +134,9 @@ class Store:
         if row is None:
             return None
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
-        return ConversationInfo(row.id, kind, row.title, row.brain, row.created_at, row.pinned)
+        return ConversationInfo(
+            row.id, kind, row.title, row.brain, row.created_at, row.pinned, row.affinity
+        )
 
     async def chats(self, limit: int = 30, *, main_first: bool = False) -> list[ChatSummary]:
         """Chats with at least one message, most recently active first; the trash is left out.
@@ -198,7 +209,13 @@ class Store:
             )
             return found
 
-    async def fork(self, conversation_id: uuid.UUID, turns: int | None = None) -> uuid.UUID:
+    async def fork(
+        self,
+        conversation_id: uuid.UUID,
+        turns: int | None = None,
+        *,
+        copy: Callable[[uuid.UUID, set[str]], None] | None = None,
+    ) -> uuid.UUID:
         """A new chat holding this one's first ``turns`` turns (all of them when None), exactly as
         stored, so its next request starts with the same prefix (EZ-13, ADR 0063).
 
@@ -207,6 +224,8 @@ class Store:
         times) and the chat's own discretion rules (a fork is never less careful). Not copied:
         brain calls (the spending stays where it happened), approvals and session rules (each
         chat asks for itself). Calls left open at the cut are closed as "not run".
+        ``copy(fork, ids)`` copies the stored texts the kept messages and summaries point to
+        before the commit: if it raises, nothing is saved.
         Raises ``KeyError`` for an unknown chat, ``ValueError`` for ``turns`` out of range.
         """
         async with self._sessions.begin() as session:
@@ -237,6 +256,7 @@ class Store:
                 kind=old.kind,
                 title=base if base.endswith(FORK_MARK) else f"{base}{FORK_MARK}",
                 brain=old.brain,
+                affinity=old.affinity or str(old.id),
             )
             session.add(new)
             await session.flush()
@@ -294,6 +314,15 @@ class Store:
                 new.id,
                 DiscretionRuleRow.conversation_id == conversation_id,
             )
+            if copy is not None:  # inside the transaction: if it fails, no fork is left
+                summaries = await session.scalars(
+                    select(CompactionRow.summary).where(
+                        CompactionRow.conversation_id == conversation_id,
+                        CompactionRow.made_turn < kept,
+                    )
+                )
+                kept_text = json.dumps([r.body for r in copied] + list(summaries))
+                copy(new.id, set(IDS.findall(kept_text)))
             return new.id
 
     async def titles(self, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str | None]:

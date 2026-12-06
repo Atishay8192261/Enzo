@@ -71,6 +71,9 @@ class Conversation(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: The user's main chat (spec §10.2, ADR 0059): listed first, opened with /main.
     pinned: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: What the router keeps this chat's provider by, when not its own id: a fork's is the
+    #: original's, so it goes on with the same provider and its cache (ADR 0063).
+    affinity: Mapped[str | None] = mapped_column(Text)
 
 
 class MessageRow(Base):
