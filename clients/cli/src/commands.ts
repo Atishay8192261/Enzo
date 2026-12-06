@@ -101,7 +101,8 @@ export type PickerKind =
   | "feed"
   | "ideas"
   | "idea"
-  | "connector";
+  | "connector"
+  | "fork";
 
 export interface CommandContext {
   client: ChatClient &
@@ -212,6 +213,10 @@ export interface CommandContext {
   /** The user did not add it: nothing is saved. */
   dropConnector(): Reply;
   pickIdeas(): Promise<Reply>;
+  /** /fork: the user's messages in this chat, to pick where the copy ends (EZ-13). */
+  pickFork(): Promise<Reply>;
+  /** Copy this chat's first `turns` turns into a new chat and open it. */
+  forkChat(turns: number): Promise<Reply>;
   /** What can be done with this idea: start it, dismiss it, keep it. */
   ideaItem(id: number): Promise<Reply>;
   /** A new chat with the idea in the message box, to read and send. */
@@ -833,6 +838,19 @@ export const COMMANDS: Record<string, Command> = {
         return `Removed ${name}: its tools and its key are gone.`;
       }
       return error(`Usage: ${COMMANDS["/connectors"]?.usage}`);
+    },
+  },
+  "/fork": {
+    usage: "/fork",
+    summary: "continue this chat in a new one from a message you pick; this one stays",
+    args: 1,
+    optional: true,
+    async run(ctx, arg) {
+      if (!ctx.chatId) return "Send a message first: there is nothing to fork yet.";
+      if (!arg) return ctx.pickFork();
+      const turns = Number(arg);
+      if (!Number.isInteger(turns) || turns < 1) return error("Usage: /fork");
+      return ctx.forkChat(turns);
     },
   },
   "/ideas": {

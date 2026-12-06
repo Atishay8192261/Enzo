@@ -29,12 +29,12 @@ def open_calls(messages: Sequence[Message]) -> tuple[ToolCall, ...]:
     return messages[-1].tool_calls
 
 
-def close_open_calls(messages: Sequence[Message]) -> Message | None:
+def close_open_calls(messages: Sequence[Message], why: str = MOVED_ON) -> Message | None:
     """The results that close the calls left open at the end, or None when there are none."""
     calls = open_calls(messages)
     if not calls:
         return None
-    return Message.tool(*(_not_run(c, MOVED_ON) for c in calls))
+    return Message.tool(*(_not_run(c, why) for c in calls))
 
 
 def repair(messages: Sequence[Message]) -> list[Message]:

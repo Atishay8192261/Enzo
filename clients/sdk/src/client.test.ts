@@ -292,12 +292,15 @@ describe("GatewayClient", () => {
       fetch: fakeFetch((url, init) => {
         if (url.endsWith("/conversations/main")) return Response.json({ id: "m1" });
         if (url.includes("/pin")) return new Response(null, { status: 204 });
+        if (url.endsWith("/fork")) return Response.json({ id: "f1", title: "a (fork)" });
         if (init.method === "GET") return Response.json([idea]);
         return Response.json(idea);
       }, seen),
     });
     expect(await client.mainChat()).toBe("m1");
     await client.pinConversation("c 1");
+    expect(await client.forkConversation("c 1", 2)).toEqual({ id: "f1", title: "a (fork)" });
+    await client.forkConversation("c 1");
     expect(await client.ideas()).toEqual([idea]);
     await client.ideas("closed");
     expect(await client.addIdea("Learn the cello")).toEqual(idea);
@@ -305,6 +308,8 @@ describe("GatewayClient", () => {
     expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
       "POST http://enzo/conversations/main ",
       "PUT http://enzo/conversations/c%201/pin ",
+      'POST http://enzo/conversations/c%201/fork {"turns":2}',
+      "POST http://enzo/conversations/c%201/fork {}",
       "GET http://enzo/ideas?which=open ",
       "GET http://enzo/ideas?which=closed ",
       'POST http://enzo/ideas {"text":"Learn the cello"}',

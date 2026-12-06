@@ -28,6 +28,7 @@ import type {
   LibraryItem,
   MediaOverview,
   Project,
+  StoredMessage,
 } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -70,7 +71,7 @@ type Client = ChatClient &
   ConnectorsClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation"> &
   VoiceClient &
   UpdateClient;
 
@@ -198,6 +199,7 @@ function client(overrides: Partial<Client> = {}): Client {
       status,
     })),
     mainChat: vi.fn(async () => "main-chat"),
+    forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -1337,6 +1339,49 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     expect((await within(panel).findByRole("alert")).textContent).toBe(
       "Couldn't keep it: not kept: it looks like a password or code",
     );
+  });
+
+  it("forks this chat from a picked message and opens the fork (EZ-13)", async () => {
+    const trip: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Plan a trip to Lisbon" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Three days." }] },
+      { role: "user", parts: [{ type: "text", text: "Make it cheaper" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Hostels." }] },
+    ];
+    const messages = vi.fn(async (_id: string) => trip);
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: id === "forked" ? "Plan a trip to Lisbon (fork)" : "Plan a trip to Lisbon",
+      brain: null,
+    }));
+    const forkConversation = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new GatewayError("HTTP 409: Enzo is still working in this chat. Stop it, or wait.", 409),
+      )
+      .mockResolvedValue({ id: "forked", title: "Plan a trip to Lisbon (fork)" });
+    render(<App client={client({ messages, conversation, forkConversation })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fork this chat" }));
+    const panel = await screen.findByRole("heading", { name: "Fork this chat" });
+    const items = await within(panel.parentElement as HTMLElement).findAllByRole("listitem");
+    // Newest first: forking from it copies the whole chat.
+    expect(items.map((i) => i.textContent)).toEqual([
+      "Make it cheaperThe whole chatFork from here",
+      "Plan a trip to LisbonFork from here",
+    ]);
+    const older = screen.getByRole("button", { name: "Fork from: Plan a trip to Lisbon" });
+    fireEvent.click(older);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't fork it: Enzo is still working in this chat. Stop it, or wait.",
+    );
+    fireEvent.click(older);
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("forked"));
+    expect(forkConversation).toHaveBeenLastCalledWith("c1", 1);
+    // Back returns to the original.
+    expect(screen.queryByRole("heading", { name: "Fork this chat" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
   });
 
   it("opens the main chat from the top bar", async () => {

@@ -102,7 +102,12 @@ export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSe
 /** Listing and tidying past chats (#38): not every surface has these yet. */
 export type ChatsClient = Pick<
   GatewayClient,
-  "conversations" | "renameConversation" | "deleteConversation" | "mainChat" | "pinConversation"
+  | "conversations"
+  | "renameConversation"
+  | "deleteConversation"
+  | "mainChat"
+  | "pinConversation"
+  | "forkConversation"
 >;
 
 /** Reminders, scheduled tasks (spec §9.3) and watches (§9.4): the ones to come, cancelling,
@@ -817,6 +822,21 @@ export function noticeText(
     default:
       return `${what}: ${n.text}`;
   }
+}
+
+/** Where a chat can be forked (EZ-13): each message the user typed, newest first, with how many
+ * turns a fork from there keeps (that message's whole exchange included). */
+export function forkPoints(messages: StoredMessage[]): { turns: number; text: string }[] {
+  const points: { turns: number; text: string }[] = [];
+  let turns = 0;
+  for (const m of messages) {
+    if (m.role !== "user") continue;
+    turns += 1; // the gateway counts every user-role message as a turn, as compaction does
+    if (m.origin) continue; // a scheduled run, a watch, a brief or a handoff: not typed
+    const text = m.parts.find((p) => p.type === "text" && p.text)?.text ?? "";
+    points.push({ turns, text: text.trim() || "(images only)" });
+  }
+  return points.reverse();
 }
 
 export function toItems(

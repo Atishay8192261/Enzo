@@ -12,6 +12,7 @@ import {
   type FeedClient,
   feedPlace,
   feedText,
+  forkPoints,
   type GoalsClient,
   type HelpersClient,
   type IdeasClient,
@@ -188,6 +189,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   ideas: "Your ideas: pick one",
   idea: "What to do with it?",
   connector: "Add this connector?",
+  fork: "Fork from which message? It and its reply go into the new chat",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -411,6 +413,8 @@ export function App({
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libPicked, setLibPicked] = useState<LibraryItem | null>(null);
   const [ideas, setIdeas] = useState<Idea[]>([]);
+  // /fork: where this chat can be forked, newest first (EZ-13).
+  const [forks, setForks] = useState<ReturnType<typeof forkPoints>>([]);
   const [ideaPicked, setIdeaPicked] = useState<Idea | null>(null);
   const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
   const [deletingPlaybook, setDeletingPlaybook] = useState<string | null>(null);
@@ -877,6 +881,24 @@ export function App({
       setUnread(seen.unread);
       return null;
     },
+    pickFork: async () => {
+      const id = state.conversationId;
+      if (!id) return "Send a message first: there is nothing to fork yet.";
+      const points = forkPoints(await client.messages(id));
+      if (points.length === 0) return "Nothing to fork yet: this chat has no message of yours.";
+      setForks(points);
+      setPicker("fork");
+      return null;
+    },
+    forkChat: async (turns) => {
+      const id = state.conversationId;
+      if (!id) return "Send a message first: there is nothing to fork yet.";
+      const fork = await client.forkConversation(id, turns);
+      await openChat(fork.id);
+      setCards([]);
+      loadChats();
+      return `You're in the fork now: “${fork.title ?? "Untitled chat"}”. The original is unchanged in /chats.`;
+    },
     pickIdeas: async () => {
       const open = await client.ideas();
       if (open.length === 0) {
@@ -1198,6 +1220,15 @@ export function App({
           key: String(i),
         };
       });
+    }
+    if (kind === "fork") {
+      // The newest first: forking from it copies the whole chat.
+      const room = Math.max(12, Math.min(76, width - 4) - 4);
+      return forks.map((f, i) => ({
+        label: f.text.length > room ? `${f.text.slice(0, room - 1)}…` : f.text,
+        ...(i === 0 ? { description: "the whole chat" } : {}),
+        value: `/fork ${f.turns}`,
+      }));
     }
     if (kind === "ideas") {
       // The idea gets the whole width, cut so whose it is stays on the line; Enzo's says why

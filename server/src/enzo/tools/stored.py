@@ -18,7 +18,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -116,6 +118,12 @@ class OutputStore:
         if len(content) <= self.tool_inline_chars:
             return None
         return self.shorten(content, source=source, untrusted=untrusted)
+
+    def copy_chat(self, chat: uuid.UUID, to: uuid.UUID) -> None:
+        """A forked chat gets the texts its messages point to (EZ-13)."""
+        source = self.root / str(chat)
+        if source.is_dir():
+            shutil.copytree(source, private_dir(self.root) / str(to))
 
     def _folder(self) -> Path:
         chat = conversation_var.get() or UNSCOPED

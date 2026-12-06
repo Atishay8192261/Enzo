@@ -1145,6 +1145,19 @@ export class GatewayClient {
     await this.#json("PUT", `/conversations/${enc(id)}/pin`);
   }
 
+  /** A new chat holding this one's first `turns` turns (all of them when left out); the
+   * original is untouched (EZ-13, ADR 0063). */
+  async forkConversation(
+    id: string,
+    turns?: number,
+  ): Promise<{ id: string; title: string | null }> {
+    const body = turns === undefined ? {} : { turns };
+    return (await this.#json("POST", `/conversations/${enc(id)}/fork`, body)) as {
+      id: string;
+      title: string | null;
+    };
+  }
+
   /** Moves a chat to the trash: out of the list, never destroyed. */
   async deleteConversation(id: string): Promise<void> {
     await this.#json("DELETE", `/conversations/${enc(id)}`);
