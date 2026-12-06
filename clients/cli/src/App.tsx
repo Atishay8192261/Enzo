@@ -17,6 +17,8 @@ import {
   type HelpersClient,
   type IdeasClient,
   type ImagesClient,
+  type ImportClient,
+  importedWords,
   type LibraryClient,
   type MediaClient,
   type MemoryClient,
@@ -43,6 +45,7 @@ import type {
   GoogleAccess,
   Helper,
   Idea,
+  ImportRow,
   LibraryItem,
   Playbook,
   PrivacyRule,
@@ -76,6 +79,7 @@ import {
   checkReply,
   echoOf,
   helperLine,
+  importCard,
   memoryLine,
   type PickerKind,
   previewReply,
@@ -190,6 +194,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   idea: "What to do with it?",
   connector: "Add this connector?",
   fork: "Fork from which message? It and its reply go into the new chat",
+  import: "Save these memories?",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -301,6 +306,7 @@ export function App({
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ImportClient &
     AccountsClient &
     ChatsClient &
     MemoryClient &
@@ -367,6 +373,13 @@ export function App({
     google?: GoogleAccess;
     /** The prompt takes the key for an MCP server the user is adding (ADR 0062). */
     connector?: ConnectorSpec;
+  } | null>(null);
+  // Another assistant's answer, read into rows and waiting for the user's ticks (ADR 0064).
+  const [importing, setImporting] = useState<{
+    source: string;
+    paste: string;
+    rows: ImportRow[];
+    picked: ReadonlySet<number>;
   } | null>(null);
   // A server shown and waiting for the user's yes; its key stays in a ref, never in state.
   const adding = useRef<{
@@ -734,6 +747,55 @@ export function App({
       const pending = adding.current;
       adding.current = null;
       return pending ? `Did not add ${pending.label}. Nothing was saved.` : null;
+    },
+    readImport: async (source, paste) => {
+      card.show("Reading it…");
+      const rows = await client.readImport(source, paste);
+      if (rows.length === 0) return "No facts found in that paste: one fact per line works best.";
+      const picked = new Set(rows.filter((r) => r.checked).map((r) => r.n));
+      setImporting({ source, paste, rows, picked });
+      setPicker("import");
+      return `${rows.length} lines from ${source}. Nothing is saved until you say yes below.`;
+    },
+    tickImport: (rows, on) => {
+      if (!importing)
+        return { text: "No import to change: /memory import starts one.", error: true };
+      const picked = new Set(importing.picked);
+      const known = new Set(importing.rows.map((r) => r.n));
+      const never = new Set(
+        importing.rows
+          .filter((r) => r.mark === "secret" || r.mark === "instruction")
+          .map((r) => r.n),
+      );
+      const wrong = rows.filter((n) => !known.has(n) || (on && never.has(n)));
+      for (const n of rows) {
+        if (wrong.includes(n)) continue;
+        if (on) picked.add(n);
+        else picked.delete(n);
+      }
+      setImporting({ ...importing, picked });
+      setPicker("import");
+      return wrong.length
+        ? { text: `Not changed: ${wrong.join(", ")} (no such row, or never saved).`, error: true }
+        : null;
+    },
+    saveImport: async () => {
+      const pending = importing;
+      if (!pending) return null;
+      setImporting(null);
+      card.show("Saving…");
+      const out = await client.saveImport(
+        pending.source,
+        pending.paste,
+        [...pending.picked].sort((a, b) => a - b),
+      );
+      const skipped = out.skipped.length ? `\nNot saved: ${out.skipped.join("; ")}.` : "";
+      return `${importedWords(out)} /memory shows them.${skipped}`;
+    },
+    dropImport: () => {
+      const pending = importing;
+      setImporting(null);
+      return pending ? "Saved nothing from the import." : null;
     },
     pickRule: async () => {
       const all = await client.privacyRules(state.conversationId);
@@ -1355,6 +1417,14 @@ export function App({
         },
       ];
     }
+    if (kind === "import") {
+      // Saving nothing is first: a stray Enter never saves.
+      const n = importing?.picked.size ?? 0;
+      return [
+        { label: "No, save nothing", value: "/memory import cancel" },
+        { label: `Yes, save the ${n} ticked`, value: "/memory import confirm" },
+      ];
+    }
     if (kind === "connector") {
       // Not adding it is first: a stray Enter never adds a server.
       return [
@@ -1599,11 +1669,13 @@ export function App({
             about={
               picker === "connector"
                 ? adding.current?.about
-                : picker === "idea" && ideaPicked
-                  ? [ideaPicked.text, ideaPicked.why && `Why: ${ideaPicked.why}`]
-                      .filter(Boolean)
-                      .join("\n")
-                  : undefined
+                : picker === "import" && importing
+                  ? importCard(importing.rows, importing.picked)
+                  : picker === "idea" && ideaPicked
+                    ? [ideaPicked.text, ideaPicked.why && `Why: ${ideaPicked.why}`]
+                        .filter(Boolean)
+                        .join("\n")
+                    : undefined
             }
             choices={choices(picker)}
             onClose={() => setPicker(null)}
