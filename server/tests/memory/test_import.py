@@ -13,6 +13,7 @@ from enzo.memory import Memory, memory_tools
 from enzo.memory.importing import HIDDEN, MAX_BYTES, PROMPT, candidates, kind_of
 from enzo.people import People
 from enzo.people.records import provenance
+from enzo.people.store import NewFact
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
 from tests.gateway.test_api import client, config
@@ -259,3 +260,25 @@ async def test_an_import_never_replaces_a_relation_people_already_holds(
     assert any("doctor in Porto" in f.text for f in ana.facts)
     new = await people.note(name="Bea", relation="cousin", imported_from="ChatGPT")
     assert new.person.relation == "cousin"  # someone new still gets the relation
+
+
+def test_an_unnamed_relative_before_a_named_one_does_not_hide_the_name() -> None:
+    (row,) = candidates("My sister and my brother Tom both live in Leeds")
+    assert (row.mark, row.person, row.relation) == ("person", "Tom", "brother")
+
+
+async def test_a_fact_imported_again_with_other_end_punctuation_is_not_added_twice(
+    store: Store, memory: Memory, people: People
+) -> None:
+    paste = "My sister Ana is a doctor\nMy sister Ana is a doctor.\n"
+    async with client(service(store, memory, people)) as c:
+        second = {"source": "Claude", "paste": paste, "picked": [2]}
+        first = {"source": "Claude", "paste": paste, "picked": [1]}
+        assert (await c.post("/memory/import/save", json=second)).json()["people"] == 1
+        again = (await c.post("/memory/import/save", json=first)).json()
+    assert again["people"] == 0
+    (ana,) = [p for p in await people.all() if p.name == "Ana"]
+    assert len([f for f in ana.facts if "doctor" in f.text]) == 1
+    # Only imports compare this loosely: the user's own words keep People's ordinary check.
+    told = await people.note(name="Ana", facts=[NewFact("other", "My sister Ana is a doctor!")])
+    assert len(told.added) == 1
