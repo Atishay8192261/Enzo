@@ -1,0 +1,303 @@
+"""MCP servers the user adds themselves (EZ-01, ADR 0062).
+
+The user names a server and gives a URL (streamable HTTP) or a command (stdio), and optionally a
+key. Before anything is saved Enzo connects, lists the tools and shows them; the user confirms.
+The tools then work like GitHub's (ADR 0012): reads run only when the server marks them read-only,
+everything else asks with its exact arguments, outputs are fenced, a rate limit or a rejected key
+stops that server (§8.3).
+
+What is kept: the config (name, URL or command, where the key goes) in ``mcp-servers.json`` in
+the settings folder, never the key, which lives in the vault (ADR 0009). A stdio server runs with
+the same small environment as ``run_command`` (never ``ENZO_*`` or another provider's key), plus
+its own key if it has one, in its own process group, stopped when each use ends.
+
+Only the user adds or removes a server, from the apps: no tool does it, so a page or a document
+cannot plant one.
+"""
+
+import asyncio
+import logging
+import os
+import re
+from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Self
+from urllib.parse import urlsplit
+
+import mcp_types
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters, stdio_client
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+
+from enzo import __version__
+from enzo.accounts.vault import Vault, write_private
+from enzo.connectors.mcp import (
+    ClientFactory,
+    ConnectorError,
+    McpConnector,
+    McpServer,
+    http_transport,
+)
+from enzo.redact import redact
+from enzo.tools.focus import TOOLBOXES
+from enzo.tools.registry import Tool
+from enzo.tools.shell import PASSED_ENV
+
+log = logging.getLogger("enzo.connectors.custom")
+
+#: A server name: it prefixes its tools' names and names its toolbox.
+NAME = re.compile(r"[a-z][a-z0-9-]{1,30}")
+_HEADER = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,63}")
+_ENV = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
+#: Names a user server may not take: Enzo's own toolboxes and connectors.
+RESERVED = frozenset({*TOOLBOXES, "ideas", "playbooks", "enzo", "load"})
+#: Hosts plain http may reach: this computer only.
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
+#: How long connecting and listing may take before the user is told it failed.
+LIST_TIMEOUT_S = 20.0
+
+
+class CustomError(ValueError):
+    """A server that cannot be added or used, in words the user can act on."""
+
+
+class ServerSpec(BaseModel):
+    """What the user gives: a name, then a URL or a command (never both), and where a key goes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=31)
+    url: str | None = Field(default=None, max_length=2000)
+    command: str | None = Field(default=None, max_length=500)
+    args: list[str] = Field(default_factory=list, max_length=50)
+    #: HTTP: the header that carries the key (default ``Authorization: Bearer <key>``).
+    header: str | None = None
+    #: stdio: the environment variable that carries the key.
+    env: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not NAME.fullmatch(self.name):
+            msg = "a name is 2-31 lowercase letters, digits or dashes, starting with a letter"
+            raise ValueError(msg)
+        if (self.url is None) == (self.command is None):
+            msg = "give either a URL or a command"
+            raise ValueError(msg)
+        if self.url is not None and not _safe_url(self.url):
+            msg = "the URL must start with https:// (or http:// for this computer)"
+            raise ValueError(msg)
+        if self.url is not None and (self.args or self.env):
+            msg = "arguments and an environment variable are for a command, not a URL"
+            raise ValueError(msg)
+        if self.command is not None and self.header:
+            msg = "a header is for a URL, not a command"
+            raise ValueError(msg)
+        if self.header is not None and not _HEADER.fullmatch(self.header):
+            msg = "a header name is letters, digits and dashes"
+            raise ValueError(msg)
+        if self.env is not None and (not _ENV.fullmatch(self.env) or self.env.startswith("ENZO")):
+            msg = "the variable name is capital letters, digits and _, and never ENZO_…"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def label(self) -> str:
+        return self.name.replace("-", " ").title()
+
+    @property
+    def where(self) -> str:
+        """The URL or the command line, for the apps (never a key)."""
+        return self.url or " ".join([self.command or "", *self.args])
+
+
+def _safe_url(url: str) -> bool:
+    """https anywhere; plain http only to this computer, so a key never crosses a network
+    in the clear."""
+    parts = urlsplit(url)
+    if not parts.hostname or any(c.isspace() for c in url):
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and parts.hostname in LOOPBACK
+
+
+class Saved(ServerSpec):
+    has_key: bool = False
+    added_at: datetime
+    #: The tools the user saw as "only reads" when they added it: no other tool runs unasked.
+    reads: list[str] = Field(default_factory=list)
+
+
+_SAVED: TypeAdapter[list[Saved]] = TypeAdapter(list[Saved])
+
+
+class ToolInfo(BaseModel):
+    name: str
+    title: str
+    #: Changes something (asks first) rather than only reading.
+    changes: bool
+
+
+class CustomServers:
+    """The user's servers: their configs in a file, their keys in the vault."""
+
+    def __init__(self, path: Path, vault: Vault | None, *, reserved: frozenset[str]) -> None:
+        self.path = path
+        self._vault = vault
+        #: Names a user server may not take: Enzo's own toolboxes and connectors.
+        self._reserved = reserved
+
+    def all(self) -> list[Saved]:
+        try:
+            return _SAVED.validate_json(self.path.read_bytes())
+        except FileNotFoundError:
+            return []
+        except (OSError, ValidationError):
+            log.warning("custom.unreadable", extra={"path": str(self.path)})
+            return []
+
+    def get(self, name: str) -> Saved | None:
+        return next((s for s in self.all() if s.name == name), None)
+
+    def check_name(self, name: str) -> None:
+        if name in self._reserved:
+            msg = f"“{name}” is taken by Enzo's own tools: pick another name"
+            raise CustomError(msg)
+        if self.get(name) is not None:
+            msg = f"there is already a connector called “{name}”: remove it first"
+            raise CustomError(msg)
+
+    def add(self, spec: ServerSpec, key: str | None, *, reads: Sequence[str] = ()) -> Saved:
+        self.check_name(spec.name)
+        if key and self._vault is None:
+            msg = "there is no safe place for its key on this computer (no vault)"
+            raise CustomError(msg)
+        saved = Saved(
+            **spec.model_dump(),
+            has_key=bool(key),
+            added_at=datetime.now(UTC),
+            reads=sorted(set(reads)),
+        )
+        if key and self._vault is not None:
+            self._vault.set(_entry(spec.name), key)
+        self._write([*self.all(), saved])
+        log.info("custom.added", extra={"server": spec.name, "stdio": spec.command is not None})
+        return saved
+
+    def remove(self, name: str) -> bool:
+        kept = [s for s in self.all() if s.name != name]
+        found = len(kept) != len(self.all())
+        if found:
+            self._write(kept)
+        if self._vault is not None:
+            self._vault.delete(_entry(name))
+        log.info("custom.removed", extra={"server": name, "found": found})
+        return found
+
+    def key(self, name: str) -> str | None:
+        return self._vault.get(_entry(name)) if self._vault is not None else None
+
+    def _write(self, servers: Sequence[Saved]) -> None:
+        write_private(self.path, _SAVED.dump_json(list(servers), indent=2).decode())
+
+
+def _entry(name: str) -> str:
+    return f"connector:{name}"
+
+
+def server_of(spec: ServerSpec, reads: Sequence[str] | None = None) -> McpServer:
+    """Every tool the server lists; arguments it does not list are refused (§12.3). With
+    ``reads``, only those may run unasked (what the user saw); a read's words are checked for
+    private details, as the server is a third party (§12.5)."""
+    return McpServer(
+        name=spec.name,
+        label=spec.label,
+        strict=True,
+        login=f"/connectors check {spec.name}",
+        reads=None if reads is None else frozenset(reads),
+        check_reads=True,
+    )
+
+
+def child_env(spec: ServerSpec, key: str | None) -> dict[str, str]:
+    """A stdio server's environment: run_command's allowlist, and its own key if it has one."""
+    env = {k: v for k in PASSED_ENV if (v := os.environ.get(k)) is not None}
+    if key and spec.env:
+        env[spec.env] = key
+    return env
+
+
+def client_factory(spec: ServerSpec, key: str | None, *, cwd: Path | None = None) -> ClientFactory:
+    info = mcp_types.Implementation(name="enzo", version=__version__)
+    if spec.url is not None:
+        headers: dict[str, str] = {}
+        if key:
+            header = spec.header or "Authorization"
+            headers[header] = f"Bearer {key}" if header.lower() == "authorization" else key
+        url = spec.url
+        return lambda: Client(http_transport(url, headers), client_info=info)
+    params = StdioServerParameters(
+        command=spec.command or "",
+        args=list(spec.args),
+        env=child_env(spec, key),
+        cwd=cwd,
+    )
+
+    def connect() -> Client:
+        if cwd is not None:  # a fresh install has no Enzo folder until something is saved there
+            cwd.mkdir(parents=True, exist_ok=True)
+        return Client(_stdio(params), client_info=info)
+
+    return connect
+
+
+def _stdio(params: StdioServerParameters) -> AbstractAsyncContextManager[Any]:
+    # The server's own error output is not Enzo's log (JSON lines only, ADR 0019).
+    return stdio_client(params, errlog=_devnull())
+
+
+_NULL: list[Any] = []
+
+
+def _devnull() -> Any:  # noqa: ANN401 - a text file object
+    if not _NULL:
+        _NULL.append(open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115 - kept open
+    return _NULL[0]
+
+
+async def list_tools(connector: McpConnector, key: str | None) -> list[Tool[Any, Any]]:
+    """Connect and list, or a CustomError in plain words (never holding the key)."""
+    label = connector.server.label
+    try:
+        async with asyncio.timeout(LIST_TIMEOUT_S):
+            return await connector.tools()
+    except TimeoutError as exc:
+        msg = f"{label} did not answer within {LIST_TIMEOUT_S:.0f} seconds"
+        raise CustomError(msg) from exc
+    except ConnectorError as exc:
+        raise CustomError(redact(str(exc), [key] if key else [])) from exc
+    except Exception as exc:  # the SDK wraps failures in exception groups
+        leaf = _leaf(exc)
+        words = f"{type(leaf).__name__}: {leaf}" if str(leaf) else type(leaf).__name__
+        msg = f"could not connect to {label} ({words[:300]})"
+        raise CustomError(redact(msg, [key] if key else [])) from exc
+
+
+def _leaf(exc: BaseException) -> BaseException:
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
+def tool_infos(tools: Sequence[Tool[Any, Any]], name: str) -> list[ToolInfo]:
+    prefix = f"{name}_"
+    return [
+        ToolInfo(
+            name=t.name.removeprefix(prefix),
+            title=t.description.split(": ", 1)[-1][:120],
+            changes=t.requires_approval,
+        )
+        for t in tools
+    ]

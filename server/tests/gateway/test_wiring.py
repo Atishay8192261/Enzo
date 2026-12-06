@@ -15,6 +15,7 @@ from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.router import NoBrainAvailableError, Router
 from enzo.brain.tokens import estimate_tokens
 from enzo.config import Settings
+from enzo.connectors.custom import RESERVED
 from enzo.evals.scripted import _load_first, call
 from enzo.gateway.app import create_app
 from enzo.library import KeepDelivered
@@ -337,6 +338,19 @@ async def test_the_app_registers_the_core_tools(
         "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
     ]
+
+
+async def test_no_connector_the_user_adds_can_take_a_toolbox_of_enzos(
+    database_url: str, tmp_path: Path
+) -> None:
+    # A user's server named like one of Enzo's toolboxes would put its tools in that toolbox.
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        boxes = {t.toolbox for t in app.state.service.registry.all() if t.toolbox}
+    assert {"ideas", "playbooks"} <= boxes
+    assert boxes <= RESERVED
 
 
 async def test_compare_these_links_goes_to_the_compare_products_workflow(

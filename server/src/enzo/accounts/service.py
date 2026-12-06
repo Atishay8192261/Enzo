@@ -21,7 +21,7 @@ from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
 from enzo.accounts.google import GoogleClient, GoogleSignIn, describe_access
 from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import ApiKeyCredential, Connection, CredentialStore
-from enzo.accounts.vault import VaultUnavailableError
+from enzo.accounts.vault import Vault, VaultUnavailableError
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.factory import Auth, PlanLogin
 
@@ -318,6 +318,11 @@ class AccountsService:
         if provider == CHATGPT_PROVIDER and self.chatgpt is not None:
             return ("chatgpt", "api_key")
         return self._account(provider).methods
+
+    @property
+    def vault(self) -> Vault | None:
+        """Where other secrets go (a connector the user added, ADR 0062); None without one."""
+        return self._store.vault if self._store else None
 
     def api_key(self, provider: str) -> str | None:
         """The connected account's key, else (opted in only) the environment's."""

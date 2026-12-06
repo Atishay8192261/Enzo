@@ -120,6 +120,11 @@ class CredentialStore:
         self._vault = vault
         self._index_path = index_path
 
+    @property
+    def vault(self) -> Vault:
+        """The vault itself, for secrets that are not a provider's account (a connector's key)."""
+        return self._vault
+
     def lock_path(self, name: str) -> Path:
         """A lock file next to the index, for work only one process may do at a time."""
         return self._index_path.with_name(f".{name}.lock")
