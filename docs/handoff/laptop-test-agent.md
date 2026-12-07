@@ -56,6 +56,11 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
   `/runs` shows each step with its agent, tokens, cost and time; Esc in a step's chat stops it. `/run inbox-digest`
   after `/login google read`. `/run check-my-prs owner/repo`. Quit `enzo` mid-run and restart: the run picks up.
   Known gap: steps after a restart lack the user's time zone.
+- **Deep research (new, ADR 0066).** `/research best e-bike under $2,000 for steep hills`: a card shows the questions
+  before anything is searched (decline once: nothing runs). Approve: steps read pages in the background while you
+  chat; the summary comes back with sources, "What I could not verify" and `Documents/Research/<title>.md` (also in
+  `/library`). Open the file: every link must be a page it read. Press Esc in a step's chat mid-run: a "(partial)"
+  report with the finished questions comes back.
 - **People and tracked items (new, ADR 0036).** "my sister Priya is vegetarian, her birthday is 14 March", then
   `/people priya` and `~/Enzo/People.md`. Edit the Food line by hand, then ask "what should I cook for my sister?".
   "Sam borrowed my jacket", "he'll bring it Friday" (must not close it), "he gave it back": then `/tracked done`.

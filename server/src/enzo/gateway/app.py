@@ -103,6 +103,8 @@ from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool, ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
+from enzo.workflows.builtin import DEEP_RESEARCH
+from enzo.workflows.research import Research
 
 log = logging.getLogger("enzo.gateway")
 
@@ -484,8 +486,11 @@ def _workflows(
     bus: Bus,
     notify: Notify,
 ) -> Workflows:
-    """Workflow runs over the helpers, and the brain's tools to start and stop them (ADR 0032)."""
+    """Workflow runs over the helpers, and the brain's tools to start and stop them (ADR 0032).
+    Needs the Library (``_surfaces``) for research reports."""
     flows = Workflows(helpers, WorkflowStore(store.engine), bus, BUILT_IN, notify=notify)
+    # A deep-research report cites only pages its steps read, checked in code (ADR 0066).
+    flows.finishers[DEEP_RESEARCH.name] = Research(store, helpers.store, helpers.service.library)
     for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows

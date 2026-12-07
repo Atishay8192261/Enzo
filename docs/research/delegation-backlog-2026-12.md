@@ -98,7 +98,7 @@ Effort:
 | EZ-03 | Export a chat as Markdown (`/export`, web download) | P1 | S | server + apps | No |
 | EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
 | EZ-05 | Quiet hours: notices wait in the Feed overnight | P1 | M | server + apps | No |
-| EZ-06 | Deep research: cited report saved as a document | P1 | M | workflows | No |
+| EZ-06 | Deep research: cited report saved as a document (**done**, ADR 0066) | P1 | M | workflows | No |
 | EZ-07 | Import memory from ChatGPT, Claude, Gemini (each one approved): done, ADR 0064 | P1 | M | server + apps | No |
 | EZ-08 | `@` file references in the input | P2 | M | apps + server | No |
 | EZ-09 | Temporary chat (no memory, no recall, removed later) (**done**, ADR 0065: 7 days) | P2 | M | server + apps | Yes: keep how long |
@@ -370,6 +370,9 @@ real public read-only MCP server if the network allows; otherwise the stdio test
 
 ### EZ-06 Deep research: a cited report
 
+**Done** (ADR 0066), except the `research.cited` eval task (the eval harness has no workflows yet). Kept here
+as the record of what was asked.
+
 **Why:**
 - The most used "agent" feature in consumer assistants: ChatGPT, Gemini and Perplexity deep research.
 - Khoj: `/research`. Open source: [GPT Researcher](https://github.com/assafelovic/gpt-researcher) (planner plus
@@ -415,7 +418,7 @@ real public read-only MCP server if the network allows; otherwise the stdio test
 - [ ] The plan card shows before any search runs.
 - [ ] Eval: add a `research.cited` task to the suite (bump `VERSION` and `FINGERPRINT`).
 
-**ADR:** 0065. Spec §7.2.3, §9.5, §9.6, §10.3 (citations).
+**ADR:** 0066 (landed). Spec §7.2.3, §9.5, §9.6, §10.3 (citations).
 
 ---
 
