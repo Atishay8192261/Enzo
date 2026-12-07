@@ -10,6 +10,7 @@ folders, a file that is missing, extra or changed, and a backup made by a newer 
 """
 
 import asyncio
+import errno
 import hashlib
 import io
 import json
@@ -189,15 +190,28 @@ def _pack(
     return partial, files, left_out
 
 
+#: A drive that cannot hard-link (exFAT, FAT32 on a USB stick) says so with one of these.
+_NO_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}
+
+
 def _publish(partial: Path, target: Path, now: datetime) -> Path:
     """The backup under a name no other backup has: a hard link never replaces a file, so a
-    backup made at the same minute gets the next number."""
+    backup made at the same minute gets the next number. Where the drive has no hard links,
+    the name is taken first (an exclusive create), then the archive is moved onto it."""
     while True:
         path = _free_name(target, now)
         try:
             os.link(partial, path)
         except FileExistsError:
             continue
+        except OSError as e:
+            if e.errno not in _NO_LINKS:
+                raise
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            except FileExistsError:
+                continue
+            os.replace(partial, path)
         return path
 
 

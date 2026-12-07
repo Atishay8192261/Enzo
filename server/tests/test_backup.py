@@ -1,6 +1,7 @@
 """`enzo backup` / `enzo restore` (EZ-02, ADR 0068): real database, folders and archives."""
 
 import asyncio
+import errno
 import io
 import json
 import shutil
@@ -647,6 +648,28 @@ def test_two_backups_in_the_same_minute_never_share_a_file(
     for m in made:  # each is whole: it passes every check a restore makes
         backup._unpack(m.path, tmp_path / m.path.name.replace(".tar.gz", ""))
     assert not [p for p in (tmp_path / "b").iterdir() if p.name.endswith(".part")]
+
+
+def test_a_drive_without_hard_links_still_gets_the_backup(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """exFAT and FAT32 (a USB stick to move Enzo with) cannot hard-link: Linux says EPERM,
+    macOS ENOTSUP. The backup is still published there, never over another one."""
+    fill(database, folders)
+
+    def no_links(_src: object, _dst: object) -> None:
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr("enzo.backup.os.link", no_links)
+    at = datetime(2026, 12, 7, 9, 30).astimezone()
+    first = backup.make(database, folders, to=tmp_path / "usb", now=at)
+    second = backup.make(database, folders, to=tmp_path / "usb", now=at)
+    assert first.path != second.path
+    for m in (first, second):
+        backup._unpack(m.path, tmp_path / m.path.name.replace(".tar.gz", ""))
+    assert sorted(p.name for p in (tmp_path / "usb").iterdir()) == sorted(
+        [first.path.name, second.path.name]
+    )
 
 
 def test_files_that_change_during_the_dump_make_it_try_again(
