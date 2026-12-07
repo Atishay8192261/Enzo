@@ -95,7 +95,7 @@ Effort:
 | -- | ------- | --- | ------ | ---- | -------------- |
 | EZ-01 | Add your own MCP servers (connectors you choose) (**done**, ADR 0062) | P1 | L | server + apps | No |
 | EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) | P1 | M | server CLI | No |
-| EZ-03 | Export a chat as Markdown (`/export`, web download) | P1 | S | server + apps | No |
+| EZ-03 | Export a chat as Markdown (`/export`, web download) (**done**, ADR 0069) | P1 | S | server + apps | No |
 | EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
 | EZ-05 | Quiet hours: notices wait in the Feed overnight | P1 | M | server + apps | No |
 | EZ-06 | Deep research: cited report saved as a document (**done**, ADR 0066) | P1 | M | workflows | No |

@@ -52,6 +52,7 @@ from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
 from enzo.gateway.custom_connectors import UserConnectors, custom_connector_routes
+from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
 from enzo.gateway.files import file_routes
 from enzo.gateway.firstrun import setup_routes
@@ -224,6 +225,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(media_routes(auth))
     app.include_router(file_routes(auth))
     app.include_router(library_routes(auth))
+    app.include_router(export_routes(auth))
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
     app.include_router(project_routes(auth))

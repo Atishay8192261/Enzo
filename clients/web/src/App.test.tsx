@@ -104,7 +104,7 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation" | "exportConversation"> &
   VoiceClient &
   UpdateClient;
 
@@ -270,6 +270,13 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     mainChat: vi.fn(async () => "main-chat"),
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
+    exportConversation: vi.fn(async () => ({
+      path: "Exports/Trip 2026-12-07.md",
+      name: "Trip 2026-12-07.md",
+      location: "~/Enzo/Exports/Trip 2026-12-07.md",
+      bytes: 2048,
+      media_type: "text/markdown",
+    })),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",

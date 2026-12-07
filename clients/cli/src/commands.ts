@@ -234,6 +234,8 @@ export interface CommandContext {
   pickFork(): Promise<Reply>;
   /** Copy this chat's first `turns` turns into a new chat and open it. */
   forkChat(turns: number): Promise<Reply>;
+  /** /export: this chat as Markdown in ~/Enzo/Exports, kept in the Library (EZ-03). */
+  exportChat(): Promise<Reply>;
   /** What can be done with this idea: start it, dismiss it, keep it. */
   ideaItem(id: number): Promise<Reply>;
   /** A new chat with the idea in the message box, to read and send. */
@@ -912,6 +914,15 @@ export const COMMANDS: Record<string, Command> = {
       const turns = Number(arg);
       if (!Number.isInteger(turns) || turns < 1) return error("Usage: /fork");
       return ctx.forkChat(turns);
+    },
+  },
+  "/export": {
+    usage: "/export",
+    summary: "save this chat as a Markdown file in your Enzo folder",
+    args: 0,
+    run(ctx) {
+      if (!ctx.chatId) return "Send a message first: there is nothing to export yet.";
+      return ctx.exportChat();
     },
   },
   "/ideas": {

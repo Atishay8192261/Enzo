@@ -1193,6 +1193,13 @@ export class GatewayClient {
     };
   }
 
+  /** The chat as Markdown, saved in `~/Enzo/Exports` and kept in the Library (EZ-03, ADR 0069):
+   * download it with `file(path)`. */
+  async exportConversation(id: string, timezone?: string): Promise<DeliveredFile> {
+    const body = timezone ? { timezone } : {};
+    return (await this.#json("POST", `/conversations/${enc(id)}/export`, body)) as DeliveredFile;
+  }
+
   /** Moves a chat to the trash: out of the list, never destroyed. */
   async deleteConversation(id: string): Promise<void> {
     await this.#json("DELETE", `/conversations/${enc(id)}`);

@@ -526,6 +526,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Export (`enzo.agent.export`, ADR 0069): pure `chat_markdown` over the stored chat; only a user message's first part is
+  their words (the context part and notes follow it). `POST /conversations/{id}/export` saves into `Exports/` and the
+  Library (not for a temporary chat). CLI/web fakes need `exportConversation`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -717,4 +720,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
   "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Export a chat (EZ-03, ADR 0069): `/export` and web **Export** save the chat as Markdown in `~/Enzo/Exports` and the
+  Library (steps, approvals, files, cards in order; never the context part or tool data; keys redacted).
 - Then continue in the order of the spec §17 checklist.
