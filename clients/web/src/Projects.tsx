@@ -67,7 +67,10 @@ export function Projects({ client }: { client: ProjectsClient }) {
             <li key={p.id} className="project">
               <div>
                 <strong>{p.name}</strong>
-                <small>{p.folder}</small>
+                <small>
+                  {p.folder}
+                  {p.notes ? ` · uses ${p.notes}` : ""}
+                </small>
               </div>
               <button
                 type="button"

@@ -763,6 +763,8 @@ export interface Project {
   folder: string;
   /** The full real path. */
   path: string;
+  /** The project's notes file Enzo follows there ("AGENTS.md"), if it has one (EZ-11). */
+  notes?: string | null;
 }
 
 /** A discretion rule the user stated (spec §12.5): what Enzo never shares with others. */
