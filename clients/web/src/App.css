@@ -1527,6 +1527,53 @@ fieldset.confirm {
 }
 
 /* The feed (spec §10.1): what Enzo did on its own, newest first. */
+/* How full the chat is (EZ-12): a thin bar and its figure beside the model menu. */
+.context-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.context-meter meter {
+  appearance: none;
+  width: 44px;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.context-meter meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.context-meter meter::-webkit-meter-optimum-value {
+  background: var(--muted);
+}
+
+.context-meter meter::-moz-meter-bar {
+  background: var(--muted);
+}
+
+.context-meter.near meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+
+.context-meter.near meter::-moz-meter-bar {
+  background: var(--accent);
+}
+
+.context-meter.near {
+  color: var(--accent);
+}
+
 .badge {
   margin-left: 6px;
   min-width: 18px;

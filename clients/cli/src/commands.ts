@@ -6,7 +6,9 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ContextClient,
   commandWords,
+  contextLines,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -42,6 +44,7 @@ import type {
   Connector,
   ConnectorPreview,
   ConnectorSpec,
+  ContextUse,
   Disconnected,
   Goal,
   GoalList,
@@ -128,7 +131,8 @@ export interface CommandContext {
     FeedClient &
     ChatsClient &
     IdeasClient &
-    SpendingClient;
+    SpendingClient &
+    ContextClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -721,6 +725,17 @@ export const COMMANDS: Record<string, Command> = {
     async run(ctx, which) {
       const done = which === "done";
       return goalsReply(await ctx.client.goals(done ? "closed" : "open"), done);
+    },
+  },
+  "/context": {
+    usage: "/context",
+    summary: "how full this chat is, part by part, before older messages are summarized",
+    args: 0,
+    async run(ctx) {
+      if (!ctx.chatId) return "Nothing yet: this chat starts with your first message.";
+      const use = await ctx.client.context(ctx.chatId);
+      if (!use) return "No model account is connected yet: /login connects one.";
+      return contextReply(use);
     },
   },
   "/usage": {
@@ -1428,6 +1443,13 @@ export function mediaReply(m: MediaOverview, done?: string): Reply {
   }
   lines.push("Change the limit with /media limit <dollars> (or off).");
   return lines.join("\n");
+}
+
+/** What /context shows (EZ-12): the total against the summary point, then each part. */
+export function contextReply(use: ContextUse): Reply {
+  const [total, ...rest] = contextLines(use);
+  const why = rest.pop();
+  return [`Context: ${total}`, ...rest.map((line) => `• ${line}`), why].join("\n");
 }
 
 /** What /usage shows: today, the week and the month, what Enzo spent on its own, then by

@@ -104,7 +104,7 @@ Effort:
 | EZ-09 | Temporary chat (no memory, no recall, removed later) (**done**, ADR 0065: 7 days) | P2 | M | server + apps | Yes: keep how long |
 | EZ-10 | Search your chats (`/chats words`, web search box) | P2 | S | server + apps | No |
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects | P2 | S | server | No |
-| EZ-12 | Context meter and `/context` | P2 | S | server + apps | No |
+| EZ-12 | Context meter and `/context` (**done**, ADR 0024 #16) | P2 | S | server + apps | No |
 | EZ-13 | `/fork`: continue a chat in a new one from a chosen message (**done**, ADR 0063) | P2 | M | server + apps | No |
 | EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves | P2 | M | server CLI | No |
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | P2 | M | brain | No |
@@ -598,8 +598,8 @@ breakdown; Codex shows the percentage left.
 - Expose `GET /conversations/{id}/context` and add a `context` figure to `done` events.
 
 **Acceptance:**
-- [ ] The figure matches the compaction budget arithmetic (a unit test with a small `compact_at`).
-- [ ] It drops after a compaction.
+- [x] The figure matches the compaction budget arithmetic (a unit test with a small `compact_at`).
+- [x] It drops after a compaction.
 
 **ADR:** amend ADR 0024. Spec §5, §13.
 
