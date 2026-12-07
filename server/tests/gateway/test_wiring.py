@@ -21,6 +21,7 @@ from enzo.evals.scripted import _load_first, call
 from enzo.gateway.app import create_app
 from enzo.library import KeepDelivered
 from enzo.tools.focus import focused
+from enzo.workflows.research import Research
 from tests.accounts.vaults import file_store
 from tests.fakes import fake_key
 
@@ -276,7 +277,11 @@ async def test_the_app_registers_the_core_tools(
         flows = app.state.workflows
         assert flows.helpers is helpers
         assert flows in helpers._listeners
-        assert list(flows.catalog) == ["compare-products", "inbox-digest", "check-my-prs"]
+        # A research report cites only pages its own steps read, checked in code (ADR 0066).
+        assert (list(flows.catalog), type(flows.finishers["deep-research"])) == (
+            ["compare-products", "inbox-digest", "check-my-prs", "deep-research"],
+            Research,
+        )
         assert app.state.service._note_sources == (flows.note,)
         # Watches check on the runner's clock and never read Enzo's own port (ADR 0031).
         watcher = app.state.background.watcher

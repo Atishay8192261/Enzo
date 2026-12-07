@@ -82,7 +82,11 @@ def run_note(skill: Skill) -> str:
 def builtin_skills() -> list[Skill]:
     """The playbooks Enzo ships with, by name."""
     folder = resources.files("enzo.skills") / "playbooks"
-    files = sorted((f for f in folder.iterdir() if f.name.endswith(".md")), key=lambda f: f.name)
+    # By name, as the user's own playbooks are listed: "research" before "research-a-topic".
+    files = sorted(
+        (f for f in folder.iterdir() if f.name.endswith(".md")),
+        key=lambda f: f.name.removesuffix(".md"),
+    )
     return [parse(f.name.removesuffix(".md"), f.read_text(encoding="utf-8")) for f in files]
 
 

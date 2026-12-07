@@ -512,6 +512,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `TemporaryChats` deletes by `greatest(last message, active_at)`; `_claim` touches `active_at` (on the row, so a
   concurrent DELETE re-checks it) and a fork gets a fresh one. Every FK to conversations cascades or sets null, so a
   delete never fails. CLI/web fakes need `keepConversation`.
+- Deep research (ADR 0066): `Workflows.finishers[name]` turn a run's result into what the user gets, in code, also on
+  stop/fail (a partial, made after the run closes, kept by `set_result`). `enzo.workflows.research` keeps only links to
+  pages `read_page` read in the steps' ledgers (`Research.read`) and flags numbers no cited page has. New `Workflow` /
+  `Input` fields stay out of `spec()` at their default, or every pinned fingerprint changes. `Flows.ended` returns the
+  run as it was when its status matched: re-read it for a result kept after closing.
 - Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
@@ -699,6 +704,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   saved with "imported from <source>"; web Accounts, terminal `/memory import`.
 - [x] Temporary chats (EZ-09, ADR 0065): `/temp` and web "Temporary": no memory, People, goals, ideas or schedules made from
   it, never listed or found by search, deleted 7 days after its last message (Atishay's call: the number); `/keep` keeps it.
+- [x] Deep research (EZ-06, ADR 0066): `/research …` or plain words; a card with the questions before any search; steps
+  read the web in parallel; a report whose links are only pages it read (checked in code, numbers too), saved in
+  `Documents/Research` + Library; a stop gives a "(partial)" report. The `research.cited` eval task waits for workflows
+  in the eval harness.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and

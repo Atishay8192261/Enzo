@@ -20,6 +20,7 @@ def test_every_builtin_playbook_has_steps_checks_and_a_presentation() -> None:
         "compare-prices",
         "fix-code",
         "reply-to-email",
+        "research",
         "research-a-topic",
         "write-a-document",
     ]
