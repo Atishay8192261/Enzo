@@ -28,7 +28,15 @@ nobody read, or one that does not say what it claims.
 3. **Citations are checked in code, not by a model** (`enzo.workflows.research`). After the writer, a finisher reads
    the `read_page` calls in the steps' own ledgers (the address asked for and the one it landed on). Every link or bare
    address in the report that is not one of those pages is taken out: a citation goes whole, a link inside a sentence
-   keeps its words. Each is listed under "What I could not verify". A page seen only as a search snippet is no source.
+   keeps its words. Each is listed under "What I could not verify" (its name as code, which never links). A page seen
+   only as a search snippet is no source. **What the apps open is what was checked:** matching links by text alone
+   kept missing forms the renderer reads differently (a reference definition formed once a link is taken out, a
+   title on the next line, `https&#58;//` in plain text, which remark-gfm reads before it looks for addresses). So a
+   kept link is written out again in one plain form (`[words](address)`, `<address>`), and the text between kept
+   links is made unable to form one: a `]` before `(` or `:` and a `<` before a scheme get a backslash, entity- and
+   escape-spelled addresses are read first, and the check repeats until no address is left (taking one out can join
+   its neighbours into another). Checked against the web app's own renderer (react-markdown + remark-gfm) on 80,000
+   generated reports: no web link to a page not read. Mail links are not sources and are left alone.
    Code then adds "Sources": the pages the report cites, in order. **Numbers too:** each number in a line that cites
    pages (a price, a size, a percentage; `1,899` equals `1899`) must be on one of the pages that line cites, as the
    step read it (the text in the ledger). One that is not is listed as "“…”: N is not on the page it cites"; the
