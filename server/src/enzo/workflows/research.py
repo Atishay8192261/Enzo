@@ -269,7 +269,7 @@ def unseen_numbers(text: str, pages: Mapping[str, str]) -> list[tuple[str, str]]
         if not cited:
             continue
         # As a reader sees it: a link's own words (any address in them taken out), no list number.
-        words = _LIST_MARK.sub("", LINK.sub(_shown_words, line))
+        words = LINK.sub(_shown_words, _LIST_MARK.sub("", line))
         on_pages = {_digits(n) for a in cited for n in NUMBER.findall(pages[a])}
         for n in dict.fromkeys(NUMBER.findall(words)):
             if _digits(n) not in on_pages:
@@ -283,7 +283,13 @@ _LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 def _shown_words(m: re.Match[str]) -> str:
     """What a reader sees of a link: its words, unless they only name the page."""
     label = m.group("label")
-    return f" {LINK.sub(' ', label)} " if label and label != page_name(_target(m)) else " "
+    url = _target(m)
+    # The page tool names a page from its address as read, before %-encoding it (``cited_url``).
+    names = {
+        page_name(url),
+        page_name(url.replace("%28", "(").replace("%29", ")").replace("%20", " ")),
+    }
+    return f" {LINK.sub(' ', label)} " if label and label not in names else " "
 
 
 def _digits(number: str) -> str:

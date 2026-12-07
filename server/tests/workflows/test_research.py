@@ -657,3 +657,14 @@ def test_a_flagged_claim_never_carries_an_address_from_a_link_s_words() -> None:
     body, _ = report(text, {address(MAKER): "750 W"})
     assert all(h == MAKER for h in hrefs(body)), body
     assert "900 is not on the page it cites" in body
+
+
+def test_a_link_s_leading_figure_is_checked_and_the_page_tool_s_own_label_is_not() -> None:
+    remaster = "https://example.org/wiki/Player_(2018_remaster)"
+    pages = {address(form): "Sales rose." for p in (MAKER, remaster) for form in read_as(p)}
+    # "2025." opens the link's words, not a list.
+    assert unseen_numbers(f"[2025. Annual results]({MAKER})", pages) == [
+        ("2025. Annual results", "2025")
+    ]
+    # The page tool's citation only names the page: its "2018" is no claim.
+    assert unseen_numbers(f"Sales rose. {w.citation(remaster)}", pages) == []
