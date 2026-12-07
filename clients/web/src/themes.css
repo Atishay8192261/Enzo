@@ -161,6 +161,8 @@
   --warn: #9a4a06;
   --warn-soft: #fbedd8;
   --error: #b3261e;
+  /* Words on an error fill (the voice note's timer). */
+  --on-error: #ffffff;
   --ok: #1f7a3d;
   --shadow: 0 1px 0 rgb(0 0 0 / 4%), 0 10px 30px -12px rgb(40 30 20 / 18%);
   --scrim: rgb(20 16 12 / 35%);
@@ -175,6 +177,7 @@
   --warn: #f5c04a;
   --warn-soft: #2e2511;
   --error: #ff8a80;
+  --on-error: #2b0a07;
   --ok: #6fdc8c;
   --shadow: 0 1px 0 rgb(255 255 255 / 4%), 0 12px 32px -10px rgb(0 0 0 / 60%);
   --scrim: rgb(0 0 0 / 50%);
@@ -194,6 +197,7 @@
     --warn: #f5c04a;
     --warn-soft: #2e2511;
     --error: #ff8a80;
+    --on-error: #2b0a07;
     --ok: #6fdc8c;
     --scrim: rgb(0 0 0 / 50%);
   }

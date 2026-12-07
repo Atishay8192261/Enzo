@@ -61,7 +61,7 @@ export interface Appearance {
 }
 
 export const DEFAULT: Appearance = { theme: "system", type: "editorial" };
-const KEY = "enzo.appearance";
+export const KEY = "enzo.appearance";
 
 const known = (id: unknown, among: readonly { id: string }[]): id is string =>
   typeof id === "string" && among.some((t) => t.id === id);
@@ -102,6 +102,17 @@ export function save(
   }
 }
 
+/** One choice changed: kept merged into what this device has now, not into this tab's copy,
+ * so a choice made in another open tab is never written back over. */
+export function remember(
+  change: Partial<Appearance>,
+  storage: Pick<Storage, "getItem" | "setItem"> | undefined = safeStorage(),
+): Appearance {
+  const next = { ...load(storage), ...change };
+  save(next, storage);
+  return next;
+}
+
 /** Put it on the page: the theme to show now, its tone (for the browser's own controls) and
  * the typefaces. */
 export function apply(
@@ -113,7 +124,10 @@ export function apply(
   const theme = themeNow(appearance.theme, now.getHours(), systemDark);
   root.dataset.theme = theme;
   root.dataset.type = appearance.type;
-  root.style.colorScheme = THEMES.find((t) => t.id === theme)?.tone ?? "light";
+  const tone = THEMES.find((t) => t.id === theme)?.tone ?? "light";
+  root.style.colorScheme = tone;
+  // Rules that differ on dark (the account brands' own buttons) follow the theme, not the system.
+  root.dataset.tone = tone;
 }
 
 export function prefersDark(): boolean {

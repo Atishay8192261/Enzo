@@ -920,8 +920,10 @@ function SidePanel({
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
+  // Close takes focus once, when the panel opens: a re-render (a choice made in it, a reply
+  // streaming behind it) must not pull focus back from where the user is.
+  useEffect(() => close.current?.focus(), []);
   useEffect(() => {
-    close.current?.focus();
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
