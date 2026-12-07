@@ -21,7 +21,7 @@ import { Markdown } from "./Markdown.tsx";
 export type HomeClient = Pick<FeedClient, "feed"> &
   GoalsClient &
   Pick<IdeasClient, "ideas"> &
-  Pick<GatewayClient, "brief" | "scheduled" | "library">;
+  Pick<GatewayClient, "brief" | "scheduled" | "library" | "conversation">;
 
 /** What the front page shows: each part loads on its own; a part that fails stays out. */
 interface Day {
@@ -64,9 +64,26 @@ export function FrontPage({
           (value) => live && setDay((d) => ({ ...d, [key]: value })),
           () => {},
         );
+    const waits = async (item: FeedItem) => {
+      try {
+        const chat = await client.conversation(item.chat_id ?? item.conversation_id);
+        return (chat.pending_approvals?.length ?? 0) > 0;
+      } catch {
+        return false; // its chat is gone: nothing can be answered there
+      }
+    };
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     void load("brief", () => client.brief(zone));
-    void load("feed", async () => (await client.feed(12)).items);
+    void load("feed", async () => {
+      const items = (await client.feed(12)).items;
+      // "Waiting on you" is now, not history: a report that asked is shown there only while
+      // its own chat still has a card open.
+      return Promise.all(
+        items.map(async (item) =>
+          item.needs_you ? { ...item, needs_you: await waits(item) } : item,
+        ),
+      );
+    });
     void load("coming", async () => (await client.scheduled()).slice(0, 4));
     void load("goals", async () => (await client.goals()).goals.slice(0, 3));
     void load("ideas", async () => (await client.ideas()).slice(0, 3));
@@ -83,7 +100,7 @@ export function FrontPage({
   return (
     <div className="front">
       {day.brief && (
-        <Story label="Your brief" wide>
+        <Story label="Your brief" full>
           <h3 className="lead">{day.brief.headline}</h3>
           <Markdown text={day.brief.text} />
         </Story>
@@ -92,7 +109,12 @@ export function FrontPage({
         <Story label="Waiting on you" tone="warn">
           <ul>
             {waiting.map((item) => (
-              <FeedRow key={`${item.at}${item.text}`} item={item} onOpen={onOpenChat} />
+              <FeedRow
+                key={`${item.at}${item.text}`}
+                item={item}
+                // The card to answer is in the run's own chat, not the one the report went to.
+                onOpen={() => onOpenChat(item.chat_id ?? item.conversation_id)}
+              />
             ))}
           </ul>
         </Story>
@@ -101,7 +123,11 @@ export function FrontPage({
         <Story label="While you were away">
           <ul>
             {away.map((item) => (
-              <FeedRow key={`${item.at}${item.text}`} item={item} onOpen={onOpenChat} />
+              <FeedRow
+                key={`${item.at}${item.text}`}
+                item={item}
+                onOpen={() => onOpenChat(item.conversation_id)}
+              />
             ))}
           </ul>
         </Story>
@@ -162,17 +188,18 @@ export function FrontPage({
 function Story({
   label,
   tone,
-  wide,
+  full,
   children,
 }: {
   label: string;
   tone?: "warn";
-  wide?: boolean;
+  /** Across every column. Not "wide": that class hides words on narrow screens. */
+  full?: boolean;
   children: ReactNode;
 }) {
   return (
     <section
-      className={["story", tone, wide && "wide"].filter(Boolean).join(" ")}
+      className={["story", tone, full && "full"].filter(Boolean).join(" ")}
       aria-label={label}
     >
       <p className="label">{label}</p>
@@ -181,12 +208,12 @@ function Story({
   );
 }
 
-function FeedRow({ item, onOpen }: { item: FeedItem; onOpen: (id: string) => void }) {
+function FeedRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
   return (
     <li>
       <span className="when">{ago(item.at)}</span>
       <span>
-        <button type="button" className="link" onClick={() => onOpen(item.conversation_id)}>
+        <button type="button" className="link" onClick={onOpen}>
           {feedText(item)}
         </button>{" "}
         <small className="muted">{feedPlace(item)}</small>
