@@ -528,6 +528,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Quiet hours (`enzo.quiet`, ADR 0071): runners that report on their own get `QuietHours.gate()`; the reminder
+  `Runner` keeps the plain notifier. The zone is the newest typed message's (`typed_zone`), else the computer's.
+  The count of what waited lives in `quiet.json`; the worker's `next_due` keeps an idle gateway up for the note.
+  It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
+  computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
+  one made outside a chat (a script) never shows in the Feed.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -719,4 +725,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
   "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Quiet hours (EZ-05, ADR 0071): `/quiet 22:00-07:30`, web Accounts → Quiet hours; Enzo's own reports make no
+  desktop notification in the window (reminders still do), one "While you were away: N updates" note when it ends.
 - Then continue in the order of the spec §17 checklist.

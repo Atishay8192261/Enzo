@@ -447,6 +447,17 @@ class Store:
             )
             return {i: origin for i, origin in enumerate(origins) if origin != "user"}
 
+    async def last_typed(self) -> Message | None:
+        """The newest message the user typed, in any chat (quiet hours read its zone)."""
+        async with self._sessions() as session:
+            body = await session.scalar(
+                select(MessageRow.body)
+                .where(MessageRow.role == "user", MessageRow.origin == "user")
+                .order_by(MessageRow.created_at.desc(), MessageRow.id.desc())
+                .limit(1)
+            )
+            return Message.model_validate(body) if body is not None else None
+
     async def history(self, conversation_id: uuid.UUID) -> list[Message]:
         async with self._sessions() as session:
             rows = await session.scalars(

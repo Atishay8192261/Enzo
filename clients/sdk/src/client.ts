@@ -942,6 +942,15 @@ export interface Spend {
 }
 
 /** What Enzo spent on models across every chat, in the user's time zone. */
+/** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
+export interface QuietHours {
+  /** "22:00" and "07:30" on the user's clock; null when there are none. */
+  start: string | null;
+  end: string | null;
+  /** Reports that waited during this window: told in one note when it ends. */
+  held: number;
+}
+
 export interface Spending {
   zone: string;
   days: number;
@@ -1672,6 +1681,21 @@ export class GatewayClient {
 
   /** What Enzo spent on models across every chat over `days` days (spec §13); days end at
    * midnight in `zone`. */
+  /** Quiet hours (ADR 0071). */
+  quiet(): Promise<QuietHours> {
+    return this.#json("GET", "/quiet") as Promise<QuietHours>;
+  }
+
+  /** Set quiet hours, like ("22:00", "07:30"); a bad time is refused (422) with a reason. */
+  setQuiet(start: string, end: string): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { start, end }) as Promise<QuietHours>;
+  }
+
+  /** No quiet hours from now on. */
+  quietOff(): Promise<QuietHours> {
+    return this.#json("DELETE", "/quiet") as Promise<QuietHours>;
+  }
+
   spending(zone: string, days = 30): Promise<Spending> {
     const q = new URLSearchParams({ zone, days: String(days) });
     return this.#json("GET", `/usage?${q}`) as Promise<Spending>;

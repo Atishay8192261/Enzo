@@ -796,6 +796,8 @@ def _check_gateway() -> tuple[str, str]:
     scheduled = f" · scheduled: {waiting[0]}, next {waiting[1]}" if waiting else ""
     if watches := launcher.watching(port):
         scheduled += f" · watches on: {watches}"
+    if held := launcher.quiet_held(port):
+        scheduled += f" · quiet digest: {held[0]} at {held[1]}"
     return OK, f"Gateway: running {where} · accounts: {accounts}{scheduled}"
 
 
