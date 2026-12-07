@@ -2,6 +2,7 @@
 report whose every citation is a page the run read (checked in code, not by the model)."""
 
 import ipaddress
+import re
 from collections import deque
 from pathlib import Path
 
@@ -60,12 +61,25 @@ def test_only_links_to_pages_read_stay_and_the_rest_are_listed() -> None:
     )
 
 
+#: Where GFM (the web app's remark-gfm) links an address in plain text: after anything but a
+#: letter, digit or "_" for ``www.``, after anything but a letter for ``http(s)://``.
+GFM_LITERAL = re.compile(r"(?i)(?<![^\W_])www\.\w|(?<![a-z])https?://\w")
+
+
 def hrefs(markdown: str) -> list[str]:
-    """Every link a CommonMark renderer makes of ``markdown`` (the apps' own rules, less GFM's
-    ``www.`` addresses, which are checked by text)."""
+    """Every link a CommonMark renderer makes of ``markdown``, plus, as "gfm:<text>", each
+    address GFM would link in its plain text (outside links and code)."""
     found: list[str] = []
     for token in MarkdownIt("commonmark").parse(markdown):
-        found += [str(c.attrs["href"]) for c in token.children or () if c.type == "link_open"]
+        inside = 0
+        for c in token.children or ():
+            if c.type == "link_open":
+                inside += 1
+                found.append(str(c.attrs["href"]))
+            elif c.type == "link_close":
+                inside -= 1
+            elif c.type == "text" and not inside:
+                found += [f"gfm:{c.content}" for _ in GFM_LITERAL.finditer(c.content)]
     return found
 
 
@@ -100,9 +114,11 @@ def test_a_page_read_stays_cited_in_any_of_those_forms() -> None:
     text = f"See www.read.example/a. Or [it]({paren}), or {MAKER}."
     out = check(text, read)
     assert out.removed == []
-    # The full stop is not part of an address; the www one opens over https, as it was read.
-    assert out.text == text.replace("www.read", "https://www.read")
+    # Each is written out again as a link to exactly what was read: the full stop is not part
+    # of an address, and the www one opens over https, as it was read.
+    assert out.text == f"See <{www}>. Or [it](<{paren}>), or <{MAKER}>."
     assert out.cited == [www, paren, MAKER]
+    assert hrefs(out.text) == [www, paren, MAKER]
 
 
 def test_an_address_in_angle_brackets_is_checked_whole() -> None:
@@ -123,6 +139,60 @@ def test_a_line_that_only_looks_like_a_reference_is_checked_link_by_link() -> No
     assert out.cited == [read]
 
 
+READ = "https://example.com/article"
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        # A www address in <…> ending in a full stop: the https one read is written out whole.
+        ("See <www.example.com/article.>", f"https://www.{READ[8:]}"),
+        # Taking the second address out must not leave a definition ending in a full stop.
+        (f"[ref]: {READ}. https://other.example/more\n\nSee [ref]", READ),
+        # A definition whose title runs onto the next line, to a longer address than was read.
+        (f'[ref]: {READ}(v2) "Product specs\nfor this year"\n\nSee [ref]', READ),
+        (f"See {READ}(v2) and -www.evil.example/x", READ),  # GFM links both
+        (f"[it]({READ}>)", READ),  # the renderer opens ".../article%3E"
+        ("[a [b] c](https://evil.example/x) and [d\ne](https://evil.example/y)", READ),
+        (f"[it](<{READ}>) [x]: https://evil.example/z", READ),
+        ("Text\n[x]\n: https://evil.example/z\n\n[x]", READ),
+        # The web app reads entities and escapes before it looks for addresses in text.
+        ("See https&#58;//evil.example/a and www\\.evil.example and w&#119;w.evil.example", READ),
+        ("See _www.evil.example and www .evil.example", READ),  # "_" before; tidying joins
+        ("ww[evil.example/x](https://evil.example/x)w.evil.example", READ),  # joined once out
+        (f"\\[see https://evil.example/x]({READ}) and \\<{READ}>.>", READ),  # "\\" before it
+        (f"[see https://evil.example/x `a]({READ}) b`", READ),  # code comes before links
+        (f"Text\n[www.evil.example]: {READ}", READ),  # not a definition inside a paragraph
+    ],
+)
+def test_the_rendered_report_links_only_to_pages_read(text: str, read: str) -> None:
+    out = check(text, {address(read)})
+    assert all(h == read for h in hrefs(out.text)), (out.text, hrefs(out.text))
+
+
+def test_a_destination_spelled_with_escapes_or_entities_counts_as_what_it_opens() -> None:
+    page = "https://example.com/a_b?x=1&y=2"
+    out = check(r"[it](https&#58;//example.com/a\_b?x=1&amp;y=2)", {address(page)})
+    assert out.cited == [page]
+    assert out.text == f"[it](<{page.replace('&', '\\&')}>)"
+    assert hrefs(out.text) == [page]
+
+
+def test_the_sources_list_opens_the_page_cited_even_with_an_odd_address() -> None:
+    page = "https://example.com/Appendix)"
+    text, checked = report(f"See <{page}>.", {address(page): ""})
+    assert checked.cited == [page]
+    assert hrefs(text) == [page, page]
+
+
+def test_words_around_links_keep_how_they_read() -> None:
+    # "\\]" is a plain "\" then a "]" that would close a link's words: it gets its own escape;
+    # an already plain "\]" is left as it is.
+    out = check(r"Use x[1] (see below): a <b> c, \](ok) \\](no) <mailto:x@y.z>.", set())
+    assert out.text == r"Use x[1] (see below): a <b> c, \](ok) \\\](no) \<mailto:x@y.z>."
+    assert hrefs(out.text) == []
+
+
 def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
     written = (
         "# E-bike X\n\n## Summary\n- 750 W. [maker.example/ebike-x]"
@@ -134,7 +204,7 @@ def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
     assert "journal.example" not in text.split("## What I could not verify")[0]
     assert text.endswith(
         "## What I could not verify\n"
-        "- A source the notes did not read, so it was taken out: journal.example/study-42\n\n"
+        "- A source the notes did not read, so it was taken out: `journal.example/study-42`\n\n"
         f"## Sources\n- [maker.example/ebike-x]({MAKER})\n"
     )
     assert "- Nothing" not in text  # no longer true
