@@ -102,7 +102,7 @@ Effort:
 | EZ-07 | Import memory from ChatGPT, Claude, Gemini (each one approved): done, ADR 0064 | P1 | M | server + apps | No |
 | EZ-08 | `@` file references in the input | P2 | M | apps + server | No |
 | EZ-09 | Temporary chat (no memory, no recall, removed later) (**done**, ADR 0065: 7 days) | P2 | M | server + apps | Yes: keep how long |
-| EZ-10 | Search your chats (`/chats words`, web search box) | P2 | S | server + apps | No |
+| EZ-10 | Search your chats (`/chats words`, web search box) (**done**, ADR 0070) | P2 | S | server + apps | No |
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects | P2 | S | server | No |
 | EZ-12 | Context meter and `/context` | P2 | S | server + apps | No |
 | EZ-13 | `/fork`: continue a chat in a new one from a chosen message (**done**, ADR 0063) | P2 | M | server + apps | No |

@@ -533,6 +533,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `Workbench.tsx` (`useWide` on `matchMedia("(min-width: 1100px)")`, `Rail`, `Board`). jsdom has no `matchMedia`, so
   tests are narrow by default; wide tests `vi.stubGlobal("matchMedia", …)`. A place renders in the rail or the top bar,
   never both (tests find buttons by name). Web fakes need `conversations`, `brief`, `scheduled`, `helpers`, `watches`.
+- Chat search (`GET /conversations/search`, ADR 0070): `SemanticIndex.chats` chunks new turns first, then `find(...,
+  floor=tuning.chat_floor)`; the brain's `search_floor` (0.20) lets nonsense match a short chat with the real model.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -720,6 +722,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   read the web in parallel; a report whose links are only pages it read (checked in code, numbers too), saved in
   `Documents/Research` + Library; a stop gives a "(partial)" report. The `research.cited` eval task waits for workflows
   in the eval harness.
+- [x] Search your chats (EZ-10, ADR 0070): `/chats <words>` and the web rail's "Search chats" box find a chat by words
+  or meaning (stricter floor than the brain's), each once with the line that matched; never temporary chats or the trash.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus

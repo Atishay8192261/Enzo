@@ -40,6 +40,7 @@ import {
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
+  ChatSearch,
   ChatSummary,
   ConnectorSpec,
   FeedItem,
@@ -196,6 +197,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   connector: "Add this connector?",
   fork: "Fork from which message? It and its reply go into the new chat",
   import: "Save these memories?",
+  found: "Chats that match: open one",
 };
 
 /** Waits before opening the live event stream again: from this, doubling, up to the max. */
@@ -442,6 +444,8 @@ export function App({
   const [ideas, setIdeas] = useState<Idea[]>([]);
   // /fork: where this chat can be forked, newest first (EZ-13).
   const [forks, setForks] = useState<ReturnType<typeof forkPoints>>([]);
+  // /chats <words>: the chats that matched, best first (EZ-10).
+  const [found, setFound] = useState<ChatSearch["results"]>([]);
   const [ideaPicked, setIdeaPicked] = useState<Idea | null>(null);
   const [libRemoving, setLibRemoving] = useState<LibraryItem | null>(null);
   const [deletingPlaybook, setDeletingPlaybook] = useState<string | null>(null);
@@ -972,6 +976,16 @@ export function App({
       setPicker("fork");
       return null;
     },
+    searchChats: async (words) => {
+      const search = await client.searchConversations(words);
+      if (search.results.length === 0) {
+        const how = search.by_meaning ? "" : " (searched by words only: search by meaning is off)";
+        return `No chat matches “${words}”${how}. /chats lists them all.`;
+      }
+      setFound(search.results);
+      setPicker("found");
+      return null;
+    },
     forkChat: async (turns) => {
       const id = state.conversationId;
       if (!id) return "Send a message first: there is nothing to fork yet.";
@@ -1307,6 +1321,14 @@ export function App({
           key: String(i),
         };
       });
+    }
+    if (kind === "found") {
+      // Best match first; the line that matched says why it is here.
+      return found.map((c) => ({
+        label: c.title ?? "Untitled chat",
+        description: `${ago(c.when)} · ${c.line}${c.id === state.conversationId ? " · open now" : ""}`,
+        value: `/open ${c.id}`,
+      }));
     }
     if (kind === "fork") {
       // The newest first: forking from it copies the whole chat.

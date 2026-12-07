@@ -391,6 +391,10 @@ For each journey:
       steps and usage included. `/rename Weekly plan` changes the header at once.
     - `/delete`: "No, keep it" is first; choose yes and the chat leaves the list, and a new chat
       opens. A new chat that has no message yet says there is nothing to delete.
+    - Search (ADR 0070): `/chats <a word from an old chat>` lists that chat with the line that holds the word;
+      Enter opens it. A paraphrase with no word in common ("trip to Portugal" for a Lisbon chat) finds it by
+      meaning. Nonsense ("zzznothing") says "No chat matches". A temporary chat or one in the trash is never
+      listed. Web (wide window): the "Search chats" box over the rail does the same; Esc clears it.
 14. **Terminal redesign retest (#34, #35, #36, #40, #44, #49).** At 80 and at 140 columns:
     - Opening screen: wordmark, version, account, hints; under 60 columns a plain title.
     - Type `/`, `/lo`, Tab: the list filters and `/login ` lists accounts. `/model` + Enter opens

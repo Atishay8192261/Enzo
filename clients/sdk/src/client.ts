@@ -76,6 +76,22 @@ export interface ChatSummary {
   pinned?: boolean;
 }
 
+/** A chat found by the user's own search (EZ-10, ADR 0070): each chat once, at its best exchange. */
+export interface ChatFound {
+  id: string;
+  title: string | null;
+  /** When the matching exchange happened. */
+  when: string;
+  /** The line that matched, as said ("You: …", "Enzo: …"), cut around the match. */
+  line: string;
+}
+
+export interface ChatSearch {
+  results: ChatFound[];
+  /** False: searched by words only (the search model is off or not ready yet). */
+  by_meaning: boolean;
+}
+
 /** Something to do some day: the user's own idea, or Enzo's suggestion with why (ADR 0059). */
 export interface Idea {
   id: number;
@@ -1158,6 +1174,12 @@ export class GatewayClient {
    * first (#38, ADR 0059). */
   conversations(limit = 30): Promise<ChatSummary[]> {
     return this.#json("GET", `/conversations?limit=${limit}`) as Promise<ChatSummary[]>;
+  }
+
+  /** Finds chats by a word said in them or by meaning; never temporary chats or the trash. */
+  searchConversations(q: string, limit = 10): Promise<ChatSearch> {
+    const query = new URLSearchParams({ q, limit: String(limit) });
+    return this.#json("GET", `/conversations/search?${query}`) as Promise<ChatSearch>;
   }
 
   async renameConversation(id: string, title: string): Promise<void> {

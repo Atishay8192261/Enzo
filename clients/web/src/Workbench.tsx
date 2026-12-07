@@ -1,5 +1,6 @@
 import type { ApprovalsClient, ChatsClient } from "@enzo/chat";
 import type {
+  ChatSearch,
   ChatSummary,
   DeliveredFile,
   GatewayClient,
@@ -72,6 +73,33 @@ export function chatName(
   return chat.title ?? "Untitled chat";
 }
 
+/** How long typing must pause before the search runs. */
+export const SEARCH_WAIT_MS = 250;
+
+/** The user's search of their chats (EZ-10): null while the box is empty. */
+function useChatSearch(search: (q: string) => Promise<ChatSearch>, q: string) {
+  const [found, setFound] = useState<ChatSearch | null>(null);
+  useEffect(() => {
+    const words = q.trim();
+    if (!words) {
+      setFound(null);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      search(words).then(
+        (result) => live && setFound(result),
+        () => live && setFound({ results: [], by_meaning: false }),
+      );
+    }, SEARCH_WAIT_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [search, q]);
+  return found;
+}
+
 export interface Place {
   key: string;
   label: string;
@@ -94,6 +122,7 @@ export function Rail({
   onNew,
   onTemporary,
   onMain,
+  search,
   children,
 }: {
   chats: ChatSummary[];
@@ -106,9 +135,13 @@ export function Rail({
   onTemporary: () => void;
   /** Opens the main chat, made the first time (ADR 0059). */
   onMain: () => void;
+  /** Finds chats by words and meaning (EZ-10). */
+  search: (q: string) => Promise<ChatSearch>;
   /** The brand, at the top. */
   children: ReactNode;
 }) {
+  const [q, setQ] = useState("");
+  const found = useChatSearch(search, q);
   const main = chats.find((c) => c.pinned);
   const recent = chats.filter((c) => !c.pinned);
   const row = (c: ChatSummary) => (
@@ -142,36 +175,77 @@ export function Rail({
           ◌
         </button>
       </div>
-      <div className="rail-scroll">
-        <p className="label">Pinned</p>
-        <ul>
-          {main ? (
-            row(main)
-          ) : (
-            <li>
-              <button type="button" className="room" disabled={busy} onClick={onMain}>
-                <span className="name">Main chat</span>
-              </button>
-            </li>
+      <input
+        type="search"
+        className="rail-search"
+        placeholder="Search chats"
+        aria-label="Search chats"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && setQ("")}
+      />
+      {q.trim() ? (
+        <div className="rail-scroll">
+          {found && found.results.length > 0 && (
+            <ul aria-label="Chats found">
+              {found.results.map((c) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    className={c.id === here ? "room found here" : "room found"}
+                    disabled={busy && c.id !== here}
+                    onClick={() => {
+                      setQ("");
+                      if (c.id !== here) onOpen(c.id);
+                    }}
+                  >
+                    <span className="name">{c.title ?? "Untitled chat"}</span>
+                    <small>{since(c.when)}</small>
+                    <span className="line">{c.line}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-        </ul>
-        {temporary && (
+          {found && found.results.length === 0 && (
+            <p className="muted rail-none">
+              No chat matches.
+              {!found.by_meaning && " Searched by words only: search by meaning is off."}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="rail-scroll">
+          <p className="label">Pinned</p>
           <ul>
-            <li>
-              <button type="button" className="room here temp" aria-current="page">
-                <span className="name">Temporary chat</span>
-                <small>not kept</small>
-              </button>
-            </li>
+            {main ? (
+              row(main)
+            ) : (
+              <li>
+                <button type="button" className="room" disabled={busy} onClick={onMain}>
+                  <span className="name">Main chat</span>
+                </button>
+              </li>
+            )}
           </ul>
-        )}
-        {recent.length > 0 && (
-          <>
-            <p className="label">Recent</p>
-            <ul aria-label="Recent chats">{recent.map(row)}</ul>
-          </>
-        )}
-      </div>
+          {temporary && (
+            <ul>
+              <li>
+                <button type="button" className="room here temp" aria-current="page">
+                  <span className="name">Temporary chat</span>
+                  <small>not kept</small>
+                </button>
+              </li>
+            </ul>
+          )}
+          {recent.length > 0 && (
+            <>
+              <p className="label">Recent</p>
+              <ul aria-label="Recent chats">{recent.map(row)}</ul>
+            </>
+          )}
+        </div>
+      )}
       <p className="label">Places</p>
       <ul className="places">
         {places.map((p) => (

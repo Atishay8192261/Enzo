@@ -75,7 +75,7 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations" | "searchConversations"> &
   HomeClient &
   BoardClient &
   VoiceClient &
@@ -208,6 +208,7 @@ function client(overrides: Partial<Client> = {}): Client {
     mainChat: vi.fn(async () => "main-chat"),
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
     conversations: vi.fn(async () => []),
+    searchConversations: vi.fn(async () => ({ results: [], by_meaning: true })),
     // No brief here: an older gateway, or Google not connected (the front page leaves it out).
     brief: vi.fn(async () => {
       throw new Error("HTTP 503: the brief is not running");
@@ -1633,6 +1634,60 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(within(rail).getByRole("button", { name: /Trip to Lisbon/ }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+  });
+
+  it("finds a chat by what was said in it, shows the line, and opens it (EZ-10)", async () => {
+    wide(true);
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const searchConversations = vi.fn(async (q: string) =>
+      q === "lock code"
+        ? {
+            by_meaning: true,
+            results: [
+              {
+                id: "c-bike",
+                title: "Bike lock",
+                when: at(60 * 24 * 3),
+                line: "Enzo: It is 4417.",
+              },
+            ],
+          }
+        : { results: [], by_meaning: false },
+    );
+    render(
+      <App
+        client={client({
+          conversations: vi.fn(async () => chats),
+          conversation,
+          searchConversations,
+        })}
+      />,
+    );
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const box = within(rail).getByRole("searchbox", { name: "Search chats" });
+    fireEvent.change(box, { target: { value: "lock code" } });
+    const found = await within(rail).findByRole("list", { name: "Chats found" });
+    // The search replaces the list while there are words in the box.
+    expect(within(rail).queryByRole("list", { name: "Recent chats" })).toBeNull();
+    expect(searchConversations).toHaveBeenCalledTimes(1); // typing pauses before it searches
+    const hit = within(found).getByRole("button", { name: /Bike lock/ });
+    expect(hit.textContent).toContain("Enzo: It is 4417.");
+    expect(hit.textContent).toContain("3d");
+    fireEvent.click(hit);
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-bike"));
+    expect((box as HTMLInputElement).value).toBe("");
+    expect(await within(rail).findByRole("list", { name: "Recent chats" })).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: "ferry" } });
+    expect(await within(rail).findByText(/No chat matches\./)).toBeTruthy();
+    expect(within(rail).getByText(/Searched by words only/)).toBeTruthy();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect((box as HTMLInputElement).value).toBe("");
   });
 
   it("lists a file edited in a later reply once on the board", async () => {
