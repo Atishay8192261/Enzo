@@ -185,6 +185,15 @@ describe("long links in tables (#93)", () => {
     );
   });
 
+  it("lists the address of an angle link and of a link written <…> with escapes", () => {
+    // The forms deep research writes (ADR 0066): an autolink, and a destination with "&" escaped.
+    const query = "https://example.com/docs/downloads?v=2026&os=mac";
+    const md = `| docs | <${hp}> | [docs](<${query.replace("&", "\\&")}>) |`;
+    expect(linksOutOfTables(md)).toBe(
+      ["| docs | [1] | docs [2] |", "", `1. ${hp}`, `2. ${query}`, ""].join("\n"),
+    );
+  });
+
   it("leaves short links, links outside tables and code alone", () => {
     const md = [
       `See ${hp} and [docs](${dell}).`,

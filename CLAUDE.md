@@ -517,9 +517,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   pages `read_page` read in the steps' ledgers (`Research.read`) and flags numbers no cited page has. New `Workflow` /
   `Input` fields stay out of `spec()` at their default, or every pinned fingerprint changes. `Flows.ended` returns the
   run as it was when its status matched: re-read it for a result kept after closing.
-  The link check rewrites every kept link in one form and makes the rest inert (`_inert`/`_LINKING`, `_spelled_out`,
+  The link check rewrites every kept link in one form and makes the rest inert (`_LINKING`, `_spelled_out`,
   repeat until no address): remark-gfm finds addresses in decoded text after any non-alphanumeric (`_` too) and runs
-  them to whitespace. Tests use markdown-it plus a GFM text rule as the oracle; a long read is checked from its stored
+  them to whitespace. Code keeps its text (no tidy, no escapes) but its addresses are still checked. Tests use markdown-it plus a GFM text rule as the oracle; a long read is checked from its stored
   whole copy (`POINTER`).
   A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
 - Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);

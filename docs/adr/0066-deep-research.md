@@ -36,7 +36,10 @@ nobody read, or one that does not say what it claims.
    links is made unable to form one: a `]` before `(` or `:` and a `<` before a scheme get a backslash, entity- and
    escape-spelled addresses are read first, and the check repeats until no address is left (taking one out can join
    its neighbours into another). Checked against the web app's own renderer (react-markdown + remark-gfm) on 80,000
-   generated reports: no web link to a page not read. Mail links are not sources and are left alone.
+   generated reports: no web link to a page not read. Mail links (`<mailto:…>`) are not sources and are left alone.
+   Code (inline spans and blocks) keeps its characters exactly (no escapes, spacing kept), but its addresses are
+   still checked: taking a link out can shift where a code block starts, and parsers disagree at the edges. The
+   terminal app's table helper reads both forms written here (`<address>`, `[words](<address with \&>)`).
    Code then adds "Sources": the pages the report cites, in order. **Numbers too:** each number in a line that cites
    pages (a price, a size, a percentage; `1,899` equals `1899`) must be on one of the pages that line cites, as the
    step read it (the text in the ledger). One that is not is listed as "“…”: N is not on the page it cites"; the
