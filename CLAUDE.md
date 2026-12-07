@@ -512,6 +512,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `TemporaryChats` deletes by `greatest(last message, active_at)`; `_claim` touches `active_at` (on the row, so a
   concurrent DELETE re-checks it) and a fork gets a fresh one. Every FK to conversations cascades or sets null, so a
   delete never fails. CLI/web fakes need `keepConversation`.
+- Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
+  a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
+  (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
+  empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -697,4 +701,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   it, never listed or found by search, deleted 7 days after its last message (Atishay's call: the number); `/keep` keeps it.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
+- [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
+  "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
 - Then continue in the order of the spec §17 checklist.

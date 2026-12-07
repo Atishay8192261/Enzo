@@ -676,6 +676,35 @@ describe("App", () => {
     await waitFor(() => expect(brains).toHaveBeenCalledTimes(2)); // startup + after connecting
   });
 
+  it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
+    const root = document.documentElement;
+    render(<App client={fakeClient({})} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    const panel = screen.getByRole("dialog", { name: "Appearance" });
+    // Every theme is a preview in its own colours.
+    const themes = within(panel).getByRole("group", { name: "Theme" });
+    expect(within(themes).getAllByRole("button")).toHaveLength(12);
+    fireEvent.click(within(themes).getByRole("button", { name: /^Sage:/ }));
+    expect(root.dataset.theme).toBe("sage");
+    expect(
+      within(themes)
+        .getByRole("button", { name: /^Sage:/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.click(within(panel).getByRole("button", { name: /Technical/ }));
+    expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
+      "sage",
+      "technical",
+      "light",
+    ]);
+    fireEvent.click(within(themes).getByRole("button", { name: /^Forest:/ }));
+    expect(root.style.colorScheme).toBe("dark");
+    expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
+      theme: "forest",
+      type: "technical",
+    });
+  });
+
   it("tells web users to open Accounts, not to type /login (#25)", async () => {
     const client = fakeClient({
       send: () =>
