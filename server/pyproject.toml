@@ -137,3 +137,13 @@ ignore_missing_imports = true
 # PyGObject, used only by the GTK app the desktop tests drive, runs under the system Python.
 module = ["gi", "gi.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# PyObjC provides these frameworks on macOS without type information.
+module = ["AppKit", "ApplicationServices", "CoreFoundation", "PyObjCTools", "Quartz"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# NumPy is installed with ONNX Runtime, which is unavailable on Intel macOS.
+module = ["numpy"]
+ignore_missing_imports = true
