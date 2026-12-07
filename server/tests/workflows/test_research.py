@@ -1,0 +1,401 @@
+"""Deep research (ADR 0066): the plan card before any search, steps that read the web, and a
+report whose every citation is a page the run read (checked in code, not by the model)."""
+
+import ipaddress
+from collections import deque
+from pathlib import Path
+
+import httpx2
+import pytest
+
+from enzo.brain import Message
+from enzo.library import Library
+from enzo.store.repository import Store
+from enzo.tools import web as w
+from enzo.workflows import Run
+from enzo.workflows.builtin import DEEP_RESEARCH
+from enzo.workflows.research import Research, address, check, report, summary
+from tests.subagents.fakes import call, calls, drain
+from tests.workflows.fakes import Flows, flows
+
+MAKER = "https://maker.example/ebike-x"
+REVIEW = "https://review.example/hills"
+MOVED = "https://review.example/old-hills"  # redirects to REVIEW
+GONE = "https://review.example/gone"  # read, but it failed (404)
+SHOP = "https://shop.example/ebike-x"  # found by the search, never read
+INVENTED = "https://journal.example/study-42"  # in no search and never read
+PAGES = {
+    MAKER: "<p>The X has a 750 W motor and costs $1,899 before tax.</p>",
+    REVIEW: "<p>In our test the X climbed 15% grades with a full battery.</p>",
+}
+MOTOR = "How strong is the motor?"
+HILLS = "Can it climb steep hills?"
+
+
+# ---------- the check, in code ----------
+
+
+def test_an_address_compares_without_fragment_slash_or_case() -> None:
+    assert address("HTTPS://Maker.Example/ebike-x/#specs") == address(MAKER)
+    assert address(MAKER + "?a=1") != address(MAKER)  # another query is another page
+
+
+def test_only_links_to_pages_read_stay_and_the_rest_are_listed() -> None:
+    read = {address(MAKER)}
+    text = (
+        f"The motor is 750 W. [maker.example/ebike-x]({MAKER})\n"
+        f"A study found more. [journal.example/study-42]({INVENTED})\n"
+        f"See [the shop's page]({SHOP}) or {SHOP}/specs or <{INVENTED}>."
+    )
+    out = check(text, read)
+    assert out.cited == [MAKER]
+    assert out.removed == [INVENTED, SHOP, SHOP + "/specs"]
+    # A citation goes whole; a link inside a sentence keeps its words.
+    assert out.text == (
+        f"The motor is 750 W. [maker.example/ebike-x]({MAKER})\n"
+        "A study found more.\nSee the shop's page or or."
+    )
+
+
+def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
+    written = (
+        "# E-bike X\n\n## Summary\n- 750 W. [maker.example/ebike-x]"
+        f"({MAKER})\n- Proven. [journal.example/study-42]({INVENTED})\n\n"
+        "## What I could not verify\n- Nothing\n"
+    )
+    text, checked = report(written, {address(MAKER): "A 750 W motor."})
+    assert checked.removed == [INVENTED]
+    assert "journal.example" not in text.split("## What I could not verify")[0]
+    assert text.endswith(
+        "## What I could not verify\n"
+        "- A source the notes did not read, so it was taken out: journal.example/study-42\n\n"
+        f"## Sources\n- [maker.example/ebike-x]({MAKER})\n"
+    )
+    assert "- Nothing" not in text  # no longer true
+
+
+def test_a_number_no_cited_page_has_is_listed_and_the_sentence_kept() -> None:
+    pages = {address(MAKER): "A 750 W motor, $1,899.", address(REVIEW): "Climbs 15% grades."}
+    written = (
+        "## Summary\n"
+        f"- 750 W and $1899. [maker.example/ebike-x]({MAKER})\n"  # same number, no comma
+        f"- 2,500 W peak. [maker.example/ebike-x]({MAKER})\n"
+        f"- 15% grades at 28 kph. [review.example/hills]({REVIEW})\n"
+        f"- 15% grades. [maker.example/ebike-x]({MAKER})\n"  # on a page, but not the one cited
+        "- Uncited 99 things.\n"
+    )
+    text, _ = report(written, pages)
+    assert "- 2,500 W peak." in text  # kept: flagged, not deleted
+    assert text.split("## What I could not verify\n")[1].split("\n\n")[0] == (
+        "- “2,500 W peak.”: 2,500 is not on the page it cites.\n"
+        "- “15% grades at 28 kph.”: 28 is not on the page it cites.\n"
+        "- “15% grades.”: 15 is not on the page it cites."
+    )
+
+
+def test_the_chat_gets_the_summary_what_was_not_verified_the_sources_and_the_file() -> None:
+    text = (
+        "# Title\n\n## Summary\n- a\n\n## Motor\n- long\n\n## What I could not verify\n- b\n\n"
+        "## Sources\n- c\n"
+    )
+    assert summary(text, "Documents/Research/Title.md") == (
+        "# Title\n\n## Summary\n- a\n\n## What I could not verify\n- b\n\n## Sources\n- c"
+        "\n\nThe full report: Documents/Research/Title.md"
+    )
+    assert summary("Just words.", None) == "Just words."  # an odd shape is shown whole
+
+
+def test_questions_typed_on_one_line_are_told_apart_by_bars_not_spaces() -> None:
+    assert DEEP_RESEARCH.take_text(f"e-bikes; {MOTOR} |{HILLS}\n") == {
+        "topic": "e-bikes",
+        "questions": [MOTOR, HILLS],
+    }
+
+
+# ---------- a run ----------
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def resolve(_host: str, _port: int) -> set[w.IP]:
+        return {ipaddress.ip_address("93.184.215.14")}
+
+    monkeypatch.setattr(w, "_resolve", resolve)
+    monkeypatch.setattr(w, "_proxied", lambda _host: False)
+
+
+class Web:
+    """Tavily and two pages, recording each request (nothing leaves the test)."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        self.asked.append(url)
+        if url == w.TAVILY_SEARCH:
+            hits = [
+                {"title": "X", "url": MAKER, "content": "750 W"},
+                {"title": "Shop", "url": SHOP, "content": "$1,799 today"},
+            ]
+            return httpx2.Response(200, json={"query": "q", "results": hits})
+        if url == MOVED:
+            return httpx2.Response(301, headers={"location": REVIEW})
+        page = PAGES.get(url)
+        if page is None:
+            return httpx2.Response(404, text="no")
+        html = f"<html><head><title>{url}</title></head><body><article>{page}</article></body>"
+        return httpx2.Response(200, text=html, headers={"content-type": "text/html"})
+
+
+def researched(topic: str) -> dict[str, list[Message]]:
+    return {
+        "Write a research report on": [
+            Message.assistant(
+                f"# {topic}\n\n## Summary\n"
+                f"- The X has a 750 W motor. [maker.example/ebike-x]({MAKER})\n"
+                f"- It climbs 15% grades. [review.example/hills]({REVIEW})\n"
+                f"- It weighs 28 kg. [maker.example/ebike-x]({MAKER})\n"
+                f"- Some pages are gone. [review.example/gone]({GONE})\n"
+                f"- It costs $1,799. [shop.example/ebike-x]({SHOP})\n"
+                f"- Riders love it. [journal.example/study-42]({INVENTED})\n\n"
+                "## Motor\n- 750 W.\n\n## What I could not verify\n- Range on hills.\n"
+            )
+        ],
+        f"The question: {MOTOR}": [
+            calls(call("web_search", "s1", query="ebike x motor")),
+            calls(call("read_page", "r1", url=MAKER)),
+            Message.assistant(
+                f"Motor: 750 W. [maker.example/ebike-x]({MAKER})\nCould not find: nothing"
+            ),
+        ],
+        f"The question: {HILLS}": [
+            # Asked for the old address, landed on REVIEW; and a page that could not be read.
+            calls(call("read_page", "r2", url=MOVED), call("read_page", "r3", url=GONE)),
+            Message.assistant(
+                f"Climbs 15% grades. [review.example/hills]({REVIEW})\nCould not find: range"
+            ),
+        ],
+    }
+
+
+async def rig(store: Store, tmp_path: Path, routes: dict[str, list[Message]]) -> tuple[Flows, Web]:
+    f = flows(store, routes, catalog=(DEEP_RESEARCH,))
+    web = Web()
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(web), follow_redirects=False)
+    for t in w.web_tools(tavily_key=lambda: None, http=http):
+        f.rig.service.registry.register(t)
+    library = Library(store.engine, tmp_path)
+    f.flows.finishers[DEEP_RESEARCH.name] = Research(store, f.rig.helpers.store, library)
+    return f, web
+
+
+async def start(f: Flows, chat: object, topic: str) -> Run:
+    return await f.flows.start(
+        "deep-research",
+        {"topic": topic, "questions": [MOTOR, HILLS]},
+        chat=chat,  # type: ignore[arg-type]
+        started_by="user",
+    )
+
+
+async def test_every_citation_in_the_report_is_a_page_the_run_read(
+    store: Store, tmp_path: Path
+) -> None:
+    topic = "E-bike X for hills"
+    f, web = await rig(store, tmp_path, researched(topic))
+    chat = await store.create_conversation()
+    run = await f.ended((await start(f, chat, topic)).id)
+    assert run.status == "done"
+    result = run.result or ""
+    # The pages it read stay cited; the snippet-only shop page and the invented study go.
+    assert f"[maker.example/ebike-x]({MAKER})" in result
+    assert f"[review.example/hills]({REVIEW})" in result
+    assert f"({SHOP})" not in result
+    assert f"({INVENTED})" not in result
+    assert "- It costs $1,799.\n" in result  # the claim stays, without its false source
+    unverified = result.split("## What I could not verify")[1].split("## Sources")[0]
+    assert "- Range on hills." in unverified
+    assert "taken out: shop.example/ebike-x" in unverified
+    assert "taken out: journal.example/study-42" in unverified
+    assert "taken out: review.example/gone" in unverified  # a failed read is no source
+    assert "- “It weighs 28 kg.”: 28 is not on the page it cites." in unverified
+    sources = result.split("## Sources\n")[1].split("\n\n")[0]
+    assert sources == (f"- [maker.example/ebike-x]({MAKER})\n- [review.example/hills]({REVIEW})")
+    assert "## Motor" not in result  # the chat gets the summary; the file has it all
+    saved = result.rsplit("The full report: ", 1)[1]
+    assert saved.startswith("Documents/Research/E-bike X for hills")
+    whole = (tmp_path / saved).read_text()
+    assert "## Motor\n- 750 W." in whole
+    assert f"({INVENTED})" not in whole
+    library = Library(store.engine, tmp_path)
+    assert saved.casefold() in await library.paths()
+    # Only the search and the pages the steps read went out.
+    assert sorted(web.asked) == sorted([w.TAVILY_SEARCH, MAKER, MOVED, REVIEW, GONE])
+
+
+async def test_the_plan_card_shows_before_any_search_and_a_yes_starts_the_run(
+    store: Store, tmp_path: Path
+) -> None:
+    topic = "E-bike X plan"
+    routes = researched(topic)
+    ask = "research the e-bike X for me"
+    routes[ask] = [
+        calls(
+            call(
+                "run_workflow",
+                "w1",
+                workflow="deep-research",
+                inputs={"topic": topic, "questions": f" {MOTOR} | {HILLS} | {MOTOR}"},
+            )
+        ),
+        Message.assistant("It started."),
+    ]
+    f, web = await rig(store, tmp_path, routes)
+    f.rig.brain.routes = {k: deque(v) for k, v in routes.items()}
+    f.rig.brain.asked = dict.fromkeys(routes, 0)
+    chat = await store.create_conversation()
+    await drain(await f.rig.service.send(chat, ask))
+    (card,) = await f.rig.service.pending_approvals(chat)
+    assert card.summary == (
+        f"Start “Deep research” on “{topic}”: 2 questions, reading up to 8 web pages. It works "
+        "in the background for a few minutes on your model account; the cost shows in /usage."
+    )
+    # The yes covers exactly these questions, tidied: split, trimmed, without repeats.
+    assert card.arguments["inputs"]["questions"] == [MOTOR, HILLS]
+    assert web.asked == []  # nothing searched or read yet
+    assert await f.flows.store.recent() == []
+    await store.decide(chat, card.id, approved=True)
+    await drain(await f.rig.service.resume(chat))
+    (run,) = await f.flows.store.recent()
+    assert (await f.ended(run.id)).status == "done"
+    assert web.asked
+
+
+async def test_a_declined_plan_never_searches(store: Store, tmp_path: Path) -> None:
+    routes = researched("E-bike X declined")
+    ask = "research it but I will say no"
+    routes[ask] = [
+        calls(
+            call(
+                "run_workflow",
+                "w1",
+                workflow="deep-research",
+                inputs={"topic": "E-bike X declined", "questions": [MOTOR]},
+            )
+        ),
+        Message.assistant("Not started."),
+    ]
+    f, web = await rig(store, tmp_path, routes)
+    f.rig.brain.routes = {k: deque(v) for k, v in routes.items()}
+    f.rig.brain.asked = dict.fromkeys(routes, 0)
+    chat = await store.create_conversation()
+    await drain(await f.rig.service.send(chat, ask))
+    (card,) = await f.rig.service.pending_approvals(chat)
+    await store.decide(chat, card.id, approved=False)
+    await drain(await f.rig.service.resume(chat))
+    assert await f.flows.store.recent() == []
+    assert web.asked == []
+
+
+async def test_a_stop_before_the_report_gives_the_finished_notes_marked_partial(
+    store: Store, tmp_path: Path
+) -> None:
+    topic = "E-bike X stopped"
+    f, _web = await rig(store, tmp_path, researched(topic))
+    f.rig.brain.hold(f"The question: {HILLS}", 1)  # one question never finishes
+    chat = await store.create_conversation()
+    run = await start(f, chat, topic)
+    await f.step_is(run.id, 0, 0, "done")
+    stopped = await f.flows.stop(run.id, by="user")
+    ended = await f.ended(run.id)
+    assert ended.status == "stopped"
+    result = ended.result or ""
+    assert result.startswith(f"# {topic} (partial)")
+    assert stopped.status == "stopped"
+    whole = (tmp_path / result.rsplit("The full report: ", 1)[1]).read_text()
+    assert f"## {MOTOR}\nMotor: 750 W. [maker.example/ebike-x]({MAKER})" in whole
+    assert f"- Not researched: {HILLS}" in whole
+    assert f"## Sources\n- [maker.example/ebike-x]({MAKER})" in whole
+    # The chat's brain gets the partial result with the next message, with why it ended.
+    (notice,) = [n for n in await f.flows.store.notices(chat) if n.kind == "stopped"]
+    assert notice.result == result
+    note = await f.flows.note(chat) or ""
+    assert "(partial)" in note
+
+
+async def test_a_run_whose_questions_all_failed_has_no_report(store: Store, tmp_path: Path) -> None:
+    topic = "E-bike X nothing"
+    routes = researched(topic)
+    routes[f"The question: {MOTOR}"] = []  # its brain gives nothing: the step fails
+    f, _web = await rig(store, tmp_path, routes)
+    chat = await store.create_conversation()
+    run = await f.flows.start(
+        "deep-research", {"topic": topic, "questions": [MOTOR]}, chat=chat, started_by="user"
+    )
+    ended = await f.ended(run.id)
+    assert ended.status == "failed"
+    assert ended.result is None
+    assert not (tmp_path / "Documents" / "Research").exists()
+
+
+async def test_a_report_that_could_not_be_written_gives_the_notes_marked_partial(
+    store: Store, tmp_path: Path
+) -> None:
+    topic = "E-bike X unwritten"
+    routes = researched(topic)
+    routes["Write a research report on"] = []  # the writer's brain gives nothing
+    f, _web = await rig(store, tmp_path, routes)
+    chat = await store.create_conversation()
+    run = await f.ended((await start(f, chat, topic)).id)
+    ended = await f.flows.store.get(run.id)  # its partial result is kept just after it closed
+    assert ended is not None
+    assert ended.status == "failed"
+    assert (ended.error or "").startswith("its step “Write the report” could not finish")
+    result = ended.result or ""
+    assert result.startswith(f"# {topic} (partial)")
+    assert (
+        f"## Sources\n- [maker.example/ebike-x]({MAKER})\n- [review.example/hills]({REVIEW})"
+        in (result)
+    )
+    (notice,) = [n for n in await f.flows.store.notices(chat) if n.kind == "failed"]
+    assert notice.result == result
+
+
+async def test_a_report_that_could_not_be_checked_is_never_shown(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    topic = "E-bike X unchecked"
+    f, _web = await rig(store, tmp_path, researched(topic))
+
+    async def broken(*_args: object) -> str:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Research, "save", broken)
+    chat = await store.create_conversation()
+    ended = await f.ended((await start(f, chat, topic)).id)
+    assert (ended.status, ended.error) == (
+        "failed",
+        "its result could not be checked and saved.",
+    )
+    assert ended.result is None
+    assert all(n.result is None for n in await f.flows.store.notices(chat))
+
+
+async def test_a_report_never_takes_a_hidden_library_files_place(
+    store: Store, tmp_path: Path
+) -> None:
+    """A kept report whose file is missing still holds its path: a new one with the same
+    title goes beside it, or that Library entry would come back holding another report."""
+    topic = "E-bike X hidden"
+    library = Library(store.engine, tmp_path)
+    old = tmp_path / "Documents" / "Research" / f"{topic}.md"
+    old.parent.mkdir(parents=True)
+    old.write_text("# An older report\n")
+    await library.keep(f"Documents/Research/{topic}.md", origin="delivered")
+    old.unlink()  # moved away by the user: hidden in the Library, not forgotten
+    f, _web = await rig(store, tmp_path, researched(topic))
+    chat = await store.create_conversation()
+    ended = await f.ended((await start(f, chat, topic)).id)
+    assert (ended.result or "").endswith(f"The full report: Documents/Research/{topic} (2).md")
+    assert not old.exists()

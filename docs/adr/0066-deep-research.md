@@ -1,0 +1,68 @@
+# ADR 0066 — Deep research: a cited report
+
+- **Status:** Accepted (2026-12-07). EZ-06 in `docs/research/delegation-backlog-2026-12.md` (provisionally numbered
+  0065 there; renumbered on landing).
+- **Spec:** §7.2.3 (skills), §9.5 (helpers), §9.6 (workflows), §10.3 (citations), §12.2/§12.4 (untrusted content).
+- **Builds on:** ADR 0028 (helpers), ADR 0032 (workflows), ADR 0042 (Library, citations), ADR 0060 (`/name` runs a
+  playbook).
+
+## Context
+
+Deep research (ChatGPT, Gemini, Perplexity; open source: GPT Researcher, Open Deep Research, STORM) is the most used
+"agent" feature in consumer assistants. Enzo had every piece (web search, page reading with citations, helpers,
+workflows, the Library) but not the flow. The weak spot of every such tool is the same: a report that cites a page
+nobody read, or one that does not say what it claims.
+
+## Decisions
+
+1. **A built-in workflow, `deep-research`** (`enzo.workflows.builtin`), not a new engine. Inputs: the topic, and 2 to 5
+   questions the chat's brain writes from the user's ask. Steps: `research` fans out over the questions (one helper
+   each, up to 4 at once, only `web_search` and `read_page`, at most 4 pages, notes with a link per fact), then `write`
+   (no tools) turns the fenced notes into a report of a fixed shape: title, Summary, one section per question, "What
+   I could not verify". Version 1, fingerprint pinned like the other built-ins.
+2. **The plan card comes before any search.** A workflow can now `confirm`: `run_workflow` then prepares the call
+   (inputs tidied and pinned, so the yes covers exactly these questions) and asks, every time (`always_asks`), with
+   one line: topic, number of questions, "up to N web pages", "a few minutes", and that the cost shows in `/usage`.
+   A no starts nothing. No dollar estimate: each step is routed on its own and Enzo cannot stand behind a number;
+   the helper token cap (`ENZO_HELPER_TOKENS`) bounds each step.
+3. **Citations are checked in code, not by a model** (`enzo.workflows.research`). After the writer, a finisher reads
+   the `read_page` calls in the steps' own ledgers (the address asked for and the one it landed on). Every link or bare
+   address in the report that is not one of those pages is taken out: a citation goes whole, a link inside a sentence
+   keeps its words. Each is listed under "What I could not verify". A page seen only as a search snippet is no source.
+   Code then adds "Sources": the pages the report cites, in order. **Numbers too:** each number in a line that cites
+   pages (a price, a size, a percentage; `1,899` equals `1899`) must be on one of the pages that line cites, as the
+   step read it (the text in the ledger). One that is not is listed as "“…”: N is not on the page it cites"; the
+   sentence stays, flagged, since a page Enzo read only in part may still say it.
+4. **Where it goes.** The checked report is saved as `Documents/Research/<title>.md` (`(2)` and so on if taken,
+   including paths of hidden Library entries) and kept in the Library as delivered. The chat gets the title, the
+   summary, what could not be verified, the sources and the file's path (the whole report would flood the chat).
+   Word or PDF on request goes through the documents tools as for any Markdown.
+5. **Ending early still gives what was found.** `Workflows.finishers` (by workflow name) also run when a run is
+   stopped or fails: the notes of the questions that finished, checked the same way, as a report titled
+   "(partial)", with the questions not researched listed. It is made after the run closes (a run is finished once)
+   and kept with `WorkflowStore.set_result`; the apps already show a result under any run's line, and the chat's
+   brain gets it with the reason it ended. If the finisher itself fails on a finished run, the run fails with "its
+   result could not be checked and saved": an unchecked report is never shown as a checked one.
+6. **`/research …`** is a built-in playbook (`research.md`), so it works in both apps through ADR 0060; the brain can
+   also start the workflow from plain words. Built-in playbooks are now sorted by name everywhere (`research`
+   before `research-a-topic`).
+7. **One line of questions.** A list input can hold phrases (`Input.phrases`): typed on one line they are told apart
+   by `|` or new lines, not spaces (`/run deep-research e-bikes; How far? | How heavy?`). New definition fields are
+   left out of a definition's spec at their default, so the other built-ins keep their fingerprints.
+
+## Not done (yet)
+
+- **The eval task `research.cited`.** The eval harness runs single-chat turns without helpers or workflows; adding
+  them (and grading a background run) is its own piece of work. The checks here run against a scripted brain and a
+  fake web in `tests/workflows/test_research.py`.
+- **Page-by-page progress** ("Reading 6 of 14 pages"): the chat shows the run's start, waits and end; `/runs` shows
+  its steps.
+- **A cost estimate in dollars** (decision 2).
+
+## Consequences
+
+- A made-up source cannot reach the user as a source, whatever the model writes.
+- The report can still state something a page did not say in words (no number in it): the link check proves the
+  page was read, the number check that its figures are there, not that it says the sentence. The writer is told to
+  use only the notes, and each note carries its page.
+- Restarts behave as for every workflow: a run picks up from its last finished step (ADR 0032).
