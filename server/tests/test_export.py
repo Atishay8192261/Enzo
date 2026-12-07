@@ -326,6 +326,36 @@ def test_a_file_link_keeps_hash_question_mark_and_spaces() -> None:
     assert "(<../Budget%20%20%231%3F.md>)" in text
 
 
+def test_a_key_is_redacted_before_it_is_quoted_or_encoded() -> None:
+    bearer = "abcdefghij" + "1234567890"
+    bot = "123456789:" + "A" * 35
+    odd = FileOut(path=f"{bot}.md", name=f"{bot}.md", location="~", bytes=1, media_type="")
+    history = [Message.user(f"Authorization: Bearer\n{bearer}"), Message.assistant("ok")]
+    text = _one(history, {1: [odd]})
+    # The token on its own line after "Bearer", and a bot token whose ":" a link would encode.
+    for never in (bearer, bot, bot.replace(":", "%3A")):
+        assert never not in text, never
+    assert "> Authorization: [redacted]" in text
+    assert "(<../%5Bredacted%5D.md>)" in text
+    # A card's link: its space becomes %20, which would hide "Bearer <token>" from the last pass.
+    item = CardItem(title="x", source=f"https://cb.example/?h=Bearer {bearer}", site="cb.example")
+    card = Card(kind="products", title="Links", items=[item])
+    linked = export.chat_markdown(
+        title="t",
+        history=[Message.user("go"), Message.assistant("ok")],
+        times=[],
+        origins={},
+        label=lambda _c: "",
+        decisions={},
+        files={},
+        cards={1: [card]},
+        zone=LONDON,
+        now=AT,
+    )
+    assert bearer not in linked
+    assert "h=[redacted]" in linked
+
+
 def test_pasted_code_without_its_closing_fence_stays_in_the_users_words() -> None:
     text = _one([Message.user("look:\n```python\nprint(1)"), Message.assistant("**Bold** reply")])
     tokens = markdown_it.MarkdownIt("commonmark").parse(text)

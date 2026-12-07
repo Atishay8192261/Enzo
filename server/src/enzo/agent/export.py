@@ -132,8 +132,9 @@ def _asked(message: Message, origin: str | None, stamp: str) -> list[str]:
 
 def _quoted(words: str) -> str:
     """The user's words as a quote: a block that ends with them, so a code fence they opened
-    and never closed cannot swallow the replies after it."""
-    return "\n".join(f"> {line}" if line.strip() else ">" for line in words.splitlines())
+    and never closed cannot swallow the replies after it. Redacted first: the quote marks
+    would split a key from the word before it ("Bearer" on one line, the token on the next)."""
+    return "\n".join(f"> {line}" if line.strip() else ">" for line in redact(words).splitlines())
 
 
 def _words(message: Message) -> str:
@@ -193,8 +194,9 @@ def _status(result: ToolResult) -> str:
 
 def _file(f: FileOut) -> str:
     # The export sits in Exports/: the file is one folder up. The path is a file's, not an
-    # address: every character that means something in a link (#, ?, %, spaces) is encoded.
-    return f"- File: [{_line(f.name)}](<../{quote(f.path, safe='/')}>)"
+    # address: every character that means something in a link (#, ?, %, spaces) is encoded,
+    # after redacting (an encoded ":" would hide a bot token from the last pass).
+    return f"- File: [{_line(redact(f.name))}](<../{quote(redact(f.path), safe='/')}>)"
 
 
 def _card(card: Card) -> list[str]:
@@ -212,7 +214,7 @@ def _card(card: Card) -> list[str]:
 
 def _target(address: str) -> str:
     """A link target inside ``<…>``: angle brackets and line breaks would end it early."""
-    return _line(address).replace("<", "%3C").replace(">", "%3E").replace(" ", "%20")
+    return _line(redact(address)).replace("<", "%3C").replace(">", "%3E").replace(" ", "%20")
 
 
 def _when(at: datetime) -> str:
