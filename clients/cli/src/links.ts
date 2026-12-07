@@ -43,12 +43,16 @@ export function urlsOnTheirOwnLines(
   return out;
 }
 
-// An address may hold balanced parentheses ("ThinkPad_X1_(series)").
-const TITLED = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
-const BARE = /(?<![(\w])https?:\/\/(?:[^\s|()`]|\([^\s|()`]*\))+/g;
+// An address may hold balanced parentheses ("ThinkPad_X1_(series)"); a destination in <…> may
+// hold anything but a line end, with Markdown escapes (deep research writes those, ADR 0066).
+const TITLED =
+  /\[((?:[^\]\\\n]|\\.)+)\]\((?:<((?:[^<>\n\\]|\\.)+)>|(https?:\/\/(?:[^\s()]|\([^\s()]*\))+))\)/g;
+const ANGLE = /<(https?:\/\/[^\s<>]+)>/g;
+const BARE = /(?<![(\w])https?:\/\/(?:[^\s|()`<>]|\([^\s|()`<>]*\))+/g;
 const FENCE = /^\s*(`{3,}|~{3,})/;
 // One pass, whole links first: a link's title may hold code; a code span alone is left as is.
-const PIECE = new RegExp(`${TITLED.source}|\`[^\`]*\`|${BARE.source}`, "g");
+const PIECE = new RegExp(`${TITLED.source}|\`[^\`]*\`|${ANGLE.source}|${BARE.source}`, "g");
+const unescaped = (url: string) => url.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 /**
  * Moves long links out of table rows (#93): a table cell has no room for a line of its own, so a
@@ -71,12 +75,15 @@ export function linksOutOfTables(markdown: string): string {
     return `[${n}]`;
   };
   const links = (row: string) =>
-    row.replace(PIECE, (whole, title?: string, url?: string) => {
+    row.replace(PIECE, (whole, title?: string, angled?: string, plain?: string, auto?: string) => {
+      const url = angled === undefined ? plain : unescaped(angled);
       if (title !== undefined && url !== undefined) {
+        if (!/^https?:\/\//i.test(url)) return whole;
         return url.length >= LONG_URL ? `${title} ${number(url)}` : whole;
       }
       if (whole.startsWith("`")) return whole; // code
-      return whole.length >= LONG_URL ? number(whole) : whole;
+      const bare = auto ?? whole;
+      return bare.length >= LONG_URL ? number(bare) : whole;
     });
   for (const line of markdown.split("\n")) {
     const mark = FENCE.exec(line)?.[1];
