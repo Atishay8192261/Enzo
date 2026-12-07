@@ -5,6 +5,7 @@ import os
 import plistlib
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,7 @@ def test_the_unit_restarts_on_failure_starts_at_boot_and_quotes_its_command() ->
     assert 'ExecStart="/home/x/100%%$$HOME/enzo"' in odd  # no specifier or variable expansion
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd-analyze runs on Linux only")
 def test_systemd_itself_accepts_the_unit(tmp_path: Path) -> None:
     analyze = shutil.which("systemd-analyze")
     assert analyze is not None, "systemd-analyze checks the unit (Ubuntu has it)"
