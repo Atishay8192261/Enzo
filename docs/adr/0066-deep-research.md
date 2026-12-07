@@ -47,8 +47,10 @@ nobody read, or one that does not say what it claims.
    also start the workflow from plain words. Built-in playbooks are now sorted by name everywhere (`research`
    before `research-a-topic`).
 7. **One line of questions.** A list input can hold phrases (`Input.phrases`): typed on one line they are told apart
-   by `|` or new lines, not spaces (`/run deep-research e-bikes; How far? | How heavy?`). New definition fields are
+   by `|` or new lines, not spaces (`How far? | How heavy?`). New definition fields are
    left out of a definition's spec at their default, so the other built-ins keep their fingerprints.
+8. **Its only start is the card.** `POST /workflows/{name}/runs` (the terminal's `/run`) refuses a `confirm` workflow, and
+   the workflow list tells the user to ask in the chat instead of offering `/run`.
 
 ## Not done (yet)
 
