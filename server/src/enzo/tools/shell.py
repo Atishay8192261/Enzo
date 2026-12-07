@@ -160,11 +160,28 @@ def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:
     return SessionRule(key=f"command\n{folder}\n{text}", words=f"{first} in {shown(folder)}")
 
 
+class _ProcessProtocol(asyncio.subprocess.SubprocessStreamProtocol):
+    """Stream protocol that signals ``exited`` as soon as the process exits, before pipe EOF."""
+
+    def __init__(
+        self, exited: asyncio.Event, *, limit: int, loop: asyncio.AbstractEventLoop
+    ) -> None:
+        super().__init__(limit=limit, loop=loop)
+        self._exited = exited
+
+    def process_exited(self) -> None:
+        super().process_exited()
+        self._exited.set()
+
+
 async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     """Run ``command`` with ``sh -c`` in ``folder``; stop its whole process group on timeout
     or cancellation."""
     started = time.perf_counter()
-    proc = await asyncio.create_subprocess_exec(
+    loop = asyncio.get_running_loop()
+    exited = asyncio.Event()
+    transport, protocol = await loop.subprocess_exec(
+        lambda: _ProcessProtocol(exited, limit=65536, loop=loop),
         "/bin/sh",
         "-c",
         command,
@@ -175,6 +192,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         env=_env(),
         start_new_session=True,
     )
+    proc = asyncio.subprocess.Process(transport, protocol, loop)
     chunks = bytearray()
     timed_out = False
 
@@ -189,7 +207,10 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     reader = asyncio.create_task(read())
     try:
         async with asyncio.timeout(timeout_s):
-            await proc.wait()
+            # Wait on process_exited rather than proc.wait(): CPython's proc.wait()
+            # waits for pipe EOF, so a background child that inherits stdout/stderr
+            # would delay cleanup until it exits.
+            await exited.wait()
     except TimeoutError:
         timed_out = True
     except BaseException:
@@ -200,9 +221,9 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         raise
     # Whatever it left running in the background stops with it.
     _stop(proc)
-    await proc.wait()
     try:
         async with asyncio.timeout(5):  # a program that left the group could hold the output
+            await proc.wait()
             await reader
     except TimeoutError:
         reader.cancel()
