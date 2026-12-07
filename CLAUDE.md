@@ -517,6 +517,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   pages `read_page` read in the steps' ledgers (`Research.read`) and flags numbers no cited page has. New `Workflow` /
   `Input` fields stay out of `spec()` at their default, or every pinned fingerprint changes. `Flows.ended` returns the
   run as it was when its status matched: re-read it for a result kept after closing.
+  The link check covers every form the apps render (`www.`, any-case schemes, entity-encoded and reference
+  destinations; tests use markdown-it as the oracle); a long read is checked from its stored whole copy (`POINTER`).
+  A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
 - Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
