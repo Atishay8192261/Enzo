@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import markdown_it
+
 from enzo.agent import export
 from enzo.agent.delivery import FileOut
 from enzo.brain import Message, ToolCall
@@ -286,3 +288,66 @@ async def test_a_temporary_chats_export_is_not_kept_in_the_library(
         assert (folder / out["path"]).is_file()
     paths = {i.path for i in await Library(store.engine, folder).items()}
     assert out["path"] not in paths
+
+
+def _one(history: list[Message], files: dict[int, list[FileOut]] | None = None) -> str:
+    return export.chat_markdown(
+        title="t",
+        history=history,
+        times=[],
+        origins={},
+        label=lambda _c: "",
+        decisions={},
+        files=files or {},
+        cards={},
+        zone=LONDON,
+        now=AT,
+    )
+
+
+def test_a_key_in_the_title_never_reaches_the_file_name() -> None:
+    name = export.file_name(f"use {KEY} for this", AT)
+    assert KEY not in name
+    assert name == "use [redacted] for this 2026-12-07.md"
+
+
+def test_a_long_title_in_any_script_leaves_room_for_a_number() -> None:
+    name = export.file_name("日本語" * 30, AT)  # 3 bytes a character
+    numbered = name.replace(".md", " (999).md")
+    assert len(numbered.encode()) <= 255
+    assert name.startswith("日本語")
+
+
+def test_a_file_link_keeps_hash_question_mark_and_spaces() -> None:
+    odd = FileOut(
+        path="Budget  #1?.md", name="Budget  #1?.md", location="~", bytes=1, media_type=""
+    )
+    text = _one([Message.user("go"), Message.assistant("ok")], {1: [odd]})
+    assert "(<../Budget%20%20%231%3F.md>)" in text
+
+
+def test_pasted_code_without_its_closing_fence_stays_in_the_users_words() -> None:
+    text = _one([Message.user("look:\n```python\nprint(1)"), Message.assistant("**Bold** reply")])
+    tokens = markdown_it.MarkdownIt("commonmark").parse(text)
+    # The reply is still read as Markdown (a strong run), not swallowed into the code block.
+    assert any(t.type == "strong_open" for t in tokens for t in (t.children or [t]))
+    fence = next(t for t in tokens if t.type == "fence")
+    assert "Bold" not in fence.content
+
+
+async def test_an_export_never_takes_the_place_of_a_kept_file_that_moved(
+    store: Store, folder: Path
+) -> None:
+    brain = ScriptedBrain([Message.assistant("Sure."), Message.assistant("Sure.")])
+    async with client(service(store, brain, folder)) as c:
+        first = await new_conversation(c)
+        await c.post(f"/conversations/{first}/turns", json={"message": "weekly plan"})
+        out = (await c.post(f"/conversations/{first}/export", json={})).json()
+        (
+            folder / out["path"]
+        ).unlink()  # moved out of the Enzo folder by hand: still in the Library
+        second = await new_conversation(c)
+        await c.post(f"/conversations/{second}/turns", json={"message": "weekly plan"})
+        again = (await c.post(f"/conversations/{second}/export", json={})).json()
+    assert again["path"] != out["path"]
+    assert (folder / again["path"]).stat().st_mode & 0o077 == 0  # only the user can read it

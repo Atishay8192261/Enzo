@@ -17,7 +17,9 @@ sessions). Enzo's chats live only in its database.
    asked for a `GET` that returns the text; a `POST` that saves the file serves both apps with one path: the
    terminal shows the file line (`▤ name · size`, where it is), the web app downloads it through `GET /files/{path}`
    (an attachment, with the token) and says where it was saved. A temporary chat's export is saved but never kept in
-   the Library (ADR 0065).
+   the Library (ADR 0065). The name is redacted like the text (a key pasted in a first message titles the chat),
+   at most 200 bytes of title (room for the date and " (999)" in a 255-byte file name), never a name the Library
+   still holds for a file that moved away, and the file is the user's alone (0600).
 2. **What the person saw, in order** (`enzo.agent.export.chat_markdown`, a pure function):
    - the title, the time span and when it was exported, in the user's zone;
    - each message under **You** / **Enzo** with its time (a user's message at its turn's start, as the apps show
@@ -25,7 +27,10 @@ sessions). Enzo's chats live only in its database.
    - each step as one line in the apps' words (`Tool.activity`), with " · failed", " · stopped", " · not run";
    - what asked first: "Approved: …", "Declined: …" (a declined step gets no step line: it never ran), "Waiting for
      approval: …", "Approved for this session: …";
-   - files a reply made as links relative to `Exports/` (`../<path>`, in `<…>` with `<`, `>`, spaces encoded);
+   - the user's words as a quote (`> …`): a quote block ends with them, so a code fence pasted without its closing
+     fence cannot swallow the replies after it;
+   - files a reply made as links relative to `Exports/` (`../<path>`, percent-encoded: `#`, `?`, `%` and spaces are a
+     file's characters, not parts of an address);
    - cards as a bold title and a list (time, place, price, the source as its site, a note; the detail under it);
    - pictures as "(1 picture attached)"; runs Enzo started as **Scheduled run**, **Watch**, **Helper's brief**;
      helpers' reports to Enzo (`handoff`) left out.
@@ -45,7 +50,9 @@ sessions). Enzo's chats live only in its database.
   memory note, tool argument or result, and the key redacted; step outcomes and session approvals; scheduled runs
   named, handoffs left out; a title with new lines stays one heading; a link target cannot break out; through the
   gateway: saved in `Exports/`, downloadable from `/files`, in the Library with its chat, a second export a second
-  file, an empty or unknown chat refused, a temporary chat's export not in the Library. 10 mutants, all killed.
+  file, an empty or unknown chat refused, a temporary chat's export not in the Library. 10 mutants, all killed. Review fixes, each
+  failing first: a key in the title, a long title in a 3-byte script, `#`/`?` in a file link, an unclosed pasted
+  fence (parsed with markdown-it), a moved Library file's name, the file's mode.
 - Terminal `Export.test.tsx`, web `Surfaces.test.tsx` (the error, then the download and the banner), SDK test.
 - Live: a real gateway and Postgres with a seeded chat (a step, a file, a key); Chromium clicked **Export**: the
   download, `~/Enzo/Exports`, the Library entry and the redacted key were all as above.

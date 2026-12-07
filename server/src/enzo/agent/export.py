@@ -11,6 +11,7 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from enzo.agent.delivery import FileOut
@@ -89,9 +90,15 @@ def first_words(history: Sequence[Message]) -> str:
     return ""
 
 
+#: The longest title in a file name, in bytes: room is left for the date, " (999)" and ".md"
+#: within the 255 bytes a file name may have.
+NAME_BYTES = 200
+
+
 def file_name(title: str, now: datetime) -> str:
-    """``<chat title> 2026-12-07.md``: a name a person recognises later."""
-    return f"{_line(title)[:80].strip() or 'Chat'} {now:%Y-%m-%d}.md"
+    """``<chat title> 2026-12-07.md``: a name a person recognises later; never a key in it."""
+    words = _line(redact(title))[:80].encode()[:NAME_BYTES].decode(errors="ignore")
+    return f"{words.strip() or 'Chat'} {now:%Y-%m-%d}.md"
 
 
 def _message(
@@ -119,8 +126,14 @@ def _asked(message: Message, origin: str | None, stamp: str) -> list[str]:
     pictures = sum(isinstance(p, ImagePart) for p in message.parts)
     if not words and not pictures:
         return []
-    lines = [f"**You**{stamp}"] + (["", words] if words else [])
+    lines = [f"**You**{stamp}"] + (["", _quoted(words)] if words else [])
     return lines + (["", f"_({_n(pictures, 'picture')} attached)_"] if pictures else [])
+
+
+def _quoted(words: str) -> str:
+    """The user's words as a quote: a block that ends with them, so a code fence they opened
+    and never closed cannot swallow the replies after it."""
+    return "\n".join(f"> {line}" if line.strip() else ">" for line in words.splitlines())
 
 
 def _words(message: Message) -> str:
@@ -179,8 +192,9 @@ def _status(result: ToolResult) -> str:
 
 
 def _file(f: FileOut) -> str:
-    # The export sits in Exports/: the file is one folder up. Angle brackets keep spaces.
-    return f"- File: [{_line(f.name)}](<{_target('../' + f.path)}>)"
+    # The export sits in Exports/: the file is one folder up. The path is a file's, not an
+    # address: every character that means something in a link (#, ?, %, spaces) is encoded.
+    return f"- File: [{_line(f.name)}](<../{quote(f.path, safe='/')}>)"
 
 
 def _card(card: Card) -> list[str]:

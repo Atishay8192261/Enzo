@@ -59,12 +59,12 @@ def export_routes(auth: params.Depends) -> APIRouter:
             zone=_zone(body.timezone),
             now=now,
         )
-        reserved = await library.paths() if info.temporary else set()
+        reserved = await library.paths()  # a kept file moved away still holds its name
         name = safe_name(export.file_name(title, now.astimezone(_zone(body.timezone))))
         target = _free(library.workspace, f"{export.FOLDER}/{name}", reserved)
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch(mode=0o600)  # the chat is the user's alone: never readable by others
         target.write_text(text, encoding="utf-8")
-        target.chmod(0o644)
         made = file_out(target, library.workspace)
         if not info.temporary:
             with contextlib.suppress(LibraryError):
