@@ -10,6 +10,7 @@ its summary, what could not be verified, the sources and where the full report i
 """
 
 import contextlib
+import html
 import json
 import re
 import uuid
@@ -34,7 +35,10 @@ _TITLE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
 #: Every way a report can make a link the apps render: a Markdown link (any destination, so
 #: one spelled with entities like ``https&#58;//`` is caught too), a reference definition (a
 #: line that is only that: anything more makes it prose), an address in <…> (whole, as
-#: CommonMark takes it), a web address in any case and a GFM ``www.`` address.
+#: CommonMark takes it), a web address in any case and a GFM ``www.`` address (the web app
+#: links one after anything but a letter or digit, "_" included).
+#: A match is only where checking starts: ``check`` writes every link it keeps out again in one
+#: plain form and makes the text between them unable to form a link (``_inert``).
 LINK = re.compile(
     r"\[(?P<label>[^\[\]\n]*)\]\(\s*<?(?P<url>(?:[^\s()<>]|\([^\s()<>]*\))*)>?"
     rf"(?:\s+{_TITLE})?\s*\)"
@@ -42,7 +46,7 @@ LINK = re.compile(
     rf"(?:[ \t]+{_TITLE})?[ \t]*$)"
     r"|<(?P<angle>(?i:https?://)[^\s<>]*)>"
     rf"|(?P<bare>(?i:https?://){_TAIL})"
-    rf"|(?<![\w@./:-])(?P<www>(?i:www\.){_TAIL})"
+    rf"|(?<![^\W_])(?P<www>(?i:www\.){_TAIL})"
 )
 #: A number as a fact carries it: 750, 1,899, 3.5 (commas between digits are dropped).
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -75,16 +79,19 @@ class Checked:
 
 def check(text: str, read: Collection[str]) -> Checked:
     """``text`` with every link to a page outside ``read`` (addresses) taken out. A citation
-    (its words are the page's name) goes whole; a link in a sentence keeps its words."""
+    (its words are the page's name) goes whole; a link in a sentence keeps its words. A link
+    kept is written out again in one plain form, and nothing else in the text can make one:
+    what the apps open is then exactly what was checked, however the renderer reads the rest."""
     out = Checked(text="")
+    kept: list[str] = []
 
     def swap(m: re.Match[str]) -> str:
         url = _known(m, read)
         if url is not None:
             if url not in out.cited:
                 out.cited.append(url)
-            # A "www." address read only over https: written out, so it opens what was read.
-            return url if m.group("www") and url != _target(m) else m.group(0)
+            kept.append(_written(m, url))
+            return f"{_HOLD[0]}{len(kept) - 1}{_HOLD[1]}"
         url = _target(m)
         if url and url not in out.removed:
             out.removed.append(url)
@@ -92,26 +99,113 @@ def check(text: str, read: Collection[str]) -> Checked:
         # The words stay, checked again: "[www.example.org](…)" would become a link itself.
         return "" if not label or label == page_name(url) else LINK.sub(swap, label)
 
-    out.text = LINK.sub(swap, text)
-    # A citation taken out may leave "word ." or two spaces behind.
-    out.text = re.sub(r"[ \t]+([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", out.text))
-    out.text = re.sub(r"(?m)[ \t]+$", "", out.text)
+    # Until no address is left in the text: taking one out may join the words around it
+    # into another ("ww" + a citation + "w.example.org"), and so may tidying the spaces.
+    free = re.sub(f"[{_HOLD}]", "", text)
+    while LINK.search(free := _tidy(_spelled_out(free))):
+        free = LINK.sub(swap, free)
+    free = _escaped(_LINKING, free)
+    # A "\\" the model put before a link would make it plain text: it is shown as typed instead.
+    out.text = re.sub(
+        rf"((?<!\\)(?:\\\\)*\\)?{_HOLD[0]}(\d+){_HOLD[1]}",
+        lambda h: (h.group(1) or "") + ("\\" if h.group(1) else "") + kept[int(h.group(2))],
+        free,
+    )
     return out
 
 
+def _tidy(text: str) -> str:
+    """No "word ." or two spaces, which a citation taken out may leave behind."""
+    text = re.sub(r"[ \t]+([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", text))
+    return re.sub(r"(?m)[ \t]+$", "", text)
+
+
+#: A run of address characters, some spelled as entities or backslash escapes.
+_RUN = re.compile(r"(?:[\w.:/-]|\\[.:/_-]|&#?[0-9A-Za-z]+;)+")
+_ADDRESS = re.compile(r"(?i)https?://|www\.")
+
+
+def _spelled_out(text: str) -> str:
+    """``text`` with each address spelled with entities or escapes (``https&#58;//``,
+    ``www\\.``) written plainly: the web app reads them before it looks for addresses."""
+
+    def plain(run: re.Match[str]) -> str:
+        read = _ESCAPE.sub(lambda e: _address_char(e) or e.group(0), run.group(0))
+        return read if _ADDRESS.search(read) else run.group(0)
+
+    return _RUN.sub(plain, text)
+
+
+def _address_char(e: re.Match[str]) -> str | None:
+    char = e.group(1) or html.unescape(e.group(0))
+    return char if re.fullmatch(r"[\w.:/-]", char) else None
+
+
+#: Marks where a kept link goes back once the text around it is made inert (private use).
+_HOLD = "\ue000\ue001"
+_SCHEME = r"<(?=[A-Za-z][A-Za-z0-9+.-]{1,31}:)"
+#: What lets text form a link once the links checked are out of it: a "]" that closes a link's
+#: words ("](") or a reference definition's label ("]:"), and a "<" that opens an autolink.
+_LINKING = re.compile(rf"(?<!\\)((?:\\\\)*)(\](?=[(:])|{_SCHEME})")
+#: In a link's words, what could end them or take the link apart: a bracket, a backtick (code
+#: comes before links) and a "<" (an autolink or HTML does too).
+_WORDS = re.compile(r"(?<!\\)((?:\\\\)*)([\[\]`<])")
+
+
+def _escaped(rx: re.Pattern[str], text: str) -> str:
+    """``text`` with a backslash before each ``rx`` match not already made plain by one."""
+    return rx.sub(lambda m: m.group(1) + "\\" + m.group(2), text)
+
+
+def _written(m: re.Match[str], url: str) -> str:
+    """A link to a page read, written so every renderer opens exactly ``url``."""
+    if m.group("label") is not None:
+        return f"[{_words(m.group('label'))}]({_destination(url)})"
+    if m.group("ref") is not None and not _ADDRESS.search(_spelled_out(m.group("ref"))):
+        # (A label that is itself an address would show as one if the line is not a definition.)
+        indent = m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip(" "))]
+        return f"{indent}[{_words(m.group('ref'))}]: {_destination(url)}"
+    return f"<{url}>"  # an autolink: its text is its address, nothing decoded or extended
+
+
+def _words(text: str) -> str:
+    """A link's words, unable to end or break it."""
+    return _escaped(_WORDS, text)
+
+
+def _destination(url: str) -> str:
+    """``url`` as a link destination the renderer reads back unchanged."""
+    if re.fullmatch(r"[^\s()<>\\&]+", url):
+        return url
+    return "<" + re.sub(r"[\\&<>]", lambda c: "\\" + c.group(0), url) + ">"
+
+
 def _target(m: re.Match[str]) -> str:
-    """Where a ``LINK`` match points (a ``www.`` address as the apps open it)."""
+    """Where a ``LINK`` match points, as the apps open it: a destination with its backslash
+    escapes and entities read, a ``www.`` address over http."""
     if m.group("www"):
         return "http://" + m.group("www")
-    for name in ("url", "refurl", "angle", "bare"):
+    for name in ("url", "refurl"):
         if m.group(name) is not None:
-            return m.group(name)
-    return ""
+            return _decoded(m.group(name))
+    return m.group("angle") or m.group("bare") or ""
+
+
+#: A backslash escape or an entity, as CommonMark reads them in a link destination.
+_ESCAPE = re.compile(
+    r"\\([!-/:-@\[-`{-~])|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+)
+
+
+def _decoded(destination: str) -> str:
+    return _ESCAPE.sub(lambda e: e.group(1) or html.unescape(e.group(0)), destination)
 
 
 def _known(m: re.Match[str], read: Collection[str]) -> str | None:
     """The link's address if it is a page the run read (a ``www.`` one read over https too)."""
     url = _target(m)
+    if re.search(r"[\s\x00-\x1f<>]", url):  # no page read has one: it cannot be written back
+        return None
     tried = [url, "https://" + m.group("www")] if m.group("www") else [url]
     return next((u for u in tried if address(u) in read), None)
 
@@ -149,7 +243,7 @@ def report(text: str, pages: Mapping[str, str]) -> tuple[str, Checked]:
     checked = check(text.strip(), pages)
     body = checked.text
     lines = [
-        f"- A source the notes did not read, so it was taken out: {page_name(u)}"
+        f"- A source the notes did not read, so it was taken out: {_code(page_name(u))}"
         for u in checked.removed
     ] + [
         f"- “{claim}”: {n} is not on the page it cites." for claim, n in unseen_numbers(body, pages)
@@ -157,8 +251,17 @@ def report(text: str, pages: Mapping[str, str]) -> tuple[str, Checked]:
     if lines:
         body = _add_to_section(body, UNVERIFIED, "\n".join(lines))
     if checked.cited:
-        body += "\n\n## Sources\n" + "\n".join(f"- [{page_name(u)}]({u})" for u in checked.cited)
+        body += "\n\n## Sources\n" + "\n".join(_source(u) for u in checked.cited)
     return body + "\n", checked
+
+
+def _code(text: str) -> str:
+    """``text`` as inline code: shown as typed, never a link."""
+    return "`" + text.replace("`", "'") + "`"
+
+
+def _source(url: str) -> str:
+    return f"- [{_words(page_name(url))}]({_destination(url)})"
 
 
 def partial(
