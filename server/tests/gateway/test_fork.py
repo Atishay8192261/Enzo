@@ -8,6 +8,7 @@ approved for the original's session stays there, and the chat's own discretion r
 import errno
 import json
 import os
+import re
 import shutil
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -78,6 +79,10 @@ def said(message: Message) -> str:
     return "".join(p.text for p in message.parts if isinstance(p, TextPart))
 
 
+def unsent(text: str) -> str:
+    return re.sub(r"\[sent [^;\]]+", "[sent …", text)
+
+
 async def test_a_fork_starts_its_next_request_exactly_as_the_original_did(store: Store) -> None:
     brain = Recording(
         [
@@ -114,7 +119,8 @@ async def test_a_fork_starts_its_next_request_exactly_as_the_original_did(store:
         assert got[-1][1]["text"] == "another way"
         # Same prefix: everything before the new message is what the original sent.
         assert brain.seen[4][:-1] == original_third[:-1]
-        assert said(brain.seen[4][-1]) == said(original_third[-1])
+        # The new message is the same, but for when it was sent (to the second).
+        assert unsent(said(brain.seen[4][-1])) == unsent(said(original_third[-1]))
 
         # The original is untouched.
         kept = (await c.get(f"/conversations/{cid}/messages")).json()
