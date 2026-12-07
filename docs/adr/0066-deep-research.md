@@ -40,13 +40,18 @@ nobody read, or one that does not say what it claims.
    Code (inline spans and blocks) keeps its characters exactly (no escapes, spacing kept), but its addresses are
    still checked: taking a link out can shift where a code block starts, and parsers disagree at the edges. The
    terminal app's table helper reads both forms written here (`<address>`, `[words](<address with \&>)`).
+   Addresses compare without fragment and case of scheme and host, but a trailing slash counts (`/offers` and
+   `/offers/` may be two pages); a bare address keeps balanced parentheses (`…/Example_(film)`, as remark-gfm reads
+   it); a page read also counts in the form the page tool cited it to the step (parentheses `%`-encoded).
    Code then adds "Sources": the pages the report cites, in order. **Numbers too:** each number in a line that cites
    pages (a price, a size, a percentage; `1,899` equals `1899`) must be on one of the pages that line cites, as the
-   step read it (the text in the ledger). One that is not is listed as "“…”: N is not on the page it cites"; the
+   step read it (the text in the ledger), counting a link's own words and not a list's own number. One that is not
+   is listed as "“…”: N is not on the page it cites" (any address in the quoted words taken out); the
    sentence stays, flagged, since a page Enzo read only in part may still say it.
 4. **Where it goes.** The checked report is saved as `Documents/Research/<title>.md` (`(2)` and so on if taken,
    including paths of hidden Library entries) and kept in the Library as delivered. The chat gets the title, the
    summary, what could not be verified, the sources and the file's path (the whole report would flood the chat).
+   A partial report has no summary, so the chat shows it whole: its finished notes are the point.
    Word or PDF on request goes through the documents tools as for any Markdown.
 5. **Ending early still gives what was found.** `Workflows.finishers` (by workflow name) also run when a run is
    stopped or fails: the notes of the questions that finished, checked the same way, as a report titled

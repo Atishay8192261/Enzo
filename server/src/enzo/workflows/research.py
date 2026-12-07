@@ -26,13 +26,15 @@ from enzo.store.repository import Store
 from enzo.subagents import HelperStore
 from enzo.tools.files import FileToolError
 from enzo.tools.stored import OutputStore, StoredTextError
-from enzo.tools.web import page_name
+from enzo.tools.web import cited_url, page_name
 from enzo.workflows.store import Run, StepRun
 
 FOLDER = "Documents/Research"
 UNVERIFIED = "What I could not verify"
 #: A bare address ends before trailing punctuation, as GFM's autolinks do.
-_TAIL = r"[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'\"*_~]"
+_CHAR = r"[^\s<>()\[\]]"
+# Balanced parentheses belong to an address ("…/Example_(film)"), as remark-gfm reads them.
+_TAIL = rf"(?:{_CHAR}|\({_CHAR}*\))*(?:[^\s<>()\[\].,;:!?'\"*_~]|\({_CHAR}*\))"
 _TITLE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
 #: Every way a report can make a link the apps render: a Markdown link (any destination, so
 #: one spelled with entities like ``https&#58;//`` is caught too), a reference definition (a
@@ -59,14 +61,20 @@ POINTER = re.compile(
 )
 
 
+def read_as(url: str) -> tuple[str, ...]:
+    """The forms a page read is cited in: as read, and as the page tool cited it to the step
+    (parentheses and spaces %-encoded, ``enzo.tools.web.cited_url``)."""
+    return (url, cited_url(url))
+
+
 def address(url: str) -> str:
-    """A page's address as two links to it compare: no fragment, no trailing slash, the
-    scheme and host in lower case."""
+    """A page's address as two links to it compare: no fragment, the scheme and host in lower
+    case. A trailing slash stays: a server may serve "/offers" and "/offers/" as two pages."""
     try:
         parts = urlsplit(url.strip())
     except ValueError:  # "http://[x": not an address any page has
         return url.strip()
-    path = parts.path.rstrip("/")
+    path = "" if parts.path == "/" else parts.path
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
 
 
@@ -260,7 +268,8 @@ def unseen_numbers(text: str, pages: Mapping[str, str]) -> list[tuple[str, str]]
         cited = [address(u) for u in known if u is not None]
         if not cited:
             continue
-        words = LINK.sub(" ", line)
+        # As a reader sees it: a link's own words (any address in them taken out), no list number.
+        words = _LIST_MARK.sub("", LINK.sub(_shown_words, line))
         on_pages = {_digits(n) for a in cited for n in NUMBER.findall(pages[a])}
         for n in dict.fromkeys(NUMBER.findall(words)):
             if _digits(n) not in on_pages:
@@ -268,12 +277,21 @@ def unseen_numbers(text: str, pages: Mapping[str, str]) -> list[tuple[str, str]]
     return found
 
 
+_LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def _shown_words(m: re.Match[str]) -> str:
+    """What a reader sees of a link: its words, unless they only name the page."""
+    label = m.group("label")
+    return f" {LINK.sub(' ', label)} " if label and label != page_name(_target(m)) else " "
+
+
 def _digits(number: str) -> str:
     return number.replace(",", "")
 
 
 def _claim(words: str) -> str:
-    plain = " ".join(re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", words).split())
+    plain = " ".join(words.split())
     return plain if len(plain) <= 80 else plain[:79] + "…"
 
 
@@ -331,7 +349,9 @@ def summary(text: str, saved: str | None) -> str:
     sections = re.split(r"(?m)^(?=## )", text.strip())
     head, rest = sections[0], sections[1:]
     wanted = [s for s in rest if _heading(s) in {"summary", UNVERIFIED.casefold(), "sources"}]
-    shown = head.strip() + "\n\n" + "\n\n".join(s.strip() for s in wanted) if wanted else text
+    # Without a summary (a partial run's notes), the findings are the point: show it whole.
+    has_summary = any(_heading(s) == "summary" for s in rest)
+    shown = head.strip() + "\n\n" + "\n\n".join(s.strip() for s in wanted) if has_summary else text
     where = f"\n\nThe full report: {saved}" if saved else ""
     return shown.strip() + where
 
@@ -403,7 +423,8 @@ class Research:
                 page = self._whole(helper.chat_id, call.result) or _page(call.result)
                 for url in (_argument_url(call.arguments_json), page.get("url")):
                     if isinstance(url, str) and url:
-                        found[address(url)] = str(page.get("text") or "")
+                        for form in read_as(url):
+                            found[address(form)] = str(page.get("text") or "")
         return found
 
     def _whole(self, chat: uuid.UUID, result: str) -> dict[str, object]:
