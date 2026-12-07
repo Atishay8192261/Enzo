@@ -526,6 +526,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Project notes (`enzo.coding.notes`): only fenced code steps carry `project_notes` (`exclude_if` drops it when None, so
+  results without notes are unchanged); once per project per `turn_var`, taken when the result is made.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -713,6 +715,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   read the web in parallel; a report whose links are only pages it read (checked in code, numbers too), saved in
   `Documents/Research` + Library; a stop gives a "(partial)" report. The `research.cited` eval task waits for workflows
   in the eval harness.
+- [x] Project notes (EZ-11, ADR 0041 #6): a code project's AGENTS.md (else CLAUDE.md) rides, fenced, with the first
+  fenced code step in it each turn; 8 KB cap; a notes file linking outside is never read; `/projects` says "uses …".
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and

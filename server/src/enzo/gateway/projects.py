@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, params, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.coding import Project, ProjectError, Projects
+from enzo.coding.notes import read_notes
 
 
 class ProjectOut(BaseModel):
@@ -18,6 +19,8 @@ class ProjectOut(BaseModel):
     #: As the user would type it: ~/code/app.
     folder: str
     path: str
+    #: The project's notes file Enzo follows there ("AGENTS.md"), if it has one it can read.
+    notes: str | None = None
 
 
 class GrantIn(BaseModel):
@@ -61,4 +64,6 @@ def project_routes(auth: params.Depends) -> APIRouter:
 
 
 def _out(p: Project) -> ProjectOut:
-    return ProjectOut(id=p.id, name=p.name, folder=p.shown, path=str(p.path))
+    found = read_notes(p)
+    notes = found.file if found is not None and found.text else None
+    return ProjectOut(id=p.id, name=p.name, folder=p.shown, path=str(p.path), notes=notes)

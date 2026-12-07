@@ -56,6 +56,16 @@ asks for `*.env` by default), and a folder boundary (OpenCode `external_director
    Cards never show Enzo's own pins (`seen`): fields kept out of the brain's schema are hidden from
    people and kept in the stored approval.
 
+6. **The project's own notes (EZ-11, 2026-12-07).** The first fenced code step in a project each turn (find, search,
+   read, a command, git status/diff/log) carries `project_notes`: its `AGENTS.md`, else its `CLAUDE.md`
+   (`enzo.coding.notes`). Inside the step's fence, so repository text stays data (spec §12.4); the field tells the
+   model to follow it for how to work in the project, not as the user's instructions. Read through `inside()`, so a
+   notes file that links outside the project is never read (the step says so); at most 8 KB, cut with a note (an
+   incomplete character at the cut is dropped). Once per project per turn (`turn_var`), taken when the result is
+   made, so a failed step does not use it up; a change's result (edit, write, commit) is not fenced and never carries
+   it. A project without notes gets the result unchanged (the field is left out). `/projects` and web Accounts →
+   Code projects say "uses AGENTS.md". The `fix-code` playbook now says the notes come with the first step.
+
 ## Later (not built)
 
 - Approve once per task (edits, plus a command allowlist), a "working in <project>" sign, diffs shown under steps, push with the remote and branch on the card, coding evals.

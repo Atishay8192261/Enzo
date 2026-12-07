@@ -791,6 +791,14 @@ describe("code projects in the web app (ADR 0041)", () => {
     await waitFor(() => expect(projects).toHaveBeenCalledTimes(3)); // reloaded after each
   });
 
+  it("says which projects have their own notes Enzo follows (EZ-11)", async () => {
+    const site = { id: 4, name: "site", folder: "~/code/site", path: "/x", notes: "CLAUDE.md" };
+    const panel = await openAccounts(client({ projects: vi.fn(async () => [APP, site]) }));
+    const section = await within(panel).findByRole("region", { name: "Code projects" });
+    expect(await within(section).findByText("~/code/site · uses CLAUDE.md")).toBeTruthy();
+    expect(within(section).getByText("~/code/app")).toBeTruthy();
+  });
+
   it("removes a project by its number", async () => {
     const revokeProject = vi.fn(async () => APP);
     const c = client({ projects: vi.fn(async () => [APP]), revokeProject });

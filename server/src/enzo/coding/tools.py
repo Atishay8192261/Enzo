@@ -18,6 +18,7 @@ import re
 import shlex
 import stat
 import tempfile
+from collections import OrderedDict
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -26,8 +27,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.coding.git import git, head, is_repo
+from enzo.coding.notes import ProjectNotes, read_notes
 from enzo.coding.projects import Project, ProjectError, Projects, inside
 from enzo.coding.search import Hit, find, grep, ripgrep
+from enzo.context import turn_var
 from enzo.paths import shown
 from enzo.tools.registry import Outgoing, Prepared, SessionRule, Tool, plain_words, tool
 from enzo.tools.shell import (
@@ -44,6 +47,8 @@ MAX_READ_BYTES = 5_000_000
 MAX_WRITE_CHARS = 1_000_000
 DEFAULT_LINES = 400
 MAX_LINE_CHARS = 2000
+#: How many recent turns remember whose project notes they sent.
+NOTED_TURNS = 32
 MAX_DIFF_LINES = 4000
 #: Files that often hold passwords or keys: reading one asks first, searches skip them.
 _SECRET = re.compile(
@@ -112,7 +117,12 @@ class FindParams(_Params):
     limit: int = Field(default=200, ge=1, le=2000)
 
 
-class Found(BaseModel):
+class _WithNotes(BaseModel):
+    #: The project's AGENTS.md (else CLAUDE.md), with the first fenced step in it each turn.
+    project_notes: ProjectNotes | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class Found(_WithNotes):
     project: str
     files: list[str]
     more: bool
@@ -136,7 +146,7 @@ class Match(BaseModel):
     text: str
 
 
-class Matches(BaseModel):
+class Matches(_WithNotes):
     project: str
     matches: list[Match]
     more: bool
@@ -149,7 +159,7 @@ class ReadParams(_Params):
     lines: int = Field(default=DEFAULT_LINES, ge=1, le=5000, description="How many lines.")
 
 
-class CodeText(BaseModel):
+class CodeText(_WithNotes):
     path: str
     #: Lines as ``<number>\t<text>``, like ``cat -n``.
     text: str
@@ -207,9 +217,13 @@ class LogParams(_Params):
     path: str | None = Field(default=None, max_length=500)
 
 
-class GitText(BaseModel):
+class GitText(_WithNotes):
     project: str
     output: str
+
+
+class ProjectCommand(CommandResult, _WithNotes):
+    pass
 
 
 class CommitParams(_Params):
@@ -234,6 +248,21 @@ def code_tools(  # noqa: PLR0915 - closures
     """The code steps over the user's granted projects. ``private``: folders a command may never
     name (Enzo's settings, where the user's playbooks are; ADR 0050)."""
     rg = ripgrep()
+    #: Per turn, the projects whose notes went with a step already (the latest turns only).
+    noted: OrderedDict[str, set[int]] = OrderedDict()
+
+    def notes_once(project: Project) -> ProjectNotes | None:
+        """The project's notes with the first fenced step in it this turn, then None. Taken
+        when the step's result is made, so a step that failed never used them up."""
+        turn = turn_var.get() or ""
+        seen = noted.setdefault(turn, set())
+        noted.move_to_end(turn)
+        while len(noted) > NOTED_TURNS:
+            noted.popitem(last=False)
+        if project.id in seen:
+            return None
+        seen.add(project.id)
+        return read_notes(project)
 
     # -- projects ---------------------------------------------------------------------------
 
@@ -296,7 +325,12 @@ def code_tools(  # noqa: PLR0915 - closures
         project = await projects.find(args.project)
         folder = _folder(project, args.folder)
         files = await find(project.path, folder, args.pattern, rg=rg)
-        return Found(project=project.name, files=files[: args.limit], more=len(files) > args.limit)
+        return Found(
+            project=project.name,
+            files=files[: args.limit],
+            more=len(files) > args.limit,
+            project_notes=notes_once(project),
+        )
 
     @tool(
         name="search_code",
@@ -321,7 +355,9 @@ def code_tools(  # noqa: PLR0915 - closures
             rg=rg,
         )
         kept = [_match(h) for h in hits if not secret_file(h.path)]
-        return Matches(project=project.name, matches=kept, more=more)
+        return Matches(
+            project=project.name, matches=kept, more=more, project_notes=notes_once(project)
+        )
 
     async def prepare_read(args: ReadParams) -> Prepared[ReadParams]:
         project = await projects.find(args.project)
@@ -363,6 +399,7 @@ def code_tools(  # noqa: PLR0915 - closures
             start_line=first,
             end_line=first + len(chosen) - 1,
             total_lines=len(lines),
+            project_notes=notes_once(project),
         )
 
     # -- changing files ---------------------------------------------------------------------
@@ -481,12 +518,13 @@ def code_tools(  # noqa: PLR0915 - closures
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
     )
-    async def run_in_project(args: CommandParams) -> CommandResult:
+    async def run_in_project(args: CommandParams) -> ProjectCommand:
         project = await projects.find(args.project)
         if pushes(args.command):
             msg = "Enzo does not push from a project"
             raise ProjectError(msg)
-        return await run(args.command, _folder(project, args.folder), args.timeout_s)
+        ran = await run(args.command, _folder(project, args.folder), args.timeout_s)
+        return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 
     # -- git --------------------------------------------------------------------------------
 
@@ -506,7 +544,7 @@ def code_tools(  # noqa: PLR0915 - closures
     async def git_status(args: ProjectParams) -> GitText:
         project = await repo(args.project)
         out = await git(project.path, "status", "--short", "--branch", "--untracked-files=all")
-        return GitText(project=project.name, output=out)
+        return GitText(project=project.name, output=out, project_notes=notes_once(project))
 
     @tool(
         name="git_diff",
@@ -521,7 +559,8 @@ def code_tools(  # noqa: PLR0915 - closures
             cmd.append("--cached")
         if args.path:
             cmd += ["--", _rel(project, inside(project, args.path, folder_ok=True))]
-        return GitText(project=project.name, output=await git(project.path, *cmd))
+        out = await git(project.path, *cmd)
+        return GitText(project=project.name, output=out, project_notes=notes_once(project))
 
     @tool(
         name="git_log",
@@ -536,7 +575,8 @@ def code_tools(  # noqa: PLR0915 - closures
         cmd = ["log", f"-n{args.count}", "--no-ext-diff", "--date=short", "--format=%h %ad %an %s"]
         if args.path:
             cmd += ["--", _rel(project, inside(project, args.path, folder_ok=True))]
-        return GitText(project=project.name, output=await git(project.path, *cmd))
+        out = await git(project.path, *cmd)
+        return GitText(project=project.name, output=out, project_notes=notes_once(project))
 
     async def commit_files(project: Project, files: Sequence[str]) -> list[str]:
         rels = list(dict.fromkeys(_rel(project, inside(project, f)) for f in files))

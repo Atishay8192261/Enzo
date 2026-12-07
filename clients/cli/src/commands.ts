@@ -1320,7 +1320,9 @@ export function projectsReply(projects: Project[]): Reply {
     ].join("\n");
   }
   const lines = ["Enzo may work in these folders:"];
-  for (const p of projects) lines.push(`• ${p.name} · #${p.id}`, `  ${p.folder}`);
+  for (const p of projects) {
+    lines.push(`• ${p.name} · #${p.id}${p.notes ? ` · uses ${p.notes}` : ""}`, `  ${p.folder}`);
+  }
   lines.push(
     "",
     "Every change, command and commit still asks you first. /projects remove <number> stops one.",
