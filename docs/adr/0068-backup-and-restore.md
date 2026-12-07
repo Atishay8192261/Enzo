@@ -50,7 +50,8 @@ there was no file the user could keep.
    partway leaves the old data exactly as it was. Dropping the schema (rather than `pg_restore --clean`) also removes
    tables newer migrations added, so an older backup loads cleanly; `alembic upgrade head` then runs, so an older
    backup works on a newer Enzo.
-7. **Files are put back over their old copies; other files are left alone.** Settings and data files are written 0600.
+7. **Files are put back over their old copies; other files are left alone.** Settings and data files are written 0600,
+   and the settings and data folders a restore makes are 0700, as Enzo makes them (found live: a new machine had none).
 
 ## Not done
 

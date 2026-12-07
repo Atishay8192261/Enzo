@@ -454,7 +454,12 @@ def _put_back(root: Path, folders: Folders, manifest: dict[str, object]) -> int:
         part, _, rest = name.partition("/")
         base = {WORKSPACE: folders.workspace, DATA: folders.data, CONFIG: folders.config}[part]
         dest = base / rest
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        if part == WORKSPACE:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        else:  # settings and data folders are the user's only, as Enzo makes them
+            parts = dest.parent.relative_to(base).parts
+            for depth in range(len(parts) + 1):
+                private_dir(base.joinpath(*parts[:depth]))
         if dest.is_symlink():
             dest.unlink()
         shutil.copyfile(root / name, dest)

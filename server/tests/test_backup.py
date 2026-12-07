@@ -155,6 +155,28 @@ def test_a_backup_comes_back_whole_on_an_empty_enzo(
     assert done.files == 5
 
 
+def test_settings_and_data_folders_a_restore_makes_are_private(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """On a new machine the settings folder does not exist yet: it is made owner-only."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    folders.config.rmdir()
+    folders.data.rmdir()
+    backup.restore(made.path, database, folders, ports=[])
+    for folder in (
+        folders.config,
+        folders.config / "skills",
+        folders.data,
+        folders.data / "context",
+        folders.data / "context" / "chat-1",
+        folders.data / "images",
+    ):
+        assert folder.stat().st_mode & 0o777 == 0o700, folder
+    assert (folders.config / "about.md").stat().st_mode & 0o777 == 0o600
+
+
 def test_keys_sign_ins_and_browser_cookies_are_never_in_a_backup(
     database: str, folders: backup.Folders, tmp_path: Path
 ) -> None:
