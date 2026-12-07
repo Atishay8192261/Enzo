@@ -29,7 +29,7 @@ import {
   type Playbook,
   type StoredMessage,
 } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
@@ -674,6 +674,45 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await screen.findByText("Connected xAI.");
     await waitFor(() => expect(brains).toHaveBeenCalledTimes(2)); // startup + after connecting
+  });
+
+  it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
+    const root = document.documentElement;
+    render(<App client={fakeClient({})} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    const panel = screen.getByRole("dialog", { name: "Appearance" });
+    // Every theme is a preview in its own colours.
+    const themes = within(panel).getByRole("group", { name: "Theme" });
+    expect(within(themes).getAllByRole("button")).toHaveLength(12);
+    fireEvent.click(within(themes).getByRole("button", { name: /^Sage:/ }));
+    expect(root.dataset.theme).toBe("sage");
+    expect(
+      within(themes)
+        .getByRole("button", { name: /^Sage:/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    const technical = within(panel).getByRole("button", { name: /Technical/ });
+    technical.focus();
+    fireEvent.click(technical);
+    // A choice never sends the keyboard back to Close: the next one is a Tab away.
+    expect(document.activeElement).toBe(technical);
+    expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
+      "sage",
+      "technical",
+      "light",
+    ]);
+    fireEvent.click(within(themes).getByRole("button", { name: /^Forest:/ }));
+    expect(root.style.colorScheme).toBe("dark");
+    expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
+      theme: "forest",
+      type: "technical",
+    });
+    // Another open tab picks Ocean: this one follows, and keeps its typeface.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "ocean", type: "technical" }));
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
+    });
+    expect(root.dataset.theme).toBe("ocean");
   });
 
   it("tells web users to open Accounts, not to type /login (#25)", async () => {

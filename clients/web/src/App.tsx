@@ -44,6 +44,7 @@ import {
 } from "react";
 import { About } from "./About.tsx";
 import { Accounts } from "./Accounts.tsx";
+import { AppearancePanel, useAppearance } from "./Appearance.tsx";
 import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
 import { Connectors } from "./Connectors.tsx";
@@ -124,9 +125,10 @@ const BLANK: Draft = { text: "", attached: [], docs: [] };
 type Change<T> = T | ((before: T) => T);
 
 /** The side panels over the chat. */
-type Panel = "accounts" | "library" | "goals" | "feed" | "ideas" | "fork";
+type Panel = "accounts" | "library" | "goals" | "feed" | "ideas" | "fork" | "look";
 const PANEL_LABEL: Record<Panel, string> = {
   accounts: "Accounts",
+  look: "Appearance",
   feed: "Feed",
   library: "Library",
   goals: "Goals",
@@ -224,6 +226,7 @@ export function App({
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [look, setLook] = useAppearance();
   const setAccountsOpen = (open: boolean) => setPanel(open ? "accounts" : null);
   const [unread, setUnread] = useState(0);
   const countFeed = useCallback(() => {
@@ -490,6 +493,17 @@ export function App({
           <button
             type="button"
             className="ghost"
+            onClick={() => setPanel("look")}
+            aria-label="Appearance"
+          >
+            <span className="wide">Look</span>
+            <span className="narrow" aria-hidden="true">
+              ◐
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ghost"
             onClick={() => setAccountsOpen(true)}
             aria-label="Accounts"
           >
@@ -519,6 +533,7 @@ export function App({
 
       {panel && (
         <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
+          {panel === "look" && <AppearancePanel value={look} onChange={setLook} />}
           {panel === "accounts" && (
             <>
               <Accounts client={client} onChange={() => void refreshBrains()} />
@@ -905,8 +920,10 @@ function SidePanel({
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
+  // Close takes focus once, when the panel opens: a re-render (a choice made in it, a reply
+  // streaming behind it) must not pull focus back from where the user is.
+  useEffect(() => close.current?.focus(), []);
   useEffect(() => {
-    close.current?.focus();
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };

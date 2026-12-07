@@ -517,11 +517,15 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   pages `read_page` read in the steps' ledgers (`Research.read`) and flags numbers no cited page has. New `Workflow` /
   `Input` fields stay out of `spec()` at their default, or every pinned fingerprint changes. `Flows.ended` returns the
   run as it was when its status matched: re-read it for a result kept after closing.
-  The link check rewrites every kept link in one form and makes the rest inert (`_inert`/`_LINKING`, `_spelled_out`,
+  The link check rewrites every kept link in one form and makes the rest inert (`_LINKING`, `_spelled_out`,
   repeat until no address): remark-gfm finds addresses in decoded text after any non-alphanumeric (`_` too) and runs
   them to whitespace. Tests use markdown-it plus a GFM text rule as the oracle; a long read is checked from its stored
   whole copy (`POINTER`).
   A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
+- Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
+  a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
+  (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
+  empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -711,4 +715,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   in the eval harness.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
+- [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
+  "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
 - Then continue in the order of the spec §17 checklist.

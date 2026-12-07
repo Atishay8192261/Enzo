@@ -38,7 +38,7 @@ _TITLE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
 #: CommonMark takes it), a web address in any case and a GFM ``www.`` address (the web app
 #: links one after anything but a letter or digit, "_" included).
 #: A match is only where checking starts: ``check`` writes every link it keeps out again in one
-#: plain form and makes the text between them unable to form a link (``_inert``).
+#: plain form and makes the text between them unable to form a link (``_LINKING``).
 LINK = re.compile(
     r"\[(?P<label>[^\[\]\n]*)\]\(\s*<?(?P<url>(?:[^\s()<>]|\([^\s()<>]*\))*)>?"
     rf"(?:\s+{_TITLE})?\s*\)"

@@ -777,3 +777,16 @@ check the colored diff at phone width.
   from ChatGPT, <date>"; `/people` has the person. Save the same paste again: nothing new.
 - Terminal: `/memory import` shows the same prompt; paste the answer after `/memory import ChatGPT` and Enter; the
   card lists the rows; pick with the arrows and Enter. File an issue for a fact split badly or a mark that is wrong.
+
+### Themes and typefaces (ADR 0067)
+
+- Web: **Look** in the top bar (◐ on a phone). Click every theme: the whole app changes (chat, panels, cards, the
+  input, approval cards, code blocks); nothing stays white on a dark theme or unreadable on a light one. File an issue
+  with a screenshot for any text that is hard to read.
+- Pick each typeface set with a dark and a light theme: headlines, text, labels and code change; nothing overflows the
+  top bar at your window width.
+- Reload, then quit and reopen the browser: the choice stays, with no flash of another theme while loading. A private
+  window starts on "Follow my system".
+- "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
+  reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
+- Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
