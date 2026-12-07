@@ -535,3 +535,157 @@ class _healthz:  # noqa: N801 - used as a context manager
     def __exit__(self, *_exc: object) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+# --- review fixes (PR #123) ---
+
+
+async def _add_idea(url: str, words: str) -> None:
+    from enzo.ideas.store import Ideas  # noqa: PLC0415 - only this test needs it
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        await Ideas(engine).add(words, "user")
+    finally:
+        await engine.dispose()
+
+
+def test_an_enzo_with_only_an_idea_or_only_files_is_not_empty(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    asyncio.run(_add_idea(database, "Plan a garden"))
+    with pytest.raises(backup.BackupError, match="saved things"):
+        backup.restore(made.path, database, folders, ports=[])
+    assert chats(database) == []
+
+    wipe(folders, database)
+    (folders.workspace / "Documents").mkdir()
+    (folders.workspace / "Documents" / "itinerary.md").write_text("my newer plan")
+    with pytest.raises(backup.BackupError, match="1 file the backup would replace"):
+        backup.restore(made.path, database, folders, ports=[])
+    assert (folders.workspace / "Documents" / "itinerary.md").read_text() == "my newer plan"
+
+    done = backup.restore(
+        made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+    )
+    assert done.safety is not None
+    assert "workspace/Documents/itinerary.md" in names(done.safety)
+
+
+@pytest.mark.parametrize(
+    "name", ["config/connections.json", "config/vault.json", "data/browser/Cookies"]
+)
+def test_a_part_a_backup_is_never_made_from_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path, name: str
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    bad = _rewrite(made.path, tmp_path / "bad.tar.gz", add={name: b"{}"})
+    with pytest.raises(backup.BackupError, match="not allowed"):
+        backup.restore(bad, database, folders, ports=[])
+    assert not (folders.config / "connections.json").exists()
+
+
+@pytest.mark.parametrize("clash", ["file for a folder", "folder for a file", "linked folder"])
+def test_a_place_a_file_cannot_go_back_to_refuses_before_anything_changes(
+    database: str, folders: backup.Folders, tmp_path: Path, clash: str
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    asyncio.run(_add_chat(database, "Newer chat"))
+    documents = folders.workspace / "Documents"
+    shutil.rmtree(documents)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if clash == "file for a folder":
+        documents.write_text("now a file")
+    elif clash == "folder for a file":
+        (documents / "itinerary.md").mkdir(parents=True)
+    else:
+        documents.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(backup.BackupError, match=r"(?i)nothing was restored"):
+        backup.restore(
+            made.path, database, folders, replace=True, safety_to=tmp_path / "s", ports=[]
+        )
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]  # the database is as it was
+    assert not (outside / "itinerary.md").exists()
+    assert not (tmp_path / "s").exists()  # refused before the safety copy, too
+
+
+@pytest.mark.parametrize("where", ["the Enzo folder", "the folder above it"])
+def test_a_backup_kept_in_or_above_the_enzo_folder_still_holds_its_files(
+    database: str, folders: backup.Folders, where: str
+) -> None:
+    (folders.workspace / "notes.md").write_text("keep me")
+    target = folders.workspace if where == "the Enzo folder" else folders.workspace.parent
+    first = backup.make(database, folders, to=target)
+    second = backup.make(database, folders, to=target)
+    assert "workspace/notes.md" in names(second.path)
+    assert not any(n.endswith(".tar.gz") or n.endswith(".part") for n in names(second.path))
+    assert first.path != second.path
+
+
+def test_two_backups_in_the_same_minute_never_share_a_file(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    at = datetime(2026, 12, 7, 9, 30).astimezone()
+    made: list[backup.Made] = []
+    runs = [
+        threading.Thread(
+            target=lambda: made.append(backup.make(database, folders, to=tmp_path / "b", now=at))
+        )
+        for _ in range(2)
+    ]
+    for run in runs:
+        run.start()
+    for run in runs:
+        run.join()
+    assert len({m.path for m in made}) == 2
+    for m in made:  # each is whole: it passes every check a restore makes
+        backup._unpack(m.path, tmp_path / m.path.name.replace(".tar.gz", ""))
+    assert not [p for p in (tmp_path / "b").iterdir() if p.name.endswith(".part")]
+
+
+def test_files_that_change_during_the_dump_make_it_try_again(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = folders.workspace / "itinerary.md"
+    item.write_text("v1")
+    real = backup._dump
+    calls = []
+
+    def moving(url: str, out: Path) -> None:
+        calls.append(out)
+        real(url, out)
+        if len(calls) == 1:  # a Library item moved to the trash while its row was dumped
+            item.rename(folders.workspace / "gone.md")
+
+    monkeypatch.setattr(backup, "_dump", moving)
+    made = backup.make(database, folders, to=tmp_path / "b")
+    assert len(calls) == 2
+    assert "workspace/gone.md" in names(made.path)
+
+    def always(url: str, out: Path) -> None:
+        real(url, out)
+        (folders.workspace / "busy.md").write_text(str(len(calls)))
+        calls.append(out)
+
+    monkeypatch.setattr(backup, "_dump", always)
+    with pytest.raises(backup.BackupError, match="kept changing"):
+        backup.make(database, folders, to=tmp_path / "c")
+    assert not list((tmp_path / "c").iterdir())
+
+
+def test_a_playbook_that_holds_a_key_is_left_out_and_said(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    (folders.config / "skills").mkdir()
+    (folders.config / "skills" / "deploy.md").write_text(f"# Deploy\nUse {BEARER}\n")
+    (folders.config / "skills" / "plain.md").write_text("# Plain\n")
+    made = backup.make(database, folders, to=tmp_path / "b")
+    assert "config/skills/plain.md" in names(made.path)
+    assert "config/skills/deploy.md" not in names(made.path)
+    assert made.left_out == ["skills/deploy.md"]

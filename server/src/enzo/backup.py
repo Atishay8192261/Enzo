@@ -50,6 +50,10 @@ DATA_PARTS = ("context", "images")
 #: `setup.json` (the guided setup runs again to sign in) or the install's own id.
 CONFIG_PARTS = ("skills", "about.md", "feed.json", "mcp-servers.json")
 NAME = re.compile(r"enzo-\d{4}-\d{2}-\d{2}-\d{4}(-\d+)?\.tar\.gz")
+#: A backup being written: its own name per run, so two runs at once never share one.
+PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
+#: Tries when files change while a backup is made (the dump and the files must agree).
+TRIES = 3
 ACCOUNTS_NOTE = "Accounts are not in the backup: sign in again after a restore."
 
 
@@ -120,31 +124,17 @@ def make(
     if keep is not None and keep < 1:
         msg = "--keep needs at least 1: it would remove the backup just made."
         raise BackupError(msg)
-    path = _free_name(target, now or datetime.now(UTC).astimezone())
     migration = _migration(url)
-    files: dict[str, dict[str, str | int]] = {}
-    left_out: list[str] = []
-    partial = path.with_name(f".{path.name}.part")
+    for _ in range(TRIES):
+        packed = _pack(url, folders, target, migration)
+        if packed is not None:
+            break
+    else:
+        msg = "Enzo's files kept changing while the backup was made: try again in a moment."
+        raise BackupError(msg)
+    partial, files, left_out = packed
     try:
-        with tempfile.TemporaryDirectory(prefix="enzo-backup-") as tmp:
-            dump = Path(tmp) / DUMP
-            _dump(url, dump)
-            with tarfile.open(partial, "w:gz") as tar:
-                _add(tar, dump, DUMP, files)
-                skip = {target, partial}
-                for source, arcname in _sources(folders, left_out):
-                    for found, name in _walk(source, arcname, skip):
-                        _add(tar, found, name, files)
-                manifest = {
-                    "format": FORMAT,
-                    "enzo": __version__,
-                    "migration": migration,
-                    "made_at": datetime.now(UTC).isoformat(),
-                    "files": files,
-                }
-                _add_bytes(tar, MANIFEST, json.dumps(manifest, indent=2).encode())
-        partial.chmod(0o600)
-        partial.replace(path)
+        path = _publish(partial, target, now or datetime.now(UTC).astimezone())
     finally:
         partial.unlink(missing_ok=True)
     made = Made(
@@ -157,6 +147,58 @@ def make(
     if keep is not None:
         made.removed = _prune(target, keep)
     return made
+
+
+def _pack(
+    url: str, folders: Folders, target: Path, migration: str | None
+) -> tuple[Path, dict[str, dict[str, str | int]], list[str]] | None:
+    """One try: the files are listed before the dump and again after packing; None when any
+    changed meanwhile (a Library item moved while its row was dumped), so the dump and the
+    files always describe the same moment."""
+    found, left_out = _listing(folders, target)
+    before = _stamps(found)
+    files: dict[str, dict[str, str | int]] = {}
+    handle, name = tempfile.mkstemp(dir=target, prefix=".enzo-backup-", suffix=".part")
+    os.close(handle)
+    partial = Path(name)
+    try:
+        with tempfile.TemporaryDirectory(prefix="enzo-backup-") as tmp:
+            dump = Path(tmp) / DUMP
+            _dump(url, dump)
+            with tarfile.open(partial, "w:gz") as tar:
+                _add(tar, dump, DUMP, files)
+                for path, arcname in found:
+                    _add(tar, path, arcname, files)
+                manifest = {
+                    "format": FORMAT,
+                    "enzo": __version__,
+                    "migration": migration,
+                    "made_at": datetime.now(UTC).isoformat(),
+                    "files": files,
+                }
+                _add_bytes(tar, MANIFEST, json.dumps(manifest, indent=2).encode())
+        if _stamps(_listing(folders, target)[0]) != before:
+            partial.unlink()
+            return None
+    except FileNotFoundError:  # a file went away while it was packed
+        partial.unlink(missing_ok=True)
+        return None
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return partial, files, left_out
+
+
+def _publish(partial: Path, target: Path, now: datetime) -> Path:
+    """The backup under a name no other backup has: a hard link never replaces a file, so a
+    backup made at the same minute gets the next number."""
+    while True:
+        path = _free_name(target, now)
+        try:
+            os.link(partial, path)
+        except FileExistsError:
+            continue
+        return path
 
 
 def restore(
@@ -180,13 +222,14 @@ def restore(
     with tempfile.TemporaryDirectory(prefix="enzo-restore-") as tmp:
         root = Path(tmp)
         manifest = _unpack(archive, root)
+        _check_places(folders, manifest)
         upgrade(url)  # a fresh database gets its tables first, so it can be counted
-        before = counts(url)
+        held = _held(url, folders, manifest)
         safety = None
-        if not before.empty:
+        if held is not None:
             if not replace:
                 msg = (
-                    f"This Enzo already has {before.words()}, so nothing was restored. "
+                    f"This Enzo already has {held}, so nothing was restored. "
                     "To replace it, run again with --replace (what is here is backed up first)."
                 )
                 raise BackupError(msg)
@@ -209,16 +252,38 @@ def _gateway_ports() -> list[int]:
 # --- making ---
 
 
-def _sources(folders: Folders, left_out: list[str]) -> Iterator[tuple[Path, str]]:
+def _sources(folders: Folders) -> Iterator[tuple[Path, str]]:
     yield folders.workspace, WORKSPACE
     for part in DATA_PARTS:
         yield folders.data / part, f"{DATA}/{part}"
     for part in CONFIG_PARTS:
-        source = folders.config / part
-        if source.is_file() and _holds_key(source):
-            left_out.append(part)
+        yield folders.config / part, f"{CONFIG}/{part}"
+
+
+def _listing(folders: Folders, target: Path) -> tuple[list[tuple[Path, str]], list[str]]:
+    """Every file a backup holds, and the settings left out: any of them (a playbook too) that
+    looks like it holds a key."""
+    found: list[tuple[Path, str]] = []
+    left_out: list[str] = []
+    for source, arcname in _sources(folders):
+        for path, name in _walk(source, arcname, target):
+            if name.startswith(f"{CONFIG}/") and _holds_key(path):
+                left_out.append(name.removeprefix(f"{CONFIG}/"))
+                continue
+            found.append((path, name))
+    return found, left_out
+
+
+def _stamps(found: list[tuple[Path, str]]) -> list[tuple[str, int, int]]:
+    stamps = []
+    for path, name in found:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            stamps.append((name, -1, -1))
             continue
-        yield source, f"{CONFIG}/{part}"
+        stamps.append((name, stat.st_size, stat.st_mtime_ns))
+    return stamps
 
 
 def _holds_key(path: Path) -> bool:
@@ -229,8 +294,10 @@ def _holds_key(path: Path) -> bool:
     return redact(words) != words
 
 
-def _walk(source: Path, arcname: str, skip: set[Path]) -> Iterator[tuple[Path, str]]:
-    """Regular files only, in a stable order: links, sockets and the backups themselves stay out."""
+def _walk(source: Path, arcname: str, target: Path) -> Iterator[tuple[Path, str]]:
+    """Regular files only, in a stable order: links, sockets and the backups themselves stay out.
+    The backup folder's own tree is left out only when it is a folder inside ``source``; when it
+    is ``source`` itself or holds it (``--to ~/Enzo``, ``--to ~``), only backups are."""
     if source.is_symlink():
         return
     if source.is_file():
@@ -238,8 +305,11 @@ def _walk(source: Path, arcname: str, skip: set[Path]) -> Iterator[tuple[Path, s
         return
     if not source.is_dir():
         return
+    inside = target != source and target.is_relative_to(source)
     for path in sorted(source.rglob("*")):
-        if any(path == s or path.is_relative_to(s) for s in skip):
+        if inside and path.is_relative_to(target):
+            continue
+        if path.parent == target and (NAME.fullmatch(path.name) or PARTIAL.fullmatch(path.name)):
             continue
         if path.is_symlink() or not path.is_file():
             continue
@@ -369,10 +439,18 @@ def _check_name(member: tarfile.TarInfo) -> None:
         or "\\" in member.name
         or not name.parts
         or name.parts[0] not in allowed
+        or (
+            len(name.parts) > 1 and name.parts[1] not in _PARTS.get(name.parts[0], (name.parts[1],))
+        )
         or not (member.isfile() or member.isdir())
     ):
         msg = f"This backup holds an entry that is not allowed ({member.name!r}): nothing changed."
         raise BackupError(msg)
+
+
+#: What a backup may hold under data/ and config/: only what it is made from, never the vault,
+#: the account index or anything else a substituted archive could put there.
+_PARTS = {DATA: DATA_PARTS, CONFIG: CONFIG_PARTS}
 
 
 def _check_migration(migration: object, made_by: object) -> None:
@@ -443,17 +521,85 @@ def _load(url: str, dump: Path) -> None:
             raise BackupError(msg)
 
 
-def _put_back(root: Path, folders: Folders, manifest: dict[str, object]) -> int:
-    """Files go back over the folders: same names are replaced, others are left alone."""
+def _destinations(
+    folders: Folders, manifest: dict[str, object]
+) -> Iterator[tuple[str, Path, Path]]:
+    """Each file of the backup: its name, the folder it goes back into, and where."""
     files = manifest.get("files")
     assert isinstance(files, dict)  # noqa: S101 - checked in _check_files
-    count = 0
     for name in sorted(files):
         if name == DUMP:
             continue
         part, _, rest = name.partition("/")
         base = {WORKSPACE: folders.workspace, DATA: folders.data, CONFIG: folders.config}[part]
-        dest = base / rest
+        yield name, base, base / rest
+
+
+def _check_places(folders: Folders, manifest: dict[str, object]) -> None:
+    """Before anything changes: every file can go back where it was. A folder on the way that is
+    a link (it would write outside), a file where a folder is needed, or a folder where the backup
+    has a file, refuses the whole restore."""
+    for name, base, dest in _destinations(folders, manifest):
+        rel = dest.relative_to(base).parts
+        for depth in range(1, len(rel)):
+            on_the_way = base.joinpath(*rel[:depth])
+            if on_the_way.is_symlink():
+                msg = f"{shown(on_the_way)} is a link to another place: nothing was restored."
+                raise BackupError(msg)
+            if on_the_way.exists() and not on_the_way.is_dir():
+                msg = (
+                    f"{shown(on_the_way)} is a file, but the backup has a folder there "
+                    f"({name}): move it away, then restore again. Nothing was restored."
+                )
+                raise BackupError(msg)
+        if dest.is_dir() and not dest.is_symlink():
+            msg = (
+                f"{shown(dest)} is a folder, but the backup has a file there: move it away, then "
+                "restore again. Nothing was restored."
+            )
+            raise BackupError(msg)
+
+
+def _held(url: str, folders: Folders, manifest: dict[str, object]) -> str | None:
+    """What a restore would replace, in words; None when this Enzo holds nothing at all."""
+    before = counts(url)
+    if not before.empty:
+        return before.words()
+    if _any_rows(url):
+        return "saved things (ideas, people, Library items or others)"
+    replaced = sum(dest.exists() for _name, _base, dest in _destinations(folders, manifest))
+    return f"{_n(replaced, 'file')} the backup would replace" if replaced else None
+
+
+def _any_rows(url: str) -> bool:
+    """Any row in any of Enzo's tables: a fresh database has none (but its migration's)."""
+
+    async def read() -> bool:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                tables = await conn.execute(
+                    text(
+                        "SELECT quote_ident(tablename) FROM pg_tables "
+                        "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+                    )
+                )
+                for (table,) in tables.all():
+                    found = await conn.execute(text(f"SELECT EXISTS (SELECT 1 FROM {table})"))  # noqa: S608 - quoted names from the catalog
+                    if found.scalar_one():
+                        return True
+                return False
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
+
+
+def _put_back(root: Path, folders: Folders, manifest: dict[str, object]) -> int:
+    """Files go back over the folders: same names are replaced, others are left alone."""
+    count = 0
+    for name, base, dest in _destinations(folders, manifest):
+        part = name.partition("/")[0]
         if part == WORKSPACE:
             dest.parent.mkdir(parents=True, exist_ok=True)
         else:  # settings and data folders are the user's only, as Enzo makes them

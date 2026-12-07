@@ -35,7 +35,9 @@ enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
 - Quit the apps and run `enzo stop` first: restore refuses while Enzo runs.
 - The whole file is checked before anything changes: every file against its fingerprint, no file outside Enzo's
   folders, no file added. A changed or damaged backup is refused and nothing changes.
-- On an Enzo that already has chats or memories, it refuses unless you add `--replace`. Then it first backs up what is
+- Restore only backups you made: the database in a backup is loaded as it is.
+- On an Enzo that already holds anything (a chat, an idea, a file the backup would replace), it refuses unless you add
+  `--replace`. Then it first backs up what is
   there and says where.
 - A backup from an older Enzo is brought up to date. One from a newer Enzo is refused: run `enzo update` first.
 - Files in the backup replace the same files here; other files are left alone.
