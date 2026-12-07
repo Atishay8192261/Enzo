@@ -526,6 +526,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Logo (ADR 0067 #9): `clients/web/public/enzo.svg` (glass, own colours on every theme); `docs/assets/` holds the README copy
+  (keep it identical) and a flat one-colour version. The terminal keeps its block wordmark.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
