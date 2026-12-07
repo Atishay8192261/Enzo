@@ -331,6 +331,13 @@ class WorkflowStore:
             )
             return _run(row) if row is not None else None
 
+    async def set_result(self, run_id: int, result: str) -> None:
+        """A closed run's result, made after it closed (a partial report, ADR 0066)."""
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(WorkflowRunRow).where(WorkflowRunRow.id == run_id).values(result=result)
+            )
+
     async def restarted(self, run_id: int) -> None:
         async with self._sessions.begin() as session:
             await session.execute(

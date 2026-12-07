@@ -3,7 +3,8 @@
 There is deliberately no tool to check on a run: its result comes back to the chat by itself,
 and every new message says which runs are still at work (as for helpers, §9.5). Starting one
 needs no approval: each step acts under every rule, so anything it would send, buy or delete
-still waits for the user, and the helpers' cap bounds the spend.
+still waits for the user, and the helpers' cap bounds the spend. A workflow that ``confirm``s
+(deep research, ADR 0066) shows its plan on a card first and starts only with a yes.
 """
 
 from typing import Any
@@ -12,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.context import current_conversation, job_var
 from enzo.schedule.store import Schedule
-from enzo.tools.registry import Tool, tool
-from enzo.workflows.definition import Workflow
+from enzo.tools.registry import Prepared, Tool, tool
+from enzo.workflows.definition import Workflow, WorkflowInputError
 from enzo.workflows.runner import WorkflowRefusedError, Workflows
 
 STARTED = (
@@ -64,10 +65,45 @@ def catalog_words(flows: list[Workflow]) -> str:
     return "\n".join(lines)
 
 
+#: Pages a step that reads the web reads at most per item (its brief says so).
+PAGES_PER_ITEM = 4
+
+
+def plan_words(flow: Workflow, inputs: dict[str, str | list[str]]) -> str:
+    """The plan card's words, in one line: what it does and roughly how much. The inputs
+    themselves (the questions) are on the card as its arguments."""
+    fanned = [s for s in flow.steps if s.each is not None]
+    parts = [f"{len(inputs[s.each])} {s.each}" for s in fanned if s.each is not None]
+    items = sum(len(inputs[s.each]) for s in fanned if s.each is not None)
+    reads = any("read_page" in s.tools for s in fanned)
+    topic = next((v for v in inputs.values() if isinstance(v, str)), flow.title)
+    return (
+        f"Start “{flow.title}” on “{topic}”"
+        + (f": {', '.join(dict.fromkeys(parts))}" if parts else "")
+        + (f", reading up to {PAGES_PER_ITEM * items} web pages" if reads else "")
+        + ". It works in the background for a few minutes on your model account; "
+        "the cost shows in /usage."
+    )
+
+
 def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> list[Tool[Any, Any]]:
     def starting(p: RunParams) -> str:
         found = workflows.get(p.workflow)
         return f"Starting the “{found.title}” workflow" if found else "Starting a workflow"
+
+    async def plan(p: RunParams) -> Prepared[RunParams]:
+        """A workflow that confirms asks with its plan, its inputs tidied and pinned: the yes
+        covers exactly these questions. Anything that will be refused runs only to say why."""
+        found = workflows.get(p.workflow)
+        if found is None or not found.confirm or workflows.needs(found) is not None:
+            return Prepared(p)
+        try:
+            inputs = found.take(p.inputs)
+        except WorkflowInputError:
+            return Prepared(p)
+        return Prepared(
+            p.model_copy(update={"inputs": inputs}), summary=plan_words(found, inputs), ask=True
+        )
 
     @tool(
         name="run_workflow",
@@ -79,6 +115,8 @@ def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> li
             "Workflows:\n" + catalog_words(list(workflows.catalog.values()))
         ),
         activity=starting,
+        prepare=plan,
+        always_asks="it runs on its own for a few minutes",
     )
     async def run_workflow(p: RunParams) -> Started:
         chat = current_conversation()

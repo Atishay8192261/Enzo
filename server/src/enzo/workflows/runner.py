@@ -19,7 +19,7 @@ import asyncio
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -69,6 +69,12 @@ STEP_WORDS = {
 }
 
 
+#: Turns a run's result into what the user gets, in code (ADR 0066): given the run, its steps
+#: and the last step's output, or None when the run stopped or failed before it (a partial
+#: result, or None for none).
+type Finisher = Callable[[Run, Sequence[StepRun], str | None], Awaitable[str | None]]
+
+
 class WorkflowRefusedError(ValueError):
     """Why a run was not started or stopped, in plain words (for the user, or the brain)."""
 
@@ -99,6 +105,8 @@ class Workflows:
         self._zones: dict[int, str | None] = {}
         self._advancing = 0
         self._closing = False
+        #: Code that finishes a workflow's result, by workflow name (deep-research's checks).
+        self.finishers: dict[str, Finisher] = {}
         helpers.listen(self)
         self.service.add_notes(self.note)
 
@@ -373,6 +381,16 @@ class Workflows:
     async def _done(self, run: Run, flow: Workflow, rows: Sequence[StepRun]) -> None:
         last = len(flow.steps) - 1
         result = result_of(flow, [r for r in rows if r.step_index == last])
+        finisher = self.finishers.get(run.workflow)
+        if finisher is not None:
+            try:
+                result = await finisher(run, rows, result) or ""
+            except Exception:  # an unchecked result is never shown as a checked one
+                log.exception("workflow.finish_failed", extra={"run": run.id})
+                await self._fail(
+                    run, rows, error="its result could not be checked and saved.", partial=False
+                )
+                return
         closed = await self.store.close(run.id, "done", result=result)
         if closed is None:
             return
@@ -381,22 +399,46 @@ class Workflows:
         await self._say(closed, "done", words, result=result)
         await self._notify("Enzo: workflow", f"{run.title}: {first_line(result) or 'done.'}")
 
-    async def _fail(self, run: Run, rows: Sequence[StepRun]) -> None:
+    async def _fail(
+        self,
+        run: Run,
+        rows: Sequence[StepRun],
+        *,
+        error: str | None = None,
+        partial: bool = True,
+    ) -> None:
         """A step gave nothing back (every item of a fan-out step): the run cannot go on."""
         row = rows[0]
         status: Literal["failed", "interrupted"] = (
             "interrupted" if all(r.status == "interrupted" for r in rows) else "failed"
         )
-        how = STEP_WORDS.get(row.status, "could not finish")
-        why = first_line(row.output or "")
-        error = f"its step “{row.title}” {how}" + (f": {why}" if why else ".")
+        if error is None:
+            how = STEP_WORDS.get(row.status, "could not finish")
+            why = first_line(row.output or "")
+            error = f"its step “{row.title}” {how}" + (f": {why}" if why else ".")
         closed = await self.store.close(run.id, status, error=error)
         if closed is None:
             return
         await self.store.skip_pending(run.id)
+        result = await self._partial(closed) if partial else None
         self._log_end(closed, await self.store.steps(run.id))
         words = f"Workflow “{run.title}” (run #{run.id}) could not finish: {error}"
-        await self._say(closed, status, words, notify=True)
+        await self._say(closed, status, words, result=result, notify=True)
+
+    async def _partial(self, run: Run) -> str | None:
+        """What a run that ended early gives back (kept as its result), if its workflow
+        finishes results in code. Made after the run closed: a run is only ever finished once."""
+        finisher = self.finishers.get(run.workflow)
+        if finisher is None:
+            return None
+        try:
+            result = await finisher(run, await self.store.steps(run.id), None)
+        except Exception:  # ending the run matters more than its partial result
+            log.exception("workflow.partial_failed", extra={"run": run.id})
+            return None
+        if result:
+            await self.store.set_result(run.id, result)
+        return result
 
     async def stop(
         self,
@@ -430,8 +472,9 @@ class Workflows:
                 except HelperRefusedError:  # it ended just now: recorded by its own news
                     continue
         self._log_end(closed, await self.store.steps(run.id))
+        result = await self._partial(closed)
         words = f"Stopped workflow “{run.title}” (run #{run.id})" + (f": {why}." if why else ".")
-        await self._say(closed, "stopped", words)
+        await self._say(closed, "stopped", words, result=result)
         await self._unblock()
         return await self.store.get(run_id) or closed
 
@@ -501,7 +544,11 @@ class Workflows:
                 "answer them, and do not repeat it unasked."
             )
             for r in ended:
-                text = r.result if r.status == "done" else (r.error or "(no result)")
+                text = (
+                    r.result
+                    if r.status == "done"
+                    else "\n\n".join(x for x in (r.error, r.result) if x) or None
+                )
                 parts.append(
                     f"Run #{r.id} “{r.title}” {RUN_WORDS[r.status]}:\n"
                     + fence(text or "(no result)", source=f"workflow run #{r.id} result")
