@@ -793,3 +793,10 @@ check the colored diff at phone width.
   coloured glows, with the floating logo on the welcome screen. Scroll a long chat on a Mac (Safari and Chrome): the
   page should stay smooth; file an issue if scrolling stutters or the glass looks grey instead of frosted.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
+- Front page: open a new chat. Under the greeting you should see your brief (with Google connected), what waits for
+  you, what happened while you were away, what is coming up and your goals, ideas and recent files; empty parts stay
+  out. Click an idea: it lands in the message box, unsent. Click a feed line: its chat opens.
+- Workbench: with the browser window at least 1100 px wide, chats sit on the left (main chat pinned, then recent),
+  the board on the right (waiting approvals, what is running, files made in this chat). Ask for something that needs
+  an approval: the board says "1 approval in this chat" and its button scrolls to the card. Make the window narrow:
+  the old top bar comes back, nothing is lost.

@@ -58,6 +58,16 @@ by the glass look below before it shipped in a release.
     highlight along the top; primary buttons and Send are the accent-to-accent-2 gradient with a top highlight; buttons
     are pills. The welcome screen shows the logo, large, drifting slowly (off under `prefers-reduced-motion`). No
     images or canvas: the glass is the browser's own blur, so it follows any theme for free.
+11. **A front page and the Workbench.** An empty chat is the front page of the user's day: the date, the greeting,
+    then parts that each load on their own and stay out when empty or failing — the brief (`GET /brief`, made in code),
+    what waits for the user and what happened meanwhile (the feed, without marking it seen), what comes next
+    (scheduled), and their desk (open goals, ideas, the latest Library files). An idea fills the message box; nothing
+    is sent on its own. On windows at least 1100 px wide the app becomes the Workbench: chats on the left (the main
+    chat pinned, then the 20 most recent, a temporary chat dashed) with the places the top bar holds on narrower
+    screens, the conversation in the middle under its title, and a board on the right with this chat's open
+    approvals, what Enzo runs everywhere (helpers at work, watches on, the next scheduled items), the files made in
+    this chat and what was approved for this session. Approval cards stay in the conversation, next to what they
+    are about; the board points to them. Narrower windows and phones keep the one-column layout and top bar.
 
 ## Consequences
 
@@ -73,4 +83,5 @@ by the glass look below before it shipped in a release.
 ## Not done (yet)
 
 - The terminal app keeps the terminal's own colours.
-- The new home page and the three-pane chat layout ("Workbench") come next, on these tokens and in the glass look.
+- The board does not list approvals waiting in other chats (the feed and the front page do); it is read again after
+  each reply, not live.
