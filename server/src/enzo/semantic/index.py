@@ -466,6 +466,7 @@ class SemanticIndex:
         other_chats_only: bool = False,
         by_meaning_only: bool = False,
         outside: bool | None = None,
+        floor: float | None = None,
     ) -> list[Hit]:
         """The pieces ``query`` is about, best first, each checked against its source.
 
@@ -475,6 +476,7 @@ class SemanticIndex:
         ``outside``: whether outside content (pages, files, documents) may be found; by default
         only when the brain searches. Recall asks for it only to name documents, never to show
         their words.
+        ``floor``: how close a meaning must be, instead of the mode's own floor.
         """
         untrusted = mode == "search" if outside is None else outside
         query = " ".join(query.split())[:2_000]
@@ -492,7 +494,7 @@ class SemanticIndex:
                 near = await self._nearest(
                     vector, sources, chat if other_chats_only else None, untrusted=untrusted
                 )
-                near = _keep(near, mode, sources, tuning)
+                near = _keep(near, mode, sources, tuning, floor)
         words = (
             []
             if by_meaning_only
@@ -527,7 +529,15 @@ class SemanticIndex:
         Temporary chats are never chunked, so never found (ADR 0065)."""
         async with self._locks["turn"]:
             await self._chunk_turns(Pass())
-        hits = await self.find(query, sources={"turn"}, limit=CANDIDATES, mode="search")
+        # The chat floor, not the brain's looser search floor: the brain weighs what it finds,
+        # a person reads a list; nonsense words must not bring up a random chat.
+        hits = await self.find(
+            query,
+            sources={"turn"},
+            limit=CANDIDATES,
+            mode="search",
+            floor=self.embedder.tuning.chat_floor,
+        )
         best: dict[uuid.UUID, Hit] = {}
         for hit in hits:
             if hit.conversation_id is not None:
@@ -727,15 +737,20 @@ def fuse(near: Sequence[tuple[int, float]], words: Sequence[int], k: int = RRF_K
 
 
 def _keep(
-    near: list[tuple[int, float]], mode: Mode, sources: Collection[Source], tuning: Tuning
+    near: list[tuple[int, float]],
+    mode: Mode,
+    sources: Collection[Source],
+    tuning: Tuning,
+    floor: float | None = None,
 ) -> list[tuple[int, float]]:
     """Hits close enough to count: above the model's floor and, for recall, close to the best."""
-    if mode == "search":
-        floor = tuning.search_floor
-    elif set(sources) <= {"memory"}:
-        floor = tuning.memory_floor
-    else:
-        floor = tuning.chat_floor
+    if floor is None:
+        if mode == "search":
+            floor = tuning.search_floor
+        elif set(sources) <= {"memory"}:
+            floor = tuning.memory_floor
+        else:
+            floor = tuning.chat_floor
     kept = [(c, s) for c, s in near if s >= floor]
     if mode == "recall" and kept:
         best = max(s for _c, s in kept)

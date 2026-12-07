@@ -3,6 +3,7 @@ in it or by meaning, each chat once with the line that matched; never a temporar
 the trash, never a page a chat read."""
 
 import uuid
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -10,10 +11,13 @@ import pytest
 from enzo.agent.service import ConversationService
 from enzo.brain import Message
 from enzo.brain.router import Router
+from enzo.context import conversation_var
 from enzo.gateway.chat_search import LINE_CHARS, matching_line
+from enzo.memory import Memory
 from enzo.semantic import Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
+from enzo.tools.stored import OutputStore
 from tests.gateway.test_api import client, config
 from tests.semantic.embedders import ConceptEmbedder
 
@@ -80,6 +84,20 @@ async def test_a_paraphrase_finds_the_chat_by_meaning(store: Store, index: Seman
     assert found["results"][0]["line"] == "You: What should I take on the trip?"
 
 
+async def test_a_loose_meaning_finds_nothing(store: Store, index: SemanticIndex) -> None:
+    """A person reads the list: the brain's looser floor (it weighs what it finds) would bring
+    up a chat that is only faintly about the words."""
+    w = word()
+    chat = await said(store, "pack layers jacket shoes", f"ramen noodle soup {w}")
+    await index.sync()
+    # "lisbon" shares no word with it and only one concept (travel) in seven.
+    loose = await index.find("lisbon", sources={"turn"}, limit=50, mode="search")
+    assert chat in {h.conversation_id for h in loose}
+    async with client(svc(store, index)) as c:
+        assert str(chat) not in {r["id"] for r in (await search(c, "lisbon"))["results"]}
+        assert [r["id"] for r in (await search(c, w))["results"]] == [str(chat)]
+
+
 async def test_each_chat_comes_once_at_its_best_exchange(
     store: Store, index: SemanticIndex
 ) -> None:
@@ -92,6 +110,52 @@ async def test_each_chat_comes_once_at_its_best_exchange(
     (hit,) = found["results"]
     assert hit["id"] == str(chat)
     assert hit["title"] == "Bike"
+
+
+async def test_the_line_shown_is_from_the_chats_best_exchange(store: Store) -> None:
+    w, v = word(), word()
+    chat = await store.create_conversation("main", "Lock", None)
+    await store.save_turn(chat, messages=[Message.user(f"{w} and {v}"), Message.assistant("Ok.")])
+    await store.save_turn(chat, messages=[Message.user(f"only {w}"), Message.assistant("Ok.")])
+    words_only = SemanticIndex(store.engine, Off())
+    async with client(svc(store, words_only)) as c:
+        found = await search(c, f"{w} {v}")
+    (hit,) = found["results"]
+    assert hit["line"] == f"You: {w} and {v}"  # both words beat the later exchange with one
+
+
+async def test_at_most_limit_chats_come_back(store: Store, index: SemanticIndex) -> None:
+    w = word()
+    for n in range(3):
+        await said(store, f"{w} number {n}")
+    async with client(svc(store, index)) as c:
+        r = await c.get("/conversations/search", params={"q": w, "limit": 2})
+        assert len(r.json()["results"]) == 2
+        assert len((await search(c, w))["results"]) == 3
+
+
+async def test_a_page_a_chat_read_or_a_memory_is_never_found(store: Store, tmp_path: Path) -> None:
+    w = word()
+    stored = OutputStore(
+        tmp_path / "context", tool_inline_chars=2_000, paste_inline_chars=5_000, excerpt_chars=500
+    )
+    index = SemanticIndex(store.engine, ConceptEmbedder(), stored=stored.root)
+    reading = await said(store, "Read me that page", "Done.")
+    token = conversation_var.set(str(reading))
+    try:
+        stored.keep(
+            f"A long page. {'Filler words. ' * 200} {w} is on it.",
+            source="read_page",
+            untrusted=True,
+        )
+    finally:
+        conversation_var.reset(token)
+    memory = Memory(store.engine, tmp_path / "Enzo", index=index)
+    await memory.remember(f"The user calls the gate code {w}", kind="fact")
+    await index.sync()
+    assert await index.find(w, sources={"stored", "memory"}, limit=5, mode="search")
+    async with client(svc(store, index)) as c:
+        assert (await search(c, w))["results"] == []
 
 
 async def test_temporary_chats_and_the_trash_are_never_found(
@@ -138,6 +202,8 @@ def test_the_line_is_the_first_that_holds_a_word_with_who_said_it() -> None:
     )
     assert matching_line("a piece cut from the middle", "middle") == "a piece cut from the middle"
     assert matching_line("", "x") == ""
+    # The word opens a later line.
+    assert matching_line("User: Plans?\nEnzo: Fado tonight.", "fado") == "Enzo: Fado tonight."
 
 
 def test_a_long_line_is_cut_around_the_word() -> None:
