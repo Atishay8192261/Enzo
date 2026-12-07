@@ -100,8 +100,27 @@ def test_a_page_read_stays_cited_in_any_of_those_forms() -> None:
     text = f"See www.read.example/a. Or [it]({paren}), or {MAKER}."
     out = check(text, read)
     assert out.removed == []
-    assert out.text == text  # the full stop is not part of an address
+    # The full stop is not part of an address; the www one opens over https, as it was read.
+    assert out.text == text.replace("www.read", "https://www.read")
     assert out.cited == [www, paren, MAKER]
+
+
+def test_an_address_in_angle_brackets_is_checked_whole() -> None:
+    page = "https://read.example/article"
+    out = check(f"See <{page}.>", {address(page)})
+    assert out.removed == [page + "."]  # the browser opens ".../article.", which was not read
+    assert out.text == "See"
+    kept = check(f"See <{page}.>", {address(page + ".")})
+    assert kept.cited == [page + "."]
+    assert kept.text == f"See <{page}.>"
+
+
+def test_a_line_that_only_looks_like_a_reference_is_checked_link_by_link() -> None:
+    read = "https://read.example/a"
+    out = check(f"[Sources]: {read} and https://unread.example/b", {address(read)})
+    assert out.removed == ["https://unread.example/b"]
+    assert "unread" not in out.text
+    assert out.cited == [read]
 
 
 def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
@@ -329,6 +348,10 @@ async def test_a_direct_start_is_refused_so_the_plan_card_always_comes_first(
         refused = await http.post(
             "/workflows/deep-research/runs", json={"text": f"E-bike X direct; {MOTOR}"}
         )
+        listed = (await http.get("/workflows")).json()["workflows"]
+    # The list never offers the start that would be refused.
+    (research,) = [x for x in listed if x["name"] == "deep-research"]
+    assert research["usage"] == "Ask Enzo for it in the chat: it shows its plan first."
     assert refused.status_code == 422
     assert "shows its plan before it starts" in refused.json()["detail"]
     assert await f.flows.store.recent(100) == before

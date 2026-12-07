@@ -252,7 +252,10 @@ def _plan(w: Workflows, f: Workflow) -> WorkflowOut:
         ],
         steps=[_plan_step(s) for s in f.steps],
         needs=w.needs(f),
-        usage=f"/run {f.name} {parts}".strip(),
+        # One that shows its plan first starts only from the chat (ADR 0066).
+        usage="Ask Enzo for it in the chat: it shows its plan first."
+        if f.confirm
+        else f"/run {f.name} {parts}".strip(),
     )
 
 

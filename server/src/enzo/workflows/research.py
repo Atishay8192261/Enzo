@@ -30,14 +30,18 @@ FOLDER = "Documents/Research"
 UNVERIFIED = "What I could not verify"
 #: A bare address ends before trailing punctuation, as GFM's autolinks do.
 _TAIL = r"[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'\"*_~]"
+_TITLE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
 #: Every way a report can make a link the apps render: a Markdown link (any destination, so
-#: one spelled with entities like ``https&#58;//`` is caught too), a reference definition, a
-#: web address in any case (in <…> or not) and a GFM ``www.`` address.
+#: one spelled with entities like ``https&#58;//`` is caught too), a reference definition (a
+#: line that is only that: anything more makes it prose), an address in <…> (whole, as
+#: CommonMark takes it), a web address in any case and a GFM ``www.`` address.
 LINK = re.compile(
     r"\[(?P<label>[^\[\]\n]*)\]\(\s*<?(?P<url>(?:[^\s()<>]|\([^\s()<>]*\))*)>?"
-    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)"
-    r"|(?m:^ {0,3}\[(?P<ref>[^\[\]\n]+)\]:[ \t]*<?(?P<refurl>[^\s>]*)>?.*$)"
-    rf"|<?(?P<bare>(?i:https?://){_TAIL})>?"
+    rf"(?:\s+{_TITLE})?\s*\)"
+    r"|(?m:^ {0,3}\[(?P<ref>[^\[\]\n]+)\]:[ \t]*<?(?P<refurl>[^\s<>]*)>?"
+    rf"(?:[ \t]+{_TITLE})?[ \t]*$)"
+    r"|<(?P<angle>(?i:https?://)[^\s<>]*)>"
+    rf"|(?P<bare>(?i:https?://){_TAIL})"
     rf"|(?<![\w@./:-])(?P<www>(?i:www\.){_TAIL})"
 )
 #: A number as a fact carries it: 750, 1,899, 3.5 (commas between digits are dropped).
@@ -79,7 +83,8 @@ def check(text: str, read: Collection[str]) -> Checked:
         if url is not None:
             if url not in out.cited:
                 out.cited.append(url)
-            return m.group(0)
+            # A "www." address read only over https: written out, so it opens what was read.
+            return url if m.group("www") and url != _target(m) else m.group(0)
         url = _target(m)
         if url and url not in out.removed:
             out.removed.append(url)
@@ -98,7 +103,7 @@ def _target(m: re.Match[str]) -> str:
     """Where a ``LINK`` match points (a ``www.`` address as the apps open it)."""
     if m.group("www"):
         return "http://" + m.group("www")
-    for name in ("url", "refurl", "bare"):
+    for name in ("url", "refurl", "angle", "bare"):
         if m.group(name) is not None:
             return m.group(name)
     return ""
