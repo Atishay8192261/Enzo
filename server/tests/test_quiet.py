@@ -1,0 +1,188 @@
+"""Quiet hours (EZ-05, ADR 0071): reports make no notification at night; one note when it ends."""
+
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import httpx2
+import pytest
+from fastapi import FastAPI
+
+from enzo.agent.service import typed_zone
+from enzo.brain.models import Message
+from enzo.config import Settings
+from enzo.gateway.app import _quiet, create_app
+from enzo.quiet import QUIET_FILE, QuietError, QuietHours, Window
+from enzo.schedule import Bus, Runner, Schedule, recurrence
+from enzo.store.repository import Store
+
+BERLIN = ZoneInfo("Europe/Berlin")
+
+
+class Notes:
+    """A desktop that records what it was asked to show."""
+
+    def __init__(self) -> None:
+        self.shown: list[tuple[str, str]] = []
+
+    async def __call__(self, title: str, body: str) -> bool:
+        self.shown.append((title, body))
+        return True
+
+
+def berlin(day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, day, hour, minute, tzinfo=BERLIN).astimezone(UTC)
+
+
+def quiet_in(tmp_path: Path, now: list[datetime], user_zone: str | None = "Europe/Berlin"):  # type: ignore[no-untyped-def]
+    notes = Notes()
+
+    async def zone() -> str | None:
+        return user_zone
+
+    return QuietHours(tmp_path, notes, zone, clock=lambda: now[0]), notes
+
+
+def test_a_window_holds_its_hours_also_across_midnight() -> None:
+    night = Window.parse("22:00", "7:30")
+    assert night.words() == "22:00-07:30"
+    assert [night.holds(time(h, m)) for h, m in [(21, 59), (22, 0), (3, 0), (7, 29), (7, 30)]] == [
+        False,
+        True,
+        True,
+        True,
+        False,
+    ]
+    lunch = Window.parse("12:00", "13:00")
+    assert [lunch.holds(time(h)) for h in (11, 12, 13)] == [False, True, False]
+    for start, end in [("22:00", "22:00"), ("25:00", "07:00"), ("10pm", "07:00"), ("", "7:00")]:
+        with pytest.raises(QuietError):
+            Window.parse(start, end)
+
+
+async def test_a_report_at_night_waits_and_one_note_comes_when_the_window_ends(
+    tmp_path: Path,
+) -> None:
+    now = [berlin(7, 23)]
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set("22:00", "07:30")
+    report = quiet.gate()
+    assert await report("Enzo: watch", "The price fell to 40") is False
+    now[0] = berlin(8, 2)
+    assert await report("Enzo: scheduled task", "Backup done") is False
+    assert notes.shown == []  # nothing on the desktop at night
+    assert quiet.read().held == 2
+    assert await quiet.next_due() == berlin(8, 7, 30)  # the gateway stays up for the note
+    now[0] = berlin(8, 7, 29)
+    await quiet.tick(now[0])
+    assert notes.shown == []
+    now[0] = berlin(8, 7, 30)
+    await quiet.tick(now[0])
+    await quiet.tick(now[0])  # once only
+    assert notes.shown == [("Enzo", "While you were away: 2 updates. See the Feed.")]
+    assert quiet.read().held == 0
+    assert await quiet.next_due() is None
+    assert await report("Enzo: watch", "Back in stock") is True  # the day: as usual
+    assert notes.shown[-1] == ("Enzo: watch", "Back in stock")
+
+
+async def test_the_window_is_on_the_users_clock(tmp_path: Path) -> None:
+    """22:30 in Berlin is 21:30 UTC: quiet for a user in Berlin, not for one in London."""
+    now = [berlin(7, 22, 30)]
+    in_berlin, _ = quiet_in(tmp_path / "b", now, "Europe/Berlin")
+    in_london, _ = quiet_in(tmp_path / "l", now, "Europe/London")
+    for quiet in (in_berlin, in_london):
+        quiet.set("22:00", "07:00")
+    assert await in_berlin.quiet_now()
+    assert not await in_london.quiet_now()
+
+
+async def test_without_a_known_zone_the_computers_own_clock_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # local_zone reads /etc/localtime, not TZ: stand in for a computer set to Tokyo.
+    monkeypatch.setattr(recurrence, "local_zone", lambda: ZoneInfo("Asia/Tokyo"))
+    now = [datetime(2026, 12, 7, 14, 0, tzinfo=UTC)]  # 23:00 in Tokyo, 14:00 in UTC
+    quiet, _ = quiet_in(tmp_path, now, None)
+    quiet.set("22:00", "07:00")
+    assert await quiet.quiet_now()
+
+
+async def typed_from(store: Store, where: str, origin: str = "user") -> None:
+    """A user message sent from ``where`` (typed by the user unless ``origin`` says otherwise)."""
+    chat = await store.create_conversation(title="zones")
+    sent = Message.user("hello")
+    context = f"[sent 2026-12-07T10:00:00+00:00; timezone: {where}; device: phone]"
+    typed = sent.model_copy(update={"parts": (*sent.parts, Message.user(context).parts[0])})
+    marked = None if origin == "user" else (0, origin)
+    await store.save_turn(chat, messages=[typed, Message.assistant("ok")], marked=marked)
+
+
+async def test_the_zone_is_the_one_the_user_last_wrote_from(store: Store) -> None:
+    for where in ("Asia/Tokyo", "America/Chicago"):
+        await typed_from(store, where)
+        assert await typed_zone(store) == where
+    await typed_from(store, "Asia/Kolkata", origin="schedule")  # a scheduled run, not the user
+    assert await typed_zone(store) == "America/Chicago"
+
+
+async def test_off_keeps_nothing_waiting_and_a_broken_file_means_no_quiet_hours(
+    tmp_path: Path,
+) -> None:
+    now = [berlin(7, 23)]
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set("22:00", "07:00")
+    await quiet.gate()("Enzo: helper", "Done")
+    assert quiet.off() == 1
+    await quiet.tick(now[0])
+    assert notes.shown == []  # the update is in the Feed; no note for a window that is gone
+    assert await quiet.gate()("Enzo: helper", "Done") is True
+    (tmp_path / QUIET_FILE).write_text("{not json", encoding="utf-8")
+    assert quiet.read().window is None
+    assert await quiet.gate()("Enzo: helper", "Again") is True
+
+
+async def test_a_reminder_set_for_the_night_still_notifies(store: Store, tmp_path: Path) -> None:
+    """The gateway's own wiring: reminders keep the plain notifier, reports get the gate."""
+    await typed_from(store, "Europe/Berlin")
+    now = [berlin(7, 23, 15)]
+    notes = Notes()
+    schedule = Schedule(store.engine)
+    runner = Runner(schedule, Bus(), notify=notes, clock=lambda: now[0])
+    app = FastAPI()
+    reports = _quiet(app, Settings(env="test", config_dir=tmp_path), store, runner, notes)
+    quiet: QuietHours = app.state.quiet
+    quiet.set("22:00", "07:30")
+    made = await schedule.remind(
+        "Take the bread out", at=now[0], timezone="Europe/Berlin", now=now[0] - timedelta(hours=1)
+    )
+    await reports("Enzo: watch", "The price fell")
+    await runner.tick()
+    assert notes.shown == [("Enzo reminder", "Take the bread out")]
+    assert quiet.read().held == 1
+    assert made.id > 0
+    now[0] = berlin(8, 7, 45)
+    await runner.tick()  # the runner drives the note when the window ends
+    assert notes.shown[1:] == [("Enzo", "While you were away: 1 update. See the Feed.")]
+
+
+async def test_the_gateway_shows_sets_and_turns_off_quiet_hours(
+    store: Store, tmp_path: Path
+) -> None:
+    del store  # the database is up for the app
+    app = create_app(Settings(env="test", config_dir=tmp_path))
+    app.state.quiet = QuietHours(tmp_path, Notes(), _none)
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://enzo") as c:
+        assert (await c.get("/quiet")).json() == {"start": None, "end": None, "held": 0}
+        saved = await c.put("/quiet", json={"start": "22:00", "end": "7:30"})
+        assert saved.json() == {"start": "22:00", "end": "07:30", "held": 0}
+        bad = await c.put("/quiet", json={"start": "22:00", "end": "22:00"})
+        assert bad.status_code == 422
+        assert "differ" in bad.json()["detail"]
+        assert (await c.get("/quiet")).json()["start"] == "22:00"
+        assert (await c.delete("/quiet")).json() == {"start": None, "end": None, "held": 0}
+
+
+async def _none() -> str | None:
+    return None

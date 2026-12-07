@@ -15,6 +15,7 @@ import type {
   MediaClient,
   PlaybooksClient,
   ProjectsClient,
+  QuietClient,
   SpendingClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -97,6 +98,7 @@ type Client = ChatClient &
   GoalsClient &
   ProjectsClient &
   SpendingClient &
+  QuietClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
@@ -160,6 +162,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     revokeProject: vi.fn(),
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
+    quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
+    quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({

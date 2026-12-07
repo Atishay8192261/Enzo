@@ -968,6 +968,24 @@ button.link {
 .settings [role="alert"] {
   color: var(--error);
 }
+.quiet-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.quiet-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.quiet-form input {
+  padding: 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+}
 .makers,
 .project-list {
   list-style: none;
