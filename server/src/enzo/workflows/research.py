@@ -12,31 +12,50 @@ its summary, what could not be verified, the sources and where the full report i
 import contextlib
 import json
 import re
+import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
+from enzo.context import conversation_var
 from enzo.library import Library, LibraryError
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore
 from enzo.tools.files import FileToolError
+from enzo.tools.stored import OutputStore, StoredTextError
 from enzo.tools.web import page_name
 from enzo.workflows.store import Run, StepRun
 
 FOLDER = "Documents/Research"
 UNVERIFIED = "What I could not verify"
-#: A Markdown link to a web page, or a bare web address (in <…> or not).
+#: A bare address ends before trailing punctuation, as GFM's autolinks do.
+_TAIL = r"[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'\"*_~]"
+#: Every way a report can make a link the apps render: a Markdown link (any destination, so
+#: one spelled with entities like ``https&#58;//`` is caught too), a reference definition, a
+#: web address in any case (in <…> or not) and a GFM ``www.`` address.
 LINK = re.compile(
-    r"\[(?P<label>[^\[\]\n]*)\]\((?P<url>https?://[^\s()]+)\)|<?(?P<bare>https?://[^\s<>()\[\]]+)>?"
+    r"\[(?P<label>[^\[\]\n]*)\]\(\s*<?(?P<url>(?:[^\s()<>]|\([^\s()<>]*\))*)>?"
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)"
+    r"|(?m:^ {0,3}\[(?P<ref>[^\[\]\n]+)\]:[ \t]*<?(?P<refurl>[^\s>]*)>?.*$)"
+    rf"|<?(?P<bare>(?i:https?://){_TAIL})>?"
+    rf"|(?<![\w@./:-])(?P<www>(?i:www\.){_TAIL})"
 )
 #: A number as a fact carries it: 750, 1,899, 3.5 (commas between digits are dropped).
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+#: The note that ends a result too long for the context (``enzo.tools.stored.pointer``): after
+#: the fenced excerpt, so a page's own text cannot write it.
+POINTER = re.compile(
+    r"\n\[Enzo kept this whole \([^\n]*\) as stored text (s_[0-9a-f]{16});[^\n]*\]\Z"
+)
 
 
 def address(url: str) -> str:
     """A page's address as two links to it compare: no fragment, no trailing slash, the
     scheme and host in lower case."""
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:  # "http://[x": not an address any page has
+        return url.strip()
     path = parts.path.rstrip("/")
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, parts.query, ""))
 
@@ -56,15 +75,17 @@ def check(text: str, read: Collection[str]) -> Checked:
     out = Checked(text="")
 
     def swap(m: re.Match[str]) -> str:
-        url = m.group("url") or m.group("bare")
-        if address(url) in read:
+        url = _known(m, read)
+        if url is not None:
             if url not in out.cited:
                 out.cited.append(url)
             return m.group(0)
-        if url not in out.removed:
+        url = _target(m)
+        if url and url not in out.removed:
             out.removed.append(url)
         label = (m.group("label") or "").strip()
-        return "" if not label or label == page_name(url) else label
+        # The words stay, checked again: "[www.example.org](…)" would become a link itself.
+        return "" if not label or label == page_name(url) else LINK.sub(swap, label)
 
     out.text = LINK.sub(swap, text)
     # A citation taken out may leave "word ." or two spaces behind.
@@ -73,13 +94,30 @@ def check(text: str, read: Collection[str]) -> Checked:
     return out
 
 
+def _target(m: re.Match[str]) -> str:
+    """Where a ``LINK`` match points (a ``www.`` address as the apps open it)."""
+    if m.group("www"):
+        return "http://" + m.group("www")
+    for name in ("url", "refurl", "bare"):
+        if m.group(name) is not None:
+            return m.group(name)
+    return ""
+
+
+def _known(m: re.Match[str], read: Collection[str]) -> str | None:
+    """The link's address if it is a page the run read (a ``www.`` one read over https too)."""
+    url = _target(m)
+    tried = [url, "https://" + m.group("www")] if m.group("www") else [url]
+    return next((u for u in tried if address(u) in read), None)
+
+
 def unseen_numbers(text: str, pages: Mapping[str, str]) -> list[tuple[str, str]]:
     """Each number in a line that cites pages and is on none of them, with its line: the
     sentence may say more than its source."""
     found: list[tuple[str, str]] = []
     for line in text.splitlines():
-        cited = [address(m.group("url") or m.group("bare")) for m in LINK.finditer(line)]
-        cited = [a for a in cited if a in pages]
+        known = [_known(m, pages) for m in LINK.finditer(line)]
+        cited = [address(u) for u in known if u is not None]
         if not cited:
             continue
         words = LINK.sub(" ", line)
@@ -173,10 +211,18 @@ class Research:
     """Finishes a deep-research run: checks its report against the pages its steps read,
     saves it, and gives the chat its summary (``Workflows.finishers``)."""
 
-    def __init__(self, store: Store, helpers: HelperStore, library: Library | None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        helpers: HelperStore,
+        library: Library | None,
+        outputs: OutputStore | None = None,
+    ) -> None:
         self.store = store
         self.helpers = helpers
         self.library = library
+        #: Where a page too long for the context was kept whole (the ledger has its start).
+        self.outputs = outputs
 
     async def __call__(self, run: Run, rows: Sequence[StepRun], written: str | None) -> str | None:
         read = await self.read(rows)
@@ -205,11 +251,25 @@ class Research:
             for call in await self.store.tool_calls(helper.chat_id):
                 if call.tool != "read_page" or call.is_error or call.status != "ok":
                     continue
-                page = _page(call.result)
+                page = self._whole(helper.chat_id, call.result) or _page(call.result)
                 for url in (_argument_url(call.arguments_json), page.get("url")):
                     if isinstance(url, str) and url:
                         found[address(url)] = str(page.get("text") or "")
         return found
+
+    def _whole(self, chat: uuid.UUID, result: str) -> dict[str, object]:
+        """A long read's whole result, kept in the step's chat: its own address and all its
+        text, not only the start the ledger holds. Empty if it was not shortened."""
+        found = POINTER.search(result.rstrip())
+        if found is None or self.outputs is None:
+            return {}
+        token = conversation_var.set(str(chat))
+        try:
+            return _page(self.outputs.text(found.group(1)))
+        except StoredTextError:
+            return {}
+        finally:
+            conversation_var.reset(token)
 
     async def save(self, title: str, text: str, run: Run) -> str | None:
         """Save it as ``Documents/Research/<title>.md`` (or ``<title> (2).md``) and keep it in
@@ -228,6 +288,10 @@ class Research:
                 workspace.create(path, text)
             except FileToolError:
                 continue  # a file is there already
+            chat = run.conversation_id
+            info = await self.store.conversation(chat) if chat is not None else None
+            if info is not None and info.temporary:
+                return path  # in the folder; the Library never finds it (ADR 0065)
             with contextlib.suppress(LibraryError):  # saved, just not listed
                 await self.library.keep(
                     path, origin="delivered", conversation_id=run.conversation_id

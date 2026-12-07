@@ -175,6 +175,11 @@ def workflow_routes(auth: params.Depends) -> APIRouter:
             why = w.needs(flow)
             if why is not None:
                 raise WorkflowRefusedError(why)
+            if flow.confirm:  # its yes is a card in a chat, with the plan on it (ADR 0066)
+                raise WorkflowRefusedError(
+                    f"“{flow.title}” shows its plan before it starts: ask Enzo for it in the "
+                    "chat instead."
+                )
             _ = flow.take_text(text) if text is not None else flow.take(body.inputs or {})
             if chat is None:
                 chat = await w.service.store.create_conversation(title=f"Workflow: {flow.title}")
