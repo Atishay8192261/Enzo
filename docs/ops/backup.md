@@ -1,0 +1,50 @@
+# Backup and restore
+
+Enzo keeps everything on your machine. A backup is one file you can keep somewhere safe (ADR 0068).
+
+## Make a backup
+
+```bash
+enzo backup
+```
+
+- Writes `~/Enzo-backups/enzo-YYYY-MM-DD-HHMM.tar.gz` (only you can read it) and says what is in it and how big.
+- `--to DIR`: put it somewhere else (an external disk, a synced folder).
+- `--keep N`: keep only the newest N backups in that folder. Only files `enzo backup` named are removed.
+- It works while Enzo is running.
+
+**In it:** your chats and everything Enzo remembers (memories, goals, people, reminders and tasks, the Library, Ideas),
+the Enzo folder (`~/Enzo`), long results and pictures kept with chats, your playbooks, About you, your own connectors'
+settings, and what the Feed has shown you.
+
+**Never in it:** API keys, sign-ins, the vault, the browser profile Enzo uses (its cookies). A setting that looks like it
+holds a key is left out, and the backup says so. Sign in to your accounts again after a restore.
+
+The file is not encrypted: it holds your chats in the clear. Keep it somewhere private.
+
+## Restore
+
+```bash
+enzo stop
+```
+
+```bash
+enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
+```
+
+- Quit the apps and run `enzo stop` first: restore refuses while Enzo runs.
+- The whole file is checked before anything changes: every file against its fingerprint, no file outside Enzo's
+  folders, no file added. A changed or damaged backup is refused and nothing changes.
+- On an Enzo that already has chats or memories, it refuses unless you add `--replace`. Then it first backs up what is
+  there and says where.
+- A backup from an older Enzo is brought up to date. One from a newer Enzo is refused: run `enzo update` first.
+- Files in the backup replace the same files here; other files are left alone.
+- Then start Enzo (`enzo`) and sign in again (`/login`, or Accounts on the web).
+
+## Moving to a new computer
+
+1. On the old one: `enzo backup --to /path/to/usb`.
+2. On the new one: install Enzo (one line, see the README), then `enzo restore /path/to/usb/enzo-….tar.gz`.
+3. Start `enzo`: the guided setup signs you in again.
+
+To keep Enzo on an always-on machine instead, see `docs/ops/deploy.md` (`enzo deploy` copies your data over ssh).

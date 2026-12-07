@@ -790,3 +790,16 @@ check the colored diff at phone width.
 - "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
   reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
+
+### Backup and restore (ADR 0068, `docs/ops/backup.md`)
+
+- With some chats, memories and a Library file: `enzo backup`. It names the file in `~/Enzo-backups`, its size and what
+  is in it, and ends "Accounts are not in the backup". `ls -l` shows it as `-rw-------`.
+- `tar tzf` the file: no `vault`, `connections.json`, `setup.json` or `browser/` entry. `zgrep` it for the start of a key
+  you use (`sk-`): nothing.
+- `enzo restore <file>` while Enzo runs: refused ("stop it first"). Quit the apps, `enzo stop`, try again: refused
+  because Enzo has chats; with `--replace` it says where it put a backup of what was there.
+- Start `enzo`: every chat, memory and Library file is back; sign in again with `/login`.
+- New Mac user account (or a second machine): install Enzo, `enzo restore` the file, start `enzo`: the guided setup runs
+  and the old chats are there. File an issue for anything missing.
+
