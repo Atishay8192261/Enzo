@@ -95,6 +95,8 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
 - Commits: one line, Conventional Commits, e.g. `feat(brain): add provider fallback with single retry`.
+- Commit identity: Atishay Jain (`Atishay8192261`), or Enzo using its own authenticated GitHub identity for work it performed. Disable automatic Claude attribution and omit Claude, Codex, and other AI co-author trailers.
+- Cloud and laptop agents claim work and post verification evidence in [the shared handoff](https://github.com/Atishay8192261/Enzo/issues/129).
 - Every change lands through a PR that fills `.github/pull_request_template.md`. CI must be green.
 - Merge method: rebase-merge. Delete the branch after merge.
 - Standing permission from Atishay: merge your own PRs once CI is green.
