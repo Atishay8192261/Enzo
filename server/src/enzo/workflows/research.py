@@ -18,6 +18,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
+from markdown_it import MarkdownIt
+
 from enzo.context import conversation_var
 from enzo.library import Library, LibraryError
 from enzo.store.repository import Store
@@ -36,9 +38,9 @@ _TITLE = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))"
 #: one spelled with entities like ``https&#58;//`` is caught too), a reference definition (a
 #: line that is only that: anything more makes it prose), an address in <…> (whole, as
 #: CommonMark takes it), a web address in any case and a GFM ``www.`` address (the web app
-#: links one after anything but a letter or digit, "_" included).
+#: links one after anything but a letter or digit, "_" and "@" included).
 #: A match is only where checking starts: ``check`` writes every link it keeps out again in one
-#: plain form and makes the text between them unable to form a link (``_inert``).
+#: plain form and makes the text between them unable to form a link (``_LINKING``).
 LINK = re.compile(
     r"\[(?P<label>[^\[\]\n]*)\]\(\s*<?(?P<url>(?:[^\s()<>]|\([^\s()<>]*\))*)>?"
     rf"(?:\s+{_TITLE})?\s*\)"
@@ -99,12 +101,19 @@ def check(text: str, read: Collection[str]) -> Checked:
         # The words stay, checked again: "[www.example.org](…)" would become a link itself.
         return "" if not label or label == page_name(url) else LINK.sub(swap, label)
 
-    # Until no address is left in the text: taking one out may join the words around it
-    # into another ("ww" + a citation + "w.example.org"), and so may tidying the spaces.
-    free = re.sub(f"[{_HOLD}]", "", text)
-    while LINK.search(free := _tidy(_spelled_out(free))):
-        free = LINK.sub(swap, free)
-    free = _escaped(_LINKING, free)
+    def checked(part: str, prose: bool) -> str:
+        # Until no address is left: taking one out may join the words around it into another
+        # ("ww" + a citation + "w.example.org"), and so may tidying the spaces.
+        tidy = _tidy if prose else (lambda t: t)
+        while LINK.search(part := tidy(_spelled_out(part))):
+            part = LINK.sub(swap, part)
+        return _escaped(_LINKING, part) if prose else part
+
+    # Code keeps its spaces and gets no escapes, which would show in it. Its addresses are
+    # still checked: taking a link out can turn the line after it into code or out of it.
+    free = "".join(
+        checked(part, kind == "prose") for kind, part in _parts(re.sub(f"[{_HOLD}]", "", text))
+    ).rstrip(" \t")
     # A "\\" the model put before a link would make it plain text: it is shown as typed instead.
     out.text = re.sub(
         rf"((?<!\\)(?:\\\\)*\\)?{_HOLD[0]}(\d+){_HOLD[1]}",
@@ -114,10 +123,40 @@ def check(text: str, read: Collection[str]) -> Checked:
     return out
 
 
+#: An inline code span: a run of backticks to the next run as long, within one paragraph.
+_CODE_SPAN = re.compile(r"(?<![\\`])(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.S)
+
+
+def _parts(text: str) -> list[tuple[str, str]]:
+    """``text`` cut into code blocks ("block", as CommonMark finds them), inline code spans
+    ("code") and everything else ("prose"), in order."""
+    blocks: set[int] = set()
+    for token in MarkdownIt("commonmark").parse(text):
+        if token.type in ("fence", "code_block") and token.map:
+            blocks.update(range(*token.map))
+    runs: list[tuple[bool, str]] = []
+    for i, line in enumerate(text.splitlines(keepends=True)):
+        if runs and runs[-1][0] == (i in blocks):
+            runs[-1] = (runs[-1][0], runs[-1][1] + line)
+        else:
+            runs.append((i in blocks, line))
+    parts: list[tuple[str, str]] = []
+    for block, run in runs:
+        if block:
+            parts.append(("block", run))
+            continue
+        at = 0
+        for span in _CODE_SPAN.finditer(run):
+            parts += [("prose", run[at : span.start()]), ("code", span.group(0))]
+            at = span.end()
+        parts.append(("prose", run[at:]))
+    return parts
+
+
 def _tidy(text: str) -> str:
     """No "word ." or two spaces, which a citation taken out may leave behind."""
     text = re.sub(r"[ \t]+([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", text))
-    return re.sub(r"(?m)[ \t]+$", "", text)
+    return re.sub(r"[ \t]+(?=\n)", "", text)
 
 
 #: A run of address characters, some spelled as entities or backslash escapes.
@@ -143,7 +182,8 @@ def _address_char(e: re.Match[str]) -> str | None:
 
 #: Marks where a kept link goes back once the text around it is made inert (private use).
 _HOLD = "\ue000\ue001"
-_SCHEME = r"<(?=[A-Za-z][A-Za-z0-9+.-]{1,31}:)"
+#: An autolink's "<", but a mail link's: it opens no page, and the web app keeps it working.
+_SCHEME = r"<(?![Mm][Aa][Ii][Ll][Tt][Oo]:)(?=[A-Za-z][A-Za-z0-9+.-]{1,31}:)"
 #: What lets text form a link once the links checked are out of it: a "]" that closes a link's
 #: words ("](") or a reference definition's label ("]:"), and a "<" that opens an autolink.
 _LINKING = re.compile(rf"(?<!\\)((?:\\\\)*)(\](?=[(:])|{_SCHEME})")
@@ -164,7 +204,8 @@ def _written(m: re.Match[str], url: str) -> str:
     if m.group("ref") is not None and not _ADDRESS.search(_spelled_out(m.group("ref"))):
         # (A label that is itself an address would show as one if the line is not a definition.)
         indent = m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip(" "))]
-        return f"{indent}[{_words(m.group('ref'))}]: {_destination(url)}"
+        # In <…>: the address ends where it was checked, whatever follows (code may, untouched).
+        return f"{indent}[{_words(m.group('ref'))}]: {_destination(url, angled=True)}"
     return f"<{url}>"  # an autolink: its text is its address, nothing decoded or extended
 
 
@@ -173,9 +214,9 @@ def _words(text: str) -> str:
     return _escaped(_WORDS, text)
 
 
-def _destination(url: str) -> str:
+def _destination(url: str, *, angled: bool = False) -> str:
     """``url`` as a link destination the renderer reads back unchanged."""
-    if re.fullmatch(r"[^\s()<>\\&]+", url):
+    if not angled and re.fullmatch(r"[^\s()<>\\&]+", url):
         return url
     return "<" + re.sub(r"[\\&<>]", lambda c: "\\" + c.group(0), url) + ">"
 

@@ -163,6 +163,8 @@ READ = "https://example.com/article"
         (f"\\[see https://evil.example/x]({READ}) and \\<{READ}>.>", READ),  # "\\" before it
         (f"[see https://evil.example/x `a]({READ}) b`", READ),  # code comes before links
         (f"Text\n[www.evil.example]: {READ}", READ),  # not a definition inside a paragraph
+        # Code right after a definition: the kept destination must end where it was checked.
+        (f"[ref]: {READ}>`a`\n\n[ref]", READ),
     ],
 )
 def test_the_rendered_report_links_only_to_pages_read(text: str, read: str) -> None:
@@ -189,8 +191,8 @@ def test_words_around_links_keep_how_they_read() -> None:
     # "\\]" is a plain "\" then a "]" that would close a link's words: it gets its own escape;
     # an already plain "\]" is left as it is.
     out = check(r"Use x[1] (see below): a <b> c, \](ok) \\](no) <mailto:x@y.z>.", set())
-    assert out.text == r"Use x[1] (see below): a <b> c, \](ok) \\\](no) \<mailto:x@y.z>."
-    assert hrefs(out.text) == []
+    assert out.text == r"Use x[1] (see below): a <b> c, \](ok) \\\](no) <mailto:x@y.z>."
+    assert hrefs(out.text) == ["mailto:x@y.z"]  # a mail link is no source: it stays
 
 
 def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
@@ -358,9 +360,9 @@ async def test_every_citation_in_the_report_is_a_page_the_run_read(
     assert "- It costs $1,799.\n" in result  # the claim stays, without its false source
     unverified = result.split("## What I could not verify")[1].split("## Sources")[0]
     assert "- Range on hills." in unverified
-    assert "taken out: shop.example/ebike-x" in unverified
-    assert "taken out: journal.example/study-42" in unverified
-    assert "taken out: review.example/gone" in unverified  # a failed read is no source
+    assert "taken out: `shop.example/ebike-x`" in unverified
+    assert "taken out: `journal.example/study-42`" in unverified
+    assert "taken out: `review.example/gone`" in unverified  # a failed read is no source
     assert "- “It weighs 28 kg.”: 28 is not on the page it cites." in unverified
     sources = result.split("## Sources\n")[1].split("\n\n")[0]
     assert sources == (f"- [maker.example/ebike-x]({MAKER})\n- [review.example/hills]({REVIEW})")
@@ -391,7 +393,7 @@ async def test_a_page_too_long_for_the_context_still_counts_whole(
     result = run.result or ""
     assert f"[review.example/hills]({REVIEW})" in result  # read as MOVED, landed here
     unverified = result.split("## What I could not verify")[1].split("## Sources")[0]
-    assert "taken out: review.example/hills" not in unverified
+    assert "taken out: `review.example/hills`" not in unverified
     assert "15 is not" not in unverified
     assert "750 is not" not in unverified
     assert "- “It weighs 28 kg.”: 28 is not on the page it cites." in unverified
@@ -593,3 +595,22 @@ async def test_a_report_never_takes_a_hidden_library_files_place(
     ended = await f.ended((await start(f, chat, topic)).id)
     assert (ended.result or "").endswith(f"The full report: Documents/Research/{topic} (2).md")
     assert not old.exists()
+
+
+def test_code_keeps_its_text_exactly() -> None:
+    """Code shows its characters as they are: no escapes, spacing and indentation kept."""
+    text = (
+        "Check `if rows[0]:` and `a  <b>`.\n\n"
+        "```python\n"
+        "def f(x):\n"
+        "    return x[0]  # <first>\n"
+        "```\n\n"
+        "    indented = [1, 2]  \n"
+    )
+    assert check(text, set()).text == text.rstrip(" \t")
+
+
+def test_an_address_in_code_is_still_checked() -> None:
+    out = check(f"Run `curl {INVENTED}` now.", set())
+    assert INVENTED not in out.text
+    assert hrefs(out.text) == []
