@@ -7,16 +7,19 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from markdown_it import MarkdownIt
 
 from enzo.brain import Message
 from enzo.library import Library
 from enzo.store.repository import Store
 from enzo.tools import web as w
+from enzo.tools.stored import OutputStore
 from enzo.workflows import Run
 from enzo.workflows.builtin import DEEP_RESEARCH
 from enzo.workflows.research import Research, address, check, report, summary
 from tests.subagents.fakes import call, calls, drain
 from tests.workflows.fakes import Flows, flows
+from tests.workflows.test_routes import client
 
 MAKER = "https://maker.example/ebike-x"
 REVIEW = "https://review.example/hills"
@@ -55,6 +58,50 @@ def test_only_links_to_pages_read_stay_and_the_rest_are_listed() -> None:
         f"The motor is 750 W. [maker.example/ebike-x]({MAKER})\n"
         "A study found more.\nSee the shop's page or or."
     )
+
+
+def hrefs(markdown: str) -> list[str]:
+    """Every link a CommonMark renderer makes of ``markdown`` (the apps' own rules, less GFM's
+    ``www.`` addresses, which are checked by text)."""
+    found: list[str] = []
+    for token in MarkdownIt("commonmark").parse(markdown):
+        found += [str(c.attrs["href"]) for c in token.children or () if c.type == "link_open"]
+    return found
+
+
+EVIL = "evil.example/study"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"See www.{EVIL} for details.",  # GFM makes it a link
+        f"See HTTPS://{EVIL.upper()}.",  # any case is a web address
+        f"[the study](https&#58;//{EVIL})",  # the renderer decodes the entity
+        f'[the study](https://{EVIL} "a title")',
+        f"[the study](<https://{EVIL}>)",
+        f"[the study][1]\n\n[1]: https://{EVIL}",
+        f"[the study][1]\n\n  [1]: <https&#58;//{EVIL}> 'title'",
+        f"[www.{EVIL}](https://{EVIL})",  # the words would become a link themselves
+        f"<https://{EVIL}>",
+    ],
+)
+def test_every_link_form_the_apps_render_is_checked(text: str) -> None:
+    out = check(text, {address(MAKER)})
+    assert out.removed, out
+    assert hrefs(out.text) == []
+    assert "www." not in out.text
+    assert "evil" not in out.text.casefold().replace("the study", "")
+
+
+def test_a_page_read_stays_cited_in_any_of_those_forms() -> None:
+    www, paren = "https://www.read.example/a", "https://read.example/a_(b)"
+    read = {address(www), address(paren), address(MAKER)}
+    text = f"See www.read.example/a. Or [it]({paren}), or {MAKER}."
+    out = check(text, read)
+    assert out.removed == []
+    assert out.text == text  # the full stop is not part of an address
+    assert out.cited == [www, paren, MAKER]
 
 
 def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
@@ -179,14 +226,20 @@ def researched(topic: str) -> dict[str, list[Message]]:
     }
 
 
-async def rig(store: Store, tmp_path: Path, routes: dict[str, list[Message]]) -> tuple[Flows, Web]:
+async def rig(
+    store: Store,
+    tmp_path: Path,
+    routes: dict[str, list[Message]],
+    outputs: OutputStore | None = None,
+) -> tuple[Flows, Web]:
     f = flows(store, routes, catalog=(DEEP_RESEARCH,))
+    f.rig.service.registry.retain = outputs
     web = Web()
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(web), follow_redirects=False)
     for t in w.web_tools(tavily_key=lambda: None, http=http):
         f.rig.service.registry.register(t)
     library = Library(store.engine, tmp_path)
-    f.flows.finishers[DEEP_RESEARCH.name] = Research(store, f.rig.helpers.store, library)
+    f.flows.finishers[DEEP_RESEARCH.name] = Research(store, f.rig.helpers.store, library, outputs)
     return f, web
 
 
@@ -234,6 +287,54 @@ async def test_every_citation_in_the_report_is_a_page_the_run_read(
     assert sorted(web.asked) == sorted([w.TAVILY_SEARCH, MAKER, MOVED, REVIEW, GONE])
 
 
+async def test_a_page_too_long_for_the_context_still_counts_whole(
+    store: Store, tmp_path: Path
+) -> None:
+    """The ledger keeps only a long read's start: its address after a redirect and the numbers
+    further down come from the copy kept whole (ADR 0024)."""
+    outputs = OutputStore(
+        tmp_path / "stored", tool_inline_chars=60, paste_inline_chars=10_000, excerpt_chars=30
+    )
+    topic = "E-bike X long pages"
+    f, _web = await rig(store, tmp_path, researched(topic), outputs)
+    chat = await store.create_conversation()
+    run = await f.ended((await start(f, chat, topic)).id)
+    result = run.result or ""
+    assert f"[review.example/hills]({REVIEW})" in result  # read as MOVED, landed here
+    unverified = result.split("## What I could not verify")[1].split("## Sources")[0]
+    assert "taken out: review.example/hills" not in unverified
+    assert "15 is not" not in unverified
+    assert "750 is not" not in unverified
+    assert "- “It weighs 28 kg.”: 28 is not on the page it cites." in unverified
+
+
+async def test_research_from_a_temporary_chat_never_joins_the_library(
+    store: Store, tmp_path: Path
+) -> None:
+    topic = "E-bike X temporary"
+    f, _web = await rig(store, tmp_path, researched(topic))
+    chat = await store.create_conversation(temporary=True)
+    run = await f.ended((await start(f, chat, topic)).id)
+    saved = (run.result or "").rsplit("The full report: ", 1)[1]
+    assert (tmp_path / saved).is_file()  # the user still gets the file
+    assert saved.casefold() not in await Library(store.engine, tmp_path).paths()
+
+
+async def test_a_direct_start_is_refused_so_the_plan_card_always_comes_first(
+    store: Store, tmp_path: Path
+) -> None:
+    f, web = await rig(store, tmp_path, researched("E-bike X direct"))
+    before = await f.flows.store.recent(100)
+    async with client(f) as http:
+        refused = await http.post(
+            "/workflows/deep-research/runs", json={"text": f"E-bike X direct; {MOTOR}"}
+        )
+    assert refused.status_code == 422
+    assert "shows its plan before it starts" in refused.json()["detail"]
+    assert await f.flows.store.recent(100) == before
+    assert web.asked == []
+
+
 async def test_the_plan_card_shows_before_any_search_and_a_yes_starts_the_run(
     store: Store, tmp_path: Path
 ) -> None:
@@ -258,7 +359,7 @@ async def test_the_plan_card_shows_before_any_search_and_a_yes_starts_the_run(
     await drain(await f.rig.service.send(chat, ask))
     (card,) = await f.rig.service.pending_approvals(chat)
     assert card.summary == (
-        f"Start “Deep research” on “{topic}”: 2 questions, reading up to 8 web pages. It works "
+        f"Start “Deep research” on “{topic}”: 2 questions, reading about 8 web pages. It works "
         "in the background for a few minutes on your model account; the cost shows in /usage."
     )
     # The yes covers exactly these questions, tidied: split, trimmed, without repeats.

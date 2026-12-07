@@ -80,7 +80,7 @@ def plan_words(flow: Workflow, inputs: dict[str, str | list[str]]) -> str:
     return (
         f"Start “{flow.title}” on “{topic}”"
         + (f": {', '.join(dict.fromkeys(parts))}" if parts else "")
-        + (f", reading up to {PAGES_PER_ITEM * items} web pages" if reads else "")
+        + (f", reading about {PAGES_PER_ITEM * items} web pages" if reads else "")
         + ". It works in the background for a few minutes on your model account; "
         "the cost shows in /usage."
     )

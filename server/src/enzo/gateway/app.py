@@ -490,7 +490,9 @@ def _workflows(
     Needs the Library (``_surfaces``) for research reports."""
     flows = Workflows(helpers, WorkflowStore(store.engine), bus, BUILT_IN, notify=notify)
     # A deep-research report cites only pages its steps read, checked in code (ADR 0066).
-    flows.finishers[DEEP_RESEARCH.name] = Research(store, helpers.store, helpers.service.library)
+    flows.finishers[DEEP_RESEARCH.name] = Research(
+        store, helpers.store, helpers.service.library, helpers.service.outputs
+    )
     for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows

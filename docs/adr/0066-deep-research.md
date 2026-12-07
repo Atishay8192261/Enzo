@@ -22,7 +22,7 @@ nobody read, or one that does not say what it claims.
    I could not verify". Version 1, fingerprint pinned like the other built-ins.
 2. **The plan card comes before any search.** A workflow can now `confirm`: `run_workflow` then prepares the call
    (inputs tidied and pinned, so the yes covers exactly these questions) and asks, every time (`always_asks`), with
-   one line: topic, number of questions, "up to N web pages", "a few minutes", and that the cost shows in `/usage`.
+   one line: topic, number of questions, "about N web pages" (a target the brief sets, not a hard cap: see Not done), "a few minutes", and that the cost shows in `/usage`.
    A no starts nothing. No dollar estimate: each step is routed on its own and Enzo cannot stand behind a number;
    the helper token cap (`ENZO_HELPER_TOKENS`) bounds each step.
 3. **Citations are checked in code, not by a model** (`enzo.workflows.research`). After the writer, a finisher reads
@@ -58,6 +58,9 @@ nobody read, or one that does not say what it claims.
 - **Page-by-page progress** ("Reading 6 of 14 pages"): the chat shows the run's start, waits and end; `/runs` shows
   its steps.
 - **A cost estimate in dollars** (decision 2).
+- **A hard cap on pages per question.** The brief asks for at most 4 and the card says "about"; `max_steps` bounds
+  model replies, not tool calls. A real cap needs a per-tool limit stored with each step's helper (a migration) and
+  counted at dispatch across resumes.
 
 ## Consequences
 

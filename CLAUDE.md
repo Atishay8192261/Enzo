@@ -517,6 +517,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   pages `read_page` read in the steps' ledgers (`Research.read`) and flags numbers no cited page has. New `Workflow` /
   `Input` fields stay out of `spec()` at their default, or every pinned fingerprint changes. `Flows.ended` returns the
   run as it was when its status matched: re-read it for a result kept after closing.
+  The link check covers every form the apps render (`www.`, any-case schemes, entity-encoded and reference
+  destinations; tests use markdown-it as the oracle); a long read is checked from its stored whole copy (`POINTER`).
+  A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
