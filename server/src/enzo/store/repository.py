@@ -769,6 +769,26 @@ class Store:
                     saves.append((at, role == "user"))
             return saves
 
+    async def message_times(self, conversation_id: uuid.UUID) -> list[datetime]:
+        """When each message was saved, in order (a turn's messages share one time)."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(MessageRow.created_at)
+                .where(MessageRow.conversation_id == conversation_id)
+                .order_by(MessageRow.seq)
+            )
+            return list(rows)
+
+    async def approvals(self, conversation_id: uuid.UUID) -> list[ApprovalRow]:
+        """Every approval asked or given in this chat, oldest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(ApprovalRow)
+                .where(ApprovalRow.conversation_id == conversation_id)
+                .order_by(ApprovalRow.requested_at)
+            )
+            return list(rows)
+
     async def compactions(self, conversation_id: uuid.UUID) -> list[Compaction]:
         """Every summary of this chat's older turns, oldest first; the last one applies."""
         async with self._sessions() as session:

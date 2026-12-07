@@ -1,0 +1,288 @@
+"""A chat as Markdown (EZ-03, ADR 0069): what the person saw, in order, nothing for the model."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from enzo.agent import export
+from enzo.agent.delivery import FileOut
+from enzo.brain import Message, ToolCall
+from enzo.brain.fake import ScriptedBrain
+from enzo.brain.models import ImagePart, TextPart, ToolResult
+from enzo.library import Library
+from enzo.store.repository import Store
+from enzo.tools.cards import Card, CardItem
+from tests.gateway.test_api import client, events, new_conversation
+from tests.library.test_library import call, folder, service, tagged
+
+__all__ = ["folder"]  # the fixture, shared with the Library tests
+
+KEY = "sk-" + "0" * 24
+CONTEXT = "[sent Mon 7 Dec 2026 09:00; timezone: Europe/London; device: terminal]"
+LONDON = ZoneInfo("Europe/London")
+AT = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+
+
+def _call(cid: str, name: str, **args: object) -> ToolCall:
+    return ToolCall(id=cid, name=name, arguments_json=json.dumps(args))
+
+
+def _result(cid: str, name: str, content: str = "{}", *, error: str | None = None) -> ToolResult:
+    if error:
+        return ToolResult(
+            call_id=cid, name=name, content=json.dumps({"error": error}), is_error=True
+        )
+    return ToolResult(call_id=cid, name=name, content=content)
+
+
+def _labels(c: ToolCall) -> str:
+    return {"web_search": "Searched the web for ferries", "delete_file": "Deleting old.md"}.get(
+        c.name, c.name
+    )
+
+
+def the_chat() -> str:
+    """A chat with text, a step, a picture, a declined approval, a file, a card and a key."""
+    history = [
+        Message(
+            role="user",
+            parts=(
+                TextPart(text=f"Plan Lisbon. My key is {KEY} oops"),
+                ImagePart(id="img_" + "a" * 16, media_type="image/png", width=10, height=10),
+                TextPart(text=CONTEXT),
+                TextPart(text="[memory] likes window seats"),
+            ),
+        ),
+        Message.assistant(tool_calls=(_call("c1", "web_search", query="secret query words"),)),
+        Message.tool(_result("c1", "web_search", "RAW RESULT TEXT")),
+        Message.assistant("Here is the plan."),
+        Message(role="user", parts=(TextPart(text="Delete old.md"), TextPart(text=CONTEXT))),
+        Message.assistant(tool_calls=(_call("c2", "delete_file", path="old.md"),)),
+        Message.tool(_result("c2", "delete_file", error="declined")),
+        Message.assistant("Okay, I kept it."),
+    ]
+    plan = FileOut(
+        path="Trips/lisbon plan.md",
+        name="lisbon plan.md",
+        location="~/Enzo/Trips/lisbon plan.md",
+        bytes=10,
+        media_type="text/markdown",
+    )
+    card = Card(
+        kind="products",
+        title="Ferries",
+        items=[
+            CardItem(
+                title="Morning ferry",
+                price="€12",
+                source="https://ferry.example/a",
+                site="ferry.example/a",
+                detail="Leaves 08:00",
+            )
+        ],
+    )
+    return export.chat_markdown(
+        title="Lisbon trip",
+        history=history,
+        times=[AT] * len(history),
+        origins={},
+        label=_labels,
+        decisions={"c2": export.Decision(approved=False, summary="Delete old.md")},
+        files={3: [plan]},
+        cards={3: [card]},
+        zone=LONDON,
+        now=AT,
+    )
+
+
+def test_the_export_holds_what_the_person_saw_in_order() -> None:
+    text = the_chat()
+    order = [
+        "# Lisbon trip",
+        "**You** · 7 Dec 2026, 09:00",
+        "Plan Lisbon.",
+        "_(1 picture attached)_",
+        "**Enzo**",
+        "- Searched the web for ferries",
+        "Here is the plan.",
+        "- File: [lisbon plan.md](<../Trips/lisbon%20plan.md>)",
+        "**Ferries**",
+        "- Morning ferry: €12, [ferry.example/a](<https://ferry.example/a>)",
+        "  Leaves 08:00",
+        "Delete old.md",
+        "- Declined: Delete old.md",
+        "Okay, I kept it.",
+    ]
+    at = [text.index(line) for line in order]
+    assert at == sorted(at), text
+    assert "Deleting old.md" not in text  # a declined step never ran: no step line
+
+
+def test_a_link_target_cannot_break_out_of_its_brackets() -> None:
+    odd = FileOut(path="a>b <x>.md", name="a>b.md", location="~", bytes=1, media_type="text/plain")
+    text = export.chat_markdown(
+        title="t",
+        history=[Message.user("go"), Message.assistant("ok")],
+        times=[],
+        origins={},
+        label=lambda _c: "",
+        decisions={},
+        files={1: [odd]},
+        cards={},
+        zone=LONDON,
+        now=AT,
+    )
+    assert "(<../a%3Eb%20%3Cx%3E.md>)" in text
+
+
+def test_nothing_for_the_model_and_no_key_leaves_in_it() -> None:
+    text = the_chat()
+    for never in ("[sent", "timezone:", "[memory]", "window seats", "secret query", "RAW RESULT"):
+        assert never not in text, never
+    assert KEY not in text
+    assert "[redacted]" in text
+
+
+def test_steps_word_how_they_went_and_session_approvals() -> None:
+    history = [
+        Message.user("go"),
+        Message.assistant(
+            tool_calls=(
+                _call("a", "web_search"),
+                _call("b", "web_search"),
+                _call("c", "web_search"),
+                _call("d", "web_search"),
+            )
+        ),
+        Message.tool(
+            _result("a", "web_search", error="timeout"),
+            _result("b", "web_search", error="stopped"),
+            _result("c", "web_search", error="not_run"),
+            _result("d", "web_search"),
+        ),
+    ]
+    text = export.chat_markdown(
+        title="t",
+        history=history,
+        times=[],
+        origins={},
+        label=lambda _c: "Searching",
+        decisions={
+            "d": export.Decision(approved=True, summary="Run pytest", scope="rule"),
+        },
+        files={},
+        cards={},
+        zone=LONDON,
+        now=AT,
+    )
+    assert "- Searching · failed\n- Searching · stopped\n- Searching · not run\n" in text
+    assert "- Approved for this session: Run pytest\n- Searching\n" in text
+
+
+def test_runs_enzo_started_are_named_and_handoffs_left_out() -> None:
+    history = [
+        Message.user("check the oven price"),
+        Message.assistant("It is £300."),
+        Message.user("REPORTS FOR ENZO"),
+        Message.assistant("Done."),
+    ]
+    text = export.chat_markdown(
+        title="t",
+        history=history,
+        times=[],
+        origins={0: "schedule", 2: "handoff"},
+        label=lambda _c: "",
+        decisions={},
+        files={},
+        cards={},
+        zone=LONDON,
+        now=AT,
+    )
+    assert "**Scheduled run**\n\ncheck the oven price" in text
+    assert "REPORTS FOR ENZO" not in text
+    assert "**You**" not in text
+
+
+def test_a_title_with_new_lines_stays_one_heading() -> None:
+    text = export.chat_markdown(
+        title="a\n# injected",
+        history=[Message.user("hi")],
+        times=[],
+        origins={},
+        label=lambda _c: "",
+        decisions={},
+        files={},
+        cards={},
+        zone=LONDON,
+        now=AT,
+    )
+    assert text.startswith("# a # injected\n")
+    assert export.file_name("Trip / plan\n", AT) == "Trip / plan 2026-12-07.md"
+
+
+async def test_export_saves_in_exports_keeps_in_the_library_and_downloads(
+    store: Store, folder: Path
+) -> None:
+    sheet = tagged(folder, "budget.csv")
+    brain = ScriptedBrain(
+        [
+            Message(
+                role="assistant",
+                parts=(
+                    call("e_sheet", "create_sheet", path=sheet, columns=["Item"], rows=[["Hotel"]]),
+                ),
+            ),
+            Message.assistant("Your budget is ready."),
+        ]
+    )
+    async with client(service(store, brain, folder)) as c:
+        cid = await new_conversation(c)
+        words = f"make my budget, key {KEY}"
+        r = await c.post(f"/conversations/{cid}/turns", json={"message": words})
+        assert events(r.text)[-1][1]["stop"] == "final_answer"
+
+        made = await c.post(f"/conversations/{cid}/export", json={"timezone": "Europe/London"})
+        assert made.status_code == 201
+        out = made.json()
+        assert out["path"].startswith("Exports/make my budget, key ")
+        assert out["path"].endswith(".md")
+        text = (folder / out["path"]).read_text()
+        assert text.index("make my budget") < text.index("Your budget is ready.")
+        assert f"- File: [budget.csv](<../{sheet}>)" in text
+        assert KEY not in text
+        assert "[sent" not in text
+
+        # It opens like any file, and it is in the Library with its chat.
+        got = await c.get(f"/files/{out['path']}")
+        assert got.status_code == 200
+        assert got.text == text
+        listed = (await c.get("/library", params={"q": "budget"})).json()["items"]
+        [item] = [i for i in listed if i["path"] == out["path"]]
+        assert item["conversation_id"] == cid
+
+        # A second export is a second file, never over the first.
+        again = (await c.post(f"/conversations/{cid}/export", json={})).json()
+        assert again["path"] != out["path"]
+
+
+async def test_an_empty_or_unknown_chat_is_refused(store: Store, folder: Path) -> None:
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        cid = await new_conversation(c)
+        assert (await c.post(f"/conversations/{cid}/export", json={})).status_code == 409
+        missing = "00000000-0000-0000-0000-000000000000"
+        assert (await c.post(f"/conversations/{missing}/export", json={})).status_code == 404
+    assert not (folder / export.FOLDER).exists()
+
+
+async def test_a_temporary_chats_export_is_not_kept_in_the_library(
+    store: Store, folder: Path
+) -> None:
+    brain = ScriptedBrain([Message.assistant("Sure.")])
+    async with client(service(store, brain, folder)) as c:
+        cid = await new_conversation(c, kind="main", temporary=True)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "a passing thought"})
+        out = (await c.post(f"/conversations/{cid}/export", json={})).json()
+        assert (folder / out["path"]).is_file()
+    paths = {i.path for i in await Library(store.engine, folder).items()}
+    assert out["path"] not in paths
