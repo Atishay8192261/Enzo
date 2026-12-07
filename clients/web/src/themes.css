@@ -1,0 +1,252 @@
+/* Enzo's looks (ADR 0067): colour themes on [data-theme], typeface sets on [data-type].
+ * The tokens are the only place colours live; App.css reads them. A theme preview is any
+ * element with data-theme set: it shows that theme's real colours. Contrast is checked by
+ * src/appearance.test.ts (text and links at least 4.5:1). */
+
+@import "@fontsource-variable/newsreader/opsz.css";
+@import "@fontsource-variable/instrument-sans/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
+@import "@fontsource-variable/geist/index.css";
+@import "@fontsource-variable/geist-mono/index.css";
+@import "@fontsource-variable/archivo/index.css";
+@import "@fontsource-variable/fraunces/index.css";
+@import "@fontsource-variable/hanken-grotesk/index.css";
+
+/* ---------- colour themes ---------- */
+
+/* Before the app sets one (and if it never does): Paper, or Night in a dark system. */
+:root,
+[data-theme="paper"] {
+  --bg: #f6f2ea;
+  --surface: #fffdf8;
+  --surface-2: #ece6d9;
+  --fg: #1b1814;
+  --muted: #655d52;
+  --line: #ddd4c3;
+  --accent: #b8321d;
+  --accent-soft: #f6e0d7;
+  --accent-fg: #ffffff;
+}
+[data-theme="linen"] {
+  --bg: #eee4d2;
+  --surface: #f8f1e4;
+  --surface-2: #e2d5bd;
+  --fg: #2d2318;
+  --muted: #6b5a45;
+  --line: #d3c3a7;
+  --accent: #8e4219;
+  --accent-soft: #ecd3bf;
+  --accent-fg: #ffffff;
+}
+[data-theme="sage"] {
+  --bg: #e7ece2;
+  --surface: #f5f7f1;
+  --surface-2: #d9e0cf;
+  --fg: #1a281e;
+  --muted: #56655a;
+  --line: #c9d3bf;
+  --accent: #2b6541;
+  --accent-soft: #d2e3d3;
+  --accent-fg: #ffffff;
+}
+[data-theme="rose"] {
+  --bg: #f5e2da;
+  --surface: #fbf1ec;
+  --surface-2: #edd0c4;
+  --fg: #2b1a1a;
+  --muted: #75564f;
+  --line: #e4c2b5;
+  --accent: #1f3fd1;
+  --accent-soft: #dde2fa;
+  --accent-fg: #ffffff;
+}
+[data-theme="mist"] {
+  --bg: #e7ecf2;
+  --surface: #f6f8fb;
+  --surface-2: #d8e0e9;
+  --fg: #132030;
+  --muted: #536173;
+  --line: #c9d3de;
+  --accent: #1f4fd8;
+  --accent-soft: #dae4fc;
+  --accent-fg: #ffffff;
+}
+[data-theme="bone"] {
+  --bg: #e7e4da;
+  --surface: #f3f1ea;
+  --surface-2: #d9d5c8;
+  --fg: #151515;
+  --muted: #5d5b54;
+  --line: #c6c1b3;
+  --accent: #a8380a;
+  --accent-soft: #f6d6c6;
+  --accent-fg: #ffffff;
+}
+[data-theme="plum"] {
+  --bg: #1c1620;
+  --surface: #251d2a;
+  --surface-2: #31263a;
+  --fg: #f2e8ef;
+  --muted: #b3a2b1;
+  --line: #3e3146;
+  --accent: #ffb38a;
+  --accent-soft: #43302f;
+  --accent-fg: #2a1408;
+}
+[data-theme="night"] {
+  --bg: #0f1318;
+  --surface: #161b22;
+  --surface-2: #1f262f;
+  --fg: #ebe8e1;
+  --muted: #9da5af;
+  --line: #2a323c;
+  --accent: #ff8466;
+  --accent-soft: #3a2621;
+  --accent-fg: #1a0a05;
+}
+[data-theme="graphite"] {
+  --bg: #161719;
+  --surface: #1e1f22;
+  --surface-2: #28292d;
+  --fg: #edece7;
+  --muted: #a3a29b;
+  --line: #333438;
+  --accent: #ff7a3d;
+  --accent-soft: #3d281b;
+  --accent-fg: #1c0b02;
+}
+[data-theme="forest"] {
+  --bg: #101712;
+  --surface: #162019;
+  --surface-2: #1e2b22;
+  --fg: #e6efe4;
+  --muted: #98aa9b;
+  --line: #28372d;
+  --accent: #a6e88a;
+  --accent-soft: #24381f;
+  --accent-fg: #0d1a08;
+}
+[data-theme="ocean"] {
+  --bg: #0b1720;
+  --surface: #10202b;
+  --surface-2: #182c39;
+  --fg: #e2eef3;
+  --muted: #8fa8b5;
+  --line: #213a49;
+  --accent: #5fd8cc;
+  --accent-soft: #12383c;
+  --accent-fg: #04201d;
+}
+[data-theme="ink"] {
+  --bg: #0a0a0a;
+  --surface: #121212;
+  --surface-2: #1b1b1b;
+  --fg: #f5f5f0;
+  --muted: #a3a39d;
+  --line: #2a2a2a;
+  --accent: #e8ff4a;
+  --accent-soft: #2c3110;
+  --accent-fg: #111111;
+}
+
+/* What every light or dark theme shares: the browser's own controls, states, depth. */
+:root,
+[data-theme="paper"],
+[data-theme="linen"],
+[data-theme="sage"],
+[data-theme="rose"],
+[data-theme="mist"],
+[data-theme="bone"] {
+  color-scheme: light;
+  --warn: #9a4a06;
+  --warn-soft: #fbedd8;
+  --error: #b3261e;
+  --ok: #1f7a3d;
+  --shadow: 0 1px 0 rgb(0 0 0 / 4%), 0 10px 30px -12px rgb(40 30 20 / 18%);
+  --scrim: rgb(20 16 12 / 35%);
+}
+[data-theme="plum"],
+[data-theme="night"],
+[data-theme="graphite"],
+[data-theme="forest"],
+[data-theme="ocean"],
+[data-theme="ink"] {
+  color-scheme: dark;
+  --warn: #f5c04a;
+  --warn-soft: #2e2511;
+  --error: #ff8a80;
+  --ok: #6fdc8c;
+  --shadow: 0 1px 0 rgb(255 255 255 / 4%), 0 12px 32px -10px rgb(0 0 0 / 60%);
+  --scrim: rgb(0 0 0 / 50%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0f1318;
+    --surface: #161b22;
+    --surface-2: #1f262f;
+    --fg: #ebe8e1;
+    --muted: #9da5af;
+    --line: #2a323c;
+    --accent: #ff8466;
+    --accent-soft: #3a2621;
+    --accent-fg: #1a0a05;
+    --warn: #f5c04a;
+    --warn-soft: #2e2511;
+    --error: #ff8a80;
+    --ok: #6fdc8c;
+    --scrim: rgb(0 0 0 / 50%);
+  }
+}
+
+/* ---------- typeface sets ---------- */
+
+:root,
+[data-type="editorial"] {
+  --font: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.015em;
+  --label-font: var(--font);
+  --label-case: none;
+  --label-tracking: 0;
+  --radius: 10px;
+  --radius-sm: 6px;
+}
+[data-type="modern"] {
+  --font: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 600;
+  --display-tracking: -0.035em;
+  --label-font: var(--font);
+  --label-case: none;
+  --label-tracking: 0;
+  --radius: 14px;
+  --radius-sm: 9px;
+}
+[data-type="technical"] {
+  --font: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 800;
+  --display-tracking: -0.02em;
+  --label-font: var(--mono);
+  --label-case: uppercase;
+  --label-tracking: 0.08em;
+  --radius: 3px;
+  --radius-sm: 2px;
+}
+[data-type="soft"] {
+  --font: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces Variable", Georgia, serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 560;
+  --display-tracking: -0.01em;
+  --label-font: var(--font);
+  --label-case: none;
+  --label-tracking: 0;
+  --radius: 20px;
+  --radius-sm: 12px;
+}
