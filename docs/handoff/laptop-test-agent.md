@@ -778,6 +778,14 @@ check the colored diff at phone width.
 - Terminal: `/memory import` shows the same prompt; paste the answer after `/memory import ChatGPT` and Enter; the
   card lists the rows; pick with the arrows and Enter. File an issue for a fact split badly or a mark that is wrong.
 
+### How full a chat is (ADR 0024 #16)
+
+- Terminal: after a reply the status bar says "context N%"; it turns yellow from 80%. `/context` lists instructions and
+  tools, memory and notes, chat so far and (after a summary) the summary, with token counts.
+- Web: a thin meter with the figure beside the model menu; hover it for the same parts.
+- Paste a few very long messages in one chat: the figure climbs; once older messages are summarized ("Older messages were
+  summarized…") it drops. File an issue if it never drops, or if the figure jumps wildly between two short messages.
+
 ### Themes and typefaces (ADR 0067)
 
 - Web: **Look** in the top bar (◐ on a phone). Click every theme: the whole app changes (chat, panels, cards, the

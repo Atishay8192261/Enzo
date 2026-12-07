@@ -1,6 +1,7 @@
 import {
   type AgentEvent,
   type Card,
+  type ContextUse,
   type DeliveredFile,
   toAgentEvent,
   type Usage,
@@ -1471,6 +1472,11 @@ export class GatewayClient {
 
   messages(id: string): Promise<StoredMessage[]> {
     return this.#json("GET", `/conversations/${enc(id)}/messages`) as Promise<StoredMessage[]>;
+  }
+
+  /** How full this chat is (EZ-12); null when no model account is connected. */
+  context(id: string): Promise<ContextUse | null> {
+    return this.#json("GET", `/conversations/${enc(id)}/context`) as Promise<ContextUse | null>;
   }
 
   /** What this chat used: tokens, cost or plan, models, time (#49). */

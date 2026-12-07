@@ -16,7 +16,7 @@ conversation's brain), never another provider, with no fallback. If writing it f
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -77,6 +77,36 @@ class Fit:
     #: Summary calls made for it, for the ledger (spec §1.3.5).
     calls: tuple[CallRecord, ...] = ()
     compacted: Compacted | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ContextUse:
+    """How full a chat's prompt is before its next message, by part, in tokens (EZ-12).
+
+    The parts add up to ``tokens``: the local estimate ``fit`` makes before every call, for the
+    brain the next message routes to. ``percent`` is of ``compact_at``: at 100 the next message
+    has older turns summarized first.
+    """
+
+    brain: str
+    #: Enzo's instructions (system and developer messages) and the tool definitions offered.
+    instructions: int
+    #: What rode with the user's messages: their context line, memories and notes.
+    recalled: int
+    #: The messages themselves: the user's words, replies, tool calls and results.
+    chat: int
+    #: The summary of older turns, once there is one.
+    summary: int
+    compact_at: int
+    limit: int
+
+    @property
+    def tokens(self) -> int:
+        return self.instructions + self.recalled + self.chat + self.summary
+
+    @property
+    def percent(self) -> int:
+        return round(100 * self.tokens / self.compact_at)
 
 
 class ContextOverflowError(Exception):
@@ -206,6 +236,48 @@ class ContextWindow:
             why = "even the newest messages alone are too long"
             raise ContextOverflowError(_too_long(after, budget, why), calls, compacted)
         return Fit(view, tuple(calls), compacted)
+
+    def use(
+        self,
+        messages: Sequence[Message],
+        tools: Callable[[Sequence[Message]], Sequence[ToolSpec]],
+        *,
+        task: TaskKind,
+        override: str | None,
+        affinity: str | None,
+        reply: int,
+    ) -> ContextUse:
+        """How full the prompt for ``messages`` is (EZ-12): estimated, never a network count.
+        ``tools``: the definitions offered with a view (the toolboxes it loaded)."""
+        plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
+        budget = self._budget(plan, reply)
+        view = self.view(messages)
+        lead, rest = split_lead(view)
+        head = lead + rest[: 1 if self.record is not None else 0]  # the summary comes first
+        specs = tools(view)
+
+        def size(ms: Sequence[Message], ts: Sequence[ToolSpec] = ()) -> int:
+            return self._counter.estimate(plan.primary, ms, ts)
+
+        total = size(view, specs)
+        instructions = size(lead, specs)
+        summary = size(head, specs) - instructions
+        # A user message is its words (and images), then the context, memory and notes it
+        # carried, each its own text part (``compose_prompt``).
+        bare = [
+            m.model_copy(update={"parts": m.parts[:1]}) if m.role == "user" else m
+            for m in view[len(head) :]
+        ]
+        recalled = total - size(head + bare, specs)
+        return ContextUse(
+            brain=plan.primary,
+            instructions=instructions,
+            recalled=recalled,
+            chat=total - instructions - summary - recalled,
+            summary=summary,
+            compact_at=budget.compact_at,
+            limit=budget.limit,
+        )
 
     def _budget(self, plan: RoutePlan, reply: int) -> Budget:
         brains = self._router.config.brains
