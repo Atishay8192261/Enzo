@@ -28,6 +28,8 @@ MAX_ITEM_CHARS = 500
 MAX_TEXT_CHARS = 2000
 #: How a list input's items are told apart when it arrives as one text.
 SPLIT = re.compile(r"[\s,]+")
+#: How the items of a list of phrases (questions) are told apart: “|” or new lines.
+PHRASES = re.compile(r"[|\n]+")
 #: Values of the inputs a run was given: a text, or a list for a list input.
 type Inputs = dict[str, str | list[str]]
 
@@ -46,6 +48,8 @@ class Input:
     #: Used when the user gives nothing; None: the input is required.
     default: str | None = None
     max_items: int = 8
+    #: Its items are phrases with spaces in them: told apart by “|” or new lines.
+    phrases: bool = False
 
     @property
     def required(self) -> bool:
@@ -82,6 +86,8 @@ class Workflow:
     steps: tuple[Step, ...]
     #: The account its steps read through, and how to connect it: ("Gmail", "/login google read").
     needs: tuple[str, str] | None = None
+    #: It shows its plan (the inputs) on a card and starts only with the user's yes.
+    confirm: bool = False
     _fingerprint: str = field(default="", init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -101,7 +107,9 @@ class Workflow:
             "about": self.about,
             "version": self.version,
             "needs": list(self.needs) if self.needs else None,
-            "inputs": [asdict(i) for i in self.inputs],
+            # Fields added later are left out at their default: older fingerprints stay.
+            **({"confirm": True} if self.confirm else {}),
+            "inputs": [_unless_default(asdict(i), phrases=False) for i in self.inputs],
             "steps": [
                 {**asdict(s), "tools": list(s.tools), "ask": list(s.ask)} for s in self.steps
             ],
@@ -117,6 +125,7 @@ class Workflow:
             about=spec["about"],
             version=spec["version"],
             needs=(needs[0], needs[1]) if needs else None,
+            confirm=spec.get("confirm", False),
             inputs=tuple(Input(**i) for i in spec["inputs"]),
             steps=tuple(
                 Step(**{**s, "tools": tuple(s["tools"]), "ask": tuple(s["ask"])})
@@ -156,7 +165,8 @@ class Workflow:
 
 def _value(spec: Input, value: object) -> str | list[str]:
     if spec.many:
-        raw = value if isinstance(value, list) else SPLIT.split(str(value or ""))
+        split = PHRASES if spec.phrases else SPLIT
+        raw = value if isinstance(value, list) else split.split(str(value or ""))
         items = list(dict.fromkeys(str(v).strip() for v in raw if str(v).strip()))
         if not items and spec.default is not None:
             items = [spec.default]
@@ -179,6 +189,10 @@ def _value(spec: Input, value: object) -> str | list[str]:
         msg = f"“{spec.name}” is too long (at most {MAX_TEXT_CHARS} characters)."
         raise WorkflowInputError(msg)
     return text
+
+
+def _unless_default(fields: dict[str, Any], **defaults: object) -> dict[str, Any]:
+    return {k: v for k, v in fields.items() if k not in defaults or v != defaults[k]}
 
 
 @dataclass(frozen=True, slots=True)
