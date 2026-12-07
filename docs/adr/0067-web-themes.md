@@ -27,8 +27,17 @@ the system font stack.
 5. **Readable by test, not by eye.** `appearance.test.ts` reads `themes.css` and checks WCAG contrast of at least
    4.5:1 for text, muted text and accent on every surface they meet, the text on the accent, and that each theme's
    `color-scheme` matches its tone (form controls and scrollbars follow). It caught Bone's first accent (4.45:1).
-6. **Kept on this device.** The choice lives in `localStorage` (`enzo.appearance`), read in a try/catch (a private
-   window falls back to the default) and applied in `main.tsx` before the first paint, so there is no flash.
+6. **Dark and light follow the theme, never the system.** `apply` also sets `data-tone`; the brands' own sign-in
+   buttons key on it, and a test refuses any `prefers-color-scheme` rule in `App.css`. Words on an error fill (the
+   voice note's timer) use `--on-error`, contrast-checked like the rest.
+7. **The header never hides a button.** Words turn into marks below 960 px (1100 px for Technical's wider capitals),
+   and if the row still does not fit (a phone, Back and a badge) it scrolls sideways: the first item's auto margin
+   right-aligns it, where `justify-content: flex-end` pushed overflow off the left edge, out of reach. Checked live
+   in Playwright for every typeface set from 360 to 1280 px.
+8. **Kept on this device.** The choice lives in `localStorage` (`enzo.appearance`), read in a try/catch (a private
+   window falls back to the default) and applied in `main.tsx` before the first paint, so there is no flash. A change keeps only the field changed, merged into
+   what is stored (`remember`), and other open tabs follow it through the `storage` event, so two tabs never write
+   each other's old choice back.
    It is a per-device preference, not Enzo data: the gateway never sees it.
 
 ## Consequences

@@ -90,14 +90,21 @@ a {
   font-size: 16px;
   flex: none;
 }
-/* One row at every width (#93): the model menu shrinks first, never the buttons. */
+/* One row at every width (#93): the model menu shrinks first, never the buttons. If the row
+   still does not fit (a wide typeface, Back and a badge), it scrolls: the first item's auto
+   margin keeps it right-aligned while it fits and keeps the overflow on the scrollable side
+   (flex-end would push it off the left edge, out of reach). */
 .actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: nowrap;
-  justify-content: flex-end;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.actions > :first-child {
+  margin-left: auto;
 }
 .actions select {
   min-width: 0;
@@ -807,7 +814,7 @@ button.link {
   padding: 0 12px;
   border: 0;
   background: var(--error);
-  color: #fff;
+  color: var(--on-error);
   font-variant-numeric: tabular-nums;
   font-size: 13px;
 }
@@ -1093,14 +1100,12 @@ button.chatgpt {
 button.chatgpt:hover:not(:disabled) {
   background: #222;
 }
-@media (prefers-color-scheme: dark) {
-  button.chatgpt {
-    background: #fff;
-    color: #000;
-  }
-  button.chatgpt:hover:not(:disabled) {
-    background: #e8e8e8;
-  }
+[data-tone="dark"] button.chatgpt {
+  background: #fff;
+  color: #000;
+}
+[data-tone="dark"] button.chatgpt:hover:not(:disabled) {
+  background: #e8e8e8;
 }
 /* A neutral "Continue with Google" button: outlined, like the account's own sign-in pages. */
 button.google {
@@ -1115,15 +1120,13 @@ button.google {
 button.google:hover:not(:disabled) {
   background: #f2f2f2;
 }
-@media (prefers-color-scheme: dark) {
-  button.google {
-    background: #131314;
-    border-color: #8e918f;
-    color: #e3e3e3;
-  }
-  button.google:hover:not(:disabled) {
-    background: #222;
-  }
+[data-tone="dark"] button.google {
+  background: #131314;
+  border-color: #8e918f;
+  color: #e3e3e3;
+}
+[data-tone="dark"] button.google:hover:not(:disabled) {
+  background: #222;
 }
 
 /* The header's buttons never wrap or shrink (#93). */
@@ -1147,7 +1150,7 @@ button.google:hover:not(:disabled) {
     padding: 5px 8px;
   }
   .actions button {
-    padding: 6px 8px;
+    padding: 6px 7px;
     white-space: nowrap;
   }
   .brand h1 {
@@ -1485,11 +1488,21 @@ button.danger {
   font-size: 12.5px;
 }
 
-@media (max-width: 680px) {
+/* Marks instead of words below 960px, where the words no longer fit (ADR 0067). */
+@media (max-width: 960px) {
   .wide {
     display: none;
   }
   .narrow {
+    display: inline;
+  }
+}
+/* Technical's spaced capitals are wider: its marks start sooner. */
+@media (max-width: 1100px) {
+  [data-type="technical"] .wide {
+    display: none;
+  }
+  [data-type="technical"] .narrow {
     display: inline;
   }
 }

@@ -1,13 +1,20 @@
 import { useEffect, useState } from "react";
-import { type Appearance, AUTOS, apply, load, save, THEMES, TYPES } from "./appearance.ts";
+import { type Appearance, AUTOS, apply, KEY, load, remember, THEMES, TYPES } from "./appearance.ts";
 
 /** The look this device chose, put on the page and kept; "Follow the day" moves with the
  * clock and "Follow my system" with the computer's setting. */
-export function useAppearance(): [Appearance, (next: Appearance) => void] {
+export function useAppearance(): [Appearance, (change: Partial<Appearance>) => void] {
   const [look, setLook] = useState<Appearance>(() => load());
+  // A choice made in another open tab shows here too.
+  useEffect(() => {
+    const follow = (e: StorageEvent) => {
+      if (e.key === KEY) setLook(load());
+    };
+    window.addEventListener("storage", follow);
+    return () => window.removeEventListener("storage", follow);
+  }, []);
   useEffect(() => {
     apply(look);
-    save(look);
     if (look.theme === "day") {
       const timer = setInterval(() => apply(look), 60_000);
       return () => clearInterval(timer);
@@ -20,7 +27,7 @@ export function useAppearance(): [Appearance, (next: Appearance) => void] {
     }
     return undefined;
   }, [look]);
-  return [look, setLook];
+  return [look, (change) => setLook(remember(change))];
 }
 
 /** Themes as small previews in their own colours, then typeface sets in their own type. */
@@ -29,7 +36,7 @@ export function AppearancePanel({
   onChange,
 }: {
   value: Appearance;
-  onChange: (next: Appearance) => void;
+  onChange: (change: Partial<Appearance>) => void;
 }) {
   return (
     <section className="settings appearance" aria-label="Appearance">
@@ -43,7 +50,7 @@ export function AppearancePanel({
             type="button"
             aria-pressed={value.theme === a.id}
             className="auto"
-            onClick={() => onChange({ ...value, theme: a.id })}
+            onClick={() => onChange({ theme: a.id })}
           >
             <b>{a.name}</b>
             <small>{a.about}</small>
@@ -60,7 +67,7 @@ export function AppearancePanel({
             title={t.about}
             className="swatch"
             data-theme={t.id}
-            onClick={() => onChange({ ...value, theme: t.id })}
+            onClick={() => onChange({ theme: t.id })}
           >
             <span className="swatch-page" aria-hidden="true">
               <span className="swatch-line strong" />
@@ -80,7 +87,7 @@ export function AppearancePanel({
             aria-pressed={value.type === t.id}
             className="typeset"
             data-type={t.id}
-            onClick={() => onChange({ ...value, type: t.id })}
+            onClick={() => onChange({ type: t.id })}
           >
             <span className="typeset-sample" aria-hidden="true">
               Ag

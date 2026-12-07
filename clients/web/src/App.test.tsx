@@ -29,7 +29,7 @@ import {
   type Playbook,
   type StoredMessage,
 } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
@@ -691,7 +691,11 @@ describe("App", () => {
         .getByRole("button", { name: /^Sage:/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    fireEvent.click(within(panel).getByRole("button", { name: /Technical/ }));
+    const technical = within(panel).getByRole("button", { name: /Technical/ });
+    technical.focus();
+    fireEvent.click(technical);
+    // A choice never sends the keyboard back to Close: the next one is a Tab away.
+    expect(document.activeElement).toBe(technical);
     expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
       "sage",
       "technical",
@@ -703,6 +707,12 @@ describe("App", () => {
       theme: "forest",
       type: "technical",
     });
+    // Another open tab picks Ocean: this one follows, and keeps its typeface.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "ocean", type: "technical" }));
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
+    });
+    expect(root.dataset.theme).toBe("ocean");
   });
 
   it("tells web users to open Accounts, not to type /login (#25)", async () => {

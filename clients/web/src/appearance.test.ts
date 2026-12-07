@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { apply, DEFAULT, load, save, THEMES, TYPES, themeNow } from "./appearance.ts";
+import { apply, DEFAULT, load, remember, save, THEMES, TYPES, themeNow } from "./appearance.ts";
 
 /** A theme's tokens as themes.css sets them (its own block, then its tone's shared one). */
 function tokens(id: string): Record<string, string> {
@@ -45,6 +45,8 @@ describe("themes", () => {
       ["accent", "surface"],
       ["accent-fg", "accent"], // a primary button's words
       ["fg", "accent-soft"], // what the user wrote
+      ["error", "bg"], // a message that could not be sent
+      ["on-error", "error"], // the voice note's timer
     ];
     for (const [front, back] of pairs) {
       const ratio = contrast(t[front] ?? "", t[back] ?? "");
@@ -57,6 +59,11 @@ describe("themes", () => {
     const tone = THEMES.find((x) => x.id === id)?.tone;
     expect(tokens(id).warn, id).toBeDefined();
     expect(CSS).toMatch(new RegExp(`\\[data-theme="${id}"\\][^{]*\\{\\s*color-scheme: ${tone}`));
+  });
+
+  it("leaves dark and light to the chosen theme, never to the system's setting", () => {
+    const app = readFileSync(`${process.cwd()}/src/App.css`, "utf8");
+    expect(app).not.toMatch(/prefers-color-scheme/);
   });
 
   it("every typeface set has its faces", () => {
@@ -95,6 +102,8 @@ describe("which theme shows", () => {
     ]);
     apply({ theme: "rose", type: "soft" }, root, new Date(2026, 11, 7, 23), true);
     expect([root.dataset.theme, root.style.colorScheme]).toEqual(["rose", "light"]);
+    // The tone is on the page too: the brands' own buttons follow it, not the system.
+    expect(root.dataset.tone).toBe("light");
   });
 });
 
@@ -106,6 +115,15 @@ describe("kept on this device", () => {
     expect(load()).toEqual({ theme: "forest", type: "modern" });
     save({ theme: "day", type: "soft" });
     expect(load()).toEqual({ theme: "day", type: "soft" });
+  });
+
+  it("keeps one change at a time, so two open tabs never undo each other", () => {
+    save({ theme: "system", type: "editorial" });
+    // Both tabs opened on that; the first picks Sage, the second (its copy still "system")
+    // then picks Technical.
+    expect(remember({ theme: "sage" })).toEqual({ theme: "sage", type: "editorial" });
+    expect(remember({ type: "technical" })).toEqual({ theme: "sage", type: "technical" });
+    expect(load()).toEqual({ theme: "sage", type: "technical" });
   });
 
   it("falls back to the default for anything it does not know or cannot read", () => {
