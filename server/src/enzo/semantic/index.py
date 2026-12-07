@@ -520,6 +520,20 @@ class SemanticIndex:
             )
         return hits
 
+    async def chats(self, query: str, *, limit: int) -> list[Hit]:
+        """The user's own search of their chats (EZ-10, ADR 0070): what was said in them, each
+        chat once at its best turn, best first. Turns that are not chunked yet are chunked
+        first, so a word from a moment ago is found at once (by meaning once it is embedded).
+        Temporary chats are never chunked, so never found (ADR 0065)."""
+        async with self._locks["turn"]:
+            await self._chunk_turns(Pass())
+        hits = await self.find(query, sources={"turn"}, limit=CANDIDATES, mode="search")
+        best: dict[uuid.UUID, Hit] = {}
+        for hit in hits:
+            if hit.conversation_id is not None:
+                best.setdefault(hit.conversation_id, hit)
+        return list(best.values())[:limit]
+
     async def _nearest(
         self,
         vector: Sequence[float],
