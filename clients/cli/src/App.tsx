@@ -12,6 +12,7 @@ import {
   type FeedClient,
   feedPlace,
   feedText,
+  fileSize,
   forkPoints,
   type GoalsClient,
   type HelpersClient,
@@ -980,6 +981,16 @@ export function App({
       setCards([]);
       loadChats();
       return `You're in the fork now: “${fork.title ?? "Untitled chat"}”. The original is unchanged in /chats.`;
+    },
+    exportChat: async () => {
+      const id = state.conversationId;
+      if (!id) return "Send a message first: there is nothing to export yet.";
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const file = await client.exportConversation(id, zone);
+      const where = state.temporary
+        ? "Not in /library: this chat is temporary."
+        : "Also in /library.";
+      return `▤ ${file.name} · ${fileSize(file.bytes)}\n  ${file.location}\n${where}`;
     },
     pickIdeas: async () => {
       const open = await client.ideas();

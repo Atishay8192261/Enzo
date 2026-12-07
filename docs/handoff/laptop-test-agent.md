@@ -790,3 +790,14 @@ check the colored diff at phone width.
 - "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
   reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
+
+### Export a chat (ADR 0069)
+
+- In a chat with a web search, a file Enzo made and an approval you declined: `/export`. It shows `▤ <title> <date>.md`
+  with its size and `~/Enzo/Exports/…`, and "Also in /library."
+- Open the file (Finder, a Markdown viewer, or paste into GitHub): your messages and Enzo's replies in order, each step
+  as one line, "Declined: …", the file as a link that opens it, cards as lists. No `[sent …]` line, no memory notes.
+- Paste a fake key (`sk-` and 30 zeros) in a message, export again: it reads `[redacted]` in the file.
+- Web: **Export** in the top bar downloads the same file and says where it was saved. A `/temp` chat's export is not
+  in the Library.
+

@@ -22,6 +22,7 @@ import {
   type MediaClient,
   type PlaybooksClient,
   type ProjectsClient,
+  reasonOf,
   type SpendingClient,
   STEP_MARK,
   stepLine,
@@ -49,7 +50,7 @@ import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { Feed } from "./Feed.tsx";
-import { Files } from "./Files.tsx";
+import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
 import { Goals } from "./Goals.tsx";
 import { Ideas } from "./Ideas.tsx";
@@ -166,7 +167,7 @@ export function App({
     SpendingClient &
     FeedClient &
     IdeasClient &
-    Pick<ChatsClient, "mainChat" | "forkConversation"> &
+    Pick<ChatsClient, "mainChat" | "forkConversation" | "exportConversation"> &
     VoiceClient &
     UpdateClient;
 }) {
@@ -187,6 +188,21 @@ export function App({
     handoff?.text ? { "": { ...BLANK, text: handoff.text } } : {},
   );
   const here = state.conversationId ?? "";
+  // What the last export did (EZ-03): saved where, or why not; shown only in its own chat.
+  const [exported, setExported] = useState<{ chat: string; ok: boolean; text: string } | null>(
+    null,
+  );
+  const exportChat = async () => {
+    try {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const file = await client.exportConversation(here, zone);
+      await saveFile(client, file.path, file.name);
+      const kept = state.temporary ? "" : ", and kept it in the Library";
+      setExported({ chat: here, ok: true, text: `Saved this chat as ${file.location}${kept}.` });
+    } catch (e: unknown) {
+      setExported({ chat: here, ok: false, text: `Couldn't export this chat: ${reasonOf(e)}` });
+    }
+  };
   const { text, attached, docs } = drafts[here] ?? BLANK;
   const edit = <K extends keyof Draft>(field: K, change: Change<Draft[K]>) =>
     setDrafts((all) => {
@@ -468,6 +484,19 @@ export function App({
               </span>
             </button>
           )}
+          {here && (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => void exportChat()}
+              aria-label="Export this chat"
+            >
+              <span className="wide">Export</span>
+              <span className="narrow" aria-hidden="true">
+                ⇩
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="ghost"
@@ -706,6 +735,14 @@ export function App({
           version={state.items.length + state.approvals.length}
         />
 
+        {exported?.chat === here && (
+          <p
+            className={exported.ok ? "banner" : "banner error"}
+            role={exported.ok ? "status" : "alert"}
+          >
+            {exported.text}
+          </p>
+        )}
         {state.temporary && (
           // For as long as a temporary chat is open (ADR 0065): what it means, and the way out.
           <p className="banner" role="status">

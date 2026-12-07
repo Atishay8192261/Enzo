@@ -299,6 +299,7 @@ describe("GatewayClient", () => {
         if (url.endsWith("/conversations/main")) return Response.json({ id: "m1" });
         if (url.includes("/pin")) return new Response(null, { status: 204 });
         if (url.endsWith("/fork")) return Response.json({ id: "f1", title: "a (fork)" });
+        if (url.endsWith("/export")) return Response.json({ path: "Exports/a.md", name: "a.md" });
         if (init.method === "GET") return Response.json([idea]);
         return Response.json(idea);
       }, seen),
@@ -307,6 +308,8 @@ describe("GatewayClient", () => {
     await client.pinConversation("c 1");
     expect(await client.forkConversation("c 1", 2)).toEqual({ id: "f1", title: "a (fork)" });
     await client.forkConversation("c 1");
+    expect((await client.exportConversation("c 1", "Europe/London")).path).toBe("Exports/a.md");
+    await client.exportConversation("c 1");
     expect(await client.ideas()).toEqual([idea]);
     await client.ideas("closed");
     expect(await client.addIdea("Learn the cello")).toEqual(idea);
@@ -316,6 +319,8 @@ describe("GatewayClient", () => {
       "PUT http://enzo/conversations/c%201/pin ",
       'POST http://enzo/conversations/c%201/fork {"turns":2}',
       "POST http://enzo/conversations/c%201/fork {}",
+      'POST http://enzo/conversations/c%201/export {"timezone":"Europe/London"}',
+      "POST http://enzo/conversations/c%201/export {}",
       "GET http://enzo/ideas?which=open ",
       "GET http://enzo/ideas?which=closed ",
       'POST http://enzo/ideas {"text":"Learn the cello"}',

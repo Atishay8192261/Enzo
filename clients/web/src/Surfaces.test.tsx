@@ -73,7 +73,7 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation" | "exportConversation"> &
   VoiceClient &
   UpdateClient;
 
@@ -203,6 +203,13 @@ function client(overrides: Partial<Client> = {}): Client {
     })),
     mainChat: vi.fn(async () => "main-chat"),
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
+    exportConversation: vi.fn(async () => ({
+      path: "Exports/Trip 2026-12-07.md",
+      name: "Trip 2026-12-07.md",
+      location: "~/Enzo/Exports/Trip 2026-12-07.md",
+      bytes: 2048,
+      media_type: "text/markdown",
+    })),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -1389,6 +1396,44 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     expect(screen.queryByRole("heading", { name: "Fork this chat" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
+  });
+
+  it("exports the chat as Markdown: saved, kept in the Library and downloaded (EZ-03)", async () => {
+    const exportConversation = vi
+      .fn()
+      .mockRejectedValueOnce(new GatewayError("HTTP 409: This chat has nothing in it yet.", 409))
+      .mockResolvedValue({
+        path: "Exports/Trip 2026-12-07.md",
+        name: "Trip 2026-12-07.md",
+        location: "~/Enzo/Exports/Trip 2026-12-07.md",
+        bytes: 2048,
+        media_type: "text/markdown",
+      });
+    const file = vi.fn(async () => new Blob(["# Trip"]));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:trip", revokeObjectURL: vi.fn() }),
+    );
+    render(<App client={client({ exportConversation, file })} />);
+    const button = await screen.findByRole("button", { name: "Export this chat" });
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't export this chat: This chat has nothing in it yet.",
+    );
+    expect(clicked).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect((await screen.findByRole("status", { name: "" }, { timeout: 2000 })).textContent).toBe(
+      "Saved this chat as ~/Enzo/Exports/Trip 2026-12-07.md, and kept it in the Library.",
+    );
+    expect(exportConversation).toHaveBeenLastCalledWith(
+      "c1",
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    expect(file).toHaveBeenCalledWith("Exports/Trip 2026-12-07.md");
+    expect(clicked).toHaveBeenCalledTimes(1);
+    clicked.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it("opens the main chat from the top bar", async () => {
