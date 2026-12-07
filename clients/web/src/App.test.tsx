@@ -107,7 +107,7 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations" | "searchConversations"> &
   HomeClient &
   BoardClient &
   VoiceClient &
@@ -276,6 +276,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     mainChat: vi.fn(async () => "main-chat"),
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
     conversations: vi.fn(async () => []),
+    searchConversations: vi.fn(async () => ({ results: [], by_meaning: true })),
     // No brief here: an older gateway, or Google not connected (the front page leaves it out).
     brief: vi.fn(async () => {
       throw new Error("HTTP 503: the brief is not running");

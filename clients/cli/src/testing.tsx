@@ -400,6 +400,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     pinConversation: mock(async () => {}),
     keepConversation: mock(async () => {}),
     forkConversation: mock(async () => ({ id: "forked", title: "Trip (fork)" })),
+    searchConversations: mock(async () => ({ results: [], by_meaning: true })),
     ideas: mock(async () => []),
     addIdea: mock(async (text: string) => idea({ text })),
     closeIdea: mock(async (id: number, status: "started" | "dismissed") => idea({ id, status })),
