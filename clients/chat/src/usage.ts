@@ -1,4 +1,4 @@
-import type { GatewayClient, Spend, Usage } from "@enzo/sdk";
+import type { ContextUse, GatewayClient, Spend, Usage } from "@enzo/sdk";
 import type { ChatItem } from "./chat.ts";
 import { dollarWords } from "./present.ts";
 
@@ -73,6 +73,26 @@ export function describeTotals(u: Usage): string {
   const tokens = `${formatTokens(u.input_tokens + u.output_tokens)} tokens`;
   const spend = formatSpend(u);
   return spend ? `${tokens} · ${spend}` : tokens;
+}
+
+/** The meter (EZ-12): "context 38%", of what fits before older messages are summarized. */
+export function contextShort(c: ContextUse): string {
+  return `context ${c.percent}%`;
+}
+
+/** How full a chat is, part by part, one line each (`/context`, the web meter's details). */
+export function contextLines(c: ContextUse): string[] {
+  const lines = [
+    `${formatTokens(c.tokens)} of ${formatTokens(c.compact_at)} tokens (${c.percent}%) on ${c.brain}`,
+    `Instructions and tools: ${formatTokens(c.instructions)}`,
+    `Memory and notes: ${formatTokens(c.recalled)}`,
+    `Chat so far: ${formatTokens(c.chat)}`,
+  ];
+  if (c.summary > 0) lines.push(`Summary of older messages: ${formatTokens(c.summary)}`);
+  // Above 100% a summary is made only when it frees enough room (most of a new chat is
+  // instructions and tools), so this never promises one.
+  lines.push("From 100%, older messages are summarized before a reply, when that frees room.");
+  return lines;
 }
 
 /** What Enzo spent across every chat (`GET /usage`). */

@@ -1,5 +1,6 @@
 import {
   type ChatState,
+  contextShort,
   describeChoice,
   describeTotals,
   formatDuration,
@@ -103,6 +104,9 @@ export function UpdateLine({
   );
 }
 
+/** From here the status bar's context figure is in the warning colour. */
+const CONTEXT_WARN = 80;
+
 export function StatusBar({
   state,
   connections,
@@ -119,9 +123,16 @@ export function StatusBar({
 }) {
   const used = describeTotals(state.totals);
   const fresh = unreadWords(unread);
+  const context = state.context;
   const parts: [string, string][] = [
     [modelWords(state), COLOR.accent],
     ...(fresh ? ([[` · ${fresh} in /feed`, COLOR.warn]] as [string, string][]) : []),
+    // How full the chat is (EZ-12): it turns to the warning colour as a summary nears.
+    ...(context
+      ? ([
+          [` · ${contextShort(context)}`, context.percent >= CONTEXT_WARN ? COLOR.warn : COLOR.dim],
+        ] as [string, string][])
+      : []),
     [` · ${accountWords(connections)}`, COLOR.dim],
     ...(used ? ([[` · this chat: ${used}`, COLOR.dim]] as [string, string][]) : []),
   ];

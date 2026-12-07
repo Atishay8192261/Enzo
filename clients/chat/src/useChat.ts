@@ -1,6 +1,7 @@
 import {
   type AgentEvent,
   type Brain,
+  type ContextUse,
   type Conversation,
   GatewayError,
   type GatewayEvent,
@@ -13,6 +14,7 @@ import {
   type ChatClient,
   type ChatItem,
   type ChatState,
+  type ContextClient,
   eventText,
   type HelpersClient,
   initialState,
@@ -40,6 +42,7 @@ interface Connection {
   running: boolean;
   totals: Usage;
   temporary: boolean;
+  context: ContextUse | null;
 }
 
 /**
@@ -91,6 +94,7 @@ const FRESH: Omit<Connection, "brains"> = {
   running: false,
   totals: NO_USAGE,
   temporary: false,
+  context: null,
 };
 
 /** Everything a chat shows when it opens: its words, steps, open cards and what it used. */
@@ -100,13 +104,15 @@ async function load(
 ): Promise<Omit<Connection, "brains">> {
   const helping = (client as Partial<HelpersClient>).conversationHelpers;
   const running = (client as Partial<WorkflowsClient>).conversationWorkflows;
-  const [messages, usage, notices, helpers, workflows] = await Promise.all([
+  const measure = (client as Partial<ContextClient>).context;
+  const [messages, usage, notices, helpers, workflows, context] = await Promise.all([
     client.messages(conversation.id),
     // Without these the chat still opens; it just shows no totals or past reminders yet.
     client.usage(conversation.id).catch(() => null),
     client.conversationScheduled(conversation.id).catch(() => []),
     helping ? helping.call(client, conversation.id).catch(() => []) : [],
     running ? running.call(client, conversation.id).catch(() => []) : [],
+    measure ? measure.call(client, conversation.id).catch(() => null) : null,
   ]);
   const items = toItems(messages, usage, notices, helpers, workflows);
   return {
@@ -130,6 +136,7 @@ async function load(
     running: conversation.running ?? false,
     totals: usage?.total ?? NO_USAGE,
     temporary: conversation.temporary ?? false,
+    context,
   };
 }
 

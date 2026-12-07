@@ -3,13 +3,20 @@
 from enzo.compaction.budget import Budget
 from enzo.compaction.summary import Correction, Note, StoredRef, Summary
 from enzo.compaction.view import Compaction, build_view
-from enzo.compaction.window import Compacted, ContextOverflowError, ContextWindow, Fit
+from enzo.compaction.window import (
+    Compacted,
+    ContextOverflowError,
+    ContextUse,
+    ContextWindow,
+    Fit,
+)
 
 __all__ = [
     "Budget",
     "Compacted",
     "Compaction",
     "ContextOverflowError",
+    "ContextUse",
     "ContextWindow",
     "Correction",
     "Fit",

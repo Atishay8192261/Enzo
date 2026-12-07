@@ -42,10 +42,11 @@ from enzo.agent.prompt import (
     render_past,
 )
 from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
+from enzo.brain.errors import BrainError
 from enzo.brain.models import ImagePart, Message, TextPart
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
-from enzo.compaction import Compaction, ContextWindow
+from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
     BrowserInUse,
     ComputerInUse,
@@ -75,6 +76,7 @@ from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
 from enzo.store.repository import ApprovalError, ConversationInfo, Store
 from enzo.store.schema import ApprovalRow
+from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
 
@@ -286,6 +288,44 @@ class ConversationService:
         if info is None:
             raise ConversationNotFoundError(str(conversation_id))
         return info
+
+    async def context(self, conversation_id: uuid.UUID) -> ContextUse | None:
+        """How full this chat's prompt is before its next message (EZ-12), counted the way
+        a turn counts it; None when no model account is connected to route it to."""
+        info = await self.require(conversation_id)
+        summaries = await self.store.compactions(conversation_id)
+        prompt = compose_prompt(
+            system=self._system,
+            developer=self._developer_at.get(conversation_id) or self._developer_now(),
+            memory=(),
+            history=repair(await self.store.history(conversation_id)),
+            user_message=None,
+        )
+        tools = self._tools_for(TurnPlan(), info)
+        window = ContextWindow(
+            self.router,
+            self.counter,
+            record=summaries[-1] if summaries else None,
+            store=self.outputs,
+            tools=tools.all(),
+        )
+        try:
+            sees = self.router.can_see(
+                "streaming",
+                override=info.brain,
+                affinity=info.routes_as,
+                vision=any(m.images for m in prompt),
+            )
+            return window.use(
+                prompt,
+                lambda view: focused(tools, loaded_toolboxes(view)).specs(vision=sees),
+                task="streaming",
+                override=info.brain,
+                affinity=info.routes_as,
+                reply=self.router.config.context.reply_tokens,
+            )
+        except (BrainError, KeyError):  # nothing connected, or a picked brain since removed
+            return None
 
     async def send(
         self,
