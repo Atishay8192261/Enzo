@@ -33,7 +33,16 @@ const CSS = readFileSync(`${process.cwd()}/src/themes.css`, "utf8");
 describe("themes", () => {
   it.each(THEMES.map((t) => [t.id]))("%s is readable: text, quiet text, links, buttons", (id) => {
     const t = tokens(id);
-    for (const name of ["bg", "surface", "surface-2", "fg", "muted", "accent", "accent-fg"]) {
+    for (const name of [
+      "bg",
+      "surface",
+      "surface-2",
+      "fg",
+      "muted",
+      "accent",
+      "accent-2",
+      "accent-fg",
+    ]) {
       expect(t[name], `${id} --${name}`).toMatch(/^#[0-9a-f]{6}$/);
     }
     const pairs: [string, string][] = [
@@ -43,10 +52,19 @@ describe("themes", () => {
       ["muted", "surface"],
       ["accent", "bg"], // links
       ["accent", "surface"],
-      ["accent-fg", "accent"], // a primary button's words
+      ["accent-2", "bg"], // the far end of a headline's gradient
+      ["accent-fg", "accent"], // a primary button's words, on its gradient's two ends
+      ["accent-fg", "accent-2"],
       ["fg", "accent-soft"], // what the user wrote
       ["error", "bg"], // a message that could not be sent
       ["on-error", "error"], // the voice note's timer
+      // The page's three glows, taken at full strength (they fade into --bg): words over them.
+      ["fg", "blob-1"],
+      ["fg", "blob-2"],
+      ["fg", "blob-3"],
+      ["muted", "blob-1"],
+      ["muted", "blob-2"],
+      ["muted", "blob-3"],
     ];
     for (const [front, back] of pairs) {
       const ratio = contrast(t[front] ?? "", t[back] ?? "");
@@ -78,30 +96,30 @@ describe("themes", () => {
 
 describe("which theme shows", () => {
   it("follows the computer, or the clock", () => {
-    expect(themeNow("system", 12, false)).toBe("paper");
-    expect(themeNow("system", 12, true)).toBe("night");
+    expect(themeNow("system", 12, false)).toBe("wobble");
+    expect(themeNow("system", 12, true)).toBe("galaxy");
     expect([5, 6, 16, 17, 21, 22].map((h) => themeNow("day", h, true))).toEqual([
-      "night",
-      "paper",
-      "paper",
-      "plum",
-      "plum",
-      "night",
+      "galaxy",
+      "wobble",
+      "wobble",
+      "grape",
+      "grape",
+      "galaxy",
     ]);
-    expect(themeNow("sage", 3, true)).toBe("sage"); // a chosen one stays
-    expect(themeNow("neon", 3, true)).toBe("paper"); // never an unknown one
+    expect(themeNow("mint", 3, true)).toBe("mint"); // a chosen one stays
+    expect(themeNow("paper", 3, true)).toBe("wobble"); // never an unknown (or retired) one
   });
 
   it("puts the theme, its tone and the typefaces on the page", () => {
     const root = document.createElement("html");
-    apply({ theme: "day", type: "technical" }, root, new Date(2026, 11, 7, 19), false);
+    apply({ theme: "day", type: "orbit" }, root, new Date(2026, 11, 7, 19), false);
     expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
-      "plum",
-      "technical",
+      "grape",
+      "orbit",
       "dark",
     ]);
-    apply({ theme: "rose", type: "soft" }, root, new Date(2026, 11, 7, 23), true);
-    expect([root.dataset.theme, root.style.colorScheme]).toEqual(["rose", "light"]);
+    apply({ theme: "peach", type: "puffy" }, root, new Date(2026, 11, 7, 23), true);
+    expect([root.dataset.theme, root.style.colorScheme]).toEqual(["peach", "light"]);
     // The tone is on the page too: the brands' own buttons follow it, not the system.
     expect(root.dataset.tone).toBe("light");
   });
@@ -111,23 +129,26 @@ describe("kept on this device", () => {
   afterEach(() => localStorage.clear());
 
   it("remembers a choice and comes back to it", () => {
-    save({ theme: "forest", type: "modern" });
-    expect(load()).toEqual({ theme: "forest", type: "modern" });
-    save({ theme: "day", type: "soft" });
-    expect(load()).toEqual({ theme: "day", type: "soft" });
+    save({ theme: "aurora", type: "jelly" });
+    expect(load()).toEqual({ theme: "aurora", type: "jelly" });
+    save({ theme: "day", type: "puffy" });
+    expect(load()).toEqual({ theme: "day", type: "puffy" });
   });
 
   it("keeps one change at a time, so two open tabs never undo each other", () => {
-    save({ theme: "system", type: "editorial" });
-    // Both tabs opened on that; the first picks Sage, the second (its copy still "system")
-    // then picks Technical.
-    expect(remember({ theme: "sage" })).toEqual({ theme: "sage", type: "editorial" });
-    expect(remember({ type: "technical" })).toEqual({ theme: "sage", type: "technical" });
-    expect(load()).toEqual({ theme: "sage", type: "technical" });
+    save({ theme: "system", type: "bubble" });
+    // Both tabs opened on that; the first picks Mint, the second (its copy still "system")
+    // then picks Orbit.
+    expect(remember({ theme: "mint" })).toEqual({ theme: "mint", type: "bubble" });
+    expect(remember({ type: "orbit" })).toEqual({ theme: "mint", type: "orbit" });
+    expect(load()).toEqual({ theme: "mint", type: "orbit" });
   });
 
   it("falls back to the default for anything it does not know or cannot read", () => {
     localStorage.setItem("enzo.appearance", '{"theme":"neon","type":"comic"}');
+    expect(load()).toEqual(DEFAULT);
+    // A choice from the earlier look (ADR 0067 before the glass themes) is retired, not broken.
+    localStorage.setItem("enzo.appearance", '{"theme":"paper","type":"editorial"}');
     expect(load()).toEqual(DEFAULT);
     localStorage.setItem("enzo.appearance", "{not json");
     expect(load()).toEqual(DEFAULT);
@@ -140,6 +161,6 @@ describe("kept on this device", () => {
       },
     };
     expect(load(refusing)).toEqual(DEFAULT);
-    expect(() => save({ theme: "ink", type: "modern" }, refusing)).not.toThrow();
+    expect(() => save({ theme: "onyx", type: "jelly" }, refusing)).not.toThrow();
   });
 });

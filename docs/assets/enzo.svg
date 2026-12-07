@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100"><title>Enzo</title>
+<defs>
+<path id="s" d="M86.6 51.0C86.7 52.8 86.4 54.8 85.9 56.7C85.5 58.5 84.6 60.3 83.7 61.9C82.8 63.6 81.7 65.1 80.6 66.6C79.5 68.1 78.4 69.4 77.2 70.8C76.1 72.1 74.9 73.4 73.6 74.6C72.3 75.8 71.0 76.9 69.5 77.8C68.0 78.7 66.4 79.5 64.8 80.0C63.1 80.5 61.3 80.7 59.7 80.8C58.0 80.9 56.2 80.6 54.6 80.4C53.0 80.3 51.5 79.9 50.0 79.7C48.4 79.5 47.0 79.3 45.5 79.3C43.9 79.2 42.4 79.4 40.7 79.5C39.0 79.6 37.1 79.8 35.3 79.8C33.4 79.7 31.3 79.7 29.4 79.2C27.5 78.7 25.6 78.0 24.0 76.9C22.4 75.9 21.0 74.4 19.9 72.8C18.9 71.2 18.2 69.2 17.7 67.4C17.3 65.5 17.2 63.5 17.2 61.6C17.2 59.7 17.4 57.9 17.5 56.1C17.7 54.3 17.8 52.6 18.0 51.0C18.1 49.3 18.1 47.6 18.3 45.9C18.4 44.3 18.5 42.5 18.9 40.9C19.3 39.2 19.7 37.5 20.4 35.9C21.2 34.4 22.1 32.8 23.2 31.5C24.3 30.2 25.6 29.0 26.9 27.9C28.3 26.9 29.7 26.0 31.2 25.1C32.6 24.2 34.0 23.4 35.5 22.6C37.0 21.7 38.4 20.9 39.9 20.1C41.4 19.3 43.0 18.4 44.7 17.7C46.4 17.1 48.2 16.5 50.0 16.3C51.7 16.1 53.7 16.2 55.4 16.6C57.1 17.0 58.9 17.8 60.4 18.7C61.9 19.7 63.3 21.1 64.5 22.4C65.7 23.7 66.7 25.2 67.7 26.5C68.8 27.8 69.6 29.1 70.6 30.3C71.7 31.4 72.8 32.4 74.0 33.5C75.2 34.6 76.6 35.5 77.9 36.7C79.3 37.9 80.8 39.1 82.0 40.5C83.2 42.0 84.4 43.6 85.2 45.4C86.0 47.1 86.5 49.1 86.6 51.0Z"/>
+<radialGradient id="body" cx="0.36" cy="0.3" r="0.85"><stop offset="0" stop-color="#ffe1f0" stop-opacity="0.95"/><stop offset="0.38" stop-color="#ff7fb6" stop-opacity="0.78"/><stop offset="0.82" stop-color="#6a4cff" stop-opacity="0.9"/><stop offset="1" stop-color="#6a4cff"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.15"/><stop offset="1" stop-color="#fff" stop-opacity="0.55"/></linearGradient>
+<linearGradient id="hl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="clip"><use href="#s" xlink:href="#s"/></clipPath>
+<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2"/></filter>
+<filter id="wide" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
+</defs>
+<ellipse cx="52" cy="90" rx="26" ry="4.5" fill="#6a4cff" opacity="0.35" filter="url(#wide)"/>
+<use href="#s" xlink:href="#s" fill="url(#body)"/>
+<g clip-path="url(#clip)">
+<ellipse cx="66" cy="78" rx="22" ry="13" fill="#ffe1f0" opacity="0.75" filter="url(#wide)"/>
+<use href="#s" xlink:href="#s" fill="none" stroke="#6a4cff" stroke-width="9" opacity="0.55" filter="url(#soft)"/>
+<ellipse cx="38" cy="30" rx="20" ry="11" transform="rotate(-28 38 30)" fill="url(#hl)" filter="url(#soft)"/>
+<use href="#s" xlink:href="#s" fill="none" stroke="#fff" stroke-width="3" opacity="0.5" transform="translate(-2.5 -3)" filter="url(#soft)"/>
+</g>
+<use href="#s" xlink:href="#s" fill="none" stroke="url(#rim)" stroke-width="1.4"/>
+<ellipse cx="33" cy="27" rx="4.5" ry="2.6" transform="rotate(-35 33 27)" fill="#fff" opacity="0.95"/>
+</svg>

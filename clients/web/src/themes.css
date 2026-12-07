@@ -1,162 +1,223 @@
 /* Enzo's looks (ADR 0067): colour themes on [data-theme], typeface sets on [data-type].
- * The tokens are the only place colours live; App.css reads them. A theme preview is any
- * element with data-theme set: it shows that theme's real colours. Contrast is checked by
- * src/appearance.test.ts (text and links at least 4.5:1). */
+ * Glass, like the logo: each theme is a tint of coloured glass. Its page glows with three soft
+ * lights (--blob-*), and panels, cards and the composer are frosted glass over them (--glass,
+ * a white --rim, a --shine along the top). The tokens are the only place colours live; App.css
+ * reads them. A theme preview is any element with data-theme set: it shows that theme's real
+ * colours. Contrast is checked by src/appearance.test.ts (text and links at least 4.5:1, on the
+ * page, the panels and every glow). */
 
-@import "@fontsource-variable/newsreader/opsz.css";
-@import "@fontsource-variable/instrument-sans/index.css";
-@import "@fontsource-variable/jetbrains-mono/index.css";
-@import "@fontsource-variable/geist/index.css";
-@import "@fontsource-variable/geist-mono/index.css";
-@import "@fontsource-variable/archivo/index.css";
-@import "@fontsource-variable/fraunces/index.css";
-@import "@fontsource-variable/hanken-grotesk/index.css";
+@import "@fontsource-variable/fredoka/index.css";
+@import "@fontsource-variable/nunito/index.css";
+@import "@fontsource-variable/dynapuff/index.css";
+@import "@fontsource-variable/baloo-2/index.css";
+@import "@fontsource-variable/rubik/index.css";
+@import "@fontsource-variable/unbounded/index.css";
+@import "@fontsource-variable/recursive/full.css";
 
 /* ---------- colour themes ---------- */
 
-/* Before the app sets one (and if it never does): Paper, or Night in a dark system. */
+/* Wobble is also what shows before the app sets a theme (and if it never does). */
 :root,
-[data-theme="paper"] {
-  --bg: #f6f2ea;
-  --surface: #fffdf8;
-  --surface-2: #ece6d9;
-  --fg: #1b1814;
-  --muted: #655d52;
-  --line: #ddd4c3;
-  --accent: #b8321d;
-  --accent-soft: #f6e0d7;
+[data-theme="wobble"] {
+  --bg: #fbf6ff;
+  --surface: #ffffff;
+  --surface-2: #f1e9ff;
+  --fg: #241b45;
+  --muted: #5e5680;
+  --line: #e6dcf7;
+  --accent: #6243f0;
+  --accent-2: #b8338f;
+  --accent-soft: #ece6ff;
   --accent-fg: #ffffff;
-}
-[data-theme="linen"] {
-  --bg: #eee4d2;
-  --surface: #f8f1e4;
-  --surface-2: #e2d5bd;
-  --fg: #2d2318;
-  --muted: #6b5a45;
-  --line: #d3c3a7;
-  --accent: #8e4219;
-  --accent-soft: #ecd3bf;
-  --accent-fg: #ffffff;
-}
-[data-theme="sage"] {
-  --bg: #e7ece2;
-  --surface: #f5f7f1;
-  --surface-2: #d9e0cf;
-  --fg: #1a281e;
-  --muted: #56655a;
-  --line: #c9d3bf;
-  --accent: #2b6541;
-  --accent-soft: #d2e3d3;
-  --accent-fg: #ffffff;
-}
-[data-theme="rose"] {
-  --bg: #f5e2da;
-  --surface: #fbf1ec;
-  --surface-2: #edd0c4;
-  --fg: #2b1a1a;
-  --muted: #75564f;
-  --line: #e4c2b5;
-  --accent: #1f3fd1;
-  --accent-soft: #dde2fa;
-  --accent-fg: #ffffff;
-}
-[data-theme="mist"] {
-  --bg: #e7ecf2;
-  --surface: #f6f8fb;
-  --surface-2: #d8e0e9;
-  --fg: #132030;
-  --muted: #536173;
-  --line: #c9d3de;
-  --accent: #1f4fd8;
-  --accent-soft: #dae4fc;
-  --accent-fg: #ffffff;
-}
-[data-theme="bone"] {
-  --bg: #e7e4da;
-  --surface: #f3f1ea;
-  --surface-2: #d9d5c8;
-  --fg: #151515;
-  --muted: #5d5b54;
-  --line: #c6c1b3;
-  --accent: #a8380a;
-  --accent-soft: #f6d6c6;
-  --accent-fg: #ffffff;
-}
-[data-theme="plum"] {
-  --bg: #1c1620;
-  --surface: #251d2a;
-  --surface-2: #31263a;
-  --fg: #f2e8ef;
-  --muted: #b3a2b1;
-  --line: #3e3146;
-  --accent: #ffb38a;
-  --accent-soft: #43302f;
-  --accent-fg: #2a1408;
-}
-[data-theme="night"] {
-  --bg: #0f1318;
-  --surface: #161b22;
-  --surface-2: #1f262f;
-  --fg: #ebe8e1;
-  --muted: #9da5af;
-  --line: #2a323c;
-  --accent: #ff8466;
-  --accent-soft: #3a2621;
-  --accent-fg: #1a0a05;
-}
-[data-theme="graphite"] {
-  --bg: #161719;
-  --surface: #1e1f22;
-  --surface-2: #28292d;
-  --fg: #edece7;
-  --muted: #a3a29b;
-  --line: #333438;
-  --accent: #ff7a3d;
-  --accent-soft: #3d281b;
-  --accent-fg: #1c0b02;
-}
-[data-theme="forest"] {
-  --bg: #101712;
-  --surface: #162019;
-  --surface-2: #1e2b22;
-  --fg: #e6efe4;
-  --muted: #98aa9b;
-  --line: #28372d;
-  --accent: #a6e88a;
-  --accent-soft: #24381f;
-  --accent-fg: #0d1a08;
-}
-[data-theme="ocean"] {
-  --bg: #0b1720;
-  --surface: #10202b;
-  --surface-2: #182c39;
-  --fg: #e2eef3;
-  --muted: #8fa8b5;
-  --line: #213a49;
-  --accent: #5fd8cc;
-  --accent-soft: #12383c;
-  --accent-fg: #04201d;
-}
-[data-theme="ink"] {
-  --bg: #0a0a0a;
-  --surface: #121212;
-  --surface-2: #1b1b1b;
-  --fg: #f5f5f0;
-  --muted: #a3a39d;
-  --line: #2a2a2a;
-  --accent: #e8ff4a;
-  --accent-soft: #2c3110;
-  --accent-fg: #111111;
+  --blob-1: #ffd6ec;
+  --blob-2: #dcd3ff;
+  --blob-3: #cdeffe;
 }
 
-/* What every light or dark theme shares: the browser's own controls, states, depth. */
+[data-theme="lagoon"] {
+  --bg: #f2fbff;
+  --surface: #ffffff;
+  --surface-2: #e0f2fb;
+  --fg: #0f2a3d;
+  --muted: #4a6375;
+  --line: #cfe5f1;
+  --accent: #1560cc;
+  --accent-2: #0e7a99;
+  --accent-soft: #dcecff;
+  --accent-fg: #ffffff;
+  --blob-1: #c2f0ff;
+  --blob-2: #d3e2ff;
+  --blob-3: #fff0c6;
+}
+
+[data-theme="mint"] {
+  --bg: #f1fcf7;
+  --surface: #ffffff;
+  --surface-2: #dff4ea;
+  --fg: #10302a;
+  --muted: #46655d;
+  --line: #cde9dc;
+  --accent: #0b6f66;
+  --accent-2: #2f7d3a;
+  --accent-soft: #d6f5e8;
+  --accent-fg: #ffffff;
+  --blob-1: #c6f6e2;
+  --blob-2: #d4f0ff;
+  --blob-3: #fff2c4;
+}
+
+[data-theme="peach"] {
+  --bg: #fff7f0;
+  --surface: #ffffff;
+  --surface-2: #fbe8da;
+  --fg: #3a1d10;
+  --muted: #765446;
+  --line: #f2dccb;
+  --accent: #b23c0c;
+  --accent-2: #a8336b;
+  --accent-soft: #ffe3d1;
+  --accent-fg: #ffffff;
+  --blob-1: #ffdfc0;
+  --blob-2: #ffd6e6;
+  --blob-3: #fff1b4;
+}
+
+[data-theme="lime"] {
+  --bg: #f7fcef;
+  --surface: #ffffff;
+  --surface-2: #e8f3d8;
+  --fg: #1d2e10;
+  --muted: #566848;
+  --line: #dbe9c6;
+  --accent: #376d1a;
+  --accent-2: #0d7065;
+  --accent-soft: #e3f4cc;
+  --accent-fg: #ffffff;
+  --blob-1: #e4f8bb;
+  --blob-2: #d3f5e6;
+  --blob-3: #fff2b8;
+}
+
+[data-theme="lilac"] {
+  --bg: #f6f6ff;
+  --surface: #ffffff;
+  --surface-2: #e6e8fb;
+  --fg: #1d1f4d;
+  --muted: #575b83;
+  --line: #dadcf3;
+  --accent: #3d44d0;
+  --accent-2: #8a2fb3;
+  --accent-soft: #e2e5ff;
+  --accent-fg: #ffffff;
+  --blob-1: #dce2ff;
+  --blob-2: #f0dbff;
+  --blob-3: #d6f0ff;
+}
+
+[data-theme="galaxy"] {
+  --bg: #120d24;
+  --surface: #1b1533;
+  --surface-2: #251d43;
+  --fg: #f1ecff;
+  --muted: #aea6cf;
+  --line: #352b5c;
+  --accent: #b9a6ff;
+  --accent-2: #ff9bd0;
+  --accent-soft: #2e2457;
+  --accent-fg: #1a0f3d;
+  --blob-1: #3e2479;
+  --blob-2: #5f2257;
+  --blob-3: #1b3366;
+}
+
+[data-theme="abyss"] {
+  --bg: #07141f;
+  --surface: #0d1e2c;
+  --surface-2: #15293a;
+  --fg: #e6f4fb;
+  --muted: #94afbf;
+  --line: #203b51;
+  --accent: #5cd6ff;
+  --accent-2: #8fb1ff;
+  --accent-soft: #103247;
+  --accent-fg: #04202e;
+  --blob-1: #0a3a58;
+  --blob-2: #1a2d70;
+  --blob-3: #08423c;
+}
+
+[data-theme="aurora"] {
+  --bg: #071613;
+  --surface: #0d211b;
+  --surface-2: #142d26;
+  --fg: #e3f7ef;
+  --muted: #90b4a7;
+  --line: #1e3c34;
+  --accent: #5ef0c0;
+  --accent-2: #b9f08a;
+  --accent-soft: #113a30;
+  --accent-fg: #03231a;
+  --blob-1: #094536;
+  --blob-2: #214a14;
+  --blob-3: #0f3a57;
+}
+
+[data-theme="ember"] {
+  --bg: #1a0f12;
+  --surface: #24151a;
+  --surface-2: #301d23;
+  --fg: #fbeee8;
+  --muted: #c4a59c;
+  --line: #45292f;
+  --accent: #ffa36b;
+  --accent-2: #ff8fb0;
+  --accent-soft: #43261f;
+  --accent-fg: #2a1206;
+  --blob-1: #632816;
+  --blob-2: #611d40;
+  --blob-3: #533710;
+}
+
+[data-theme="grape"] {
+  --bg: #150a1c;
+  --surface: #1f1129;
+  --surface-2: #2a1837;
+  --fg: #f7eafd;
+  --muted: #bca2c9;
+  --line: #3d244b;
+  --accent: #f08cff;
+  --accent-2: #b9a2ff;
+  --accent-soft: #3a1d47;
+  --accent-fg: #2a0833;
+  --blob-1: #561867;
+  --blob-2: #2b2878;
+  --blob-3: #6d1c4d;
+}
+
+[data-theme="onyx"] {
+  --bg: #0b0b10;
+  --surface: #14141b;
+  --surface-2: #1d1d26;
+  --fg: #f3f3f7;
+  --muted: #a4a4b5;
+  --line: #2c2c38;
+  --accent: #c6b8ff;
+  --accent-2: #7ee0ff;
+  --accent-soft: #252038;
+  --accent-fg: #16112b;
+  --blob-1: #2a1f55;
+  --blob-2: #133646;
+  --blob-3: #3a1736;
+}
+
+/* What every light or dark theme shares: the browser's own controls, states, glass and depth. */
 :root,
-[data-theme="paper"],
-[data-theme="linen"],
-[data-theme="sage"],
-[data-theme="rose"],
-[data-theme="mist"],
-[data-theme="bone"] {
+[data-theme="wobble"],
+[data-theme="lagoon"],
+[data-theme="mint"],
+[data-theme="peach"],
+[data-theme="lime"],
+[data-theme="lilac"] {
   color-scheme: light;
   --warn: #9a4a06;
   --warn-soft: #fbedd8;
@@ -164,93 +225,112 @@
   /* Words on an error fill (the voice note's timer). */
   --on-error: #ffffff;
   --ok: #1f7a3d;
-  --shadow: 0 1px 0 rgb(0 0 0 / 4%), 0 10px 30px -12px rgb(40 30 20 / 18%);
-  --scrim: rgb(20 16 12 / 35%);
+  --glass: color-mix(in srgb, var(--surface) 58%, transparent);
+  --glass-strong: color-mix(in srgb, var(--surface) 80%, transparent);
+  --rim: rgb(255 255 255 / 75%);
+  --shine: rgb(255 255 255 / 90%);
+  --glow-strength: 100%;
+  --shadow:
+    0 1px 2px rgb(40 20 90 / 6%),
+    0 18px 40px -18px color-mix(in srgb, var(--accent) 35%, transparent);
+  --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
 }
-[data-theme="plum"],
-[data-theme="night"],
-[data-theme="graphite"],
-[data-theme="forest"],
-[data-theme="ocean"],
-[data-theme="ink"] {
+[data-theme="galaxy"],
+[data-theme="abyss"],
+[data-theme="aurora"],
+[data-theme="ember"],
+[data-theme="grape"],
+[data-theme="onyx"] {
   color-scheme: dark;
   --warn: #f5c04a;
   --warn-soft: #2e2511;
   --error: #ff8a80;
   --on-error: #2b0a07;
   --ok: #6fdc8c;
-  --shadow: 0 1px 0 rgb(255 255 255 / 4%), 0 12px 32px -10px rgb(0 0 0 / 60%);
-  --scrim: rgb(0 0 0 / 50%);
+  --glass: color-mix(in srgb, var(--surface) 62%, transparent);
+  --glass-strong: color-mix(in srgb, var(--surface) 84%, transparent);
+  --rim: rgb(255 255 255 / 11%);
+  --shine: rgb(255 255 255 / 16%);
+  --glow-strength: 75%;
+  --shadow: 0 1px 0 rgb(255 255 255 / 4%), 0 18px 44px -14px rgb(0 0 0 / 65%);
+  --scrim: rgb(0 0 0 / 55%);
 }
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --bg: #0f1318;
-    --surface: #161b22;
-    --surface-2: #1f262f;
-    --fg: #ebe8e1;
-    --muted: #9da5af;
-    --line: #2a323c;
-    --accent: #ff8466;
-    --accent-soft: #3a2621;
-    --accent-fg: #1a0a05;
+    --bg: #120d24;
+    --surface: #1b1533;
+    --surface-2: #251d43;
+    --fg: #f1ecff;
+    --muted: #aea6cf;
+    --line: #352b5c;
+    --accent: #b9a6ff;
+    --accent-2: #ff9bd0;
+    --accent-soft: #2e2457;
+    --accent-fg: #1a0f3d;
+    --blob-1: #3e2479;
+    --blob-2: #5f2257;
+    --blob-3: #1b3366;
     --warn: #f5c04a;
     --warn-soft: #2e2511;
     --error: #ff8a80;
     --on-error: #2b0a07;
     --ok: #6fdc8c;
-    --scrim: rgb(0 0 0 / 50%);
+    --glass: color-mix(in srgb, var(--surface) 62%, transparent);
+    --glass-strong: color-mix(in srgb, var(--surface) 84%, transparent);
+    --rim: rgb(255 255 255 / 11%);
+    --shine: rgb(255 255 255 / 16%);
+    --glow-strength: 75%;
+    --scrim: rgb(0 0 0 / 55%);
   }
 }
 
-/* ---------- typeface sets ---------- */
+/* ---------- typeface sets ----------
+ * Round, soft faces to match the glass blob. Code is Recursive with its Mono and Casual axes
+ * on (--mono-axes): monospaced, but rounded like the rest. */
 
 :root,
-[data-type="editorial"] {
-  --font: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
-  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
-  --display-weight: 500;
-  --display-tracking: -0.015em;
-  --label-font: var(--font);
-  --label-case: none;
-  --label-tracking: 0;
-  --radius: 10px;
-  --radius-sm: 6px;
-}
-[data-type="modern"] {
-  --font: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace;
+[data-type="bubble"] {
+  --font: "Nunito Variable", ui-rounded, system-ui, sans-serif;
+  --font-display: "Fredoka Variable", ui-rounded, system-ui, sans-serif;
+  --mono: "Recursive Variable", ui-monospace, Menlo, Consolas, monospace;
   --display-weight: 600;
-  --display-tracking: -0.035em;
-  --label-font: var(--font);
-  --label-case: none;
-  --label-tracking: 0;
-  --radius: 14px;
-  --radius-sm: 9px;
-}
-[data-type="technical"] {
-  --font: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
-  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
-  --display-weight: 800;
-  --display-tracking: -0.02em;
-  --label-font: var(--mono);
-  --label-case: uppercase;
-  --label-tracking: 0.08em;
-  --radius: 3px;
-  --radius-sm: 2px;
-}
-[data-type="soft"] {
-  --font: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Fraunces Variable", Georgia, serif;
-  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
-  --display-weight: 560;
   --display-tracking: -0.01em;
-  --label-font: var(--font);
-  --label-case: none;
-  --label-tracking: 0;
+  --radius: 22px;
+  --radius-sm: 14px;
+}
+[data-type="puffy"] {
+  --font: "Nunito Variable", ui-rounded, system-ui, sans-serif;
+  --font-display: "DynaPuff Variable", ui-rounded, system-ui, sans-serif;
+  --mono: "Recursive Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 600;
+  --display-tracking: -0.01em;
+  --radius: 26px;
+  --radius-sm: 16px;
+}
+[data-type="jelly"] {
+  --font: "Rubik Variable", ui-rounded, system-ui, sans-serif;
+  --font-display: "Baloo 2 Variable", ui-rounded, system-ui, sans-serif;
+  --mono: "Recursive Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 700;
+  --display-tracking: -0.005em;
   --radius: 20px;
   --radius-sm: 12px;
+}
+[data-type="orbit"] {
+  --font: "Rubik Variable", ui-rounded, system-ui, sans-serif;
+  --font-display: "Unbounded Variable", ui-rounded, system-ui, sans-serif;
+  --mono: "Recursive Variable", ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 600;
+  --display-tracking: -0.02em;
+  --radius: 18px;
+  --radius-sm: 11px;
+}
+:root,
+[data-type] {
+  --mono-axes: "MONO" 1, "CASL" 1;
+  --label-font: var(--font);
+  --label-case: none;
+  --label-tracking: 0;
 }

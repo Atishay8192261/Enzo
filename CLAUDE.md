@@ -522,10 +522,17 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   them to whitespace. Code keeps its text (no tidy, no escapes) but its addresses are still checked. Tests use markdown-it plus a GFM text rule as the oracle; a long read is checked from its stored
   whole copy (`POINTER`).
   A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
-- Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
+- Web looks (ADR 0067): the glass look (12 glass themes with `--blob-*` glows and `--glass`/`--rim`/`--shine`, round
+  faces; Recursive code needs `font-variation-settings: var(--mono-axes)`). Colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Logo (ADR 0067 #9): `clients/web/public/enzo.svg` (glass, own colours on every theme); `docs/assets/` holds the README copy
+  (keep it identical) and a flat one-colour version. The terminal keeps its block wordmark.
+- Front page + Workbench (ADR 0067 #11): `Home.tsx` (`FrontPage`, each part loads alone, a failing call is left out) and
+  `Workbench.tsx` (`useWide` on `matchMedia("(min-width: 1100px)")`, `Rail`, `Board`). jsdom has no `matchMedia`, so
+  tests are narrow by default; wide tests `vi.stubGlobal("matchMedia", …)`. A place renders in the rail or the top bar,
+  never both (tests find buttons by name). Web fakes need `conversations`, `brief`, `scheduled`, `helpers`, `watches`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -715,6 +722,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   in the eval harness.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
-- [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
-  "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
+  "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
+  test (glows too); web Look panel.
+- [x] Front page + Workbench (ADR 0067 #11): an empty chat shows the day (brief, waiting, while you were away, coming up,
+  desk); wide windows get chats on the left and a live board on the right (approvals, running work, files made).
 - Then continue in the order of the spec §17 checklist.

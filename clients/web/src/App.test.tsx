@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type {
   AboutClient,
   AccountsClient,
@@ -34,8 +35,10 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
+import type { HomeClient } from "./Home.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
+import type { BoardClient } from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
@@ -104,7 +107,9 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations"> &
+  HomeClient &
+  BoardClient &
   VoiceClient &
   UpdateClient;
 
@@ -270,6 +275,14 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     mainChat: vi.fn(async () => "main-chat"),
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
+    conversations: vi.fn(async () => []),
+    // No brief here: an older gateway, or Google not connected (the front page leaves it out).
+    brief: vi.fn(async () => {
+      throw new Error("HTTP 503: the brief is not running");
+    }),
+    scheduled: vi.fn(async () => []),
+    helpers: vi.fn(async () => []),
+    watches: vi.fn(async () => []),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -639,6 +652,30 @@ describe("App", () => {
     expect(screen.queryByText("[ctx]")).toBeNull();
   });
 
+  it("shows the glass mark in the header, beside each reply, and as the tab's icon", async () => {
+    const client = fakeClient({
+      messages: async () => [
+        { role: "user", parts: [{ type: "text", text: "hi" }] },
+        { role: "assistant", parts: [{ type: "text", text: "hello" }] },
+      ],
+    });
+    const { container } = render(<App client={client} />);
+    await screen.findByText("hello");
+    const marks = (selector: string) =>
+      [...container.querySelectorAll<HTMLImageElement>(selector)].map((i) => i.getAttribute("src"));
+    expect(marks(".topbar img.logo")).toEqual(["/enzo.svg"]);
+    expect(marks("li.assistant img.avatar")).toEqual(["/enzo.svg"]);
+    expect(container.querySelector(".topbar .mark")).toBeNull();
+    const page = readFileSync(`${process.cwd()}/index.html`, "utf8");
+    expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/enzo.svg" />');
+    const svg = new DOMParser().parseFromString(
+      readFileSync(`${process.cwd()}/public/enzo.svg`, "utf8"),
+      "image/svg+xml",
+    );
+    expect(svg.querySelector("parsererror")).toBeNull();
+    expect(svg.documentElement.getAttribute("viewBox")).toBe("0 0 100 100");
+  });
+
   it("stores the model or tier the user picks", async () => {
     const chooseBrain = vi.fn(async () => {});
     render(<App client={fakeClient({ chooseBrain })} />);
@@ -684,35 +721,35 @@ describe("App", () => {
     // Every theme is a preview in its own colours.
     const themes = within(panel).getByRole("group", { name: "Theme" });
     expect(within(themes).getAllByRole("button")).toHaveLength(12);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Sage:/ }));
-    expect(root.dataset.theme).toBe("sage");
+    fireEvent.click(within(themes).getByRole("button", { name: /^Mint:/ }));
+    expect(root.dataset.theme).toBe("mint");
     expect(
       within(themes)
-        .getByRole("button", { name: /^Sage:/ })
+        .getByRole("button", { name: /^Mint:/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    const technical = within(panel).getByRole("button", { name: /Technical/ });
-    technical.focus();
-    fireEvent.click(technical);
+    const orbit = within(panel).getByRole("button", { name: /Orbit/ });
+    orbit.focus();
+    fireEvent.click(orbit);
     // A choice never sends the keyboard back to Close: the next one is a Tab away.
-    expect(document.activeElement).toBe(technical);
+    expect(document.activeElement).toBe(orbit);
     expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
-      "sage",
-      "technical",
+      "mint",
+      "orbit",
       "light",
     ]);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Forest:/ }));
+    fireEvent.click(within(themes).getByRole("button", { name: /^Aurora:/ }));
     expect(root.style.colorScheme).toBe("dark");
     expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
-      theme: "forest",
-      type: "technical",
+      theme: "aurora",
+      type: "orbit",
     });
-    // Another open tab picks Ocean: this one follows, and keeps its typeface.
-    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "ocean", type: "technical" }));
+    // Another open tab picks Abyss: this one follows, and keeps its typeface.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "abyss", type: "orbit" }));
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
     });
-    expect(root.dataset.theme).toBe("ocean");
+    expect(root.dataset.theme).toBe("abyss");
   });
 
   it("tells web users to open Accounts, not to type /login (#25)", async () => {

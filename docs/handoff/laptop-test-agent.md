@@ -788,5 +788,15 @@ check the colored diff at phone width.
 - Reload, then quit and reopen the browser: the choice stays, with no flash of another theme while loading. A private
   window starts on "Follow my system".
 - "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
-  reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
+  reload. "Follow the day": after 17:00 it is Grape, after 22:00 Galaxy.
+- The glass look (Wobble logo, 2026-12-07): panels, cards, the composer and the top bar are frosted glass over soft
+  coloured glows, with the floating logo on the welcome screen. Scroll a long chat on a Mac (Safari and Chrome): the
+  page should stay smooth; file an issue if scrolling stutters or the glass looks grey instead of frosted.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
+- Front page: open a new chat. Under the greeting you should see your brief (with Google connected), what waits for
+  you, what happened while you were away, what is coming up and your goals, ideas and recent files; empty parts stay
+  out. Click an idea: it lands in the message box, unsent. Click a feed line: its chat opens.
+- Workbench: with the browser window at least 1100 px wide, chats sit on the left (main chat pinned, then recent),
+  the board on the right (waiting approvals, what is running, files made in this chat). Ask for something that needs
+  an approval: the board says "1 approval in this chat" and its button scrolls to the card. Make the window narrow:
+  the old top bar comes back, nothing is lost.
