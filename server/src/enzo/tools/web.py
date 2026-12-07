@@ -170,7 +170,12 @@ def citation(url: str) -> str:
     address as the link: ``[bbc.com/news/x](https://www.bbc.com/news/x)``. The apps show it as
     a citation and keep sentence punctuation before it."""
     label = page_name(url).replace("[", "(").replace("]", ")")
-    return f"[{label}]({url.replace(' ', '%20').replace('(', '%28').replace(')', '%29')})"
+    return f"[{label}]({cited_url(url)})"
+
+
+def cited_url(url: str) -> str:
+    """``url`` as ``citation`` writes it: spaces and parentheses percent-encoded."""
+    return url.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
 
 
 def page_name(url: str) -> str:

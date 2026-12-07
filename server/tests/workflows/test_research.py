@@ -15,9 +15,18 @@ from enzo.library import Library
 from enzo.store.repository import Store
 from enzo.tools import web as w
 from enzo.tools.stored import OutputStore
+from enzo.tools.web import cited_url
 from enzo.workflows import Run
 from enzo.workflows.builtin import DEEP_RESEARCH
-from enzo.workflows.research import Research, address, check, report, summary
+from enzo.workflows.research import (
+    Research,
+    address,
+    check,
+    read_as,
+    report,
+    summary,
+    unseen_numbers,
+)
 from tests.subagents.fakes import call, calls, drain
 from tests.workflows.fakes import Flows, flows
 from tests.workflows.test_routes import client
@@ -39,9 +48,34 @@ HILLS = "Can it climb steep hills?"
 # ---------- the check, in code ----------
 
 
-def test_an_address_compares_without_fragment_slash_or_case() -> None:
-    assert address("HTTPS://Maker.Example/ebike-x/#specs") == address(MAKER)
+def test_an_address_compares_without_fragment_or_case() -> None:
+    assert address("HTTPS://Maker.Example/ebike-x#specs") == address(MAKER)
     assert address(MAKER + "?a=1") != address(MAKER)  # another query is another page
+    # A server may serve "/offers" and "/offers/" as two pages; only the site's root is one.
+    assert address(MAKER + "/") != address(MAKER)
+    assert address("https://maker.example/") == address("https://maker.example")
+
+
+def test_a_citation_to_the_other_slash_form_of_a_page_read_is_taken_out() -> None:
+    read = "https://shop.example/offers"
+    out = check(f"Prices: [shop.example/offers]({read}/)", {address(read)})
+    assert out.removed == [read + "/"]
+    assert out.cited == []
+
+
+def test_an_address_with_parentheses_stays_cited_bare_or_as_the_page_tool_cites_it() -> None:
+    page = "https://example.org/wiki/Example_(film)"
+    read = {address(form) for form in read_as(page)}
+    out = check(f"See {page}, or ({page}). Also {w.citation(page)}", read)
+    assert out.removed == []
+    assert out.cited == [page, cited_url(page)]
+    assert set(hrefs(out.text)) == {page, cited_url(page)}
+
+
+def test_a_number_in_a_link_s_words_is_checked_and_a_list_number_is_not() -> None:
+    pages = {address(MAKER): "The motor is 750 W."}
+    text = f"1. [Rated at 900 W]({MAKER})\n2. Rated at 750 W. [maker]({MAKER})"
+    assert unseen_numbers(text, pages) == [("Rated at 900 W", "900")]
 
 
 def test_only_links_to_pages_read_stay_and_the_rest_are_listed() -> None:
@@ -509,6 +543,7 @@ async def test_a_stop_before_the_report_gives_the_finished_notes_marked_partial(
     result = ended.result or ""
     assert result.startswith(f"# {topic} (partial)")
     assert stopped.status == "stopped"
+    assert f"## {MOTOR}\nMotor: 750 W." in result  # the chat gets the finished notes too
     whole = (tmp_path / result.rsplit("The full report: ", 1)[1]).read_text()
     assert f"## {MOTOR}\nMotor: 750 W. [maker.example/ebike-x]({MAKER})" in whole
     assert f"- Not researched: {HILLS}" in whole
@@ -614,3 +649,11 @@ def test_an_address_in_code_is_still_checked() -> None:
     out = check(f"Run `curl {INVENTED}` now.", set())
     assert INVENTED not in out.text
     assert hrefs(out.text) == []
+
+
+def test_a_flagged_claim_never_carries_an_address_from_a_link_s_words() -> None:
+    # The fuzz found this: the link's words hold an address, and the flagged line quoted it.
+    text = f"[see https://evil.example/v2 for 900 W]({MAKER})"
+    body, _ = report(text, {address(MAKER): "750 W"})
+    assert all(h == MAKER for h in hrefs(body)), body
+    assert "900 is not on the page it cites" in body
