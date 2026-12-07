@@ -62,6 +62,9 @@ class Window:
 
 
 def _clock(text: str) -> time:
+    if not isinstance(text, str):
+        msg = f"“{text}” is not a time of day: write it like 22:00 or 7:30."
+        raise QuietError(msg)
     found = _CLOCK.match(text.strip())
     if not found:
         msg = f"“{text}” is not a time of day: write it like 22:00 or 7:30."
@@ -89,17 +92,18 @@ class QuietHours:
         user_zone: ZoneSource,
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self._path = folder / QUIET_FILE
         self._notify = notify
         self._user_zone = user_zone
         self._clock = clock
+        self._on_change = on_change
 
     def read(self) -> QuietState:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-            window = Window.parse(raw["start"], raw["end"]) if raw.get("start") else None
-            return QuietState(window, int(raw.get("held", 0)))
+            return _parse_state(raw)
         except FileNotFoundError:
             return QuietState(None, 0)
         except (OSError, ValueError, KeyError, TypeError):  # a broken file: no quiet hours
@@ -109,6 +113,8 @@ class QuietHours:
     def set(self, start: str, end: str) -> Window:
         window = Window.parse(start, end)
         self._write(QuietState(window, self.read().held))
+        if self._on_change is not None:
+            self._on_change()
         return window
 
     def off(self) -> int:
@@ -116,11 +122,13 @@ class QuietHours:
         they are in the Feed)."""
         held = self.read().held
         self._write(QuietState(None, 0))
+        if self._on_change is not None:
+            self._on_change()
         return held
 
-    async def quiet_now(self) -> bool:
+    async def quiet_now(self, at: datetime | None = None) -> bool:
         window = self.read().window
-        return window is not None and window.holds(await self._local_time())
+        return window is not None and window.holds(await self._local_time(at))
 
     def gate(self) -> Notify:
         """``notify``, held during quiet hours. For everything but reminders."""
@@ -130,6 +138,8 @@ class QuietHours:
                 state = self.read()
                 self._write(QuietState(state.window, state.held + 1))
                 log.info("quiet.held", extra={"held": state.held + 1})
+                if self._on_change is not None:
+                    self._on_change()
                 return False
             return await self._notify(title, body)
 
@@ -142,7 +152,7 @@ class QuietHours:
 
     async def tick(self, now: datetime) -> None:
         state = self.read()
-        if state.held == 0 or await self.quiet_now():
+        if state.held == 0 or await self.quiet_now(now):
             return
         self._write(QuietState(state.window, 0))
         noun = "update" if state.held == 1 else "updates"
@@ -164,8 +174,9 @@ class QuietHours:
     def busy(self) -> bool:
         return False
 
-    async def _local_time(self) -> time:
-        return self._clock().astimezone(zone(await self._user_zone())).time()
+    async def _local_time(self, at: datetime | None = None) -> time:
+        now = self._clock() if at is None else at
+        return now.astimezone(zone(await self._user_zone())).time()
 
     def _write(self, state: QuietState) -> None:
         body: dict[str, int | str] = {"held": state.held}
@@ -175,3 +186,20 @@ class QuietHours:
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(body) + "\n", encoding="utf-8")
         temp.replace(path)
+
+
+def _parse_state(raw: object) -> QuietState:
+    if not isinstance(raw, dict) or set(raw) - {"start", "end", "held"}:
+        raise ValueError
+    held = raw.get("held", 0)
+    if isinstance(held, bool) or not isinstance(held, int) or held < 0:
+        raise ValueError
+    start = raw.get("start")
+    end = raw.get("end")
+    if start is None and end is None:
+        if held > 0:
+            raise ValueError
+        return QuietState(None, 0)
+    if not isinstance(start, str) or not isinstance(end, str):
+        raise ValueError
+    return QuietState(Window.parse(start, end), held)

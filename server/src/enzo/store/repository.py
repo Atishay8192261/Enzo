@@ -453,7 +453,7 @@ class Store:
             body = await session.scalar(
                 select(MessageRow.body)
                 .where(MessageRow.role == "user", MessageRow.origin == "user")
-                .order_by(MessageRow.id.desc())
+                .order_by(MessageRow.created_at.desc(), MessageRow.id.desc())
                 .limit(1)
             )
             return Message.model_validate(body) if body is not None else None

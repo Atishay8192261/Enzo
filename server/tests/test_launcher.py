@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ import pytest
 
 from enzo import cli, launcher
 from enzo.accounts.vault import generate_key
+from enzo.schedule.recurrence import zone
 
 
 def free_port() -> int:
@@ -86,6 +88,38 @@ def test_the_last_app_to_close_stops_the_gateway_and_its_database(
         assert launcher.health(port) is None
         assert not postgres_running(data)  # regression: Postgres outlived the gateway
         assert not (state / launcher.GATEWAY_PID).exists()
+    finally:
+        pid = launcher._gateway_pid(state)
+        if pid is not None:
+            launcher._stop(state, pid)
+
+
+@pytest.mark.timeout(120)
+def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
+    installed: tuple[Path, Path, int],
+) -> None:
+    _, state, port = installed
+    config = state.parent / "config"
+    gateway = launcher.attach(state, port, say=lambda _m: None, first_start=True)
+    try:
+        assert gateway.started
+        now = datetime.now(zone(None))
+        start = (now - timedelta(hours=1)).strftime("%H:%M")
+        end = (now + timedelta(hours=1)).strftime("%H:%M")
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "quiet.json").write_text(
+            json.dumps({"start": start, "end": end, "held": 2}) + "\n",
+            encoding="utf-8",
+        )
+        said: list[str] = []
+        launcher.release(state, port, say=said.append)
+        assert launcher.health(port) is not None
+        assert (state / launcher.BACKGROUND).exists()
+        assert (state / launcher.GATEWAY_PID).exists()
+        assert said == [
+            f"Enzo stays on in the background for your 2 quiet-hours updates (until {end}). "
+            "`enzo stop` turns it off."
+        ]
     finally:
         pid = launcher._gateway_pid(state)
         if pid is not None:

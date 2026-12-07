@@ -113,7 +113,8 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
             return
         waiting = upcoming(port) if port is not None else None
         watches = watching(port) if port is not None else 0
-        if waiting or watches:
+        held = quiet_held(port) if port is not None else None
+        if waiting or watches or held:
             (state / BACKGROUND).touch()
             parts = []
             if waiting:
@@ -121,6 +122,13 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
                 parts.append("1 scheduled item" if count == 1 else f"{count} scheduled items")
             if watches:  # a watch that is on checks on its own (ADR 0031)
                 parts.append("1 watch" if watches == 1 else f"{watches} watches")
+            if held:
+                count = held[0]
+                parts.append(
+                    f"1 quiet-hours update (until {held[1]})"
+                    if count == 1
+                    else f"{count} quiet-hours updates (until {held[1]})"
+                )
             soonest = f" (next: {waiting[1]})" if waiting else ""
             say(
                 f"Enzo stays on in the background for your {' and '.join(parts)}{soonest}. "
@@ -150,6 +158,25 @@ def watching(port: int) -> int:
         return sum(1 for w in items if w.get("status") == "on")
     except (httpx2.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return 0
+
+
+def quiet_held(port: int) -> tuple[int, str] | None:
+    """Updates waiting for quiet hours to end at the gateway on ``port``, and when."""
+    try:
+        reply = httpx2.get(f"{url_for(port)}/quiet", timeout=3.0)
+        if reply.status_code != httpx2.codes.OK:
+            return None
+        body = reply.json()
+        if not isinstance(body, dict):
+            return None
+        held, start, end = body.get("held"), body.get("start"), body.get("end")
+    except (httpx2.HTTPError, ValueError, TypeError):
+        return None
+    if not isinstance(held, int) or isinstance(held, bool) or held <= 0:
+        return None
+    if isinstance(start, str) and isinstance(end, str) and start and end:
+        return held, end
+    return None
 
 
 def stop_background(state: Path) -> bool:
