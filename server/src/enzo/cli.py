@@ -9,6 +9,8 @@ enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a 
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
 enzo eval      measure Enzo on 20 fixed tasks with your models; --compare two runs
 enzo verify    run the build checklist (spec §17) end to end and write the evidence report
+enzo backup    copy chats, memories, files and settings into one file (never keys or sign-ins)
+enzo restore   put a backup back (--replace over an Enzo that already has chats)
 enzo update    update to the latest release
 enzo stop      stop Enzo running in the background for reminders
 enzo serve     run the gateway in the foreground
@@ -29,6 +31,7 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from importlib import resources
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx2
 
@@ -41,6 +44,9 @@ from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, state_dir
 from enzo.updates import INSTALL, installed_version
+
+if TYPE_CHECKING:
+    from enzo.backup import Folders
 
 OK, BAD, NOTE = "✓", "✗", "·"
 
@@ -162,6 +168,22 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         action="store_true",
         help="a scripted brain plays the model: checks Enzo itself, no account or network",
     )
+    backup_parser = commands.add_parser(
+        "backup", help="copy your chats, memories, files and settings into one file"
+    )
+    backup_parser.add_argument(
+        "--to", type=Path, default=None, help="the folder for it (default ~/Enzo-backups)"
+    )
+    backup_parser.add_argument(
+        "--keep", type=int, default=None, help="keep only this many backups there, newest first"
+    )
+    restore_parser = commands.add_parser("restore", help="put a backup back")
+    restore_parser.add_argument("file", type=Path, help="the backup (.tar.gz)")
+    restore_parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="replace what this Enzo has now (it is backed up first)",
+    )
     commands.add_parser("update", help="update Enzo to the latest release")
     commands.add_parser("stop", help="stop Enzo running in the background (for reminders)")
     serve = commands.add_parser("serve", help="run the gateway in the foreground")
@@ -200,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             runs=args.runs,
         ),
         "verify": lambda: verify(brains=args.brain, checks=args.check, offline=args.offline),
+        "backup": lambda: backup(to=args.to, keep=args.keep),
+        "restore": lambda: restore(args.file, replace=args.replace),
         "update": update,
         "stop": stop,
         "serve": lambda: serve_gateway(managed=args.managed, service=args.service),
@@ -543,6 +567,53 @@ def stop() -> int:
         )
     else:
         print("Enzo is not running in the background.")
+    return 0
+
+
+def _backup_folders() -> "Folders":
+    from enzo import backup as backups  # noqa: PLC0415
+
+    cfg = Settings()
+    return backups.Folders(workspace=cfg.workspace_dir, data=data_dir(), config=cfg.config_dir)
+
+
+def backup(*, to: Path | None = None, keep: int | None = None) -> int:
+    """`enzo backup`: everything that is the user's, in one file (EZ-02, ADR 0068)."""
+    from enzo import backup as backups  # noqa: PLC0415
+    from enzo.deploy import move  # noqa: PLC0415
+
+    url = move.database_url(create=False)
+    if url is None:
+        print(f"{NOTE} Enzo has nothing to back up yet: it has never been started here.")
+        return 0
+    try:
+        made = backups.make(url, _backup_folders(), to=to, keep=keep)
+    except backups.BackupError as e:
+        print(f"{BAD} {e}", file=sys.stderr)
+        return 1
+    lines = made.words()
+    print(f"{OK} {lines[0]}")
+    for line in lines[1:]:
+        print(f"  {line}")
+    return 0
+
+
+def restore(file: Path, *, replace: bool = False) -> int:
+    """`enzo restore FILE`: checked whole before anything changes."""
+    from enzo import backup as backups  # noqa: PLC0415
+    from enzo.deploy import move  # noqa: PLC0415
+
+    try:
+        url = move.database_url(create=True)
+        assert url is not None  # noqa: S101 - create=True always gives one
+        done = backups.restore(file.expanduser(), url, _backup_folders(), replace=replace)
+    except backups.BackupError as e:
+        print(f"{BAD} {e}", file=sys.stderr)
+        return 1
+    lines = done.words()
+    print(f"{OK} {lines[0]}")
+    for line in lines[1:]:
+        print(f"  {line}")
     return 0
 
 

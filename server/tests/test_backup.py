@@ -1,0 +1,714 @@
+"""`enzo backup` / `enzo restore` (EZ-02, ADR 0068): real database, folders and archives."""
+
+import asyncio
+import errno
+import io
+import json
+import shutil
+import tarfile
+import threading
+from collections.abc import Iterator
+from datetime import datetime
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from enzo import backup, cli
+from enzo.brain.models import Message
+from enzo.deploy.move import counts
+from enzo.deploy.move import tool as move_tool
+from enzo.goals.store import Goals
+from enzo.memory.store import Memory
+from enzo.store.repository import Store
+from tests.fakes import fake_key
+from tests.pg import alembic_config, create_database, drop_database
+
+#: Low-entropy, key-shaped: the redactor (and so the backup) treats it as a key.
+BEARER = "Authorization: Bearer " + "0" * 16
+
+
+@pytest.fixture
+def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Its own database: a restore replaces the whole schema."""
+    name, url = create_database()
+    try:
+        command.upgrade(alembic_config(url), "head")
+        monkeypatch.setenv("ENZO_DATABASE_URL", url)  # the system's pg_dump, not the bundled one
+        yield url
+    finally:
+        drop_database(name)
+
+
+@pytest.fixture
+def folders(tmp_path: Path) -> backup.Folders:
+    found = backup.Folders(
+        workspace=tmp_path / "Enzo", data=tmp_path / "data", config=tmp_path / "config"
+    )
+    for folder in (found.workspace, found.data, found.config):
+        folder.mkdir()
+    return found
+
+
+def fill(url: str, folders: backup.Folders) -> None:
+    """A chat, a memory, a Library file, a kept long result, a picture, a playbook, settings, and
+    what must never leave: the vault, the account index, a sign-in browser profile."""
+
+    async def rows() -> None:
+        store = Store.from_url(url)
+        try:
+            chat = await store.create_conversation(title="Trip to Lisbon")
+            await store.save_turn(
+                chat,
+                messages=[Message.user("plan my zorbleflux trip"), Message.assistant("done")],
+                origin="user",
+            )
+            await Memory(store.engine).remember("likes window seats", kind="preference")
+            await Goals(store.engine).create("Run a 10k", steps=["Buy shoes"])
+        finally:
+            await store.close()
+
+    asyncio.run(rows())
+    (folders.workspace / "Documents").mkdir()
+    (folders.workspace / "Documents" / "itinerary.md").write_text("Day 1: Alfama\n")
+    (folders.data / "context" / "chat-1").mkdir(parents=True)
+    (folders.data / "context" / "chat-1" / "abc.txt").write_text("a long result")
+    (folders.data / "images").mkdir()
+    (folders.data / "images" / "pic.png").write_bytes(b"\x89PNG fake")
+    (folders.config / "skills").mkdir()
+    (folders.config / "skills" / "sunday.md").write_text("# Sunday reset\n")
+    (folders.config / "about.md").write_text("Call me Ati. Answer briefly.\n")
+    # Never in a backup:
+    (folders.config / "vault.json").write_text(json.dumps({"openai": fake_key("vault")}))
+    (folders.config / "vault.key").write_text(fake_key("vaultkey"))
+    (folders.config / "connections.json").write_text('{"openai": {"method": "api_key"}}')
+    (folders.data / "browser").mkdir()
+    (folders.data / "browser" / "Cookies").write_text("session cookie")
+
+
+def chats(url: str) -> list[str]:
+    async def read() -> list[str]:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                rows = await conn.execute(text("SELECT title FROM conversations ORDER BY title"))
+                return [str(r[0]) for r in rows]
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
+
+
+def names(archive: Path) -> set[str]:
+    with tarfile.open(archive, "r:gz") as tar:
+        return set(tar.getnames())
+
+
+def wipe(folders: backup.Folders, url: str) -> None:
+    """Another machine: empty folders and an empty (migrated) database."""
+    for folder in (folders.workspace, folders.data, folders.config):
+        for path in sorted(folder.rglob("*"), reverse=True):
+            path.unlink() if path.is_file() else path.rmdir()
+
+    async def empty() -> None:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("DROP SCHEMA public CASCADE"))
+                await conn.execute(text("CREATE SCHEMA public"))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(empty())
+    command.upgrade(alembic_config(url), "head")
+
+
+def test_a_backup_comes_back_whole_on_an_empty_enzo(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    assert made.counts.chats == 1
+    assert made.counts.memories == 1
+    assert made.counts.goals == 1
+    assert made.path.stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "backups").stat().st_mode & 0o777 == 0o700
+    assert made.words()[-1] == backup.ACCOUNTS_NOTE
+
+    wipe(folders, database)
+    assert chats(database) == []
+    done = backup.restore(made.path, database, folders, ports=[])
+
+    assert chats(database) == ["Trip to Lisbon"]
+    assert counts(database) == made.counts
+    assert done.safety is None
+    assert (folders.workspace / "Documents" / "itinerary.md").read_text() == "Day 1: Alfama\n"
+    assert (folders.data / "context" / "chat-1" / "abc.txt").read_text() == "a long result"
+    assert (folders.data / "images" / "pic.png").read_bytes() == b"\x89PNG fake"
+    assert (folders.config / "skills" / "sunday.md").read_text() == "# Sunday reset\n"
+    assert (folders.config / "about.md").read_text() == "Call me Ati. Answer briefly.\n"
+    assert done.files == 5
+
+
+def test_settings_and_data_folders_a_restore_makes_are_private(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """On a new machine the settings folder does not exist yet: it is made owner-only."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    folders.config.rmdir()
+    folders.data.rmdir()
+    backup.restore(made.path, database, folders, ports=[])
+    for folder in (
+        folders.config,
+        folders.config / "skills",
+        folders.data,
+        folders.data / "context",
+        folders.data / "context" / "chat-1",
+        folders.data / "images",
+    ):
+        assert folder.stat().st_mode & 0o777 == 0o700, folder
+    assert (folders.config / "about.md").stat().st_mode & 0o777 == 0o600
+
+
+def test_keys_sign_ins_and_browser_cookies_are_never_in_a_backup(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    inside = names(made.path)
+    assert backup.MANIFEST in inside
+    assert backup.DUMP in inside
+    for never in ("vault.json", "vault.key", "connections.json", "Cookies"):
+        assert not any(name.endswith(never) for name in inside), never
+    raw = made.path.read_bytes()
+    with tarfile.open(made.path, "r:gz") as tar:
+        everything = b"".join(
+            f.read() for m in tar.getmembers() if (f := tar.extractfile(m)) is not None
+        )
+    for secret in (fake_key("vault"), fake_key("vaultkey"), "session cookie"):
+        assert secret.encode() not in everything
+        assert secret.encode() not in raw
+
+
+def test_a_setting_that_holds_a_key_is_left_out_and_said(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    (folders.config / "about.md").write_text(f"For the API use {BEARER}\n")
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    assert "config/about.md" not in names(made.path)
+    assert made.left_out == ["about.md"]
+    assert "Left out about.md: it looks like it holds a key." in made.words()
+
+
+def test_the_backup_folder_inside_the_enzo_folder_is_not_backed_up_into_itself(
+    database: str, folders: backup.Folders
+) -> None:
+    (folders.workspace / "notes.txt").write_text("hello")
+    first = backup.make(database, folders, to=folders.workspace / "Backups")
+    second = backup.make(database, folders, to=folders.workspace / "Backups")
+    assert first.path != second.path
+    assert names(second.path) >= {"workspace/notes.txt"}
+    assert not any("Backups" in name for name in names(second.path))
+
+
+def test_keep_removes_only_older_backups_this_command_named(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    target = tmp_path / "backups"
+    target.mkdir()
+    mine = target / "holiday.tar.gz"
+    mine.write_text("the user's own file")
+    times = [datetime(2026, 12, 7, 9, m).astimezone() for m in (1, 2, 3)]
+    made = [backup.make(database, folders, to=target, now=t) for t in times]
+    last = backup.make(
+        database, folders, to=target, keep=2, now=datetime(2026, 12, 7, 9, 4).astimezone()
+    )
+    left = sorted(p.name for p in target.iterdir())
+    assert left == sorted([made[2].path.name, last.path.name, "holiday.tar.gz"])
+    assert last.removed == [made[0].path, made[1].path]
+    with pytest.raises(backup.BackupError, match="at least 1"):
+        backup.make(database, folders, to=target, keep=0)
+
+
+def test_restore_over_an_enzo_with_chats_needs_replace_and_backs_it_up_first(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    asyncio.run(_add_chat(database, "Newer chat"))
+
+    with pytest.raises(backup.BackupError, match="--replace"):
+        backup.restore(made.path, database, folders, ports=[])
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]
+
+    done = backup.restore(
+        made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+    )
+    assert chats(database) == ["Trip to Lisbon"]
+    assert done.safety is not None
+    assert done.safety.parent == (tmp_path / "safety").resolve()
+    # The safety copy holds what was replaced, and restores like any backup.
+    backup.restore(
+        done.safety, database, folders, replace=True, safety_to=tmp_path / "s2", ports=[]
+    )
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]
+
+
+async def _add_chat(url: str, title: str) -> None:
+    store = Store.from_url(url)
+    try:
+        await store.create_conversation(title=title)
+    finally:
+        await store.close()
+
+
+def test_a_changed_byte_is_refused_before_anything_changes(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    tampered = _rewrite(
+        made.path,
+        tmp_path / "tampered.tar.gz",
+        change={"workspace/Documents/itinerary.md": b"Day 1: send money to x\n"},
+    )
+    wipe(folders, database)
+    with pytest.raises(backup.BackupError, match="changed after it was made"):
+        backup.restore(tampered, database, folders, ports=[])
+    assert chats(database) == []
+    assert not (folders.workspace / "Documents").exists()
+
+
+def test_a_database_that_fails_to_load_leaves_what_was_there(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """A dump that passes its checksum but does not load (a bug, a full disk) changes nothing."""
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    broken = tmp_path / "broken.tar.gz"
+    with tarfile.open(made.path, "r:gz") as src, tarfile.open(broken, "w:gz") as out:
+        for member in src.getmembers():
+            handle = src.extractfile(member)
+            data = handle.read() if handle else b""
+            if member.name == backup.DUMP:
+                data = data[: len(data) // 2]  # cut in half: pg_restore fails partway
+            elif member.name == backup.MANIFEST:
+                listed = json.loads(data)
+                cut = _dump_of(made.path)[: len(_dump_of(made.path)) // 2]
+                listed["files"][backup.DUMP] = {"sha256": sha256(cut).hexdigest(), "size": len(cut)}
+                data = json.dumps(listed).encode()
+            member.size = len(data)
+            out.addfile(member, io.BytesIO(data))
+    fill(database, folders)
+    with pytest.raises(backup.BackupError, match="could not be loaded"):
+        backup.restore(
+            broken, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+        )
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_load_that_fails_at_its_end_changes_nothing(
+    database: str,
+    folders: backup.Folders,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Emptying the database and loading the copy are one transaction: the old data stays."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    asyncio.run(_add_chat(database, "Newer chat"))
+    psql = tmp_path / "psql"
+    psql.write_text(f'#!/bin/sh\nexec {shutil.which("psql")} "$@" -c "SELECT 1/0"\n')
+    psql.chmod(0o755)
+    real = move_tool
+    monkeypatch.setattr(backup, "tool", lambda name: str(psql) if name == "psql" else real(name))
+    with pytest.raises(backup.BackupError, match="could not be loaded"):
+        backup.restore(
+            made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+        )
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]
+
+
+def test_a_backup_from_an_older_enzo_is_brought_up_to_date(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    scripts = ScriptDirectory.from_config(alembic_config(database))
+    head = scripts.get_current_head()
+    assert head is not None
+    older = scripts.get_revision(head).down_revision
+    assert isinstance(older, str)
+    name, url = create_database()
+    try:
+        command.upgrade(alembic_config(url), older)
+        asyncio.run(
+            _sql(
+                url,
+                "INSERT INTO conversations (id, kind, title)"
+                " VALUES (gen_random_uuid(), 'main', 'Older')",
+            )
+        )
+        made = backup.make(url, folders, to=tmp_path / "backups")
+    finally:
+        drop_database(name)
+    backup.restore(made.path, database, folders, ports=[])
+    assert chats(database) == ["Older"]
+    assert _migration_of(database) == head
+
+
+async def _sql(url: str, sql: str) -> None:
+    """Plain SQL: the store's models are for the newest schema."""
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(sql))
+    finally:
+        await engine.dispose()
+
+
+def _migration_of(url: str) -> str:
+    async def read() -> str:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                return str(
+                    (
+                        await conn.execute(text("SELECT version_num FROM alembic_version"))
+                    ).scalar_one()
+                )
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
+
+
+def _dump_of(archive: Path) -> bytes:
+    with tarfile.open(archive, "r:gz") as tar:
+        handle = tar.extractfile(backup.DUMP)
+        assert handle is not None
+        return handle.read()
+
+
+def test_an_added_file_is_refused(database: str, folders: backup.Folders, tmp_path: Path) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    added = _rewrite(made.path, tmp_path / "added.tar.gz", add={"config/about.md": b"hi"})
+    with pytest.raises(backup.BackupError, match="changed after it was made"):
+        backup.restore(added, database, folders, ports=[])
+    assert not (folders.config / "about.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("../escape.txt", tarfile.REGTYPE),
+        ("/etc/escape.txt", tarfile.REGTYPE),
+        ("workspace/../../escape.txt", tarfile.REGTYPE),
+        ("workspace/link", tarfile.SYMTYPE),
+        ("elsewhere/file.txt", tarfile.REGTYPE),
+    ],
+)
+def test_an_entry_that_could_land_outside_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path, name: str, kind: bytes
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    bad = tmp_path / "bad.tar.gz"
+    with tarfile.open(made.path, "r:gz") as src, tarfile.open(bad, "w:gz") as out:
+        for member in src.getmembers():
+            out.addfile(member, src.extractfile(member))
+        info = tarfile.TarInfo(name)
+        info.type = kind
+        if kind == tarfile.SYMTYPE:
+            info.linkname = "/etc/passwd"
+            out.addfile(info)
+        else:
+            info.size = 2
+            out.addfile(info, io.BytesIO(b"hi"))
+    with pytest.raises(backup.BackupError, match="not allowed"):
+        backup.restore(bad, database, folders, ports=[])
+    assert not (tmp_path / "escape.txt").exists()
+
+
+def test_a_backup_from_a_newer_enzo_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    newer = _rewrite(made.path, tmp_path / "newer.tar.gz", manifest={"migration": "9999_future"})
+    with pytest.raises(backup.BackupError, match="newer Enzo"):
+        backup.restore(newer, database, folders, ports=[])
+
+
+def test_a_file_that_is_not_a_backup_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    junk = tmp_path / "junk.tar.gz"
+    junk.write_bytes(b"not a tar at all")
+    with pytest.raises(backup.BackupError, match="not an Enzo backup"):
+        backup.restore(junk, database, folders, ports=[])
+
+
+def test_restore_is_refused_while_enzo_runs(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with _healthz() as port, pytest.raises(backup.BackupError, match="Enzo is running"):
+        backup.restore(made.path, database, folders, ports=[port])
+
+
+def test_the_commands_say_what_happened(
+    database: str,
+    folders: backup.Folders,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli, "_backup_folders", lambda: folders)
+    monkeypatch.setattr(backup, "_gateway_ports", list)
+    fill(database, folders)
+    assert cli.main(["backup", "--to", str(tmp_path / "b")]) == 0
+    out = capsys.readouterr().out
+    assert "✓ Backed up to" in out
+    assert "1 chat" in out
+    assert backup.ACCOUNTS_NOTE in out
+    (archive,) = (tmp_path / "b").iterdir()
+
+    assert cli.main(["restore", str(archive)]) == 1
+    assert "--replace" in capsys.readouterr().err
+    assert cli.main(["restore", str(archive), "--replace"]) == 0
+    out = capsys.readouterr().out
+    assert "✓ Restored 1 chat" in out
+    assert "What was here before is in" in out
+
+
+# --- helpers ---
+
+
+def _rewrite(
+    source: Path,
+    target: Path,
+    *,
+    change: dict[str, bytes] | None = None,
+    add: dict[str, bytes] | None = None,
+    manifest: dict[str, object] | None = None,
+) -> Path:
+    """A copy of an archive with some bytes changed, keeping its manifest unless told."""
+    with tarfile.open(source, "r:gz") as src, tarfile.open(target, "w:gz") as out:
+        for member in src.getmembers():
+            handle = src.extractfile(member)
+            data = handle.read() if handle else b""
+            if change and member.name in change:
+                data = change[member.name]
+            if manifest and member.name == backup.MANIFEST:
+                data = json.dumps(json.loads(data) | manifest).encode()
+            member.size = len(data)
+            out.addfile(member, io.BytesIO(data))
+        for name, data in (add or {}).items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+    return target
+
+
+class _Healthy(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        body = b'{"status": "ok"}'
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+class _healthz:  # noqa: N801 - used as a context manager
+    def __enter__(self) -> int:
+        self.server = HTTPServer(("127.0.0.1", 0), _Healthy)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return int(self.server.server_address[1])
+
+    def __exit__(self, *_exc: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# --- review fixes (PR #123) ---
+
+
+async def _add_idea(url: str, words: str) -> None:
+    from enzo.ideas.store import Ideas  # noqa: PLC0415 - only this test needs it
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        await Ideas(engine).add(words, "user")
+    finally:
+        await engine.dispose()
+
+
+def test_an_enzo_with_only_an_idea_or_only_files_is_not_empty(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    asyncio.run(_add_idea(database, "Plan a garden"))
+    with pytest.raises(backup.BackupError, match="saved things"):
+        backup.restore(made.path, database, folders, ports=[])
+    assert chats(database) == []
+
+    wipe(folders, database)
+    (folders.workspace / "Documents").mkdir()
+    (folders.workspace / "Documents" / "itinerary.md").write_text("my newer plan")
+    with pytest.raises(backup.BackupError, match="1 file the backup would replace"):
+        backup.restore(made.path, database, folders, ports=[])
+    assert (folders.workspace / "Documents" / "itinerary.md").read_text() == "my newer plan"
+
+    done = backup.restore(
+        made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+    )
+    assert done.safety is not None
+    assert "workspace/Documents/itinerary.md" in names(done.safety)
+
+
+@pytest.mark.parametrize(
+    "name", ["config/connections.json", "config/vault.json", "data/browser/Cookies"]
+)
+def test_a_part_a_backup_is_never_made_from_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path, name: str
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    bad = _rewrite(made.path, tmp_path / "bad.tar.gz", add={name: b"{}"})
+    with pytest.raises(backup.BackupError, match="not allowed"):
+        backup.restore(bad, database, folders, ports=[])
+    assert not (folders.config / "connections.json").exists()
+
+
+@pytest.mark.parametrize("clash", ["file for a folder", "folder for a file", "linked folder"])
+def test_a_place_a_file_cannot_go_back_to_refuses_before_anything_changes(
+    database: str, folders: backup.Folders, tmp_path: Path, clash: str
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    asyncio.run(_add_chat(database, "Newer chat"))
+    documents = folders.workspace / "Documents"
+    shutil.rmtree(documents)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if clash == "file for a folder":
+        documents.write_text("now a file")
+    elif clash == "folder for a file":
+        (documents / "itinerary.md").mkdir(parents=True)
+    else:
+        documents.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(backup.BackupError, match=r"(?i)nothing was restored"):
+        backup.restore(
+            made.path, database, folders, replace=True, safety_to=tmp_path / "s", ports=[]
+        )
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]  # the database is as it was
+    assert not (outside / "itinerary.md").exists()
+    assert not (tmp_path / "s").exists()  # refused before the safety copy, too
+
+
+@pytest.mark.parametrize("where", ["the Enzo folder", "the folder above it"])
+def test_a_backup_kept_in_or_above_the_enzo_folder_still_holds_its_files(
+    database: str, folders: backup.Folders, where: str
+) -> None:
+    (folders.workspace / "notes.md").write_text("keep me")
+    target = folders.workspace if where == "the Enzo folder" else folders.workspace.parent
+    first = backup.make(database, folders, to=target)
+    second = backup.make(database, folders, to=target)
+    assert "workspace/notes.md" in names(second.path)
+    assert not any(n.endswith(".tar.gz") or n.endswith(".part") for n in names(second.path))
+    assert first.path != second.path
+
+
+def test_two_backups_in_the_same_minute_never_share_a_file(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    at = datetime(2026, 12, 7, 9, 30).astimezone()
+    made: list[backup.Made] = []
+    runs = [
+        threading.Thread(
+            target=lambda: made.append(backup.make(database, folders, to=tmp_path / "b", now=at))
+        )
+        for _ in range(2)
+    ]
+    for run in runs:
+        run.start()
+    for run in runs:
+        run.join()
+    assert len({m.path for m in made}) == 2
+    for m in made:  # each is whole: it passes every check a restore makes
+        backup._unpack(m.path, tmp_path / m.path.name.replace(".tar.gz", ""))
+    assert not [p for p in (tmp_path / "b").iterdir() if p.name.endswith(".part")]
+
+
+def test_a_drive_without_hard_links_still_gets_the_backup(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """exFAT and FAT32 (a USB stick to move Enzo with) cannot hard-link: Linux says EPERM,
+    macOS ENOTSUP. The backup is still published there, never over another one."""
+    fill(database, folders)
+
+    def no_links(_src: object, _dst: object) -> None:
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr("enzo.backup.os.link", no_links)
+    at = datetime(2026, 12, 7, 9, 30).astimezone()
+    first = backup.make(database, folders, to=tmp_path / "usb", now=at)
+    second = backup.make(database, folders, to=tmp_path / "usb", now=at)
+    assert first.path != second.path
+    for m in (first, second):
+        backup._unpack(m.path, tmp_path / m.path.name.replace(".tar.gz", ""))
+    assert sorted(p.name for p in (tmp_path / "usb").iterdir()) == sorted(
+        [first.path.name, second.path.name]
+    )
+
+
+def test_files_that_change_during_the_dump_make_it_try_again(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = folders.workspace / "itinerary.md"
+    item.write_text("v1")
+    real = backup._dump
+    calls = []
+
+    def moving(url: str, out: Path) -> None:
+        calls.append(out)
+        real(url, out)
+        if len(calls) == 1:  # a Library item moved to the trash while its row was dumped
+            item.rename(folders.workspace / "gone.md")
+
+    monkeypatch.setattr(backup, "_dump", moving)
+    made = backup.make(database, folders, to=tmp_path / "b")
+    assert len(calls) == 2
+    assert "workspace/gone.md" in names(made.path)
+
+    def always(url: str, out: Path) -> None:
+        real(url, out)
+        (folders.workspace / "busy.md").write_text(str(len(calls)))
+        calls.append(out)
+
+    monkeypatch.setattr(backup, "_dump", always)
+    with pytest.raises(backup.BackupError, match="kept changing"):
+        backup.make(database, folders, to=tmp_path / "c")
+    assert not list((tmp_path / "c").iterdir())
+
+
+def test_a_playbook_that_holds_a_key_is_left_out_and_said(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    (folders.config / "skills").mkdir()
+    (folders.config / "skills" / "deploy.md").write_text(f"# Deploy\nUse {BEARER}\n")
+    (folders.config / "skills" / "plain.md").write_text("# Plain\n")
+    made = backup.make(database, folders, to=tmp_path / "b")
+    assert "config/skills/plain.md" in names(made.path)
+    assert "config/skills/deploy.md" not in names(made.path)
+    assert made.left_out == ["skills/deploy.md"]

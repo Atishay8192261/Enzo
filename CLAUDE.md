@@ -528,6 +528,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
+- Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
+  `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
+  dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
+  `move.tool` picks the system's `pg_dump`; `restore(..., ports=[])` skips the running-gateway check.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -717,4 +721,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
   "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Backup and restore (EZ-02, ADR 0068, `docs/ops/backup.md`): `enzo backup [--to] [--keep]` one checked file (database,
+  Enzo folder, kept results, pictures, playbooks, settings; never keys or sign-ins); `enzo restore FILE [--replace]` checks
+  the whole archive first, refuses while Enzo runs, backs up before replacing, loads in one transaction.
 - Then continue in the order of the spec §17 checklist.
