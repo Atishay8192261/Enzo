@@ -1,4 +1,4 @@
-/* Enzo web. Colours and typefaces are tokens from themes.css (ADR 0067). */
+/* Enzo web. Colours and typefaces are tokens from themes.css (ADR 0067): glass, like the logo. */
 
 *,
 *::before,
@@ -8,7 +8,25 @@
 html,
 body {
   margin: 0;
-  background: var(--bg);
+  /* Three soft lights behind frosted glass, fixed while the chat scrolls. */
+  background:
+    radial-gradient(
+      70vmax 55vmax at 0% 0%,
+      color-mix(in srgb, var(--blob-1) var(--glow-strength), transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      60vmax 50vmax at 100% 8%,
+      color-mix(in srgb, var(--blob-2) var(--glow-strength), transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      75vmax 55vmax at 75% 105%,
+      color-mix(in srgb, var(--blob-3) var(--glow-strength), transparent),
+      transparent 70%
+    ),
+    var(--bg);
+  background-attachment: fixed;
   color: var(--fg);
   font: 15px / 1.6 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -61,9 +79,10 @@ a {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(1.6);
+  border-bottom: 1px solid var(--rim);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--line) 60%, transparent);
 }
 .brand {
   display: flex;
@@ -88,17 +107,20 @@ a {
   width: 34px;
   height: 34px;
 }
+/* A step's mark: a small glass bubble tinted by how the step went (.ok, .failed). */
 .mark {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 16px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 14%, var(--glass));
+  border: 1px solid color-mix(in srgb, currentColor 30%, var(--rim));
+  box-shadow: inset 0 1px 0 var(--shine);
+  font-weight: 800;
+  font-size: 12px;
+  line-height: 1;
   flex: none;
 }
 /* One row at every width (#93): the model menu shrinks first, never the buttons. If the row
@@ -120,19 +142,21 @@ a {
 .actions select {
   min-width: 0;
   max-width: 15rem;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--rim);
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--shine);
 }
 
 /* ---------- buttons ---------- */
 button {
   cursor: pointer;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: var(--radius-sm);
-  padding: 6px 12px;
+  border: 1px solid var(--rim);
+  background: var(--glass);
+  border-radius: 999px;
+  padding: 6px 14px;
+  box-shadow: inset 0 1px 0 var(--shine);
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease;
@@ -162,22 +186,31 @@ a:focus-visible {
 button.ghost {
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
 }
 button.ghost:hover:not(:disabled) {
   background: var(--surface-2);
 }
+/* A drop of the theme's glass: its two accents, a highlight along the top. */
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
   color: var(--accent-fg);
-  font-weight: 600;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 40%),
+    inset 0 -2px 6px rgb(0 0 0 / 12%),
+    0 8px 20px -10px var(--accent);
 }
 button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, black);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  filter: brightness(1.06) saturate(1.1);
 }
 button.link {
   border: 0;
   padding: 0;
+  border-radius: 0;
+  box-shadow: none;
   background: none;
   color: var(--accent);
   text-decoration: underline;
@@ -192,13 +225,40 @@ button.link {
   padding: 24px 16px 32px; /* the last message clears the composer */
 }
 .welcome {
-  margin: 9vh 0 24px;
+  margin: 6vh 0 24px;
   text-align: center;
+}
+/* The logo, large and drifting gently, as if floating in the glass. */
+.hero-mark {
+  display: block;
+  width: 112px;
+  height: 112px;
+  margin: 0 auto 6px;
+  animation: drift 7s ease-in-out infinite;
+}
+@keyframes drift {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-8px) rotate(-4deg) scale(1.03, 0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-mark {
+    animation: none;
+  }
 }
 .welcome h2 {
   margin: 0 0 8px;
   font-size: clamp(36px, 8vw, 60px);
-  line-height: 1.02;
+  line-height: 1.08;
+  /* Both ends are checked against --bg (appearance.test.ts). */
+  background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 .suggestions {
   list-style: none;
@@ -213,13 +273,17 @@ button.link {
   width: 100%;
   height: 100%;
   text-align: left;
-  padding: 13px 15px;
+  padding: 13px 16px;
   border-radius: var(--radius);
-  background: var(--surface);
-  border-color: var(--line);
+  background: var(--glass);
+  border-color: var(--rim);
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow);
 }
 .suggestions button:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--glass);
   border-color: var(--accent);
 }
 .connect-card {
@@ -227,7 +291,7 @@ button.link {
   max-width: 30rem;
   padding: 18px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
 }
 .connect-card p {
@@ -250,8 +314,12 @@ button.link {
   align-self: flex-end;
   max-width: 85%;
   background: var(--accent-soft);
-  padding: 10px 14px;
+  padding: 10px 16px;
   border-radius: var(--radius) var(--radius) var(--radius-sm) var(--radius);
+  border: 1px solid var(--rim);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 10px 24px -16px var(--accent);
 }
 .items .assistant {
   display: flex;
@@ -333,6 +401,7 @@ button.link {
 }
 .md code {
   font-family: var(--mono);
+  font-variation-settings: var(--mono-axes);
   font-size: 0.9em;
   background: var(--surface-2);
   border-radius: 5px;
@@ -365,7 +434,7 @@ button.link {
   padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--glass);
   color: var(--muted);
   cursor: pointer;
 }
@@ -431,7 +500,7 @@ button.link {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--glass);
   color: var(--fg);
   font: inherit;
   text-align: left;
@@ -493,7 +562,7 @@ button.link {
   margin: 16px 0;
   padding: 10px 14px;
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
 }
 .banner.error {
@@ -573,8 +642,9 @@ button.link {
   margin: 0 0 10px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--glass);
   font: 12.5px / 1.5 var(--mono);
+  font-variation-settings: var(--mono-axes);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow: auto;
@@ -669,8 +739,7 @@ button.link {
 .dock {
   position: sticky;
   bottom: 0;
-  padding: 8px 16px 14px;
-  background: linear-gradient(to top, var(--bg) 70%, transparent);
+  padding: 8px 16px 16px;
 }
 .composer {
   display: flex;
@@ -680,9 +749,12 @@ button.link {
   margin: 0 auto;
   padding: 8px 8px 8px 16px;
   border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
+  background: var(--glass-strong);
+  border: 1px solid var(--rim);
+  backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow);
 }
 .composer textarea {
   flex: 1;
@@ -702,20 +774,24 @@ button.link {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
 }
 .send {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   padding: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   border: 0;
-  background: var(--accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
   color: var(--accent-fg);
   font-size: 18px;
   font-weight: 700;
   flex: none;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 45%),
+    inset 0 -3px 6px rgb(0 0 0 / 14%),
+    0 8px 18px -8px var(--accent);
 }
 .send:hover:not(:disabled) {
-  background: var(--accent);
-  opacity: 0.88;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  filter: brightness(1.06) saturate(1.1);
 }
 /* Playbooks matching a typed "/" (ADR 0060), and a message waiting for the reply to end. */
 .commands {
@@ -725,7 +801,7 @@ button.link {
   list-style: none;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--glass);
 }
 .commands button {
   width: 100%;
@@ -870,7 +946,9 @@ button.link {
   height: 100%;
   overflow: auto;
   padding: 20px 16px;
-  background: var(--bg);
+  background: var(--glass-strong);
+  backdrop-filter: blur(30px) saturate(1.6);
+  border-left: 1px solid var(--rim);
   box-shadow: var(--shadow);
 }
 .panel .close {
@@ -890,7 +968,7 @@ button.link {
 .accounts [role="alert"] {
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--glass);
   font-size: 14px;
 }
 .accounts [role="alert"] {
@@ -907,7 +985,7 @@ button.link {
 .account {
   padding: 12px 14px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
 }
 .account-head {
@@ -959,7 +1037,7 @@ button.link {
   margin-top: 22px;
   padding: 12px 14px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
   font-size: 14px;
 }
@@ -1221,7 +1299,7 @@ a.cite:hover {
 .card {
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
   padding: 12px 14px;
 }
 .card h3 {
@@ -1308,11 +1386,15 @@ a.cite:hover {
   gap: 6px;
   max-width: 100%;
   padding: 4px 6px 4px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--rim);
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--glass);
   font-size: 13px;
   overflow-wrap: anywhere;
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow);
 }
 .documents li.uploading {
   opacity: 0.6;
@@ -1338,7 +1420,7 @@ a.cite:hover {
 .goals [role="alert"] {
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--glass);
   font-size: 14px;
 }
 .library [role="alert"],
@@ -1356,13 +1438,13 @@ a.cite:hover {
   padding: 7px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--glass);
 }
 .library-search select {
   padding: 6px 8px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--glass);
 }
 .library-items,
 .goal-list {
@@ -1377,7 +1459,7 @@ a.cite:hover {
 .goal {
   padding: 12px 14px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
 }
 .library-item small {
@@ -1427,10 +1509,11 @@ button.danger {
   margin-top: 10px;
   padding: 12px;
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--glass);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 13px / 1.55 var(--mono);
+  font-variation-settings: var(--mono-axes);
 }
 .tabs {
   display: flex;
@@ -1508,15 +1591,6 @@ button.danger {
     display: inline;
   }
 }
-/* Technical's spaced capitals are wider: its marks start sooner. */
-@media (max-width: 1100px) {
-  [data-type="technical"] .wide {
-    display: none;
-  }
-  [data-type="technical"] .narrow {
-    display: inline;
-  }
-}
 fieldset.confirm {
   border: 0;
   padding: 0;
@@ -1564,11 +1638,15 @@ fieldset.confirm {
   text-align: left;
   padding: 10px 14px;
   border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: var(--glass);
+  border: 1px solid var(--rim);
   color: var(--fg);
   font: inherit;
   cursor: pointer;
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow);
 }
 .feed-item.new button {
   border-color: var(--accent);
@@ -1628,7 +1706,7 @@ fieldset.confirm {
   padding: 8px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--glass);
   color: var(--fg);
   font: inherit;
 }
@@ -1643,7 +1721,7 @@ fieldset.confirm {
 .idea-item {
   padding: 10px 14px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
 }
 .idea-text {
@@ -1736,7 +1814,7 @@ fieldset.confirm {
   text-align: left;
   padding: 10px 12px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass);
 }
 .auto {
   flex-direction: column;
@@ -1764,12 +1842,16 @@ fieldset.confirm {
   gap: 8px;
   padding: 8px;
   border-radius: var(--radius);
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 0% 0%, var(--blob-1), transparent 65%),
+    radial-gradient(circle at 100% 100%, var(--blob-2), transparent 65%), var(--bg);
   color: var(--fg);
   border-color: var(--line);
 }
 .swatch:hover:not(:disabled) {
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 0% 0%, var(--blob-1), transparent 65%),
+    radial-gradient(circle at 100% 100%, var(--blob-2), transparent 65%), var(--bg);
   border-color: var(--accent);
 }
 .swatch-page {
@@ -1777,7 +1859,7 @@ fieldset.confirm {
   gap: 5px;
   padding: 9px 8px;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--glass);
   border: 1px solid var(--line);
 }
 .swatch-line {
@@ -1796,8 +1878,8 @@ fieldset.confirm {
 .swatch-chip {
   width: 38%;
   height: 10px;
-  border-radius: 3px;
-  background: var(--accent);
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
 }
 .swatch-name {
   font-size: 13px;
@@ -1822,4 +1904,25 @@ fieldset.confirm {
   font-family: var(--font-display);
   font-weight: var(--display-weight);
   font-size: 16px;
+}
+
+/* ---------- glass ----------
+ * Cards, rows and boxes are frosted glass over the page's glows (themes.css): a blur, a white
+ * rim and a highlight along the top, like the logo. */
+.connect-card,
+.files .file,
+.banner,
+.commands,
+.account,
+.settings,
+.card,
+.goal,
+.idea-item,
+.typeset,
+.auto {
+  backdrop-filter: blur(16px) saturate(1.5);
+  border-color: var(--rim);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow);
 }

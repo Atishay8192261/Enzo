@@ -522,7 +522,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   them to whitespace. Code keeps its text (no tidy, no escapes) but its addresses are still checked. Tests use markdown-it plus a GFM text rule as the oracle; a long read is checked from its stored
   whole copy (`POINTER`).
   A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
-- Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
+- Web looks (ADR 0067): the glass look (12 glass themes with `--blob-*` glows and `--glass`/`--rim`/`--shine`, round
+  faces; Recursive code needs `font-variation-settings: var(--mono-axes)`). Colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
@@ -717,6 +718,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   in the eval harness.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
-- [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
-  "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
+  "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
+  test (glows too); web Look panel. Workbench (three-pane chat) and the new home are next.
 - Then continue in the order of the spec §17 checklist.
