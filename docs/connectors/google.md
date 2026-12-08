@@ -33,10 +33,15 @@ your Google access stays yours (ADR 0026 explains why, and the alternative).
 6. In Enzo's terminal app: `/login google`. Enzo asks for the client file: paste the whole JSON
    at the hidden prompt and press Enter. (Web app: Accounts → Google → Continue with Google, then
    paste the file in the field that appears.)
-7. Your browser opens Google's page. Pick your account, click **Continue** on the "hasn't
-   verified this app" screen (it is your own app), tick the boxes, and allow.
-8. The tab says "Signed in to Enzo"; Enzo says what you allowed. Check it any time:
-   `/check google`.
+7. In the terminal app, Enzo opens your default browser. In web Accounts, choose **Copy sign-in
+   link** (or select and copy the address manually) and paste it into a regular browser on the
+   same computer as the Enzo gateway. Don't open the link in ChatGPT's in-app browser or on
+   another device: Google can block embedded sign-in, and the link and callback use `127.0.0.1`.
+   Pick your account, click **Continue** on the "hasn't verified this app" screen (it is your own
+   app), tick the boxes, and allow.
+8. The browser says "Signed in to Enzo". Return to Enzo, which shows what you allowed. To verify
+   both services, choose **Accounts → Google → Check** or run `/check google`. If the link expired,
+   start again with **Continue with Google** or `/login google`.
 
 Reading only: `/login google read` asks for read access and nothing else. To change your
 choice, sign in again. To leave: `/logout google` (revokes Enzo's access at Google and says
