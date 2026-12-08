@@ -11,26 +11,31 @@ import pytest
 from pydantic import BaseModel
 
 from enzo.accounts.service import AccountsService
-from enzo.brain import AuthError, ProviderServerError, RateLimitError, ToolCall
+from enzo.brain import AuthError, Message, ProviderServerError, RateLimitError, ToolCall
 from enzo.brain.config import load_config
+from enzo.brain.fake import ScriptedBrain
 from enzo.brain.toolcall import ValidatedCall
 from enzo.connectors.github import API_VERSION, check_github_token, github_tools, rest_tools
 from enzo.gateway.app import Connectors
 from enzo.gateway.connections import SERVICES
 from enzo.tools import ToolRegistry
 from tests.accounts.vaults import file_store
+from tests.agent.test_loop import run
 from tests.connectors.fake_github import client_for, fake_github
 from tests.fakes import fake_key
 
 TOKEN = fake_key("github")
+REVIEW_SHA = "1" * 40
+REVIEW_URL = "https://github.com/octo/site/pull/7#pullrequestreview-42"
 type Handler = Callable[[httpx2.Request], httpx2.Response]
 
 
 class FakeRest:
-    """api.github.com for one repo: default branch main, a feature branch, releases."""
+    """api.github.com for one repo: a feature branch, a pull request and releases."""
 
     def __init__(self) -> None:
         self.feature_sha = "1111111111111111"
+        self.review_sha = REVIEW_SHA
         self.requests: list[httpx2.Request] = []
         self.status: int | None = None
 
@@ -49,6 +54,13 @@ class FakeRest:
             return httpx2.Response(
                 201, json={"html_url": "https://github.com/octo/site/releases/v1"}
             )
+        return self.review_response(path, method)
+
+    def review_response(self, path: str, method: str) -> httpx2.Response:
+        if path == "/repos/octo/site/pulls/7" and method == "GET":
+            return httpx2.Response(200, json={"state": "open", "head": {"sha": self.review_sha}})
+        if path == "/repos/octo/site/pulls/7/reviews" and method == "POST":
+            return httpx2.Response(200, json={"html_url": REVIEW_URL})
         return httpx2.Response(404, json={"message": "Not Found"})
 
 
@@ -128,6 +140,85 @@ async def test_a_release_is_published_with_approval() -> None:
     assert (body["tag_name"], body["name"], body["draft"]) == ("v1", "v1", False)
 
 
+def review_call(**updates: Any) -> ToolCall:
+    args: dict[str, Any] = {
+        "owner": "octo",
+        "repo": "site",
+        "pull_number": 7,
+        "commit_sha": REVIEW_SHA,
+        "event": "COMMENT",
+        "body": "Thanks!\n\nPlease cover the empty state.",
+    }
+    return call("github_submit_pull_request_review", **(args | updates))
+
+
+@pytest.mark.parametrize("decision", [True, False])
+@pytest.mark.parametrize("event", ["COMMENT", "APPROVE", "REQUEST_CHANGES"])
+async def test_pr_review_waits_for_exact_approval(decision: bool, event: str) -> None:
+    fake = FakeRest()
+    registry, http = await rest(fake)
+    review = review_call(event=event)
+    expected = json.loads(review.arguments_json)
+    brain = ScriptedBrain([Message.assistant(tool_calls=(review,)), Message.assistant("Finished")])
+    async with http:
+        _, paused = await run(brain, registry)
+        assert paused.stop == "approval_pending"
+        (request,) = paused.pending
+        assert request.arguments == expected
+        assert "octo/site#7" in (request.summary or "")
+        assert request.detail == f"Reviewed commit: {REVIEW_SHA}\n\n{expected['body']}"
+        assert request.session is None
+        assert [r.method for r in fake.requests] == ["GET"]
+
+        _, done = await run(
+            brain, registry, list(paused.messages), decisions={request.id: decision}
+        )
+        posts = [r for r in fake.requests if r.method == "POST"]
+        (outcome,) = done.tool_outcomes
+        if decision:
+            (posted,) = posts
+            assert posted.url.path == "/repos/octo/site/pulls/7/reviews"
+            assert json.loads(posted.content) == {
+                "commit_id": REVIEW_SHA,
+                "event": event,
+                "body": expected["body"],
+            }
+            assert outcome.status == "ok"
+            assert REVIEW_URL in outcome.result.content
+        else:
+            assert posts == []
+            assert outcome.status == "declined"
+
+
+async def test_pr_review_never_posts_to_a_changed_head() -> None:
+    fake = FakeRest()
+    registry, http = await rest(fake)
+    review = review_call()
+    brain = ScriptedBrain(
+        [Message.assistant(tool_calls=(review,)), Message.assistant("Review not submitted")]
+    )
+    async with http:
+        _, paused = await run(brain, registry)
+        (request,) = paused.pending
+        fake.review_sha = "2" * 40
+        _, stopped = await run(brain, registry, list(paused.messages), decisions={request.id: True})
+        (outcome,) = stopped.tool_outcomes
+        assert outcome.status == "failed"
+        assert "review it again" in outcome.result.content
+        # The handler also refuses a stale target if it changes after preparation.
+        assert (await registry.execute(review)).status == "failed"
+    assert all(r.method == "GET" for r in fake.requests)
+
+
+@pytest.mark.parametrize("bad", [{"event": "PENDING"}, {"body": " "}, {"repo": ".."}])
+async def test_invalid_review_never_reaches_github(bad: dict[str, str]) -> None:
+    fake = FakeRest()
+    registry, http = await rest(fake)
+    async with http:
+        assert not isinstance(registry.validate(review_call(**bad)), ValidatedCall)
+    assert fake.requests == []
+
+
 @pytest.mark.parametrize(
     ("status", "message"),
     [(401, "rejected the token: reconnect with /login github"), (429, "rate limiting")],
@@ -176,7 +267,12 @@ async def test_github_tools_follow_the_account(tmp_path: Path) -> None:
         assert await github_tools(lambda: None, http) == []  # not connected: no tools
         tools = await github_tools(lambda: TOKEN, http, connect=lambda: client_for(server))
     names = {t.name for t in tools}
-    assert {"github_merge_pull_request", "github_delete_branch", "github_create_release"} <= names
+    assert {
+        "github_merge_pull_request",
+        "github_delete_branch",
+        "github_create_release",
+        "github_submit_pull_request_review",
+    } <= names
 
 
 async def test_connectors_swap_tools_when_the_account_changes(
