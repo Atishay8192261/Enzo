@@ -14,6 +14,8 @@ interface Notice {
   error?: boolean;
   /** A link the notice points to, e.g. the sign-in page when no tab opened. */
   link?: { href: string; label: string };
+  /** A local sign-in address to paste into a separate browser, not a navigation link. */
+  googleSignInUrl?: string;
 }
 
 /** How each company writes its own name. */
@@ -102,29 +104,30 @@ export function Accounts({
     });
   };
 
-  /** Opens its tab inside the click (or submit), so the browser does not block it. */
   const continueWithGoogle = (clientFile?: string) => {
-    const tab = blankTab();
+    setNotice(null);
     void run("google", async () => {
       if (clientFile) await client.setGoogleClient(clientFile);
       const result = await signInWithGoogle(client, {
-        open: (url) => {
-          if (tab) tab.location.href = url;
-          else throw new Error("no tab");
-        },
+        // A new tab may still be embedded. Let the user choose a regular browser instead.
+        open: () => {},
         waiting: (url) =>
           setNotice({
-            text: "Finish signing in with Google in the new tab.",
-            link: { href: url, label: "Open the sign-in page" },
+            text: "Copy the link and paste it into a regular browser on the computer running Enzo. Finish Google sign-in there, then return here.",
+            googleSignInUrl: url,
           }),
       });
       if (result.needsClient) {
-        tab?.close();
         setNeedsGoogleClient(true);
         return withLink(result.text, "Setup steps");
       }
       setNeedsGoogleClient(false);
-      return result.ok ? { text: result.text } : { text: result.text, error: true };
+      return result.ok
+        ? { text: result.text }
+        : {
+            text: `${result.text} To retry in Accounts, choose Continue with Google.`,
+            error: true,
+          };
     });
   };
 
@@ -159,6 +162,7 @@ export function Accounts({
               </a>
             </>
           )}
+          {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
         </p>
       )}
       {rows === null ? (
@@ -306,6 +310,28 @@ export function signedOut(provider: string, out: Disconnected): Notice {
     error: true,
     link: signIn.link,
   };
+}
+
+function GoogleSignInLink({ url }: { url: string }) {
+  const [feedback, setFeedback] = useState("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setFeedback("Copied.");
+    } catch {
+      setFeedback("Could not copy. Select and copy the link manually.");
+    }
+  };
+  return (
+    <>
+      {" "}
+      <input aria-label="Google sign-in link" type="text" value={url} readOnly />{" "}
+      <button type="button" onClick={() => void copy()}>
+        Copy sign-in link
+      </button>
+      {feedback && <span> {feedback}</span>}
+    </>
+  );
 }
 
 function KeyForm({
