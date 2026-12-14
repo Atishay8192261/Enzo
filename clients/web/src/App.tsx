@@ -835,11 +835,7 @@ export function App({
             />
           ))}
           {!wide && (
-            <SessionApprovals
-              client={client}
-              chat={state.conversationId}
-              version={state.items.length + state.approvals.length}
-            />
+            <SessionApprovals client={client} chat={state.conversationId} version={state.items} />
           )}
 
           {state.temporary && (
@@ -1053,7 +1049,7 @@ export function App({
               state.items.flatMap((item) => item.files ?? []).map((f) => [f.path, f]),
             ).values(),
           ]}
-          version={state.items.length + state.approvals.length}
+          version={state.items}
           onShowWaiting={() =>
             document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" })
           }
