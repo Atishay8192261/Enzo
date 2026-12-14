@@ -336,6 +336,8 @@ def test_a_key_is_redacted_before_it_is_quoted_or_encoded() -> None:
     for never in (bearer, bot, bot.replace(":", "%3A")):
         assert never not in text, never
     assert "> Authorization: [redacted]" in text
+    wrapped = _one([Message.user(f"Authorization:\nBearer\n{bearer}"), Message.assistant("ok")])
+    assert bearer not in wrapped
     assert "(<../%5Bredacted%5D.md>)" in text
     # A card's link: its space becomes %20, which would hide "Bearer <token>" from the last pass.
     item = CardItem(title="x", source=f"https://cb.example/?h=Bearer {bearer}", site="cb.example")

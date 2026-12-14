@@ -18,7 +18,7 @@ _MORE = re.compile(
     r"|\b[Bb]earer[ \t]+[A-Za-z0-9._~+/=-]{8,}"
 )
 #: A header's token may sit on the next line; in prose, the next line's first word is no token.
-_HEADER = re.compile(r"(\b(?i:authorization):[ \t]*)[Bb]earer\s+[A-Za-z0-9._~+/=-]{8,}")
+_HEADER = re.compile(r"(\b(?i:authorization):\s*)[Bb]earer\s+[A-Za-z0-9._~+/=-]{8,}")
 
 
 def redact(text: str, secrets: Iterable[str] = ()) -> str:
