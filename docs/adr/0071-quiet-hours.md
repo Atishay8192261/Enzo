@@ -48,8 +48,11 @@ the morning, without losing anything.
    is by the time the message was sent (its context's `[sent …]`), among the last 20 typed messages: a reply that ends
    late saves its user message after a newer one from another chat, and save order once brought the old zone back.
    This computer's zone comes from `/etc/localtime`: a link into the zone database names it; some Linux images copy
-   the file instead, and a copy is matched by its bytes against the zone database (aliases share bytes and rules,
-   so any name gives the same times; a copy that matches no zone reads as UTC). A user who flies to Tokyo is quiet at Tokyo's night from
+   the file instead, and a copy is matched by its bytes against the zone database. Aliases share bytes and rules, so
+   the name `zone.tab` lists wins (Europe/Dublin, not Eire: the name reaches the model), then the first in order.
+   Zones merged since 2022 (Accra and Abidjan) keep identical bytes and read as one of them, with the same times. A
+   copy that matches no zone reads as UTC. Tests build their own zone database, since the full one with alias files
+   is on CI runners but not in every container. A user who flies to Tokyo is quiet at Tokyo's night from
    their first message there. Tested with a non-UTC computer zone (zone mutants hide in UTC); `local_zone()` reads
    `/etc/localtime`, not `TZ`, so the test stands in for it. `QuietHours` runs on the runner's clock (`Runner.clock`).
 6. **Apps' own sounds:** the apps make no notification or bell for `/events` today (the terminal's bell rings only
