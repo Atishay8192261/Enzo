@@ -110,11 +110,49 @@ async def test_without_a_known_zone_the_computers_own_clock_counts(
     assert await quiet.quiet_now()
 
 
-async def typed_from(store: Store, where: str, origin: str = "user") -> uuid.UUID:
-    """A user message sent from ``where`` (typed by the user unless ``origin`` says otherwise)."""
+def _zoneinfo_file(name: str) -> Path:
+    import zoneinfo  # noqa: PLC0415 - only these tests read the zone database's own files
+
+    return next(Path(d, name) for d in zoneinfo.TZPATH if Path(d, name).is_file())
+
+
+@pytest.mark.parametrize(
+    ("how", "name"),
+    [("link", "America/New_York"), ("copy", "America/New_York"), ("copy", "Europe/Dublin")],
+)
+def test_the_computers_zone_is_read_however_the_system_keeps_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, name: str
+) -> None:
+    """macOS and most Linux link /etc/localtime into the zone database; some Linux images copy
+    the file instead. A copy once read as UTC, so a computer in New York got its reports at
+    night."""
+    localtime = tmp_path / "localtime"
+    if how == "link":
+        localtime.symlink_to(_zoneinfo_file(name))
+    else:
+        localtime.write_bytes(_zoneinfo_file(name).read_bytes())
+    monkeypatch.setattr(recurrence, "LOCALTIME", localtime)
+    assert recurrence.local_zone().key == name
+
+
+def test_a_copy_that_is_no_zone_reads_as_utc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    localtime = tmp_path / "localtime"
+    localtime.write_bytes(b"not a zone")
+    monkeypatch.setattr(recurrence, "LOCALTIME", localtime)
+    assert recurrence.local_zone().key == "UTC"
+
+
+async def typed_from(
+    store: Store, where: str, origin: str = "user", at: datetime | None = None
+) -> uuid.UUID:
+    """A user message sent from ``where`` (typed by the user unless ``origin`` says otherwise)
+    at ``at`` (now by default: tests share one database, and the newest sent one counts)."""
     chat = await store.create_conversation(title="zones")
     sent = Message.user("hello")
-    context = f"[sent 2026-12-07T10:00:00+00:00; timezone: {where}; device: phone]"
+    when = (at or datetime.now(UTC)).isoformat(timespec="seconds")
+    context = f"[sent {when}; timezone: {where}; device: phone]"
     typed = sent.model_copy(update={"parts": (*sent.parts, Message.user(context).parts[0])})
     marked = None if origin == "user" else (0, origin)
     await store.save_turn(chat, messages=[typed, Message.assistant("ok")], marked=marked)
@@ -127,6 +165,15 @@ async def test_the_zone_is_the_one_the_user_last_wrote_from(store: Store) -> Non
         assert await typed_zone(store) == where
     await typed_from(store, "Asia/Kolkata", origin="schedule")  # a scheduled run, not the user
     assert await typed_zone(store) == "America/Chicago"
+
+
+async def test_a_reply_that_ends_late_does_not_bring_back_an_older_zone(store: Store) -> None:
+    """A turn is saved when its reply ends: a long reply to an older message from London can be
+    saved after a newer message from Tokyo. The message sent last counts, not the one saved last."""
+    now = datetime.now(UTC) + timedelta(seconds=5)
+    await typed_from(store, "Asia/Tokyo", at=now)  # sent last, its short reply ended first
+    await typed_from(store, "Europe/London", at=now - timedelta(minutes=1))  # saved last
+    assert await typed_zone(store) == "Asia/Tokyo"
 
 
 async def test_forking_an_older_chat_does_not_overwrite_the_newest_typed_zone(

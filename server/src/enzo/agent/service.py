@@ -933,12 +933,31 @@ def _snippet(fact: Fact) -> MemorySnippet:
 
 
 _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
+_SENT = re.compile(r"\[sent ([^;\]]+); timezone: ")
+#: How many recently saved messages are weighed: turns that overlap are a handful at most.
+_RECENT = 20
 
 
 async def typed_zone(store: Store) -> str | None:
-    """The zone the user's newest message was sent from (quiet hours, ADR 0071)."""
-    last = await store.last_typed()
-    return _zone_of(last) if last is not None else None
+    """The zone the user's newest message was sent from (quiet hours, ADR 0071). A turn is
+    saved when its reply ends, so a long reply can save an older message after a newer one:
+    the one sent last counts, and among the same send time the one saved last."""
+    newest: tuple[datetime, int, Message] | None = None
+    for n, message in enumerate(await store.last_typed(_RECENT)):
+        sent = _sent_at(message)
+        if sent is not None and (newest is None or (sent, -n) > newest[:2]):
+            newest = (sent, -n, message)
+    return _zone_of(newest[2]) if newest is not None else None
+
+
+def _sent_at(message: Message) -> datetime | None:
+    """When a user message was received, read back from its context (`_user_message`)."""
+    context = context_part(message)
+    found = _SENT.search(context) if context is not None else None
+    try:
+        return datetime.fromisoformat(found.group(1)) if found else None
+    except ValueError:
+        return None
 
 
 def _zone_of(message: Message) -> str | None:
