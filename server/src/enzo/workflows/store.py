@@ -135,6 +135,8 @@ class Notice:
     result: str | None
     after: int
     created_at: datetime
+    #: The step a "waiting" line is about; None for every other line.
+    step_id: int | None = None
 
 
 class WorkflowStore:
@@ -358,7 +360,13 @@ class WorkflowStore:
             )
 
     async def notice(
-        self, run: Run, kind: NoticeKind, text: str, result: str | None = None
+        self,
+        run: Run,
+        kind: NoticeKind,
+        text: str,
+        result: str | None = None,
+        *,
+        step_id: int | None = None,
     ) -> Notice | None:
         """Put a line about ``run`` in the chat it reports to, after its messages so far."""
         chat = run.conversation_id
@@ -377,6 +385,7 @@ class WorkflowStore:
                 text=text,
                 result=result,
                 after=after or 0,
+                step_id=step_id,
             )
             session.add(row)
             await session.flush()
@@ -472,4 +481,5 @@ def _notice(row: WorkflowNoticeRow) -> Notice:
         result=row.result,
         after=row.after,
         created_at=row.created_at,
+        step_id=row.step_id,
     )
