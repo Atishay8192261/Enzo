@@ -555,6 +555,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Quiet hours (`enzo.quiet`, ADR 0071): runners that report on their own get `QuietHours.gate()`; the reminder
   `Runner` keeps the plain notifier. The zone is the newest typed message's (`typed_zone`), else the computer's.
   The count of what waited lives in `quiet.json`; the worker's `next_due` keeps an idle gateway up for the note.
+  Await the zone before reading `quiet.json`, never between its read and write. Pick DST ends on the UTC timeline
+  (both folds). `launcher.release` probes with the gateway token (`_probe_headers`, only to `listener_is_mine`).
   It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
   computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
   one made outside a chat (a script) never shows in the Feed.

@@ -648,7 +648,7 @@ export function App({
                 <Connectors client={client} />
                 <ImportMemories client={client} />
                 <Spending client={client} />
-              <Quiet client={client} />
+                <Quiet client={client} />
                 <Media client={client} />
                 <Projects client={client} />
                 <Playbooks client={client} />
