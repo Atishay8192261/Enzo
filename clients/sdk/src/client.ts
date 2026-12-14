@@ -1,6 +1,7 @@
 import {
   type AgentEvent,
   type Card,
+  type ContextUse,
   type DeliveredFile,
   toAgentEvent,
   type Usage,
@@ -74,6 +75,22 @@ export interface ChatSummary {
   messages: number;
   /** The user's main chat (ADR 0059): listed first, even before its first message. */
   pinned?: boolean;
+}
+
+/** A chat found by the user's own search (EZ-10, ADR 0070): each chat once, at its best exchange. */
+export interface ChatFound {
+  id: string;
+  title: string | null;
+  /** When the matching exchange happened. */
+  when: string;
+  /** The line that matched, as said ("You: …", "Enzo: …"), cut around the match. */
+  line: string;
+}
+
+export interface ChatSearch {
+  results: ChatFound[];
+  /** False: searched by words only (the search model is off or not ready yet). */
+  by_meaning: boolean;
 }
 
 /** Something to do some day: the user's own idea, or Enzo's suggestion with why (ADR 0059). */
@@ -763,6 +780,8 @@ export interface Project {
   folder: string;
   /** The full real path. */
   path: string;
+  /** The project's notes file Enzo follows there ("AGENTS.md"), if it has one (EZ-11). */
+  notes?: string | null;
 }
 
 /** A discretion rule the user stated (spec §12.5): what Enzo never shares with others. */
@@ -1160,6 +1179,12 @@ export class GatewayClient {
     return this.#json("GET", `/conversations?limit=${limit}`) as Promise<ChatSummary[]>;
   }
 
+  /** Finds chats by a word said in them or by meaning; never temporary chats or the trash. */
+  searchConversations(q: string, limit = 10): Promise<ChatSearch> {
+    const query = new URLSearchParams({ q, limit: String(limit) });
+    return this.#json("GET", `/conversations/search?${query}`) as Promise<ChatSearch>;
+  }
+
   async renameConversation(id: string, title: string): Promise<void> {
     await this.#json("PATCH", `/conversations/${enc(id)}`, { title });
   }
@@ -1471,6 +1496,11 @@ export class GatewayClient {
 
   messages(id: string): Promise<StoredMessage[]> {
     return this.#json("GET", `/conversations/${enc(id)}/messages`) as Promise<StoredMessage[]>;
+  }
+
+  /** How full this chat is (EZ-12); null when no model account is connected. */
+  context(id: string): Promise<ContextUse | null> {
+    return this.#json("GET", `/conversations/${enc(id)}/context`) as Promise<ContextUse | null>;
   }
 
   /** What this chat used: tokens, cost or plan, models, time (#49). */

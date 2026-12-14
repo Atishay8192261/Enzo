@@ -7,6 +7,7 @@ import type {
   ChatClient,
   ChatsClient,
   ConnectorsClient,
+  ContextClient,
   ConversationMemory,
   FeedClient,
   GoalsClient,
@@ -33,6 +34,7 @@ import type {
   Connector,
   ConnectorPreview,
   ConnectorSpec,
+  ContextUse,
   Conversation,
   ConversationUsage,
   GatewayEvent,
@@ -249,7 +251,8 @@ export type Client = ChatClient &
   IdeasClient &
   SetupClient &
   UpdateClient &
-  SpendingClient;
+  SpendingClient &
+  ContextClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
@@ -400,6 +403,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     pinConversation: mock(async () => {}),
     keepConversation: mock(async () => {}),
     forkConversation: mock(async () => ({ id: "forked", title: "Trip (fork)" })),
+    searchConversations: mock(async () => ({ results: [], by_meaning: true })),
     ideas: mock(async () => []),
     addIdea: mock(async (text: string) => idea({ text })),
     closeIdea: mock(async (id: number, status: "started" | "dismissed") => idea({ id, status })),
@@ -479,6 +483,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       per_model: [],
       top_chats: [],
     })),
+    context: mock(async (): Promise<ContextUse | null> => null),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");

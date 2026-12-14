@@ -15,6 +15,20 @@ describe("/projects (ADR 0041)", () => {
     expect(card).toContain("~/code/app");
   });
 
+  it("says which projects have their own notes Enzo follows (EZ-11)", async () => {
+    const site: Project = {
+      ...APP,
+      id: 4,
+      name: "site",
+      folder: "~/code/site",
+      notes: "AGENTS.md",
+    };
+    await using s = await screen(fakeClient({ projects: async () => [APP, site] }), { height: 40 });
+    await enter(s, "/projects");
+    const card = await until(s, "• site · #4 · uses AGENTS.md");
+    expect(card).toMatch(/• app · #3 +│/); // nothing after it: no notes file there
+  });
+
   it("says how to add one when there is none", async () => {
     await using s = await screen(fakeClient(), { height: 40 });
     await enter(s, "/projects");

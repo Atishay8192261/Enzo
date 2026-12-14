@@ -6,7 +6,9 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ContextClient,
   commandWords,
+  contextLines,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -42,6 +44,7 @@ import type {
   Connector,
   ConnectorPreview,
   ConnectorSpec,
+  ContextUse,
   Disconnected,
   Goal,
   GoalList,
@@ -105,6 +108,7 @@ export type PickerKind =
   | "idea"
   | "connector"
   | "fork"
+  | "found"
   | "import";
 
 export interface CommandContext {
@@ -128,7 +132,8 @@ export interface CommandContext {
     FeedClient &
     ChatsClient &
     IdeasClient &
-    SpendingClient;
+    SpendingClient &
+    ContextClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -232,6 +237,8 @@ export interface CommandContext {
   pickIdeas(): Promise<Reply>;
   /** /fork: the user's messages in this chat, to pick where the copy ends (EZ-13). */
   pickFork(): Promise<Reply>;
+  /** The chats that mention these words or mean them (EZ-10), to open one; or why none. */
+  searchChats(words: string): Promise<Reply>;
   /** Copy this chat's first `turns` turns into a new chat and open it. */
   forkChat(turns: number): Promise<Reply>;
   /** What can be done with this idea: start it, dismiss it, keep it. */
@@ -316,10 +323,13 @@ const watchesCommand: Command = {
 };
 
 const chats: Command = {
-  usage: "/chats",
-  summary: "your past chats: reopen one (also /resume, ctrl+r)",
-  args: 0,
-  run(ctx) {
+  usage: "/chats [words]",
+  summary: "your past chats: reopen one, or find one by what was said (also /resume, ctrl+r)",
+  args: 1,
+  optional: true,
+  rest: true,
+  run(ctx, words) {
+    if (words) return ctx.searchChats(words);
     ctx.pick("chats");
     return null;
   },
@@ -522,7 +532,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/chats": chats,
-  "/resume": { ...chats, usage: "/resume", hidden: true },
+  "/resume": { ...chats, usage: "/resume [words]", hidden: true },
   "/open": {
     usage: "/open <chat>",
     summary: "reopen a chat (the /chats list uses it)",
@@ -721,6 +731,17 @@ export const COMMANDS: Record<string, Command> = {
     async run(ctx, which) {
       const done = which === "done";
       return goalsReply(await ctx.client.goals(done ? "closed" : "open"), done);
+    },
+  },
+  "/context": {
+    usage: "/context",
+    summary: "how full this chat is, part by part, before older messages are summarized",
+    args: 0,
+    async run(ctx) {
+      if (!ctx.chatId) return "Nothing yet: this chat starts with your first message.";
+      const use = await ctx.client.context(ctx.chatId);
+      if (!use) return "No model account is connected yet: /login connects one.";
+      return contextReply(use);
     },
   },
   "/usage": {
@@ -1320,7 +1341,9 @@ export function projectsReply(projects: Project[]): Reply {
     ].join("\n");
   }
   const lines = ["Enzo may work in these folders:"];
-  for (const p of projects) lines.push(`• ${p.name} · #${p.id}`, `  ${p.folder}`);
+  for (const p of projects) {
+    lines.push(`• ${p.name} · #${p.id}${p.notes ? ` · uses ${p.notes}` : ""}`, `  ${p.folder}`);
+  }
   lines.push(
     "",
     "Every change, command and commit still asks you first. /projects remove <number> stops one.",
@@ -1428,6 +1451,13 @@ export function mediaReply(m: MediaOverview, done?: string): Reply {
   }
   lines.push("Change the limit with /media limit <dollars> (or off).");
   return lines.join("\n");
+}
+
+/** What /context shows (EZ-12): the total against the summary point, then each part. */
+export function contextReply(use: ContextUse): Reply {
+  const [total, ...rest] = contextLines(use);
+  const why = rest.pop();
+  return [`Context: ${total}`, ...rest.map((line) => `• ${line}`), why].join("\n");
 }
 
 /** What /usage shows: today, the week and the month, what Enzo spent on its own, then by

@@ -48,6 +48,7 @@ from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
 from enzo.gateway.about import about_routes
 from enzo.gateway.approvals import approval_routes
+from enzo.gateway.chat_search import search_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
@@ -216,6 +217,7 @@ def create_app(
 
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
+    app.include_router(search_routes(auth))  # before /conversations/{id}
     app.include_router(conversation_routes(auth))
     app.include_router(approval_routes(auth))
     app.include_router(playbook_routes(auth))

@@ -11,7 +11,8 @@ import pytest
 
 from enzo.brain.models import ToolCall
 from enzo.coding import Projects, code_tools
-from enzo.coding.tools import pushes, secret_file
+from enzo.coding.projects import secret_file
+from enzo.coding.tools import pushes
 from enzo.store.repository import Store
 from enzo.tools.registry import Tool, ToolRegistry
 

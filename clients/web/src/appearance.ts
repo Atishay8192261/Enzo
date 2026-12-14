@@ -15,29 +15,30 @@ export interface Theme {
   about: string;
 }
 
-/** The themes, light ones first, each a tone of its own (not one light and one dark). */
+/** The themes, light ones first: each a tint of coloured glass, like the logo (not one light
+ * and one dark). */
 export const THEMES: readonly Theme[] = [
-  { id: "paper", name: "Paper", tone: "light", about: "Warm paper, black ink, a red pen" },
-  { id: "linen", name: "Linen", tone: "light", about: "Sepia pages and rust" },
-  { id: "sage", name: "Sage", tone: "light", about: "Pale green, deep forest ink" },
-  { id: "rose", name: "Rose", tone: "light", about: "Blush pink with a cobalt pen" },
-  { id: "mist", name: "Mist", tone: "light", about: "Cool grey-blue, crisp navy" },
-  { id: "bone", name: "Bone", tone: "light", about: "Instrument bone with signal orange" },
-  { id: "plum", name: "Plum", tone: "dark", about: "Evening aubergine and peach" },
-  { id: "night", name: "Night", tone: "dark", about: "Blue-black with a coral lamp" },
-  { id: "graphite", name: "Graphite", tone: "dark", about: "Charcoal and hot orange" },
-  { id: "forest", name: "Forest", tone: "dark", about: "Deep green with lime" },
-  { id: "ocean", name: "Ocean", tone: "dark", about: "Deep sea and aqua" },
-  { id: "ink", name: "Ink", tone: "dark", about: "Pure black, one bright signal" },
+  { id: "wobble", name: "Wobble", tone: "light", about: "Pink to indigo glass, like the logo" },
+  { id: "lagoon", name: "Lagoon", tone: "light", about: "Aqua and cobalt, a clear pool" },
+  { id: "mint", name: "Mint", tone: "light", about: "Mint and deep teal, cool and fresh" },
+  { id: "peach", name: "Peach", tone: "light", about: "Apricot and tangerine, warm and sweet" },
+  { id: "lime", name: "Lime", tone: "light", about: "Lime and leaf green, a gummy sweet" },
+  { id: "lilac", name: "Lilac", tone: "light", about: "Periwinkle and violet, soft and calm" },
+  { id: "galaxy", name: "Galaxy", tone: "dark", about: "Deep violet with pink and indigo light" },
+  { id: "abyss", name: "Abyss", tone: "dark", about: "Deep sea with aqua glow" },
+  { id: "aurora", name: "Aurora", tone: "dark", about: "Night green with mint light" },
+  { id: "ember", name: "Ember", tone: "dark", about: "Dark plum with tangerine glow" },
+  { id: "grape", name: "Grape", tone: "dark", about: "Midnight purple with magenta glass" },
+  { id: "onyx", name: "Onyx", tone: "dark", about: "Black glass with a rainbow edge" },
 ];
 
 /** Choices that pick a theme for you. */
 export const AUTOS = [
-  { id: "system", name: "Follow my system", about: "Paper or Night, as your computer is set" },
+  { id: "system", name: "Follow my system", about: "Wobble or Galaxy, as your computer is set" },
   {
     id: "day",
     name: "Follow the day",
-    about: "Paper by day, Plum in the evening, Night after 10",
+    about: "Wobble by day, Grape in the evening, Galaxy after 10",
   },
 ] as const;
 
@@ -48,10 +49,10 @@ export interface TypeSet {
 }
 
 export const TYPES: readonly TypeSet[] = [
-  { id: "editorial", name: "Editorial", about: "Newsreader headlines, Instrument Sans text" },
-  { id: "modern", name: "Modern", about: "Geist throughout, Geist Mono for details" },
-  { id: "technical", name: "Technical", about: "Archivo with JetBrains Mono labels" },
-  { id: "soft", name: "Soft", about: "Fraunces headlines, Hanken Grotesk text" },
+  { id: "bubble", name: "Bubble", about: "Fredoka headlines, Nunito text" },
+  { id: "puffy", name: "Puffy", about: "DynaPuff headlines, Nunito text" },
+  { id: "jelly", name: "Jelly", about: "Baloo headlines, Rubik text" },
+  { id: "orbit", name: "Orbit", about: "Wide Unbounded headlines, Rubik text" },
 ];
 
 export interface Appearance {
@@ -60,7 +61,7 @@ export interface Appearance {
   type: string;
 }
 
-export const DEFAULT: Appearance = { theme: "system", type: "editorial" };
+export const DEFAULT: Appearance = { theme: "system", type: "bubble" };
 export const KEY = "enzo.appearance";
 
 const known = (id: unknown, among: readonly { id: string }[]): id is string =>
@@ -69,12 +70,12 @@ const known = (id: unknown, among: readonly { id: string }[]): id is string =>
 /** The theme to show now: a fixed one as is; "system" by the computer's setting; "day" by
  * the hour (evening 17:00–21:59, night 22:00–05:59). */
 export function themeNow(choice: string, hour: number, systemDark: boolean): string {
-  if (choice === "system") return systemDark ? "night" : "paper";
+  if (choice === "system") return systemDark ? "galaxy" : "wobble";
   if (choice === "day") {
-    if (hour >= 22 || hour < 6) return "night";
-    return hour >= 17 ? "plum" : "paper";
+    if (hour >= 22 || hour < 6) return "galaxy";
+    return hour >= 17 ? "grape" : "wobble";
   }
-  return known(choice, THEMES) ? choice : "paper";
+  return known(choice, THEMES) ? choice : "wobble";
 }
 
 /** What this device chose, or the default. Storage can be missing or refuse (private mode):
