@@ -292,8 +292,33 @@ export function App({
     `${here} ${state.status} ${state.temporary} ${unread} ${changed}`,
     listed,
   );
-  // Narrow windows keep the chats and places in a drawer.
+  // Narrow windows keep the chats and places in a drawer. It is modal: it takes the focus,
+  // the page behind it is inert, and closing it gives the focus back to ☰.
   const [drawer, setDrawer] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
+  // ☰ sits in the inert page until the drawer is gone: the focus goes back after the render.
+  const refocus = useRef(false);
+  const closeDrawer = () => {
+    refocus.current = true;
+    setDrawer(false);
+  };
+  const modal = drawer && !wide;
+  useEffect(() => {
+    if (!modal) {
+      if (refocus.current) menuButton.current?.focus();
+      refocus.current = false;
+      return;
+    }
+    drawerClose.current?.focus();
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      refocus.current = true;
+      setDrawer(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [modal]);
   const relist = () => setChanged((n) => n + 1);
   const actions: ChatActions = {
     onRename: async (id, title) => {
@@ -479,7 +504,8 @@ export function App({
               type="button"
               className="drawer-backdrop"
               aria-label="Close chats"
-              onClick={() => setDrawer(false)}
+              tabIndex={-1}
+              onClick={closeDrawer}
             />
           )}
           <Rail
@@ -505,9 +531,10 @@ export function App({
               {!wide && (
                 <button
                   type="button"
+                  ref={drawerClose}
                   className="ghost drawer-close"
                   aria-label="Close chats"
-                  onClick={() => setDrawer(false)}
+                  onClick={closeDrawer}
                 >
                   ✕
                 </button>
@@ -516,7 +543,7 @@ export function App({
           </Rail>
         </>
       )}
-      <div className="stage">
+      <div className="stage" inert={modal}>
         <header className="topbar">
           {wide ? (
             <h2 className="chat-title">
@@ -530,6 +557,7 @@ export function App({
             <div className="brand">
               <button
                 type="button"
+                ref={menuButton}
                 className="ghost menu-button"
                 aria-label="Chats"
                 aria-expanded={drawer}

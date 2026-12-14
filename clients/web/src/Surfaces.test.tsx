@@ -35,7 +35,7 @@ import type {
 import { GatewayError } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App.tsx";
 import { Cards } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
@@ -1846,6 +1846,39 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       (await screen.findAllByRole("button", { name: "Close chats" }))[0] as HTMLElement,
     );
     expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+  });
+
+  it("makes the narrow drawer modal for the keyboard: focus in, page inert, Esc back to ☰", async () => {
+    wide(false);
+    // As in a browser: nothing inside an inert part of the page can take the focus.
+    const focus = HTMLElement.prototype.focus;
+    const inertFocus = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (!this.closest("[inert]")) focus.call(this);
+    });
+    onTestFinished(() => inertFocus.mockRestore());
+    render(<App client={client({ conversations: vi.fn(async () => chats) })} />);
+    const menu = await screen.findByRole("button", { name: "Chats" });
+    const stage = document.querySelector(".stage") as HTMLElement;
+    expect(stage.hasAttribute("inert")).toBe(false);
+    menu.focus();
+    fireEvent.click(menu);
+    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
+    const close = within(drawer).getByRole("button", { name: "Close chats" });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    expect(stage.hasAttribute("inert")).toBe(true); // Tab cannot reach the covered page
+    // Esc in the search box clears its words first, and leaves the drawer open.
+    const box = within(drawer).getByRole("searchbox", { name: "Search chats" });
+    fireEvent.change(box, { target: { value: "lisbon" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect((box as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("navigation", { name: "Chats and places" })).toBeTruthy();
+    // Then Esc closes it and the focus goes back to ☰.
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(menu));
+    expect(stage.hasAttribute("inert")).toBe(false);
   });
 
   it("groups chats by day and month in the user's own calendar", () => {

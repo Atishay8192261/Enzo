@@ -1051,6 +1051,10 @@ class WorkflowNoticeRow(Base):
     result: Mapped[str | None] = mapped_column(Text)
     #: Shown after this many of the chat's messages.
     after: Mapped[int] = mapped_column(Integer)
+    #: A "waiting" line names the step whose card it is about (a fan-out can wait in several).
+    step_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workflow_steps.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = _created_at()
 
 

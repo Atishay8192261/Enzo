@@ -304,7 +304,7 @@ class Workflows:
                     f"step “{row.title}”: {what}. /runs opens its steps."
                 )
                 log.info("workflow.waiting", extra={"run": run.id, "step": row.step})
-                await self._say(run, "waiting", words, notify=True)
+                await self._say(run, "waiting", words, notify=True, step=row.id)
             return
         if change in ("working", "resumed"):
             await self.store.set_step_status(row.id, "working")
@@ -580,10 +580,11 @@ class Workflows:
         *,
         result: str | None = None,
         notify: bool = False,
+        step: int | None = None,
     ) -> None:
         """A line in the chat the run reports to (with its result), an event for open apps,
-        and, for what matters, a desktop notification."""
-        await self.store.notice(run, kind, words, result)
+        and, for what matters, a desktop notification. ``step``: the step a wait is in."""
+        await self.store.notice(run, kind, words, result, step_id=step)
         self._bus.publish(
             Event(
                 "workflow",
