@@ -593,6 +593,36 @@ describe("App", () => {
     expect(resume).not.toHaveBeenCalled(); // the window that answered runs it, once
   });
 
+  it("follows a card answered elsewhere until that window's turn ends, never resuming it (#139)", async () => {
+    let reads = 0;
+    const decide = vi.fn(async () => {
+      throw new GatewayError("approval appr_1 was already decided", 409);
+    });
+    const resume = vi.fn(() => events());
+    const next = { ...CARD, id: "appr_2", summary: "Create more.md" };
+    // The other window's step has not started at first, then runs, then ends on a new card.
+    const settled = () => reads > 3;
+    const client = waitingOn({
+      decide,
+      resume,
+      conversation: async () => {
+        reads += decide.mock.calls.length ? 1 : 0;
+        if (!decide.mock.calls.length) return { ...CONVERSATION, pending_approvals: [CARD] };
+        if (settled()) return { ...CONVERSATION, pending_approvals: [next] };
+        return { ...CONVERSATION, pending_approvals: [], running: reads === 3 };
+      },
+      messages: async (): Promise<StoredMessage[]> =>
+        settled() ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    expect(await screen.findByText("Made notes.md.", {}, { timeout: 8000 })).toBeDefined();
+    const card = await screen.findByRole("region", { name: "Approval needed" });
+    expect(card.textContent).toContain("Create more.md"); // the card that turn paused on
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(resume).not.toHaveBeenCalled();
+  }, 15000);
+
   it("a refusal for a card still waiting is shown (#139)", async () => {
     const decide = vi.fn(async () => {
       throw new GatewayError("this action asks every time", 409);
