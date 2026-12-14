@@ -560,6 +560,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
   computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
   one made outside a chat (a script) never shows in the Feed.
+- Zone databases differ: this cloud container's has no alias files (`Eire`, `US/Eastern`), CI's Ubuntu has them. A test
+  that depends on aliases builds its own database and points `zoneinfo.reset_tzpath` at it (`tests/test_quiet.py` `zones`).
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
