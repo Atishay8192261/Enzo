@@ -542,7 +542,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   floor=tuning.chat_floor)`; the brain's `search_floor` (0.20) lets nonsense match a short chat with the real model.
   Candidates are one piece per chat (`one_per_chat`); the preview line comes from `first_word` (Postgres `ts_debug`,
   same stemming as the search), never substring matching; `chunks.search` skips the "User:"/"Enzo:" labels (0032).
-- Web chat history (ADR 0072): the rail pages by `CHATS_PAGE` (gateway cap `MAX_LISTED`), groups by local day
+- Web chat history (ADR 0072): the rail pages by `CHATS_PAGE` up to `CHATS_MOST` (= gateway `MAX_LISTED`; older chats
+  by search), groups by local day
   (`groupChats`), each row's ⋯ menu renames, pins, deletes. Below 1100 px the same `Rail` is a drawer behind ☰: tests
   reach places with `places.testing.ts` `place(name)`. Playwright names match substrings: pass `exact: true`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and

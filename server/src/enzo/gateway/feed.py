@@ -134,11 +134,34 @@ async def gather(request: Request, limit: int) -> list[FeedItemOut]:
         ]
     if workflows is not None:
         found += [
-            _item("workflow", w.kind, chat, w.created_at, w.text)
+            _item(
+                "workflow",
+                w.kind,
+                chat,
+                w.created_at,
+                w.text,
+                own=await _waiting_step_chat(workflows, helpers, w.run_id)
+                if w.kind == "waiting"
+                else None,
+            )
             for chat, w in await workflows.store.latest(limit)
         ]
     found.sort(key=lambda i: i.at, reverse=True)
     return found[:limit]
+
+
+async def _waiting_step_chat(
+    workflows: Workflows, helpers: Subagents | None, run_id: int
+) -> uuid.UUID | None:
+    """The chat of the run's step that waits for an approval now: its card is there, not in
+    the chat the run reports to. None once no step waits (answered or ended)."""
+    if helpers is None:
+        return None
+    for step in await workflows.store.steps(run_id):
+        if step.status == "waiting":
+            helper = await helpers.store.by_step(step.id)
+            return helper.chat_id if helper is not None else None
+    return None
 
 
 def _when(at: datetime, timezone: str) -> str:
