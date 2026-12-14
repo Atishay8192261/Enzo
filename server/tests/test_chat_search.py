@@ -20,7 +20,7 @@ from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.stored import OutputStore
 from tests.gateway.test_api import client, config
-from tests.semantic.embedders import ConceptEmbedder
+from tests.semantic.embedders import ConceptEmbedder, vector
 
 PACKING = "Pack layers and a light jacket for Lisbon."
 #: No word in common with PACKING after stemming; the same meaning (travel, clothes).
@@ -136,7 +136,15 @@ async def test_at_most_limit_chats_come_back(store: Store, index: SemanticIndex)
 
 
 async def test_a_page_a_chat_read_or_a_memory_is_never_found(store: Store, tmp_path: Path) -> None:
-    w = word()
+    # The test embedder hashes unknown words onto 64 spare dimensions, so a random word can
+    # share one with "read", "page" or "done" (1 run in 15) and find this chat by meaning,
+    # which is not what this test is about: draw one that shares nothing with it.
+    said_here = "You: Read me that page\nEnzo: Done."
+    w = next(
+        w
+        for w in iter(word, "")
+        if sum(a * b for a, b in zip(vector(w), vector(said_here), strict=True)) == 0
+    )
     stored = OutputStore(
         tmp_path / "context", tool_inline_chars=2_000, paste_inline_chars=5_000, excerpt_chars=500
     )
@@ -156,7 +164,9 @@ async def test_a_page_a_chat_read_or_a_memory_is_never_found(store: Store, tmp_p
     await index.sync()
     assert await index.find(w, sources={"stored", "memory"}, limit=5, mode="search")
     async with client(svc(store, index)) as c:
-        assert (await search(c, w))["results"] == []
+        found = (await search(c, w))["results"]
+    # Only this chat holds the page; another test's chat can share a hashed dimension too.
+    assert str(reading) not in {r["id"] for r in found}
 
 
 async def test_temporary_chats_and_the_trash_are_never_found(
