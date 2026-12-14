@@ -1,5 +1,6 @@
 """Quiet hours (EZ-05, ADR 0071): reports make no notification at night; one note when it ends."""
 
+import uuid
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ from enzo.agent.service import typed_zone
 from enzo.brain.models import Message
 from enzo.config import Settings
 from enzo.gateway.app import _quiet, create_app
-from enzo.quiet import QUIET_FILE, QuietError, QuietHours, Window
+from enzo.quiet import QUIET_FILE, QuietError, QuietHours, QuietState, Window
 from enzo.schedule import Bus, Runner, Schedule, recurrence
 from enzo.store.repository import Store
 
@@ -108,7 +109,7 @@ async def test_without_a_known_zone_the_computers_own_clock_counts(
     assert await quiet.quiet_now()
 
 
-async def typed_from(store: Store, where: str, origin: str = "user") -> None:
+async def typed_from(store: Store, where: str, origin: str = "user") -> uuid.UUID:
     """A user message sent from ``where`` (typed by the user unless ``origin`` says otherwise)."""
     chat = await store.create_conversation(title="zones")
     sent = Message.user("hello")
@@ -116,6 +117,7 @@ async def typed_from(store: Store, where: str, origin: str = "user") -> None:
     typed = sent.model_copy(update={"parts": (*sent.parts, Message.user(context).parts[0])})
     marked = None if origin == "user" else (0, origin)
     await store.save_turn(chat, messages=[typed, Message.assistant("ok")], marked=marked)
+    return chat
 
 
 async def test_the_zone_is_the_one_the_user_last_wrote_from(store: Store) -> None:
@@ -123,6 +125,17 @@ async def test_the_zone_is_the_one_the_user_last_wrote_from(store: Store) -> Non
         await typed_from(store, where)
         assert await typed_zone(store) == where
     await typed_from(store, "Asia/Kolkata", origin="schedule")  # a scheduled run, not the user
+    assert await typed_zone(store) == "America/Chicago"
+
+
+async def test_forking_an_older_chat_does_not_overwrite_the_newest_typed_zone(
+    store: Store,
+) -> None:
+    older = await typed_from(store, "Europe/Berlin")
+    await typed_from(store, "America/Chicago")
+    assert await typed_zone(store) == "America/Chicago"
+
+    await store.fork(older)
     assert await typed_zone(store) == "America/Chicago"
 
 
@@ -140,6 +153,36 @@ async def test_off_keeps_nothing_waiting_and_a_broken_file_means_no_quiet_hours(
     (tmp_path / QUIET_FILE).write_text("{not json", encoding="utf-8")
     assert quiet.read().window is None
     assert await quiet.gate()("Enzo: helper", "Again") is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "[]",
+        '"22:00"',
+        "null",
+        '{"start": "22:00", "end": "07:00", "extra": 1}',
+        '{"held": -1}',
+        '{"held": true}',
+        '{"held": "1"}',
+        '{"held": 1}',
+        '{"start": "22:00"}',
+        '{"start": 2200, "end": "07:00"}',
+        '{"start": "25:00", "end": "07:00"}',
+        '{"start": "22:00", "end": "22:00"}',
+    ],
+)
+def test_malformed_stored_quiet_json_falls_back_and_subsequent_update_succeeds(
+    tmp_path: Path, bad: str
+) -> None:
+    now = [berlin(7, 23)]
+    quiet, _ = quiet_in(tmp_path, now)
+    (tmp_path / QUIET_FILE).write_text(bad, encoding="utf-8")
+    assert quiet.read() == QuietState(None, 0)
+
+    saved = quiet.set("22:00", "07:30")
+    assert saved == Window.parse("22:00", "07:30")
+    assert quiet.read() == QuietState(saved, 0)
 
 
 async def test_a_reminder_set_for_the_night_still_notifies(store: Store, tmp_path: Path) -> None:
