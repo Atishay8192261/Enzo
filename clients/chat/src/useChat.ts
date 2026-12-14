@@ -326,17 +326,35 @@ export function useChat(
     return true;
   }, [state.items, send]);
 
+  // Cards whose answer is on its way: answered once, however often a button is pressed (#139).
+  const [deciding, setDeciding] = useState<readonly string[]>([]);
+  const sending = useRef(new Set<string>());
   const decide = useCallback(
     async (approvalId: string, approved: boolean, session = false) => {
       const id = state.conversationId;
-      if (!id) return;
+      if (!id || sending.current.has(approvalId)) return;
+      sending.current.add(approvalId);
+      setDeciding([...sending.current]);
       try {
         await client.decide(id, approvalId, approved, session);
         dispatch({ type: "approval_decided", id: approvalId, approved, session });
         dispatch({ type: "resuming", at: Date.now() });
         await pump(() => client.resume(id), dispatch, { sending: false, chat: id });
       } catch (e: unknown) {
-        dispatch({ type: "event", event: { type: "error", message: message(e) } });
+        // Answered already (another window, or before a restart): show the chat as the gateway
+        // has it. The window that answered runs the step; this one never resumes it again.
+        const opened =
+          e instanceof GatewayError && e.status === 409
+            ? await load(client, await client.conversation(id)).catch(() => null)
+            : null;
+        if (opened && !opened.approvals.some((a) => a.id === approvalId)) {
+          dispatch({ type: "connected", ...opened, brains: latest.current.brains });
+        } else {
+          dispatch({ type: "event", event: { type: "error", message: message(e) } });
+        }
+      } finally {
+        sending.current.delete(approvalId);
+        setDeciding([...sending.current]);
       }
     },
     [client, state.conversationId],
@@ -503,6 +521,7 @@ export function useChat(
     send,
     resend,
     decide,
+    deciding,
     chooseBrain,
     refreshBrains,
     newChat,
@@ -527,6 +546,8 @@ export function useChat(
     send: (text: string, images?: string[]) => Promise<void>;
     resend: () => Promise<boolean>;
     decide: (id: string, approved: boolean, session?: boolean) => Promise<void>;
+    /** Cards whose answer is on its way. */
+    deciding: readonly string[];
     chooseBrain: (brain: string | null) => Promise<void>;
     refreshBrains: () => Promise<void>;
     newChat: (options?: { temporary?: boolean }) => Promise<string | null>;
