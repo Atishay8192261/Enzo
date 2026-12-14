@@ -343,7 +343,10 @@ class GitHubSignIn:
             raise SignInError(msg) from exc
 
         scopes = _parse_scopes(body.get("scope"))
-        async with self._renewing:
+        async with (
+            self._renewing,
+            held(self._store.lock_path("github-renewal"), provider=PROVIDER, label="GitHub"),
+        ):
             if attempt.status != "pending" or attempt.epoch != self._epoch:
                 msg = "Sign-in was cancelled."
                 raise SignInError(msg)
@@ -362,12 +365,11 @@ class GitHubSignIn:
                 label=login,
                 scopes=list(scopes) if scopes else None,
             )
+            attempt.status = "connected"
+            attempt.message = f"Signed in to GitHub as {login}."
+            attempt.finished_at = self._clock()
+            attempt.device_code = ""
             self._on_change()
-
-        attempt.status = "connected"
-        attempt.message = f"Signed in to GitHub as {login}."
-        attempt.finished_at = self._clock()
-        attempt.device_code = ""
 
     def _fail(self, attempt: Attempt, message: str) -> Attempt:
         attempt.status = "failed"
@@ -383,14 +385,15 @@ class GitHubSignIn:
             if attempt.status == "pending":
                 self.cancel(attempt.id)
 
-    def cancel(self, login_id: str) -> None:
+    def cancel(self, login_id: str) -> Attempt | None:
         attempt = self._attempts.get(login_id)
         if attempt is None or attempt.status != "pending":
-            return
-        self._fail(attempt, "Sign-in was cancelled.")
+            return attempt
+        self._fail(attempt, "GitHub sign-in cancelled.")
         task = self._poll_tasks.get(login_id)
         if task is not None:
             task.cancel()
+        return attempt
 
     def _forget_stale(self) -> None:
         now = self._clock()
@@ -431,26 +434,34 @@ class GitHubSignIn:
 
     async def access_token(self, *, renew: bool = False) -> str:
         """A valid access token, renewed before expiry with serialized vault rotation."""
+        credential = await self._access_credential(renew=renew)
+        return credential.access_token.get_secret_value()
+
+    async def _access_credential(
+        self, *, renew: bool = False, expected: GitHubCredential | None = None
+    ) -> GitHubCredential:
         async with self._renewing:
-            credential = self._signed_in()
+            credential = self._signed_in(expected)
             if not renew and self._fresh(credential):
-                return credential.access_token.get_secret_value()
+                return credential
             async with held(
                 self._store.lock_path("github-renewal"), provider=PROVIDER, label="GitHub"
             ):
-                credential = self._signed_in()
+                credential = self._signed_in(expected)
                 if not renew and self._fresh(credential):
-                    return credential.access_token.get_secret_value()
+                    return credential
                 if credential.refresh_token is None:
                     if self._expired(credential):
                         self._end()
                         raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="")
-                    return credential.access_token.get_secret_value()
-                renewed = await self._renew(credential, credential.refresh_token)
-                return renewed.access_token.get_secret_value()
+                    return credential
+                return await self._renew(credential, credential.refresh_token)
 
-    def _signed_in(self) -> GitHubCredential:
+    def _signed_in(self, expected: GitHubCredential | None = None) -> GitHubCredential:
         credential = self.credential()
+        if expected is not None and credential != expected:
+            msg = "The GitHub connection changed while checking it. Check again."
+            raise AuthError(msg, provider=PROVIDER, model="")
         if credential is None:
             raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="")
         return credential
@@ -512,8 +523,8 @@ class GitHubSignIn:
             if isinstance(body.get("scope"), str) and body["scope"].strip():
                 update["scopes"] = _parse_scopes(body["scope"])
             renewed = credential.model_copy(update=update)
-            if self.credential() == credential:
-                self._store.replace(PROVIDER, renewed)
+            self._signed_in(credential)
+            self._store.replace(PROVIDER, renewed)
             return renewed
 
         log.warning(
@@ -524,6 +535,7 @@ class GitHubSignIn:
             httpx2.codes.UNAUTHORIZED,
             httpx2.codes.FORBIDDEN,
         ):
+            self._signed_in(credential)
             self._end()
             raise AuthError(SIGN_IN_AGAIN, **ctx)
         msg = f"GitHub refused to renew the sign-in ({error or response.status_code})"
@@ -532,20 +544,27 @@ class GitHubSignIn:
     async def check(self) -> str:
         """Spec §8.2/§8.4 check: resolve a fresh token and verify GET /user."""
         before = self.credential()
-        token = await self.access_token()
-        after = self.credential()
-        renewed = before != after
+        checked = await self._access_credential()
         try:
-            return await github_login(token, http_client=self._http)
+            return await github_login(
+                checked.access_token.get_secret_value(), http_client=self._http
+            )
         except AuthError:
-            if not renewed and after is not None and after.refresh_token is not None:
-                token = await self.access_token(renew=True)
+            if before == checked and checked.refresh_token is not None:
+                checked = await self._access_credential(renew=True, expected=checked)
                 try:
-                    return await github_login(token, http_client=self._http)
+                    return await github_login(
+                        checked.access_token.get_secret_value(), http_client=self._http
+                    )
                 except AuthError:
                     pass
+        async with (
+            self._renewing,
+            held(self._store.lock_path("github-renewal"), provider=PROVIDER, label="GitHub"),
+        ):
+            self._signed_in(checked)
             self._end()
-            raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="") from None
+        raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="") from None
 
     def _end(self) -> None:
         self._store.disconnect(PROVIDER)

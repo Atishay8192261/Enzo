@@ -446,7 +446,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       status: "connected" as const,
       message: "Connected GitHub as octocat.",
     }),
-    cancelGitHubSignIn: mock(async () => {}),
+    cancelGitHubSignIn: mock(async () => ({ status: "failed" as const, message: null })),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,

@@ -95,17 +95,21 @@ async def test_gateway_finishes_sign_in_without_client_polling(tmp_path: Path) -
             started = (await c.post("/connections/github/sign-in")).json()
             fake.approve_latest()
             await asyncio.wait_for(connected.wait(), 3)
-            status = await c.post(f"/connections/github/sign-in/{started['login_id']}")
-            assert status.json() == {
+            url = f"/connections/github/sign-in/{started['login_id']}"
+            completion_won = {
                 "status": "connected",
                 "message": "Signed in to GitHub as octocat.",
             }
+            assert (await c.post(url)).json() == completion_won
+            assert (await c.delete(url)).json() == completion_won
 
             started = (await c.post("/connections/github/sign-in")).json()
             url = f"/connections/github/sign-in/{started['login_id']}"
-            assert (await c.delete(url)).status_code == 204
+            cancelled = {"status": "failed", "message": "GitHub sign-in cancelled."}
+            assert (await c.delete(url)).json() == cancelled
             status = await c.post(url)
-            assert status.json() == {"status": "failed", "message": "Sign-in was cancelled."}
+            assert status.json() == cancelled
+            assert (await c.delete("/connections/github/sign-in/unknown")).status_code == 404
     finally:
         await accounts.github.close()
 

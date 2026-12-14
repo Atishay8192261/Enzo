@@ -20,7 +20,7 @@ GitHub OAuth Apps support the RFC 8628 device authorization flow (`POST https://
 
 2. **Gateway API contract (protected by bearer auth and Origin check):**
    - `POST /connections/github/sign-in` (no request body) calls GitHub's device code endpoint with `client_id` and `scope="repo"`, and returns `{login_id, verification_url, user_code, interval, expires_in}` (seconds). `device_code` never leaves the server and is never logged.
-   - The gateway continues polling while the browser is away. `POST /connections/github/sign-in/{login_id}` returns `{status: "pending" | "connected" | "failed", message: null | string}` and `DELETE /connections/github/sign-in/{login_id}` cancels that pending attempt without disconnecting an existing account.
+   - The gateway continues polling while the browser is away. `POST /connections/github/sign-in/{login_id}` returns `{status: "pending" | "connected" | "failed", message: null | string}`. `DELETE /connections/github/sign-in/{login_id}` cancels a pending attempt and returns its final status. If sign-in already completed, it returns that result and keeps the account connected.
    - The server enforces GitHub's `interval`, increases cooldowns on `slow_down` (to the returned `interval` or `+5` seconds), enforces monotonic expiry (`expires_in`), sanitizes provider error codes, and keeps in-memory auth state bounded (`MAX_ATTEMPTS = 64`, pruning terminal/expired attempts).
 
 3. **Why `scope="repo"` and why fine-grained PAT fallback stays:**
@@ -32,6 +32,7 @@ GitHub OAuth Apps support the RFC 8628 device authorization flow (`POST https://
    - Expiring tokens renew two minutes before `expires_at` via `POST https://github.com/login/oauth/access_token` with `client_id`, `grant_type=refresh_token`, and `refresh_token` (no `client_secret`).
    - Renewal is serialized across callers (`asyncio.Lock`) and across processes (`held(store.lock_path("github-renewal"))`) so rotating refresh tokens are never reused concurrently.
    - Permanent refresh rejections (including HTTP 200 `{"error": "bad_refresh_token"}`, `invalid_grant`, `refresh_token_expired`, or 401/403) disconnect `"github"`, clear the vault, and unmount GitHub tools; transient network/5xx failures preserve the stored credential.
+   - An account check can renew or remove only the credential it actually tested. A check interrupted by an account replacement asks the user to check again.
    - The GitHub connector (`enzo.connectors.github`) resolves a fresh token per MCP HTTP request (`_Bearer` auth) and per REST call, never caching a past bearer indefinitely.
 
 5. **Clean lifecycle across sign-out and PAT replacement:**
