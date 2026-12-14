@@ -28,15 +28,21 @@
 5. **Never temporary chats or the trash:** temporary chats are never chunked (ADR 0065); the trash is filtered as for
    every search.
 6. **Each result: id, title, when the matching exchange happened, and the line that matched**: the first line of the
-   exchange holding a word of the question (any case, words of 3+ letters), with who said it ("You: …", "Enzo: …"),
-   cut to 160 characters around the word; when only the meaning matched, the exchange's first line.
+   exchange holding a word the search matched, by the same stemmed words (Postgres `ts_debug` with the `english`
+   config, `SemanticIndex.first_word`: "pastries" shows the "pastry" line, "rain" never the "train" line), with who said
+   it ("You: …", "Enzo: …"), cut to 160 characters around the word; when only the meaning matched, the exchange's first
+   line. The "User:" / "Enzo:" labels a stored exchange carries are not searched as words (migration 0032), so "user"
+   finds only chats where someone said it.
 7. **Apps.** Terminal: `/chats <words>` (also `/resume <words>`) opens a picker "Chats that match: open one" with the
    title, how long ago and the line; Enter opens the chat. Nothing found: "No chat matches “…”. /chats lists them
    all." (plus "searched by words only" when meaning is off). `/chats` alone and Ctrl+R are unchanged. Web: a "Search
    chats" box at the top of the rail (wide screens, where the chat list is); typing waits 250 ms, results replace the
    list while there are words in the box, picking one opens it and clears the box, Esc clears it.
+8. **Each chat competes once.** Candidates are chosen one best piece per chat (`find(..., one_per_chat=True)`,
+   `DISTINCT ON conversation_id`, by words and by meaning), so a chat that mentions a word in 30 exchanges cannot fill
+   the 24-candidate pool and hide an older chat that mentions it once (review of PR #125).
 
 ## Not done
 
-- No search on the narrow web layout: it has no chat list to search over yet.
+- ~~No search on the narrow web layout~~: the phone drawer has the same rail and search box (ADR 0072).
 - The main chat and Ideas keep their own ordering; search results are ordered by match only.
