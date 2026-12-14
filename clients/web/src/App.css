@@ -2065,6 +2065,36 @@ fieldset.confirm {
 .rail-new .primary {
   flex: 1;
 }
+.rail-search {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--rim);
+  border-radius: var(--radius-sm);
+  background: var(--glass-strong);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.room.found {
+  flex-wrap: wrap;
+}
+.room.found .name {
+  flex: 1;
+}
+.room .line {
+  flex-basis: 100%;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-none {
+  margin: 4px 8px;
+  font-size: 13px;
+}
 .rail-scroll {
   flex: 1;
   min-height: 0;

@@ -105,6 +105,7 @@ export type PickerKind =
   | "idea"
   | "connector"
   | "fork"
+  | "found"
   | "import";
 
 export interface CommandContext {
@@ -232,6 +233,8 @@ export interface CommandContext {
   pickIdeas(): Promise<Reply>;
   /** /fork: the user's messages in this chat, to pick where the copy ends (EZ-13). */
   pickFork(): Promise<Reply>;
+  /** The chats that mention these words or mean them (EZ-10), to open one; or why none. */
+  searchChats(words: string): Promise<Reply>;
   /** Copy this chat's first `turns` turns into a new chat and open it. */
   forkChat(turns: number): Promise<Reply>;
   /** What can be done with this idea: start it, dismiss it, keep it. */
@@ -316,10 +319,13 @@ const watchesCommand: Command = {
 };
 
 const chats: Command = {
-  usage: "/chats",
-  summary: "your past chats: reopen one (also /resume, ctrl+r)",
-  args: 0,
-  run(ctx) {
+  usage: "/chats [words]",
+  summary: "your past chats: reopen one, or find one by what was said (also /resume, ctrl+r)",
+  args: 1,
+  optional: true,
+  rest: true,
+  run(ctx, words) {
+    if (words) return ctx.searchChats(words);
     ctx.pick("chats");
     return null;
   },
@@ -522,7 +528,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/chats": chats,
-  "/resume": { ...chats, usage: "/resume", hidden: true },
+  "/resume": { ...chats, usage: "/resume [words]", hidden: true },
   "/open": {
     usage: "/open <chat>",
     summary: "reopen a chat (the /chats list uses it)",
