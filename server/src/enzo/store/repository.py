@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import ColumnElement, delete, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, delete, exists, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -30,6 +30,9 @@ from enzo.store.schema import (
     CompactionRow,
     Conversation,
     DiscretionRuleRow,
+    HelperRow,
+    HookRow,
+    JobRow,
     MessageRow,
     ToolCallRow,
 )
@@ -153,6 +156,34 @@ class Store:
             row.affinity,
             row.temporary,
         )
+
+    async def last_user_chat(self) -> uuid.UUID | None:
+        """The most recently active visible ordinary user chat (EZ-14, ADR 0070): not in the
+        trash, not temporary, not external, not a helper, scheduled task or watch chat, and with
+        at least one message started by the user."""
+        user_messages = func.count(MessageRow.id).filter(
+            MessageRow.role == "user", MessageRow.origin == "user"
+        )
+        last_at = func.max(MessageRow.created_at)
+        last_id = func.max(MessageRow.id)
+        query = (
+            select(Conversation.id)
+            .join(MessageRow, MessageRow.conversation_id == Conversation.id)
+            .where(
+                Conversation.archived_at.is_(None),
+                ~Conversation.temporary,
+                Conversation.kind.in_(("main", "side")),
+                ~exists(select(1).where(HelperRow.chat_id == Conversation.id)),
+                ~exists(select(1).where(JobRow.chat_id == Conversation.id)),
+                ~exists(select(1).where(HookRow.chat_id == Conversation.id)),
+            )
+            .group_by(Conversation.id)
+            .having(user_messages > 0)
+            .order_by(last_at.desc(), last_id.desc(), Conversation.id)
+            .limit(1)
+        )
+        async with self._sessions() as session:
+            return await session.scalar(query)
 
     async def chats(self, limit: int = 30, *, main_first: bool = False) -> list[ChatSummary]:
         """Chats with at least one message, most recently active first; the trash is left out.

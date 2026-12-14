@@ -21,7 +21,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
@@ -195,7 +195,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     privacy: OutboundCheck | None = None,
     declined: Collection[str] = (),
     checkpoint: Checkpoint | None = None,
-    granted: Container[str] = (),
+    granted: Container[str] | None = (),
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -212,6 +212,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     ``granted``: the kinds of action the user approved for this session in this chat (session
     rule keys, read live: a revoked one stops counting at once). A call of such a kind runs
     without a card; one that asks every time (risky, or carrying a private detail) never does.
+    None disables both applying and offering session approvals for a script's turn.
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
@@ -242,8 +243,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             asking = [
                 g.request for g in gates.values() if g.request and g.request.id not in decided
             ]
-            covered = [r for r in asking if r.session is not None and r.session.key in granted]
-            pending = [r for r in asking if r not in covered]
+            covered, pending = _approval_queue(asking, granted)
             if pending:
                 for request in pending:
                     yield ApprovalNeeded(request)
@@ -270,6 +270,20 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
         if (finished := _judge_reply(turn, registry)) is not None:
             yield finished
             return
+
+
+def _approval_queue(
+    asking: list[ApprovalRequest], granted: Container[str] | None
+) -> tuple[list[ApprovalRequest], list[ApprovalRequest]]:
+    if granted is None:
+        return [], [
+            replace(r, session=None, always="this request came from a script")
+            if r.session is not None
+            else r
+            for r in asking
+        ]
+    covered = [r for r in asking if r.session is not None and r.session.key in granted]
+    return covered, [r for r in asking if r not in covered]
 
 
 @dataclass(frozen=True, slots=True)
