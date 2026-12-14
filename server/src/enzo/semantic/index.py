@@ -467,6 +467,7 @@ class SemanticIndex:
         by_meaning_only: bool = False,
         outside: bool | None = None,
         floor: float | None = None,
+        one_per_chat: bool = False,
     ) -> list[Hit]:
         """The pieces ``query`` is about, best first, each checked against its source.
 
@@ -477,6 +478,8 @@ class SemanticIndex:
         only when the brain searches. Recall asks for it only to name documents, never to show
         their words.
         ``floor``: how close a meaning must be, instead of the mode's own floor.
+        ``one_per_chat``: each chat's best piece only, so one busy chat cannot fill the pool
+        and push out another that matches.
         """
         untrusted = mode == "search" if outside is None else outside
         query = " ".join(query.split())[:2_000]
@@ -492,14 +495,22 @@ class SemanticIndex:
                 vector = None
             if vector is not None:
                 near = await self._nearest(
-                    vector, sources, chat if other_chats_only else None, untrusted=untrusted
+                    vector,
+                    sources,
+                    chat if other_chats_only else None,
+                    untrusted=untrusted,
+                    one_per_chat=one_per_chat,
                 )
                 near = _keep(near, mode, sources, tuning, floor)
         words = (
             []
             if by_meaning_only
             else await self._words(
-                query, sources, chat if other_chats_only else None, untrusted=untrusted
+                query,
+                sources,
+                chat if other_chats_only else None,
+                untrusted=untrusted,
+                one_per_chat=one_per_chat,
             )
         )
         similarity = dict(near)
@@ -537,12 +548,37 @@ class SemanticIndex:
             limit=CANDIDATES,
             mode="search",
             floor=self.embedder.tuning.chat_floor,
+            one_per_chat=True,
         )
         best: dict[uuid.UUID, Hit] = {}
         for hit in hits:
             if hit.conversation_id is not None:
                 best.setdefault(hit.conversation_id, hit)
         return list(best.values())[:limit]
+
+    async def first_word(self, lines: Sequence[str], query: str) -> tuple[int, str] | None:
+        """The first word in ``lines`` that word search counts for ``query``, as (line number,
+        the word as written): the same stemmed words, so "pastries" finds "pastry" and "rain"
+        never the "rain" in "train". None when no word matches (found by meaning)."""
+        async with self._sessions() as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT l.n, t.token
+                        FROM unnest(CAST(:lines AS text[])) WITH ORDINALITY AS l(line, n),
+                             LATERAL ts_debug('english', l.line) WITH ORDINALITY
+                                 AS t(alias, description, token, dictionaries, dictionary,
+                                      lexemes, k)
+                        WHERE t.lexemes && tsvector_to_array(to_tsvector('english', :query))
+                        ORDER BY l.n, t.k
+                        LIMIT 1
+                        """
+                    ),
+                    {"lines": list(lines), "query": query},
+                )
+            ).first()
+        return None if row is None else (int(row[0]) - 1, str(row[1]))
 
     async def _nearest(
         self,
@@ -551,18 +587,27 @@ class SemanticIndex:
         leave_out: uuid.UUID | None,
         *,
         untrusted: bool,
+        one_per_chat: bool = False,
     ) -> list[tuple[int, float]]:
         where, params = _filters(sources, leave_out, untrusted=untrusted)
         params |= {"q": _literal(vector), "model": self.embedder.id, "k": CANDIDATES}
+        near = f"""
+            SELECT c.id, c.conversation_id, c.embedding <=> CAST(:q AS vector) AS distance
+            {where} AND c.model = :model AND c.embedding IS NOT NULL
+        """
+        if one_per_chat:
+            near = f"""
+                SELECT DISTINCT ON (conversation_id) * FROM ({near}) AS each_piece
+                ORDER BY conversation_id, distance, id
+            """  # noqa: S608 - only Enzo's own fixed fragments
         async with self._sessions() as session:
             rows = await session.execute(
                 text(
                     f"""
-                    SELECT c.id, 1 - (c.embedding <=> CAST(:q AS vector)) AS similarity
-                    {where} AND c.model = :model AND c.embedding IS NOT NULL
-                    ORDER BY c.embedding <=> CAST(:q AS vector), c.id
+                    SELECT id, 1 - distance AS similarity FROM ({near}) AS near
+                    ORDER BY distance, id
                     LIMIT :k
-                    """
+                    """  # noqa: S608 - only Enzo's own fixed fragments are formatted in
                 ),
                 params,
             )
@@ -575,9 +620,27 @@ class SemanticIndex:
         leave_out: uuid.UUID | None,
         *,
         untrusted: bool,
+        one_per_chat: bool = False,
     ) -> list[int]:
         where, params = _filters(sources, leave_out, untrusted=untrusted)
         params |= {"query": query, "k": CANDIDATES, "coverage": COVERAGE}
+        best = "coverage DESC, rank DESC, happened_at DESC, id"
+        found = f"""
+            SELECT c.id, c.conversation_id, c.happened_at,
+                   cardinality(ARRAY(
+                       SELECT unnest(tsvector_to_array(c.search))
+                       INTERSECT SELECT unnest(q.lex)))::float
+                       / cardinality(q.lex) AS coverage,
+                   ts_rank_cd(c.search, q.tsq) AS rank
+            {where.replace("FROM chunks AS c", "FROM q, chunks AS c")}
+              AND c.search @@ q.tsq
+        """
+        if one_per_chat:
+            found = f"""
+                SELECT DISTINCT ON (conversation_id) * FROM ({found}) AS each_piece
+                WHERE coverage >= :coverage
+                ORDER BY conversation_id, {best}
+            """  # noqa: S608 - only Enzo's own fixed fragments
         async with self._sessions() as session:
             rows = await session.execute(
                 text(
@@ -589,18 +652,9 @@ class SemanticIndex:
                                   to_tsvector('english', :query)))) AS lex) AS words
                         WHERE cardinality(lex) > 0
                     )
-                    SELECT id FROM (
-                        SELECT c.id, c.happened_at,
-                               cardinality(ARRAY(
-                                   SELECT unnest(tsvector_to_array(c.search))
-                                   INTERSECT SELECT unnest(q.lex)))::float
-                                   / cardinality(q.lex) AS coverage,
-                               ts_rank_cd(c.search, q.tsq) AS rank
-                        {where.replace("FROM chunks AS c", "FROM q, chunks AS c")}
-                          AND c.search @@ q.tsq
-                    ) AS found
+                    SELECT id FROM ({found}) AS found
                     WHERE coverage >= :coverage
-                    ORDER BY coverage DESC, rank DESC, happened_at DESC, id
+                    ORDER BY {best}
                     LIMIT :k
                     """  # noqa: S608 - only Enzo's own fixed fragments are formatted in
                 ),
