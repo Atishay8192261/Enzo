@@ -212,7 +212,8 @@ export function App({
     return h;
   });
   const chat = useChat(client, browserMemory, "web");
-  const { state, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
+  const { state, decide, deciding, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
+    chat;
   const { queued, sendOrQueue, unqueue } = chat;
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
@@ -829,6 +830,7 @@ export function App({
             <ApprovalCard
               key={a.id}
               approval={a}
+              busy={deciding.includes(a.id)}
               onDecide={(yes, session) => void decide(a.id, yes, session)}
             />
           ))}

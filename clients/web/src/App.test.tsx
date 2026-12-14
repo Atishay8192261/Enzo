@@ -610,6 +610,81 @@ describe("App", () => {
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
   });
 
+  const CARD = {
+    id: "appr_1",
+    tool: "create_file",
+    summary: "Create notes.md",
+    detail: null,
+    arguments: { path: "notes.md" },
+  };
+
+  /** A chat waiting on one card (`appr_1`), as a reopened app shows it. */
+  function waitingOn(overrides: Partial<Client>): Client {
+    const client = fakeClient({
+      conversation: async () => ({ ...CONVERSATION, pending_approvals: [CARD] }),
+      ...overrides,
+    });
+    // A first visit makes the chat: the app opens it as the gateway has it.
+    return { ...client, createConversation: () => client.conversation("c1") };
+  }
+
+  it("sends a card's answer once: its buttons wait while it is on its way (#139)", async () => {
+    let answer = () => {};
+    const decide = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+    const resume = vi.fn(() => events());
+    render(<App client={waitingOn({ decide, resume })} />);
+    const yes = await screen.findByRole("button", { name: "Approve once" });
+    fireEvent.click(yes);
+    fireEvent.click(yes);
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    const card = screen.getByRole("region", { name: "Approval needed" });
+    for (const b of within(card).getAllByRole("button")) {
+      expect((b as HTMLButtonElement).disabled).toBe(true);
+    }
+    await act(async () => answer());
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a card already answered elsewhere shows the saved outcome, not an error (#139)", async () => {
+    let answered = false;
+    const decide = vi.fn(async () => {
+      answered = true; // another window answered first
+      throw new GatewayError("approval appr_1 was already decided", 409);
+    });
+    const resume = vi.fn(() => events());
+    const client = waitingOn({
+      decide,
+      resume,
+      conversation: async () => ({
+        ...CONVERSATION,
+        pending_approvals: answered ? [] : [CARD],
+      }),
+      messages: async (): Promise<StoredMessage[]> =>
+        answered ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    expect(await screen.findByText("Made notes.md.")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(resume).not.toHaveBeenCalled(); // the window that answered runs it, once
+  });
+
+  it("a refusal for a card still waiting is shown (#139)", async () => {
+    const decide = vi.fn(async () => {
+      throw new GatewayError("this action asks every time", 409);
+    });
+    render(<App client={waitingOn({ decide })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("asks every time");
+    const card = screen.getByRole("region", { name: "Approval needed" });
+    expect(
+      (within(card).getByRole("button", { name: "Decline" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it("shows a code change's diff as a readable diff, added and removed lines marked", async () => {
     const diff =
       "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2";
