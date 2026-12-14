@@ -788,5 +788,8 @@ check the colored diff at phone width.
 - Reload, then quit and reopen the browser: the choice stays, with no flash of another theme while loading. A private
   window starts on "Follow my system".
 - "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
-  reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
+  reload. "Follow the day": after 17:00 it is Grape, after 22:00 Galaxy.
+- The glass look (Wobble logo, 2026-12-07): panels, cards, the composer and the top bar are frosted glass over soft
+  coloured glows, with the floating logo on the welcome screen. Scroll a long chat on a Mac (Safari and Chrome): the
+  page should stay smooth; file an issue if scrolling stutters or the glass looks grey instead of frosted.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).

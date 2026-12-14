@@ -600,6 +600,7 @@ export function App({
 
         {empty && state.status !== "offline" && state.status !== "connecting" && (
           <section className="welcome" aria-label="Welcome">
+            <img className="hero-mark" src="/enzo.svg" alt="" />
             <h2>{greeting()}</h2>
             <p className="muted">I'm Enzo, your personal agent. What can I do for you?</p>
             {nothingConnected ? (

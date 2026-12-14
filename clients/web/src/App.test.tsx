@@ -709,35 +709,35 @@ describe("App", () => {
     // Every theme is a preview in its own colours.
     const themes = within(panel).getByRole("group", { name: "Theme" });
     expect(within(themes).getAllByRole("button")).toHaveLength(12);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Sage:/ }));
-    expect(root.dataset.theme).toBe("sage");
+    fireEvent.click(within(themes).getByRole("button", { name: /^Mint:/ }));
+    expect(root.dataset.theme).toBe("mint");
     expect(
       within(themes)
-        .getByRole("button", { name: /^Sage:/ })
+        .getByRole("button", { name: /^Mint:/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    const technical = within(panel).getByRole("button", { name: /Technical/ });
-    technical.focus();
-    fireEvent.click(technical);
+    const orbit = within(panel).getByRole("button", { name: /Orbit/ });
+    orbit.focus();
+    fireEvent.click(orbit);
     // A choice never sends the keyboard back to Close: the next one is a Tab away.
-    expect(document.activeElement).toBe(technical);
+    expect(document.activeElement).toBe(orbit);
     expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
-      "sage",
-      "technical",
+      "mint",
+      "orbit",
       "light",
     ]);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Forest:/ }));
+    fireEvent.click(within(themes).getByRole("button", { name: /^Aurora:/ }));
     expect(root.style.colorScheme).toBe("dark");
     expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
-      theme: "forest",
-      type: "technical",
+      theme: "aurora",
+      type: "orbit",
     });
-    // Another open tab picks Ocean: this one follows, and keeps its typeface.
-    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "ocean", type: "technical" }));
+    // Another open tab picks Abyss: this one follows, and keeps its typeface.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "abyss", type: "orbit" }));
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
     });
-    expect(root.dataset.theme).toBe("ocean");
+    expect(root.dataset.theme).toBe("abyss");
   });
 
   it("tells web users to open Accounts, not to type /login (#25)", async () => {
