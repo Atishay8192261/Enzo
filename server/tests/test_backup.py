@@ -779,6 +779,17 @@ def test_a_drive_that_refuses_folder_locks_still_gets_the_backup(
     assert {first.path.name, second.path.name} <= set(listed(folders.workspace))
 
 
+def test_a_lock_that_cannot_be_taken_leaves_no_hidden_archive(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    target = tmp_path / "b"
+    target.mkdir()
+    (target / backup.LOCK).mkdir()  # in the way: the lock file cannot be opened
+    with pytest.raises(IsADirectoryError):
+        backup.make(database, folders, to=target)
+    assert listed(target) == []
+
+
 def test_files_that_change_during_the_dump_make_it_try_again(
     database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -146,22 +146,22 @@ def make(
         msg = "Enzo's files kept changing while the backup was made: try again in a moment."
         raise BackupError(msg)
     partial, files, left_out = packed
-    with _locked(target):
-        try:
+    try:
+        with _locked(target):
             path = _publish(partial, target, now or datetime.now(UTC).astimezone())
-        finally:
-            partial.unlink(missing_ok=True)
-        path.chmod(0o600)
-        made = Made(
-            path=path,
-            size=path.stat().st_size,
-            counts=counts(url),
-            files=len(files) - 1,
-            left_out=left_out,
-            shared=bool(path.stat().st_mode & 0o077),
-        )
-        if keep is not None:
-            made.removed = _prune(target, keep, path)
+            path.chmod(0o600)
+            made = Made(
+                path=path,
+                size=path.stat().st_size,
+                counts=counts(url),
+                files=len(files) - 1,
+                left_out=left_out,
+                shared=bool(path.stat().st_mode & 0o077),
+            )
+            if keep is not None:
+                made.removed = _prune(target, keep, path)
+    finally:  # a lock that cannot be taken, or a failed publish, leaves no hidden archive
+        partial.unlink(missing_ok=True)
     return made
 
 
