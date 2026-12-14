@@ -23,6 +23,7 @@ import psutil
 from enzo import __version__
 from enzo.logs import LOG_FILE, STARTUP_LOG, log_dir
 from enzo.paths import private_dir
+from enzo.quiet import QuietError, Window
 
 #: Gateways this process started: kept so they can be reaped when stopped (no zombie left).
 _children: dict[int, subprocess.Popen[bytes]] = {}
@@ -164,9 +165,7 @@ def quiet_held(port: int) -> tuple[int, str] | None:
     """Updates waiting for quiet hours to end at the gateway on ``port``, and when."""
     try:
         reply = httpx2.get(f"{url_for(port)}/quiet", timeout=3.0)
-        if reply.status_code != httpx2.codes.OK:
-            return None
-        body = reply.json()
+        body = reply.json() if reply.status_code == httpx2.codes.OK else None
         if not isinstance(body, dict):
             return None
         held, start, end = body.get("held"), body.get("start"), body.get("end")
@@ -174,9 +173,13 @@ def quiet_held(port: int) -> tuple[int, str] | None:
         return None
     if not isinstance(held, int) or isinstance(held, bool) or held <= 0:
         return None
-    if isinstance(start, str) and isinstance(end, str) and start and end:
-        return held, end
-    return None
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        window = Window.parse(start, end)
+    except QuietError:
+        return None
+    return held, f"{window.end:%H:%M}"
 
 
 def stop_background(state: Path) -> bool:
