@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type {
   AboutClient,
   AccountsClient,
@@ -35,8 +36,11 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
+import type { HomeClient } from "./Home.tsx";
+import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
+import type { BoardClient } from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
@@ -106,7 +110,19 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation" | "exportConversation"> &
+  Pick<
+    ChatsClient,
+    | "mainChat"
+    | "forkConversation"
+    | "exportConversation"
+    | "conversations"
+    | "searchConversations"
+    | "renameConversation"
+    | "deleteConversation"
+    | "pinConversation"
+  > &
+  HomeClient &
+  BoardClient &
   VoiceClient &
   UpdateClient;
 
@@ -280,6 +296,18 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       bytes: 2048,
       media_type: "text/markdown",
     })),
+    conversations: vi.fn(async () => []),
+    searchConversations: vi.fn(async () => ({ results: [], by_meaning: true })),
+    renameConversation: vi.fn(async () => {}),
+    deleteConversation: vi.fn(async () => {}),
+    pinConversation: vi.fn(async () => {}),
+    // No brief here: an older gateway, or Google not connected (the front page leaves it out).
+    brief: vi.fn(async () => {
+      throw new Error("HTTP 503: the brief is not running");
+    }),
+    scheduled: vi.fn(async () => []),
+    helpers: vi.fn(async () => []),
+    watches: vi.fn(async () => []),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -693,6 +721,30 @@ describe("App", () => {
     expect(screen.queryByText("[ctx]")).toBeNull();
   });
 
+  it("shows the glass mark in the header, beside each reply, and as the tab's icon", async () => {
+    const client = fakeClient({
+      messages: async () => [
+        { role: "user", parts: [{ type: "text", text: "hi" }] },
+        { role: "assistant", parts: [{ type: "text", text: "hello" }] },
+      ],
+    });
+    const { container } = render(<App client={client} />);
+    await screen.findByText("hello");
+    const marks = (selector: string) =>
+      [...container.querySelectorAll<HTMLImageElement>(selector)].map((i) => i.getAttribute("src"));
+    expect(marks(".topbar img.logo")).toEqual(["/enzo.svg"]);
+    expect(marks("li.assistant img.avatar")).toEqual(["/enzo.svg"]);
+    expect(container.querySelector(".topbar .mark")).toBeNull();
+    const page = readFileSync(`${process.cwd()}/index.html`, "utf8");
+    expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/enzo.svg" />');
+    const svg = new DOMParser().parseFromString(
+      readFileSync(`${process.cwd()}/public/enzo.svg`, "utf8"),
+      "image/svg+xml",
+    );
+    expect(svg.querySelector("parsererror")).toBeNull();
+    expect(svg.documentElement.getAttribute("viewBox")).toBe("0 0 100 100");
+  });
+
   it("stores the model or tier the user picks", async () => {
     const chooseBrain = vi.fn(async () => {});
     render(<App client={fakeClient({ chooseBrain })} />);
@@ -721,7 +773,7 @@ describe("App", () => {
       },
     ];
     render(<App client={fakeClient({ brains, connections })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
@@ -733,40 +785,40 @@ describe("App", () => {
   it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
     const root = document.documentElement;
     render(<App client={fakeClient({})} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    fireEvent.click(await place("Look"));
     const panel = screen.getByRole("dialog", { name: "Appearance" });
     // Every theme is a preview in its own colours.
     const themes = within(panel).getByRole("group", { name: "Theme" });
     expect(within(themes).getAllByRole("button")).toHaveLength(12);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Sage:/ }));
-    expect(root.dataset.theme).toBe("sage");
+    fireEvent.click(within(themes).getByRole("button", { name: /^Mint:/ }));
+    expect(root.dataset.theme).toBe("mint");
     expect(
       within(themes)
-        .getByRole("button", { name: /^Sage:/ })
+        .getByRole("button", { name: /^Mint:/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
-    const technical = within(panel).getByRole("button", { name: /Technical/ });
-    technical.focus();
-    fireEvent.click(technical);
+    const orbit = within(panel).getByRole("button", { name: /Orbit/ });
+    orbit.focus();
+    fireEvent.click(orbit);
     // A choice never sends the keyboard back to Close: the next one is a Tab away.
-    expect(document.activeElement).toBe(technical);
+    expect(document.activeElement).toBe(orbit);
     expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
-      "sage",
-      "technical",
+      "mint",
+      "orbit",
       "light",
     ]);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Forest:/ }));
+    fireEvent.click(within(themes).getByRole("button", { name: /^Aurora:/ }));
     expect(root.style.colorScheme).toBe("dark");
     expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
-      theme: "forest",
-      type: "technical",
+      theme: "aurora",
+      type: "orbit",
     });
-    // Another open tab picks Ocean: this one follows, and keeps its typeface.
-    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "ocean", type: "technical" }));
+    // Another open tab picks Abyss: this one follows, and keeps its typeface.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "abyss", type: "orbit" }));
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
     });
-    expect(root.dataset.theme).toBe("ocean");
+    expect(root.dataset.theme).toBe("abyss");
   });
 
   it("tells web users to open Accounts, not to type /login (#25)", async () => {
@@ -844,7 +896,7 @@ describe("App", () => {
     render(<App client={fakeClient({ createConversation, keepConversation, uploadDocument })} />);
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
+    fireEvent.click(await place("Temporary chat"));
     expect(await screen.findByText(/Temporary chat: Enzo won't remember it/)).toBeDefined();
     expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1"); // the last ordinary chat
@@ -1210,7 +1262,7 @@ describe("About you (ADR 0061)", () => {
       return { ...shown, text, seen: "h1" };
     });
     render(<App client={fakeClient({ about, saveAbout })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "About you" });
     const box = await within(panel).findByLabelText<HTMLTextAreaElement>("About you");
     expect(box.value).toBe("Short answers.");
@@ -1282,7 +1334,7 @@ describe("Connectors (ADR 0062)", () => {
       return added;
     });
     render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1320,7 +1372,7 @@ describe("Connectors (ADR 0062)", () => {
     });
     const addConnector = vi.fn();
     render(<App client={fakeClient({ checkConnector, addConnector })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1395,7 +1447,7 @@ describe("Import memories (ADR 0064)", () => {
       skipped: ["line 2: Enzo already has this (#4)"],
     }));
     render(<App client={fakeClient({ readImport, saveImport })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "Import memories" });
     await within(panel).findByText("List everything you remember about me");
     fireEvent.change(within(panel).getByLabelText("From"), { target: { value: "Claude" } });

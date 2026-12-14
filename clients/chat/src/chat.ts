@@ -123,6 +123,7 @@ export type ChatsClient = Pick<
   | "pinConversation"
   | "forkConversation"
   | "exportConversation"
+  | "searchConversations"
 >;
 
 /** Reminders, scheduled tasks (spec §9.3) and watches (§9.4): the ones to come, cancelling,

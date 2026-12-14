@@ -410,6 +410,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       bytes: 2048,
       media_type: "text/markdown",
     })),
+    searchConversations: mock(async () => ({ results: [], by_meaning: true })),
     ideas: mock(async () => []),
     addIdea: mock(async (text: string) => idea({ text })),
     closeIdea: mock(async (id: number, status: "started" | "dismissed") => idea({ id, status })),

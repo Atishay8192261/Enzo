@@ -43,6 +43,10 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 
 **Works now:**
 
+- **Web chat history (new, ADR 0072).** `enzo web` with a few chats: the left rail groups them (Today, Yesterday,
+  …); "Show more chats" pages back. ⋯ on a chat: Rename (header follows), Make main chat (moves under "Main chat"),
+  Delete (asks first; deleting the open chat opens a new one). Narrow the window under 1100 px or open it on a phone:
+  ☰ opens the same list as a drawer; picking a chat closes it; no sideways scroll.
 - **Documents, Library and cards (new, ADR 0042, 0044).** Word and PDF files made and edited by Enzo, PDFs and Word files
   read, CSV sheets and web pages; everything a reply delivers is kept in the Library (`/library`, web Library panel);
   choices and products come as cards with citations. Steps: journey 19.
@@ -391,6 +395,10 @@ For each journey:
       steps and usage included. `/rename Weekly plan` changes the header at once.
     - `/delete`: "No, keep it" is first; choose yes and the chat leaves the list, and a new chat
       opens. A new chat that has no message yet says there is nothing to delete.
+    - Search (ADR 0070): `/chats <a word from an old chat>` lists that chat with the line that holds the word;
+      Enter opens it. A paraphrase with no word in common ("trip to Portugal" for a Lisbon chat) finds it by
+      meaning. Nonsense ("zzznothing") says "No chat matches". A temporary chat or one in the trash is never
+      listed. Web (wide window): the "Search chats" box over the rail does the same; Esc clears it.
 14. **Terminal redesign retest (#34, #35, #36, #40, #44, #49).** At 80 and at 140 columns:
     - Opening screen: wordmark, version, account, hints; under 60 columns a plain title.
     - Type `/`, `/lo`, Tab: the list filters and `/login ` lists accounts. `/model` + Enter opens
@@ -798,8 +806,18 @@ check the colored diff at phone width.
 - Reload, then quit and reopen the browser: the choice stays, with no flash of another theme while loading. A private
   window starts on "Follow my system".
 - "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
-  reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
+  reload. "Follow the day": after 17:00 it is Grape, after 22:00 Galaxy.
+- The glass look (Wobble logo, 2026-12-07): panels, cards, the composer and the top bar are frosted glass over soft
+  coloured glows, with the floating logo on the welcome screen. Scroll a long chat on a Mac (Safari and Chrome): the
+  page should stay smooth; file an issue if scrolling stutters or the glass looks grey instead of frosted.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
+- Front page: open a new chat. Under the greeting you should see your brief (with Google connected), what waits for
+  you, what happened while you were away, what is coming up and your goals, ideas and recent files; empty parts stay
+  out. Click an idea: it lands in the message box, unsent. Click a feed line: its chat opens.
+- Workbench: with the browser window at least 1100 px wide, chats sit on the left (main chat pinned, then recent),
+  the board on the right (waiting approvals, what is running, files made in this chat). Ask for something that needs
+  an approval: the board says "1 approval in this chat" and its button scrolls to the card. Make the window narrow:
+  the old top bar comes back, nothing is lost.
 
 ### Export a chat (ADR 0069)
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/enzo.svg" width="96" height="96" alt="Enzo"></p>
+
 # Enzo
 
 A stateful, multi-client, tool-using personal agent with a **swappable LLM brain**.
