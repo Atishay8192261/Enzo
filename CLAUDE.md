@@ -298,6 +298,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   with `CI` set and no browser they fail, never skip.
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
+- `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word
+  (`zq<hex>`) shares one with a short chat about 1 run in 15. A test that a chat is not found by meaning draws a word
+  with no overlap (`tests/test_chat_search.py`), and checks only its own chats.
 - pixeltable-pgserver builds pgvector with `-march=native` (SIGILL without AVX-512): the release builds a portable one
   (`build_pgvector.sh`, manylinux_2_28) and `enzo.bundled_vector` swaps it in before each start; without it the server is
   `enzo.pgvector=off` (no vectors, words only). pgserver is pinned `==`. Check: `.github/release/check_pgvector.py --cpu EPYC` (non-root).
