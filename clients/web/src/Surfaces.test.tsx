@@ -45,7 +45,15 @@ import { Markdown } from "./Markdown.tsx";
 import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
-import { type BoardClient, CHATS_PAGE, chatName, groupChats, since } from "./Workbench.tsx";
+import {
+  type BoardClient,
+  CHATS_MOST,
+  CHATS_PAGE,
+  chatName,
+  groupChats,
+  SEARCH_MOST,
+  since,
+} from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
@@ -1906,6 +1914,82 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(conversations).toHaveBeenLastCalledWith(CHATS_PAGE * 2);
     // Fewer than asked for: that is all of them.
     expect(within(rail).queryByRole("button", { name: "Show more chats" })).toBeNull();
+  });
+
+  it("stops asking for more at what the gateway lists, and says search finds older chats", async () => {
+    wide(true);
+    const row = (i: number) => ({
+      id: `c${i}`,
+      title: `Chat ${i}`,
+      brain: null,
+      created_at: at(i),
+      last_active: at(i),
+      messages: 2,
+    });
+    // A long history: every call gets as many chats as it asked for.
+    const conversations = vi.fn(async (limit?: number) =>
+      Array.from({ length: limit ?? CHATS_PAGE }, (_, i) => row(i)),
+    );
+    render(<App client={client({ conversations })} />);
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    await within(rail).findByRole("button", { name: "Chat 0" });
+    expect(within(rail).queryByText("Older chats: search finds them.")).toBeNull();
+    for (let n = CHATS_PAGE; n < CHATS_MOST; n += CHATS_PAGE) {
+      fireEvent.click(within(rail).getByRole("button", { name: "Show more chats" }));
+      await within(rail).findByRole("button", { name: `Chat ${n}` });
+    }
+    expect(within(rail).queryByRole("button", { name: "Show more chats" })).toBeNull();
+    expect(within(rail).getByText("Older chats: search finds them.")).toBeTruthy();
+    expect(Math.max(...conversations.mock.calls.map(([limit]) => limit ?? 0))).toBe(CHATS_MOST);
+  }, 20_000);
+
+  it("says a search failed instead of saying nothing matches, and takes no more than the gateway does", async () => {
+    wide(true);
+    const searchConversations = vi.fn(async (_q: string) => {
+      throw new GatewayError("/conversations/search failed: HTTP 503", 503);
+    });
+    render(
+      <App client={client({ conversations: vi.fn(async () => chats), searchConversations })} />,
+    );
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const box = within(rail).getByRole("searchbox", { name: "Search chats" });
+    expect((box as HTMLInputElement).maxLength).toBe(SEARCH_MOST);
+    fireEvent.change(box, { target: { value: "ferry" } });
+    expect((await within(rail).findByRole("alert")).textContent).toBe(
+      "Search didn't work. Try again.",
+    );
+    expect(within(rail).queryByText(/No chat matches/)).toBeNull();
+  });
+
+  it("lists a temporary chat once it is kept", async () => {
+    wide(true);
+    let kept = false;
+    const temp = {
+      id: "t1",
+      title: "Gift ideas",
+      brain: null,
+      created_at: at(1),
+      last_active: at(1),
+      messages: 2,
+    };
+    const conversations = vi.fn(async () => (kept ? [temp, ...chats] : chats));
+    const createConversation = vi.fn(async () => ({
+      id: "t1",
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      temporary: true,
+    }));
+    const keepConversation = vi.fn(async (_id: string) => {
+      kept = true;
+    });
+    render(<App client={client({ conversations, createConversation, keepConversation })} />);
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    await within(rail).findByRole("button", { name: "Trip to Lisbon" });
+    fireEvent.click(await place("Temporary chat"));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep this chat" }));
+    await waitFor(() => expect(keepConversation).toHaveBeenCalledWith("t1"));
+    expect(await within(rail).findByRole("button", { name: "Gift ideas" })).toBeTruthy();
   });
 
   it("renames a chat, makes it the main chat, and deletes it from the rail", async () => {

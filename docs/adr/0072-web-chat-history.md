@@ -16,7 +16,9 @@ nothing to show, and "Fork" was offered on a chat with nothing in it. The termin
 
 1. **The whole history is reachable.** The rail asks for 50 chats (`CHATS_PAGE`) and a "Show more chats" button asks
    for 50 more each time, until a page comes back short. The gateway's list cap rose from 100 to 500 (`MAX_LISTED`):
-   enough for ten clicks, still one indexed query. No infinite scroll: a button is testable and never fires twice.
+   enough for ten clicks, still one indexed query. At 500 the button goes and the rail says "Older chats: search finds
+   them." (`CHATS_MOST` mirrors the cap): the search box reaches every chat, the list stops where one call stops. No
+   infinite scroll: a button is testable and never fires twice. A temporary chat that is kept joins the list at once.
 2. **Grouped by day, in the user's own calendar.** Today, Yesterday, Previous 7 days, Previous 30 days, then each month
    ("October", or "October 2025" in another year), from local midnight (`groupChats`). The main chat stays on top under
    "Main chat", outside the groups.

@@ -69,6 +69,7 @@ import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 import {
   Board,
   type BoardClient,
+  CHATS_MOST,
   CHATS_PAGE,
   type ChatActions,
   chatName,
@@ -285,7 +286,12 @@ export function App({
   // The chat list: more on request, read again after each change made from it.
   const [listed, setListed] = useState(CHATS_PAGE);
   const [changed, setChanged] = useState(0);
-  const chats = useChats(client, `${here} ${state.status} ${unread} ${changed}`, listed);
+  // A kept temporary chat joins the list: its keep is part of what the list depends on.
+  const chats = useChats(
+    client,
+    `${here} ${state.status} ${state.temporary} ${unread} ${changed}`,
+    listed,
+  );
   // Narrow windows keep the chats and places in a drawer.
   const [drawer, setDrawer] = useState(false);
   const relist = () => setChanged((n) => n + 1);
@@ -483,7 +489,8 @@ export function App({
             temporary={state.temporary}
             busy={busy}
             places={places}
-            more={chats.length >= listed}
+            more={chats.length >= listed && listed < CHATS_MOST}
+            capped={chats.length >= CHATS_MOST}
             onMore={() => setListed((n) => n + CHATS_PAGE)}
             onOpen={picked((id: string) => leave(() => openChat(id)))}
             onNew={picked(() => leave(newChat))}

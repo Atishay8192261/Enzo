@@ -37,7 +37,9 @@
    title, how long ago and the line; Enter opens the chat. Nothing found: "No chat matches “…”. /chats lists them
    all." (plus "searched by words only" when meaning is off). `/chats` alone and Ctrl+R are unchanged. Web: a "Search
    chats" box at the top of the rail (wide screens, where the chat list is); typing waits 250 ms, results replace the
-   list while there are words in the box, picking one opens it and clears the box, Esc clears it.
+   list while there are words in the box, picking one opens it and clears the box, Esc clears it. The box takes at
+   most 300 characters (the gateway's limit); a search the gateway could not run says "Search didn't work. Try
+   again.", never "No chat matches".
 8. **Each chat competes once.** Candidates are chosen one best piece per chat (`find(..., one_per_chat=True)`,
    `DISTINCT ON conversation_id`, by words and by meaning), so a chat that mentions a word in 30 exchanges cannot fill
    the 24-candidate pool and hide an older chat that mentions it once (review of PR #125).

@@ -22,6 +22,7 @@ from enzo.hooks.watcher import Watcher
 from enzo.schedule import Background, Bus, Runner, Schedule
 from enzo.store.repository import Store
 from enzo.store.schema import HookEventRow, HookRow, JobRow, JobRunRow
+from enzo.workflows.store import NewStep
 from tests.subagents.fakes import close_all
 from tests.workflows.fakes import CATALOG, flows
 
@@ -276,3 +277,43 @@ async def test_a_trashed_chat_never_crowds_out_the_others(feed: Rig) -> None:
         "Compare finished",
         "The price fell.",
     ]
+
+
+async def test_a_workflow_waiting_for_approval_points_at_the_step_holding_the_card(
+    feed: Rig,
+) -> None:
+    """A step's card is in its helper's chat, not the chat the run reports to: the item names
+    that chat while the step waits, so the apps can tell it is still waiting."""
+    home = await feed.chat("Home")
+    store = feed.workflows.store
+    step = NewStep(0, 0, "compare", "Compare", None, (), ())
+    run = await store.add(
+        CATALOG[0], {}, [step], conversation_id=home, started_by="user", turn_id=None
+    )
+    (row,) = await store.steps(run.id)
+    step_chat = await feed.chat(None)
+    await feed.helpers.store.add(
+        parent_id=home,
+        root_id=home,
+        chat_id=step_chat,
+        coordinator_id=None,
+        depth=1,
+        title="Compare",
+        brief="compare",
+        request=None,
+        turn_id=None,
+        step_id=row.id,
+    )
+    assert await store.set_step_status(row.id, "working")
+    assert await store.set_step_status(row.id, "waiting")
+    await store.notice(run, "waiting", "Compare waits for your approval")
+    async with feed.client() as c:
+        items = (await c.get("/feed")).json()["items"]
+    (waiting,) = [i for i in items if i["kind"] == "workflow"]
+    assert waiting["conversation_id"] == str(home)
+    assert waiting["chat_id"] == str(step_chat)
+    assert await store.set_step_status(row.id, "working")  # answered: the step goes on
+    async with feed.client() as c:
+        items = (await c.get("/feed")).json()["items"]
+    (went_on,) = [i for i in items if i["kind"] == "workflow"]
+    assert went_on["chat_id"] is None
