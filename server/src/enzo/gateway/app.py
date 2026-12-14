@@ -506,7 +506,7 @@ def _workflows(
 def _quiet(app: FastAPI, cfg: Settings, store: Store, runner: Runner, notify: Notify) -> Notify:
     """Quiet hours (ADR 0071): its gate for reports, and the note when the window ends."""
     app.state.quiet = quiet = QuietHours(
-        cfg.config_dir, notify, lambda: typed_zone(store), clock=runner.clock
+        cfg.config_dir, notify, lambda: typed_zone(store), clock=runner.clock, on_change=runner.poke
     )
     runner.add(quiet)
     return quiet.gate()
