@@ -1,4 +1,4 @@
-"""Sign in with GitHub via OAuth App device flow (ADR 0068).
+"""Sign in with GitHub via OAuth App device flow (ADR 0073).
 
 GitHub OAuth Apps (default since Dec 2026, required for new apps from Jan 5, 2027) issue
 expiring access tokens and rotating refresh tokens. Enzo uses the device flow with a public

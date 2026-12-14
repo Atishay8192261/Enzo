@@ -1,4 +1,4 @@
-"""GitHub OAuth device flow, identity check, vault storage, rotation, and sign-out (ADR 0068)."""
+"""GitHub OAuth device flow, identity check, vault storage, rotation, and sign-out (ADR 0073)."""
 
 import asyncio
 import logging

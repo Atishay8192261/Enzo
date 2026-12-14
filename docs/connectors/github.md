@@ -1,6 +1,6 @@
 # GitHub connector: setup and operations
 
-Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0068. Issue #2.
+Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0073. Issue #2.
 
 ## What Enzo can do on GitHub
 
