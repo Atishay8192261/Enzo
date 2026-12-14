@@ -540,6 +540,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   never both (tests find buttons by name). Web fakes need `conversations`, `brief`, `scheduled`, `helpers`, `watches`.
 - Chat search (`GET /conversations/search`, ADR 0070): `SemanticIndex.chats` chunks new turns first, then `find(...,
   floor=tuning.chat_floor)`; the brain's `search_floor` (0.20) lets nonsense match a short chat with the real model.
+- Web chat history (ADR 0072): the rail pages by `CHATS_PAGE` (gateway cap `MAX_LISTED`), groups by local day
+  (`groupChats`), each row's ⋯ menu renames, pins, deletes. Below 1100 px the same `Rail` is a drawer behind ☰: tests
+  reach places with `places.testing.ts` `place(name)`. Playwright names match substrings: pass `exact: true`.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -738,4 +741,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   desk); wide windows get chats on the left and a live board on the right (approvals, running work, files made).
 - [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
   `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
+- [x] Web chat history (Atishay 2026-12-14, ADR 0072): the whole history in the rail (pages of 50, grouped Today /
+  Yesterday / 7 days / 30 days / month), rename, make main and delete per chat, a ☰ drawer on phones; no empty board, no
+  Fork on an empty chat.
 - Then continue in the order of the spec §17 checklist.

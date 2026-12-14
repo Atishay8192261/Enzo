@@ -8,6 +8,7 @@ from alembic import command
 
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
+from enzo.gateway.conversations import MAX_LISTED
 from enzo.store.repository import TITLE_CHARS, Store, title_from
 from tests.gateway.test_api import client, new_conversation, service
 from tests.pg import alembic_config, create_database, drop_database
@@ -47,6 +48,9 @@ async def test_chats_are_listed_newest_first_with_titles(store: Store) -> None:
         assert len((await c.get("/conversations?limit=1")).json()) == 1
         assert (await c.get("/conversations?limit=1")).json()[0]["id"] == old  # newest overall
         assert (await c.get("/conversations?limit=0")).status_code == 422
+        # A long history can be read back in full: the apps page through it.
+        assert (await c.get(f"/conversations?limit={MAX_LISTED}")).status_code == 200
+        assert (await c.get(f"/conversations?limit={MAX_LISTED + 1}")).status_code == 422
 
 
 async def test_rename_sticks_and_trash_hides_without_destroying(store: Store) -> None:

@@ -42,9 +42,10 @@ import { Goals } from "./Goals.tsx";
 import type { HomeClient } from "./Home.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
-import { type BoardClient, chatName, since } from "./Workbench.tsx";
+import { type BoardClient, CHATS_PAGE, chatName, groupChats, since } from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
@@ -77,7 +78,16 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations" | "searchConversations"> &
+  Pick<
+    ChatsClient,
+    | "mainChat"
+    | "forkConversation"
+    | "conversations"
+    | "searchConversations"
+    | "renameConversation"
+    | "deleteConversation"
+    | "pinConversation"
+  > &
   HomeClient &
   BoardClient &
   VoiceClient &
@@ -211,6 +221,9 @@ function client(overrides: Partial<Client> = {}): Client {
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
     conversations: vi.fn(async () => []),
     searchConversations: vi.fn(async () => ({ results: [], by_meaning: true })),
+    renameConversation: vi.fn(async () => {}),
+    deleteConversation: vi.fn(async () => {}),
+    pinConversation: vi.fn(async () => {}),
     // No brief here: an older gateway, or Google not connected (the front page leaves it out).
     brief: vi.fn(async () => {
       throw new Error("HTTP 503: the brief is not running");
@@ -482,10 +495,10 @@ describe("the Goals view (spec §10.2)", () => {
 
   it("opens from the top bar, as does the Library", async () => {
     render(<App client={client()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Goals" }));
+    fireEvent.click(await place("Goals"));
     expect(await screen.findByRole("dialog", { name: "Goals" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close goals" }));
-    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    fireEvent.click(await place("Library"));
     expect(await screen.findByRole("dialog", { name: "Library" })).toBeTruthy();
   });
 });
@@ -535,7 +548,7 @@ describe("the feed (spec §10.1)", () => {
       brain: null,
     }));
     render(<App client={client({ feed, feedSeen, conversation })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Feed, 1 new" }));
+    fireEvent.click(await place("Feed, 1 new"));
     const panel = await screen.findByRole("dialog", { name: "Feed" });
     expect(
       await within(panel).findByText(
@@ -547,7 +560,7 @@ describe("the feed (spec §10.1)", () => {
     expect(within(panel).getAllByText("New")).toHaveLength(1);
     expect(panel.textContent).toContain("in “Home” · 2 h ago");
     await waitFor(() => expect(feedSeen).toHaveBeenCalledWith(waiting.at));
-    expect(await screen.findByRole("button", { name: "Feed" })).toBeTruthy(); // nothing new now
+    expect(await place("Feed")).toBeTruthy(); // nothing new now
     fireEvent.click(within(panel).getByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
     expect(screen.queryByRole("dialog", { name: "Feed" })).toBeNull();
@@ -566,7 +579,7 @@ describe("the feed (spec §10.1)", () => {
       }
     }
     render(<App client={client({ feed, events: live })} />);
-    expect(await screen.findByRole("button", { name: "Feed" })).toBeTruthy();
+    expect(await place("Feed")).toBeTruthy();
     await waitFor(() => expect(feed).toHaveBeenCalled());
     now = feedOf([waiting, reminder]);
     push({
@@ -575,7 +588,7 @@ describe("the feed (spec §10.1)", () => {
       conversation_id: "c-home",
       words: "Water the plants",
     } as GatewayEvent);
-    expect(await screen.findByRole("button", { name: "Feed, 1 new" })).toBeTruthy();
+    expect(await place("Feed, 1 new")).toBeTruthy();
   });
 
   it("counts at the start even when the live stream is held back (a proxy can)", async () => {
@@ -584,7 +597,7 @@ describe("the feed (spec §10.1)", () => {
       await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
     }
     render(<App client={client({ feed, events: held })} />);
-    expect(await screen.findByRole("button", { name: "Feed, 1 new" })).toBeTruthy();
+    expect(await place("Feed, 1 new")).toBeTruthy();
   });
 
   it("never carries an unsent draft into the chat an item opens, and keeps it for its own", async () => {
@@ -614,7 +627,7 @@ describe("the feed (spec §10.1)", () => {
     await waitFor(() => expect(uploadDocument).toHaveBeenCalled());
 
     const open = async (text: string) => {
-      fireEvent.click(await screen.findByRole("button", { name: /^Feed/ }));
+      fireEvent.click(await place(/^Feed/));
       const panel = await screen.findByRole("dialog", { name: "Feed" });
       fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
     };
@@ -667,7 +680,7 @@ describe("the feed (spec §10.1)", () => {
     expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
     fireEvent.change(box(), { target: { value: "Half-written note" } });
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Feed/ }));
+    fireEvent.click(await place(/^Feed/));
     const panel = await screen.findByRole("dialog", { name: "Feed" });
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
@@ -710,7 +723,7 @@ describe("the feed (spec §10.1)", () => {
     render(<App client={client({ feed, conversationScheduled })} />);
     await screen.findByRole("region", { name: "Welcome" });
     delivered = true;
-    fireEvent.click(await screen.findByRole("button", { name: /^Feed/ }));
+    fireEvent.click(await place(/^Feed/));
     const panel = await screen.findByRole("dialog", { name: "Feed" });
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversationScheduled).toHaveBeenCalledTimes(2));
@@ -736,7 +749,7 @@ describe("the feed (spec §10.1)", () => {
 
   it("says so when nothing happened yet", async () => {
     render(<App client={client()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Feed" }));
+    fireEvent.click(await place("Feed"));
     expect(await screen.findByText(/Nothing yet\. Reminders, scheduled reports/)).toBeTruthy();
   });
 });
@@ -776,7 +789,7 @@ const APP: Project = { id: 1, name: "app", folder: "~/code/app", path: "/home/me
 
 async function openAccounts(c: Client) {
   render(<App client={c} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+  fireEvent.click(await place("Accounts"));
   return screen.findByRole("dialog", { name: "Accounts" });
 }
 
@@ -1274,7 +1287,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       />,
     );
     await screen.findByLabelText("Message");
-    fireEvent.click(screen.getByRole("button", { name: "Ideas" }));
+    fireEvent.click(await place("Ideas"));
     const panel = await screen.findByRole("dialog", { name: "Ideas" });
     fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
     expect(
@@ -1312,7 +1325,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       />,
     );
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "half-typed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ideas" }));
+    fireEvent.click(await place("Ideas"));
     const panel = await screen.findByRole("dialog", { name: "Ideas" });
     expect(await within(panel).findByText("Make a playbook for “tally my receipts”")).toBeTruthy();
     expect(panel.textContent).toContain("Enzo's suggestion You asked for this 3 times");
@@ -1352,7 +1365,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       throw new GatewayError("HTTP 422: not kept: it looks like a password or code", 422);
     });
     render(<App client={client({ addIdea })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Ideas" }));
+    fireEvent.click(await place("Ideas"));
     const panel = await screen.findByRole("dialog", { name: "Ideas" });
     expect(await within(panel).findByText(/No ideas yet/)).toBeTruthy();
     fireEvent.change(within(panel).getByLabelText("A new idea"), {
@@ -1416,7 +1429,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     }));
     const mainChat = vi.fn(async () => "main-chat");
     render(<App client={client({ conversation, mainChat })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Main chat" }));
+    fireEvent.click(await place("Main chat"));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("main-chat"));
     expect(mainChat).toHaveBeenCalledOnce();
   });
@@ -1625,17 +1638,15 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       <App client={client({ conversations: vi.fn(async () => chats), conversation, feed })} />,
     );
     const rail = await screen.findByRole("navigation", { name: "Chats and places" });
-    expect(await within(rail).findByRole("button", { name: /Main chat/ })).toBeTruthy();
-    expect(within(rail).getByRole("button", { name: /Trip to Lisbon/ }).textContent).toContain(
-      "10h",
-    );
+    expect(await within(rail).findByRole("button", { name: "Main chat" })).toBeTruthy();
+    expect(within(rail).getByRole("button", { name: "Trip to Lisbon" })).toBeTruthy();
     // Each place once: in the rail, not again in the top bar.
     expect(screen.getAllByRole("button", { name: "Library" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "New chat" })).toBeTruthy();
     fireEvent.click(await within(rail).findByRole("button", { name: "Feed, 3 new" }));
     expect(await screen.findByRole("dialog", { name: "Feed" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.click(within(rail).getByRole("button", { name: /Trip to Lisbon/ }));
+    fireEvent.click(within(rail).getByRole("button", { name: "Trip to Lisbon" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
   });
 
@@ -1676,7 +1687,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     fireEvent.change(box, { target: { value: "lock code" } });
     const found = await within(rail).findByRole("list", { name: "Chats found" });
     // The search replaces the list while there are words in the box.
-    expect(within(rail).queryByRole("list", { name: "Recent chats" })).toBeNull();
+    expect(within(rail).queryByRole("button", { name: "Trip to Lisbon" })).toBeNull();
     expect(searchConversations).toHaveBeenCalledTimes(1); // typing pauses before it searches
     const hit = within(found).getByRole("button", { name: /Bike lock/ });
     expect(hit.textContent).toContain("Enzo: It is 4417.");
@@ -1684,7 +1695,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     fireEvent.click(hit);
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-bike"));
     expect((box as HTMLInputElement).value).toBe("");
-    expect(await within(rail).findByRole("list", { name: "Recent chats" })).toBeTruthy();
+    expect(await within(rail).findByRole("button", { name: "Trip to Lisbon" })).toBeTruthy();
 
     fireEvent.change(box, { target: { value: "ferry" } });
     expect(await within(rail).findByText(/No chat matches\./)).toBeTruthy();
@@ -1708,12 +1719,15 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       return events({ ...DONE, text: `Version ${n}.`, files: [plan(n * 100)] });
     });
     render(<App client={client({ send })} />);
-    const board = await screen.findByRole("complementary", { name: "This chat" });
+    // Nothing waits, runs or was made yet: the board gives its column to the chat.
+    expect(await screen.findByLabelText("Message")).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "This chat" })).toBeNull();
     for (const words of ["make a plan", "revise it"]) {
       fireEvent.change(screen.getByLabelText("Message"), { target: { value: words } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
       expect(await screen.findByText(`Version ${n}.`)).toBeTruthy();
     }
+    const board = await screen.findByRole("complementary", { name: "This chat" });
     // Each reply keeps its own card in the chat; the board has the file once.
     expect(screen.getAllByRole("button", { name: "Save plan.md" }).length).toBeGreaterThan(1);
     expect(within(board).getAllByRole("button", { name: "Save plan.md" })).toHaveLength(1);
@@ -1792,12 +1806,209 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(screen.getAllByRole("region", { name: "Approved for this session" })).toHaveLength(1);
   });
 
-  it("keeps the top bar and no side columns on a narrow window", async () => {
+  it("keeps the chats in a drawer on a narrow window, closed after a pick", async () => {
     wide(false);
-    render(<App client={client()} />);
-    expect(await screen.findByRole("button", { name: "Library" })).toBeTruthy();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ conversations: vi.fn(async () => chats), conversation })} />);
+    const menu = await screen.findByRole("button", { name: "Chats" });
     expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "This chat" })).toBeNull();
+    // No row of unlabeled icons: the places are in the drawer, by name.
+    expect(screen.queryByRole("button", { name: "Library" })).toBeNull();
+    fireEvent.click(menu);
+    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
+    fireEvent.click(await within(drawer).findByRole("button", { name: "Trip to Lisbon" }));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+    fireEvent.click(menu);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "Close chats" }))[0] as HTMLElement,
+    );
+    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+  });
+
+  it("groups chats by day and month in the user's own calendar", () => {
+    const now = new Date(2026, 11, 14, 9, 0); // local time: 09:00 on Dec 14
+    const chat = (id: string, when: Date) => ({
+      id,
+      title: id,
+      brain: null,
+      created_at: when.toISOString(),
+      last_active: when.toISOString(),
+      messages: 2,
+    });
+    const groups = groupChats(
+      [
+        chat("this morning", new Date(2026, 11, 14, 0, 5)),
+        chat("last night", new Date(2026, 11, 13, 23, 50)),
+        chat("monday", new Date(2026, 11, 8, 12, 0)),
+        chat("two weeks", new Date(2026, 10, 30, 12, 0)),
+        chat("october", new Date(2026, 9, 2, 12, 0)),
+        chat("october too", new Date(2026, 9, 1, 12, 0)),
+        chat("last year", new Date(2025, 11, 20, 12, 0)),
+      ],
+      now,
+    );
+    expect(groups.map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([
+      ["Today", ["this morning"]],
+      ["Yesterday", ["last night"]],
+      ["Previous 7 days", ["monday"]],
+      ["Previous 30 days", ["two weeks"]],
+      ["October", ["october", "october too"]],
+      ["December 2025", ["last year"]],
+    ]);
+  });
+
+  it("shows more chats on request, so the whole history is reachable", async () => {
+    wide(true);
+    const many = Array.from({ length: CHATS_PAGE }, (_, i) => ({
+      id: `c${i}`,
+      title: `Chat ${i}`,
+      brain: null,
+      created_at: at(i),
+      last_active: at(i),
+      messages: 2,
+    }));
+    const conversations = vi.fn(async (limit?: number) =>
+      limit === CHATS_PAGE
+        ? many
+        : [
+            ...many,
+            {
+              id: "c-old",
+              title: "Old chat",
+              brain: null,
+              created_at: at(9000),
+              last_active: at(9000),
+              messages: 2,
+            },
+          ],
+    );
+    render(<App client={client({ conversations })} />);
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    await within(rail).findByRole("button", { name: "Chat 0" });
+    expect(within(rail).queryByRole("button", { name: "Old chat" })).toBeNull();
+    fireEvent.click(within(rail).getByRole("button", { name: "Show more chats" }));
+    expect(await within(rail).findByRole("button", { name: "Old chat" })).toBeTruthy();
+    expect(conversations).toHaveBeenLastCalledWith(CHATS_PAGE * 2);
+    // Fewer than asked for: that is all of them.
+    expect(within(rail).queryByRole("button", { name: "Show more chats" })).toBeNull();
+  });
+
+  it("renames a chat, makes it the main chat, and deletes it from the rail", async () => {
+    wide(true);
+    let titled = "Trip to Lisbon";
+    let listed = [...chats];
+    const conversations = vi.fn(async () =>
+      listed.map((c) => (c.id === "c-trip" ? { ...c, title: titled } : c)),
+    );
+    const renameConversation = vi.fn(async (_id: string, title: string) => {
+      titled = title;
+    });
+    const pinConversation = vi.fn(async () => {});
+    const deleteConversation = vi.fn(async (id: string) => {
+      listed = listed.filter((c) => c.id !== id);
+    });
+    render(
+      <App
+        client={client({
+          conversations,
+          renameConversation,
+          pinConversation,
+          deleteConversation,
+        })}
+      />,
+    );
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const more = async () =>
+      fireEvent.click(
+        await within(rail).findByRole("button", { name: /^More for Trip|^More for Porto/ }),
+      );
+
+    await more();
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Rename" }));
+    const box = within(rail).getByRole("textbox", { name: "New name for this chat" });
+    expect((box as HTMLInputElement).value).toBe("Trip to Lisbon");
+    fireEvent.change(box, { target: { value: "  Porto weekend " } });
+    fireEvent.click(within(rail).getByRole("button", { name: "Save" }));
+    expect(await within(rail).findByRole("button", { name: "Porto weekend" })).toBeTruthy();
+    expect(renameConversation).toHaveBeenCalledWith("c-trip", "Porto weekend");
+
+    await more();
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Make main chat" }));
+    await waitFor(() => expect(pinConversation).toHaveBeenCalledWith("c-trip"));
+
+    await more();
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Delete" }));
+    // Nothing is deleted until the user confirms.
+    expect(deleteConversation).not.toHaveBeenCalled();
+    const confirm = within(rail).getByRole("group", { name: "Delete Porto weekend?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(within(rail).queryByRole("button", { name: "Porto weekend" })).toBeNull(),
+    );
+    expect(deleteConversation).toHaveBeenCalledWith("c-trip");
+  });
+
+  it("starts a new chat when the open one is deleted, and keeps it when Cancel is picked", async () => {
+    wide(true);
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: "Trip to Lisbon",
+      brain: null,
+    }));
+    const createConversation = vi.fn(async () => ({
+      id: "c-fresh",
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const deleteConversation = vi.fn(async () => {});
+    render(
+      <App
+        client={client({
+          conversations: vi.fn(async () => chats),
+          conversation,
+          deleteConversation,
+          createConversation,
+        })}
+      />,
+    );
+    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    fireEvent.click(await within(rail).findByRole("button", { name: "Trip to Lisbon" }));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+    const menu = () => within(rail).getByRole("button", { name: "More for Trip to Lisbon" });
+    fireEvent.click(menu());
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(rail).getByRole("button", { name: "Cancel" }));
+    expect(deleteConversation).not.toHaveBeenCalled();
+    fireEvent.click(menu());
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Delete" }));
+    const before = createConversation.mock.calls.length;
+    fireEvent.click(
+      within(within(rail).getByRole("group", { name: "Delete Trip to Lisbon?" })).getByRole(
+        "button",
+        { name: "Delete" },
+      ),
+    );
+    await waitFor(() => expect(deleteConversation).toHaveBeenCalledWith("c-trip"));
+    await waitFor(() => expect(createConversation.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("offers Fork only once the chat has something in it", async () => {
+    wide(true);
+    render(<App client={client()} />);
+    expect(await screen.findByLabelText("Message")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fork this chat" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("button", { name: "Fork this chat" })).toBeTruthy();
   });
 
   it("names chats short enough for the rail", () => {

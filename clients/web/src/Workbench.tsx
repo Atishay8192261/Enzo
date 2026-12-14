@@ -29,15 +29,22 @@ export function useWide(): boolean {
   return wide;
 }
 
-/** The user's chats: the main one first, then the most recently active (ADR 0059). Read again
- * whenever `version` changes (a reply ended, another chat opened). */
-export function useChats(client: Pick<ChatsClient, "conversations">, version: string) {
+/** How many chats the rail shows at first, and how many more each "Show more" adds. */
+export const CHATS_PAGE = 50;
+
+/** The user's chats: the main one first, then the most recently active (ADR 0059), up to
+ * `limit`. Read again whenever `version` changes (a reply ended, another chat opened). */
+export function useChats(
+  client: Pick<ChatsClient, "conversations">,
+  version: string,
+  limit = CHATS_PAGE,
+) {
   const [chats, setChats] = useState<ChatSummary[]>([]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the reload signal
   useEffect(() => {
     let live = true;
     Promise.resolve()
-      .then(() => client.conversations(20))
+      .then(() => client.conversations(limit))
       .then(
         (list) => live && setChats(list),
         () => {},
@@ -45,8 +52,41 @@ export function useChats(client: Pick<ChatsClient, "conversations">, version: st
     return () => {
       live = false;
     };
-  }, [client, version]);
+  }, [client, version, limit]);
   return chats;
+}
+
+/** A run of chats under one heading in the rail. */
+export interface ChatGroup {
+  label: string;
+  chats: ChatSummary[];
+}
+
+const DAY_MS = 86_400_000;
+
+/** Chats under Today, Yesterday, Previous 7 days, Previous 30 days, then one heading per month
+ * ("November", or "November 2025" in another year), in the user's own calendar. The list comes
+ * newest first, so the groups do too. */
+export function groupChats(chats: ChatSummary[], now = new Date()): ChatGroup[] {
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const label = (iso: string): string => {
+    const when = new Date(iso);
+    const at = when.getTime();
+    if (at >= midnight) return "Today";
+    if (at >= midnight - DAY_MS) return "Yesterday";
+    if (at >= midnight - 7 * DAY_MS) return "Previous 7 days";
+    if (at >= midnight - 30 * DAY_MS) return "Previous 30 days";
+    const month = when.toLocaleString("en", { month: "long" });
+    return when.getFullYear() === now.getFullYear() ? month : `${month} ${when.getFullYear()}`;
+  };
+  const groups: ChatGroup[] = [];
+  for (const chat of chats) {
+    const heading = label(chat.last_active);
+    const last = groups.at(-1);
+    if (last?.label === heading) last.chats.push(chat);
+    else groups.push({ label: heading, chats: [chat] });
+  }
+  return groups;
 }
 
 /** "now", "40m", "10h", "3d", "5w": short enough for the rail. */
@@ -108,9 +148,148 @@ export interface Place {
   onClick: () => void;
 }
 
+/** What the user can do to one chat from the rail. */
+export interface ChatActions {
+  onRename: (id: string, title: string) => Promise<void>;
+  /** Makes it the main chat, the one kept at the top (ADR 0059). */
+  onMakeMain: (id: string) => Promise<void>;
+  /** Moves it to the trash (ADR 0018). */
+  onDelete: (id: string) => Promise<void>;
+}
+
+/** One chat in the rail: opens it, and a menu renames it, makes it the main chat or deletes it. */
+function ChatRow({
+  chat,
+  here,
+  busy,
+  onOpen,
+  actions,
+}: {
+  chat: ChatSummary;
+  here: boolean;
+  busy: boolean;
+  onOpen: (id: string) => void;
+  actions: ChatActions;
+}) {
+  const [mode, setMode] = useState<"idle" | "menu" | "rename" | "delete">("idle");
+  const [title, setTitle] = useState("");
+  const [failed, setFailed] = useState(false);
+  const name = chatName(chat, false);
+  const run = (act: () => Promise<void>) => {
+    setFailed(false);
+    act().then(
+      () => setMode("idle"),
+      () => setFailed(true),
+    );
+  };
+  if (mode === "rename") {
+    return (
+      <li className="chat-row">
+        <form
+          className="rename"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const words = title.trim();
+            if (words && words !== name) run(() => actions.onRename(chat.id, words));
+            else setMode("idle");
+          }}
+        >
+          <input
+            aria-label="New name for this chat"
+            value={title}
+            maxLength={120}
+            // biome-ignore lint/a11y/noAutofocus: the user just asked to rename this chat
+            autoFocus
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setMode("idle")}
+          />
+          <button type="submit">Save</button>
+        </form>
+        {failed && <p className="rail-error">Couldn't rename it. Try again.</p>}
+      </li>
+    );
+  }
+  if (mode === "delete") {
+    return (
+      <li className="chat-row">
+        <fieldset className="confirm" aria-label={`Delete ${name}?`}>
+          <span>Delete “{name}”?</span>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => run(() => actions.onDelete(chat.id))}
+          >
+            Delete
+          </button>
+          <button type="button" onClick={() => setMode("idle")}>
+            Cancel
+          </button>
+        </fieldset>
+        {failed && <p className="rail-error">Couldn't delete it. Try again.</p>}
+      </li>
+    );
+  }
+  return (
+    <li className="chat-row">
+      <button
+        type="button"
+        className={here ? "room here" : "room"}
+        aria-current={here ? "page" : undefined}
+        disabled={busy && !here}
+        onClick={() => !here && onOpen(chat.id)}
+        title={name}
+      >
+        <span className="name">{name}</span>
+      </button>
+      <button
+        type="button"
+        className="more"
+        aria-label={`More for ${name}`}
+        aria-expanded={mode === "menu"}
+        onClick={() => setMode(mode === "menu" ? "idle" : "menu")}
+      >
+        ⋯
+      </button>
+      {mode === "menu" && (
+        <div className="row-menu" role="menu" aria-label={`${name} menu`}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setTitle(name);
+              setMode("rename");
+            }}
+          >
+            Rename
+          </button>
+          {!chat.pinned && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => run(() => actions.onMakeMain(chat.id))}
+            >
+              Make main chat
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            disabled={busy && here}
+            onClick={() => setMode("delete")}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+      {failed && <p className="rail-error">That didn't work. Try again.</p>}
+    </li>
+  );
+}
+
 /**
- * The left column: the user's chats (the main one pinned, then recent ones), then places — the
- * side panels the top bar holds on narrow screens.
+ * The left column, and on narrow screens the drawer: the user's chats (the main one pinned, then
+ * the rest by day and month, more on request), then places, the side panels.
  */
 export function Rail({
   chats,
@@ -118,11 +297,15 @@ export function Rail({
   temporary,
   busy,
   places,
+  more,
+  onMore,
   onOpen,
   onNew,
   onTemporary,
   onMain,
+  actions,
   search,
+  className,
   children,
 }: {
   chats: ChatSummary[];
@@ -130,36 +313,37 @@ export function Rail({
   temporary: boolean;
   busy: boolean;
   places: Place[];
+  /** Older chats exist beyond those listed. */
+  more: boolean;
+  onMore: () => void;
   onOpen: (id: string) => void;
   onNew: () => void;
   onTemporary: () => void;
   /** Opens the main chat, made the first time (ADR 0059). */
   onMain: () => void;
+  actions: ChatActions;
   /** Finds chats by words and meaning (EZ-10). */
   search: (q: string) => Promise<ChatSearch>;
+  className?: string | undefined;
   /** The brand, at the top. */
   children: ReactNode;
 }) {
   const [q, setQ] = useState("");
   const found = useChatSearch(search, q);
   const main = chats.find((c) => c.pinned);
-  const recent = chats.filter((c) => !c.pinned);
+  const groups = groupChats(chats.filter((c) => !c.pinned));
   const row = (c: ChatSummary) => (
-    <li key={c.id}>
-      <button
-        type="button"
-        className={c.id === here ? "room here" : "room"}
-        aria-current={c.id === here ? "page" : undefined}
-        disabled={busy && c.id !== here}
-        onClick={() => c.id !== here && onOpen(c.id)}
-      >
-        <span className="name">{chatName(c, false)}</span>
-        <small>{since(c.last_active)}</small>
-      </button>
-    </li>
+    <ChatRow
+      key={c.id}
+      chat={c}
+      here={c.id === here}
+      busy={busy}
+      onOpen={onOpen}
+      actions={actions}
+    />
   );
   return (
-    <nav className="rail" aria-label="Chats and places">
+    <nav className={className ? `rail ${className}` : "rail"} aria-label="Chats and places">
       {children}
       <div className="rail-new">
         <button type="button" className="primary" disabled={busy} onClick={onNew}>
@@ -167,12 +351,13 @@ export function Rail({
         </button>
         <button
           type="button"
+          className="temp-new"
           disabled={busy}
           onClick={onTemporary}
           aria-label="Temporary chat"
           title="Enzo won't remember it"
         >
-          ◌
+          Temporary
         </button>
       </div>
       <input
@@ -216,7 +401,7 @@ export function Rail({
         </div>
       ) : (
         <div className="rail-scroll">
-          <p className="label">Pinned</p>
+          <p className="label">Main chat</p>
           <ul>
             {main ? (
               row(main)
@@ -238,21 +423,28 @@ export function Rail({
               </li>
             </ul>
           )}
-          {recent.length > 0 && (
-            <>
-              <p className="label">Recent</p>
-              <ul aria-label="Recent chats">{recent.map(row)}</ul>
-            </>
+          {groups.map((g) => (
+            <section key={g.label} aria-label={g.label}>
+              <p className="label">{g.label}</p>
+              <ul>{g.chats.map(row)}</ul>
+            </section>
+          ))}
+          {groups.length === 0 && !temporary && (
+            <p className="muted rail-none">Your chats will show up here.</p>
+          )}
+          {more && (
+            <button type="button" className="ghost show-more" onClick={onMore}>
+              Show more chats
+            </button>
           )}
         </div>
       )}
-      <p className="label">Places</p>
-      <ul className="places">
+      <ul className="places" aria-label="Places">
         {places.map((p) => (
           <li key={p.key}>
             <button
               type="button"
-              className="room"
+              className="place"
               onClick={p.onClick}
               aria-label={p.count ? `${p.label}, ${p.count}` : p.label}
             >
@@ -273,6 +465,8 @@ interface Running {
   helpers: Helper[];
   watches: Watch[];
   scheduled: Scheduled[];
+  /** How many kinds of action this chat approved for the session. */
+  granted: number;
 }
 
 /**
@@ -297,7 +491,12 @@ export function Board({
   onShowWaiting: () => void;
   onOpenChat: (id: string) => void;
 }) {
-  const [running, setRunning] = useState<Running>({ helpers: [], watches: [], scheduled: [] });
+  const [running, setRunning] = useState<Running>({
+    helpers: [],
+    watches: [],
+    scheduled: [],
+    granted: 0,
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is the reload signal
   useEffect(() => {
     let live = true;
@@ -309,19 +508,23 @@ export function Board({
       get(() => client.helpers()),
       get(() => client.watches()),
       get(() => client.scheduled()),
-    ]).then(([helpers, watches, scheduled]) => {
+      get(() => (chat ? client.sessionApprovals(chat) : Promise.resolve([]))),
+    ]).then(([helpers, watches, scheduled, granted]) => {
       if (!live) return;
       setRunning({
         helpers: helpers.filter((h) => h.status === "working" || h.status === "waiting"),
         watches: watches.filter((w) => w.status === "on"),
         scheduled: scheduled.slice(0, 3),
+        granted: granted.length,
       });
     });
     return () => {
       live = false;
     };
-  }, [client, version]);
+  }, [client, chat, version]);
   const busy = running.helpers.length + running.watches.length + running.scheduled.length;
+  // Nothing waits, runs, was made or approved: the column gives its room to the chat.
+  if (waiting === 0 && busy === 0 && files.length === 0 && running.granted === 0) return null;
   return (
     <aside className="board" aria-label="This chat">
       <section className="tile" aria-label="Waiting on you">
