@@ -747,6 +747,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "hours when Enzo's own reports make no notification (reminders still do)",
     args: 1,
     optional: true,
+    rest: true,
     async run(ctx, arg) {
       if (!arg) return quietWords(await ctx.client.quiet());
       if (arg === "off") {

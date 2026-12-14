@@ -18,6 +18,7 @@ import pytest
 from enzo import cli, launcher
 from enzo.accounts.vault import generate_key
 from enzo.schedule.recurrence import zone
+from tests.fakes import fake_key
 
 
 def free_port() -> int:
@@ -95,13 +96,21 @@ def test_the_last_app_to_close_stops_the_gateway_and_its_database(
 
 
 @pytest.mark.timeout(120)
+@pytest.mark.parametrize("token", [None, fake_key("gateway")], ids=["open", "token"])
 def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
     installed: tuple[Path, Path, int],
     monkeypatch: pytest.MonkeyPatch,
+    token: str | None,
 ) -> None:
+    # With a gateway token set, the launcher must ask with it: a bare question gets a 401,
+    # which once read as "nothing held" and stopped the gateway with the digest unsent.
     _, state, port = installed
     config = state.parent / "config"
     monkeypatch.setenv("ENZO_NOTIFY", "0")
+    headers = {}
+    if token is not None:
+        monkeypatch.setenv("ENZO_API_TOKEN", token)
+        headers = {"Authorization": f"Bearer {token}"}
     gateway = launcher.attach(state, port, say=lambda _m: None, first_start=True)
     try:
         assert gateway.started
@@ -133,6 +142,7 @@ def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
         reply = httpx2.put(
             f"{gateway.url}/quiet",
             json={"start": past_start, "end": past_end},
+            headers=headers,
             timeout=10,
         )
         assert reply.status_code == 200
@@ -157,6 +167,20 @@ def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
         pid = launcher._gateway_pid(state)
         if pid is not None:
             launcher._stop(state, pid)
+
+
+def test_release_sends_the_gateway_token_only_to_a_listener_of_this_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = fake_key("gateway")
+    monkeypatch.setenv("ENZO_API_TOKEN", token)
+    mine = {"yes": False}
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: mine["yes"])
+    assert launcher._probe_headers(8787) == {}
+    mine["yes"] = True
+    assert launcher._probe_headers(8787) == {"Authorization": f"Bearer {token}"}
+    monkeypatch.delenv("ENZO_API_TOKEN")
+    assert launcher._probe_headers(8787) == {}
 
 
 def test_quiet_held_formats_valid_window_canonically(monkeypatch: pytest.MonkeyPatch) -> None:
