@@ -1,4 +1,4 @@
-"""Sign in with GitHub device-flow endpoints (ADR 0068).
+"""Sign in with GitHub device-flow endpoints (ADR 0073).
 
 Protected ``POST /connections/github/sign-in`` starts a device authorization request with GitHub
 and returns the verification URL, user code, poll interval, and expiry in seconds. Protected

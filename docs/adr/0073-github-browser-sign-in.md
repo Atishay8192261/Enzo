@@ -1,4 +1,4 @@
-# ADR 0068 — GitHub browser sign-in via OAuth App device flow
+# ADR 0073 — GitHub browser sign-in via OAuth App device flow
 
 - **Status:** Accepted (2026-12-07).
 - **Spec:** §8.2 (auth flow, status check, setup doc), §8.3 (auth failures), §8.4 (revocation detection), §11.2 (secrets only in the vault).

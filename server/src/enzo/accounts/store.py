@@ -87,7 +87,7 @@ class GoogleCredential(BaseModel):
 
 
 class GitHubCredential(BaseModel):
-    """Signed in with GitHub: OAuth device-flow tokens with optional rotation (ADR 0068)."""
+    """Signed in with GitHub: OAuth device-flow tokens with optional rotation (ADR 0073)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
