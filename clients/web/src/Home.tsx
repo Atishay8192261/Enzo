@@ -237,6 +237,6 @@ export function briefBody(brief: { headline: string; text: string }): string {
   return body.replace(
     /(is not connected \(or this access was not granted\)): \/login (google|github)\b/g,
     (_m, said: string, service: string) =>
-      `${said}: connect ${service === "google" ? "Google" : "GitHub"} in Accounts`,
+      `${said}: connect ${service === "google" ? "Google" : "GitHub"} in Settings`,
   );
 }

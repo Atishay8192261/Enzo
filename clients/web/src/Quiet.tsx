@@ -57,12 +57,18 @@ export function Quiet({ client }: { client: QuietClient }) {
           to
           <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} required />
         </label>
-        <button type="submit">Save</button>
-        {quiet?.start && (
-          <button type="button" className="ghost" onClick={() => void act(() => client.quietOff())}>
-            Turn off
-          </button>
-        )}
+        <span className="quiet-actions">
+          <button type="submit">Save</button>
+          {quiet?.start && (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => void act(() => client.quietOff())}
+            >
+              Turn off
+            </button>
+          )}
+        </span>
       </form>
       {error && <p role="alert">{error}</p>}
     </section>
