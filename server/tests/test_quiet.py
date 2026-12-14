@@ -2,6 +2,8 @@
 
 import asyncio
 import uuid
+import zoneinfo
+from collections.abc import Iterator
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -111,32 +113,58 @@ async def test_without_a_known_zone_the_computers_own_clock_counts(
 
 
 def _zoneinfo_file(name: str) -> Path:
-    import zoneinfo  # noqa: PLC0415 - only these tests read the zone database's own files
-
     return next(Path(d, name) for d in zoneinfo.TZPATH if Path(d, name).is_file())
+
+
+@pytest.fixture
+def zones(tmp_path: Path) -> Iterator[Path]:
+    """A zone database like Ubuntu's full one: an alias is a copy with its zone's bytes (Eire and
+    Europe/Dublin), and zone.tab names the zone."""
+    root = tmp_path / "zoneinfo"
+    for name, alias in [("Europe/Dublin", "Eire"), ("America/New_York", "US/Eastern")]:
+        data = _zoneinfo_file(name).read_bytes()
+        for each in (name, alias):
+            (root / each).parent.mkdir(parents=True, exist_ok=True)
+            (root / each).write_bytes(data)
+    (root / "zone.tab").write_text(
+        "# country\tcoordinates\tTZ\tcomments\n"
+        "IE\t+5320-00615\tEurope/Dublin\n"
+        "US\t+404251-0740023\tAmerica/New_York\tEastern (most areas)\n",
+        encoding="utf-8",
+    )
+    zoneinfo.reset_tzpath([str(root)])
+    recurrence._zones_by_data.cache_clear()
+    yield root
+    zoneinfo.reset_tzpath()
+    recurrence._zones_by_data.cache_clear()
 
 
 @pytest.mark.parametrize(
     ("how", "name"),
-    [("link", "America/New_York"), ("copy", "America/New_York"), ("copy", "Europe/Dublin")],
+    [
+        ("link", "America/New_York"),
+        ("link", "US/Eastern"),
+        ("copy", "America/New_York"),
+        ("copy", "Europe/Dublin"),
+    ],
 )
 def test_the_computers_zone_is_read_however_the_system_keeps_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, name: str
+    zones: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, name: str
 ) -> None:
-    """macOS and most Linux link /etc/localtime into the zone database; some Linux images copy
-    the file instead. A copy once read as UTC, so a computer in New York got its reports at
-    night."""
+    """macOS and most Linux link /etc/localtime into the zone database, and a link keeps the
+    name it points at. Some Linux images copy the file instead. A copy once read as UTC, so a
+    computer in New York got its reports at night; then a copy of Dublin read as Eire."""
     localtime = tmp_path / "localtime"
     if how == "link":
-        localtime.symlink_to(_zoneinfo_file(name))
+        localtime.symlink_to(zones / name)
     else:
-        localtime.write_bytes(_zoneinfo_file(name).read_bytes())
+        localtime.write_bytes((zones / name).read_bytes())
     monkeypatch.setattr(recurrence, "LOCALTIME", localtime)
     assert recurrence.local_zone().key == name
 
 
 def test_a_copy_that_is_no_zone_reads_as_utc(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    zones: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     localtime = tmp_path / "localtime"
     localtime.write_bytes(b"not a zone")

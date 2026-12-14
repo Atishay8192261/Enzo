@@ -63,10 +63,19 @@ def _zone_key(tzinfo: object) -> str | None:
 
 @functools.cache
 def _zones_by_data() -> dict[bytes, str]:
-    """Each zone file's bytes and a name for it, read once. Aliases share bytes and rules, so
-    any of them gives the same times; sorting makes the name the same on every start."""
+    """Each zone file's bytes and a name for it, read once. Aliases share bytes and rules, so any
+    name gives the same times; the name zone.tab lists wins (Europe/Dublin, not Eire), then the
+    first in order, so the name is the same on every start."""
+    listed: set[str] = set()
+    for root in zoneinfo.TZPATH:
+        try:
+            lines = Path(root, "zone.tab").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        listed = {line.split("\t")[2] for line in lines if line and not line.startswith("#")}
+        break
     found: dict[bytes, str] = {}
-    for name in sorted(zoneinfo.available_timezones()):
+    for name in sorted(zoneinfo.available_timezones(), key=lambda n: (n not in listed, n)):
         for root in zoneinfo.TZPATH:
             path = Path(root, name)
             if path.is_file():
