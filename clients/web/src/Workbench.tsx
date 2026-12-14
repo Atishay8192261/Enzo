@@ -257,7 +257,7 @@ function ChatRow({
         className={here ? "room here" : "room"}
         aria-current={here ? "page" : undefined}
         disabled={busy && !here}
-        onClick={() => !here && onOpen(chat.id)}
+        onClick={() => onOpen(chat.id)}
         title={name}
       >
         <span className="name">{name}</span>
@@ -411,7 +411,7 @@ export function Rail({
                     disabled={busy && c.id !== here}
                     onClick={() => {
                       setQ("");
-                      if (c.id !== here) onOpen(c.id);
+                      onOpen(c.id); // the chat already open too: a drawer closes
                     }}
                   >
                     <span className="name">{c.title ?? "Untitled chat"}</span>

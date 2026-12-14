@@ -42,7 +42,10 @@
    again.", never "No chat matches".
 8. **Each chat competes once.** Candidates are chosen one best piece per chat (`find(..., one_per_chat=True)`,
    `DISTINCT ON conversation_id`, by words and by meaning), so a chat that mentions a word in 30 exchanges cannot fill
-   the 24-candidate pool and hide an older chat that mentions it once (review of PR #125).
+   the 24-candidate pool and hide an older chat that mentions it once (review of PR #125). Words and meaning can still
+   pick different pieces of one chat, so the two lists are fused per chat (`_ranked`): the chat is one place, ranked
+   for both, shown at the piece with the words (the line a person can check), and a page holds as many chats as asked
+   for (review of PR #145: two places per chat once left one of 13 out).
 
 ## Not done
 

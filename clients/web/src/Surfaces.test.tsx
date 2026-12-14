@@ -1608,9 +1608,50 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
     expect(card.textContent).toContain("Not included");
-    expect(card.textContent).toContain("not granted): connect Google in Accounts");
-    expect(card.textContent).toContain("not granted): connect GitHub in Accounts");
+    expect(card.textContent).toContain(
+      "Calendar: Google Calendar is not connected (or this access was not granted): connect Google in Accounts",
+    );
+    expect(card.textContent).toContain(
+      "Pull requests: GitHub is not connected (or this access was not granted): connect GitHub in Accounts",
+    );
     expect(card.textContent).not.toContain("/login");
+  });
+
+  it("rewrites only the brief's own hints, never words from an email or a reminder", async () => {
+    const brief = vi.fn(async () => ({
+      headline: "Mon 14 Dec: 1 unread email.",
+      text:
+        "Mon 14 Dec: 1 unread email.\n\nUnread email\n" +
+        "- Ana: Setup: /login google read\n\nDue today\n" +
+        "- Ask why it says: /login github\n\nNot included\n" +
+        "- Calendar: Google Calendar is not connected (or this access was not granted): /login google",
+    }));
+    render(<App client={client({ brief })} />);
+    const card = await screen.findByRole("region", { name: "Your brief" });
+    expect(card.textContent).toContain("Ana: Setup: /login google read");
+    expect(card.textContent).toContain("Ask why it says: /login github");
+    expect(card.textContent).toContain("not granted): connect Google in Accounts");
+  });
+
+  it("reads the desk again when a panel closes: an idea dismissed there is gone from the front page", async () => {
+    let open = [IDEA];
+    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => {
+      open = open.filter((idea) => idea.id !== id);
+      return { ...IDEA, id, status };
+    });
+    render(<App client={client({ ideas: vi.fn(async () => open), closeIdea })} />);
+    const desk = await screen.findByRole("region", { name: "On your desk" });
+    expect(await within(desk).findByText("Learn the cello")).toBeTruthy();
+    fireEvent.click(await place("Ideas"));
+    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Dismiss: Learn the cello" }));
+    await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(1, "dismissed"));
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "On your desk" })?.textContent ?? "",
+      ).not.toContain("Learn the cello"),
+    );
   });
 
   it("names smart routing in a word a phone's header shows whole, and says what it does", async () => {
@@ -1885,6 +1926,57 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       (await screen.findAllByRole("button", { name: "Close chats" }))[0] as HTMLElement,
     );
     expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+  });
+
+  it("closes the narrow drawer on a pick of the chat already open, from the list or a search", async () => {
+    wide(false);
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const searchConversations = vi.fn(async () => ({
+      results: [{ id: "c-trip", title: "Trip to Lisbon", when: at(60), line: "You: ferry times" }],
+      by_meaning: false,
+    }));
+    render(
+      <App
+        client={client({
+          conversations: vi.fn(async () => chats),
+          conversation,
+          searchConversations,
+        })}
+      />,
+    );
+    const menu = await screen.findByRole("button", { name: "Chats" });
+    const drawer = async () => {
+      fireEvent.click(menu);
+      return screen.findByRole("navigation", { name: "Chats and places" });
+    };
+    fireEvent.click(await within(await drawer()).findByRole("button", { name: "Trip to Lisbon" }));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+    const opened = conversation.mock.calls.length;
+
+    // The chat already open: the drawer closes, and the chat is not loaded again.
+    fireEvent.click(await within(await drawer()).findByRole("button", { name: "Trip to Lisbon" }));
+    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+
+    const rail = await drawer();
+    fireEvent.change(within(rail).getByRole("searchbox", { name: "Search chats" }), {
+      target: { value: "ferry" },
+    });
+    const found = await within(rail).findByRole("list", { name: "Chats found" });
+    fireEvent.click(within(found).getByRole("button", { name: /Trip to Lisbon/ }));
+    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
+    expect(conversation.mock.calls.length).toBe(opened);
+    // And no Back step to the chat it already shows: Back leaves it.
+    const back = screen.queryByRole("button", { name: "Back to the previous chat" });
+    if (back) {
+      fireEvent.click(back);
+      await waitFor(() => expect(conversation.mock.calls.length).toBe(opened + 1));
+      expect(conversation.mock.calls.at(-1)?.[0]).not.toBe("c-trip");
+    }
   });
 
   it("makes the narrow drawer modal for the keyboard: focus in, page inert, Esc back to ☰", async () => {

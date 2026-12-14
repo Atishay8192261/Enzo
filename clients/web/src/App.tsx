@@ -258,6 +258,14 @@ export function App({
   const [panel, setPanel] = useState<Panel | null>(null);
   const [look, setLook] = useAppearance();
   const setAccountsOpen = (open: boolean) => setPanel(open ? "accounts" : null);
+  // The front page reads its parts again once a panel closes: an idea dismissed or a goal closed
+  // there must not stay on the desk. Counted during render, so it holds however the panel closed.
+  const [shown, setShown] = useState(panel);
+  const [deskRead, setDeskRead] = useState(0);
+  if (shown !== panel) {
+    setShown(panel);
+    if (panel === null) setDeskRead((n) => n + 1);
+  }
   const [unread, setUnread] = useState(0);
   const countFeed = useCallback(() => {
     client.feed().then(
@@ -522,7 +530,7 @@ export function App({
             more={chats.length >= listed && listed < CHATS_MOST}
             capped={chats.length >= CHATS_MOST}
             onMore={() => setListed((n) => n + CHATS_PAGE)}
-            onOpen={picked((id: string) => leave(() => openChat(id)))}
+            onOpen={picked((id: string) => id !== here && leave(() => openChat(id)))}
             onNew={picked(() => leave(newChat))}
             onTemporary={picked(() => leave(() => newChat({ temporary: true })))}
             onMain={picked(openMain)}
@@ -705,6 +713,7 @@ export function App({
               {!nothingConnected && (
                 <FrontPage
                   client={client}
+                  fresh={deskRead}
                   onOpenChat={(id) => leave(() => openChat(id))}
                   onWrite={write}
                 />
