@@ -10,7 +10,7 @@ import codecs
 
 from pydantic import BaseModel
 
-from enzo.coding.projects import Project, ProjectError, inside
+from enzo.coding.projects import Project, ProjectError, inside, secret_file
 
 #: The first of these the project has is used.
 NOTE_FILES = ("AGENTS.md", "CLAUDE.md")
@@ -32,22 +32,36 @@ class ProjectNotes(BaseModel):
 
 def read_notes(project: Project) -> ProjectNotes | None:
     """The project's notes file, or None when it has none. A notes file that links outside the
-    project is never read."""
+    project or to a file that may hold secrets is never read; one that cannot be read is said,
+    never raised (a step or the projects list never fails over it)."""
     for name in NOTE_FILES:
-        candidate = project.path / name
-        if not (candidate.is_file() or candidate.is_symlink()):
-            continue
         try:
-            path = inside(project, name)
-        except ProjectError:
-            return ProjectNotes(file=name, text="", note="it links outside the project: not read")
-        if not path.is_file():
-            continue
-        with path.open("rb") as f:
-            data = f.read(NOTES_BYTES + 1)
-        cut = len(data) > NOTES_BYTES
-        # An incomplete character at the cut is dropped, not shown as a replacement mark.
-        text = codecs.getincrementaldecoder("utf-8")("replace").decode(data[:NOTES_BYTES])
-        note = f"cut at {NOTES_BYTES // 1024} KB: read the rest with read_code" if cut else None
-        return ProjectNotes(file=name, text=text, note=note)
+            found = _read(project, name)
+        except OSError as exc:
+            why = exc.strerror or type(exc).__name__
+            return ProjectNotes(file=name, text="", note=f"it could not be read ({why}): not read")
+        if found is not None:
+            return found
     return None
+
+
+def _read(project: Project, name: str) -> ProjectNotes | None:
+    candidate = project.path / name
+    if not (candidate.is_file() or candidate.is_symlink()):
+        return None
+    try:
+        path = inside(project, name)
+    except ProjectError:
+        return ProjectNotes(file=name, text="", note="it links outside the project: not read")
+    if not path.is_file():
+        return None
+    if secret_file(path.name):  # read_code asks before reading such a file; notes never ask
+        refused = "it points at a file that may hold passwords or keys: not read"
+        return ProjectNotes(file=name, text="", note=refused)
+    with path.open("rb") as f:
+        data = f.read(NOTES_BYTES + 1)
+    cut = len(data) > NOTES_BYTES
+    # An incomplete character at the cut is dropped, not shown as a replacement mark.
+    text = codecs.getincrementaldecoder("utf-8")("replace").decode(data[:NOTES_BYTES])
+    note = f"cut at {NOTES_BYTES // 1024} KB: read the rest with read_code" if cut else None
+    return ProjectNotes(file=name, text=text, note=note)

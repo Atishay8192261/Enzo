@@ -6,16 +6,19 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+import pytest
 from fastapi import Depends, FastAPI
 
 from enzo.brain.models import ToolCall
 from enzo.coding import Projects
 from enzo.coding.notes import NOTES_BYTES
+from enzo.coding.tools import code_tools
 from enzo.context import turn_var
 from enzo.gateway.projects import project_routes
 from enzo.store.repository import Store
 from enzo.tools.registry import Tool, ToolRegistry
-from tests.coding.test_tools import repo, tools
+from enzo.tools.stored import OutputStore
+from tests.coding.test_tools import repo, sh, tools
 
 __all__ = ["repo", "tools"]  # the fixtures, shared with the code step tests
 
@@ -147,3 +150,109 @@ async def test_the_projects_list_names_the_notes_file(store: Store, repo: Path) 
         assert await listed() == "CLAUDE.md"
         (repo / "AGENTS.md").write_text(NOTES)
         assert await listed() == "AGENTS.md"
+
+
+async def test_unreadable_notes_never_break_a_step_or_the_projects_list(
+    store: Store, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "AGENTS.md").write_text(NOTES)
+    real_open = Path.open
+
+    def refuse(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == "AGENTS.md":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuse)
+    projects = Projects(store.engine)
+    granted = await projects.grant(str(repo))
+    tools = {t.name: t for t in code_tools(projects)}
+    turn_var.set("turn-unreadable")
+    notes = notes_in(await step(tools, "find_code_files", project=granted.name, pattern="*.py"))
+    assert notes is not None
+    assert (notes["file"], notes["text"]) == ("AGENTS.md", "")
+    assert notes["note"] == "it could not be read (Permission denied): not read"
+    app = FastAPI()
+    app.state.projects = projects
+    app.include_router(project_routes(Depends(lambda: None)))
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://t") as c:
+        listed = await c.get("/projects")
+        assert listed.status_code == 200
+        assert next(r["notes"] for r in listed.json() if r["id"] == granted.id) is None
+        removed = await c.delete(f"/projects/{granted.id}")
+        assert removed.status_code < 300
+
+
+async def test_a_notes_file_linking_to_a_secret_file_is_never_read(
+    tools: dict[str, Tool[Any, Any]], repo: Path
+) -> None:
+    (repo / ".env").write_text("TOKEN=hunter2\n")
+    (repo / "AGENTS.md").symlink_to(".env")
+    turn_var.set("turn-secret-link")
+    content = await step(tools, "find_code_files", project="calc", pattern="*.py")
+    assert "hunter2" not in content
+    notes = notes_in(content)
+    assert notes is not None
+    assert (notes["file"], notes["text"]) == ("AGENTS.md", "")
+    assert notes["note"] == "it points at a file that may hold passwords or keys: not read"
+    # A link to another notes file is fine (CLAUDE.md -> AGENTS.md is common).
+    (repo / "AGENTS.md").unlink()
+    (repo / "docs").mkdir()
+    (repo / "docs" / "agents.md").write_text(NOTES)
+    (repo / "AGENTS.md").symlink_to("docs/agents.md")
+    turn_var.set("turn-good-link")
+    linked = notes_in(await step(tools, "find_code_files", project="calc", pattern="*.py"))
+    assert linked is not None
+    assert linked["text"] == NOTES
+
+
+async def test_git_log_of_a_repository_without_commits_carries_the_notes(
+    store: Store, tmp_path: Path
+) -> None:
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    sh(fresh, "git", "init", "-q", "-b", "main")
+    (fresh / "AGENTS.md").write_text(NOTES)
+    projects = Projects(store.engine)
+    granted = await projects.grant(str(fresh))
+    tools = {t.name: t for t in code_tools(projects)}
+    turn_var.set("turn-no-commits")
+    content = await step(tools, "git_log", project=granted.name)
+    assert "(no commits yet)" in content
+    notes = notes_in(content)
+    assert notes is not None
+    assert notes["text"] == NOTES
+
+
+async def test_a_long_result_is_shortened_but_its_notes_stay_whole(
+    tools: dict[str, Tool[Any, Any]], repo: Path, tmp_path: Path
+) -> None:
+    long_notes = "".join(f"rule {n}: keep it tidy\n" for n in range(300))  # ~6.6K characters
+    (repo / "AGENTS.md").write_text(long_notes)
+    (repo / "big.py").write_text("".join(f"x_{n} = {n}  # padding padding\n" for n in range(900)))
+    outputs = OutputStore(
+        tmp_path / "stored", tool_inline_chars=20_000, paste_inline_chars=20_000, excerpt_chars=4000
+    )
+    registry = ToolRegistry(tools.values(), retain=outputs)
+
+    async def read(turn: str, lines: int) -> str:
+        turn_var.set(turn)
+        args = {"project": "calc", "path": "big.py", "lines": lines}
+        call = ToolCall(id=f"read-{turn}", name="read_code", arguments_json=json.dumps(args))
+        out = await registry.execute(call)
+        assert out.status == "ok", out.result.content
+        return out.result.content
+
+    # ~15K of code fits on its own: the notes push it over, yet both stay whole.
+    fits = await read("turn-fits", 400)
+    assert "rule 299: keep it tidy" in fits
+    assert "x_399 = 399" in fits
+    assert "read_stored_output" not in fits
+    # ~34K of code is shortened with a pointer; the notes still stay whole.
+    cut = await read("turn-cut", 900)
+    assert "rule 299: keep it tidy" in cut
+    assert "x_0 = 0" in cut
+    assert "x_899 = 899" not in cut
+    assert "read_stored_output" in cut
+    assert cut.count("<untrusted-data ") == 2  # the notes and the code, each fenced

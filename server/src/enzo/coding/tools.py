@@ -21,14 +21,14 @@ import tempfile
 from collections import OrderedDict
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.coding.git import git, head, is_repo
 from enzo.coding.notes import ProjectNotes, read_notes
-from enzo.coding.projects import Project, ProjectError, Projects, inside
+from enzo.coding.projects import Project, ProjectError, Projects, inside, secret_file
 from enzo.coding.search import Hit, find, grep, ripgrep
 from enzo.context import turn_var
 from enzo.paths import shown
@@ -50,13 +50,6 @@ MAX_LINE_CHARS = 2000
 #: How many recent turns remember whose project notes they sent.
 NOTED_TURNS = 32
 MAX_DIFF_LINES = 4000
-#: Files that often hold passwords or keys: reading one asks first, searches skip them.
-_SECRET = re.compile(
-    r"^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|"
-    r"\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(\..*)?|secrets?(\..*)?)$",
-    re.IGNORECASE,
-)
-_EXAMPLE = re.compile(r"\.(example|sample|template|dist)$", re.IGNORECASE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PROJECT = Field(
     min_length=1, max_length=500, description="The project: its name, number or folder."
@@ -64,11 +57,6 @@ _PROJECT = Field(
 _PATH = Field(
     min_length=1, max_length=500, description="A path inside the project, like src/app.py."
 )
-
-
-def secret_file(path: str) -> bool:
-    name = PurePosixPath(path).name
-    return bool(_SECRET.match(name)) and not _EXAMPLE.search(name)
 
 
 def printable_text(text: str) -> str:
@@ -118,6 +106,8 @@ class FindParams(_Params):
 
 
 class _WithNotes(BaseModel):
+    #: Kept whole when a long result is shortened (``ToolRegistry``): the notes are bounded.
+    WHOLE_FIELDS: ClassVar[tuple[str, ...]] = ("project_notes",)
     #: The project's AGENTS.md (else CLAUDE.md), with the first fenced step in it each turn.
     project_notes: ProjectNotes | None = Field(default=None, exclude_if=lambda v: v is None)
 
@@ -571,7 +561,8 @@ def code_tools(  # noqa: PLR0915 - closures
     async def git_log(args: LogParams) -> GitText:
         project = await repo(args.project)
         if await head(project.path) is None:
-            return GitText(project=project.name, output="(no commits yet)")
+            empty = "(no commits yet)"
+            return GitText(project=project.name, output=empty, project_notes=notes_once(project))
         cmd = ["log", f"-n{args.count}", "--no-ext-diff", "--date=short", "--format=%h %ad %an %s"]
         if args.path:
             cmd += ["--", _rel(project, inside(project, args.path, folder_ok=True))]
