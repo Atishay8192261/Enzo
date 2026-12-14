@@ -4,6 +4,7 @@ enzo           the terminal app, in a new chat (the gateway and its database sta
 enzo -c        the terminal app, in the last chat (--continue)
 enzo setup     the guided setup again (the first `enzo` runs it): accounts, then extras
 enzo web       the web app in your browser
+enzo ask       one message from a shell or script: the reply on stdout, then exit (--json)
 enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
@@ -74,6 +75,16 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "setup", help="the guided setup: your model account, then search, Google and GitHub"
     )
     commands.add_parser("web", help="open the web app in your browser")
+    ask_parser = commands.add_parser(
+        "ask", help="send one message, print the reply and exit (for scripts and other agents)"
+    )
+    ask_parser.add_argument("words", nargs="*", help="the message (text piped in is added)")
+    ask_parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    ask_chat = ask_parser.add_mutually_exclusive_group()
+    ask_chat.add_argument("--chat", metavar="ID", help="continue this chat")
+    ask_chat.add_argument(
+        "-c", "--continue", dest="last", action="store_true", help="continue your last chat"
+    )
     deploy_parser = commands.add_parser(
         "deploy",
         help="keep Enzo working while this computer sleeps: run it on a machine you own (SSH)",
@@ -186,6 +197,14 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "connect": lambda: chat(last=args.last, remote=args.host or "", local=False),
         "setup": lambda: chat(remote=args.remote, local=args.local, setup=True),
         "web": lambda: web(remote=args.remote, local=args.local),
+        "ask": lambda: ask_once(
+            " ".join(args.words),
+            chat=args.chat,
+            last=args.last,
+            as_json=args.json,
+            remote=args.remote,
+            local=args.local,
+        ),
         "deploy": lambda: run_deploy(args),
         "doctor": doctor,
         "logs": lambda: show_logs(
@@ -590,6 +609,58 @@ def update() -> int:
             "app and updates your data."
         )
     return 0
+
+
+def ask_once(
+    words: str,
+    *,
+    chat: str | None = None,
+    last: bool = False,
+    as_json: bool = False,
+    remote: str | None = None,
+    local: bool = False,
+) -> int:
+    """``enzo ask``: one message, the reply on stdout, an exit code for scripts (EZ-14)."""
+    from enzo import ask  # noqa: PLC0415 - only this command needs it
+    from enzo.schedule.recurrence import local_zone  # noqa: PLC0415
+
+    try:
+        piped = None if sys.stdin.isatty() else sys.stdin.buffer.read(ask.MAX_PIPED + 1)
+        message = ask.message_of(words, piped)
+    except ask.AskError as exc:
+        print(f"{BAD} {exc}", file=sys.stderr)
+        return 1
+    with (
+        _gateway(_deployment(remote, local=local)) as gateway,
+        httpx2.Client(base_url=gateway.url, timeout=httpx2.Timeout(None, connect=15.0)) as http,
+    ):
+        chat_id = None
+        try:
+            chat_id = ask.chat_for(http, chat, last=last)
+            asked = ask.ask(
+                http,
+                chat_id,
+                message,
+                timezone=local_zone().key,
+                out=None if as_json else sys.stdout,
+            )
+        except ask.AskError as exc:
+            print(f"{BAD} {exc}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            if chat_id is not None:
+                ask.stop(http, chat_id)
+            print(f"\n{NOTE} Stopped.", file=sys.stderr)
+            return ask.EXIT["stopped"]
+    if as_json:
+        print(asked.json())
+    elif asked.status == "waiting_for_approval":
+        for summary in asked.approvals:
+            print(f"Waiting for your approval in Enzo: {summary}", file=sys.stderr)
+        print("Open the chat to decide: enzo -c, or the web app.", file=sys.stderr)
+    elif asked.status != "done":
+        print(f"{BAD} {asked.reply}", file=sys.stderr)
+    return ask.EXIT[asked.status]
 
 
 def web_bundled() -> bool:

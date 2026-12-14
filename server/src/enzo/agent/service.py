@@ -42,6 +42,7 @@ from enzo.agent.prompt import (
     render_past,
 )
 from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
+from enzo.ask import ASK_DEVICE
 from enzo.brain.models import ImagePart, Message, TextPart
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
@@ -741,7 +742,9 @@ class ConversationService:
                 privacy=self.discretion,
                 declined=declined,
                 checkpoint=checkpoint if plan.checkpoint else None,
-                granted=self.grants.keys(info.id),
+                # ``enzo ask`` never uses what was approved for a session in the apps: each
+                # gated step waits for a card there (EZ-14, ADR 0072).
+                granted=() if _device_of(prompt) == ASK_DEVICE else self.grants.keys(info.id),
             ):
                 await self._on_record(info.id, event)  # a call a session rule lets through
                 if isinstance(event, TurnDone):
@@ -891,6 +894,7 @@ def _snippet(fact: Fact) -> MemorySnippet:
 
 
 _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
+_DEVICE = re.compile(r"; device: ([^\]]+)\]")
 
 
 def _zone_of(message: Message) -> str | None:
@@ -898,6 +902,15 @@ def _zone_of(message: Message) -> str | None:
     context = context_part(message)
     found = _ZONE.search(context) if context is not None else None
     return found.group(1) if found and found.group(1) != "unknown" else None
+
+
+def _device_of(prompt: Sequence[Message]) -> str | None:
+    """The device the turn's message was sent from, read back from its context (a resume
+    after an approval reads the same message)."""
+    last = next((m for m in reversed(prompt) if m.role == "user"), None)
+    context = context_part(last) if last is not None else None
+    found = _DEVICE.search(context) if context is not None else None
+    return found.group(1) if found else None
 
 
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:
