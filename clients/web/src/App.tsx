@@ -23,6 +23,7 @@ import {
   type MediaClient,
   type PlaybooksClient,
   type ProjectsClient,
+  type QuietClient,
   type SpendingClient,
   STEP_MARK,
   stepLine,
@@ -63,6 +64,7 @@ import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
+import { Quiet } from "./Quiet.tsx";
 import { Spending } from "./Spending.tsx";
 import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
@@ -184,6 +186,7 @@ export function App({
     ImportClient &
     SpendingClient &
     ContextClient &
+    QuietClient &
     FeedClient &
     IdeasClient &
     Pick<
@@ -645,6 +648,7 @@ export function App({
                 <Connectors client={client} />
                 <ImportMemories client={client} />
                 <Spending client={client} />
+              <Quiet client={client} />
                 <Media client={client} />
                 <Projects client={client} />
                 <Playbooks client={client} />
