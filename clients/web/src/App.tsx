@@ -389,9 +389,7 @@ export function App({
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
       <header className="topbar">
         <div className="brand">
-          <span className="mark" aria-hidden="true">
-            E
-          </span>
+          <img className="logo" src="/enzo.svg" alt="" />
           <h1>Enzo</h1>
         </div>
         <div className="actions">
@@ -629,11 +627,7 @@ export function App({
           {state.items.map((item, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
             <li key={i} className={item.role}>
-              {item.role === "assistant" && (
-                <span className="avatar" aria-hidden="true">
-                  E
-                </span>
-              )}
+              {item.role === "assistant" && <img className="avatar" src="/enzo.svg" alt="" />}
               <div className="body">
                 {item.role === "step" ? (
                   <>
@@ -678,9 +672,7 @@ export function App({
           ))}
           {state.draft && (
             <li className="assistant draft">
-              <span className="avatar" aria-hidden="true">
-                E
-              </span>
+              <img className="avatar" src="/enzo.svg" alt="" />
               <div className="body">
                 <Markdown text={state.draft} />
               </div>

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type {
   AboutClient,
   AccountsClient,
@@ -637,6 +638,30 @@ describe("App", () => {
     expect(screen.getByRole("link", { name: "BBC" }).getAttribute("target")).toBe("_blank");
     expect(screen.queryByText(/\*\*/)).toBeNull();
     expect(screen.queryByText("[ctx]")).toBeNull();
+  });
+
+  it("shows the glass mark in the header, beside each reply, and as the tab's icon", async () => {
+    const client = fakeClient({
+      messages: async () => [
+        { role: "user", parts: [{ type: "text", text: "hi" }] },
+        { role: "assistant", parts: [{ type: "text", text: "hello" }] },
+      ],
+    });
+    const { container } = render(<App client={client} />);
+    await screen.findByText("hello");
+    const marks = (selector: string) =>
+      [...container.querySelectorAll<HTMLImageElement>(selector)].map((i) => i.getAttribute("src"));
+    expect(marks(".topbar img.logo")).toEqual(["/enzo.svg"]);
+    expect(marks("li.assistant img.avatar")).toEqual(["/enzo.svg"]);
+    expect(container.querySelector(".topbar .mark")).toBeNull();
+    const page = readFileSync(`${process.cwd()}/index.html`, "utf8");
+    expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/enzo.svg" />');
+    const svg = new DOMParser().parseFromString(
+      readFileSync(`${process.cwd()}/public/enzo.svg`, "utf8"),
+      "image/svg+xml",
+    );
+    expect(svg.querySelector("parsererror")).toBeNull();
+    expect(svg.documentElement.getAttribute("viewBox")).toBe("0 0 100 100");
   });
 
   it("stores the model or tier the user picks", async () => {

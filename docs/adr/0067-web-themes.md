@@ -39,6 +39,11 @@ the system font stack.
    what is stored (`remember`), and other open tabs follow it through the `storage` event, so two tabs never write
    each other's old choice back.
    It is a per-device preference, not Enzo data: the gateway never sees it.
+9. **The logo is an image, not a token.** The glass mark ("Wobble", chosen 2026-12-07) is
+   `clients/web/public/enzo.svg`: the header, the mark beside each reply and the tab's icon. It keeps its own
+   pink-to-indigo glass on every theme (it is translucent, so it sits on light and dark alike), which is why its colours
+   live in the SVG and not in `themes.css`. `docs/assets/enzo.svg` is the same file for the README;
+   `docs/assets/enzo-flat.svg` is the one-colour version for print and small single-colour uses.
 
 ## Consequences
 
