@@ -287,7 +287,9 @@ async def test_a_gated_action_in_a_step_waits_for_the_user_in_that_steps_chat(
         f"Workflow “Post notes” (run #{run.id}) waits for your approval in its step “Post it”: "
         "Post a note: Hello. /runs opens its steps."
     )
-    assert (await f.flows.store.notices(chat))[-1].text == words
+    waiting = (await f.flows.store.notices(chat))[-1]
+    assert waiting.text == words
+    assert waiting.step_id == row.id  # the line names the step whose card it is about
     assert f.notified == [words]
     (card,) = await f.rig.service.pending_approvals(helper.chat_id)
     await store.decide(helper.chat_id, card.id, approved=True)

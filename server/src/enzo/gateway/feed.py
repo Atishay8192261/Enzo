@@ -133,12 +133,32 @@ async def gather(request: Request, limit: int) -> list[FeedItemOut]:
             for chat, h in await helpers.store.latest(limit)
         ]
     if workflows is not None:
-        found += [
-            _item("workflow", w.kind, chat, w.created_at, w.text)
-            for chat, w in await workflows.store.latest(limit)
-        ]
+        asked: set[int] = set()
+        for chat, w in await workflows.store.latest(limit):  # newest first
+            # A step can wait again after its first card was answered: only its newest line
+            # opens the step's chat; an older one is history, never a card waiting again.
+            newest = w.step_id is not None and w.step_id not in asked
+            if w.step_id is not None:
+                asked.add(w.step_id)
+            own = await _waiting_step_chat(workflows, helpers, w.step_id) if newest else None
+            found.append(_item("workflow", w.kind, chat, w.created_at, w.text, own=own))
     found.sort(key=lambda i: i.at, reverse=True)
     return found[:limit]
+
+
+async def _waiting_step_chat(
+    workflows: Workflows, helpers: Subagents | None, step_id: int | None
+) -> uuid.UUID | None:
+    """The chat of the step a "waiting" line is about, while that step still waits: its card
+    is there, not in the chat the run reports to. None once it was answered or ended, and for
+    every other line (no step)."""
+    if helpers is None or step_id is None:
+        return None
+    step = await workflows.store.step(step_id)
+    if step is None or step.status != "waiting":
+        return None
+    helper = await helpers.store.by_step(step.id)
+    return helper.chat_id if helper is not None else None
 
 
 def _when(at: datetime, timezone: str) -> str:

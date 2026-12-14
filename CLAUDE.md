@@ -298,6 +298,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   with `CI` set and no browser they fail, never skip.
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
+- `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word
+  (`zq<hex>`) shares one with a short chat about 1 run in 15. A test that a chat is not found by meaning draws a word
+  with no overlap (`tests/test_chat_search.py`), and checks only its own chats.
 - pixeltable-pgserver builds pgvector with `-march=native` (SIGILL without AVX-512): the release builds a portable one
   (`build_pgvector.sh`, manylinux_2_28) and `enzo.bundled_vector` swaps it in before each start; without it the server is
   `enzo.pgvector=off` (no vectors, words only). pgserver is pinned `==`. Check: `.github/release/check_pgvector.py --cpu EPYC` (non-root).
@@ -306,7 +309,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat, 0029 fork affinity, 0030 memory import, 0031 temporary chats. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat, 0029 fork affinity, 0030 memory import, 0031 temporary chats, 0032 chat words without labels, 0033 workflow notice step. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -524,13 +527,31 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   them to whitespace. Code keeps its text (no tidy, no escapes) but its addresses are still checked. Tests use markdown-it plus a GFM text rule as the oracle; a long read is checked from its stored
   whole copy (`POINTER`).
   A `confirm` workflow is refused at `POST /workflows/{name}/runs`: its yes is the chat card.
-- Web looks (ADR 0067): colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
+- Web looks (ADR 0067): the glass look (12 glass themes with `--blob-*` glows and `--glass`/`--rim`/`--shine`, round
+  faces; Recursive code needs `font-variation-settings: var(--mono-axes)`). Colours and fonts are tokens only in `clients/web/src/themes.css` (`[data-theme]`, `[data-type]`);
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Project notes (`enzo.coding.notes`): only fenced code steps carry `project_notes` (`exclude_if` drops it when None, so
+  results without notes are unchanged); once per project per `turn_var`, taken when the result is made.
 - Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
   the parts are differences of estimates so they add up exactly. A stand-in OpenAI server must answer
   `/responses/input_tokens` with JSON: near a limit the adapter asks for an exact count.
+- Logo (ADR 0067 #9): `clients/web/public/enzo.svg` (glass, own colours on every theme); `docs/assets/` holds the README copy
+  (keep it identical) and a flat one-colour version. The terminal keeps its block wordmark.
+- Front page + Workbench (ADR 0067 #11): `Home.tsx` (`FrontPage`, each part loads alone, a failing call is left out) and
+  `Workbench.tsx` (`useWide` on `matchMedia("(min-width: 1100px)")`, `Rail`, `Board`). jsdom has no `matchMedia`, so
+  tests are narrow by default; wide tests `vi.stubGlobal("matchMedia", …)`. A place renders in the rail or the top bar,
+  never both (tests find buttons by name). Web fakes need `conversations`, `brief`, `scheduled`, `helpers`, `watches`.
+- Chat search (`GET /conversations/search`, ADR 0070): `SemanticIndex.chats` chunks new turns first, then `find(...,
+  floor=tuning.chat_floor)`; the brain's `search_floor` (0.20) lets nonsense match a short chat with the real model.
+  Candidates are one piece per chat (`one_per_chat`); the preview line comes from `first_word` (Postgres `ts_debug`,
+  same stemming as the search), never substring matching; `chunks.search` skips the "User:"/"Enzo:" labels (0032).
+- Web chat history (ADR 0072): the rail pages by `CHATS_PAGE` up to `CHATS_MOST` (= gateway `MAX_LISTED`; older chats
+  by search), groups by local day
+  (`groupChats`), each row's ⋯ menu renames, pins, deletes. Below 1100 px the same `Rail` is a drawer behind ☰: tests
+  reach places with `places.testing.ts` `place(name)`. Playwright names match substrings: pass `exact: true`. The
+  drawer is modal (`.stage` `inert`); jsdom has no `inert` property, so tests check the attribute.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
@@ -722,13 +743,23 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   read the web in parallel; a report whose links are only pages it read (checked in code, numbers too), saved in
   `Documents/Research` + Library; a stop gives a "(partial)" report. The `research.cited` eval task waits for workflows
   in the eval harness.
+- [x] Project notes (EZ-11, ADR 0041 #6): a code project's AGENTS.md (else CLAUDE.md) rides, fenced, with the first
+  fenced code step in it each turn; 8 KB cap; a notes file linking outside is never read; `/projects` says "uses …".
+- [x] Search your chats (EZ-10, ADR 0070): `/chats <words>` and the web rail's "Search chats" box find a chat by words
+  or meaning (stricter floor than the brain's), each once with the line that matched; never temporary chats or the trash.
 - [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
-- [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
-  "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
+  "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
+  test (glows too); web Look panel.
+- [x] Front page + Workbench (ADR 0067 #11): an empty chat shows the day (brief, waiting, while you were away, coming up,
+  desk); wide windows get chats on the left and a live board on the right (approvals, running work, files made).
 - [x] Backup and restore (EZ-02, ADR 0068, `docs/ops/backup.md`): `enzo backup [--to] [--keep]` one checked file (database,
   Enzo folder, kept results, pictures, playbooks, settings; never keys or sign-ins); `enzo restore FILE [--replace]` checks
   the whole archive first, refuses while Enzo runs, backs up before replacing, loads in one transaction.
 - [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
   `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
+- [x] Web chat history (Atishay 2026-12-14, ADR 0072): the whole history in the rail (pages of 50, grouped Today /
+  Yesterday / 7 days / 30 days / month), rename, make main and delete per chat, a ☰ drawer on phones; no empty board, no
+  Fork on an empty chat.
 - Then continue in the order of the spec §17 checklist.
