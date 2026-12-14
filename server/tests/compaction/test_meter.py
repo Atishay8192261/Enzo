@@ -1,22 +1,34 @@
 """How full a chat is (EZ-12): the figure the apps show, from the same arithmetic as compaction."""
 
+import asyncio
+import contextvars
 import json
 import uuid
 from pathlib import Path
 
 import httpx2
+from pydantic import BaseModel, ConfigDict
 
-from enzo.brain.models import Message
+from enzo.about import About
+from enzo.brain.models import Message, ToolCall
 from enzo.brain.router import Router
 from enzo.brain.tokens import estimate_tokens
 from enzo.compaction import Budget
 from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.store.repository import Store
+from enzo.tools import ToolRegistry
+from enzo.tools.focus import focused, in_toolbox
+from enzo.tools.registry import tool
+from enzo.tools.stored import UNSCOPED
 from tests.compaction.fakes import config
 from tests.compaction.test_long_chats import asked, say, service, words
 
 SYSTEM = Message.system("You are Enzo.")
+
+
+class Report(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 def bare(message: Message) -> Message:
@@ -101,3 +113,74 @@ async def test_done_and_the_endpoint_carry_it_and_say_null_when_nothing_is_conne
     assert missing.status_code == 404
     assert nothing.status_code == 200
     assert nothing.json() is None
+
+
+async def test_reading_the_figure_writes_no_stored_text(store: Store, tmp_path: Path) -> None:
+    # A temporary chat's texts live only in its own folder (deleted with it): opening the chat
+    # (the endpoint has no chat set) must not leave a copy of a long paste anywhere.
+    cfg = config(compact_at=100_000, keep_recent=300)
+    svc, _ = service(store, tmp_path, cfg)
+    chat = await store.create_conversation()
+    await say(svc, chat, "x" * (cfg.context.paste_inline_chars + 500))
+    root = tmp_path / "context"
+    before = sorted(root.rglob("*"))
+    use = await asyncio.create_task(svc.context(chat), context=contextvars.Context())
+    assert use is not None
+    assert sorted(root.rglob("*")) == before
+    assert not (root / UNSCOPED).exists()
+
+
+async def test_it_counts_the_instructions_the_next_message_will_send(
+    store: Store, tmp_path: Path
+) -> None:
+    svc, _ = service(store, tmp_path)
+    about = tmp_path / "about.md"
+    about.write_text("Keep it short.")
+    svc.about = About(about)
+    chat = await store.create_conversation()
+    await say(svc, chat, "Hello there.")
+    first = await svc.context(chat)
+    about.write_text("I like long, detailed answers. " * 40)
+    edited = await svc.context(chat)
+    assert first is not None
+    assert edited is not None
+    assert edited.instructions > first.instructions + 200
+
+
+async def test_toolboxes_loaded_before_a_summary_still_count(store: Store, tmp_path: Path) -> None:
+    # The compaction check counts the tools the whole chat loaded (``_ask_brain``): the meter
+    # must count the same ones, or summarizing starts before the meter says it will.
+    cfg = config(compact_at=1_500, keep_recent=300)
+    svc, fakes = service(store, tmp_path, cfg)
+
+    @tool(name="make_report", description="Make a report. " + "Details. " * 60)
+    async def make_report(_: Report) -> Report:
+        return Report()
+
+    registry = ToolRegistry(
+        [*svc.registry.all(), *in_toolbox("documents", [make_report])], retain=svc.registry.retain
+    )
+    svc.registry = registry
+    load = ToolCall(id="load1", name="load_tools", arguments_json='{"toolboxes":["documents"]}')
+    fakes["main-1"].script = [Message.assistant(tool_calls=(load,))]
+    chat = await store.create_conversation()
+    await say(svc, chat, "Make me a report.")
+    n = 0
+    while not await store.compactions(chat):
+        n += 1
+        await say(svc, chat, words(n))
+    use = await svc.context(chat)
+    assert use is not None
+    loaded = focused(registry, ["documents"]).specs()
+    assert "make_report" in [s.name for s in loaded]
+    assert use.instructions == estimate_tokens([SYSTEM], loaded, chars_per_token=4.0)
+
+
+async def test_null_for_a_pinned_brain_whose_account_is_gone(store: Store, tmp_path: Path) -> None:
+    svc, _ = service(store, tmp_path)
+    chat = await store.create_conversation()
+    await say(svc, chat, "Hello there.")
+    await store.set_brain(chat, "main")
+    assert await svc.context(chat) is not None
+    svc.router = Router(svc.router.config, available=lambda _: False)
+    assert await svc.context(chat) is None

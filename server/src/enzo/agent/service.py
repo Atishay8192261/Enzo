@@ -296,7 +296,7 @@ class ConversationService:
         summaries = await self.store.compactions(conversation_id)
         prompt = compose_prompt(
             system=self._system,
-            developer=self._developer_at.get(conversation_id) or self._developer_now(),
+            developer=self._developer_now(),  # what the next message sends (``_send``)
             memory=(),
             history=repair(await self.store.history(conversation_id)),
             user_message=None,
@@ -306,7 +306,7 @@ class ConversationService:
             self.router,
             self.counter,
             record=summaries[-1] if summaries else None,
-            store=self.outputs,
+            store=self.outputs.reading() if self.outputs else None,  # a look writes nothing
             tools=tools.all(),
         )
         try:
@@ -316,9 +316,11 @@ class ConversationService:
                 affinity=info.routes_as,
                 vision=any(m.images for m in prompt),
             )
+            # The tools the compaction check counts: those the whole chat loaded (``_ask_brain``).
+            specs = focused(tools, loaded_toolboxes(prompt)).specs(vision=sees)
             return window.use(
                 prompt,
-                lambda view: focused(tools, loaded_toolboxes(view)).specs(vision=sees),
+                specs,
                 task="streaming",
                 override=info.brain,
                 affinity=info.routes_as,
