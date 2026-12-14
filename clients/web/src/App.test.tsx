@@ -35,8 +35,10 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
+import type { HomeClient } from "./Home.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
+import type { BoardClient } from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
@@ -105,7 +107,9 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation"> &
+  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations"> &
+  HomeClient &
+  BoardClient &
   VoiceClient &
   UpdateClient;
 
@@ -271,6 +275,14 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     mainChat: vi.fn(async () => "main-chat"),
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
+    conversations: vi.fn(async () => []),
+    // No brief here: an older gateway, or Google not connected (the front page leaves it out).
+    brief: vi.fn(async () => {
+      throw new Error("HTTP 503: the brief is not running");
+    }),
+    scheduled: vi.fn(async () => []),
+    helpers: vi.fn(async () => []),
+    watches: vi.fn(async () => []),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",

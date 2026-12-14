@@ -1926,3 +1926,250 @@ fieldset.confirm {
     inset 0 1px 0 var(--shine),
     var(--shadow);
 }
+
+/* ---------- front page (ADR 0067 #11): the day, in an empty chat ---------- */
+.dateline {
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-family: var(--label-font);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.front {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 12px;
+  align-items: start;
+  margin: 26px 0 0;
+  text-align: left;
+}
+.story {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--glass);
+  border: 1px solid var(--rim);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--shadow);
+  min-width: 0;
+}
+.story.wide {
+  grid-column: 1 / -1;
+}
+.story.warn {
+  border-color: color-mix(in srgb, var(--accent-2) 55%, var(--rim));
+}
+.story > .label,
+.rail .label,
+.tile > .label {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-family: var(--label-font);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.story .lead {
+  margin: 0 0 6px;
+  font-size: 20px;
+  line-height: 1.25;
+}
+.story > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.front .story > ul > li {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.story .when {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.story button.link {
+  text-align: left;
+  color: var(--fg);
+  text-decoration-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+/* ---------- Workbench (ADR 0067 #11): chats | conversation | board, on wide windows ---------- */
+.stage {
+  display: contents;
+}
+.app.workbench {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr) 300px;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+}
+.rail,
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--glass);
+  backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow: inset 0 1px 0 var(--shine);
+  overflow-y: auto;
+}
+.rail {
+  border-right: 1px solid var(--rim);
+}
+.board {
+  border-left: 1px solid var(--rim);
+}
+.workbench > .update {
+  grid-column: 1 / -1;
+}
+.workbench > .rail,
+.workbench > .stage,
+.workbench > .board {
+  grid-row: 2;
+  min-height: 0;
+}
+.workbench > .stage {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.workbench .topbar {
+  background: var(--glass-strong);
+  backdrop-filter: blur(22px) saturate(1.6);
+}
+.chat-title {
+  margin: 0;
+  min-width: 0;
+  font-size: 19px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail .brand {
+  padding: 2px 4px 6px;
+}
+.rail-new {
+  display: flex;
+  gap: 6px;
+}
+.rail-new .primary {
+  flex: 1;
+}
+.rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.rail ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.rail .label {
+  margin: 4px 8px 4px;
+}
+.room {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+}
+.room .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room small {
+  color: var(--muted);
+  font-size: 11.5px;
+  flex: none;
+}
+.room.here {
+  background: var(--glass-strong);
+  border-color: var(--rim);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    inset 3px 0 0 var(--accent);
+  font-weight: 600;
+}
+.room.temp {
+  border: 1px dashed color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.places {
+  margin-bottom: 0;
+}
+.tile {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  border: 1px solid var(--rim);
+  box-shadow: inset 0 1px 0 var(--shine);
+}
+.tile p.muted {
+  margin: 0;
+  font-size: 13.5px;
+}
+.tile ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.board .tile > ul > li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.board .tile li small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.tile .primary {
+  width: 100%;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--muted);
+  align-self: center;
+}
+.dot.working,
+.dot.on {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.dot.waiting {
+  background: var(--accent-2);
+}
+.board .session-approvals {
+  margin: 0;
+  max-width: none;
+}
+.board .files {
+  margin: 0;
+}
