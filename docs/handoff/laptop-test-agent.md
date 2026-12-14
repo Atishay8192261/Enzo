@@ -790,3 +790,23 @@ check the colored diff at phone width.
 - "Follow my system": switch macOS between Light and Dark (System Settings → Appearance): Enzo follows without a
   reload. "Follow the day": after 17:00 it is Plum, after 22:00 Night.
 - Turn Wi-Fi off and reload: the fonts still load (they ship with Enzo).
+
+### One message from a script: `enzo ask` (ADR 0072, not landed yet)
+
+The draft is on `claude/enzo-ask-draft`. Test it once its PR is up, with a model account connected.
+
+- `enzo ask "what is 2+2?"`: the reply prints as it streams, then the shell prompt is back; `echo $?` says 0.
+- `enzo ask --json "hi"`: one line of JSON with `reply`, `chat_id`, `model`, `cost_usd`, `status`, `approvals`. Pipe it
+  into `jq .status`: "done".
+- `cat some-notes.txt | enzo ask "summarize"`: the summary covers the file. A file over 100 KB is refused with a plain
+  line and exit 1, never cut silently.
+- `enzo ask -c "and in one line?"` continues the chat you just used; `/chats` in the terminal app shows it.
+  `enzo ask --chat <id> …` with a made-up id: "There's no chat …", exit 1.
+- Ask for something that needs a yes ("save a file called ask-test.txt saying hi"): it prints "Waiting for your approval
+  in Enzo: <what it wants to do>" in plain words (file an issue if a tool name like `create_file` shows), and exits 3.
+  Open the chat with `enzo -c` or the web app: the card is there, and approving it finishes the step.
+- In the apps, approve a command "for this session", then `enzo ask --chat <that chat>` for the same command: it still
+  asks (exit 3). Approve that card once in the apps: the step runs, and the next `enzo ask` asks again.
+- Ctrl+C while it replies: "Stopped.", exit 4, and the chat shows the reply stopped.
+- Sign out of every model account, then `enzo ask "hi"`: exit 2, with a plain line telling you to connect an account
+  (the draft still prints the raw error; the ADR lists it).

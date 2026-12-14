@@ -530,6 +530,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
+- `enzo ask` (`enzo.ask`, ADR 0072, draft): a gateway client like the apps, `device: "cli-ask"`. The service reads the
+  device back from the turn's own user message (`_device_of`, the context part), so a resume after an approval in the
+  apps still runs without session rules. The fake brain (`brain/fake.py`) streams words split on spaces without the
+  spaces: don't assert streamed text has them. A card with no `summary` must never fall back to the tool name.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -719,4 +723,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
   "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [ ] `enzo ask` (EZ-14, ADR 0072): one message from a shell or script, reply on stdout, `--json`, `--chat`/`-c`, piped
+  stdin (≤100 KB), exit codes 0/1/2/3/4; never approved from here and session approvals never cover it. Draft on
+  `claude/enzo-ask-draft`, owned by the Mac session; 4 tests and ruff fail there (listed in the ADR) before a PR.
 - Then continue in the order of the spec §17 checklist.
