@@ -31,6 +31,9 @@ import {
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  type QuietClient,
+  quietRange,
+  quietWords,
   reasonOf,
   resolveChoice,
   type ScheduleClient,
@@ -133,7 +136,8 @@ export interface CommandContext {
     ChatsClient &
     IdeasClient &
     SpendingClient &
-    ContextClient;
+    ContextClient &
+    QuietClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -742,6 +746,27 @@ export const COMMANDS: Record<string, Command> = {
       const use = await ctx.client.context(ctx.chatId);
       if (!use) return "No model account is connected yet: /login connects one.";
       return contextReply(use);
+    },
+  },
+  "/quiet": {
+    usage: "/quiet [22:00-07:30 | off]",
+    summary: "hours when Enzo's own reports make no notification (reminders still do)",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      if (!arg) return quietWords(await ctx.client.quiet());
+      if (arg === "off") {
+        await ctx.client.quietOff();
+        return "Quiet hours are off: Enzo's reports notify at any time.";
+      }
+      const range = quietRange(arg);
+      if (!range) return error("Usage: /quiet 22:00-07:30, or /quiet off");
+      try {
+        return quietWords(await ctx.client.setQuiet(...range));
+      } catch (e) {
+        return error(reasonOf(e));
+      }
     },
   },
   "/usage": {

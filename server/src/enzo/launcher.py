@@ -21,8 +21,10 @@ import httpx2
 import psutil
 
 from enzo import __version__
+from enzo.config import Settings
 from enzo.logs import LOG_FILE, STARTUP_LOG, log_dir
 from enzo.paths import private_dir
+from enzo.quiet import QuietError, Window
 
 #: Gateways this process started: kept so they can be reaped when stopped (no zombie left).
 _children: dict[int, subprocess.Popen[bytes]] = {}
@@ -111,9 +113,11 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         pid = _gateway_pid(state)
         if pid is None:
             return
-        waiting = upcoming(port) if port is not None else None
-        watches = watching(port) if port is not None else 0
-        if waiting or watches:
+        headers = _probe_headers(port) if port is not None else {}
+        waiting = upcoming(port, headers) if port is not None else None
+        watches = watching(port, headers) if port is not None else 0
+        held = quiet_held(port, headers) if port is not None else None
+        if waiting or watches or held:
             (state / BACKGROUND).touch()
             parts = []
             if waiting:
@@ -121,6 +125,13 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
                 parts.append("1 scheduled item" if count == 1 else f"{count} scheduled items")
             if watches:  # a watch that is on checks on its own (ADR 0031)
                 parts.append("1 watch" if watches == 1 else f"{watches} watches")
+            if held:
+                count = held[0]
+                parts.append(
+                    f"1 quiet-hours update (until {held[1]})"
+                    if count == 1
+                    else f"{count} quiet-hours updates (until {held[1]})"
+                )
             soonest = f" (next: {waiting[1]})" if waiting else ""
             say(
                 f"Enzo stays on in the background for your {' and '.join(parts)}{soonest}. "
@@ -130,10 +141,20 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         _stop(state, pid)
 
 
-def upcoming(port: int) -> tuple[int, str] | None:
+def _probe_headers(port: int) -> dict[str, str]:
+    """The gateway token for the questions ``release`` asks, when one is set: a gateway that
+    requires it answers 401 to a bare question, which would read as "nothing left to do" and
+    stop it early. Sent only to a listener of this user (/healthz answers anyone)."""
+    token = Settings().api_token
+    if token is None or not listener_is_mine(port):
+        return {}
+    return {"Authorization": f"Bearer {token.get_secret_value()}"}
+
+
+def upcoming(port: int, headers: dict[str, str] | None = None) -> tuple[int, str] | None:
     """How many reminders and tasks the gateway on ``port`` still has to run, and the next time."""
     try:
-        reply = httpx2.get(f"{url_for(port)}/scheduled", timeout=3.0)
+        reply = httpx2.get(f"{url_for(port)}/scheduled", headers=headers, timeout=3.0)
         items = reply.json()["scheduled"] if reply.status_code == httpx2.codes.OK else []
     except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         return None
@@ -142,14 +163,35 @@ def upcoming(port: int) -> tuple[int, str] | None:
     return len(items), str(items[0].get("next") or "soon")
 
 
-def watching(port: int) -> int:
+def watching(port: int, headers: dict[str, str] | None = None) -> int:
     """How many watches are on at the gateway on ``port`` (each checks on its own)."""
     try:
-        reply = httpx2.get(f"{url_for(port)}/watches", timeout=3.0)
+        reply = httpx2.get(f"{url_for(port)}/watches", headers=headers, timeout=3.0)
         items = reply.json()["watches"] if reply.status_code == httpx2.codes.OK else []
         return sum(1 for w in items if w.get("status") == "on")
     except (httpx2.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return 0
+
+
+def quiet_held(port: int, headers: dict[str, str] | None = None) -> tuple[int, str] | None:
+    """Updates waiting for quiet hours to end at the gateway on ``port``, and when."""
+    try:
+        reply = httpx2.get(f"{url_for(port)}/quiet", headers=headers, timeout=3.0)
+        body = reply.json() if reply.status_code == httpx2.codes.OK else None
+        if not isinstance(body, dict):
+            return None
+        held, start, end = body.get("held"), body.get("start"), body.get("end")
+    except (httpx2.HTTPError, ValueError, TypeError):
+        return None
+    if not isinstance(held, int) or isinstance(held, bool) or held <= 0:
+        return None
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        window = Window.parse(start, end)
+    except QuietError:
+        return None
+    return held, f"{window.end:%H:%M}"
 
 
 def stop_background(state: Path) -> bool:
