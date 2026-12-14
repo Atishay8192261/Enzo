@@ -50,7 +50,7 @@ DATA_PARTS = ("context", "images")
 #: The user's own settings. Never the vault, `connections.json` (accounts, signed in again),
 #: `setup.json` (the guided setup runs again to sign in) or the install's own id.
 CONFIG_PARTS = ("skills", "about.md", "feed.json", "mcp-servers.json")
-NAME = re.compile(r"enzo-\d{4}-\d{2}-\d{2}-\d{4}(-\d+)?\.tar\.gz")
+NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
 #: Tries when files change while a backup is made (the dump and the files must agree).
@@ -80,12 +80,20 @@ class Made:
     #: Settings left out because they look like they hold a key.
     left_out: list[str] = field(default_factory=list)
     removed: list[Path] = field(default_factory=list)
+    #: The drive shows the file as readable by others and ignored making it owner-only (a FAT32
+    #: or exFAT stick mounted for everyone).
+    shared: bool = False
 
     def words(self) -> list[str]:
         lines = [
             f"Backed up to {shown(self.path)} ({_size(self.size)}).",
             f"It holds {self.counts.words()}, and {_n(self.files, 'file')}.",
         ]
+        if self.shared:
+            lines.append(
+                "This drive does not keep files private: anyone who can use this drive can read"
+                " the backup. Keep the drive to yourself, or back up to a folder on your computer."
+            )
         lines += [f"Left out {name}: it looks like it holds a key." for name in self.left_out]
         if self.removed:
             lines.append(f"Removed {_n(len(self.removed), 'older backup')}.")
@@ -138,15 +146,17 @@ def make(
         path = _publish(partial, target, now or datetime.now(UTC).astimezone())
     finally:
         partial.unlink(missing_ok=True)
+    path.chmod(0o600)
     made = Made(
         path=path,
         size=path.stat().st_size,
         counts=counts(url),
         files=len(files) - 1,
         left_out=left_out,
+        shared=bool(path.stat().st_mode & 0o077),
     )
     if keep is not None:
-        made.removed = _prune(target, keep)
+        made.removed = _prune(target, keep, path)
     return made
 
 
@@ -396,22 +406,27 @@ def _migration(url: str) -> str | None:
 
 
 def _free_name(folder: Path, now: datetime) -> Path:
+    """The minute's name, or the number after the highest one taken: never a lower number an
+    earlier backup left free, so within a minute a higher number is always the newer backup."""
     stem = f"enzo-{now:%Y-%m-%d-%H%M}"
-    path = folder / f"{stem}.tar.gz"
-    number = 2
-    while path.exists():
-        path = folder / f"{stem}-{number}.tar.gz"
-        number += 1
-    return path
+    taken = [
+        int(name[2] or 1)
+        for p in folder.iterdir()
+        if (name := NAME.fullmatch(p.name)) and name[1] == stem
+    ]
+    return folder / (f"{stem}-{max(taken) + 1}.tar.gz" if taken else f"{stem}.tar.gz")
 
 
-def _prune(folder: Path, keep: int) -> list[Path]:
-    """Older backups this command made (by their name), beyond ``keep``. Nothing else."""
+def _prune(folder: Path, keep: int, made: Path) -> list[Path]:
+    """Older backups this command made (by their name), beyond ``keep``. Nothing else. The one
+    just ``made`` always stays: a drive with a coarse clock (FAT32: two seconds) can give two
+    backups the same time, so ties go by the name's number (``-2`` is after none)."""
     ours = sorted(
-        (p for p in folder.iterdir() if p.is_file() and NAME.fullmatch(p.name)),
-        key=lambda p: (p.stat().st_mtime, p.name),
+        (p.stat().st_mtime, name[1], int(name[2] or 1), p)
+        for p in folder.iterdir()
+        if p != made and p.is_file() and (name := NAME.fullmatch(p.name))
     )
-    gone = ours[:-keep]
+    gone = [p for *_, p in ours[: len(ours) - (keep - 1)]]
     for path in gone:
         path.unlink()
     return gone

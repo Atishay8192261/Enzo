@@ -4,6 +4,7 @@ import asyncio
 import errno
 import io
 import json
+import os
 import shutil
 import tarfile
 import threading
@@ -670,6 +671,57 @@ def test_a_drive_without_hard_links_still_gets_the_backup(
     assert sorted(p.name for p in (tmp_path / "usb").iterdir()) == sorted(
         [first.path.name, second.path.name]
     )
+
+
+def test_keep_never_removes_the_backup_just_made_on_a_coarse_clock(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FAT32 keeps modification times in two-second steps: two backups in the same minute can
+    carry the same time. --keep 1 keeps the one just made, never the earlier one."""
+    publish = backup._publish
+
+    def coarse(partial: Path, target: Path, now: datetime) -> Path:
+        path = publish(partial, target, now)
+        os.utime(path, (1_765_000_000, 1_765_000_000))
+        return path
+
+    monkeypatch.setattr("enzo.backup._publish", coarse)
+    at = datetime(2026, 12, 7, 9, 30).astimezone()
+    first = backup.make(database, folders, to=tmp_path / "usb", now=at)
+    second = backup.make(database, folders, to=tmp_path / "usb", now=at)
+    third = backup.make(database, folders, to=tmp_path / "usb", keep=2, now=at)
+    assert third.removed == [first.path]
+    fourth = backup.make(database, folders, to=tmp_path / "usb", keep=1, now=at)
+    assert fourth.path.name.endswith("-4.tar.gz")
+    assert fourth.removed == [second.path, third.path]
+    assert [p.name for p in (tmp_path / "usb").iterdir()] == [fourth.path.name]
+
+
+def test_a_drive_that_cannot_keep_the_backup_private_is_said(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FAT32 or exFAT stick mounted for everyone shows every file as readable by all and
+    ignores chmod: the backup is still made, and the user is told who can read it."""
+    usb = tmp_path / "usb"
+    private = backup.make(database, folders, to=usb, now=datetime(2026, 12, 7, 9, 1).astimezone())
+    assert not private.shared
+    assert not any("can read" in line for line in private.words())
+    chmod, publish = os.chmod, backup._publish
+
+    def everyone(partial: Path, target: Path, now: datetime) -> Path:
+        path = publish(partial, target, now)
+        chmod(path, 0o755)
+        return path
+
+    monkeypatch.setattr("enzo.backup._publish", everyone)
+    monkeypatch.setattr("enzo.backup.os.chmod", lambda *_a, **_k: None)
+    shared = backup.make(database, folders, to=usb, now=datetime(2026, 12, 7, 9, 2).astimezone())
+    assert shared.shared
+    assert any("anyone who can use this drive can read" in line for line in shared.words())
+    monkeypatch.setattr("enzo.backup.os.chmod", chmod)  # a drive that keeps modes: made private
+    fixed = backup.make(database, folders, to=usb, now=datetime(2026, 12, 7, 9, 3).astimezone())
+    assert not fixed.shared
+    assert fixed.path.stat().st_mode & 0o777 == 0o600
 
 
 def test_files_that_change_during_the_dump_make_it_try_again(

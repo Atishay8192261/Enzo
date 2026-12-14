@@ -20,7 +20,9 @@ settings, and what the Feed has shown you.
 **Never in it:** API keys, sign-ins, the vault, the browser profile Enzo uses (its cookies). A setting that looks like it
 holds a key is left out, and the backup says so. Sign in to your accounts again after a restore.
 
-The file is not encrypted: it holds your chats in the clear. Keep it somewhere private.
+The file is not encrypted: it holds your chats in the clear. Keep it somewhere private. The backup is readable only by
+you, except on a drive that cannot keep files private (a FAT32 or exFAT USB stick): there `enzo backup` says anyone who
+can use the drive can read it.
 
 ## Restore
 

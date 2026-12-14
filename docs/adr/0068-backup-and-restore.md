@@ -15,7 +15,9 @@ there was no file the user could keep.
 ## Decisions
 
 1. **One file: `enzo backup [--to DIR] [--keep N]`** writes `~/Enzo-backups/enzo-YYYY-MM-DD-HHMM.tar.gz` (a `-2`, `-3`
-   … when the minute is taken), folder 0700 and file 0600. It holds:
+   … when the minute is taken: always one above the highest number taken, so a higher number is the newer backup),
+   folder 0700 and file 0600. A drive that ignores modes (a FAT32 or exFAT stick mounted for everyone) still gets the
+   backup, and the user is told anyone who can use that drive can read it. It holds:
    - the database, as a `pg_dump -Fc --no-owner --no-privileges` dump (`enzo.dump`), made with the same Postgres
      install as the server (`move.tool`: the bundled pgserver's binaries, or the system's beside
      `ENZO_DATABASE_URL`);
@@ -43,7 +45,9 @@ there was no file the user could keep.
      index without the keys would show accounts as connected that cannot answer, and restoring `setup.json` would skip
      the guided setup, which is exactly how a new machine signs in again. Both stay out.
 3. **`--keep N`** removes the oldest backups in that folder beyond N, only files whose name has the form this command
-   gives; `--keep 0` is refused (it would remove the one just made).
+   gives; `--keep 0` is refused (it would remove the one just made). The one just made always stays; the others go
+   by modification time, then by the number in the name (FAT32 keeps times in two-second steps, so two backups in a
+   minute can share one).
 4. **`enzo restore FILE [--replace]` checks everything before it changes anything:**
    - refused while a gateway answers on Enzo's port or the always-on service's port ("stop it first");
    - every entry name before any byte is written: no absolute path, no `..`, no backslash, nothing but regular files
