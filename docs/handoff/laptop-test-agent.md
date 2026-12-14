@@ -778,6 +778,16 @@ check the colored diff at phone width.
 - Terminal: `/memory import` shows the same prompt; paste the answer after `/memory import ChatGPT` and Enter; the
   card lists the rows; pick with the arrows and Enter. File an issue for a fact split badly or a mark that is wrong.
 
+### Quiet hours (ADR 0071)
+
+- Terminal `/quiet 22:00-07:30` (or a window starting a minute from now and ending a few minutes later), `/quiet` shows
+  it, `/quiet off` ends it. Web: Accounts → Quiet hours.
+- During the window, a watch report or a scheduled task's result reaches its chat and the Feed but makes **no** macOS
+  notification. A reminder set for inside the window still notifies.
+- When the window ends, one notification: "While you were away: N updates. See the Feed." Also after the Mac slept
+  through the end (it comes within a minute of waking). File an issue for any notification at night other than a
+  reminder, or a missing morning note.
+
 ### Themes and typefaces (ADR 0067)
 
 - Web: **Look** in the top bar (◐ on a phone). Click every theme: the whole app changes (chat, panels, cards, the

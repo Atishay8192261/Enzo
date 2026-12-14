@@ -893,6 +893,12 @@ def _snippet(fact: Fact) -> MemorySnippet:
 _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
 
 
+async def typed_zone(store: Store) -> str | None:
+    """The zone the user's newest message was sent from (quiet hours, ADR 0071)."""
+    last = await store.last_typed()
+    return _zone_of(last) if last is not None else None
+
+
 def _zone_of(message: Message) -> str | None:
     """The zone a user message was sent from, read back from its context (`_user_message`)."""
     context = context_part(message)

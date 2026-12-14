@@ -21,6 +21,7 @@ import type {
   PlaybooksClient,
   PrivacyClient,
   ProjectsClient,
+  QuietClient,
   ScheduleClient,
   SetupClient,
   SpendingClient,
@@ -249,7 +250,8 @@ export type Client = ChatClient &
   IdeasClient &
   SetupClient &
   UpdateClient &
-  SpendingClient;
+  SpendingClient &
+  QuietClient;
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
@@ -479,6 +481,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       per_model: [],
       top_chats: [],
     })),
+    quiet: mock(async () => ({ start: null, end: null, held: 0 })),
+    setQuiet: mock(async (start: string, end: string) => ({ start, end, held: 0 })),
+    quietOff: mock(async () => ({ start: null, end: null, held: 0 })),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");

@@ -26,6 +26,7 @@ import {
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  type QuietClient,
   readsOf,
   reasonOf,
   type ScheduleClient,
@@ -337,7 +338,8 @@ export function App({
     IdeasClient &
     SetupClient &
     UpdateClient &
-    SpendingClient;
+    SpendingClient &
+    QuietClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
   onQuit: (code?: number) => void;
