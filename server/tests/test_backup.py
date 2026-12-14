@@ -724,6 +724,37 @@ def test_a_drive_that_cannot_keep_the_backup_private_is_said(
     assert fixed.path.stat().st_mode & 0o777 == 0o600
 
 
+def test_keep_above_the_count_removes_nothing(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    at = [datetime(2026, 12, 7, 9, m).astimezone() for m in (1, 2, 3)]
+    made = [backup.make(database, folders, to=tmp_path / "b", keep=4, now=t) for t in at]
+    assert [m.removed for m in made] == [[], [], []]
+    assert len(list((tmp_path / "b").glob("enzo-*.tar.gz"))) == 3
+
+
+def test_a_backup_publishes_and_prunes_only_while_no_other_one_does(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Two runs at once (a scheduled one and a manual one) never both prune: each would keep
+    its own archive and remove the other's, leaving none. A run waits for the folder's lock."""
+    target = tmp_path / "b"
+    target.mkdir()
+    done: list[backup.Made] = []
+    run = threading.Thread(
+        target=lambda: done.append(
+            backup.make(database, folders, to=target, keep=1, now=datetime(2026, 12, 7, 9, 1))
+        )
+    )
+    with backup._locked(target):
+        run.start()
+        run.join(timeout=3)
+        assert run.is_alive()
+        assert not list(target.glob("enzo-*.tar.gz"))
+    run.join()
+    assert [p.name for p in target.iterdir()] == [done[0].path.name]
+
+
 def test_files_that_change_during_the_dump_make_it_try_again(
     database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

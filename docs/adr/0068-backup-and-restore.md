@@ -47,7 +47,8 @@ there was no file the user could keep.
 3. **`--keep N`** removes the oldest backups in that folder beyond N, only files whose name has the form this command
    gives; `--keep 0` is refused (it would remove the one just made). The one just made always stays; the others go
    by modification time, then by the number in the name (FAT32 keeps times in two-second steps, so two backups in a
-   minute can share one).
+   minute can share one). Publishing and removing hold a lock on the backup folder itself (no file left behind), so a
+   scheduled run and a manual run at once never each remove the other's backup.
 4. **`enzo restore FILE [--replace]` checks everything before it changes anything:**
    - refused while a gateway answers on Enzo's port or the always-on service's port ("stop it first");
    - every entry name before any byte is written: no absolute path, no `..`, no backslash, nothing but regular files

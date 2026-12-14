@@ -10,7 +10,9 @@ folders, a file that is missing, extra or changed, and a backup made by a newer 
 """
 
 import asyncio
+import contextlib
 import errno
+import fcntl
 import hashlib
 import io
 import json
@@ -142,22 +144,36 @@ def make(
         msg = "Enzo's files kept changing while the backup was made: try again in a moment."
         raise BackupError(msg)
     partial, files, left_out = packed
-    try:
-        path = _publish(partial, target, now or datetime.now(UTC).astimezone())
-    finally:
-        partial.unlink(missing_ok=True)
-    path.chmod(0o600)
-    made = Made(
-        path=path,
-        size=path.stat().st_size,
-        counts=counts(url),
-        files=len(files) - 1,
-        left_out=left_out,
-        shared=bool(path.stat().st_mode & 0o077),
-    )
-    if keep is not None:
-        made.removed = _prune(target, keep, path)
+    with _locked(target):
+        try:
+            path = _publish(partial, target, now or datetime.now(UTC).astimezone())
+        finally:
+            partial.unlink(missing_ok=True)
+        path.chmod(0o600)
+        made = Made(
+            path=path,
+            size=path.stat().st_size,
+            counts=counts(url),
+            files=len(files) - 1,
+            left_out=left_out,
+            shared=bool(path.stat().st_mode & 0o077),
+        )
+        if keep is not None:
+            made.removed = _prune(target, keep, path)
     return made
+
+
+@contextlib.contextmanager
+def _locked(folder: Path) -> Iterator[None]:
+    """The backup folder itself, locked while a backup is published and older ones removed: two
+    runs at once (a scheduled one and a manual one) would each keep their own backup and remove
+    the other's. A lock on the folder leaves no file behind."""
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)  # closing releases the lock
 
 
 def _pack(
@@ -426,7 +442,7 @@ def _prune(folder: Path, keep: int, made: Path) -> list[Path]:
         for p in folder.iterdir()
         if p != made and p.is_file() and (name := NAME.fullmatch(p.name))
     )
-    gone = [p for *_, p in ours[: len(ours) - (keep - 1)]]
+    gone = [p for *_, p in ours[: max(0, len(ours) - (keep - 1))]]
     for path in gone:
         path.unlink()
     return gone
