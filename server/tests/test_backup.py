@@ -2,17 +2,19 @@
 
 import asyncio
 import errno
+import fcntl
 import io
 import json
 import os
 import shutil
+import stat
 import tarfile
 import threading
 from collections.abc import Iterator
 from datetime import datetime
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from alembic import command
@@ -104,6 +106,11 @@ def chats(url: str) -> list[str]:
             await engine.dispose()
 
     return asyncio.run(read())
+
+
+def listed(folder: Path) -> list[str]:
+    """What a folder holds, beside the lock backups take turns with."""
+    return sorted(p.name for p in folder.iterdir() if p.name != backup.LOCK)
 
 
 def names(archive: Path) -> set[str]:
@@ -232,7 +239,7 @@ def test_keep_removes_only_older_backups_this_command_named(
     last = backup.make(
         database, folders, to=target, keep=2, now=datetime(2026, 12, 7, 9, 4).astimezone()
     )
-    left = sorted(p.name for p in target.iterdir())
+    left = listed(target)
     assert left == sorted([made[2].path.name, last.path.name, "holiday.tar.gz"])
     assert last.removed == [made[0].path, made[1].path]
     with pytest.raises(backup.BackupError, match="at least 1"):
@@ -476,7 +483,7 @@ def test_the_commands_say_what_happened(
     assert "✓ Backed up to" in out
     assert "1 chat" in out
     assert backup.ACCOUNTS_NOTE in out
-    (archive,) = (tmp_path / "b").iterdir()
+    (archive,) = (tmp_path / "b" / name for name in listed(tmp_path / "b"))
 
     assert cli.main(["restore", str(archive)]) == 1
     assert "--replace" in capsys.readouterr().err
@@ -668,9 +675,7 @@ def test_a_drive_without_hard_links_still_gets_the_backup(
     assert first.path != second.path
     for m in (first, second):
         backup._unpack(m.path, tmp_path / m.path.name.replace(".tar.gz", ""))
-    assert sorted(p.name for p in (tmp_path / "usb").iterdir()) == sorted(
-        [first.path.name, second.path.name]
-    )
+    assert listed(tmp_path / "usb") == sorted([first.path.name, second.path.name])
 
 
 def test_keep_never_removes_the_backup_just_made_on_a_coarse_clock(
@@ -694,7 +699,7 @@ def test_keep_never_removes_the_backup_just_made_on_a_coarse_clock(
     fourth = backup.make(database, folders, to=tmp_path / "usb", keep=1, now=at)
     assert fourth.path.name.endswith("-4.tar.gz")
     assert fourth.removed == [second.path, third.path]
-    assert [p.name for p in (tmp_path / "usb").iterdir()] == [fourth.path.name]
+    assert listed(tmp_path / "usb") == [fourth.path.name]
 
 
 def test_a_drive_that_cannot_keep_the_backup_private_is_said(
@@ -752,7 +757,26 @@ def test_a_backup_publishes_and_prunes_only_while_no_other_one_does(
         assert run.is_alive()
         assert not list(target.glob("enzo-*.tar.gz"))
     run.join()
-    assert [p.name for p in target.iterdir()] == [done[0].path.name]
+    assert listed(target) == [done[0].path.name]
+
+
+def test_a_drive_that_refuses_folder_locks_still_gets_the_backup(
+    database: str, folders: backup.Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SMB shares on macOS refuse a lock on a folder (EISDIR): the lock is a file. Kept in the
+    Enzo folder itself (``--to ~/Enzo``), that file never goes into a backup."""
+    flock = fcntl.flock
+
+    def smb(fd: int, op: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise IsADirectoryError(errno.EISDIR, "Is a directory")
+        flock(fd, op)
+
+    monkeypatch.setattr("enzo.backup.fcntl.flock", smb)
+    first = backup.make(database, folders, to=folders.workspace, now=datetime(2026, 12, 7, 9, 1))
+    second = backup.make(database, folders, to=folders.workspace, now=datetime(2026, 12, 7, 9, 2))
+    assert backup.LOCK not in {PurePosixPath(n).name for n in names(second.path)}
+    assert {first.path.name, second.path.name} <= set(listed(folders.workspace))
 
 
 def test_files_that_change_during_the_dump_make_it_try_again(

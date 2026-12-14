@@ -55,6 +55,8 @@ CONFIG_PARTS = ("skills", "about.md", "feed.json", "mcp-servers.json")
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
+#: The lock a backup holds in its folder while publishing and removing (`_locked`).
+LOCK = ".enzo-backup.lock"
 #: Tries when files change while a backup is made (the dump and the files must agree).
 TRIES = 3
 ACCOUNTS_NOTE = "Accounts are not in the backup: sign in again after a restore."
@@ -165,10 +167,11 @@ def make(
 
 @contextlib.contextmanager
 def _locked(folder: Path) -> Iterator[None]:
-    """The backup folder itself, locked while a backup is published and older ones removed: two
-    runs at once (a scheduled one and a manual one) would each keep their own backup and remove
-    the other's. A lock on the folder leaves no file behind."""
-    handle = os.open(folder, os.O_RDONLY)
+    """Held while a backup is published and older ones removed: two runs at once (a scheduled one
+    and a manual one) would each keep their own backup and remove the other's. A file, not the
+    folder: some drives refuse a lock on a folder (SMB shares on macOS). It stays, so every run
+    locks the same file."""
+    handle = os.open(folder / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
@@ -349,7 +352,9 @@ def _walk(source: Path, arcname: str, target: Path) -> Iterator[tuple[Path, str]
     for path in sorted(source.rglob("*")):
         if inside and path.is_relative_to(target):
             continue
-        if path.parent == target and (NAME.fullmatch(path.name) or PARTIAL.fullmatch(path.name)):
+        if path.parent == target and (
+            NAME.fullmatch(path.name) or PARTIAL.fullmatch(path.name) or path.name == LOCK
+        ):
             continue
         if path.is_symlink() or not path.is_file():
             continue
