@@ -61,6 +61,16 @@ stops by itself; `enzo stop` turns it off. `/scheduled` lists them and `/cancel`
 To remove Enzo: `uv tool uninstall enzo-agent`, then delete the folders above if you want your
 data gone too.
 
+## Testing on macOS
+
+On macOS, use a fresh temporary directory in your home folder so the coding tests can grant
+their scratch repositories. Run from `server/`:
+
+```bash
+enzo_test_dir="$(mktemp -d "${HOME}/enzo-pytest.XXXXXX")"
+uv run pytest --basetemp "$enzo_test_dir"
+```
+
 ## Learn more
 
 Source, documentation and issues: <https://github.com/Atishay8192261/Enzo>. Licensed under

@@ -81,6 +81,29 @@ describe("toAgentEvent", () => {
     }
   });
 
+  it("carries how full the chat now is, or null, never a malformed figure (EZ-12)", () => {
+    const base =
+      '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
+    const context = {
+      brain: "b",
+      tokens: 900,
+      percent: 9,
+      compact_at: 10_000,
+      limit: 12_000,
+      instructions: 600,
+      recalled: 50,
+      chat: 250,
+      summary: 0,
+    };
+    expect(toAgentEvent("done", `{${base},"context":${JSON.stringify(context)}}`)).toMatchObject({
+      context,
+    });
+    expect(toAgentEvent("done", `{${base},"context":null}`)).toMatchObject({ context: null });
+    for (const bad of ['"context":{}', '"context":{"brain":"b","percent":"9"}', '"context":7']) {
+      expect(() => toAgentEvent("done", `{${base},${bad}}`)).toThrow("malformed done event");
+    }
+  });
+
   it("carries each step in plain words (#40)", () => {
     expect(
       toAgentEvent("tool_started", '{"id":"c1","tool":"read_file","label":"Reading plan.md"}'),

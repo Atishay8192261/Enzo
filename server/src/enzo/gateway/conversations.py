@@ -31,7 +31,7 @@ from enzo.agent.service import (
 from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
 from enzo.brain.router import CantSeeImagesError
-from enzo.compaction import Compacted, Compaction
+from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
@@ -59,6 +59,36 @@ class NewConversation(_In):
     brain: str | None = None
     #: Enzo learns nothing from it and deletes it later (ADR 0065).
     temporary: bool = False
+
+
+class ContextOut(BaseModel):
+    """How full a chat's prompt is before its next message, in tokens (EZ-12)."""
+
+    brain: str
+    tokens: int
+    #: Of ``compact_at``: at 100 the next message has older turns summarized first.
+    percent: int
+    compact_at: int
+    #: A prompt above this is never sent.
+    limit: int
+    instructions: int
+    recalled: int
+    chat: int
+    summary: int
+
+    @classmethod
+    def of(cls, use: ContextUse) -> Self:
+        return cls(
+            brain=use.brain,
+            tokens=use.tokens,
+            percent=use.percent,
+            compact_at=use.compact_at,
+            limit=use.limit,
+            instructions=use.instructions,
+            recalled=use.recalled,
+            chat=use.chat,
+            summary=use.summary,
+        )
 
 
 class Rename(_In):
@@ -201,6 +231,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
 
     _main_chat(router)
     _fork(router)
+    _context(router)
     _temporary(router)
 
     @router.patch("/{conversation_id}", status_code=204)
@@ -291,22 +322,35 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         response_class=EventSourceResponse,
     )
     async def turn(
-        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_turn)], s: ServiceDep
+        conversation_id: uuid.UUID,
+        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_turn)],
+        s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
-            yield _sse(event, s.delivery)
+            yield _sse(event, s.delivery, await _context_after(s, conversation_id, event))
 
     @router.post(
         "/{conversation_id}/resume",
         response_class=EventSourceResponse,
     )
     async def resume(
-        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_resume)], s: ServiceDep
+        conversation_id: uuid.UUID,
+        events: Annotated[AsyncIterator[ServiceEvent], Depends(start_resume)],
+        s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
-            yield _sse(event, s.delivery)
+            yield _sse(event, s.delivery, await _context_after(s, conversation_id, event))
 
     return router
+
+
+def _context(router: APIRouter) -> None:
+    @router.get("/{conversation_id}/context")
+    async def context(conversation_id: uuid.UUID, s: ServiceDep) -> ContextOut | None:
+        """How full the chat is (EZ-12); null when no model account is connected."""
+        await _require(s, conversation_id)
+        use = await s.context(conversation_id)
+        return ContextOut.of(use) if use else None
 
 
 def _main_chat(router: APIRouter) -> None:
@@ -440,7 +484,22 @@ def _shown(message: Message, registry: ToolRegistry, took: dict[str, float]) -> 
     return out
 
 
-def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEvent:  # noqa: PLR0911 - one return per event kind
+async def _context_after(
+    s: ConversationService, conversation_id: uuid.UUID, event: ServiceEvent
+) -> ContextOut | None:
+    """With a turn's end, how full the chat now is (EZ-12): it was saved before ``done``."""
+    if not isinstance(event, TurnDone):
+        return None
+    try:
+        use = await s.context(conversation_id)
+    except ConversationNotFoundError:  # deleted while it ran (a temporary chat's clean-up)
+        return None
+    return ContextOut.of(use) if use else None
+
+
+def _sse(  # noqa: PLR0911 - one return per event kind
+    event: ServiceEvent, delivery: Delivery | None = None, context: ContextOut | None = None
+) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
         case TextDelta(text=text):
@@ -509,6 +568,8 @@ def _sse(event: ServiceEvent, delivery: Delivery | None = None) -> ServerSentEve
                 "cards": [c.model_dump(mode="json") for c in cards_of_turn(o.messages)]
                 if o.stop != "approval_pending"
                 else [],
+                # How full the chat now is, for the apps' meter (EZ-12).
+                "context": context.model_dump(mode="json") if context else None,
             }
             return ServerSentEvent(event="done", data=data)
         case Compacted(turns=turns, failed=failed):

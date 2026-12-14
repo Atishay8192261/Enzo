@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   Brain,
   Card,
+  ContextUse,
   ConversationUsage,
   DeliveredFile,
   GatewayClient,
@@ -136,6 +137,9 @@ export type ScheduleClient = Pick<
   | "enableWatch"
   | "cancelWatch"
 >;
+
+/** How full a chat is (EZ-12). Optional: without it a chat opens with no meter until it replies. */
+export type ContextClient = Pick<GatewayClient, "context">;
 
 /** Helpers (spec §9.5): long work handed to child agents, each in its own chat. */
 export type HelpersClient = Pick<GatewayClient, "helpers" | "stopHelper" | "conversationHelpers">;
@@ -337,6 +341,8 @@ export interface ChatState {
   computer: string | null;
   /** A temporary chat: Enzo learns nothing from it and deletes it later (EZ-09, ADR 0065). */
   temporary: boolean;
+  /** How full the chat is before its next message (EZ-12); null: not known yet. */
+  context: ContextUse | null;
 }
 
 /** The line every surface shows above a temporary chat (ADR 0065). */
@@ -373,6 +379,7 @@ export const initialState: ChatState = {
   browser: null,
   computer: null,
   temporary: false,
+  context: null,
 };
 
 export type ChatAction =
@@ -391,6 +398,7 @@ export type ChatAction =
       /** What this chat used before it was opened here. */
       totals?: Usage;
       temporary?: boolean;
+      context?: ContextUse | null;
     }
   | { type: "offline"; error: string }
   /** A fresh chat was created by its first message. */
@@ -528,6 +536,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         browser: null,
         computer: null,
         temporary: action.temporary ?? false,
+        context: action.context ?? null,
       };
     }
     case "created":
@@ -742,6 +751,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         lastCost: event.cost_usd,
         lastPlan: event.plan,
         totals: addUsage(state.totals, event.usage),
+        // An older gateway sends none: the meter keeps what it showed.
+        context: event.context === undefined ? state.context : event.context,
         turnStartedAt: null,
         firstWordAt: null,
         // The browser closes with the turn, unless a step waits for the user's yes on its page.

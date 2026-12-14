@@ -95,6 +95,8 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
 - Commits: one line, Conventional Commits, e.g. `feat(brain): add provider fallback with single retry`.
+- Commit identity: Atishay Jain (`Atishay8192261`), or Enzo using its own authenticated GitHub identity for work it performed. Disable automatic Claude attribution and omit Claude, Codex, and other AI co-author trailers.
+- Cloud and laptop agents claim work and post verification evidence in [the shared handoff](https://github.com/Atishay8192261/Enzo/issues/129).
 - Every change lands through a PR that fills `.github/pull_request_template.md`. CI must be green.
 - Merge method: rebase-merge. Delete the branch after merge.
 - Standing permission from Atishay: merge your own PRs once CI is green.
@@ -528,6 +530,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
 - Project notes (`enzo.coding.notes`): only fenced code steps carry `project_notes` (`exclude_if` drops it when None, so
   results without notes are unchanged); once per project per `turn_var`, taken when the result is made.
+- Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
+  the parts are differences of estimates so they add up exactly. A stand-in OpenAI server must answer
+  `/responses/input_tokens` with JSON: near a limit the adapter asks for an exact count.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -721,4 +726,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): twelve toned themes (six light, six dark) plus "follow my system" and
   "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
+- [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
+  `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
 - Then continue in the order of the spec §17 checklist.
