@@ -356,6 +356,16 @@ def test_a_key_is_redacted_before_it_is_quoted_or_encoded() -> None:
     assert "h=[redacted]" in linked
 
 
+def test_prose_that_wraps_after_bearer_keeps_its_words_and_lines() -> None:
+    """Only a header carries a token onto the next line: ordinary prose ending a line with
+    "Bearer" keeps the next word and its line break. On one line, a token still goes."""
+    prose = "The header type is Bearer\nAuthentication happens at the gateway."
+    text = _one([Message.user(prose), Message.assistant("ok")])
+    assert "> The header type is Bearer\n> Authentication happens at the gateway." in text
+    inline = _one([Message.user("use Bearer abcdefghij1234567890 here"), Message.assistant("ok")])
+    assert "> use [redacted] here" in inline
+
+
 def test_pasted_code_without_its_closing_fence_stays_in_the_users_words() -> None:
     text = _one([Message.user("look:\n```python\nprint(1)"), Message.assistant("**Bold** reply")])
     tokens = markdown_it.MarkdownIt("commonmark").parse(text)

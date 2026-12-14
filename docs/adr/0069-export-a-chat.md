@@ -37,7 +37,8 @@ sessions). Enzo's chats live only in its database.
 3. **Never in it:** the context part sent with each message (`[sent …]`), memory and other notes after it (only the
    user's first part is their words), tool arguments and results, replay data. Titles, labels and card fields are
    made one line, so nothing can start a heading or end a link early. The whole text then passes through
-   `enzo.redact`: a key typed into the chat by mistake leaves as `[redacted]`.
+   `enzo.redact`: a key typed into the chat by mistake leaves as `[redacted]`. A bearer token is taken from the next
+   line only after `Authorization:`; prose that ends a line with "Bearer" keeps its next word and line break.
 
 ## Not done
 
