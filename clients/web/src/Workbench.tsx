@@ -208,7 +208,11 @@ function ChatRow({
             // biome-ignore lint/a11y/noAutofocus: the user just asked to rename this chat
             autoFocus
             onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setMode("idle")}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.stopPropagation(); // Esc ends the rename, not the drawer around it
+              setMode("idle");
+            }}
           />
           <button type="submit">Save</button>
         </form>
@@ -378,7 +382,11 @@ export function Rail({
         value={q}
         maxLength={SEARCH_MOST}
         onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && setQ("")}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !q) return;
+          e.stopPropagation(); // Esc clears the words first; an empty box lets the drawer close
+          setQ("");
+        }}
       />
       {q.trim() ? (
         <div className="rail-scroll">

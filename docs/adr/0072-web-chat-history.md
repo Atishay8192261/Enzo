@@ -28,9 +28,21 @@ nothing to show, and "Fork" was offered on a chat with nothing in it. The termin
    chat that is gone.
 4. **Narrow windows get the same rail as a drawer.** The header is ☰ (with the unread count), the logo, the model
    picker and New chat; ☰ opens the rail over the page with the history, search and the places. Picking anything, the
-   backdrop or ✕ closes it. One component (`Rail`) serves both, so the two can never drift.
+   backdrop or ✕ closes it. One component (`Rail`) serves both, so the two can never drift. The drawer is modal for
+   the keyboard: it takes the focus (its ✕), the page behind it is `inert`, and Esc, ✕ or the backdrop give the focus
+   back to ☰. Esc in the search box clears its words first, and Esc in a rename ends the rename.
 5. **No dead UI.** The board column collapses when nothing waits, runs, was made or was approved for the session (it
    now counts session approvals too); Fork shows only once the chat has a message.
+6. **A workflow waiting for approval opens its own step.** The card is in the step helper's chat, not the chat the run
+   reports to. Each "waiting" line now names its step (`workflow_notices.step_id`, migration 0033), and the feed item
+   carries that step's chat as `chat_id` while the step still waits. The front page lists it under "Waiting on you" and
+   opens that chat. Two steps of a fan-out waiting at once each open their own card. Lines from before 0033 have no
+   step and open the run's chat as before.
+
+## Not done
+
+- A chat past the 500 listed is reached by search and opens, but it has no ⋯ menu until it is active again (it then
+  rises into the list). The terminal's `/rename`, `/pin` and `/delete` work on it.
 
 ## Consequences
 

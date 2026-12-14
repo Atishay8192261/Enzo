@@ -48,3 +48,5 @@
 
 - ~~No search on the narrow web layout~~: the phone drawer has the same rail and search box (ADR 0072).
 - The main chat and Ideas keep their own ordering; search results are ordered by match only.
+- Words are searched in the indexed pieces of each exchange (ADR 0030: at most 12 pieces of 800 characters). A word
+  that appears only past about 9,600 characters of one exchange is found by meaning, if at all, not by words.
