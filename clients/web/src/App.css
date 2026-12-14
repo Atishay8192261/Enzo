@@ -2054,7 +2054,8 @@ fieldset.confirm {
 }
 .app.workbench {
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr) 300px;
+  /* The board's column is as wide as the board: none when it has nothing to show. */
+  grid-template-columns: 272px minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
@@ -2074,6 +2075,7 @@ fieldset.confirm {
   border-right: 1px solid var(--rim);
 }
 .board {
+  width: 300px;
   border-left: 1px solid var(--rim);
 }
 .workbench > .update {
@@ -2249,4 +2251,208 @@ fieldset.confirm {
 }
 .board .files {
   margin: 0;
+}
+
+/* ---------- Chat history in the rail and the drawer ---------- */
+.rail .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rail .brand h1 {
+  flex: 1;
+  display: block;
+}
+
+.rail-new .temp-new {
+  font-size: 13px;
+  padding: 6px 12px;
+}
+.rail section .label,
+.rail-scroll > .label {
+  margin-top: 10px;
+}
+.chat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.chat-row > .room {
+  flex: 1;
+  min-width: 0;
+  padding-right: 34px;
+}
+.chat-row > .more {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  line-height: 1;
+  opacity: 0;
+}
+/* The ⋯ shows on the row the pointer is over, the open chat, and wherever focus is;
+   always on touch screens, which have no hover. */
+.chat-row:hover > .more,
+.chat-row > .more:focus-visible,
+.chat-row > .more[aria-expanded="true"],
+.chat-row > .room.here + .more {
+  opacity: 1;
+}
+@media (hover: none) {
+  .chat-row > .more {
+    opacity: 1;
+  }
+}
+.row-menu {
+  position: absolute;
+  z-index: 20;
+  right: 4px;
+  top: calc(100% + 2px);
+  display: grid;
+  min-width: 170px;
+  padding: 4px;
+  border: 1px solid var(--rim);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--fg) 18%, transparent);
+}
+.row-menu button {
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  padding: 7px 10px;
+  font-size: 14px;
+}
+button.danger,
+.row-menu .danger {
+  color: var(--error);
+}
+.chat-row .rename {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.chat-row .rename input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--glass-strong);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.chat-row .confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--rim);
+  border-radius: var(--radius-sm);
+  background: var(--glass-strong);
+  font-size: 13.5px;
+}
+.chat-row .confirm span {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-row .confirm button {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.rail-error {
+  margin: 2px 10px 6px;
+  color: var(--error);
+  font-size: 12.5px;
+}
+.show-more {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+/* Places: a compact grid under the chats, so the history keeps the height. */
+.rail ul.places {
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rim);
+}
+.place {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  font-size: 13.5px;
+}
+.place .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Narrow windows: the same rail as a drawer from the left. */
+.menu-button {
+  position: relative;
+  font-size: 20px;
+  line-height: 1;
+  padding: 6px 10px;
+}
+.menu-button .badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  font-size: 10.5px;
+}
+.rail.drawer {
+  position: fixed;
+  z-index: 40;
+  inset: 0 auto 0 0;
+  width: min(320px, 86vw);
+  height: 100dvh;
+  background: var(--surface);
+  border-right: 1px solid var(--rim);
+  box-shadow: 12px 0 40px color-mix(in srgb, var(--fg) 22%, transparent);
+}
+.drawer-backdrop {
+  position: fixed;
+  z-index: 39;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: color-mix(in srgb, var(--fg) 28%, transparent);
+  box-shadow: none;
+}
+.drawer-backdrop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 28%, transparent);
+}
+.drawer-close {
+  font-size: 16px;
+  padding: 4px 10px;
 }

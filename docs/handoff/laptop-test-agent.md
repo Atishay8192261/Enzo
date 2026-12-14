@@ -43,6 +43,10 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 
 **Works now:**
 
+- **Web chat history (new, ADR 0072).** `enzo web` with a few chats: the left rail groups them (Today, Yesterday,
+  …); "Show more chats" pages back. ⋯ on a chat: Rename (header follows), Make main chat (moves under "Main chat"),
+  Delete (asks first; deleting the open chat opens a new one). Narrow the window under 1100 px or open it on a phone:
+  ☰ opens the same list as a drawer; picking a chat closes it; no sideways scroll.
 - **Documents, Library and cards (new, ADR 0042, 0044).** Word and PDF files made and edited by Enzo, PDFs and Word files
   read, CSV sheets and web pages; everything a reply delivers is kept in the Library (`/library`, web Library panel);
   choices and products come as cards with citations. Steps: journey 19.

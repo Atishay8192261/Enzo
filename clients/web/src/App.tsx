@@ -69,6 +69,8 @@ import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 import {
   Board,
   type BoardClient,
+  CHATS_PAGE,
+  type ChatActions,
   chatName,
   type Place,
   Rail,
@@ -179,7 +181,16 @@ export function App({
     ContextClient &
     FeedClient &
     IdeasClient &
-    Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations" | "searchConversations"> &
+    Pick<
+      ChatsClient,
+      | "mainChat"
+      | "forkConversation"
+      | "conversations"
+      | "searchConversations"
+      | "renameConversation"
+      | "deleteConversation"
+      | "pinConversation"
+    > &
     HomeClient &
     BoardClient &
     VoiceClient &
@@ -223,8 +234,7 @@ export function App({
     if (opened === "")
       setDrafts(({ "": first, ...rest }) => (first ? { ...rest, [here]: first } : rest));
   }
-  // The chats the user left, newest last, so Back reaches each one and the draft left there:
-  // the web app has no chat list, and a chat without a feed item has no other way back.
+  // The chats the user left, newest last, so Back reaches each one and the draft left there.
   const [trail, setTrail] = useState<string[]>([]);
   const leave = (open: () => Promise<unknown>) => {
     if (here) setTrail((left) => [...left, here]);
@@ -272,19 +282,48 @@ export function App({
   const end = useRef<HTMLDivElement>(null);
   // Wide windows get the Workbench (ADR 0067 #11): chats on the left, the board on the right.
   const wide = useWide();
-  const chats = useChats(client, `${here} ${state.status} ${unread}`);
+  // The chat list: more on request, read again after each change made from it.
+  const [listed, setListed] = useState(CHATS_PAGE);
+  const [changed, setChanged] = useState(0);
+  const chats = useChats(client, `${here} ${state.status} ${unread} ${changed}`, listed);
+  // Narrow windows keep the chats and places in a drawer.
+  const [drawer, setDrawer] = useState(false);
+  const relist = () => setChanged((n) => n + 1);
+  const actions: ChatActions = {
+    onRename: async (id, title) => {
+      await client.renameConversation(id, title);
+      relist();
+    },
+    onMakeMain: async (id) => {
+      await client.pinConversation(id);
+      relist();
+    },
+    onDelete: async (id) => {
+      await client.deleteConversation(id);
+      setTrail((left) => left.filter((c) => c !== id));
+      relist();
+      if (id === here) await newChat();
+    },
+  };
+  /** Closes the drawer, then does what was picked in it. */
+  const picked =
+    <A extends unknown[]>(act: (...args: A) => void) =>
+    (...args: A) => {
+      setDrawer(false);
+      act(...args);
+    };
   const places: Place[] = [
     {
       key: "feed",
       label: "Feed",
       count: unread > 0 ? `${unread} new` : undefined,
-      onClick: () => setPanel("feed"),
+      onClick: picked(() => setPanel("feed")),
     },
-    { key: "library", label: "Library", onClick: () => setPanel("library") },
-    { key: "ideas", label: "Ideas", onClick: () => setPanel("ideas") },
-    { key: "goals", label: "Goals", onClick: () => setPanel("goals") },
-    { key: "look", label: "Look", onClick: () => setPanel("look") },
-    { key: "accounts", label: "Accounts", onClick: () => setAccountsOpen(true) },
+    { key: "library", label: "Library", onClick: picked(() => setPanel("library")) },
+    { key: "ideas", label: "Ideas", onClick: picked(() => setPanel("ideas")) },
+    { key: "goals", label: "Goals", onClick: picked(() => setPanel("goals")) },
+    { key: "look", label: "Look", onClick: picked(() => setPanel("look")) },
+    { key: "accounts", label: "Accounts", onClick: picked(() => setAccountsOpen(true)) },
   ];
   const openMain = () => leave(async () => openChat(await client.mainChat()));
   // Stable, so the search box searches again only when its words change.
@@ -427,24 +466,48 @@ export function App({
   return (
     <div className={wide ? "app workbench" : "app"}>
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
-      {wide && (
-        <Rail
-          chats={chats}
-          here={here}
-          temporary={state.temporary}
-          busy={busy}
-          places={places}
-          onOpen={(id) => leave(() => openChat(id))}
-          onNew={() => leave(newChat)}
-          onTemporary={() => leave(() => newChat({ temporary: true }))}
-          onMain={openMain}
-          search={searchChats}
-        >
-          <div className="brand">
-            <img className="logo" src="/enzo.svg" alt="" />
-            <h1>Enzo</h1>
-          </div>
-        </Rail>
+      {(wide || drawer) && (
+        <>
+          {!wide && (
+            <button
+              type="button"
+              className="drawer-backdrop"
+              aria-label="Close chats"
+              onClick={() => setDrawer(false)}
+            />
+          )}
+          <Rail
+            className={wide ? undefined : "drawer"}
+            chats={chats}
+            here={here}
+            temporary={state.temporary}
+            busy={busy}
+            places={places}
+            more={chats.length >= listed}
+            onMore={() => setListed((n) => n + CHATS_PAGE)}
+            onOpen={picked((id: string) => leave(() => openChat(id)))}
+            onNew={picked(() => leave(newChat))}
+            onTemporary={picked(() => leave(() => newChat({ temporary: true })))}
+            onMain={picked(openMain)}
+            actions={actions}
+            search={searchChats}
+          >
+            <div className="brand">
+              <img className="logo" src="/enzo.svg" alt="" />
+              <h1>Enzo</h1>
+              {!wide && (
+                <button
+                  type="button"
+                  className="ghost drawer-close"
+                  aria-label="Close chats"
+                  onClick={() => setDrawer(false)}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </Rail>
+        </>
       )}
       <div className="stage">
         <header className="topbar">
@@ -458,6 +521,20 @@ export function App({
             </h2>
           ) : (
             <div className="brand">
+              <button
+                type="button"
+                className="ghost menu-button"
+                aria-label="Chats"
+                aria-expanded={drawer}
+                onClick={() => setDrawer(true)}
+              >
+                ☰
+                {unread > 0 && (
+                  <span className="badge" aria-hidden="true">
+                    {unread}
+                  </span>
+                )}
+              </button>
               <img className="logo" src="/enzo.svg" alt="" />
               <h1>Enzo</h1>
             </div>
@@ -484,50 +561,7 @@ export function App({
               onChange={(choice) => void chooseBrain(choice)}
             />
             {state.context && <ContextMeter use={state.context} />}
-            {!wide && (
-              <>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => setPanel("feed")}
-                  aria-label={unread > 0 ? `Feed, ${unread} new` : "Feed"}
-                >
-                  <span className="wide">Feed</span>
-                  <span className="narrow" aria-hidden="true">
-                    ◷
-                  </span>
-                  {unread > 0 && (
-                    <span className="badge" aria-hidden="true">
-                      {unread}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => setPanel("library")}
-                  aria-label="Library"
-                >
-                  <span className="wide">Library</span>
-                  <span className="narrow" aria-hidden="true">
-                    ▤
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={busy}
-                  onClick={openMain}
-                  aria-label="Main chat"
-                >
-                  <span className="wide">Main</span>
-                  <span className="narrow" aria-hidden="true">
-                    ⌂
-                  </span>
-                </button>
-              </>
-            )}
-            {here && (
+            {here && !empty && (
               <button
                 type="button"
                 className="ghost"
@@ -542,73 +576,14 @@ export function App({
               </button>
             )}
             {!wide && (
-              <>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => setPanel("ideas")}
-                  aria-label="Ideas"
-                >
-                  <span className="wide">Ideas</span>
-                  <span className="narrow" aria-hidden="true">
-                    ✦
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => setPanel("goals")}
-                  aria-label="Goals"
-                >
-                  <span className="wide">Goals</span>
-                  <span className="narrow" aria-hidden="true">
-                    ◎
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => setPanel("look")}
-                  aria-label="Appearance"
-                >
-                  <span className="wide">Look</span>
-                  <span className="narrow" aria-hidden="true">
-                    ◐
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => setAccountsOpen(true)}
-                  aria-label="Accounts"
-                >
-                  <span className="wide">Accounts</span>
-                  <span className="narrow" aria-hidden="true">
-                    ⚙
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={busy}
-                  onClick={() => leave(() => newChat({ temporary: true }))}
-                  aria-label="Temporary chat"
-                  title="Enzo won't remember it"
-                >
-                  <span className="wide">Temporary</span>
-                  <span className="narrow" aria-hidden="true">
-                    ◌
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={busy}
-                  onClick={() => leave(newChat)}
-                >
-                  New chat
-                </button>
-              </>
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy}
+                onClick={() => leave(newChat)}
+              >
+                New chat
+              </button>
             )}
           </div>
         </header>

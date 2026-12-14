@@ -37,6 +37,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
 import type { HomeClient } from "./Home.tsx";
+import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
 import type { BoardClient } from "./Workbench.tsx";
@@ -109,7 +110,16 @@ type Client = ChatClient &
   ImportClient &
   FeedClient &
   IdeasClient &
-  Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations" | "searchConversations"> &
+  Pick<
+    ChatsClient,
+    | "mainChat"
+    | "forkConversation"
+    | "conversations"
+    | "searchConversations"
+    | "renameConversation"
+    | "deleteConversation"
+    | "pinConversation"
+  > &
   HomeClient &
   BoardClient &
   VoiceClient &
@@ -280,6 +290,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     forkConversation: vi.fn(async () => ({ id: "forked", title: "Trip (fork)" })),
     conversations: vi.fn(async () => []),
     searchConversations: vi.fn(async () => ({ results: [], by_meaning: true })),
+    renameConversation: vi.fn(async () => {}),
+    deleteConversation: vi.fn(async () => {}),
+    pinConversation: vi.fn(async () => {}),
     // No brief here: an older gateway, or Google not connected (the front page leaves it out).
     brief: vi.fn(async () => {
       throw new Error("HTTP 503: the brief is not running");
@@ -752,7 +765,7 @@ describe("App", () => {
       },
     ];
     render(<App client={fakeClient({ brains, connections })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
@@ -764,7 +777,7 @@ describe("App", () => {
   it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
     const root = document.documentElement;
     render(<App client={fakeClient({})} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    fireEvent.click(await place("Look"));
     const panel = screen.getByRole("dialog", { name: "Appearance" });
     // Every theme is a preview in its own colours.
     const themes = within(panel).getByRole("group", { name: "Theme" });
@@ -875,7 +888,7 @@ describe("App", () => {
     render(<App client={fakeClient({ createConversation, keepConversation, uploadDocument })} />);
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
+    fireEvent.click(await place("Temporary chat"));
     expect(await screen.findByText(/Temporary chat: Enzo won't remember it/)).toBeDefined();
     expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1"); // the last ordinary chat
@@ -1241,7 +1254,7 @@ describe("About you (ADR 0061)", () => {
       return { ...shown, text, seen: "h1" };
     });
     render(<App client={fakeClient({ about, saveAbout })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "About you" });
     const box = await within(panel).findByLabelText<HTMLTextAreaElement>("About you");
     expect(box.value).toBe("Short answers.");
@@ -1313,7 +1326,7 @@ describe("Connectors (ADR 0062)", () => {
       return added;
     });
     render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1351,7 +1364,7 @@ describe("Connectors (ADR 0062)", () => {
     });
     const addConnector = vi.fn();
     render(<App client={fakeClient({ checkConnector, addConnector })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1426,7 +1439,7 @@ describe("Import memories (ADR 0064)", () => {
       skipped: ["line 2: Enzo already has this (#4)"],
     }));
     render(<App client={fakeClient({ readImport, saveImport })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+    fireEvent.click(await place("Accounts"));
     const panel = await screen.findByRole("region", { name: "Import memories" });
     await within(panel).findByText("List everything you remember about me");
     fireEvent.change(within(panel).getByLabelText("From"), { target: { value: "Claude" } });
