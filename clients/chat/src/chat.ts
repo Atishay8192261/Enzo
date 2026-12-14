@@ -499,6 +499,22 @@ const STOP_NOTICES: Record<string, string> = {
   cancelled: "Stopped.",
 };
 
+/**
+ * The items without the waiting line the latest pause added (none before the user's message),
+ * and what else that line carried (the paused part's usage, files, cards), to stay in the chat.
+ */
+function withoutWaiting(items: ChatItem[]): [ChatItem[], Partial<ChatItem>] {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (!item || item.role === "user") break;
+    if (item.role === "notice" && item.text === STOP_NOTICES.approval_pending) {
+      const { role: _role, text: _text, ...carried } = item;
+      return [[...items.slice(0, i), ...items.slice(i + 1)], carried];
+    }
+  }
+  return [items, {}];
+}
+
 export function reduce(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "connected": {
@@ -636,10 +652,15 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case "approval_decided": {
       // The card goes; a line in the chat keeps what the user decided (spec §15.4).
       const decided = state.approvals.find((a) => a.id === action.id);
+      const open = state.approvals.filter((a) => a.id !== action.id);
+      // Once no card is open, Enzo no longer waits: the pause's own line goes, and the line
+      // saying what the user decided takes what it carried.
+      const [before, carried] = open.length ? [state.items, {}] : withoutWaiting(state.items);
       const items: ChatItem[] = decided
         ? [
-            ...state.items,
+            ...before,
             {
+              ...carried,
               role: "notice",
               text:
                 action.session && decided.session
@@ -648,7 +669,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
             },
           ]
         : state.items;
-      return { ...state, items, approvals: state.approvals.filter((a) => a.id !== action.id) };
+      return { ...state, items, approvals: open };
     }
     case "scheduled":
       // Shown where the user is now: it is about them, whichever chat it was set in.
