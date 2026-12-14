@@ -522,11 +522,9 @@ describe("App", () => {
     expect(sessionStorage.getItem("enzo.update.handoff")).toBeNull(); // once
   });
 
-  it("says plainly when a file could not be saved", async () => {
-    const client = fakeClient({
-      file: vi.fn(async () => {
-        throw new GatewayError("notes/plan.md is not a file in your Enzo folder", 404);
-      }),
+  const madePlan = (file: () => Promise<Blob>) =>
+    fakeClient({
+      file: vi.fn(file),
       messages: async (): Promise<StoredMessage[]> => [
         { role: "user", parts: [{ type: "text", text: "write my plan" }] },
         {
@@ -544,10 +542,39 @@ describe("App", () => {
         },
       ],
     });
+
+  it("says plainly when a file could not be saved", async () => {
     localStorage.setItem("enzo.conversation", "c1");
-    render(<App client={client} />);
+    render(
+      <App
+        client={madePlan(async () => {
+          throw new GatewayError("/files/notes/plan.md failed: HTTP 500: disk error", 500);
+        })}
+      />,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Save plan.md" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't save plan.md");
+    expect(screen.getByRole("button", { name: "Save plan.md" })).toBeTruthy(); // try again
+  });
+
+  it("drops a file that is gone from the Enzo folder and says so", async () => {
+    // Deleted later in the chat, or by the user: a reopened chat no longer lists it either.
+    localStorage.setItem("enzo.conversation", "c1");
+    render(
+      <App
+        client={madePlan(async () => {
+          throw new GatewayError(
+            "/files/notes/plan.md failed: HTTP 404: notes/plan.md is not a file in your Enzo folder",
+            404,
+          );
+        })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Save plan.md" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "plan.md is no longer in your Enzo folder: it was moved or deleted.",
+    );
+    expect(screen.queryByRole("button", { name: "Save plan.md" })).toBeNull();
   });
 
   it("shows the exact action for approval and resumes after a yes", async () => {

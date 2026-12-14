@@ -1,5 +1,5 @@
 import { type FilesClient, fileSize } from "@enzo/chat";
-import type { DeliveredFile } from "@enzo/sdk";
+import { type DeliveredFile, GatewayError } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 
 /** Save a file from the Enzo folder through the gateway (with the token), as a download. */
@@ -20,12 +20,20 @@ export async function saveFile(client: FilesClient, path: string, name: string):
  */
 export function Files({ files, client }: { files: DeliveredFile[]; client: FilesClient }) {
   const [failed, setFailed] = useState<string | null>(null);
+  // Files found gone when saved: deleted later in the chat or by the user. A reopened chat no
+  // longer lists them either.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
 
   const save = async (file: DeliveredFile) => {
     setFailed(null);
     try {
       await saveFile(client, file.path, file.name);
     } catch (e: unknown) {
+      if (e instanceof GatewayError && e.status === 404) {
+        setGone((g) => new Set(g).add(file.path));
+        setFailed(`${file.name} is no longer in your Enzo folder: it was moved or deleted.`);
+        return;
+      }
       const why = e instanceof Error ? e.message : String(e);
       setFailed(`Couldn't save ${file.name}: ${why}`);
     }
@@ -34,26 +42,28 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
   return (
     <>
       <ul className="files" aria-label="Files">
-        {files.map((f) => (
-          <li key={f.path}>
-            {shows(f.media_type) && <Preview file={f} client={client} />}
-            <button
-              type="button"
-              className="file"
-              onClick={() => void save(f)}
-              aria-label={`Save ${f.name}`}
-              title={f.location}
-            >
-              <span className="file-icon" aria-hidden="true">
-                ⤓
-              </span>
-              <span className="file-name">{f.name}</span>
-              <small>
-                {fileSize(f.bytes)} · {f.location}
-              </small>
-            </button>
-          </li>
-        ))}
+        {files
+          .filter((f) => !gone.has(f.path))
+          .map((f) => (
+            <li key={f.path}>
+              {shows(f.media_type) && <Preview file={f} client={client} />}
+              <button
+                type="button"
+                className="file"
+                onClick={() => void save(f)}
+                aria-label={`Save ${f.name}`}
+                title={f.location}
+              >
+                <span className="file-icon" aria-hidden="true">
+                  ⤓
+                </span>
+                <span className="file-name">{f.name}</span>
+                <small>
+                  {fileSize(f.bytes)} · {f.location}
+                </small>
+              </button>
+            </li>
+          ))}
       </ul>
       {failed && (
         <p className="file-error" role="alert">
