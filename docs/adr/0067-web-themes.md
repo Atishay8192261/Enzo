@@ -7,17 +7,22 @@
 
 Atishay, 2026-12-07: the web app looked plain and generic ("ugly basic font"), and themes should be "more than just dark
 or light, with different tones". Before this the app had one light and one dark palette that followed the system, and
-the system font stack.
+the system font stack. Later that day he picked the glass "Wobble" logo and asked that the fonts and themes share its
+vibe ("bubbly n deformed ... with glass finish"): the first editorial set (Paper, Night, Newsreader, ...) was replaced
+by the glass look below before it shipped in a release.
 
 ## Decisions
 
-1. **Twelve themes in toned pairs, plus two automatic choices.** Light: Paper, Linen, Sage, Rose, Mist, Bone. Dark:
-   Plum, Night, Graphite, Forest, Ocean, Ink. Each is a tinted background, a surface, a second surface, text, a muted
-   text, a line and one accent (with its soft tint and the text on it). "Follow my system" picks Paper or Night;
-   "Follow the day" picks Paper by day, Plum from 17:00 and Night from 22:00 until 06:00, checked every minute.
-2. **Typefaces are chosen apart from the theme**, so any pair works: Editorial (Newsreader headlines, Instrument
-   Sans text), Modern (Geist, Geist Mono for details), Technical (Archivo, JetBrains Mono labels) and Soft (Fraunces
-   headlines, Hanken Grotesk text). A set also carries its corner radius and how labels are set (case, tracking).
+1. **Twelve glass themes, plus two automatic choices.** Each is a tint of coloured glass, like the logo. Light: Wobble
+   (pink to indigo, the logo's own), Lagoon, Mint, Peach, Lime, Lilac. Dark: Galaxy, Abyss, Aurora, Ember, Grape, Onyx.
+   Each is a tinted background, a surface, a second surface, text, a muted text, a line, two accents (a gradient's two
+   ends, with the soft tint and the text on them) and three glows (`--blob-1..3`). "Follow my system" picks Wobble or
+   Galaxy; "Follow the day" picks Wobble by day, Grape from 17:00 and Galaxy from 22:00 until 06:00, checked every
+   minute. A choice saved under a retired name (Paper, Editorial, ...) falls back to the default.
+2. **Typefaces are chosen apart from the theme**, so any pair works, and all are round and soft like the blob:
+   Bubble (Fredoka headlines, Nunito text; the default), Puffy (DynaPuff headlines, Nunito), Jelly (Baloo 2
+   headlines, Rubik) and Orbit (wide Unbounded headlines, Rubik). Code is Recursive with its Mono and Casual axes on
+   (`--mono-axes`): monospaced but rounded. A set also carries its corner radius.
 3. **CSS tokens, nothing else.** Themes are `[data-theme]` blocks and typeface sets `[data-type]` blocks in
    `clients/web/src/themes.css`; `App.css` only reads tokens. The swatches and typeface cards in the panel are drawn
    by setting the same attributes on the preview itself, so a preview can never drift from the real theme.
@@ -25,12 +30,15 @@ the system font stack.
    nothing is fetched from Google or any other host at run time, so the gateway works offline and no third party
    sees a request.
 5. **Readable by test, not by eye.** `appearance.test.ts` reads `themes.css` and checks WCAG contrast of at least
-   4.5:1 for text, muted text and accent on every surface they meet, the text on the accent, and that each theme's
-   `color-scheme` matches its tone (form controls and scrollbars follow). It caught Bone's first accent (4.45:1).
+   4.5:1 for text, muted text and accent on every surface they meet, the text on both accents (a button's gradient
+   ends), the second accent on the page (the welcome headline's gradient), text and muted text on each glow at full
+   strength (the worst case: on the page a glow fades into `--bg`), and that each theme's `color-scheme` matches its
+   tone (form controls and scrollbars follow). It caught Bone's first accent (4.45:1), and Abyss's and Aurora's first
+   glows (muted text at 3.7–4.5:1).
 6. **Dark and light follow the theme, never the system.** `apply` also sets `data-tone`; the brands' own sign-in
    buttons key on it, and a test refuses any `prefers-color-scheme` rule in `App.css`. Words on an error fill (the
    voice note's timer) use `--on-error`, contrast-checked like the rest.
-7. **The header never hides a button.** Words turn into marks below 960 px (1100 px for Technical's wider capitals),
+7. **The header never hides a button.** Words turn into marks below 960 px,
    and if the row still does not fit (a phone, Back and a badge) it scrolls sideways: the first item's auto margin
    right-aligns it, where `justify-content: flex-end` pushed overflow off the left edge, out of reach. Checked live
    in Playwright for every typeface set from 360 to 1280 px.
@@ -45,15 +53,24 @@ the system font stack.
    live in the SVG and not in `themes.css`. `docs/assets/enzo.svg` is the same file for the README;
    `docs/assets/enzo-flat.svg` is the one-colour version for print and small single-colour uses.
 
+10. **Glass, in CSS only.** The page shows the three glows as fixed radial gradients over `--bg`; surfaces are
+    `--glass` (the surface at 58–62%) with `backdrop-filter: blur() saturate()`, a white `--rim` border and a `--shine`
+    highlight along the top; primary buttons and Send are the accent-to-accent-2 gradient with a top highlight; buttons
+    are pills. The welcome screen shows the logo, large, drifting slowly (off under `prefers-reduced-motion`). No
+    images or canvas: the glass is the browser's own blur, so it follows any theme for free.
+
 ## Consequences
 
 - A new colour anywhere in the app must be a token, defined for every theme, or the contrast test cannot see it.
 - Vitest cannot read CSS through `?raw` or `new URL(…, import.meta.url)`: the test reads the file with `fs` from
   `process.cwd()`.
-- Bundled fonts add 30 `woff2` files (780 KB) to the web build; a browser loads only the subsets and faces the
-  chosen set uses.
+- Bundled fonts add 28 `woff2` files to the web build; a browser loads only the subsets and faces the chosen set uses.
+  Recursive's all-axes file is the largest (305 KB, Latin); it loads only when a reply shows code, from the user's own
+  machine.
+- `backdrop-filter` costs GPU time on every frame that scrolls under glass; checked smooth in Chromium, to be checked on
+  the laptop (Safari and Chrome on macOS).
 
 ## Not done (yet)
 
 - The terminal app keeps the terminal's own colours.
-- The new home page ("Morning edition") and the three-pane chat layout come next, on these tokens.
+- The new home page and the three-pane chat layout ("Workbench") come next, on these tokens and in the glass look.
