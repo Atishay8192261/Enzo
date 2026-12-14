@@ -167,6 +167,68 @@ describe("chat reducer", () => {
     expect(s.approvals).toEqual([]);
   });
 
+  it("drops the waiting line once the last open card is answered", () => {
+    const card = (id: string, summary: string) => ({
+      id,
+      tool: "delete_file",
+      arguments: {},
+      summary,
+      detail: null,
+      privacy: [],
+    });
+    const waiting: ChatState = {
+      ...initialState,
+      status: "ready",
+      items: [
+        { role: "user", text: "delete both" },
+        { role: "notice", text: "Waiting for your approval." },
+      ],
+      approvals: [card("a1", "Delete a.md"), card("a2", "Delete b.md")],
+    };
+    const usage = { usage: { ...NO_USAGE, calls: 1, cost_usd: 0.0005 }, totalMs: 1000 };
+    const paused = waiting.items[1];
+    if (paused) waiting.items[1] = { ...paused, stats: usage };
+    let s = reduce(waiting, { type: "approval_decided", id: "a1", approved: true });
+    // One card is still open: Enzo still waits.
+    expect(plain(s.items).map((i) => i.text)).toEqual([
+      "delete both",
+      "Waiting for your approval.",
+      "Approved: Delete a.md",
+    ]);
+    s = reduce(s, { type: "approval_decided", id: "a2", approved: false });
+    expect(plain(s.items).map((i) => i.text)).toEqual([
+      "delete both",
+      "Approved: Delete a.md",
+      "Declined: Delete b.md",
+    ]);
+    // The paused part's usage stays in the chat, on the line that ends the pause.
+    expect(s.items.at(-1)?.stats).toEqual(usage);
+    expect(s.items.at(-2)?.stats).toBeUndefined();
+  });
+
+  it("keeps a waiting line from an earlier turn's own words", () => {
+    // Only the notice this pause added goes: one before the user's latest message stays.
+    const s = reduce(
+      {
+        ...initialState,
+        status: "ready",
+        items: [
+          { role: "notice", text: "Waiting for your approval." },
+          { role: "user", text: "and this?" },
+        ],
+        approvals: [
+          { id: "a1", tool: "x", arguments: {}, summary: "Do x", detail: null, privacy: [] },
+        ],
+      },
+      { type: "approval_decided", id: "a1", approved: true },
+    );
+    expect(plain(s.items).map((i) => i.text)).toEqual([
+      "Waiting for your approval.",
+      "and this?",
+      "Approved: Do x",
+    ]);
+  });
+
   it("a reopened chat shows its open approval and a reply still running (#39, #46)", () => {
     const card = {
       id: "a1",
