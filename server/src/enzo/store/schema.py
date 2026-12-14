@@ -826,8 +826,15 @@ class ChunkRow(Base):
     #: pgvector was off has no such column yet (``enzo.store.vectors``).
     embedding: Mapped[Any] = mapped_column(VECTOR(), nullable=True, deferred=True)
     created_at: Mapped[datetime] = _created_at()
+    #: The words searched: a past exchange's "User:" / "Enzo:" labels are not anyone's words
+    #: (migration 0032).
     search: Mapped[Any] = mapped_column(
-        TSVECTOR, Computed("to_tsvector('english', text)", persisted=True)
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english', CASE WHEN source = 'turn' "
+            "THEN regexp_replace(text, '^(User|Scheduled task|Enzo): ', '', 'gn') ELSE text END)",
+            persisted=True,
+        ),
     )
 
 

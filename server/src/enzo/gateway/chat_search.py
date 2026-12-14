@@ -17,7 +17,6 @@ from enzo.gateway.conversations import ServiceDep
 
 #: The longest line shown for a result, in characters.
 LINE_CHARS = 160
-_WORD = re.compile(r"\w{3,}")
 _SPEAKERS = (("User: ", "You: "), ("Scheduled task: ", "Scheduled task: "), ("Enzo: ", "Enzo: "))
 
 
@@ -36,10 +35,9 @@ class ChatSearchOut(BaseModel):
     by_meaning: bool
 
 
-def matching_line(text: str, query: str) -> str:
-    """The first line of a turn that holds a word of the question (its first line when only the
-    meaning matched), cut to ``LINE_CHARS`` around that word, who said it kept in front."""
-    words = [w.casefold() for w in _WORD.findall(query)]
+def said_lines(text: str) -> list[tuple[str, str]]:
+    """A stored exchange as (who said it, the line): "You: ", "Enzo: " or "Scheduled task: ",
+    carried onto the lines after it."""
     said: list[tuple[str, str]] = []
     speaker = ""
     for raw in text.splitlines():
@@ -50,11 +48,21 @@ def matching_line(text: str, query: str) -> str:
                 break
         if line:
             said.append((speaker, line))
-    for who, line in said:
-        at = min((p for w in words if (p := line.casefold().find(w)) >= 0), default=-1)
-        if at >= 0:
-            return who + _around(line, at)
-    return said[0][0] + _around(said[0][1], 0) if said else ""
+    return said
+
+
+def matching_line(said: list[tuple[str, str]], word: tuple[int, str] | None) -> str:
+    """The line holding the word search matched (the first line when only the meaning matched),
+    cut to ``LINE_CHARS`` around that word, who said it kept in front."""
+    if not said:
+        return ""
+    n, at = 0, 0
+    if word is not None:
+        n, written = word
+        found = re.search(rf"(?<!\w){re.escape(written)}(?!\w)", said[n][1])
+        at = found.start() if found else 0
+    who, line = said[n]
+    return who + _around(line, at)
 
 
 def _around(line: str, at: int) -> str:
@@ -78,19 +86,20 @@ def search_routes(auth: params.Depends) -> APIRouter:
         index = s.index
         if index is None or not q.strip():
             return ChatSearchOut(results=[], by_meaning=False)
-        hits = await index.chats(q, limit=limit)
-        return ChatSearchOut(
-            results=[
+        results = []
+        for h in await index.chats(q, limit=limit):
+            if h.conversation_id is None:
+                continue
+            said = said_lines(h.text)
+            word = await index.first_word([line for _, line in said], q)
+            results.append(
                 ChatFound(
                     id=h.conversation_id,
                     title=h.chat,
                     when=h.happened_at,
-                    line=matching_line(h.text, q),
+                    line=matching_line(said, word),
                 )
-                for h in hits
-                if h.conversation_id is not None
-            ],
-            by_meaning=index.by_meaning,
-        )
+            )
+        return ChatSearchOut(results=results, by_meaning=index.by_meaning)
 
     return router

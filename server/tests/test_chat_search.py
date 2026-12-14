@@ -12,9 +12,10 @@ from enzo.agent.service import ConversationService
 from enzo.brain import Message
 from enzo.brain.router import Router
 from enzo.context import conversation_var
-from enzo.gateway.chat_search import LINE_CHARS, matching_line
+from enzo.gateway.chat_search import LINE_CHARS, matching_line, said_lines
 from enzo.memory import Memory
 from enzo.semantic import Off, SemanticIndex
+from enzo.semantic.index import CANDIDATES
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.stored import OutputStore
@@ -192,28 +193,101 @@ async def test_a_blank_or_missing_question_finds_nothing(
         assert (await c.get("/conversations/search", params={"q": "x" * 301})).status_code == 422
 
 
-def test_the_line_is_the_first_that_holds_a_word_with_who_said_it() -> None:
-    text = "User: Where did we eat?\nEnzo: At Tasca do Chico.\nIt had fado on Fridays."
-    assert matching_line(text, "fado night") == "Enzo: It had fado on Fridays."
-    assert matching_line(text, "TASCA") == "Enzo: At Tasca do Chico."
-    assert matching_line(text, "nothing like it") == "You: Where did we eat?"
-    assert matching_line("Scheduled task: water the plants", "plants") == (
-        "Scheduled task: water the plants"
-    )
-    assert matching_line("a piece cut from the middle", "middle") == "a piece cut from the middle"
-    assert matching_line("", "x") == ""
-    # The word opens a later line.
-    assert matching_line("User: Plans?\nEnzo: Fado tonight.", "fado") == "Enzo: Fado tonight."
+def test_who_said_each_line_is_carried_onto_the_lines_after_it() -> None:
+    text = "User: Where did we eat?\nEnzo: At Tasca do Chico.\nIt had   fado on Fridays.\n\n"
+    assert said_lines(text) == [
+        ("You: ", "Where did we eat?"),
+        ("Enzo: ", "At Tasca do Chico."),
+        ("Enzo: ", "It had fado on Fridays."),
+    ]
+    assert said_lines("Scheduled task: water the plants") == [
+        ("Scheduled task: ", "water the plants")
+    ]
+    assert said_lines("a piece cut from the middle") == [("", "a piece cut from the middle")]
+    assert said_lines("") == []
+
+
+def test_the_line_shown_is_the_one_holding_the_word() -> None:
+    said = said_lines("User: Where did we eat?\nEnzo: At Tasca do Chico.\nIt had fado.")
+    assert matching_line(said, (2, "fado")) == "Enzo: It had fado."
+    assert matching_line(said, None) == "You: Where did we eat?"  # found by meaning
+    assert matching_line([], None) == ""
 
 
 def test_a_long_line_is_cut_around_the_word() -> None:
     w = word()
-    long = "Enzo: " + "filler " * 60 + w + " tail " * 60
-    line = matching_line(long, w)
+    long = said_lines("Enzo: train " + "filler " * 60 + w + " tail " * 60)
+    line = matching_line(long, (0, w))
     assert line.startswith("Enzo: …")
     assert line.endswith("…")
     assert w in line
     assert len(line) <= len("Enzo: ") + LINE_CHARS + 1
-    start = matching_line("User: " + w + " rest" * 80, w)
+    # The word itself, never the same letters inside another word earlier on.
+    assert matching_line(said_lines("Enzo: train " + "x " * 100 + "rain"), (0, "rain")).startswith(
+        "Enzo: …"
+    )
+    start = matching_line(said_lines("User: " + w + " rest" * 80), (0, w))
     assert start.startswith(f"You: {w}")
     assert start.endswith("…")
+
+
+async def test_a_busy_chat_never_hides_another_that_matches(store: Store) -> None:
+    """Candidates are pieces, not chats: one chat's many matching exchanges must not fill the
+    pool and push an older chat that says it once out of the results."""
+    w = word()
+    older = await said(store, f"{w} once, long ago")
+    busy = await store.create_conversation("main", "Busy", None)
+    for n in range(CANDIDATES + 1):
+        await store.save_turn(
+            busy, messages=[Message.user(f"{w} again {n}"), Message.assistant("Ok.")]
+        )
+    words_only = SemanticIndex(store.engine, Off())
+    async with client(svc(store, words_only)) as c:
+        found = await search(c, w)
+    assert [r["id"] for r in found["results"]] == [str(busy), str(older)]
+
+
+async def test_a_busy_chat_never_hides_another_by_meaning(
+    store: Store, index: SemanticIndex
+) -> None:
+    busy = await store.create_conversation("main", "Packing", None)
+    for _ in range(CANDIDATES + 1):
+        await store.save_turn(busy, messages=[Message.user("Trip?"), Message.assistant(PACKING)])
+    # Nearly the same meaning (two words more), so it sorts after every piece of the busy chat.
+    later = await said(store, "Trip?", PACKING + " Rain or shine.")
+    await index.sync()
+    async with client(svc(store, index)) as c:
+        ids = {r["id"] for r in (await search(c, ASKED))["results"]}
+    assert {str(busy), str(later)} <= ids
+
+
+async def test_the_line_shown_matches_the_words_as_search_does(store: Store) -> None:
+    """The preview uses the same stemmed words as the search: "pastries" is "pastry", and
+    "rain" is never the "rain" inside "train"."""
+    words_only = SemanticIndex(store.engine, Off())
+    w = word()
+    await said(store, "How was breakfast?", f"I tried a pastry {w}.")
+    await said(store, "The train was late", f"Then the rain came {w}.")
+    async with client(svc(store, words_only)) as c:
+        lines = {r["line"] for r in (await search(c, f"{w} pastries"))["results"]}
+        assert lines == {f"Enzo: I tried a pastry {w}.", f"Enzo: Then the rain came {w}."}
+        lines = {r["line"] for r in (await search(c, f"{w} rain"))["results"]}
+        assert f"Enzo: Then the rain came {w}." in lines
+        assert "You: The train was late" not in lines
+
+
+async def test_who_said_it_is_never_a_word_that_matches(store: Store) -> None:
+    """The "User:" and "Enzo:" in front of each exchange are Enzo's labels, not anyone's words."""
+    w = word()
+    bike = await said(store, f"Where is my bike {w}?", "In the garage.")
+    manual = await said(store, f"Find the user manual {w}", "It is in the drawer.")
+    words_only = SemanticIndex(store.engine, Off())
+    async with client(svc(store, words_only)) as c:
+        assert [r["id"] for r in (await search(c, f"user {w}"))["results"]] == [
+            str(manual),
+            str(bike),
+        ]
+        ids = {r["id"] for r in (await search(c, "user"))["results"]}
+        assert str(manual) in ids
+        assert str(bike) not in ids
+        assert str(bike) not in {r["id"] for r in (await search(c, "enzo"))["results"]}
