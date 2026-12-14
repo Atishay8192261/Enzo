@@ -17,7 +17,7 @@ from enzo.context import turn_var
 from enzo.gateway.projects import project_routes
 from enzo.store.repository import Store
 from enzo.tools.registry import Tool, ToolRegistry
-from enzo.tools.stored import OutputStore
+from enzo.tools.stored import IDS, OutputStore
 from tests.coding.test_tools import repo, sh, tools
 
 __all__ = ["repo", "tools"]  # the fixtures, shared with the code step tests
@@ -249,6 +249,7 @@ async def test_a_long_result_is_shortened_but_its_notes_stay_whole(
     assert "rule 299: keep it tidy" in fits
     assert "x_399 = 399" in fits
     assert "read_stored_output" not in fits
+    assert not (tmp_path / "stored").exists()  # nothing was cut, so nothing was stored
     # ~34K of code is shortened with a pointer; the notes still stay whole.
     cut = await read("turn-cut", 900)
     assert "rule 299: keep it tidy" in cut
@@ -256,3 +257,9 @@ async def test_a_long_result_is_shortened_but_its_notes_stay_whole(
     assert "x_899 = 899" not in cut
     assert "read_stored_output" in cut
     assert cut.count("<untrusted-data ") == 2  # the notes and the code, each fenced
+    # One stored text, holding both: a pointer to it (after retirement too) keeps the notes.
+    (stored,) = set(IDS.findall(cut))
+    assert [p.stem for p in (tmp_path / "stored").rglob("*.txt")] == [stored]
+    whole = outputs.text(stored)
+    assert "rule 299: keep it tidy" in whole
+    assert "x_899 = 899" in whole

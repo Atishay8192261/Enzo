@@ -113,11 +113,27 @@ class OutputStore:
             text, source="a long message the user pasted", untrusted=False, tail=self.excerpt_chars
         )
 
-    def shorten_result(self, content: str, *, source: str, untrusted: bool) -> str | None:
-        """For the tool registry: a result too long for the context, shortened; else None."""
-        if len(content) <= self.tool_inline_chars:
+    def shorten_result(
+        self, content: str, *, source: str, untrusted: bool, whole: str = ""
+    ) -> str | None:
+        """For the tool registry: a result too long for the context, shortened; else None.
+        ``whole``: a bounded part of the result (a project's notes) that stays in full before
+        ``content``; the stored text is both, so a pointer to it never loses that part."""
+        if not whole:
+            if len(content) <= self.tool_inline_chars:
+                return None
+            return self.shorten(content, source=source, untrusted=untrusted)
+        if len(whole) + 1 + len(content) <= self.tool_inline_chars:
             return None
-        return self.shorten(content, source=source, untrusted=untrusted)
+
+        def wrap(text: str) -> str:
+            return fence(text, source=source) if untrusted else text
+
+        if len(content) <= self.tool_inline_chars:  # the rest fits on its own: nothing is cut
+            return f"{wrap(whole)}\n{wrap(content)}"
+        stored = self.keep(f"{whole}\n{content}", source=source, untrusted=untrusted)
+        start = content[: self.excerpt_chars]
+        return f"{wrap(whole)}\n{wrap(start)}\n{pointer(stored, len(whole) + 1 + len(start))}"
 
     def copy_chat(self, chat: uuid.UUID, to: uuid.UUID, ids: set[str]) -> None:
         """A forked chat gets the texts its kept messages point to (EZ-13), and no others:
