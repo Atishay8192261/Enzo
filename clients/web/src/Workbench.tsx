@@ -31,6 +31,10 @@ export function useWide(): boolean {
 
 /** How many chats the rail shows at first, and how many more each "Show more" adds. */
 export const CHATS_PAGE = 50;
+/** The most chats the gateway lists in one call (`MAX_LISTED`): older ones are found by search. */
+export const CHATS_MOST = 500;
+/** The longest search the gateway takes, in characters. */
+export const SEARCH_MOST = 300;
 
 /** The user's chats: the main one first, then the most recently active (ADR 0059), up to
  * `limit`. Read again whenever `version` changes (a reply ended, another chat opened). */
@@ -117,8 +121,11 @@ export function chatName(
 export const SEARCH_WAIT_MS = 250;
 
 /** The user's search of their chats (EZ-10): null while the box is empty. */
+/** A search's results, or `failed` when the gateway could not run it (never "no match"). */
+type Found = ChatSearch & { failed?: boolean };
+
 function useChatSearch(search: (q: string) => Promise<ChatSearch>, q: string) {
-  const [found, setFound] = useState<ChatSearch | null>(null);
+  const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
     const words = q.trim();
     if (!words) {
@@ -129,7 +136,7 @@ function useChatSearch(search: (q: string) => Promise<ChatSearch>, q: string) {
     const timer = setTimeout(() => {
       search(words).then(
         (result) => live && setFound(result),
-        () => live && setFound({ results: [], by_meaning: false }),
+        () => live && setFound({ results: [], by_meaning: false, failed: true }),
       );
     }, SEARCH_WAIT_MS);
     return () => {
@@ -298,6 +305,7 @@ export function Rail({
   busy,
   places,
   more,
+  capped = false,
   onMore,
   onOpen,
   onNew,
@@ -315,6 +323,8 @@ export function Rail({
   places: Place[];
   /** Older chats exist beyond those listed. */
   more: boolean;
+  /** The list holds as many chats as one call gives: older ones are reached by search. */
+  capped?: boolean;
   onMore: () => void;
   onOpen: (id: string) => void;
   onNew: () => void;
@@ -366,6 +376,7 @@ export function Rail({
         placeholder="Search chats"
         aria-label="Search chats"
         value={q}
+        maxLength={SEARCH_MOST}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => e.key === "Escape" && setQ("")}
       />
@@ -392,7 +403,12 @@ export function Rail({
               ))}
             </ul>
           )}
-          {found && found.results.length === 0 && (
+          {found?.failed && (
+            <p className="muted rail-none" role="alert">
+              Search didn't work. Try again.
+            </p>
+          )}
+          {found && !found.failed && found.results.length === 0 && (
             <p className="muted rail-none">
               No chat matches.
               {!found.by_meaning && " Searched by words only: search by meaning is off."}
@@ -437,6 +453,7 @@ export function Rail({
               Show more chats
             </button>
           )}
+          {capped && <p className="muted rail-none">Older chats: search finds them.</p>}
         </div>
       )}
       <ul className="places" aria-label="Places">
