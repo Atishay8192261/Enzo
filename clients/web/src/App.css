@@ -76,8 +76,19 @@ a {
   font-size: 23px;
   line-height: 1;
 }
-.mark,
+/* The glass mark (public/enzo.svg): the header and each Enzo reply. */
+.logo,
 .avatar {
+  display: block;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.logo {
+  width: 34px;
+  height: 34px;
+}
+.mark {
   display: inline-grid;
   place-items: center;
   width: 28px;
