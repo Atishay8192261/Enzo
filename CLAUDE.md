@@ -95,6 +95,8 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
 - Commits: one line, Conventional Commits, e.g. `feat(brain): add provider fallback with single retry`.
+- Commit identity: Atishay Jain (`Atishay8192261`), or Enzo using its own authenticated GitHub identity for work it performed. Disable automatic Claude attribution and omit Claude, Codex, and other AI co-author trailers.
+- Cloud and laptop agents claim work and post verification evidence in [the shared handoff](https://github.com/Atishay8192261/Enzo/issues/129).
 - Every change lands through a PR that fills `.github/pull_request_template.md`. CI must be green.
 - Merge method: rebase-merge. Delete the branch after merge.
 - Standing permission from Atishay: merge your own PRs once CI is green.
@@ -529,6 +531,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Export (`enzo.agent.export`, ADR 0069): pure `chat_markdown` over the stored chat; only a user message's first part is
   their words (the context part and notes follow it). `POST /conversations/{id}/export` saves into `Exports/` and the
   Library (not for a temporary chat). CLI/web fakes need `exportConversation`.
+- Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
+  the parts are differences of estimates so they add up exactly. A stand-in OpenAI server must answer
+  `/responses/input_tokens` with JSON: near a limit the adapter asks for an exact count.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -722,4 +727,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   "follow the day", four typeface sets chosen apart, bundled fonts, contrast checked by test; web Look panel.
 - [x] Export a chat (EZ-03, ADR 0069): `/export` and web **Export** save the chat as Markdown in `~/Enzo/Exports` and the
   Library (steps, approvals, files, cards in order; never the context part or tool data; keys redacted).
+- [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
+  `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
 - Then continue in the order of the spec §17 checklist.

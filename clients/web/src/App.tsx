@@ -7,6 +7,7 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ContextClient,
   type ConversationMemory,
   canSeeImages,
   computerSign,
@@ -49,6 +50,7 @@ import { AppearancePanel, useAppearance } from "./Appearance.tsx";
 import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
 import { Connectors } from "./Connectors.tsx";
+import { ContextMeter } from "./ContextMeter.tsx";
 import { Feed } from "./Feed.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
@@ -165,6 +167,7 @@ export function App({
     ConnectorsClient &
     ImportClient &
     SpendingClient &
+    ContextClient &
     FeedClient &
     IdeasClient &
     Pick<ChatsClient, "mainChat" | "forkConversation" | "exportConversation"> &
@@ -431,6 +434,7 @@ export function App({
             disabled={busy}
             onChange={(choice) => void chooseBrain(choice)}
           />
+          {state.context && <ContextMeter use={state.context} />}
           <button
             type="button"
             className="ghost"

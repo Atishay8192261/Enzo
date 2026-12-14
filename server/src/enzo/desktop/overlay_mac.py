@@ -10,8 +10,8 @@ import json
 import threading
 from typing import IO, Any
 
-import AppKit  # type: ignore[import-not-found]
-from PyObjCTools import AppHelper  # type: ignore[import-not-found]
+import AppKit
+from PyObjCTools import AppHelper
 
 #: The ring's width, and its gap to the element.
 THICK, GAP = 3.0, 4.0
