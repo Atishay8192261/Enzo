@@ -531,6 +531,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
   the parts are differences of estimates so they add up exactly. A stand-in OpenAI server must answer
   `/responses/input_tokens` with JSON: near a limit the adapter asks for an exact count.
+- Logo (ADR 0067 #9): `clients/web/public/enzo.svg` (glass, own colours on every theme); `docs/assets/` holds the README copy
+  (keep it identical) and a flat one-colour version. The terminal keeps its block wordmark.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
