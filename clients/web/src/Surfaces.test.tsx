@@ -1442,8 +1442,29 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     text: "",
     conversation_id: "c-work",
     chat_title: "Work",
+    chat_id: "c-run",
     needs_you: true,
   };
+  /** The run's own chat still holds its card ("c-run"); every other chat holds none. */
+  const asking = (id: string) => ({
+    id,
+    kind: "main" as const,
+    title: null,
+    brain: null,
+    pending_approvals:
+      id === "c-run"
+        ? [
+            {
+              id: "appr_1",
+              tool: "send_email",
+              summary: "Send the invoices",
+              detail: null,
+              arguments: {},
+              privacy: [],
+            },
+          ]
+        : [],
+  });
   const day = {
     brief: vi.fn(async () => ({ headline: "Mon 7 Dec: 3 events.", text: "- **10:30** Review" })),
     feed: vi.fn(async () => ({ items: [needs, away], unread: 2, seen_at: null })),
@@ -1491,17 +1512,15 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
   };
 
   it("shows the day: the brief, what waits, what happened, what's next and the desk", async () => {
-    const conversation = vi.fn(async (id: string) => ({
-      id,
-      kind: "main" as const,
-      title: null,
-      brain: null,
-    }));
+    const conversation = vi.fn(async (id: string) => asking(id));
     const feedSeen = vi.fn(async () => ({ items: [], unread: 0, seen_at: null }));
     render(<App client={client({ ...day, conversation, feedSeen })} />);
     const brief = await screen.findByRole("region", { name: "Your brief" });
     expect(within(brief).getByText("Mon 7 Dec: 3 events.")).toBeTruthy();
-    const waits = screen.getByRole("region", { name: "Waiting on you" });
+    // Across the page, and never the class that hides words on a narrow screen.
+    expect(brief.classList.contains("full")).toBe(true);
+    expect(brief.classList.contains("wide")).toBe(false);
+    const waits = await screen.findByRole("region", { name: "Waiting on you" });
     expect(waits.textContent).toContain("Send the invoices");
     expect(waits.textContent).not.toContain("Water the plants");
     const meanwhile = screen.getByRole("region", { name: "While you were away" });
@@ -1513,13 +1532,34 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     );
     const desk = await screen.findByRole("region", { name: "On your desk" });
     expect(desk.textContent).toContain("Renew my passport · 1 of 2 steps · by Tue 15 Dec 2026");
-    // An idea goes into the message box, to read and send; nothing is sent.
+    // An idea goes into the message box, to read and send; nothing is sent, nothing typed is lost.
+    const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
     fireEvent.click(within(desk).getByRole("button", { name: "Learn the cello" }));
-    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("Learn the cello");
+    expect(box.value).toBe("Learn the cello");
+    fireEvent.change(box, { target: { value: "Remind me to call mum" } });
+    fireEvent.click(within(desk).getByRole("button", { name: "Learn the cello" }));
+    expect(box.value).toBe("Remind me to call mum\n\nLearn the cello");
     // Looking at the front page is not looking at the feed: nothing is marked seen.
     expect(feedSeen).not.toHaveBeenCalled();
     fireEvent.click(within(meanwhile).getByRole("button", { name: "Reminder: Water the plants" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
+  });
+
+  it("puts under Waiting on you only what still waits, and opens the chat with its card", async () => {
+    const conversation = vi.fn(async (id: string) => asking(id));
+    const answered = { ...needs, text: "", task: "Pay the plumber", chat_id: "c-paid", at: at(30) };
+    const feed = vi.fn(async () => ({ items: [needs, answered], unread: 0, seen_at: null }));
+    render(<App client={client({ ...day, feed, conversation })} />);
+    const waits = await screen.findByRole("region", { name: "Waiting on you" });
+    expect(waits.textContent).toContain("Send the invoices");
+    expect(waits.textContent).not.toContain("Pay the plumber");
+    // Answered: it is history now.
+    const meanwhile = screen.getByRole("region", { name: "While you were away" });
+    expect(meanwhile.textContent).toContain("Pay the plumber");
+    conversation.mockClear();
+    fireEvent.click(within(waits).getByRole("button", { name: /Send the invoices/ }));
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-run"));
+    expect(conversation).not.toHaveBeenCalledWith("c-work");
   });
 
   it("leaves out a part that fails or is empty, and never shows over a conversation", async () => {
@@ -1593,6 +1633,32 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(within(rail).getByRole("button", { name: /Trip to Lisbon/ }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+  });
+
+  it("lists a file edited in a later reply once on the board", async () => {
+    wide(true);
+    const plan = (bytes: number) => ({
+      path: "Trips/plan.md",
+      name: "plan.md",
+      location: "~/Enzo/Trips/plan.md",
+      bytes,
+      media_type: "text/markdown",
+    });
+    let n = 0;
+    const send = vi.fn(() => {
+      n += 1;
+      return events({ ...DONE, text: `Version ${n}.`, files: [plan(n * 100)] });
+    });
+    render(<App client={client({ send })} />);
+    const board = await screen.findByRole("complementary", { name: "This chat" });
+    for (const words of ["make a plan", "revise it"]) {
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: words } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText(`Version ${n}.`)).toBeTruthy();
+    }
+    // Each reply keeps its own card in the chat; the board has the file once.
+    expect(screen.getAllByRole("button", { name: "Save plan.md" }).length).toBeGreaterThan(1);
+    expect(within(board).getAllByRole("button", { name: "Save plan.md" })).toHaveLength(1);
   });
 
   it("shows on the right what waits in this chat, what runs and the files it made", async () => {

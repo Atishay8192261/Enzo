@@ -413,6 +413,12 @@ export function App({
     composer.current?.focus();
   };
 
+  /** An idea from the front page joins what the user was writing; nothing typed is lost. */
+  const write = (idea: string) => {
+    setText((draft) => (draft.trim() ? `${draft.trimEnd()}\n\n${idea}` : idea));
+    composer.current?.focus();
+  };
+
   return (
     <div className={wide ? "app workbench" : "app"}>
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
@@ -679,7 +685,7 @@ export function App({
                 <FrontPage
                   client={client}
                   onOpenChat={(id) => leave(() => openChat(id))}
-                  onWrite={suggest}
+                  onWrite={write}
                 />
               )}
               {nothingConnected ? (
@@ -985,7 +991,12 @@ export function App({
           client={client}
           chat={state.conversationId}
           waiting={state.approvals.length}
-          files={state.items.flatMap((item) => item.files ?? [])}
+          files={[
+            // A file edited again is one row, with what its latest reply said about it.
+            ...new Map(
+              state.items.flatMap((item) => item.files ?? []).map((f) => [f.path, f]),
+            ).values(),
+          ]}
           version={state.items.length + state.approvals.length}
           onShowWaiting={() =>
             document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" })

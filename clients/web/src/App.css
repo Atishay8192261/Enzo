@@ -1955,7 +1955,7 @@ fieldset.confirm {
     var(--shadow);
   min-width: 0;
 }
-.story.wide {
+.story.full {
   grid-column: 1 / -1;
 }
 .story.warn {
@@ -2136,7 +2136,7 @@ fieldset.confirm {
   display: grid;
   gap: 8px;
 }
-.board .tile > ul > li {
+.board .tile > ul:not(.files) > li {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) auto;
   gap: 8px;
