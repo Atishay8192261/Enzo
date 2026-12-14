@@ -555,6 +555,16 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`groupChats`), each row's ⋯ menu renames, pins, deletes. Below 1100 px the same `Rail` is a drawer behind ☰: tests
   reach places with `places.testing.ts` `place(name)`. Playwright names match substrings: pass `exact: true`. The
   drawer is modal (`.stage` `inert`); jsdom has no `inert` property, so tests check the attribute.
+- Quiet hours (`enzo.quiet`, ADR 0071): runners that report on their own get `QuietHours.gate()`; the reminder
+  `Runner` keeps the plain notifier. The zone is the newest typed message's (`typed_zone`), else the computer's.
+  The count of what waited lives in `quiet.json`; the worker's `next_due` keeps an idle gateway up for the note.
+  Await the zone before reading `quiet.json`, never between its read and write. Pick DST ends on the UTC timeline
+  (both folds). `launcher.release` probes with the gateway token (`_probe_headers`, only to `listener_is_mine`).
+  It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
+  computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
+  one made outside a chat (a script) never shows in the Feed.
+- Zone databases differ: this cloud container's has no alias files (`Eire`, `US/Eastern`), CI's Ubuntu has them. A test
+  that depends on aliases builds its own database and points `zoneinfo.reset_tzpath` at it (`tests/test_quiet.py` `zones`).
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 
@@ -760,4 +770,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Web chat history (Atishay 2026-12-14, ADR 0072): the whole history in the rail (pages of 50, grouped Today /
   Yesterday / 7 days / 30 days / month), rename, make main and delete per chat, a ☰ drawer on phones; no empty board, no
   Fork on an empty chat.
+- [x] Quiet hours (EZ-05, ADR 0071): `/quiet 22:00-07:30`, web Accounts → Quiet hours; Enzo's own reports make no
+  desktop notification in the window (reminders still do), one "While you were away: N updates" note when it ends.
 - Then continue in the order of the spec §17 checklist.

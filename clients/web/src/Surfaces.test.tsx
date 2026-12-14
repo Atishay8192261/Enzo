@@ -16,6 +16,7 @@ import type {
   MediaClient,
   PlaybooksClient,
   ProjectsClient,
+  QuietClient,
   SpendingClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -79,6 +80,7 @@ type Client = ChatClient &
   ProjectsClient &
   SpendingClient &
   ContextClient &
+  QuietClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
@@ -269,6 +271,9 @@ function client(overrides: Partial<Client> = {}): Client {
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
     context: vi.fn(async () => null),
+    quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
+    quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
     setMediaLimit: vi.fn(none),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({
@@ -808,6 +813,40 @@ async function openAccounts(c: Client) {
   fireEvent.click(await place("Accounts"));
   return screen.findByRole("dialog", { name: "Accounts" });
 }
+
+describe("quiet hours in the web app (ADR 0071)", () => {
+  it("shows the window, saves a new one, says why one is refused, and turns it off", async () => {
+    const setQuiet = vi.fn(async (start: string, end: string) => {
+      if (start === end)
+        throw new Error("HTTP 422: Quiet hours need a start and an end that differ.");
+      return { start, end, held: 0 };
+    });
+    const quietOff = vi.fn(async () => ({ start: null, end: null, held: 0 }));
+    const panel = await openAccounts(
+      client({
+        quiet: vi.fn(async () => ({ start: "23:00", end: "06:00", held: 2 })),
+        setQuiet,
+        quietOff,
+      }),
+    );
+    const quiet = within(panel).getByRole("region", { name: "Quiet hours" });
+    await within(quiet).findByText(/Quiet 23:00-06:00.*2 waiting for the morning\./);
+    const from = within(quiet).getByLabelText("From") as HTMLInputElement;
+    expect(from.value).toBe("23:00");
+    fireEvent.change(from, { target: { value: "22:00" } });
+    fireEvent.click(within(quiet).getByRole("button", { name: "Save" }));
+    await within(quiet).findByText(/^Quiet 22:00-06:00/);
+    expect(setQuiet).toHaveBeenCalledWith("22:00", "06:00");
+    fireEvent.change(within(quiet).getByLabelText("to"), { target: { value: "22:00" } });
+    fireEvent.click(within(quiet).getByRole("button", { name: "Save" }));
+    expect((await within(quiet).findByRole("alert")).textContent).toBe(
+      "Quiet hours need a start and an end that differ.",
+    );
+    fireEvent.click(within(quiet).getByRole("button", { name: "Turn off" }));
+    await within(quiet).findByText(/^No quiet hours/);
+    expect(quietOff).toHaveBeenCalled();
+  });
+});
 
 describe("code projects in the web app (ADR 0041)", () => {
   it("lists the folders, adds one the user typed, and says why one is refused", async () => {

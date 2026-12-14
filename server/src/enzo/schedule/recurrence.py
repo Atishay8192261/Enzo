@@ -8,7 +8,10 @@ comes out an hour later, as clocks show it.
 """
 
 import calendar
+import functools
+import zoneinfo
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -16,6 +19,8 @@ type Repeat = Literal["once", "hourly", "daily", "weekdays", "weekly", "monthly"
 
 #: How far ahead an occurrence is searched for: a schedule has one long before this.
 _SEARCH = 2000
+#: Where the computer keeps its zone (a link into the zone database, or a copy of a zone file).
+LOCALTIME = Path("/etc/localtime")
 
 
 def zone(name: str | None) -> ZoneInfo:
@@ -41,15 +46,42 @@ def _zone_key(tzinfo: object) -> str | None:
     key = getattr(tzinfo, "key", None)
     if isinstance(key, str):
         return key
-    # /etc/localtime links to …/zoneinfo/America/Los_Angeles on macOS and Linux alike.
+    # /etc/localtime links to …/zoneinfo/America/Los_Angeles on macOS and most Linux.
     try:
-        from pathlib import Path  # noqa: PLC0415 - only needed on this fallback
-
-        target = Path("/etc/localtime").resolve()
+        target = LOCALTIME.resolve()
     except OSError:
         return None
     parts = target.parts
-    return "/".join(parts[parts.index("zoneinfo") + 1 :]) if "zoneinfo" in parts else None
+    if "zoneinfo" in parts:
+        return "/".join(parts[parts.index("zoneinfo") + 1 :])
+    # Some Linux images copy the zone's file instead: the zone it is a copy of.
+    try:
+        return _zones_by_data().get(LOCALTIME.read_bytes())
+    except OSError:
+        return None
+
+
+@functools.cache
+def _zones_by_data() -> dict[bytes, str]:
+    """Each zone file's bytes and a name for it, read once. Aliases share bytes and rules, so any
+    name gives the same times; the name zone.tab lists wins (Europe/Dublin, not Eire), then the
+    first in order, so the name is the same on every start."""
+    listed: set[str] = set()
+    for root in zoneinfo.TZPATH:
+        try:
+            lines = Path(root, "zone.tab").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        listed = {line.split("\t")[2] for line in lines if line and not line.startswith("#")}
+        break
+    found: dict[bytes, str] = {}
+    for name in sorted(zoneinfo.available_timezones(), key=lambda n: (n not in listed, n)):
+        for root in zoneinfo.TZPATH:
+            path = Path(root, name)
+            if path.is_file():
+                found.setdefault(path.read_bytes(), name)
+                break
+    return found
 
 
 def occurrence(first: datetime, repeat: Repeat, every: int, n: int) -> datetime:

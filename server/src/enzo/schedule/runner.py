@@ -71,6 +71,11 @@ class Runner:
         """Tasks run through the agent, which is built after the runner: hand it over here."""
         self._on_task, self._busy = on_task, busy
 
+    @property
+    def clock(self) -> Callable[[], datetime]:
+        """The clock background work runs on (tests drive it)."""
+        return self._clock
+
     def add(self, worker: Worker) -> None:
         """Drive more background work on this clock (added before ``start``)."""
         self._workers.append(worker)
