@@ -8,7 +8,7 @@ import type {
   Scheduled,
   Watch,
 } from "@enzo/sdk";
-import { type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { SessionApprovals } from "./Approval.tsx";
 import { Files } from "./Files.tsx";
 
@@ -182,6 +182,21 @@ function ChatRow({
   const [title, setTitle] = useState("");
   const [failed, setFailed] = useState(false);
   const name = chatName(chat, false);
+  const more = useRef<HTMLButtonElement>(null);
+  const back = useRef(false);
+  useEffect(() => {
+    if (mode !== "idle" || !back.current) return;
+    back.current = false;
+    more.current?.focus(); // after the re-render: the ⋯ button is back
+  }, [mode]);
+  // Esc ends the menu, the rename or the delete question from any of its controls, never the
+  // drawer around it; with nothing open, it goes on and closes the drawer.
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || mode === "idle") return;
+    e.stopPropagation();
+    back.current = true;
+    setMode("idle");
+  };
   const run = (act: () => Promise<void>) => {
     setFailed(false);
     act().then(
@@ -191,7 +206,7 @@ function ChatRow({
   };
   if (mode === "rename") {
     return (
-      <li className="chat-row">
+      <li className="chat-row" onKeyDown={onKeyDown}>
         <form
           className="rename"
           onSubmit={(e) => {
@@ -208,11 +223,6 @@ function ChatRow({
             // biome-ignore lint/a11y/noAutofocus: the user just asked to rename this chat
             autoFocus
             onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== "Escape") return;
-              e.stopPropagation(); // Esc ends the rename, not the drawer around it
-              setMode("idle");
-            }}
           />
           <button type="submit">Save</button>
         </form>
@@ -222,7 +232,7 @@ function ChatRow({
   }
   if (mode === "delete") {
     return (
-      <li className="chat-row">
+      <li className="chat-row" onKeyDown={onKeyDown}>
         <fieldset className="confirm" aria-label={`Delete ${name}?`}>
           <span>Delete “{name}”?</span>
           <button
@@ -241,7 +251,7 @@ function ChatRow({
     );
   }
   return (
-    <li className="chat-row">
+    <li className="chat-row" onKeyDown={onKeyDown}>
       <button
         type="button"
         className={here ? "room here" : "room"}
@@ -255,6 +265,7 @@ function ChatRow({
       <button
         type="button"
         className="more"
+        ref={more}
         aria-label={`More for ${name}`}
         aria-expanded={mode === "menu"}
         onClick={() => setMode(mode === "menu" ? "idle" : "menu")}
