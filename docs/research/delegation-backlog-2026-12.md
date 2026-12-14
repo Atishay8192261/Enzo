@@ -97,7 +97,7 @@ Effort:
 | EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) | P1 | M | server CLI | No |
 | EZ-03 | Export a chat as Markdown (`/export`, web download) | P1 | S | server + apps | No |
 | EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
-| EZ-05 | Quiet hours: notices wait in the Feed overnight | P1 | M | server + apps | No |
+| EZ-05 | Quiet hours: notices wait in the Feed overnight (**done**, ADR 0071) | P1 | M | server + apps | No |
 | EZ-06 | Deep research: cited report saved as a document (**done**, ADR 0066) | P1 | M | workflows | No |
 | EZ-07 | Import memory from ChatGPT, Claude, Gemini (each one approved): done, ADR 0064 | P1 | M | server + apps | No |
 | EZ-08 | `@` file references in the input | P2 | M | apps + server | No |
@@ -357,14 +357,14 @@ real public read-only MCP server if the network allows; otherwise the stdio test
   reminders (timers stall while a Mac sleeps).
 
 **Acceptance:**
-- [ ] A watch report at 23:00 with quiet 22–07 makes no desktop notification (fake notifier records nothing) but
+- [x] A watch report at 23:00 with quiet 22–07 makes no desktop notification (fake notifier records nothing) but
   appears in the Feed.
-- [ ] At 07:30 one digest notification is sent, with the count.
-- [ ] A reminder set for 23:15 still notifies.
-- [ ] A window across midnight works, and a change of zone is respected (test with a non-UTC `TZ`; CLAUDE.md:
+- [x] At 07:30 one digest notification is sent, with the count.
+- [x] A reminder set for 23:15 still notifies.
+- [x] A window across midnight works, and a change of zone is respected (test with a non-UTC `TZ`; CLAUDE.md:
   zone mutants hide in UTC).
 
-**ADR:** 0064. Spec §9, §10.
+**ADR:** 0071 (0064 was taken). Spec §9, §10.
 
 ---
 

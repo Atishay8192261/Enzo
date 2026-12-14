@@ -26,7 +26,7 @@ from enzo.accounts.chatgpt import host_id
 from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
 from enzo.agent.prompt import install_note
-from enzo.agent.service import ConversationService
+from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
@@ -68,6 +68,7 @@ from enzo.gateway.people import people_routes
 from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
+from enzo.gateway.quiet import quiet_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
 from enzo.gateway.updates import update_routes
@@ -89,6 +90,7 @@ from enzo.memory import Memory
 from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules, privacy_tools
+from enzo.quiet import QuietHours
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
@@ -240,6 +242,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
+    app.include_router(quiet_routes(auth))
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
@@ -266,6 +269,8 @@ async def _running(
     # Reminders and reports: a desktop notification.
     notify = here = desktop if cfg.notify else silent
     runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
+    # Reports Enzo makes on its own wait out the user's quiet hours; reminders do not.
+    reports = _quiet(app, cfg, store, runner, notify)
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
     # a browser or desktop task is a notification on this computer only (#87).
@@ -300,7 +305,7 @@ async def _running(
         retain=outputs,
     )
     app.state.background, watcher = _background(
-        store, http, tools, runner, cfg, notify, goals=goals, people=people, stored=outputs.root
+        store, http, tools, runner, cfg, reports, goals=goals, people=people, stored=outputs.root
     )
     app.state.service = service = ConversationService(
         store,
@@ -321,11 +326,11 @@ async def _running(
     _surfaces(service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
-    app.state.helpers = helpers = _helpers(cfg, service, runner.bus, notify)
+    app.state.helpers = helpers = _helpers(cfg, service, runner.bus, reports)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
-    app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, notify)
+    app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, reports)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
-    tasks = TaskRunner(schedule, service, runner.bus, finished, notify=notify)
+    tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
     connectors = await _connectors(app, cfg, tools, acct, http, google)
@@ -496,6 +501,15 @@ def _workflows(
     for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows
+
+
+def _quiet(app: FastAPI, cfg: Settings, store: Store, runner: Runner, notify: Notify) -> Notify:
+    """Quiet hours (ADR 0071): its gate for reports, and the note when the window ends."""
+    app.state.quiet = quiet = QuietHours(
+        cfg.config_dir, notify, lambda: typed_zone(store), clock=runner.clock
+    )
+    runner.add(quiet)
+    return quiet.gate()
 
 
 def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Notify) -> Subagents:

@@ -2,7 +2,7 @@
  * The feed (spec §10.1): what Enzo did on its own in every chat, newest first. Reminders and
  * task reports read as they do in their chat; a helper's or a run's line is already whole.
  */
-import type { FeedItem, GatewayClient, RunOutcome } from "@enzo/sdk";
+import type { FeedItem, GatewayClient, QuietHours, RunOutcome } from "@enzo/sdk";
 import { noticeText } from "./chat.ts";
 
 /** The feed, and the live events that say when to count what is new again. */
@@ -30,4 +30,22 @@ export function feedPlace(item: FeedItem): string {
 /** "3 new", or nothing when there is nothing new. */
 export function unreadWords(unread: number): string | null {
   return unread > 0 ? `${unread} new` : null;
+}
+
+/** Quiet hours (ADR 0071): see, set, turn off. */
+export type QuietClient = Pick<GatewayClient, "quiet" | "setQuiet" | "quietOff">;
+
+/** Quiet hours in one plain sentence, the same on every surface. */
+export function quietWords(q: QuietHours): string {
+  if (!q.start || !q.end) return "No quiet hours: Enzo's reports notify at any time.";
+  const waiting = q.held > 0 ? ` ${q.held} waiting for the morning.` : "";
+  return `Quiet ${q.start}-${q.end}: Enzo's reports go to the Feed without a notification, then one note when it ends. Reminders still notify.${waiting}`;
+}
+
+/** "22:00-07:30" (or "22-7:30") into its two ends, 24-hour times; null if not that shape. */
+export function quietRange(text: string): [string, string] | null {
+  const found = /^\s*(\d{1,2}(?::\d{2})?)\s*-\s*(\d{1,2}(?::\d{2})?)\s*$/.exec(text);
+  if (!found) return null;
+  const clock = (t: string) => (t.includes(":") ? t : `${t}:00`);
+  return [clock(found[1] as string), clock(found[2] as string)];
 }
