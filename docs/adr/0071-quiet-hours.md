@@ -44,8 +44,12 @@ the morning, without losing anything.
      due (reminders, watches, a held note). With `ENZO_API_TOKEN` set a bare question got a 401, read as "nothing", and
      the gateway stopped with the note unsent. The token goes only to a listener of this user
      (`launcher.listener_is_mine`): `/healthz` answers anyone.
-5. **The user's zone:** the zone of the newest message the user typed, in any chat (`Store.last_typed`, read from the
-   message's context like `_zone_of`), else this computer's. A user who flies to Tokyo is quiet at Tokyo's night from
+5. **The user's zone:** the zone of the newest message the user typed, in any chat, else this computer's. "Newest"
+   is by the time the message was sent (its context's `[sent …]`), among the last 20 typed messages: a reply that ends
+   late saves its user message after a newer one from another chat, and save order once brought the old zone back.
+   This computer's zone comes from `/etc/localtime`: a link into the zone database names it; some Linux images copy
+   the file instead, and a copy is matched by its bytes against the zone database (aliases share bytes and rules,
+   so any name gives the same times; a copy that matches no zone reads as UTC). A user who flies to Tokyo is quiet at Tokyo's night from
    their first message there. Tested with a non-UTC computer zone (zone mutants hide in UTC); `local_zone()` reads
    `/etc/localtime`, not `TZ`, so the test stands in for it. `QuietHours` runs on the runner's clock (`Runner.clock`).
 6. **Apps' own sounds:** the apps make no notification or bell for `/events` today (the terminal's bell rings only
