@@ -14,6 +14,7 @@ macOS does, so ``.GIT/config`` is ``.git/config`` and ``~/library`` is ``~/Libra
 """
 
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -65,6 +66,14 @@ SYSTEM_ROOTS = (
 )
 #: Inside a project, the parts no file step touches.
 PROJECT_HIDDEN = (".git",)
+#: Files that often hold passwords or keys: reading one asks first, searches skip them, and a
+#: project's notes file that links to one is never read.
+_SECRET = re.compile(
+    r"^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|"
+    r"\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(\..*)?|secrets?(\..*)?)$",
+    re.IGNORECASE,
+)
+_EXAMPLE = re.compile(r"\.(example|sample|template|dist)$", re.IGNORECASE)
 
 
 class ProjectError(Exception):
@@ -161,6 +170,11 @@ def inside(project: Project, relative: str, *, folder_ok: bool = False) -> Path:
         msg = f"{text} is inside .git; Enzo changes the repository only through its git steps"
         raise ProjectError(msg)
     return target
+
+
+def secret_file(path: str) -> bool:
+    name = PurePosixPath(path).name
+    return bool(_SECRET.match(name)) and not _EXAMPLE.search(name)
 
 
 class Projects:
