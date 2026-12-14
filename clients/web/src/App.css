@@ -740,6 +740,12 @@ button.link {
   position: sticky;
   bottom: 0;
   padding: 8px 16px 16px;
+  /* The page scrolls under the composer: fade it out there instead of showing cards through the gap. */
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--bg) 88%, transparent) 40%
+  );
 }
 .composer {
   display: flex;
@@ -1237,6 +1243,14 @@ button.google:hover:not(:disabled) {
   .actions select {
     max-width: 8.5rem;
     padding: 5px 8px;
+  }
+  /* The figure is enough here; the bar stays for screen readers. */
+  .context-meter meter {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .actions button {
     padding: 6px 7px;

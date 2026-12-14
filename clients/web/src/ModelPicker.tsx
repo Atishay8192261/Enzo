@@ -19,11 +19,13 @@ export function ModelPicker({
   return (
     <select
       aria-label="Model"
+      title={value ? undefined : "Auto: smart routing across your connected accounts"}
       value={value ?? ""}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value || null)}
     >
-      <option value="">Auto (smart routing)</option>
+      {/* Short, so a phone's header shows it whole; the title says what it does. */}
+      <option value="">Auto</option>
       <optgroup label="Any model of a tier">
         {TIERS.map((tier) => (
           <option

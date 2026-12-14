@@ -99,12 +99,16 @@ const browserMemory: ConversationMemory = {
   },
 };
 
-/** Things a personal agent can do today, to start from. Each fills the composer. */
-const SUGGESTIONS = [
-  "What's in the news today?",
-  "Summarize this article: ",
-  "Make a file plan.md with my to-do list",
-  "List my open pull requests in ",
+/** Things a personal agent can do today, to start from. Each fills the composer; a label that
+ * ends in "…" leaves the ask for the user to finish (which article, which repository). */
+const SUGGESTIONS: readonly { label: string; fill: string }[] = [
+  { label: "What's in the news today?", fill: "What's in the news today?" },
+  { label: "Summarize an article…", fill: "Summarize this article: " },
+  {
+    label: "Make a file plan.md with my to-do list",
+    fill: "Make a file plan.md with my to-do list",
+  },
+  { label: "List my open pull requests in…", fill: "List my open pull requests in " },
 ];
 
 function greeting(now = new Date()): string {
@@ -715,9 +719,9 @@ export function App({
               ) : (
                 <ul className="suggestions">
                   {SUGGESTIONS.map((s) => (
-                    <li key={s}>
-                      <button type="button" onClick={() => suggest(s)}>
-                        {s.trim()}
+                    <li key={s.label}>
+                      <button type="button" onClick={() => suggest(s.fill)}>
+                        {s.label}
                       </button>
                     </li>
                   ))}

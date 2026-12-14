@@ -102,7 +102,7 @@ export function FrontPage({
       {day.brief && (
         <Story label="Your brief" full>
           <h3 className="lead">{day.brief.headline}</h3>
-          <Markdown text={day.brief.text} />
+          <Markdown text={briefBody(day.brief)} />
         </Story>
       )}
       {waiting.length > 0 && (
@@ -219,5 +219,16 @@ function FeedRow({ item, onOpen }: { item: FeedItem; onOpen: () => void }) {
         <small className="muted">{feedPlace(item)}</small>
       </span>
     </li>
+  );
+}
+
+/** The brief under its headline: the gateway's text starts with the headline (the chat shows it
+ * whole), and its hints name terminal commands, which mean nothing in a browser. */
+export function briefBody(brief: { headline: string; text: string }): string {
+  const body = brief.text.startsWith(brief.headline)
+    ? brief.text.slice(brief.headline.length).trimStart()
+    : brief.text;
+  return body.replace(/: \/login (google|github)\b/g, (_m, service: string) =>
+    service === "google" ? ": connect Google in Accounts" : ": connect GitHub in Accounts",
   );
 }
