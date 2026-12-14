@@ -198,6 +198,12 @@ export interface ChatOptions {
 
 export const HEALTH_EVERY_MS = 3000;
 
+/** Following a turn another window runs (#139): a read a second, for up to ten minutes, until
+ * two reads in a row find it ended. */
+const FOLLOW_EVERY_MS = 1000;
+const FOLLOW_READS = 600;
+const FOLLOW_QUIET = 2;
+
 /** A message typed while Enzo replies (ADR 0060): it goes when the reply ends. */
 export interface Queued {
   text: string;
@@ -333,6 +339,36 @@ export function useChat(
     return true;
   }, [state.items, send]);
 
+  // The window that answered a card runs its step; another window reads the chat until that
+  // turn has ended (and shows its reply or next card), never resuming it itself (#139). The
+  // gateway may not have started the step yet: the turn counts as ended after quiet reads.
+  const follow = useCallback(
+    async (id: string) => {
+      let quiet = 0;
+      for (let read = 0; read < FOLLOW_READS && quiet < FOLLOW_QUIET; read++) {
+        await new Promise((r) => setTimeout(r, FOLLOW_EVERY_MS));
+        const now = latest.current;
+        if (!mounted.current || now.conversationId !== id || now.status === "streaming") return;
+        const opened = await client
+          .conversation(id)
+          .then((c) => load(client, c))
+          .catch(() => null);
+        const after = latest.current;
+        if (!opened || after.conversationId !== id || after.status === "streaming") return;
+        quiet = opened.running ? 0 : quiet + 1;
+        dispatch({ type: "connected", ...opened, brains: after.brains });
+      }
+    },
+    [client],
+  );
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   // Cards whose answer is on its way: answered once, however often a button is pressed (#139).
   const [deciding, setDeciding] = useState<readonly string[]>([]);
   const sending = useRef(new Set<string>());
@@ -356,6 +392,7 @@ export function useChat(
             : null;
         if (opened && !opened.approvals.some((a) => a.id === approvalId)) {
           dispatch({ type: "connected", ...opened, brains: latest.current.brains });
+          void follow(id);
         } else {
           dispatch({ type: "event", event: { type: "error", message: message(e) } });
         }
@@ -364,7 +401,7 @@ export function useChat(
         setDeciding([...sending.current]);
       }
     },
-    [client, state.conversationId],
+    [client, state.conversationId, follow],
   );
 
   const chooseBrain = useCallback(
