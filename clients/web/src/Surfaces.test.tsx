@@ -800,11 +800,84 @@ describe("documents the user drops in (ADR 0042)", () => {
 
 const APP: Project = { id: 1, name: "app", folder: "~/code/app", path: "/home/me/code/app" };
 
-async function openAccounts(c: Client) {
+/** Settings, on one of its tabs (ADR 0074). */
+async function openSettings(c: Client, tab: string) {
   render(<App client={c} />);
-  fireEvent.click(await place("Accounts"));
-  return screen.findByRole("dialog", { name: "Accounts" });
+  fireEvent.click(await place("Settings"));
+  const panel = await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.click(within(panel).getByRole("tab", { name: tab }));
+  return panel;
 }
+
+describe("Settings, one section at a time (ADR 0074)", () => {
+  it("opens on Accounts and draws only the chosen section", async () => {
+    const spending = vi.fn(client().spending);
+    const panel = await openSettings(client({ spending }), "Accounts");
+    // Named on the page, beside Close, and never inside a section card (`.settings` styles those).
+    expect(within(panel).getByRole("heading", { level: 2, name: "Settings" })).toBeTruthy();
+    expect(within(panel).getByRole("tablist").closest(".settings")).toBeNull();
+    expect(within(panel).getByRole("tab", { name: "Accounts" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(within(panel).getByRole("region", { name: "Accounts" })).toBeTruthy();
+    // The other sections are not drawn, so they neither load nor make one long page.
+    expect(within(panel).queryByRole("region", { name: "Code projects" })).toBeNull();
+    expect(spending).not.toHaveBeenCalled();
+    fireEvent.click(within(panel).getByRole("tab", { name: "Code projects" }));
+    expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
+    expect(within(panel).queryByRole("region", { name: "Accounts" })).toBeNull();
+  });
+
+  it("moves between tabs with the arrow keys, Home and End, wrapping at the ends", async () => {
+    const panel = await openSettings(client(), "Accounts");
+    const tab = (name: string) => within(panel).getByRole("tab", { name });
+    const selected = () =>
+      within(panel)
+        .getAllByRole("tab")
+        .filter((t) => t.getAttribute("aria-selected") === "true")
+        .map((t) => t.textContent);
+    fireEvent.keyDown(tab("Accounts"), { key: "ArrowRight" });
+    expect(selected()).toEqual(["About you"]);
+    expect(document.activeElement).toBe(tab("About you"));
+    fireEvent.keyDown(tab("About you"), { key: "End" });
+    expect(selected()).toEqual(["Playbooks"]);
+    fireEvent.keyDown(tab("Playbooks"), { key: "ArrowRight" });
+    expect(selected()).toEqual(["Accounts"]);
+    fireEvent.keyDown(tab("Accounts"), { key: "ArrowLeft" });
+    expect(selected()).toEqual(["Playbooks"]);
+    fireEvent.keyDown(tab("Playbooks"), { key: "Home" });
+    expect(selected()).toEqual(["Accounts"]);
+    // Only the chosen tab is in the Tab order.
+    expect(tab("Accounts").tabIndex).toBe(0);
+    expect(tab("Spending").tabIndex).toBe(-1);
+  });
+
+  it("reopens on the tab last used, but Connect an account always lands on Accounts", async () => {
+    const offline = [
+      {
+        name: "sonnet",
+        provider: "anthropic",
+        model: "claude-sonnet-5-5",
+        tier: "balanced" as const,
+        recommended: true,
+        priced: true,
+        note: null,
+        available: false,
+      },
+    ];
+    const panel = await openSettings(client({ brains: async () => offline }), "Spending");
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.click(await place("Settings"));
+    const again = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(again).getByRole("tab", { name: "Spending" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
+    const connect = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(connect).getByRole("region", { name: "Accounts" })).toBeTruthy();
+  });
+});
 
 describe("quiet hours in the web app (ADR 0071)", () => {
   it("shows the window, saves a new one, says why one is refused, and turns it off", async () => {
@@ -814,12 +887,13 @@ describe("quiet hours in the web app (ADR 0071)", () => {
       return { start, end, held: 0 };
     });
     const quietOff = vi.fn(async () => ({ start: null, end: null, held: 0 }));
-    const panel = await openAccounts(
+    const panel = await openSettings(
       client({
         quiet: vi.fn(async () => ({ start: "23:00", end: "06:00", held: 2 })),
         setQuiet,
         quietOff,
       }),
+      "Quiet hours",
     );
     const quiet = within(panel).getByRole("region", { name: "Quiet hours" });
     await within(quiet).findByText(/Quiet 23:00-06:00.*2 waiting for the morning\./);
@@ -850,7 +924,7 @@ describe("code projects in the web app (ADR 0041)", () => {
     });
     const projects = vi.fn(async () => [APP]);
     const c = client({ projects, grantProject });
-    const panel = await openAccounts(c);
+    const panel = await openSettings(c, "Code projects");
     const section = await within(panel).findByRole("region", { name: "Code projects" });
     expect(await within(section).findByText("~/code/app")).toBeTruthy();
     const input = within(section).getByLabelText("Project folder");
@@ -869,7 +943,10 @@ describe("code projects in the web app (ADR 0041)", () => {
 
   it("says which projects have their own notes Enzo follows (EZ-11)", async () => {
     const site = { id: 4, name: "site", folder: "~/code/site", path: "/x", notes: "CLAUDE.md" };
-    const panel = await openAccounts(client({ projects: vi.fn(async () => [APP, site]) }));
+    const panel = await openSettings(
+      client({ projects: vi.fn(async () => [APP, site]) }),
+      "Code projects",
+    );
     const section = await within(panel).findByRole("region", { name: "Code projects" });
     expect(await within(section).findByText("~/code/site · uses CLAUDE.md")).toBeTruthy();
     expect(within(section).getByText("~/code/app")).toBeTruthy();
@@ -878,7 +955,7 @@ describe("code projects in the web app (ADR 0041)", () => {
   it("removes a project by its number", async () => {
     const revokeProject = vi.fn(async () => APP);
     const c = client({ projects: vi.fn(async () => [APP]), revokeProject });
-    const panel = await openAccounts(c);
+    const panel = await openSettings(c, "Code projects");
     fireEvent.click(await within(panel).findByRole("button", { name: "Remove ~/code/app" }));
     expect((await within(panel).findByRole("status")).textContent).toBe(
       "Enzo no longer works in ~/code/app.",
@@ -890,7 +967,7 @@ describe("code projects in the web app (ADR 0041)", () => {
 describe("the daily limit for images and videos (ADR 0045)", () => {
   it("shows today's spend against the limit; lowering it is done at once", async () => {
     const setMediaLimit = vi.fn(async (to: number | null) => ({ ...MEDIA, limit_usd: to }));
-    const panel = await openAccounts(client({ setMediaLimit }));
+    const panel = await openSettings(client({ setMediaLimit }), "Images and videos");
     const section = await within(panel).findByRole("region", { name: "Images and videos" });
     expect((await within(section).findByText(/^Today:/)).textContent).toBe(
       "Today: $0.40 of your $2.00 daily limit (Enzo's default)",
@@ -907,7 +984,7 @@ describe("the daily limit for images and videos (ADR 0045)", () => {
 
   it("asks before raising the limit or turning it off, and Cancel changes nothing", async () => {
     const setMediaLimit = vi.fn(async (to: number | null) => ({ ...MEDIA, limit_usd: to }));
-    const panel = await openAccounts(client({ setMediaLimit }));
+    const panel = await openSettings(client({ setMediaLimit }), "Images and videos");
     const section = await within(panel).findByRole("region", { name: "Images and videos" });
     fireEvent.change(await within(section).findByLabelText("Daily limit in dollars"), {
       target: { value: "$5" },
@@ -1273,7 +1350,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
       ],
       per_day: [{ day: "2026-12-05", spend: { ...NOTHING, calls: 2, cost_usd: 0.12 } }],
     }));
-    const panel = await openAccounts(client({ spending }));
+    const panel = await openSettings(client({ spending }), "Spending");
     const section = await within(panel).findByRole("region", { name: "Spending" });
     const text = (await within(section).findByText("Chats that cost most")).closest(
       "section",
@@ -1294,7 +1371,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
   });
 
   it("an empty month says so; a failure says why", async () => {
-    let panel = await openAccounts(client());
+    let panel = await openSettings(client(), "Spending");
     let section = await within(panel).findByRole("region", { name: "Spending" });
     expect((await within(section).findByText(/has not used a model/)).textContent).toBe(
       "Enzo has not used a model in the last 30 days.",
@@ -1303,7 +1380,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
     const spending = vi.fn(async () => {
       throw new GatewayError("the ledger is unreachable", 500);
     });
-    panel = await openAccounts(client({ spending }));
+    panel = await openSettings(client({ spending }), "Spending");
     section = await within(panel).findByRole("region", { name: "Spending" });
     expect((await within(section).findByRole("alert")).textContent).toContain(
       "Couldn't load what Enzo spent",
@@ -1648,10 +1725,10 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
     expect(card.textContent).toContain("Not included");
     expect(card.textContent).toContain(
-      "Calendar: Google Calendar is not connected (or this access was not granted): connect Google in Accounts",
+      "Calendar: Google Calendar is not connected (or this access was not granted): connect Google in Settings",
     );
     expect(card.textContent).toContain(
-      "Pull requests: GitHub is not connected (or this access was not granted): connect GitHub in Accounts",
+      "Pull requests: GitHub is not connected (or this access was not granted): connect GitHub in Settings",
     );
     expect(card.textContent).not.toContain("/login");
   });
@@ -1669,7 +1746,7 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent).toContain("Ana: Setup: /login google read");
     expect(card.textContent).toContain("Ask why it says: /login github");
-    expect(card.textContent).toContain("not granted): connect Google in Accounts");
+    expect(card.textContent).toContain("not granted): connect Google in Settings");
   });
 
   it("reads the desk again when a panel closes: an idea dismissed there is gone from the front page", async () => {

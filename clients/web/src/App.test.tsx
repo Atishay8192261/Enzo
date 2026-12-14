@@ -770,7 +770,7 @@ describe("App", () => {
       },
     ];
     render(<App client={fakeClient({ brains, connections })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
@@ -818,7 +818,7 @@ describe("App", () => {
     expect(root.dataset.theme).toBe("abyss");
   });
 
-  it("tells web users to open Accounts, not to type /login (#25)", async () => {
+  it("tells web users to open Settings, not to type /login (#25)", async () => {
     const client = fakeClient({
       send: () =>
         events({
@@ -840,11 +840,11 @@ describe("App", () => {
     await screen.findByText(/No model account is connected yet/);
     expect(screen.queryByText(/\/login/)).toBeNull();
     expect(screen.getByText("no charge")).toBeDefined();
-    expect(screen.queryByRole("dialog", { name: "Accounts" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Accounts" }));
-    expect(screen.getByRole("dialog", { name: "Accounts" })).toBeDefined();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Accounts" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
   it("sends with Enter, keeps Shift+Enter for a new line", async () => {
@@ -926,7 +926,7 @@ describe("App", () => {
     const offline = BRAINS.map((b) => ({ ...b, available: false }));
     render(<App client={fakeClient({ brains: async () => offline })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
-    expect(screen.getByRole("dialog", { name: "Accounts" })).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
   });
 
   it("turns Send into Stop while Enzo writes, and keeps what arrived (#46)", async () => {
@@ -1259,7 +1259,8 @@ describe("About you (ADR 0061)", () => {
       return { ...shown, text, seen: "h1" };
     });
     render(<App client={fakeClient({ about, saveAbout })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "About you" }));
     const panel = await screen.findByRole("region", { name: "About you" });
     const box = await within(panel).findByLabelText<HTMLTextAreaElement>("About you");
     expect(box.value).toBe("Short answers.");
@@ -1331,7 +1332,8 @@ describe("Connectors (ADR 0062)", () => {
       return added;
     });
     render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1369,7 +1371,8 @@ describe("Connectors (ADR 0062)", () => {
     });
     const addConnector = vi.fn();
     render(<App client={fakeClient({ checkConnector, addConnector })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1444,7 +1447,8 @@ describe("Import memories (ADR 0064)", () => {
       skipped: ["line 2: Enzo already has this (#4)"],
     }));
     render(<App client={fakeClient({ readImport, saveImport })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Memories" }));
     const panel = await screen.findByRole("region", { name: "Import memories" });
     await within(panel).findByText("List everything you remember about me");
     fireEvent.change(within(panel).getByLabelText("From"), { target: { value: "Claude" } });

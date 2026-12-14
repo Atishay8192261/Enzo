@@ -69,7 +69,7 @@ by the glass look below before it shipped in a release.
     this chat and what was approved for this session. Approval cards stay in the conversation, next to what they
     are about; the board points to them. Narrower windows and phones keep the one-column layout and top bar.
     - **Front page polish (2026-12-14).** The brief card shows its headline once (the gateway's text starts with
-      it, for the chat), and its "not connected" hints say "connect Google in Accounts" rather than the terminal's
+      it, for the chat), and its "not connected" hints say "connect Google in Settings" (ADR 0074) rather than the terminal's
       `/login google` (only those hint lines: an email subject or a reminder that says `/login google` is left as
       written). The page reads its parts again when a side panel closes, so an idea dismissed or a goal closed there
       leaves the desk at once. A starter that waits for more (which article, which repository) reads "Summarize an
