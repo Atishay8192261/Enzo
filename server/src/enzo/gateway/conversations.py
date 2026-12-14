@@ -141,6 +141,8 @@ MAX_MESSAGE_CHARS = 1_000_000
 
 #: The most images one message can carry.
 MAX_IMAGES = 10
+#: The most chats one list call returns: the apps ask for more as the user scrolls back.
+MAX_LISTED = 500
 
 
 class TurnIn(_In):
@@ -182,10 +184,10 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
 
     @router.get("")
     async def list_conversations(
-        s: ServiceDep, limit: Annotated[int, Query(ge=1, le=100)] = 30
+        s: ServiceDep, limit: Annotated[int, Query(ge=1, le=MAX_LISTED)] = 30
     ) -> list[ChatOut]:
         """The main chat, then past chats with at least one message, most recently active
-        first (#38, ADR 0059)."""
+        first (#38, ADR 0059). The apps ask for more as the user scrolls back."""
         return [
             ChatOut(
                 id=c.id,
