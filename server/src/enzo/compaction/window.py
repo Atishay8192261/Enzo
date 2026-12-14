@@ -16,7 +16,7 @@ conversation's brain), never another provider, with no fallback. If writing it f
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -24,7 +24,13 @@ from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
 from enzo.brain.models import Message, ToolSpec
 from enzo.brain.provider import BrainProvider
-from enzo.brain.router import AllBrainsFailedError, CallRecord, RoutePlan, Router
+from enzo.brain.router import (
+    AllBrainsFailedError,
+    CallRecord,
+    NoBrainAvailableError,
+    RoutePlan,
+    Router,
+)
 from enzo.brain.tokens import Count, TokenCounter, text_tokens
 from enzo.brain.toolcall import ToolCallRejection, validate_call
 from enzo.compaction.budget import Budget
@@ -240,7 +246,7 @@ class ContextWindow:
     def use(
         self,
         messages: Sequence[Message],
-        tools: Callable[[Sequence[Message]], Sequence[ToolSpec]],
+        specs: Sequence[ToolSpec],
         *,
         task: TaskKind,
         override: str | None,
@@ -248,13 +254,16 @@ class ContextWindow:
         reply: int,
     ) -> ContextUse:
         """How full the prompt for ``messages`` is (EZ-12): estimated, never a network count.
-        ``tools``: the definitions offered with a view (the toolboxes it loaded)."""
+        ``specs``: the tool definitions, as ``fit`` gets them (the toolboxes the chat loaded).
+        No brain the route could use has an account (a pinned one included): NoBrainAvailable."""
         plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
+        if not any(self._router.available(b) for b in (plan.primary, plan.fallback) if b):
+            msg = f"no connected account can answer with {plan.primary}"
+            raise NoBrainAvailableError(msg)
         budget = self._budget(plan, reply)
         view = self.view(messages)
         lead, rest = split_lead(view)
         head = lead + rest[: 1 if self.record is not None else 0]  # the summary comes first
-        specs = tools(view)
 
         def size(ms: Sequence[Message], ts: Sequence[ToolSpec] = ()) -> int:
             return self._counter.estimate(plan.primary, ms, ts)
