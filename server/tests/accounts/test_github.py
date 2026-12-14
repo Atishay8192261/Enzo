@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from enzo.accounts.github import (
     MAX_ATTEMPTS,
@@ -126,6 +127,50 @@ async def test_identity_validation_failure_stores_nothing(tmp_path: Path) -> Non
     assert "github" not in store.connections()
     assert sign_in.credential() is None
     assert changes == []
+
+
+@pytest.mark.parametrize("replace_with_pat", [True, False])
+async def test_rejected_check_cannot_disconnect_a_replacement(
+    tmp_path: Path, replace_with_pat: bool
+) -> None:
+    fake = FakeGitHubOAuth()
+    fake.issue_refresh = not replace_with_pat
+    sign_in, store, _, _ = make_sign_in(tmp_path, fake)
+    attempt = await sign_in.start()
+    fake.approve_latest()
+    await sign_in.poll(attempt.id)
+    old_token = await sign_in.access_token()
+    requested, release = asyncio.Event(), asyncio.Event()
+
+    async def delay_old_check(request: httpx2.Request) -> httpx2.Response:
+        if request.headers.get("authorization") == f"Bearer {old_token}":
+            requested.set()
+            await release.wait()
+            return httpx2.Response(401, json={"message": "The old grant has ended."})
+        return fake.handle(request)
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(delay_old_check)) as http:
+        sign_in._http = http
+        checking = asyncio.create_task(sign_in.check())
+        try:
+            await asyncio.wait_for(requested.wait(), timeout=2)
+            if replace_with_pat:
+                await sign_in.sign_out()
+                store.connect("github", ApiKeyCredential(api_key=SecretStr(fake_key("github"))))
+            else:
+                second = await sign_in.start()
+                fake.approve_latest()
+                completed = await sign_in.poll(second.id)
+                assert completed is not None
+                assert completed.status == "connected"
+            replacement = store.credential("github")
+            assert replacement is not None
+        finally:
+            release.set()
+        with pytest.raises(AuthError):
+            await checking
+    assert store.credential("github") == replacement
+    assert fake.refreshes == 0
 
 
 async def test_denial_and_safe_provider_errors(tmp_path: Path) -> None:

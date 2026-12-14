@@ -1823,8 +1823,11 @@ export class GatewayClient {
     ) as Promise<GitHubSignInStatus>;
   }
 
-  async cancelGitHubSignIn(loginId: string): Promise<void> {
-    await this.#json("DELETE", `/connections/github/sign-in/${enc(loginId)}`);
+  cancelGitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
+    return this.#json(
+      "DELETE",
+      `/connections/github/sign-in/${enc(loginId)}`,
+    ) as Promise<GitHubSignInStatus>;
   }
 
   /**

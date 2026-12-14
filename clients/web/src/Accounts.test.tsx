@@ -106,7 +106,10 @@ function fake(
         message: "Connected GitHub as octocat.",
       };
     },
-    cancelGitHubSignIn: vi.fn(async () => {}),
+    cancelGitHubSignIn: vi.fn(async () => ({
+      status: "failed" as const,
+      message: "GitHub sign-in cancelled.",
+    })),
     ...overrides,
   };
 }
@@ -396,7 +399,10 @@ describe("Accounts", () => {
     expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
 
     const oauthReady: ProviderConnection = { ...fallbackOnly, methods: ["github", "api_key"] };
-    const cancelGitHubSignIn = vi.fn(async () => {});
+    const cancelGitHubSignIn = vi.fn(async () => ({
+      status: "failed" as const,
+      message: "GitHub sign-in cancelled.",
+    }));
     const cancellable = fake(
       {
         startGitHubSignIn: async () => ({
@@ -418,5 +424,39 @@ describe("Accounts", () => {
     await screen.findByText("GitHub sign-in cancelled.");
     expect(cancelGitHubSignIn).toHaveBeenCalledWith("gh2");
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("refreshes the connected GitHub account when sign-in completes before cancellation", async () => {
+    const github = {
+      ...row("github", true),
+      methods: ["github", "api_key"],
+      models: [],
+      tools: ["github"],
+    };
+    let rows: ProviderConnection[] = [github];
+    const onChange = vi.fn();
+    const client = fake({
+      connections: async () => rows,
+      startGitHubSignIn: async () => ({
+        login_id: "gh3",
+        verification_url: "https://github.com/login/device",
+        user_code: "JKLM-7890",
+        interval: 30,
+        expires_in: 900,
+      }),
+      cancelGitHubSignIn: async () => {
+        rows = [{ ...github, method: "github", label: "octocat" }];
+        return { status: "connected" as const, message: "Signed in to GitHub as octocat." };
+      },
+    });
+    render(<Accounts client={client} onChange={onChange} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with GitHub" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await screen.findByText("Signed in to GitHub as octocat.");
+    await screen.findByText(/Connected \(GitHub sign-in, octocat/);
+    expect(screen.queryByText("GitHub sign-in cancelled.")).toBeNull();
+    expect(onChange).toHaveBeenCalledOnce();
   });
 });

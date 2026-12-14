@@ -69,8 +69,11 @@ def github_routes(auth: params.Depends) -> APIRouter:
             raise HTTPException(404, "this sign-in expired: start again with /login github")
         return AttemptOut(status=attempt.status, message=attempt.message)
 
-    @router.delete("/connections/github/sign-in/{login_id}", status_code=204)
-    async def cancel(login_id: str, sign_in: SignInDep) -> None:
-        sign_in.cancel(login_id)
+    @router.delete("/connections/github/sign-in/{login_id}")
+    async def cancel(login_id: str, sign_in: SignInDep) -> AttemptOut:
+        attempt = sign_in.cancel(login_id)
+        if attempt is None:
+            raise HTTPException(404, "this sign-in expired: start again with /login github")
+        return AttemptOut(status=attempt.status, message=attempt.message)
 
     return router

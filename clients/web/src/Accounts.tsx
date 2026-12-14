@@ -9,7 +9,7 @@ import {
   signInWithGitHub,
   signInWithGoogle,
 } from "@enzo/chat";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 interface Notice {
@@ -153,6 +153,7 @@ export function Accounts({
     githubAbort.current = stop;
     setNotice({ text: "Starting GitHub sign-in…" });
     void run("github", async () => {
+      let cancelNotice: Notice | undefined;
       try {
         const result = await signInWithGitHub(client, {
           signal: stop.signal,
@@ -163,8 +164,27 @@ export function Accounts({
               link: { href: verification_url, label: verification_url },
               cancel: () => {
                 void client.cancelGitHubSignIn(login_id).then(
-                  () => stop.abort(),
-                  () =>
+                  (attempt) => {
+                    if (attempt.status === "pending") return;
+                    const connected = attempt.status === "connected";
+                    cancelNotice = {
+                      text:
+                        attempt.message ??
+                        (connected ? "Signed in with GitHub." : "GitHub sign-in failed."),
+                      error: !connected,
+                    };
+                    stop.abort();
+                  },
+                  (error: unknown) => {
+                    if (githubAbort.current !== stop) return;
+                    if (error instanceof GatewayError && error.status === 404) {
+                      cancelNotice = {
+                        text: "That GitHub sign-in expired. Try again.",
+                        error: true,
+                      };
+                      stop.abort();
+                      return;
+                    }
                     setNotice((current) =>
                       current
                         ? {
@@ -173,12 +193,13 @@ export function Accounts({
                             error: true,
                           }
                         : current,
-                    ),
+                    );
+                  },
                 );
               },
             }),
         });
-        return result.ok ? { text: result.text } : { text: result.text, error: true };
+        return cancelNotice ?? { text: result.text, error: !result.ok };
       } finally {
         if (githubAbort.current === stop) githubAbort.current = null;
       }

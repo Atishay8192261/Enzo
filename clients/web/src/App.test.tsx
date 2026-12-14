@@ -290,7 +290,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       expires_in: 900,
     }),
     gitHubSignIn: async () => ({ status: "pending" as const, message: null }),
-    cancelGitHubSignIn: vi.fn(async () => {}),
+    cancelGitHubSignIn: vi.fn(async () => ({ status: "failed" as const, message: null })),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,
