@@ -304,6 +304,32 @@ describe("a chat in the terminal", () => {
     expect(decide).toHaveBeenCalledWith("c1", "a1", true, false);
   });
 
+  it("answers a card once, however often y is sent while the answer is on its way (#139)", async () => {
+    let answer = () => {};
+    const decide = mock(() => new Promise<void>((resolve) => (answer = resolve)));
+    const resume = mock(() => events(done({ text: "Deleted." })));
+    const conversation = async () => ({
+      id: "c1",
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pending_approvals: [
+        { id: "a1", tool: "delete_file", arguments: {}, summary: "Delete plan.md", detail: null },
+      ],
+    });
+    await using s = await screen(fakeClient({ conversation, decide, resume }), {
+      memory: memory("c1"),
+      start: "last",
+      ready: "Approve this action?",
+    });
+    await enter(s, "y");
+    await enter(s, "y");
+    await act(async () => answer());
+    await until(s, "Deleted.");
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
   it("marks a refused message not sent and stops the running reply with Esc (#46)", async () => {
     const stop = mock(async () => true);
     const send = () =>

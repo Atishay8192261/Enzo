@@ -1069,7 +1069,9 @@ button.link {
   align-items: center;
   gap: 8px;
 }
-.quiet-form label {
+/* Save and Turn off wrap together, never one without the other. */
+.quiet-form label,
+.quiet-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1556,6 +1558,55 @@ button.danger {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
+}
+/* Settings fills its panel: the title (beside Close) and the tabs stay put, and only the open
+   section scrolls, so Close and the other sections are always in reach. */
+.panel:has(> .settings-page) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: -20px -16px;
+}
+.settings-title {
+  margin: 0;
+  padding: 18px 80px 4px 16px;
+  font-size: 18px;
+}
+.settings-tabs {
+  flex: none;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 6px 16px 10px;
+  border-bottom: 1px solid var(--rim);
+}
+.settings-tabs button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.settings-section {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 24px;
+}
+@media (max-width: 560px) {
+  /* One row that scrolls sideways, not three rows of tabs over the section; the fade says
+     there are more. */
+  .settings-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+  .settings-tabs button {
+    flex: none;
+  }
 }
 .goal-head {
   display: flex;

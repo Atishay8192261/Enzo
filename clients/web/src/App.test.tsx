@@ -618,6 +618,111 @@ describe("App", () => {
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
   });
 
+  const CARD = {
+    id: "appr_1",
+    tool: "create_file",
+    summary: "Create notes.md",
+    detail: null,
+    arguments: { path: "notes.md" },
+  };
+
+  /** A chat waiting on one card (`appr_1`), as a reopened app shows it. */
+  function waitingOn(overrides: Partial<Client>): Client {
+    const client = fakeClient({
+      conversation: async () => ({ ...CONVERSATION, pending_approvals: [CARD] }),
+      ...overrides,
+    });
+    // A first visit makes the chat: the app opens it as the gateway has it.
+    return { ...client, createConversation: () => client.conversation("c1") };
+  }
+
+  it("sends a card's answer once: its buttons wait while it is on its way (#139)", async () => {
+    let answer = () => {};
+    const decide = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+    const resume = vi.fn(() => events());
+    render(<App client={waitingOn({ decide, resume })} />);
+    const yes = await screen.findByRole("button", { name: "Approve once" });
+    fireEvent.click(yes);
+    fireEvent.click(yes);
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    const card = screen.getByRole("region", { name: "Approval needed" });
+    for (const b of within(card).getAllByRole("button")) {
+      expect((b as HTMLButtonElement).disabled).toBe(true);
+    }
+    await act(async () => answer());
+    await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a card already answered elsewhere shows the saved outcome, not an error (#139)", async () => {
+    let answered = false;
+    const decide = vi.fn(async () => {
+      answered = true; // another window answered first
+      throw new GatewayError("approval appr_1 was already decided", 409);
+    });
+    const resume = vi.fn(() => events());
+    const client = waitingOn({
+      decide,
+      resume,
+      conversation: async () => ({
+        ...CONVERSATION,
+        pending_approvals: answered ? [] : [CARD],
+      }),
+      messages: async (): Promise<StoredMessage[]> =>
+        answered ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    expect(await screen.findByText("Made notes.md.")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(resume).not.toHaveBeenCalled(); // the window that answered runs it, once
+  });
+
+  it("follows a card answered elsewhere until that window's turn ends, never resuming it (#139)", async () => {
+    let reads = 0;
+    const decide = vi.fn(async () => {
+      throw new GatewayError("approval appr_1 was already decided", 409);
+    });
+    const resume = vi.fn(() => events());
+    const next = { ...CARD, id: "appr_2", summary: "Create more.md" };
+    // The other window's step has not started at first, then runs, then ends on a new card.
+    const settled = () => reads > 3;
+    const client = waitingOn({
+      decide,
+      resume,
+      conversation: async () => {
+        reads += decide.mock.calls.length ? 1 : 0;
+        if (!decide.mock.calls.length) return { ...CONVERSATION, pending_approvals: [CARD] };
+        if (settled()) return { ...CONVERSATION, pending_approvals: [next] };
+        return { ...CONVERSATION, pending_approvals: [], running: reads === 3 };
+      },
+      messages: async (): Promise<StoredMessage[]> =>
+        settled() ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    expect(await screen.findByText("Made notes.md.", {}, { timeout: 8000 })).toBeDefined();
+    const card = await screen.findByRole("region", { name: "Approval needed" });
+    expect(card.textContent).toContain("Create more.md"); // the card that turn paused on
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(resume).not.toHaveBeenCalled();
+  }, 15000);
+
+  it("a refusal for a card still waiting is shown (#139)", async () => {
+    const decide = vi.fn(async () => {
+      throw new GatewayError("this action asks every time", 409);
+    });
+    render(<App client={waitingOn({ decide })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("asks every time");
+    const card = screen.getByRole("region", { name: "Approval needed" });
+    expect(
+      (within(card).getByRole("button", { name: "Decline" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it("shows a code change's diff as a readable diff, added and removed lines marked", async () => {
     const diff =
       "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2";
@@ -778,7 +883,7 @@ describe("App", () => {
       },
     ];
     render(<App client={fakeClient({ brains, connections })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
@@ -826,7 +931,7 @@ describe("App", () => {
     expect(root.dataset.theme).toBe("abyss");
   });
 
-  it("tells web users to open Accounts, not to type /login (#25)", async () => {
+  it("tells web users to open Settings, not to type /login (#25)", async () => {
     const client = fakeClient({
       send: () =>
         events({
@@ -848,11 +953,11 @@ describe("App", () => {
     await screen.findByText(/No model account is connected yet/);
     expect(screen.queryByText(/\/login/)).toBeNull();
     expect(screen.getByText("no charge")).toBeDefined();
-    expect(screen.queryByRole("dialog", { name: "Accounts" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Accounts" }));
-    expect(screen.getByRole("dialog", { name: "Accounts" })).toBeDefined();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Accounts" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
   it("sends with Enter, keeps Shift+Enter for a new line", async () => {
@@ -934,7 +1039,7 @@ describe("App", () => {
     const offline = BRAINS.map((b) => ({ ...b, available: false }));
     render(<App client={fakeClient({ brains: async () => offline })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
-    expect(screen.getByRole("dialog", { name: "Accounts" })).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
   });
 
   it("turns Send into Stop while Enzo writes, and keeps what arrived (#46)", async () => {
@@ -1267,7 +1372,8 @@ describe("About you (ADR 0061)", () => {
       return { ...shown, text, seen: "h1" };
     });
     render(<App client={fakeClient({ about, saveAbout })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "About you" }));
     const panel = await screen.findByRole("region", { name: "About you" });
     const box = await within(panel).findByLabelText<HTMLTextAreaElement>("About you");
     expect(box.value).toBe("Short answers.");
@@ -1339,7 +1445,8 @@ describe("Connectors (ADR 0062)", () => {
       return added;
     });
     render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1377,7 +1484,8 @@ describe("Connectors (ADR 0062)", () => {
     });
     const addConnector = vi.fn();
     render(<App client={fakeClient({ checkConnector, addConnector })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.change(within(panel).getByLabelText("Connector name"), {
       target: { value: "notes" },
@@ -1452,7 +1560,8 @@ describe("Import memories (ADR 0064)", () => {
       skipped: ["line 2: Enzo already has this (#4)"],
     }));
     render(<App client={fakeClient({ readImport, saveImport })} />);
-    fireEvent.click(await place("Accounts"));
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Memories" }));
     const panel = await screen.findByRole("region", { name: "Import memories" });
     await within(panel).findByText("List everything you remember about me");
     fireEvent.change(within(panel).getByLabelText("From"), { target: { value: "Claude" } });

@@ -380,7 +380,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`SkipJsonSchema`, Enzo's own pins) are hidden from people and kept in the stored approval.
 - Closed open calls store `ToolError(error="not_run")` (`enzo.agent.history.not_run`): reopened chats say "not run", never
   "failed".
-- Web Accounts also holds "Images and videos" (`Media.tsx`; raising asks via `limitAsks`) and "Code projects"
+- Web Settings (tabs, ADR 0074) also holds "Images and videos" (`Media.tsx`; raising asks via `limitAsks`) and "Code projects"
   (`Projects.tsx`). Diff and money helpers live in `@enzo/chat` (`isDiff`, `diffLine`, `dollarWords`, `reasonOf`). The
   terminal says the model and account only in the status bar; reply text never breaks a sentence across lines.
 - Library search by meaning (ADR 0047, migration 0022): `library` chunks are untrusted. `Library(engine, folder, index=…)`
@@ -567,6 +567,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   that depends on aliases builds its own database and points `zoneinfo.reset_tzpath` at it (`tests/test_quiet.py` `zones`).
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
+- Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
+  `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
+  dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
+  `move.tool` picks the system's `pg_dump`; `restore(..., ports=[])` skips the running-gateway check.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -717,12 +721,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Daily brief (decision 2026-12-03, ADR 0053): `set_daily_brief` (asks first; one at a time) and `show_brief`, put
   together in code from the calendar, unread email, what is due, goals and birthdays; chat + feed + notification;
   terminal `/brief`, `/scheduled` "Daily brief". Real Google account pending the laptop.
-- [x] Web playbooks panel (ADR 0050): Accounts → Playbooks lists, shows, edits (a built-in one as your own copy) and deletes;
+- [x] Web playbooks panel (ADR 0050): Settings → Playbooks lists, shows, edits (a built-in one as your own copy) and deletes;
   `PUT /playbooks/{name}` saves only over the file the user saw (409) and only a file that loads (422).
 - [x] Updates from inside the apps (ADR 0054): a bar in the web app and a top line in the terminal when PyPI has a newer
   Enzo; one click (or `/update`) installs it and both come back on it; refused while Enzo works. PyPI still has only
   0.1.0: a release tag is needed before users see anything.
-- [x] Spending (spec §13, ADR 0055): `/usage` in the terminal, Accounts → Spending on web: today, 7 and 30 days, what
+- [x] Spending (spec §13, ADR 0055): `/usage` in the terminal, Settings → Spending on web: today, 7 and 30 days, what
   Enzo spent on its own, by model, costly chats and by day, in the user's zone; unknown prices and plan calls apart.
 - [x] Undo (ADR 0056): `undo_change` takes back Enzo's last change to a file in this chat (an edit, a new file, a
   delete), walking further back on each ask; refused over a later change; a made file asks like a delete.
@@ -734,18 +738,18 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Features from other agents (Atishay 2026-12-05, `docs/research/agent-features-2026-12.md`, ADR 0060): `/name words`
   runs a playbook (its steps sent with the message), and a message sent while Enzo works waits and goes next (↑/Edit
   takes it back, Esc/Send now stops and sends).
-- [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Accounts → About you),
+- [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Settings → About you),
   sent with every message in the developer message, never lifting approvals; secrets refused. Claude builds EZ-01, 07, 13, 09
   next.
 - [x] Your own connectors (EZ-01, ADR 0062, `docs/connectors/custom-mcp.md`): `/connectors add <name> <url|command>`,
-  web Accounts → Connectors; tools shown before saving, key in the vault, reads pinned to the preview and checked for
+  web Settings → Connectors; tools shown before saving, key in the vault, reads pinned to the preview and checked for
   private details, changes ask; `enzo doctor` checks each. OAuth servers not yet. Next: the delegation backlog `docs/research/delegation-backlog-2026-12.md` (EZ-01…EZ-20, briefs
   for build agents such as Antigravity; Claude reviews their PRs).
 - [x] Fork a chat (EZ-13, ADR 0063): `/fork [N]` and web "Fork this chat" copy a chat up to a chosen exchange into
   "<title> (fork)", byte-identical (cache-safe), open approvals closed as "not run", no session grants carried.
 - [x] Import memories (EZ-07, ADR 0064): the prompt to ask ChatGPT/Claude/Gemini, the pasted answer read in code (no model
   sees it), a card of rows (secret and order lines never saved, duplicates unticked, people to People), only ticked rows
-  saved with "imported from <source>"; web Accounts, terminal `/memory import`.
+  saved with "imported from <source>"; web Settings → Memories, terminal `/memory import`.
 - [x] Temporary chats (EZ-09, ADR 0065): `/temp` and web "Temporary": no memory, People, goals, ideas or schedules made from
   it, never listed or found by search, deleted 7 days after its last message (Atishay's call: the number); `/keep` keeps it.
 - [x] Deep research (EZ-06, ADR 0066): `/research …` or plain words; a card with the questions before any search; steps
@@ -763,6 +767,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   test (glows too); web Look panel.
 - [x] Front page + Workbench (ADR 0067 #11): an empty chat shows the day (brief, waiting, while you were away, coming up,
   desk); wide windows get chats on the left and a live board on the right (approvals, running work, files made).
+- [x] Backup and restore (EZ-02, ADR 0068, `docs/ops/backup.md`): `enzo backup [--to] [--keep]` one checked file (database,
+  Enzo folder, kept results, pictures, playbooks, settings; never keys or sign-ins); `enzo restore FILE [--replace]` checks
+  the whole archive first, refuses while Enzo runs, backs up before replacing, loads in one transaction.
 - [x] Export a chat (EZ-03, ADR 0069): `/export` and web **Export** save the chat as Markdown in `~/Enzo/Exports` and the
   Library (steps, approvals, files, cards in order; never the context part or tool data; keys redacted).
 - [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
@@ -770,6 +777,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Web chat history (Atishay 2026-12-14, ADR 0072): the whole history in the rail (pages of 50, grouped Today /
   Yesterday / 7 days / 30 days / month), rename, make main and delete per chat, a ☰ drawer on phones; no empty board, no
   Fork on an empty chat.
-- [x] Quiet hours (EZ-05, ADR 0071): `/quiet 22:00-07:30`, web Accounts → Quiet hours; Enzo's own reports make no
+- [x] Quiet hours (EZ-05, ADR 0071): `/quiet 22:00-07:30`, web Settings → Quiet hours; Enzo's own reports make no
   desktop notification in the window (reminders still do), one "While you were away: N updates" note when it ends.
+- [x] Web Settings (ADR 0074): the Accounts panel became Settings, one tab per section (Accounts, About you,
+  Connectors, Memories, Spending, Quiet hours, Images and videos, Code projects, Playbooks); only the open tab loads.
 - Then continue in the order of the spec §17 checklist.

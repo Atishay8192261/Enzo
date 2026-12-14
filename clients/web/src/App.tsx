@@ -66,6 +66,7 @@ import { ModelPicker } from "./ModelPicker.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
+import { Settings, type SettingsTab } from "./Settings.tsx";
 import { Spending } from "./Spending.tsx";
 import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
@@ -147,9 +148,9 @@ const BLANK: Draft = { text: "", attached: [], docs: [] };
 type Change<T> = T | ((before: T) => T);
 
 /** The side panels over the chat. */
-type Panel = "accounts" | "library" | "goals" | "feed" | "ideas" | "fork" | "look";
+type Panel = "settings" | "library" | "goals" | "feed" | "ideas" | "fork" | "look";
 const PANEL_LABEL: Record<Panel, string> = {
-  accounts: "Accounts",
+  settings: "Settings",
   look: "Appearance",
   feed: "Feed",
   library: "Library",
@@ -213,7 +214,8 @@ export function App({
     return h;
   });
   const chat = useChat(client, browserMemory, "web");
-  const { state, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
+  const { state, decide, deciding, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
+    chat;
   const { queued, sendOrQueue, unqueue } = chat;
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
@@ -277,7 +279,12 @@ export function App({
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [look, setLook] = useAppearance();
-  const setAccountsOpen = (open: boolean) => setPanel(open ? "accounts" : null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("Accounts");
+  /** Settings on the tab last used, or on a given one ("Connect an account" opens Accounts). */
+  const openSettings = (tab?: SettingsTab) => {
+    if (tab) setSettingsTab(tab);
+    setPanel("settings");
+  };
   // The front page reads its parts again once a panel closes: an idea dismissed or a goal closed
   // there must not stay on the desk. Counted during render, so it holds however the panel closed.
   const [shown, setShown] = useState(panel);
@@ -386,7 +393,7 @@ export function App({
     { key: "ideas", label: "Ideas", onClick: picked(() => setPanel("ideas")) },
     { key: "goals", label: "Goals", onClick: picked(() => setPanel("goals")) },
     { key: "look", label: "Look", onClick: picked(() => setPanel("look")) },
-    { key: "accounts", label: "Accounts", onClick: picked(() => setAccountsOpen(true)) },
+    { key: "settings", label: "Settings", onClick: picked(() => openSettings()) },
   ];
   const openMain = () => leave(async () => openChat(await client.mainChat()));
   // Stable, so the search box searches again only when its words change.
@@ -671,18 +678,24 @@ export function App({
         {panel && (
           <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
             {panel === "look" && <AppearancePanel value={look} onChange={setLook} />}
-            {panel === "accounts" && (
-              <>
-                <Accounts client={client} onChange={() => void refreshBrains()} />
-                <About client={client} />
-                <Connectors client={client} />
-                <ImportMemories client={client} />
-                <Spending client={client} />
-                <Quiet client={client} />
-                <Media client={client} />
-                <Projects client={client} />
-                <Playbooks client={client} />
-              </>
+            {panel === "settings" && (
+              <Settings
+                tab={settingsTab}
+                onTab={setSettingsTab}
+                section={(tab) =>
+                  ({
+                    Accounts: <Accounts client={client} onChange={() => void refreshBrains()} />,
+                    "About you": <About client={client} />,
+                    Connectors: <Connectors client={client} />,
+                    Memories: <ImportMemories client={client} />,
+                    Spending: <Spending client={client} />,
+                    "Quiet hours": <Quiet client={client} />,
+                    "Images and videos": <Media client={client} />,
+                    "Code projects": <Projects client={client} />,
+                    Playbooks: <Playbooks client={client} />,
+                  })[tab]
+                }
+              />
             )}
             {panel === "feed" && (
               <Feed
@@ -755,7 +768,11 @@ export function App({
               {nothingConnected ? (
                 <div className="connect-card">
                   <p>Connect a model account to start. Your ChatGPT plan works, no key needed.</p>
-                  <button type="button" className="primary" onClick={() => setAccountsOpen(true)}>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => openSettings("Accounts")}
+                  >
                     Connect an account
                   </button>
                 </div>
@@ -789,8 +806,12 @@ export function App({
                   ) : item.failure === "not_connected" ? (
                     <>
                       No model account is connected yet.{" "}
-                      <button type="button" className="link" onClick={() => setAccountsOpen(true)}>
-                        Open Accounts
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => openSettings("Accounts")}
+                      >
+                        Open Settings
                       </button>{" "}
                       to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
                     </>
@@ -839,6 +860,7 @@ export function App({
             <ApprovalCard
               key={a.id}
               approval={a}
+              busy={deciding.includes(a.id)}
               onDecide={(yes, session) => void decide(a.id, yes, session)}
             />
           ))}

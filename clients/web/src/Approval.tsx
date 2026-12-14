@@ -80,9 +80,12 @@ export function SessionApprovals({
 /** The exact action waiting for a yes or no, with its exact details (spec §12.3). */
 export function ApprovalCard({
   approval: a,
+  busy = false,
   onDecide,
 }: {
   approval: PendingApproval;
+  /** Its answer is on its way: the buttons wait (#139). */
+  busy?: boolean;
   /** `session`: approved for this session too (ADR 0049). */
   onDecide: (approved: boolean, session?: boolean) => void;
 }) {
@@ -107,18 +110,18 @@ export function ApprovalCard({
         </details>
       )}
       <div className="buttons">
-        <button type="button" className="primary" onClick={() => onDecide(true)}>
+        <button type="button" className="primary" disabled={busy} onClick={() => onDecide(true)}>
           Approve once
         </button>
         <button
           type="button"
-          disabled={!choice.enabled}
+          disabled={busy || !choice.enabled}
           aria-describedby={`session-${a.id}`}
           onClick={() => onDecide(true, true)}
         >
           Approve for this session
         </button>
-        <button type="button" onClick={() => onDecide(false)}>
+        <button type="button" disabled={busy} onClick={() => onDecide(false)}>
           Decline
         </button>
       </div>

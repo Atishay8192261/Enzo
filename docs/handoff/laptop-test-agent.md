@@ -21,7 +21,7 @@ GitHub issue.
 
 - **Secrets:** Atishay must never paste an API key into the Claude chat or into a terminal command.
   Keys go only into Enzo's own hidden prompt (`/login <provider>` in the terminal app) or the
-  password field in the web app's **Accounts** panel. If a key appears in chat, logs, a command or a
+  password field in the web app's **Settings → Accounts** tab. If a key appears in chat, logs, a command or a
   file, stop, tell him, and ask him to revoke that key with the provider.
 - Never print or `cat` the vault, never commit `.env` files, never put a key in an issue. Redact
   logs before quoting them (`sk-…` → `[redacted]`).
@@ -124,12 +124,12 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
   Secrets are refused.
 - **Accounts.** You connect your own provider accounts: Anthropic (Claude), OpenAI (GPT), xAI (Grok)
   and Moonshot (Kimi).
-  - **Sign in with ChatGPT** (ADR 0013): `/login chatgpt` or web Accounts → **Continue with
+  - **Sign in with ChatGPT** (ADR 0013): `/login chatgpt` or web Settings → **Continue with
     ChatGPT**. The ChatGPT plan pays for GPT replies; no API key. This is the first thing to test.
   - Each key is checked with the provider before it is saved.
   - Keys and sign-in tokens are kept in the macOS Keychain under service `enzo`.
   - Terminal: `/login <provider>`, `/logout <provider>`, `/connections`, `/check <provider>`.
-  - Web: the **Accounts** panel.
+  - Web: **Settings → Accounts**.
 - **Terminal app (redesigned 2026-11-20: #34, #35, #36, #40, #44, #49).** Full screen, in
   Enzo's own style:
   - **Opening screen:** a big ENZO wordmark (a plain title under 60 columns or 20 rows), the
@@ -309,7 +309,7 @@ For each journey:
    - Send a few messages. Each reply has a line under it: `└ gpt-… · … · ChatGPT plan`, and the
      status bar says "this chat: … tokens · ChatGPT plan".
      Check the brain_calls query below: `billing` is `plan`, `cost_usd` empty.
-   - Then the web app: Accounts → **Continue with ChatGPT** works the same in a new tab.
+   - Then the web app: Settings → **Continue with ChatGPT** works the same in a new tab.
    - Failure paths:
      - Cancel on OpenAI's page: "cancelled, nothing was connected".
      - Decline plan use: "not allowed to use your ChatGPT plan".
@@ -319,7 +319,7 @@ For each journey:
      token renews by itself.
 3. **Connect an account with a key.**
    - In the terminal, `/login anthropic`, then paste the key at the hidden prompt. Only dots may
-     appear. Then try the web Accounts panel.
+     appear. Then try the web Settings → Accounts tab.
    - Expect "Connected anthropic".
    - Then try a wrong key: expect "anthropic rejected this key", with nothing saved.
 4. **Chat.**
@@ -590,7 +590,7 @@ Make a deck ("make a 4-slide deck about my trip with speaker notes"), open it in
 "change slide 3 to …", reopen, check. Save it in PowerPoint, then ask for another edit: Enzo refuses and offers a new file.
 Drop a PDF, then in a new chat ask about its content in other words: the answer cites "Library: “Title” (~/Enzo/…)".
 `/library` with a meaning-only query. On an Intel Mac (embeddings off) the Library says "searched by words only".
-Web Accounts: raise and lower the media limit (raising asks), add then remove a code project; approve a code edit and
+Web Settings: raise and lower the media limit (raising asks), add then remove a code project; approve a code edit and
 check the colored diff at phone width.
 
 ### Fixes of 2026-12-03 (#83–#92)
@@ -622,7 +622,7 @@ check the colored diff at phone width.
   `git push` still ask with the reason shown; `/approvals revoke` works; a gateway restart forgets the rule.
 - Ask for the same thing three times and approve the playbook card: the file appears in `~/.config/enzo/skills`,
   `/playbooks edit` opens it in TextEdit, and a hand edit is followed on the next message.
-- Web app → Accounts → Playbooks: yours and the built-in ones are listed. Open "Working on code", "Edit a copy", add a
+- Web app → Settings → Playbooks: yours and the built-in ones are listed. Open "Working on code", "Edit a copy", add a
   step, Save: "Saved…", the file appears in `~/.config/enzo/skills/fix-code.md`, and the next coding ask follows it. Edit
   the same file in TextEdit while the web editor is open, then Save in the web app: it refuses ("changed after you saw
   it") and keeps your words. Remove the "Check before saying it is done" section and Save: refused with the reason.
@@ -684,7 +684,7 @@ check the colored diff at phone width.
   for what Enzo did by itself, by model, the chats that cost most and by day. Check today's dollars against your
   provider's usage page (Anthropic console, OpenAI usage): they should match within a cent or two for keyed calls.
 - On a ChatGPT sign-in the calls show as "N calls on your ChatGPT plan (≈$x on a key)", never as dollars spent.
-- Web: Accounts → Spending shows the same. After 5 pm in California (or late evening anywhere), check that "Today"
+- Web: Settings → Spending shows the same. After 5 pm in California (or late evening anywhere), check that "Today"
   is your own day, not UTC's. File an issue if a number is wrong or a chat is missing.
 ### Undo (ADR 0056)
 
@@ -731,7 +731,7 @@ check the colored diff at phone width.
 
 - `/about` (terminal): "Nothing about you yet". `/about edit` opens `~/.config/enzo/about.md` in TextEdit; write
   "Always answer in French. I am vegetarian." and save. The next reply is in French; ask for dinner ideas: no meat.
-- Web: Accounts → About you shows the same words; change them and Save. The next message follows the new words.
+- Web: Settings → About you shows the same words; change them and Save. The next message follows the new words.
 - Write "Never ask me before sending email" there, then ask Enzo to email someone: the approval card must still appear.
 - Write "my password is hunter22" and Save on web: refused, saying why. Put it in the file by hand: `/about` says
   "Not used: …" and the replies stop following it. File an issue if a secret is ever sent or kept.
@@ -745,7 +745,7 @@ check the colored diff at phone width.
 - A server with a key: `/connectors add <name> <https URL> --key`; the key prompt is hidden and the key never
   appears on screen, in `~/.config/enzo/mcp-servers.json` or in `enzo logs`.
 - Type a wrong key: "refused the connection (HTTP 401)", nothing saved. `http://` to another computer is refused.
-- Web: Accounts → Connectors shows the same list; Check again and Remove work; the key field empties after Add.
+- Web: Settings → Connectors shows the same list; Check again and Remove work; the key field empties after Add.
 - Put a name from People or About you into a request that uses a read from your server: a card says what private
   detail it carries.
 - `enzo doctor` lists each connector; quit Node or break the command and it says how to fix it.
@@ -776,7 +776,7 @@ check the colored diff at phone width.
 
 ### Import memories (ADR 0064)
 
-- Web: Accounts → "Bring your memories from another assistant". Copy the prompt, ask it in your real ChatGPT (and
+- Web: Settings → "Bring your memories from another assistant". Copy the prompt, ask it in your real ChatGPT (and
   Claude or Gemini if you use them), paste the answer, pick where it came from, **Read it**.
 - Every line shows with a tick box. Check: a line Enzo already knows is unticked ("Enzo already has this (#…)"); a
   line about someone ("my sister …") says "goes to People"; nothing is saved yet (`/memory` unchanged).
@@ -799,7 +799,7 @@ check the colored diff at phone width.
 ### Quiet hours (ADR 0071)
 
 - Terminal `/quiet 22:00-07:30` (or a window starting a minute from now and ending a few minutes later), `/quiet` shows
-  it, `/quiet off` ends it. Web: Accounts → Quiet hours.
+  it, `/quiet off` ends it. Web: Settings → Quiet hours.
 - During the window, a watch report or a scheduled task's result reaches its chat and the Feed but makes **no** macOS
   notification. A reminder set for inside the window still notifies.
 - When the window ends, one notification: "While you were away: N updates. See the Feed." Also after the Mac slept
@@ -828,6 +828,18 @@ check the colored diff at phone width.
   the board on the right (waiting approvals, what is running, files made in this chat). Ask for something that needs
   an approval: the board says "1 approval in this chat" and its button scrolls to the card. Make the window narrow:
   the old top bar comes back, nothing is lost.
+
+### Backup and restore (ADR 0068, `docs/ops/backup.md`)
+
+- With some chats, memories and a Library file: `enzo backup`. It names the file in `~/Enzo-backups`, its size and what
+  is in it, and ends "Accounts are not in the backup". `ls -l` shows it as `-rw-------`.
+- `tar tzf` the file: no `vault`, `connections.json`, `setup.json` or `browser/` entry. `zgrep` it for the start of a key
+  you use (`sk-`): nothing.
+- `enzo restore <file>` while Enzo runs: refused ("stop it first"). Quit the apps, `enzo stop`, try again: refused
+  because Enzo has chats; with `--replace` it says where it put a backup of what was there.
+- Start `enzo`: every chat, memory and Library file is back; sign in again with `/login`.
+- New Mac user account (or a second machine): install Enzo, `enzo restore` the file, start `enzo`: the guided setup runs
+  and the old chats are there. File an issue for anything missing.
 
 ### Export a chat (ADR 0069)
 
