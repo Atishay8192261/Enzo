@@ -335,3 +335,46 @@ async def test_a_workflow_waiting_for_approval_points_at_the_step_holding_the_ca
     async with feed.client() as c:
         items = (await c.get("/feed")).json()["items"]
     assert {i["conversation_id"] for i in items if i["kind"] == "workflow"} == {str(home)}
+
+
+async def test_a_step_that_waits_again_points_only_its_newest_waiting_line_at_the_card(
+    feed: Rig,
+) -> None:
+    """One step can ask twice: once the first card is answered and the step waits again, only
+    the newest line opens the step's chat. The answered one stays history, or it would come
+    back as waiting while the second card is open."""
+    home = await feed.chat("Home")
+    store = feed.workflows.store
+    run = await store.add(
+        CATALOG[0],
+        {},
+        [NewStep(0, 0, "compare", "Compare", "phone A", (), ())],
+        conversation_id=home,
+        started_by="user",
+        turn_id=None,
+    )
+    (row,) = await store.steps(run.id)
+    step_chat = await feed.chat(None)
+    await feed.helpers.store.add(
+        parent_id=home,
+        root_id=home,
+        chat_id=step_chat,
+        coordinator_id=None,
+        depth=1,
+        title="Compare",
+        brief="compare",
+        request=None,
+        turn_id=None,
+        step_id=row.id,
+    )
+    assert await store.set_step_status(row.id, "working")
+    assert await store.set_step_status(row.id, "waiting")
+    await store.notice(run, "waiting", "First card waits", step_id=row.id)
+    assert await store.set_step_status(row.id, "working")  # answered
+    assert await store.set_step_status(row.id, "waiting")  # and it asks again
+    await store.notice(run, "waiting", "Second card waits", step_id=row.id)
+
+    async with feed.client() as c:
+        items = (await c.get("/feed")).json()["items"]
+    opens = {i["text"]: i["chat_id"] for i in items if i["kind"] == "workflow"}
+    assert opens == {"First card waits": None, "Second card waits": str(step_chat)}

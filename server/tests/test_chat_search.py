@@ -291,3 +291,31 @@ async def test_who_said_it_is_never_a_word_that_matches(store: Store) -> None:
         assert str(manual) in ids
         assert str(bike) not in ids
         assert str(bike) not in {r["id"] for r in (await search(c, "enzo"))["results"]}
+
+
+async def test_a_chat_found_by_words_and_by_meaning_at_two_exchanges_is_one_result(
+    store: Store, index: SemanticIndex
+) -> None:
+    """Words can find a chat at one exchange and meaning at another: the chat is one result,
+    ranked for both, shown at the exchange with the words, and the page still holds as many
+    chats as asked for (two pieces per chat once filled the pool and left some out)."""
+    w, v = word(), word()
+    chats = set()
+    for _ in range(13):
+        chat = await store.create_conversation("main", None, None)
+        await store.save_turn(chat, messages=[Message.user(f"{w} {v}"), Message.assistant("Ok.")])
+        # No word of the search below, and close to its meaning (a boss and a car).
+        await store.save_turn(
+            chat, messages=[Message.user("Who?"), Message.assistant("My boss drives a civic.")]
+        )
+        chats.add(str(chat))
+    await index.sync()
+    async with client(svc(store, index)) as c:
+        r = await c.get(
+            "/conversations/search", params={"q": f"{w} {v} supervisor vehicle", "limit": 20}
+        )
+    results = r.json()["results"]
+    ids = [found["id"] for found in results]
+    assert len(ids) == len(set(ids))
+    assert set(ids[:13]) == chats  # found both ways: before any chat found one way
+    assert {found["line"] for found in results[:13]} == {f"You: {w} {v}"}

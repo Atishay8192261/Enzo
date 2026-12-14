@@ -32,14 +32,16 @@ nothing to show, and "Fork" was offered on a chat with nothing in it. The termin
    the keyboard: it takes the focus (its ✕), the page behind it is `inert`, and Esc, ✕ or the backdrop give the focus
    back to ☰. Esc in the search box clears its words first. Esc anywhere in a chat's open menu, rename or delete
    question (its Save or Delete button too) ends that and gives the focus back to the chat's ⋯; only with nothing open
-   does Esc close the drawer.
+   does Esc close the drawer. Picking the chat already open closes the drawer too, from the list or a search, without
+   loading the chat again or adding a Back step.
 5. **No dead UI.** The board column collapses when nothing waits, runs, was made or was approved for the session (it
    now counts session approvals too); Fork shows only once the chat has a message.
 6. **A workflow waiting for approval opens its own step.** The card is in the step helper's chat, not the chat the run
    reports to. Each "waiting" line now names its step (`workflow_notices.step_id`, migration 0033), and the feed item
    carries that step's chat as `chat_id` while the step still waits. The front page lists it under "Waiting on you" and
    opens that chat. Two steps of a fan-out waiting at once each open their own card. Lines from before 0033 have no
-   step and open the run's chat as before.
+   step and open the run's chat as before. A step can wait again after its first card was answered: only its newest
+   line opens the step's chat, so the answered one never shows as waiting again.
 
 ## Not done
 

@@ -515,10 +515,12 @@ class SemanticIndex:
         )
         similarity = dict(near)
         hits: list[Hit] = []
-        for chunk_id in fuse(near, words):
-            hit = await self._verified(chunk_id, similarity.get(chunk_id))
-            if hit is not None:
-                hits.append(hit)
+        for pieces in await self._ranked(near, words, one_per_chat=one_per_chat):
+            for chunk_id in pieces:  # the first that its source still says
+                hit = await self._verified(chunk_id, similarity.get(chunk_id))
+                if hit is not None:
+                    hits.append(hit)
+                    break
             if len(hits) >= limit:
                 break
         if hits:
@@ -533,6 +535,30 @@ class SemanticIndex:
             )
         return hits
 
+    async def _ranked(
+        self, near: list[tuple[int, float]], words: list[int], *, one_per_chat: bool
+    ) -> list[list[int]]:
+        """The fused order, as the pieces to try for each place. Per chat when ``one_per_chat``:
+        words and meaning may each find a chat at a different piece, and the chat is one place
+        ranked for both (two places would fill the pool twice over). Its piece with the words
+        comes first, since that is the line a person can check."""
+        if not one_per_chat:
+            return [[chunk_id] for chunk_id in fuse(near, words)]
+        found = [*words, *(c for c, _ in near)]
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(ChunkRow.id, ChunkRow.conversation_id).where(ChunkRow.id.in_(found))
+            )
+            chat_of = {int(i): chat for i, chat in rows if chat is not None}
+        pieces: dict[uuid.UUID, list[int]] = defaultdict(list)
+        for chunk_id in dict.fromkeys(c for c in found if c in chat_of):
+            pieces[chat_of[chunk_id]].append(chunk_id)
+        order = fuse(
+            [(chat_of[c], s) for c, s in near if c in chat_of],
+            [chat_of[c] for c in words if c in chat_of],
+        )
+        return [pieces[chat] for chat in order]
+
     async def chats(self, query: str, *, limit: int) -> list[Hit]:
         """The user's own search of their chats (EZ-10, ADR 0070): what was said in them, each
         chat once at its best turn, best first. Turns that are not chunked yet are chunked
@@ -542,19 +568,14 @@ class SemanticIndex:
             await self._chunk_turns(Pass())
         # The chat floor, not the brain's looser search floor: the brain weighs what it finds,
         # a person reads a list; nonsense words must not bring up a random chat.
-        hits = await self.find(
+        return await self.find(
             query,
             sources={"turn"},
-            limit=CANDIDATES,
+            limit=limit,
             mode="search",
             floor=self.embedder.tuning.chat_floor,
             one_per_chat=True,
         )
-        best: dict[uuid.UUID, Hit] = {}
-        for hit in hits:
-            if hit.conversation_id is not None:
-                best.setdefault(hit.conversation_id, hit)
-        return list(best.values())[:limit]
 
     async def first_word(self, lines: Sequence[str], query: str) -> tuple[int, str] | None:
         """The first word in ``lines`` that word search counts for ``query``, as (line number,
@@ -778,10 +799,12 @@ def status_line(status: IndexStatus) -> str:
     return "Search by meaning is off (ENZO_EMBEDDINGS=off): Enzo finds things by their words."
 
 
-def fuse(near: Sequence[tuple[int, float]], words: Sequence[int], k: int = RRF_K) -> list[int]:
-    """Reciprocal rank fusion of the two lists: a chunk found both ways comes first; a tie goes
-    to the closer meaning."""
-    score: dict[int, float] = defaultdict(float)
+def fuse[K: (int, uuid.UUID)](
+    near: Sequence[tuple[K, float]], words: Sequence[K], k: int = RRF_K
+) -> list[K]:
+    """Reciprocal rank fusion of the two lists (of chunks, or of chats): one found both ways
+    comes first; a tie goes to the closer meaning."""
+    score: dict[K, float] = defaultdict(float)
     for rank, (chunk_id, _similarity) in enumerate(near):
         score[chunk_id] += 1 / (k + rank + 1)
     for rank, chunk_id in enumerate(words):

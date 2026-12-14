@@ -47,13 +47,17 @@ export function FrontPage({
   client,
   onOpenChat,
   onWrite,
+  fresh = 0,
 }: {
   client: HomeClient;
   onOpenChat: (id: string) => void;
   /** Puts words in the message box, to read and send. */
   onWrite: (text: string) => void;
+  /** Changes when the page should read everything again (a panel that could change it closed). */
+  fresh?: number;
 }) {
   const [day, setDay] = useState<Day>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `fresh` is the reload signal
   useEffect(() => {
     let live = true;
     const load = <K extends keyof Day>(key: K, get: () => Promise<Day[K]>) =>
@@ -91,7 +95,7 @@ export function FrontPage({
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, fresh]);
 
   const waiting = day.feed?.filter((i) => i.needs_you) ?? [];
   const away = day.feed?.filter((i) => !i.needs_you).slice(0, 4) ?? [];
@@ -228,7 +232,11 @@ export function briefBody(brief: { headline: string; text: string }): string {
   const body = brief.text.startsWith(brief.headline)
     ? brief.text.slice(brief.headline.length).trimStart()
     : brief.text;
-  return body.replace(/: \/login (google|github)\b/g, (_m, service: string) =>
-    service === "google" ? ": connect Google in Accounts" : ": connect GitHub in Accounts",
+  // Only the gateway's own hint lines (enzo.hooks.sources): an email subject or a reminder that
+  // happens to say "/login google" is the user's text and stays as it is.
+  return body.replace(
+    /(is not connected \(or this access was not granted\)): \/login (google|github)\b/g,
+    (_m, said: string, service: string) =>
+      `${said}: connect ${service === "google" ? "Google" : "GitHub"} in Accounts`,
   );
 }
