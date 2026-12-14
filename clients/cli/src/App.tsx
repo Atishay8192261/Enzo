@@ -42,6 +42,7 @@ import {
   type Start,
   sessionChoice,
   signInWithChatGPT,
+  signInWithGitHub,
   signInWithGoogle,
   TEMPORARY_SIGN,
   toolsWord,
@@ -727,6 +728,23 @@ export function App({
     },
     startLogin: (provider) => setLogin({ provider, card }),
     signInWithGoogle: (access) => googleSignIn(access, card),
+    signInWithGitHub: async () => {
+      card.show("Starting GitHub sign-in…");
+      const result = await signInWithGitHub(client, {
+        open: openUrl,
+        // Code and link get their own lines so the terminal never wraps the URL; yield so the
+        // terminal draws them before the browser opens.
+        waiting: async ({ user_code, verification_url }) => {
+          card.show(
+            `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
+          );
+          await new Promise((r) => setTimeout(r, 20));
+        },
+      });
+      if (!result.ok) return { text: result.text, error: true };
+      accountsChanged();
+      return result.text;
+    },
     signInWithChatGPT: async (newAccount) => {
       card.show("Opening your browser to sign in with ChatGPT…");
       const result = await signInWithChatGPT(client, {
@@ -1616,6 +1634,7 @@ export function App({
     <KeyPrompt
       provider={login.provider}
       {...(login.google ? { what: "Google OAuth client file" } : {})}
+      {...(login.provider === "github" && !login.connector ? { what: "GitHub token" } : {})}
       {...(login.connector ? { what: `key for ${login.connector.name}` } : {})}
       onSubmit={(key) => {
         const access = login.google;

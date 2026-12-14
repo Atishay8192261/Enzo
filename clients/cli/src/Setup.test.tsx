@@ -174,6 +174,62 @@ describe("guided setup (ADR 0048)", () => {
     expect(checkConnection.mock.calls.at(-1)?.[0]).toBe("openai");
   });
 
+  it("offers Continue with GitHub in setup when configured, shows code and link before opening browser, and keeps PAT fallback", async () => {
+    const opened: string[] = [];
+    let resolvePoll: (v: {
+      status: "pending" | "connected" | "failed";
+      message: string | null;
+    }) => void = () => {};
+    const { client, rows, connectNow } = firstRun({
+      gitHubSignIn: () =>
+        new Promise((resolve) => {
+          resolvePoll = resolve;
+        }),
+    });
+    const gh = rows.find((r) => r.provider === "github");
+    if (gh) gh.methods = ["github", "api_key"];
+
+    await using s = await screen(client, {
+      ready: "Set up Enzo",
+      width: 80,
+      height: 40,
+      openUrl: async (url) => {
+        opened.push(url);
+      },
+    });
+    await pick(s, "Skip for now"); // model
+    await pick(s, "Skip"); // search
+    await pick(s, "Skip"); // google
+    const step = await until(s, "1. Continue with GitHub");
+    expect(step).toContain("2. Paste my GitHub token");
+    await pick(s, "Continue with GitHub");
+    const waiting = await until(s, "ABCD-1234");
+    expect(waiting).toContain("https://github.com/login/device");
+    expect(opened).toEqual(["https://github.com/login/device"]);
+
+    connectNow("github", "github");
+    resolvePoll({ status: "connected", message: "Connected GitHub as octocat." });
+    const ok = await until(s, "✓ GitHub: it works.", 5000);
+    expect(ok).toContain("✓ GitHub");
+
+    // PAT fallback remains available even when OAuth is configured.
+    const patRun = firstRun();
+    const gh2 = patRun.rows.find((r) => r.provider === "github");
+    if (gh2) gh2.methods = ["github", "api_key"];
+    await using s2 = await screen(patRun.client, { ready: "Set up Enzo", width: 80, height: 40 });
+    await pick(s2, "Skip for now");
+    await pick(s2, "Skip");
+    await pick(s2, "Skip");
+    await until(s2, "1. Continue with GitHub");
+    await pick(s2, "Paste my GitHub token");
+    const patPrompt = await until(s2, "Paste your GitHub token (hidden)");
+    expect(patPrompt).toContain("https://github.com/settings/personal-access-tokens/new");
+    await paste(s2, "ghp-fake-000000000000");
+    await press(s2, "RETURN");
+    await until(s2, "✓ GitHub: it works.", 5000);
+    expect(patRun.connect.mock.calls[0]).toEqual(["github", "ghp-fake-000000000000"]);
+  });
+
   it("walks through the Google client file, then signs in and shows what Google allowed", async () => {
     const setGoogleClient = mock(async (_file: string) => {});
     let hasClient = false;

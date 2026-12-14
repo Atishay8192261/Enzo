@@ -1,0 +1,624 @@
+"""Sign in with GitHub via OAuth App device flow (ADR 0068).
+
+GitHub OAuth Apps (default since Dec 2026, required for new apps from Jan 5, 2027) issue
+expiring access tokens and rotating refresh tokens. Enzo uses the device flow with a public
+``client_id`` (``ENZO_GITHUB_CLIENT_ID``) and no client secret:
+
+1. ``POST https://github.com/login/device/code`` with ``client_id`` and ``scope="repo"``.
+2. Poll ``POST https://github.com/login/oauth/access_token`` honoring ``interval``, ``slow_down``,
+   monotonic expiry, and safe error handling.
+3. Validate the authenticated user via ``GET https://api.github.com/user`` before saving tokens
+   in the encrypted vault (``method="github"``, ``label=<login>``).
+4. Refresh before expiry via ``POST https://github.com/login/oauth/access_token`` with
+   ``grant_type=refresh_token`` (no client secret), serialized across callers and processes.
+5. Local sign-out removes tokens here and invalidates in-flight sign-ins; remote token revocation
+   at GitHub requires a client secret, so users are pointed to GitHub's application settings.
+"""
+
+import asyncio
+import logging
+import re
+import secrets
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, TypeGuard
+
+import httpx2
+from pydantic import SecretStr
+
+from enzo.accounts.revoke import Revocation
+from enzo.accounts.store import CredentialStore, GitHubCredential, held
+from enzo.brain.errors import (
+    AuthError,
+    BrainError,
+    ProviderConnectionError,
+    ProviderServerError,
+    ProviderTimeoutError,
+    RateLimitError,
+)
+from enzo.connectors.github import github_login
+
+log = logging.getLogger("enzo.accounts.github")
+
+PROVIDER = "github"
+DEVICE_CODE_URL = "https://github.com/login/device/code"
+VERIFICATION_URL = "https://github.com/login/device"
+TOKEN_URL = "https://github.com/login/oauth/access_token"  # noqa: S105 - endpoint URL, not a secret
+PERMISSIONS_URL = "https://github.com/settings/applications"
+SCOPE = "repo"
+GRANT_TYPE_DEVICE = "urn:ietf:params:oauth:grant-type:device_code"
+
+REFRESH_MARGIN = timedelta(minutes=2)
+MAX_ATTEMPTS = 64
+TERMINAL_TTL_S = 10 * 60
+DEFAULT_INTERVAL_S = 5
+MAX_CONSECUTIVE_ERRORS = 3
+
+#: Refresh errors that mean the sign-in ended for good: forget tokens and tell the user.
+UNUSABLE_REFRESH = frozenset(
+    {
+        "bad_refresh_token",
+        "invalid_grant",
+        "refresh_token_expired",
+        "incorrect_client_credentials",
+        "unauthorized_client",
+        "invalid_client",
+        "access_denied",
+    }
+)
+
+SIGN_IN_AGAIN = "GitHub ended Enzo's access to your account. Sign in again: /login github"
+
+
+class SignInError(Exception):
+    """A sign-in attempt failed. The message is safe to show to the user."""
+
+
+class ThrottledError(Exception):
+    """Too many sign-in attempts or provider rate limiting."""
+
+
+@dataclass
+class Attempt:
+    """One GitHub device-flow sign-in in progress."""
+
+    id: str
+    client_id: str
+    device_code: str
+    user_code: str
+    verification_url: str
+    interval: int
+    expires_in: int
+    started: float
+    expires_at: float
+    next_poll_at: float
+    epoch: int
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    status: Literal["pending", "connected", "failed"] = "pending"
+    message: str | None = None
+    finished_at: float | None = None
+    consecutive_errors: int = 0
+
+
+class GitHubSignIn:
+    """Device-flow sign-in, rotating token renewal, and clean sign-out lifecycle for GitHub."""
+
+    def __init__(
+        self,
+        store: CredentialStore,
+        client_id: str,
+        http: httpx2.AsyncClient,
+        *,
+        on_change: Callable[[], None] = lambda: None,
+        clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._store = store
+        self._client_id = client_id.strip()
+        self._http = http
+        self._on_change = on_change
+        self._clock = clock
+        self._now = now
+        self._attempts: dict[str, Attempt] = {}
+        self._poll_tasks: dict[str, asyncio.Task[None]] = {}
+        self._epoch = 0
+        self._renewing = asyncio.Lock()
+
+    # ---------- signing in ----------
+
+    async def start(self, *, background: bool = False) -> Attempt:
+        """Start a GitHub device-flow sign-in. Never returns or logs ``device_code``."""
+        self._forget_stale()
+        self._make_room()
+        epoch = self._epoch
+        try:
+            response = await self._http.post(
+                DEVICE_CODE_URL,
+                data={"client_id": self._client_id, "scope": SCOPE},
+                headers={"Accept": "application/json"},
+            )
+        except httpx2.TimeoutException as exc:
+            msg = "GitHub did not answer in time to start signing in. Try again."
+            raise SignInError(msg) from exc
+        except httpx2.HTTPError as exc:
+            log.warning("github device start unreachable", extra={"error": type(exc).__name__})
+            msg = "Could not reach GitHub to start signing in. Check the connection."
+            raise SignInError(msg) from exc
+
+        if _rate_limited(response):
+            msg = "GitHub is rate limiting sign-in requests. Try again shortly."
+            raise ThrottledError(msg)
+
+        body = _json(response)
+        error = _oauth_error(body)
+        if response.status_code != httpx2.codes.OK or error is not None:
+            log.warning(
+                "github device start refused",
+                extra={"status": response.status_code, "error": error},
+            )
+            if error in ("device_flow_disabled", "unauthorized_client"):
+                msg = "GitHub Device Flow is not enabled for this OAuth app."
+                raise SignInError(msg)
+            if error in ("incorrect_client_credentials", "invalid_client") or (
+                response.status_code == httpx2.codes.NOT_FOUND
+            ):
+                msg = "GitHub did not accept the configured OAuth client ID."
+                raise SignInError(msg)
+            msg = f"GitHub refused to start sign-in ({error or response.status_code})."
+            raise SignInError(msg)
+
+        device_code = body.get("device_code")
+        user_code = body.get("user_code")
+        verification_url = body.get("verification_uri")
+        expires_in = body.get("expires_in")
+        interval = body.get("interval", DEFAULT_INTERVAL_S)
+        if (
+            not isinstance(device_code, str)
+            or not device_code
+            or not isinstance(user_code, str)
+            or not user_code
+            or verification_url != VERIFICATION_URL
+            or not _positive_int(expires_in)
+            or not _positive_int(interval)
+        ):
+            msg = "GitHub returned an incomplete device-flow response. Try again."
+            raise SignInError(msg)
+
+        if epoch != self._epoch:
+            msg = "Sign-in was cancelled."
+            raise SignInError(msg)
+        self._make_room()
+        started = self._clock()
+        attempt = Attempt(
+            id=secrets.token_urlsafe(16),
+            client_id=self._client_id,
+            device_code=device_code,
+            user_code=user_code,
+            verification_url=VERIFICATION_URL,
+            interval=max(1, interval),
+            expires_in=expires_in,
+            started=started,
+            expires_at=started + expires_in,
+            next_poll_at=started,
+            epoch=epoch,
+        )
+        self._attempts[attempt.id] = attempt
+        if background:
+            attempt.next_poll_at = started + interval
+            task = asyncio.create_task(self._follow(attempt))
+            self._poll_tasks[attempt.id] = task
+            task.add_done_callback(lambda _: self._poll_tasks.pop(attempt.id, None))
+        return attempt
+
+    async def _follow(self, attempt: Attempt) -> None:
+        while attempt.status == "pending":
+            next_check = min(attempt.next_poll_at, attempt.expires_at)
+            await asyncio.sleep(max(0, next_check - self._clock()))
+            if await self.poll(attempt.id) is None:
+                return
+
+    async def close(self) -> None:
+        tasks = tuple(self._poll_tasks.values())
+        self.cancel_pending()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def poll(self, login_id: str) -> Attempt | None:
+        """Advance a pending device-flow sign-in, honoring intervals, expiry, and sign-out."""
+        self._forget_stale()
+        attempt = self._attempts.get(login_id)
+        if attempt is None:
+            return None
+        async with attempt.lock:
+            if attempt.status != "pending":
+                return attempt
+            try:
+                await self._poll_once(attempt)
+            except SignInError as exc:
+                self._fail(attempt, str(exc))
+            return attempt
+
+    async def _poll_once(self, attempt: Attempt) -> None:
+        if attempt.epoch != self._epoch:
+            msg = "Sign-in was cancelled."
+            raise SignInError(msg)
+        now = self._clock()
+        if now >= attempt.expires_at:
+            msg = "That GitHub sign-in expired. Start again: /login github"
+            raise SignInError(msg)
+        if now < attempt.next_poll_at:
+            return
+
+        try:
+            response = await self._http.post(
+                TOKEN_URL,
+                data={
+                    "client_id": attempt.client_id,
+                    "device_code": attempt.device_code,
+                    "grant_type": GRANT_TYPE_DEVICE,
+                },
+                headers={"Accept": "application/json"},
+            )
+        except httpx2.HTTPError as exc:
+            log.warning("github device poll unreachable", extra={"error": type(exc).__name__})
+            attempt.consecutive_errors += 1
+            attempt.next_poll_at = self._clock() + attempt.interval
+            if attempt.consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                msg = "Could not reach GitHub to finish signing in. Check the connection."
+                raise SignInError(msg) from exc
+            return
+
+        if _rate_limited(response):
+            msg = "GitHub is rate limiting this sign-in. Start again later."
+            raise SignInError(msg)
+
+        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
+            attempt.consecutive_errors += 1
+            attempt.next_poll_at = self._clock() + attempt.interval
+            if attempt.consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                msg = f"GitHub could not finish the sign-in (HTTP {response.status_code})."
+                raise SignInError(msg)
+            return
+
+        attempt.consecutive_errors = 0
+        body = _json(response)
+        error = _oauth_error(body)
+        if error is not None or response.status_code != httpx2.codes.OK:
+            self._handle_poll_error(attempt, error, response.status_code, body)
+            return
+
+        await self._complete(attempt, body)
+
+    def _handle_poll_error(
+        self, attempt: Attempt, error: str | None, status_code: int, body: dict[str, Any]
+    ) -> None:
+        if error == "authorization_pending":
+            attempt.next_poll_at = self._clock() + attempt.interval
+            return
+        if error == "slow_down":
+            raw_interval = body.get("interval")
+            if _positive_int(raw_interval) and raw_interval > attempt.interval:
+                attempt.interval = raw_interval
+            else:
+                attempt.interval += 5
+            attempt.next_poll_at = self._clock() + attempt.interval
+            return
+        messages = {
+            "expired_token": "That GitHub sign-in expired. Start again: /login github",
+            "access_denied": "The GitHub sign-in was cancelled, so nothing was connected.",
+            "device_flow_disabled": "GitHub Device Flow is not enabled for this OAuth app.",
+            "incorrect_client_credentials": "GitHub did not accept the configured OAuth client ID.",
+            "unauthorized_client": "GitHub did not accept the configured OAuth client ID.",
+            "invalid_client": "GitHub did not accept the configured OAuth client ID.",
+        }
+        if error in messages:
+            raise SignInError(messages[error])
+        code = error or str(status_code)
+        msg = f"GitHub sign-in failed ({code}). Nothing was connected."
+        raise SignInError(msg)
+
+    async def _complete(self, attempt: Attempt, body: dict[str, Any]) -> None:
+        access_token = body.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            msg = "GitHub's sign-in reply had no access token. Try again."
+            raise SignInError(msg)
+
+        expires_at = _optional_expiry(body.get("expires_in"), self._now(), "expiry")
+        refresh_token = _optional_refresh(body.get("refresh_token"))
+        refresh_expires_at = _optional_expiry(
+            body.get("refresh_token_expires_in"), self._now(), "refresh token expiry"
+        )
+
+        try:
+            login = await github_login(access_token, http_client=self._http)
+        except AuthError as exc:
+            msg = "GitHub rejected the new token, so nothing was connected."
+            raise SignInError(msg) from exc
+        except RateLimitError as exc:
+            msg = "GitHub rate-limited identity verification. Try again shortly."
+            raise SignInError(msg) from exc
+        except BrainError as exc:
+            msg = "Could not verify your GitHub account, so nothing was connected."
+            raise SignInError(msg) from exc
+
+        scopes = _parse_scopes(body.get("scope"))
+        async with self._renewing:
+            if attempt.status != "pending" or attempt.epoch != self._epoch:
+                msg = "Sign-in was cancelled."
+                raise SignInError(msg)
+            credential = GitHubCredential(
+                client_id=attempt.client_id,
+                login=login,
+                access_token=SecretStr(access_token),
+                refresh_token=refresh_token,
+                scopes=scopes,
+                expires_at=expires_at,
+                refresh_expires_at=refresh_expires_at,
+            )
+            self._store.connect(
+                PROVIDER,
+                credential,
+                label=login,
+                scopes=list(scopes) if scopes else None,
+            )
+            self._on_change()
+
+        attempt.status = "connected"
+        attempt.message = f"Signed in to GitHub as {login}."
+        attempt.finished_at = self._clock()
+        attempt.device_code = ""
+
+    def _fail(self, attempt: Attempt, message: str) -> Attempt:
+        attempt.status = "failed"
+        attempt.message = message
+        attempt.finished_at = self._clock()
+        attempt.device_code = ""
+        return attempt
+
+    def cancel_pending(self) -> None:
+        """Invalidate all in-flight/pending sign-in attempts so stale polls cannot reconnect."""
+        self._epoch += 1
+        for attempt in self._attempts.values():
+            if attempt.status == "pending":
+                self.cancel(attempt.id)
+
+    def cancel(self, login_id: str) -> None:
+        attempt = self._attempts.get(login_id)
+        if attempt is None or attempt.status != "pending":
+            return
+        self._fail(attempt, "Sign-in was cancelled.")
+        task = self._poll_tasks.get(login_id)
+        if task is not None:
+            task.cancel()
+
+    def _forget_stale(self) -> None:
+        now = self._clock()
+        drop = []
+        for login_id, attempt in self._attempts.items():
+            if attempt.finished_at is not None:
+                if now - attempt.finished_at >= TERMINAL_TTL_S:
+                    drop.append(login_id)
+            elif now - attempt.expires_at >= TERMINAL_TTL_S:
+                drop.append(login_id)
+        for login_id in drop:
+            del self._attempts[login_id]
+
+    def _make_room(self) -> None:
+        if len(self._attempts) < MAX_ATTEMPTS:
+            return
+        now = self._clock()
+        evictable = sorted(
+            (
+                (a.finished_at or a.expires_at, login_id)
+                for login_id, a in self._attempts.items()
+                if a.status != "pending" or now >= a.expires_at
+            ),
+            key=lambda item: item[0],
+        )
+        for _ts, login_id in evictable:
+            del self._attempts[login_id]
+            if len(self._attempts) < MAX_ATTEMPTS:
+                return
+        msg = "Too many GitHub sign-ins are in progress. Try again shortly."
+        raise ThrottledError(msg)
+
+    # ---------- staying signed in ----------
+
+    def credential(self) -> GitHubCredential | None:
+        credential = self._store.credential(PROVIDER)
+        return credential if isinstance(credential, GitHubCredential) else None
+
+    async def access_token(self, *, renew: bool = False) -> str:
+        """A valid access token, renewed before expiry with serialized vault rotation."""
+        async with self._renewing:
+            credential = self._signed_in()
+            if not renew and self._fresh(credential):
+                return credential.access_token.get_secret_value()
+            async with held(
+                self._store.lock_path("github-renewal"), provider=PROVIDER, label="GitHub"
+            ):
+                credential = self._signed_in()
+                if not renew and self._fresh(credential):
+                    return credential.access_token.get_secret_value()
+                if credential.refresh_token is None:
+                    if self._expired(credential):
+                        self._end()
+                        raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="")
+                    return credential.access_token.get_secret_value()
+                renewed = await self._renew(credential, credential.refresh_token)
+                return renewed.access_token.get_secret_value()
+
+    def _signed_in(self) -> GitHubCredential:
+        credential = self.credential()
+        if credential is None:
+            raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="")
+        return credential
+
+    def _fresh(self, credential: GitHubCredential) -> bool:
+        if credential.expires_at is None:
+            return True
+        return credential.expires_at - self._now() > REFRESH_MARGIN
+
+    def _expired(self, credential: GitHubCredential) -> bool:
+        if credential.expires_at is None:
+            return False
+        return credential.expires_at <= self._now()
+
+    async def _renew(
+        self, credential: GitHubCredential, refresh_token: SecretStr
+    ) -> GitHubCredential:
+        ctx = {"provider": PROVIDER, "model": ""}
+        try:
+            response = await self._http.post(
+                TOKEN_URL,
+                data={
+                    "client_id": credential.client_id,
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token.get_secret_value(),
+                },
+                headers={"Accept": "application/json"},
+            )
+        except httpx2.TimeoutException as exc:
+            msg = "GitHub did not answer in time while renewing the sign-in"
+            raise ProviderTimeoutError(msg, **ctx) from exc
+        except httpx2.HTTPError as exc:
+            msg = "Could not reach GitHub to renew the sign-in"
+            raise ProviderConnectionError(msg, **ctx) from exc
+
+        if _rate_limited(response):
+            msg = "GitHub is rate limiting sign-in renewal. Try again later."
+            raise RateLimitError(msg, **ctx)
+        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
+            msg = f"GitHub could not renew the sign-in right now ({response.status_code})"
+            raise ProviderServerError(msg, **ctx)
+
+        body = _json(response)
+        error = _oauth_error(body)
+        if response.status_code == httpx2.codes.OK and error is None:
+            access_token = body.get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                msg = "GitHub's renewal reply was incomplete"
+                raise ProviderServerError(msg, **ctx)
+            update: dict[str, Any] = {"access_token": SecretStr(access_token)}
+            if _positive_int(body.get("expires_in")):
+                update["expires_at"] = self._now() + timedelta(seconds=body["expires_in"])
+            if isinstance(body.get("refresh_token"), str) and body["refresh_token"]:
+                update["refresh_token"] = SecretStr(body["refresh_token"])
+            if _positive_int(body.get("refresh_token_expires_in")):
+                update["refresh_expires_at"] = self._now() + timedelta(
+                    seconds=body["refresh_token_expires_in"]
+                )
+            if isinstance(body.get("scope"), str) and body["scope"].strip():
+                update["scopes"] = _parse_scopes(body["scope"])
+            renewed = credential.model_copy(update=update)
+            if self.credential() == credential:
+                self._store.replace(PROVIDER, renewed)
+            return renewed
+
+        log.warning(
+            "github renewal refused",
+            extra={"status": response.status_code, "error": error},
+        )
+        if error in UNUSABLE_REFRESH or response.status_code in (
+            httpx2.codes.UNAUTHORIZED,
+            httpx2.codes.FORBIDDEN,
+        ):
+            self._end()
+            raise AuthError(SIGN_IN_AGAIN, **ctx)
+        msg = f"GitHub refused to renew the sign-in ({error or response.status_code})"
+        raise AuthError(msg, **ctx)
+
+    async def check(self) -> str:
+        """Spec §8.2/§8.4 check: resolve a fresh token and verify GET /user."""
+        before = self.credential()
+        token = await self.access_token()
+        after = self.credential()
+        renewed = before != after
+        try:
+            return await github_login(token, http_client=self._http)
+        except AuthError:
+            if not renewed and after is not None and after.refresh_token is not None:
+                token = await self.access_token(renew=True)
+                try:
+                    return await github_login(token, http_client=self._http)
+                except AuthError:
+                    pass
+            self._end()
+            raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="") from None
+
+    def _end(self) -> None:
+        self._store.disconnect(PROVIDER)
+        self._on_change()
+
+    async def sign_out(self) -> Revocation:
+        """Cancel pending attempts, hold renewal locks, and remove local tokens.
+
+        GitHub OAuth Apps require a client secret to revoke tokens via REST, which device-flow
+        clients intentionally do not carry. Returns ``not_confirmed`` with ``failure=None``.
+        """
+        self.cancel_pending()
+        async with (
+            self._renewing,
+            held(self._store.lock_path("github-renewal"), provider=PROVIDER, label="GitHub"),
+        ):
+            self.cancel_pending()
+            self._store.disconnect(PROVIDER)
+        log.info("github sign-out", extra={"remote_sign_out": "not_confirmed", "failure": None})
+        return Revocation("not_confirmed")
+
+
+def _positive_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _optional_expiry(value: object, now: datetime, name: str) -> datetime | None:
+    if value is None:
+        return None
+    if not _positive_int(value):
+        msg = f"GitHub's sign-in reply had an invalid {name}."
+        raise SignInError(msg)
+    return now + timedelta(seconds=value)
+
+
+def _optional_refresh(value: object) -> SecretStr | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        msg = "GitHub's sign-in reply had an invalid refresh token."
+        raise SignInError(msg)
+    return SecretStr(value)
+
+
+def _parse_scopes(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, str):
+        return ()
+    return tuple(sorted({s for s in re.split(r"[\s,]+", raw.strip()) if s}))
+
+
+def _json(response: httpx2.Response) -> dict[str, Any]:
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _oauth_error(body: dict[str, Any]) -> str | None:
+    error = body.get("error")
+    return _code(error) if isinstance(error, str) else None
+
+
+def _code(value: str) -> str:
+    """Error codes come from outside: keep only safe characters, never free text."""
+    return re.sub(r"[^a-z0-9_.-]", "", value.lower())[:64] or "unknown"
+
+
+def _rate_limited(response: httpx2.Response) -> bool:
+    return response.status_code == httpx2.codes.TOO_MANY_REQUESTS or (
+        response.status_code == httpx2.codes.FORBIDDEN
+        and (
+            response.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in response.headers
+        )
+    )

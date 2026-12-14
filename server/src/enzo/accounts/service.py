@@ -17,12 +17,15 @@ from pydantic import SecretStr
 
 from enzo.accounts.chatgpt import PROVIDER as CHATGPT_PROVIDER
 from enzo.accounts.chatgpt import ChatGPTSignIn
+from enzo.accounts.github import PROVIDER as GITHUB_PROVIDER
+from enzo.accounts.github import GitHubSignIn
 from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
 from enzo.accounts.google import GoogleClient, GoogleSignIn, describe_access
 from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import ApiKeyCredential, Connection, CredentialStore
 from enzo.accounts.vault import Vault, VaultUnavailableError
 from enzo.brain.config import BrainConfig, BrainsConfig
+from enzo.brain.errors import AuthError, BrainError
 from enzo.brain.factory import Auth, PlanLogin
 
 type KeyChecker = Callable[[BrainConfig, str], Awaitable[None]]
@@ -83,7 +86,7 @@ class ProviderStatus:
 
 
 #: Ways of connecting that sign in at the provider: disconnecting also ends the session there.
-SIGN_INS = frozenset({"chatgpt", "google"})
+SIGN_INS = frozenset({"chatgpt", "google", "github"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,8 +144,31 @@ class AccountsService:
         self.chatgpt: ChatGPTSignIn | None = None
         #: Sign in with Google (Gmail, Calendar), once the gateway enables it.
         self.google: GoogleSignIn | None = None
+        #: Sign in with GitHub (device flow), once enabled when ENZO_GITHUB_CLIENT_ID is set.
+        self.github: GitHubSignIn | None = None
+        self._github_configured = False
         #: The live Gmail and Calendar check (the connectors supply it, §8.2).
         self._google_check: Callable[[], Awaitable[str]] | None = None
+
+    def set_github_configured(self, configured: bool = True) -> None:
+        """Advertise the ``github`` sign-in method when ENZO_GITHUB_CLIENT_ID is configured."""
+        self._github_configured = configured
+
+    def enable_github(self, client_id: str, http: httpx2.AsyncClient) -> GitHubSignIn | None:
+        """Turn on Sign in with GitHub device flow. None without a vault or client ID."""
+        cleaned = client_id.strip()
+        if not cleaned or GITHUB_PROVIDER not in self._accounts:
+            return None
+        self._github_configured = True
+        if self._store is None:
+            return None
+        self.github = GitHubSignIn(
+            self._store,
+            cleaned,
+            http,
+            on_change=lambda: self._changed(GITHUB_PROVIDER),
+        )
+        return self.github
 
     def enable_google(
         self,
@@ -218,6 +244,8 @@ class AccountsService:
         store = self._require_store()
         credential = ApiKeyCredential(api_key=SecretStr(api_key.strip()))
         await account.check(credential.api_key.get_secret_value())
+        if provider == GITHUB_PROVIDER and self.github is not None:
+            self.github.cancel_pending()
         replaced = None
         before = store.connections().get(provider)
         if before is not None and before.method in SIGN_INS:
@@ -231,6 +259,8 @@ class AccountsService:
         also ended with the provider first, and its tokens are forgotten here whatever it said."""
         account = self._account(provider)
         store = self._require_store()
+        if provider == GITHUB_PROVIDER and self.github is not None:
+            self.github.cancel_pending()
         connection = store.connections().get(provider)
         if connection is None:
             if self._env_key(account) is not None:
@@ -247,11 +277,15 @@ class AccountsService:
             return await self.chatgpt.sign_out()
         if connection.method == "google" and self.google is not None:
             return await self.google.sign_out()
+        if connection.method == "github" and self.github is not None:
+            return await self.github.sign_out()
         return Revocation("not_confirmed")
 
     def disconnect(self, provider: str) -> None:
         account = self._account(provider)
         store = self._require_store()
+        if provider == GITHUB_PROVIDER and self.github is not None:
+            self.github.cancel_pending()
         if provider not in store.connections() and self._env_key(account) is not None:
             msg = f"{provider}'s key comes from {account.env_var}: unset it to disconnect"
             raise EnvironmentKeyError(msg)
@@ -267,6 +301,24 @@ class AccountsService:
                 msg = "the Google connection cannot be checked yet"
                 raise NotConnectedError(msg)
             return await self._google_check()
+        if self._signed_in_with("github", provider):
+            if self.github is None:
+                msg = (
+                    "GitHub OAuth sign-in is not configured (set ENZO_GITHUB_CLIENT_ID), "
+                    "or connect a personal access token."
+                )
+                raise CheckFailedError(msg)
+            try:
+                login = await self.github.check()
+            except AuthError as exc:
+                raise CheckFailedError(str(exc)) from exc
+            except BrainError as exc:
+                msg = (
+                    f"Could not reach GitHub to check the sign-in ({exc.kind}). "
+                    "Nothing was checked."
+                )
+                raise CheckFailedError(msg) from exc
+            return f"Connected to GitHub as {login}."
         if "api_key" not in account.methods:
             msg = f"{provider} is not connected"
             raise NotConnectedError(msg)
@@ -317,7 +369,17 @@ class AccountsService:
     def _methods(self, provider: str) -> tuple[str, ...]:
         if provider == CHATGPT_PROVIDER and self.chatgpt is not None:
             return ("chatgpt", "api_key")
+        if provider == GITHUB_PROVIDER and (self.github is not None or self._github_configured):
+            return ("github", "api_key")
         return self._account(provider).methods
+
+    async def github_token(self) -> str | None:
+        """A valid GitHub token (renewing an OAuth sign-in if due), or None when disconnected."""
+        if self._signed_in_with("github", GITHUB_PROVIDER):
+            if self.github is None:
+                return None
+            return await self.github.access_token()
+        return self.api_key(GITHUB_PROVIDER)
 
     @property
     def vault(self) -> Vault | None:
