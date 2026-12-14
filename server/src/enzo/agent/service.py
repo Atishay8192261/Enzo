@@ -86,6 +86,8 @@ log = logging.getLogger("enzo.agent.service")
 PAST_CHATS = 2
 #: Library documents named with a message (names only), at most.
 DOCUMENTS = 2
+#: Device tag for one-shot script turns (`enzo ask`, ADR 0070): never inherits session grants.
+SCRIPT_DEVICE = "cli-ask"
 TITLE_CHARS = 120
 
 DEFAULT_SYSTEM_PROMPT = (
@@ -783,7 +785,9 @@ class ConversationService:
                 privacy=self.discretion,
                 declined=declined,
                 checkpoint=checkpoint if plan.checkpoint else None,
-                granted=self.grants.keys(info.id),
+                granted=None
+                if _turn_device(prompt) == SCRIPT_DEVICE
+                else self.grants.keys(info.id),
             ):
                 await self._on_record(info.id, event)  # a call a session rule lets through
                 if isinstance(event, TurnDone):
@@ -934,6 +938,7 @@ def _snippet(fact: Fact) -> MemorySnippet:
 
 _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
 _SENT = re.compile(r"\[sent ([^;\]]+); timezone: ")
+_DEVICE = re.compile(r"^\[sent [^;\]]+; timezone: [^;\]]+; device: ([^;\]]+)\](?: |$)")
 #: How many recently saved messages are weighed: turns that overlap are a handful at most.
 _RECENT = 20
 
@@ -967,12 +972,24 @@ def _zone_of(message: Message) -> str | None:
     return found.group(1) if found and found.group(1) != "unknown" else None
 
 
+def _turn_device(prompt: Sequence[Message]) -> str | None:
+    last_user = next((m for m in reversed(prompt) if m.role == "user"), None)
+    context = context_part(last_user) if last_user is not None else None
+    found = _DEVICE.match(context) if context is not None else None
+    return found.group(1) if found and found.group(1) != "unknown" else None
+
+
+def _safe_meta(value: str | None) -> str:
+    cleaned = re.sub(r"[;\[\]]", " ", value).strip() if value else ""
+    return cleaned or "unknown"
+
+
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:
     """The message plus its context, kept in the user's turn so the cached prefix stays stable.
     The user's words come first, then their images, then the context."""
     when = meta.received_at.isoformat(timespec="seconds")
     context = (
-        f"[sent {when}; timezone: {meta.timezone or 'unknown'}; device: {meta.device or 'unknown'}]"
+        f"[sent {when}; timezone: {_safe_meta(meta.timezone)}; device: {_safe_meta(meta.device)}]"
     )
     if meta.note:
         context += f" {meta.note}"

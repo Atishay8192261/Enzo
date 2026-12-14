@@ -358,6 +358,13 @@ def _context(router: APIRouter) -> None:
 def _main_chat(router: APIRouter) -> None:
     """The main chat (spec §10.2, ADR 0059): open it, or make another chat the main one."""
 
+    @router.get("/last")
+    async def last_conversation(s: ServiceDep) -> dict[str, uuid.UUID]:
+        chat_id = await s.store.last_user_chat()
+        if chat_id is None:
+            raise HTTPException(404, "no previous chat to continue")
+        return {"id": chat_id}
+
     @router.post("/main")
     async def main_chat(s: ServiceDep) -> MainOut:
         """The user's main chat, made the first time it is asked for."""

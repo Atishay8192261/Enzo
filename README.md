@@ -23,6 +23,17 @@ Or `uv tool install enzo-agent`. Then run `enzo` (terminal, a new chat; `enzo -c
 the installation), `enzo logs` (what Enzo did, for a bug report), `enzo stop` (turn off Enzo left running for reminders and scheduled tasks) or `enzo update`. Python, the database and the terminal app come with it: nothing
 else to install. macOS and Linux; on Windows, use WSL. Releases: [docs/ops/release.md](docs/ops/release.md).
 
+Use `enzo ask` for one reply in a shell script. Add `--json` for a structured result. If an action
+needs approval, the command exits with code 3 and leaves the approval card in Enzo.
+
+```bash
+enzo ask "What's on my calendar tomorrow?"
+enzo ask --json -c "Summarize the next event"
+cat notes.txt | enzo ask "Pull out the action items"
+```
+
+Use `--chat ID` to choose a chat. See the [exit codes and output fields](docs/adr/0070-scriptable-ask.md).
+
 ## Docs
 
 - [Specification](docs/spec/ENZO_SPEC.md) — the source of truth
