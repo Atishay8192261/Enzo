@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts } from "./Accounts.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const KEY = "fake-xai-000000000000";
 
@@ -198,9 +201,10 @@ describe("Accounts", () => {
     await screen.findByText("Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
   });
 
-  it("asks for the user's own Google client, then continues with Google", async () => {
-    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
-    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  it("asks for a Google client, then hands sign-in off without opening an embedded tab", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     let clientSet = false;
     const setGoogleClient = vi.fn(async () => {
       clientSet = true;
@@ -222,11 +226,15 @@ describe("Accounts", () => {
           },
     );
     const client = fake({ setGoogleClient, startGoogleSignIn }, [googleRow()]);
+    const finish = client.googleSignIn;
+    let consented = false;
+    client.googleSignIn = async (id) =>
+      consented ? finish(id) : { status: "pending", message: null };
     render(<Accounts client={client} />);
     expect(screen.queryByLabelText("google API key")).toBeNull(); // Google takes no key
     fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
     await screen.findByText("Google needs your own OAuth client first.");
-    expect(tab.close).toHaveBeenCalled(); // no empty tab left behind
+    expect(open).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Setup steps" }).getAttribute("href")).toContain(
       "docs/connectors/google.md",
     );
@@ -236,9 +244,18 @@ describe("Accounts", () => {
     fireEvent.submit(field.closest("form") as HTMLFormElement);
     expect(field.value).toBe(""); // out of the page at once
     await waitFor(() => expect(setGoogleClient).toHaveBeenCalledWith('{"installed":{}}'));
-    await waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/g1"), {
-      timeout: 3000,
-    });
+    const copy = await screen.findByRole("button", { name: "Copy sign-in link" });
+    const url = "http://127.0.0.1:8787/auth/google/g1";
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.queryByRole("link", { name: "Open the sign-in page" })).toBeNull();
+    expect(screen.getByLabelText("Google sign-in link")).toHaveProperty("value", url);
+    writeText.mockRejectedValueOnce(new Error("Clipboard blocked"));
+    fireEvent.click(copy);
+    await screen.findByText("Could not copy. Select and copy the link manually.");
+    fireEvent.click(copy);
+    await screen.findByText("Copied.");
+    expect(writeText).toHaveBeenCalledWith(url);
+    consented = true;
     await screen.findByText(/Connected Google as ada@example.com/, {}, { timeout: 3000 });
     await waitFor(() =>
       expect(document.body.textContent).toContain("Connected (Google sign-in, ada@example.com"),

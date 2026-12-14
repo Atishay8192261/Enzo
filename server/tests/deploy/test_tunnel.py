@@ -4,6 +4,7 @@ use (a fake ssh relays the port, so the forward really carries the gateway's ans
 import json
 import os
 import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -168,6 +169,7 @@ def test_only_a_machine_name_reaches_ssh(bad: str) -> None:
         Remote(bad).argv()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="expects a Linux shell probe")
 def test_the_machine_check_runs_in_sh_and_reads_back() -> None:
     done = subprocess.run(
         ["/bin/sh", "-s"],

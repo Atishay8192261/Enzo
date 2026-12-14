@@ -31,11 +31,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import AppKit  # type: ignore[import-not-found]
-import ApplicationServices as AX  # type: ignore[import-not-found]
-import CoreFoundation as CF  # type: ignore[import-not-found]
+import AppKit
+import ApplicationServices as AX
+import CoreFoundation as CF
 import psutil
-import Quartz  # type: ignore[import-not-found]
+import Quartz
 from PIL import Image
 
 from enzo.desktop.base import (
