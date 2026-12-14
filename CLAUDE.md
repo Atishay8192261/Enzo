@@ -564,6 +564,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   that depends on aliases builds its own database and points `zoneinfo.reset_tzpath` at it (`tests/test_quiet.py` `zones`).
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
+- Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
+  `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
+  dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
+  `move.tool` picks the system's `pg_dump`; `restore(..., ports=[])` skips the running-gateway check.
 
 ## Brain providers and auth (verified 2026-11-17, details in ADR 0001)
 
@@ -760,6 +764,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   test (glows too); web Look panel.
 - [x] Front page + Workbench (ADR 0067 #11): an empty chat shows the day (brief, waiting, while you were away, coming up,
   desk); wide windows get chats on the left and a live board on the right (approvals, running work, files made).
+- [x] Backup and restore (EZ-02, ADR 0068, `docs/ops/backup.md`): `enzo backup [--to] [--keep]` one checked file (database,
+  Enzo folder, kept results, pictures, playbooks, settings; never keys or sign-ins); `enzo restore FILE [--replace]` checks
+  the whole archive first, refuses while Enzo runs, backs up before replacing, loads in one transaction.
 - [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
   `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
 - [x] Web chat history (Atishay 2026-12-14, ADR 0072): the whole history in the rail (pages of 50, grouped Today /

@@ -828,3 +828,16 @@ check the colored diff at phone width.
   the board on the right (waiting approvals, what is running, files made in this chat). Ask for something that needs
   an approval: the board says "1 approval in this chat" and its button scrolls to the card. Make the window narrow:
   the old top bar comes back, nothing is lost.
+
+### Backup and restore (ADR 0068, `docs/ops/backup.md`)
+
+- With some chats, memories and a Library file: `enzo backup`. It names the file in `~/Enzo-backups`, its size and what
+  is in it, and ends "Accounts are not in the backup". `ls -l` shows it as `-rw-------`.
+- `tar tzf` the file: no `vault`, `connections.json`, `setup.json` or `browser/` entry. `zgrep` it for the start of a key
+  you use (`sk-`): nothing.
+- `enzo restore <file>` while Enzo runs: refused ("stop it first"). Quit the apps, `enzo stop`, try again: refused
+  because Enzo has chats; with `--replace` it says where it put a backup of what was there.
+- Start `enzo`: every chat, memory and Library file is back; sign in again with `/login`.
+- New Mac user account (or a second machine): install Enzo, `enzo restore` the file, start `enzo`: the guided setup runs
+  and the old chats are there. File an issue for anything missing.
+
