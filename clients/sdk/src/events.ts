@@ -56,6 +56,8 @@ export type AgentEvent =
       files?: DeliveredFile[];
       /** Cards the turn showed (options, products, an agenda), under this reply (ADR 0042). */
       cards?: Card[];
+      /** How full the chat now is (EZ-12); null when no model account is connected. */
+      context?: ContextUse | null;
     }
   /**
    * Older messages were summarized before this reply, to keep the chat within the model's limits
@@ -81,6 +83,28 @@ export interface DeliveredFile {
 }
 
 /** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda or products. */
+/**
+ * How full a chat's prompt is before its next message, in tokens (EZ-12): what Enzo counts
+ * before every call. `percent` is of `compact_at`: at 100 the next message has older messages
+ * summarized first. The four parts add up to `tokens`.
+ */
+export interface ContextUse {
+  brain: string;
+  tokens: number;
+  percent: number;
+  compact_at: number;
+  /** A prompt above this is never sent. */
+  limit: number;
+  /** Enzo's instructions and the tools offered. */
+  instructions: number;
+  /** What rode with the user's messages: memories, notes, the time they were sent. */
+  recalled: number;
+  /** The messages themselves. */
+  chat: number;
+  /** The summary of older messages, once there is one. */
+  summary: number;
+}
+
 export interface Card {
   kind: "options" | "list" | "agenda" | "products";
   title: string;
@@ -198,6 +222,9 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
   if (type === "done" && body.cards !== undefined && !isCards(body.cards)) {
     throw new MalformedEventError(event, data);
   }
+  if (type === "done" && body.context != null && !matches(body.context, CONTEXT_SHAPE)) {
+    throw new MalformedEventError(event, data);
+  }
   return { type, ...body } as AgentEvent;
 }
 
@@ -212,6 +239,18 @@ const FILE_SHAPE: Shape = {
 function isFiles(v: unknown): v is DeliveredFile[] {
   return Array.isArray(v) && v.every((f) => matches(f, FILE_SHAPE));
 }
+
+const CONTEXT_SHAPE: Shape = {
+  brain: "string",
+  tokens: "number",
+  percent: "number",
+  compact_at: "number",
+  limit: "number",
+  instructions: "number",
+  recalled: "number",
+  chat: "number",
+  summary: "number",
+};
 
 const CARD_SHAPE: Shape = { kind: "string", title: "string" };
 const ITEM_SHAPE: Shape = { title: "string" };

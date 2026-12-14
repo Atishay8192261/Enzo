@@ -61,16 +61,37 @@ class OutputStore:
     """Keeps long texts as files under ``root``/<chat id>/ and hands out pointers to them."""
 
     def __init__(
-        self, root: Path, *, tool_inline_chars: int, paste_inline_chars: int, excerpt_chars: int
+        self,
+        root: Path,
+        *,
+        tool_inline_chars: int,
+        paste_inline_chars: int,
+        excerpt_chars: int,
+        writes: bool = True,
     ) -> None:
         self.root = root
         self.tool_inline_chars = tool_inline_chars
         self.paste_inline_chars = paste_inline_chars
         self.excerpt_chars = excerpt_chars
+        #: False: the same pointers (ids are content hashes), nothing written (``reading``).
+        self.writes = writes
+
+    def reading(self) -> "OutputStore":
+        """This store for a look that keeps nothing (the context meter, EZ-12): a view built
+        through it is byte-identical to a turn's, and no text is copied anywhere."""
+        return OutputStore(
+            self.root,
+            tool_inline_chars=self.tool_inline_chars,
+            paste_inline_chars=self.paste_inline_chars,
+            excerpt_chars=self.excerpt_chars,
+            writes=False,
+        )
 
     def keep(self, text: str, *, source: str, untrusted: bool) -> Stored:
         """Store ``text`` (once: the same text keeps the same id) in the current chat's folder."""
         stored = Stored(stored_id(text), len(text), source, untrusted)
+        if not self.writes:
+            return stored
         folder = self._folder()
         body = folder / f"{stored.id}.txt"
         if not body.exists():

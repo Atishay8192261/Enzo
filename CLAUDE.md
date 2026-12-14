@@ -95,6 +95,8 @@ Read this first in every session. It carries the context from earlier sessions.
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
 - Commits: one line, Conventional Commits, e.g. `feat(brain): add provider fallback with single retry`.
+- Commit identity: Atishay Jain (`Atishay8192261`), or Enzo using its own authenticated GitHub identity for work it performed. Disable automatic Claude attribution and omit Claude, Codex, and other AI co-author trailers.
+- Cloud and laptop agents claim work and post verification evidence in [the shared handoff](https://github.com/Atishay8192261/Enzo/issues/129).
 - Every change lands through a PR that fills `.github/pull_request_template.md`. CI must be green.
 - Merge method: rebase-merge. Delete the branch after merge.
 - Standing permission from Atishay: merge your own PRs once CI is green.
@@ -526,6 +528,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
+  the parts are differences of estimates so they add up exactly. A stand-in OpenAI server must answer
+  `/responses/input_tokens` with JSON: near a limit the adapter asks for an exact count.
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
@@ -724,4 +729,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Backup and restore (EZ-02, ADR 0068, `docs/ops/backup.md`): `enzo backup [--to] [--keep]` one checked file (database,
   Enzo folder, kept results, pictures, playbooks, settings; never keys or sign-ins); `enzo restore FILE [--replace]` checks
   the whole archive first, refuses while Enzo runs, backs up before replacing, loads in one transaction.
+- [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
+  `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
 - Then continue in the order of the spec §17 checklist.

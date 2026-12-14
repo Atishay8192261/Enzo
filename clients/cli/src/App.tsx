@@ -6,6 +6,7 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ContextClient,
   type ConversationMemory,
   canSeeImages,
   computerSign,
@@ -337,7 +338,8 @@ export function App({
     IdeasClient &
     SetupClient &
     UpdateClient &
-    SpendingClient;
+    SpendingClient &
+    ContextClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
   onQuit: (code?: number) => void;

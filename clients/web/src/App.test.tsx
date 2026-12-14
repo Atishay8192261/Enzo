@@ -5,6 +5,7 @@ import type {
   ChatClient,
   ChatsClient,
   ConnectorsClient,
+  ContextClient,
   FeedClient,
   FilesClient,
   GoalsClient,
@@ -97,6 +98,7 @@ type Client = ChatClient &
   GoalsClient &
   ProjectsClient &
   SpendingClient &
+  ContextClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
@@ -160,6 +162,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     revokeProject: vi.fn(),
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
+    context: vi.fn(async () => null),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({
@@ -339,6 +342,50 @@ describe("App", () => {
     expect(screen.getByText("Capital of France?")).toBeDefined();
     expect(screen.getByText("cost $0.0021")).toBeDefined();
     expect(screen.getByText("claude-opus")).toBeDefined(); // which model wrote the reply
+  });
+
+  it("shows how full the chat is, and turns to the warning look near a summary (EZ-12)", async () => {
+    const use = {
+      brain: "claude-opus",
+      tokens: 1_000,
+      percent: 12,
+      compact_at: 8_000,
+      limit: 9_000,
+      instructions: 600,
+      recalled: 40,
+      chat: 360,
+      summary: 0,
+    };
+    const client = fakeClient({
+      send: () =>
+        events({
+          type: "done",
+          stop: "final_answer",
+          text: "Paris",
+          steps: 1,
+          cost_usd: null,
+          brain: "claude-opus",
+          model: "claude-opus-5-5",
+          failure: null,
+          plan: false,
+          usage: NO_USAGE,
+          context: { ...use, tokens: 6_800, chat: 6_160, percent: 85 },
+        }),
+      context: vi.fn(async () => use),
+    });
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={client} />);
+    const meter = await screen.findByRole("meter", { name: "Context" });
+    const box = meter.parentElement as HTMLElement;
+    expect(meter.getAttribute("value")).toBe("12");
+    expect(box.className).not.toContain("near");
+    expect(box.getAttribute("title")).toContain("Memory and notes: 40");
+    const input = await screen.findByLabelText("Message");
+    fireEvent.change(input, { target: { value: "Capital of France?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(meter.getAttribute("value")).toBe("85"));
+    expect(box.className).toContain("near");
+    expect(box.textContent).toBe("85%");
   });
 
   it("attaches a file the reply made, ready to save (ADR 0038)", async () => {
