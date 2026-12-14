@@ -2,6 +2,7 @@ import {
   type AccountsClient,
   type SetupClient,
   signInWithChatGPT,
+  signInWithGitHub,
   signInWithGoogle,
 } from "@enzo/chat";
 import type { DesktopPermissions, GoogleAccess, ProviderConnection } from "@enzo/sdk";
@@ -30,6 +31,7 @@ type Action =
   | { kind: "key"; provider: string }
   | { kind: "chatgpt" }
   | { kind: "google"; access: GoogleAccess }
+  | { kind: "github" }
   | { kind: "open"; url: string }
   | { kind: "permissions" }
   | { kind: "recheck"; provider: string; name: string };
@@ -87,6 +89,9 @@ export function Setup({
 
   const connection = (provider: string) =>
     connections.find((c) => c.provider === provider && c.connected);
+  const githubCanSignIn = connections.some(
+    (c) => c.provider === "github" && c.methods.includes("github"),
+  );
 
   const reload = useCallback(async () => {
     const all = await client.connections().catch(() => [] as ProviderConnection[]);
@@ -102,7 +107,11 @@ export function Setup({
   };
   const failed = (id: StepId, why: string) => {
     setMarks((m) => ({ ...m, [id]: undefined }));
-    setNote({ ok: false, text: `${why}\n${STEPS[id].fix}` });
+    const fix =
+      id === "github" && last.current?.kind === "github"
+        ? "Make sure you entered the code on GitHub and approved access, then try again."
+        : STEPS[id].fix;
+    setNote({ ok: false, text: `${why}\n${fix}` });
     setPhase({ kind: "choose" });
     setSelected(0);
   };
@@ -188,7 +197,13 @@ export function Setup({
         return next();
       case "key": {
         const page = step === "model" ? keyPage(action.provider) : null;
-        setHint(page ? [`Make a ${providerName(action.provider)} API key at:`, page] : []);
+        setHint(
+          page
+            ? [`Make a ${providerName(action.provider)} API key at:`, page]
+            : action.provider === "github" && githubCanSignIn
+              ? STEPS.github.how
+              : [],
+        );
         setNote(null);
         return setPhase({ kind: "key", provider: action.provider });
       }
@@ -196,6 +211,8 @@ export function Setup({
         return void chatgpt();
       case "google":
         return void google(action.access);
+      case "github":
+        return void github();
       case "open":
         void openUrl(action.url).catch(() => {});
         setNote({
@@ -237,6 +254,23 @@ export function Setup({
     }
     if (!result.ok) return failed("google", result.text);
     await check("google", "google", "Google");
+  };
+
+  const github = async () => {
+    busy("Starting GitHub sign-in…");
+    const result = await signInWithGitHub(client, {
+      open: openUrl,
+      // Code and link get their own lines so a terminal never wraps the URL; yield so the
+      // terminal draws them before the browser opens.
+      waiting: async ({ user_code, verification_url }) => {
+        busy(
+          `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
+        );
+        await new Promise((r) => setTimeout(r, 20));
+      },
+    });
+    if (!result.ok) return failed("github", result.text);
+    await check("github", "github", "GitHub");
   };
 
   const submitKey = async (provider: string, value: string, access?: GoogleAccess) => {
@@ -334,7 +368,22 @@ export function Setup({
       ];
     }
     if (id === "github") {
-      return [{ label: "Paste my GitHub token", action: { kind: "key", provider: "github" } }];
+      return [
+        ...(githubCanSignIn
+          ? [
+              {
+                label: "Continue with GitHub",
+                description: "sign in in your browser",
+                action: { kind: "github" } satisfies Action,
+              },
+            ]
+          : []),
+        {
+          label: "Paste my GitHub token",
+          ...(githubCanSignIn ? { description: "use a personal access token instead" } : {}),
+          action: { kind: "key", provider: "github" },
+        },
+      ];
     }
     return [
       { label: "Check again", action: { kind: "permissions" } },
@@ -437,6 +486,10 @@ export function Setup({
   }
 
   const text = STEPS[step];
+  const how =
+    step === "github" && githubCanSignIn
+      ? ["Sign in with GitHub in your browser, or paste a personal access token."]
+      : text.how;
   return (
     <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingTop={1} flexGrow={1}>
       <box flexDirection="row" flexShrink={0}>
@@ -453,8 +506,8 @@ export function Setup({
           <strong>{text.title}</strong>
         </text>
         <text fg={COLOR.dim}>{text.why}</text>
-        {text.how.length > 0 ? <box height={1} /> : null}
-        {text.how.map((line) => (
+        {how.length > 0 ? <box height={1} /> : null}
+        {how.map((line) => (
           <text key={line} {...(line.startsWith("https://") ? { fg: COLOR.link } : {})}>
             {line}
           </text>

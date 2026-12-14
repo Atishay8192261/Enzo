@@ -88,6 +88,8 @@ describe("a command's echo never shows a key", () => {
   it("shows the arguments a command takes, and only the name otherwise", () => {
     expect(echoOf("/model claude-sonnet")).toBe("/model claude-sonnet");
     expect(echoOf("/login chatgpt new")).toBe("/login chatgpt new");
+    expect(echoOf("/login github token")).toBe("/login github token");
+    expect(echoOf("/login github ghp-secret")).toBe("/login");
     expect(echoOf("/login xai sk-secret-value")).toBe("/login");
     expect(echoOf("/models extra words")).toBe("/models");
     expect(echoOf(`/${"k".repeat(60)}`)).toHaveLength(30); // unknown: cut short
@@ -212,5 +214,29 @@ describe("account names in the sidebar", () => {
     if (!first) throw new Error("no fake connections");
     const key = { ...first, provider: "xai", connected: true, method: "api_key" };
     expect(accountName(key)).toBe("xai · API key");
+    const gh = {
+      ...first,
+      provider: "github",
+      connected: true,
+      method: "github",
+      label: "octocat",
+    };
+    expect(accountName(gh)).toBe("GitHub (octocat)");
+
+    const ghFallback = { ...first, provider: "github", connected: false, methods: ["api_key"] };
+    expect(
+      suggest("/login g", { connections: [ghFallback], brains: BRAINS }).map((s) => s.label),
+    ).toEqual(["github"]);
+    const ghOAuth = { ...ghFallback, methods: ["github", "api_key"] };
+    expect(suggest("/login g", { connections: [ghOAuth], brains: BRAINS })).toEqual([
+      expect.objectContaining({
+        label: "github",
+        description: "sign in with GitHub in your browser",
+      }),
+      expect.objectContaining({
+        label: "github token",
+        description: "paste a personal access token instead",
+      }),
+    ]);
   });
 });

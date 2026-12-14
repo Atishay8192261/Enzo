@@ -502,6 +502,131 @@ describe("accounts", () => {
     await until(s, "Already signed out: openai is not connected.");
   });
 
+  it("/login github displays code and link beforehand, opens browser, retains link, and supports /login github token", async () => {
+    const opened: string[] = [];
+    let resolvePoll: (v: {
+      status: "pending" | "connected" | "failed";
+      message: string | null;
+    }) => void = () => {};
+    let signedIn = false;
+    const ghBase: ProviderConnection = {
+      provider: "github",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["github", "api_key"],
+      models: [],
+      tools: ["github"],
+      purpose: "repositories, pull requests and issues",
+      label: null,
+    };
+    const client = fakeClient({
+      connections: async () => [
+        ...CONNECTIONS,
+        signedIn ? { ...ghBase, connected: true, method: "github", label: "octocat" } : ghBase,
+      ],
+      startGitHubSignIn: mock(async () => ({
+        login_id: "gh1",
+        verification_url: "https://github.com/login/device",
+        user_code: "ABCD-1234",
+        interval: 0.001,
+        expires_in: 900,
+      })),
+      gitHubSignIn: () =>
+        new Promise((resolve) => {
+          resolvePoll = resolve;
+        }),
+    });
+    await using s = await screen(client, {
+      width: 120,
+      openUrl: async (url) => {
+        opened.push(url);
+      },
+    });
+    await enter(s, "/login github");
+    const waiting = await until(s, "ABCD-1234");
+    expect(lines(waiting).some((l) => l.includes("│ https://github.com/login/device"))).toBe(true);
+    for (let i = 0; i < 20 && opened.length === 0; i++) await settle(s, 10);
+    expect(opened).toEqual(["https://github.com/login/device"]);
+    expect(s.captureCharFrame()).toContain("https://github.com/login/device");
+
+    signedIn = true;
+    resolvePoll({ status: "connected", message: "Connected GitHub as octocat." });
+    await until(s, "Connected GitHub as octocat.", 5000);
+    await until(s, "GitHub (octocat)");
+
+    // Token fallback remains available via /login github token.
+    const connect = mock(async () => ({ replaced: null }));
+    await using s2 = await screen(
+      fakeClient({
+        connect,
+        connections: async () => [...CONNECTIONS, ghBase],
+      }),
+      { width: 120 },
+    );
+    await enter(s2, "/login github token");
+    await until(s2, "Paste your GitHub token (hidden)");
+    await paste(s2, "ghp-fake-000000000000");
+    await press(s2, "RETURN");
+    await until(s2, "Connected github.");
+    expect(connect).toHaveBeenCalledWith("github", "ghp-fake-000000000000");
+  });
+
+  it("/login github falls back to token prompt when only api_key is configured, and /logout github is honest", async () => {
+    const startGitHubSignIn = mock(async () => ({
+      login_id: "gh1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 5,
+      expires_in: 900,
+    }));
+    const ghFallback: ProviderConnection = {
+      provider: "github",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["api_key"],
+      models: [],
+      tools: ["github"],
+      purpose: null,
+      label: null,
+    };
+    let answer: Disconnected = {
+      method: "github",
+      label: "octocat",
+      remote_sign_out: "not_confirmed",
+      remote_failure: null,
+    };
+    const disconnect = mock(async () => answer);
+    await using s = await screen(
+      fakeClient({
+        startGitHubSignIn,
+        disconnect,
+        connections: async () => [...CONNECTIONS, ghFallback],
+      }),
+      { width: 140 },
+    );
+    await enter(s, "/login github");
+    await until(s, "Paste your GitHub token (hidden)");
+    expect(startGitHubSignIn).not.toHaveBeenCalled();
+    await press(s, "ESCAPE");
+    await until(s, "Login cancelled.");
+
+    await enter(s, "/logout github");
+    const frame = await until(s, "Enzo had no way to ask GitHub");
+    expect(lines(frame).some((l) => l.includes("│ https://github.com/settings/applications"))).toBe(
+      true,
+    );
+    answer = {
+      method: "github",
+      label: "octocat",
+      remote_sign_out: "confirmed",
+      remote_failure: null,
+    };
+    await enter(s, "/logout github");
+    await until(s, "Signed out of GitHub (octocat). GitHub removed Enzo's access.");
+  });
+
   it("a key that replaces the ChatGPT sign-in says how that sign-in ended", async () => {
     const connect = mock(async () => ({
       replaced: {

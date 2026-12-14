@@ -20,6 +20,7 @@ import {
   formatDuration,
   formatMoney,
   formatTokens,
+  GITHUB_APPLICATIONS_URL,
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
@@ -169,6 +170,8 @@ export interface CommandContext {
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
    * file first when none is set up. Shows progress itself; resolves with the outcome. */
   signInWithGoogle(access: GoogleAccess): Promise<Reply>;
+  /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
+  signInWithGitHub(): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
   pick(kind: PickerKind): void;
   /** Copy the last reply, or its last code block, to the clipboard. */
@@ -369,6 +372,12 @@ const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual
     ended: "Google removed Enzo's access to Gmail and Calendar",
     manual: `To be sure, remove Enzo in your Google Account:\n${GOOGLE_PERMISSIONS_URL}`,
   },
+  github: {
+    name: "GitHub",
+    by: "GitHub",
+    ended: "GitHub removed Enzo's access",
+    manual: `To be sure, remove Enzo in your GitHub Settings → Applications:\n${GITHUB_APPLICATIONS_URL}`,
+  },
 };
 
 /** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
@@ -399,7 +408,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read"],
+    also: ["chatgpt new", "google read", "github token"],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -414,7 +423,24 @@ export const COMMANDS: Record<string, Command> = {
       if (provider === "google" || provider === "google read") {
         return ctx.signInWithGoogle(provider === "google read" ? "read" : "full");
       }
-      const known = (await ctx.client.connections()).map((c) => c.provider);
+      const connections = await ctx.client.connections();
+      if (provider === "github" || provider === "github token") {
+        const github = connections.find((c) => c.provider === "github");
+        if (!github) {
+          return error(
+            `Unknown provider: github. Providers: ${connections.map((c) => c.provider).join(", ")}`,
+          );
+        }
+        if (provider === "github" && github.methods.includes("github")) {
+          return ctx.signInWithGitHub();
+        }
+        ctx.startLogin("github");
+        const oauth = github.methods.includes("github")
+          ? " (or sign in in your browser instead: /login github)"
+          : "";
+        return `Connecting github. Paste your personal access token below; it is never shown or saved in chats.${oauth}`;
+      }
+      const known = connections.map((c) => c.provider);
       if (!known.includes(provider)) {
         return error(`Unknown provider: ${provider}. Providers: ${known.join(", ")}`);
       }

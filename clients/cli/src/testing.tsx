@@ -435,6 +435,18 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       message: "Connected Google as ada@example.com: Gmail (read, send, drafts).",
     }),
     setGoogleClient: mock(async () => {}),
+    startGitHubSignIn: mock(async () => ({
+      login_id: "gh1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 0.001,
+      expires_in: 900,
+    })),
+    gitHubSignIn: async () => ({
+      status: "connected" as const,
+      message: "Connected GitHub as octocat.",
+    }),
+    cancelGitHubSignIn: mock(async () => {}),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,

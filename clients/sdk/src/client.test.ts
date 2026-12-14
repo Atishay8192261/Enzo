@@ -597,6 +597,43 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ access: "read" });
   });
 
+  it("starts and polls GitHub browser sign-in without bodies", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url) => {
+        if (url.endsWith("/sign-in")) {
+          return Response.json({
+            login_id: "gh/1",
+            verification_url: "https://github.com/login/device",
+            user_code: "ABCD-1234",
+            interval: 5,
+            expires_in: 900,
+          });
+        }
+        return Response.json({ status: "connected", message: "Connected GitHub as octocat." });
+      }, seen),
+    });
+    const started = await client.startGitHubSignIn();
+    expect(started).toEqual({
+      login_id: "gh/1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 5,
+      expires_in: 900,
+    });
+    await expect(client.gitHubSignIn("gh/1")).resolves.toEqual({
+      status: "connected",
+      message: "Connected GitHub as octocat.",
+    });
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/connections/github/sign-in",
+      "POST http://enzo/connections/github/sign-in/gh%2F1",
+    ]);
+    expect(seen[0]?.init.body).toBeUndefined();
+    expect(seen[1]?.init.body).toBeUndefined();
+  });
+
   it("reports a rejected key with the server's reason and never the key", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",

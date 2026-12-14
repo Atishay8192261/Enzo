@@ -1150,9 +1150,23 @@ export interface GoogleSignInStatus {
   message: string | null;
 }
 
+/** A GitHub browser sign-in attempt (device flow): show `user_code` and `verification_url`, then poll by `login_id`. */
+export interface GitHubSignInStart {
+  login_id: string;
+  verification_url: string;
+  user_code: string;
+  interval: number;
+  expires_in: number;
+}
+
+export interface GitHubSignInStatus {
+  status: "pending" | "connected" | "failed";
+  message: string | null;
+}
+
 /** What disconnecting did, as facts: each app words it for its own screen. */
 export interface Disconnected {
-  /** How the account was connected ("api_key", "chatgpt", "google"); null: it was not. */
+  /** How the account was connected ("api_key", "chatgpt", "google", "github"); null: it was not. */
   method: string | null;
   /** The signed-in account, e.g. its email. */
   label: string | null;
@@ -1795,6 +1809,22 @@ export class GatewayClient {
   /** Keep the user's own Google OAuth client (the downloaded file's text) in the vault. */
   async setGoogleClient(client: string): Promise<void> {
     await this.#json("PUT", "/connections/google/client", { client });
+  }
+
+  /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */
+  startGitHubSignIn(): Promise<GitHubSignInStart> {
+    return this.#json("POST", "/connections/github/sign-in") as Promise<GitHubSignInStart>;
+  }
+
+  gitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
+    return this.#json(
+      "POST",
+      `/connections/github/sign-in/${enc(loginId)}`,
+    ) as Promise<GitHubSignInStatus>;
+  }
+
+  async cancelGitHubSignIn(loginId: string): Promise<void> {
+    await this.#json("DELETE", `/connections/github/sign-in/${enc(loginId)}`);
   }
 
   /**
