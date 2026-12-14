@@ -523,7 +523,8 @@ export function Board({
   /** Approval cards open in this chat. */
   waiting: number;
   files: DeliveredFile[];
-  version: number;
+  /** The chat's items: a new list whenever they change (see `SessionApprovals`). */
+  version: unknown;
   onShowWaiting: () => void;
   onOpenChat: (id: string) => void;
 }) {

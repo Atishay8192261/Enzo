@@ -35,6 +35,8 @@ function Diff({ text }: { text: string }) {
 /**
  * What the user approved for this session in this chat, each with a button that makes Enzo ask
  * again (ADR 0049). Reloads whenever `version` changes (a decision, a step a rule let through).
+ * Pass the chat's items: a new list on every change. A count can come back to the same number
+ * when a decision and the reply after it arrive together, and then nothing reloads.
  */
 export function SessionApprovals({
   client,
@@ -43,7 +45,7 @@ export function SessionApprovals({
 }: {
   client: ApprovalsClient;
   chat: string | null;
-  version: number;
+  version: unknown;
 }) {
   const [all, setAll] = useState<SessionApproval[]>([]);
   const load = useCallback(async () => {
