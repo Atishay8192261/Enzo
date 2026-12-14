@@ -262,8 +262,11 @@ class ToolOutcome:
 class Retainer(Protocol):
     """Keeps a long result out of the context (spec §5.2 selective retention)."""
 
-    def shorten_result(self, content: str, *, source: str, untrusted: bool) -> str | None:
-        """The shortened result (start + pointer, fenced as needed), or None if it fits."""
+    def shorten_result(
+        self, content: str, *, source: str, untrusted: bool, whole: str = ""
+    ) -> str | None:
+        """The shortened result (start + pointer, fenced as needed), or None if it fits.
+        ``whole``: a part shown in full before ``content`` and stored with it."""
         ...
 
 
@@ -455,7 +458,7 @@ class ToolRegistry:
         content = value.model_dump_json()
         images = value.images if isinstance(value, ImageResult) else ()
         shortened = (
-            self.retain.shorten_result(content, source=call.name, untrusted=t.untrusted_output)
+            _shortened(self.retain, value, content, call.name, untrusted=t.untrusted_output)
             if self.retain is not None and not t.keep_whole
             else None
         )
@@ -559,3 +562,17 @@ def plain_words(text: str, limit: int = MAX_ACTIVITY) -> str:
 
 def _since(started: float) -> float:
     return (time.perf_counter() - started) * 1000
+
+
+def _shortened(
+    retain: Retainer, value: BaseModel, content: str, source: str, *, untrusted: bool
+) -> str | None:
+    """A result too long for the context, shortened; else None. Fields the result keeps
+    whole (``WHOLE_FIELDS``, e.g. a project's bounded notes) stay in full, before the
+    shortened rest, so a long read never cuts them."""
+    whole = {f for f in getattr(value, "WHOLE_FIELDS", ()) if getattr(value, f) is not None}
+    if not whole:
+        return retain.shorten_result(content, source=source, untrusted=untrusted)
+    rest = value.model_dump_json(exclude=whole)
+    kept = value.model_dump_json(include=whole)
+    return retain.shorten_result(rest, source=source, untrusted=untrusted, whole=kept)

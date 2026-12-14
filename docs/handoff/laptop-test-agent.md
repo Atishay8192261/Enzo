@@ -573,6 +573,8 @@ toolbox was never loaded.
 test commands ask with their exact text; the commit card shows the message and files; the commit lands; nothing is
 pushed. Ask it to read `~/.ssh/config` or `../x`: refused. `/projects add ~` and `/projects add ~/Library`: refused. Start
 a long test run and press Esc: it stops within seconds and nothing keeps running (`ps`).
+Project notes (EZ-11): in a repo with an `AGENTS.md` saying how to run its tests (e.g. "tests: `make check`"),
+`/projects` shows "uses AGENTS.md", and asking Enzo to run the tests uses that command without being told.
 
 ### Decks, documents by meaning, web polish (ADR 0047)
 
