@@ -30,7 +30,9 @@ nothing to show, and "Fork" was offered on a chat with nothing in it. The termin
    picker and New chat; ☰ opens the rail over the page with the history, search and the places. Picking anything, the
    backdrop or ✕ closes it. One component (`Rail`) serves both, so the two can never drift. The drawer is modal for
    the keyboard: it takes the focus (its ✕), the page behind it is `inert`, and Esc, ✕ or the backdrop give the focus
-   back to ☰. Esc in the search box clears its words first, and Esc in a rename ends the rename.
+   back to ☰. Esc in the search box clears its words first. Esc anywhere in a chat's open menu, rename or delete
+   question (its Save or Delete button too) ends that and gives the focus back to the chat's ⋯; only with nothing open
+   does Esc close the drawer.
 5. **No dead UI.** The board column collapses when nothing waits, runs, was made or was approved for the session (it
    now counts session approvals too); Fork shows only once the chat has a message.
 6. **A workflow waiting for approval opens its own step.** The card is in the step helper's chat, not the chat the run

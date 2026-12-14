@@ -1881,6 +1881,42 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(stage.hasAttribute("inert")).toBe(false);
   });
 
+  it("Esc in a chat's menu, rename or delete question ends that, not the drawer, from any of its buttons", async () => {
+    wide(false);
+    render(<App client={client({ conversations: vi.fn(async () => chats) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
+    const more = await within(drawer).findByRole("button", { name: "More for Trip to Lisbon" });
+    const open = () => screen.queryByRole("navigation", { name: "Chats and places" });
+
+    fireEvent.click(more);
+    fireEvent.keyDown(within(drawer).getByRole("menuitem", { name: "Rename" }), { key: "Escape" });
+    expect(within(drawer).queryByRole("menu")).toBeNull();
+    expect(open()).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(more));
+
+    fireEvent.click(more);
+    fireEvent.click(within(drawer).getByRole("menuitem", { name: "Rename" }));
+    fireEvent.keyDown(within(drawer).getByRole("button", { name: "Save" }), { key: "Escape" });
+    expect(within(drawer).queryByRole("textbox", { name: "New name for this chat" })).toBeNull();
+    expect(open()).toBeTruthy();
+    const again = within(drawer).getByRole("button", { name: "More for Trip to Lisbon" });
+    await waitFor(() => expect(document.activeElement).toBe(again));
+
+    fireEvent.click(again);
+    fireEvent.click(within(drawer).getByRole("menuitem", { name: "Delete" }));
+    const confirm = within(drawer).getByRole("group", { name: "Delete Trip to Lisbon?" });
+    fireEvent.keyDown(within(confirm).getByRole("button", { name: "Delete" }), { key: "Escape" });
+    expect(within(drawer).queryByRole("group", { name: "Delete Trip to Lisbon?" })).toBeNull();
+    expect(open()).toBeTruthy();
+
+    // With nothing open in the row, Esc closes the drawer as before.
+    fireEvent.keyDown(within(drawer).getByRole("button", { name: "More for Trip to Lisbon" }), {
+      key: "Escape",
+    });
+    expect(open()).toBeNull();
+  });
+
   it("groups chats by day and month in the user's own calendar", () => {
     const now = new Date(2026, 11, 14, 9, 0); // local time: 09:00 on Dec 14
     const chat = (id: string, when: Date) => ({
