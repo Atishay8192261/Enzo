@@ -179,7 +179,7 @@ export function App({
     ContextClient &
     FeedClient &
     IdeasClient &
-    Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations"> &
+    Pick<ChatsClient, "mainChat" | "forkConversation" | "conversations" | "searchConversations"> &
     HomeClient &
     BoardClient &
     VoiceClient &
@@ -287,6 +287,8 @@ export function App({
     { key: "accounts", label: "Accounts", onClick: () => setAccountsOpen(true) },
   ];
   const openMain = () => leave(async () => openChat(await client.mainChat()));
+  // Stable, so the search box searches again only when its words change.
+  const searchChats = useCallback((q: string) => client.searchConversations(q), [client]);
   const busy = state.status !== "ready";
   const nothingConnected = state.brains.length > 0 && !state.brains.some((b) => b.available);
   const empty = state.items.length === 0 && !state.draft && state.approvals.length === 0;
@@ -436,6 +438,7 @@ export function App({
           onNew={() => leave(newChat)}
           onTemporary={() => leave(() => newChat({ temporary: true }))}
           onMain={openMain}
+          search={searchChats}
         >
           <div className="brand">
             <img className="logo" src="/enzo.svg" alt="" />
