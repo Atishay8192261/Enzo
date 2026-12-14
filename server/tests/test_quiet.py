@@ -1,5 +1,6 @@
 """Quiet hours (EZ-05, ADR 0071): reports make no notification at night; one note when it ends."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -229,3 +230,96 @@ async def test_the_gateway_shows_sets_and_turns_off_quiet_hours(
 
 async def _none() -> str | None:
     return None
+
+
+class PausedZone:
+    """A zone lookup that waits until let go, so a test can change the setting meanwhile."""
+
+    def __init__(self) -> None:
+        self.asked = asyncio.Event()
+        self.go = asyncio.Event()
+
+    async def __call__(self) -> str | None:
+        self.asked.set()
+        await self.go.wait()
+        return "Europe/Berlin"
+
+
+async def test_quiet_hours_turned_off_during_a_tick_stay_off_and_send_no_note(
+    tmp_path: Path,
+) -> None:
+    now = [berlin(8, 9)]  # the window is over, two updates waited
+    notes = Notes()
+    lookup = PausedZone()
+    quiet = QuietHours(tmp_path, notes, lookup, clock=lambda: now[0])
+    (tmp_path / QUIET_FILE).write_text('{"start": "22:00", "end": "07:30", "held": 2}\n')
+    tick = asyncio.create_task(quiet.tick(now[0]))
+    await lookup.asked.wait()
+    assert quiet.off() == 2  # the user is told the two are in the Feed
+    lookup.go.set()
+    await tick
+    assert quiet.read() == QuietState(None, 0)  # the window is not written back
+    assert notes.shown == []
+
+
+async def test_quiet_hours_turned_off_while_a_report_is_held_leave_a_readable_setting(
+    tmp_path: Path,
+) -> None:
+    now = [berlin(7, 23)]
+    notes = Notes()
+    lookup = PausedZone()
+    quiet = QuietHours(tmp_path, notes, lookup, clock=lambda: now[0])
+    quiet.set("22:00", "07:30")
+    gate = quiet.gate()
+
+    async def send() -> bool:
+        return await gate("Enzo: watch", "The price fell to 40")
+
+    report = asyncio.create_task(send())
+    await lookup.asked.wait()
+    quiet.off()
+    lookup.go.set()
+    assert await report is True  # no quiet hours any more: it shows
+    assert notes.shown == [("Enzo: watch", "The price fell to 40")]
+    assert quiet.read() == QuietState(None, 0)
+
+
+@pytest.mark.parametrize(
+    ("now", "due"),
+    [
+        # 2026-11-01 in New York: 01:00-02:00 happens twice (EDT, then EST).
+        (datetime(2026, 11, 1, 5, 15, tzinfo=UTC), datetime(2026, 11, 1, 5, 30, tzinfo=UTC)),
+        (datetime(2026, 11, 1, 6, 15, tzinfo=UTC), datetime(2026, 11, 1, 6, 30, tzinfo=UTC)),
+        (datetime(2026, 11, 1, 6, 30, tzinfo=UTC), datetime(2026, 11, 2, 6, 30, tzinfo=UTC)),
+    ],
+    ids=["first-01:15", "second-01:15", "second-end"],
+)
+async def test_the_end_of_quiet_hours_is_never_past_on_the_night_clocks_go_back(
+    tmp_path: Path, now: datetime, due: datetime
+) -> None:
+    clock = [now]
+    quiet, _ = quiet_in(tmp_path, clock, "America/New_York")
+    (tmp_path / QUIET_FILE).write_text('{"start": "22:00", "end": "01:30", "held": 1}\n')
+    assert await quiet.next_due() == due
+
+
+async def test_a_note_missed_while_asleep_waits_for_the_next_window_to_end(
+    tmp_path: Path,
+) -> None:
+    # Policy (ADR 0071 #6): quiet hours never notify, whatever the note is about. A laptop that
+    # slept through Saturday morning and wakes on Saturday night keeps Friday's count, adds the
+    # night's reports to it, and tells all of them in one note when this window ends.
+    now = [berlin(11, 23)]
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set("22:00", "07:30")
+    report = quiet.gate()
+    assert await report("Enzo: watch", "Friday") is False
+    now[0] = berlin(12, 23)  # wakes on Saturday, inside the next window
+    await quiet.tick(now[0])
+    assert notes.shown == []
+    assert await report("Enzo: watch", "Saturday") is False
+    assert quiet.read().held == 2
+    assert await quiet.next_due() == berlin(13, 7, 30)
+    now[0] = berlin(13, 7, 30)
+    await quiet.tick(now[0])
+    assert notes.shown == [("Enzo", "While you were away: 2 updates. See the Feed.")]

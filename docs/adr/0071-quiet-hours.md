@@ -29,6 +29,21 @@ the morning, without losing anything.
    once, when updates waited and the window is over. The count lives in `quiet.json`, so a restart keeps it; while it
    waits, `next_due` is the window's end, so an otherwise idle gateway stays up for it. Turning quiet hours off drops
    the count (everything is in the Feed already) and sends no note.
+   - **The end is the next instant the clock reads it,** found on the UTC timeline: on the night clocks go back an
+     end inside the repeated hour happens twice, and a local comparison (which ignores the fold) once gave an end
+     already past, so the runner woke every 200 ms until the second one. The window itself is read on the wall clock,
+     so it holds again during the repeated hour and ends at the second one too.
+   - **A note missed while asleep waits for the next window to end.** A laptop that sleeps through the morning and
+     wakes inside the next night's window keeps the old count, adds that night's reports and tells all of them in
+     one note at that window's end. Quiet hours never notify, whatever the note is about; the Feed already shows
+     everything with its time. (Keeping each night's batch apart would need the batch's end stored and a second
+     note; it buys nothing the Feed does not show.)
+   - **No setting change is written over.** The zone is looked up first; from reading `quiet.json` to writing it
+     nothing awaits, so `/quiet off` during a tick or a held report stays off (and the file stays readable).
+   - **The launcher asks with the gateway token.** When the last app closes, `release` asks the gateway what is still
+     due (reminders, watches, a held note). With `ENZO_API_TOKEN` set a bare question got a 401, read as "nothing", and
+     the gateway stopped with the note unsent. The token goes only to a listener of this user
+     (`launcher.listener_is_mine`): `/healthz` answers anyone.
 5. **The user's zone:** the zone of the newest message the user typed, in any chat (`Store.last_typed`, read from the
    message's context like `_zone_of`), else this computer's. A user who flies to Tokyo is quiet at Tokyo's night from
    their first message there. Tested with a non-UTC computer zone (zone mutants hide in UTC); `local_zone()` reads

@@ -15,7 +15,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from pathlib import Path
 
 from enzo.paths import private_dir
@@ -127,15 +127,18 @@ class QuietHours:
         return held
 
     async def quiet_now(self, at: datetime | None = None) -> bool:
-        window = self.read().window
-        return window is not None and window.holds(await self._local_time(at))
+        where = zone(await self._user_zone())
+        return self._holds(self.read(), at, where)
 
     def gate(self) -> Notify:
         """``notify``, held during quiet hours. For everything but reminders."""
 
         async def notify(title: str, body: str) -> bool:
-            if await self.quiet_now():
-                state = self.read()
+            # The zone first: from the read to the write nothing awaits, so a change made
+            # meanwhile (quiet hours turned off) is never written over.
+            where = zone(await self._user_zone())
+            state = self.read()
+            if self._holds(state, None, where):
                 self._write(QuietState(state.window, state.held + 1))
                 log.info("quiet.held", extra={"held": state.held + 1})
                 if self._on_change is not None:
@@ -151,8 +154,9 @@ class QuietHours:
         """Nothing to settle: the count of what waited is on disk."""
 
     async def tick(self, now: datetime) -> None:
+        where = zone(await self._user_zone())  # before the read: see gate()
         state = self.read()
-        if state.held == 0 or await self.quiet_now(now):
+        if state.held == 0 or self._holds(state, now, where):
             return
         self._write(QuietState(state.window, 0))
         noun = "update" if state.held == 1 else "updates"
@@ -165,18 +169,24 @@ class QuietHours:
         if state.held == 0 or state.window is None:
             return None
         where = zone(await self._user_zone())
-        local = self._clock().astimezone(where)
-        end = datetime.combine(local.date(), state.window.end, tzinfo=where)
-        if end <= local:
-            end += timedelta(days=1)
-        return end.astimezone(UTC)
+        now = self._clock()
+        today = now.astimezone(where).date()
+        # The next instant the user's clock reads the end, found on the UTC timeline: on the
+        # night clocks go back the end happens twice (fold 0, then 1), and comparing local
+        # times would ignore the fold and give an end already past.
+        ends = (
+            datetime.combine(day, state.window.end, tzinfo=where).replace(fold=fold).astimezone(UTC)
+            for day in (today, today + timedelta(days=1))
+            for fold in (0, 1)
+        )
+        return min(end for end in ends if end > now)
 
     def busy(self) -> bool:
         return False
 
-    async def _local_time(self, at: datetime | None = None) -> time:
+    def _holds(self, state: QuietState, at: datetime | None, where: tzinfo) -> bool:
         now = self._clock() if at is None else at
-        return now.astimezone(zone(await self._user_zone())).time()
+        return state.window is not None and state.window.holds(now.astimezone(where).time())
 
     def _write(self, state: QuietState) -> None:
         body: dict[str, int | str] = {"held": state.held}

@@ -23,6 +23,9 @@ describe("quiet hours (ADR 0071)", () => {
     await enter(s, "/quiet 22:00-7:30");
     await until(s, "Quiet 22:00-7:30");
     expect(setQuiet).toHaveBeenCalledWith("22:00", "7:30");
+    await enter(s, "/quiet 23 - 6:15"); // spaces around the dash, as people type it
+    await until(s, "Quiet 23:00-6:15");
+    expect(setQuiet).toHaveBeenLastCalledWith("23:00", "6:15");
     await enter(s, "/quiet");
     await until(s, "3 waiting for the");
     await enter(s, "/quiet off");
