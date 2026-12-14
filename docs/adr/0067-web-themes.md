@@ -68,6 +68,13 @@ by the glass look below before it shipped in a release.
     approvals, what Enzo runs everywhere (helpers at work, watches on, the next scheduled items), the files made in
     this chat and what was approved for this session. Approval cards stay in the conversation, next to what they
     are about; the board points to them. Narrower windows and phones keep the one-column layout and top bar.
+    - **Front page polish (2026-12-14).** The brief card shows its headline once (the gateway's text starts with
+      it, for the chat), and its "not connected" hints say "connect Google in Accounts" rather than the terminal's
+      `/login google`. A starter that waits for more (which article, which repository) reads "Summarize an
+      article…", never a half sentence; picking it still fills the box to finish. The model menu's default reads
+      "Auto" (its title says "smart routing across your connected accounts"), so a phone's header shows it whole;
+      there the context meter shows only its figure (the bar stays for screen readers). The page fades out under
+      the floating composer instead of showing cards through the gap around it.
 
 ## Consequences
 

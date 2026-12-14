@@ -1595,6 +1595,45 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     expect(conversation).not.toHaveBeenCalledWith("c-work");
   });
 
+  it("shows the brief's headline once, and says where to connect on the web, not a terminal command", async () => {
+    const brief = vi.fn(async () => ({
+      headline: "Mon 14 Dec: nothing on record.",
+      // As the gateway sends it: the headline, then the sections (the chat shows it whole).
+      text:
+        "Mon 14 Dec: nothing on record.\n\nNot included\n" +
+        "- Calendar: Google Calendar is not connected (or this access was not granted): /login google\n" +
+        "- Pull requests: GitHub is not connected (or this access was not granted): /login github",
+    }));
+    render(<App client={client({ brief })} />);
+    const card = await screen.findByRole("region", { name: "Your brief" });
+    expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
+    expect(card.textContent).toContain("Not included");
+    expect(card.textContent).toContain("not granted): connect Google in Accounts");
+    expect(card.textContent).toContain("not granted): connect GitHub in Accounts");
+    expect(card.textContent).not.toContain("/login");
+  });
+
+  it("names smart routing in a word a phone's header shows whole, and says what it does", async () => {
+    render(<App client={client()} />);
+    const menu = (await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement;
+    expect(menu.selectedOptions[0]?.textContent).toBe("Auto");
+    expect(menu.title).toBe("Auto: smart routing across your connected accounts");
+  });
+
+  it("starts from a suggestion: a full ask, or one that ends in … and waits to be finished", async () => {
+    render(<App client={client()} />);
+    const box = (await screen.findByLabelText("Message")) as HTMLTextAreaElement;
+    const pick = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    pick("List my open pull requests in…");
+    expect(box.value).toBe("List my open pull requests in ");
+    pick("Summarize an article…");
+    expect(box.value).toBe("Summarize this article: ");
+    pick("What's in the news today?");
+    expect(box.value).toBe("What's in the news today?");
+    // Never a label cut off mid-sentence, as the half-asks once read.
+    expect(screen.queryByRole("button", { name: /:$| in$/ })).toBeNull();
+  });
+
   it("leaves out a part that fails or is empty, and never shows over a conversation", async () => {
     // The default client has no brief (it fails) and nothing in the feed or on the desk.
     render(<App client={client({ feed: day.feed })} />);
