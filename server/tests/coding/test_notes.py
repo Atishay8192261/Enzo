@@ -263,3 +263,23 @@ async def test_a_long_result_is_shortened_but_its_notes_stay_whole(
     whole = outputs.text(stored)
     assert "rule 299: keep it tidy" in whole
     assert "x_899 = 899" in whole
+
+
+async def test_a_long_command_result_keeps_its_notes_whole(
+    tools: dict[str, Tool[Any, Any]], repo: Path, tmp_path: Path
+) -> None:
+    """A project command's result is a ``CommandResult`` too: its own whole field (``made``)
+    must not push the notes out of the whole part."""
+    long_notes = "".join(f"rule {n}: keep it tidy\n" for n in range(300))
+    (repo / "AGENTS.md").write_text(long_notes)
+    outputs = OutputStore(
+        tmp_path / "stored", tool_inline_chars=8_000, paste_inline_chars=8_000, excerpt_chars=2000
+    )
+    registry = ToolRegistry(tools.values(), retain=outputs)
+    turn_var.set("turn-command")
+    args = {"project": "calc", "command": "seq 20000"}
+    call = ToolCall(id="cmd-long", name="run_in_project", arguments_json=json.dumps(args))
+    out = await registry.execute(call)
+    assert out.status == "ok", out.result.content
+    assert "read_stored_output" in out.result.content
+    assert "rule 299: keep it tidy" in out.result.content

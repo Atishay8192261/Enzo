@@ -123,7 +123,8 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             "Run a shell command in the user's Enzo folder (or a folder inside it) and return "
             "what it printed and its exit code. For tasks that need a program: converting "
             "files, counting, checking a project. Not for reading or writing files (use the "
-            "file tools) or for the web (use the web tools)."
+            "file tools) or for the web (use the web tools). A file the command makes goes "
+            "with your reply only if the command names it (python chart.py chart.png)."
         ),
         requires_approval=True,
         reports_made=True,
@@ -145,7 +146,7 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         top = workspace.resolve(".", folder_ok=True)
         before = await asyncio.to_thread(stamps, top)
         result = await run(params.command, folder, params.timeout_s)
-        changed = made(before, await asyncio.to_thread(stamps, top))
+        changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
 
     return [run_command]
@@ -174,18 +175,36 @@ def stamps(root: Path) -> Stamps | None:
                 stat = entry.stat(follow_symlinks=False)
             except OSError:
                 continue
-            found[Path(entry.path).relative_to(root).as_posix()] = (stat.st_mtime_ns, stat.st_size)
+            path = Path(entry.path).relative_to(root).as_posix()
+            try:
+                path.encode()
+            except UnicodeEncodeError:  # not UTF-8 on disk: it could never be sent with a reply
+                continue
+            found[path] = (stat.st_mtime_ns, stat.st_size)
             if len(found) > MAX_SCANNED:
                 return None
     return found
 
 
-def made(before: Stamps | None, after: Stamps | None) -> list[str]:
-    """The files new or changed between two readings, when there are at most ``MAX_MADE``."""
+def made(before: Stamps | None, after: Stamps | None, command: str) -> list[str]:
+    """The files new or changed between two readings that ``command`` names, when there are at
+    most ``MAX_MADE``. Anything else changed meanwhile (a note the user saved, a file Enzo
+    wrote for another chat) is not the command's own."""
     if before is None or after is None:
         return []
-    changed = sorted(path for path, stamp in after.items() if before.get(path) != stamp)
+    changed = sorted(
+        path for path, stamp in after.items() if before.get(path) != stamp and names(path, command)
+    )
     return changed if len(changed) <= MAX_MADE else []
+
+
+def names(path: str, command: str) -> bool:
+    """Whether ``command`` names the file at ``path`` (inside the Enzo folder): that path or the
+    file's own name, standing on its own (``n.csv`` is not named by ``n.csv.bak``)."""
+    return any(
+        re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", command)
+        for name in {path, path.rsplit("/", 1)[-1]}
+    )
 
 
 #: The start of a ``CommandResult`` that names files: right after the fence, as Enzo wrote it.

@@ -40,9 +40,18 @@ no way to get the file at all, and with `enzo deploy` the file is on another mac
 7. **The prompt** tells the brain the file is attached for it: make the file before saying it is
    ready, and never ask the user to go and find it.
 8. **Files a command makes** (added 2026-12-15). A command's files do not follow from its
-   arguments (`python chart.py` writes `chart.png`), so `run_command` reads the Enzo folder
+   arguments the way a file tool's do, so `run_command` reads the Enzo folder
    before and after (modified time and size of each file) and its result starts with `made`:
-   the files new or changed. `Tool.reports_made` tells `Delivery` to read that list.
+   the files new or changed that the command names. `Tool.reports_made` tells `Delivery` to
+   read that list.
+   - Only a file the command names (its path in the Enzo folder or its own name, standing
+     alone: `n.csv` is not named by `n.csv.bak`) is the command's own. The folder is read
+     whole, so without this a note the user saved meanwhile, or a file Enzo wrote for another
+     chat, would go with this reply and into the Library under this chat. No portable way to
+     see which process wrote a file exists (it would need fanotify or fs_usage, both root), so
+     the tool's description asks the brain to name what a command makes
+     (`python chart.py chart.png`). A file it does not name is not attached.
+   - A name that is not UTF-8 on disk is left out: the result is JSON and could not hold it.
    - Never hidden files or folders, `__pycache__` or `node_modules`. Up to 20,000 files are
      read; past that, nothing is reported rather than a wrong list.
    - More than 10 changed files is a batch (an unzip, a build), not a file to hand over: none

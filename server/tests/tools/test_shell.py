@@ -3,6 +3,7 @@ Enzo folder, never with Enzo's secrets, and never left running."""
 
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -180,13 +181,14 @@ async def test_what_a_command_prints_never_names_a_file_to_hand_over(
     assert Delivery(registry, root).of_turn(turn) == []
 
 
+def writes(prefix: str, count: int) -> str:
+    return "; ".join(f"echo {i} > {prefix}{i}" for i in range(1, count + 1))
+
+
 async def test_a_batch_of_files_is_not_handed_over(registry: ToolRegistry, root: Path) -> None:
-    many = sh.MAX_MADE + 1
-    done = await registry.execute(call(command=f"for i in $(seq {many}); do echo $i > f$i; done"))
+    done = await registry.execute(call(command=writes("f", sh.MAX_MADE + 1)))
     assert '"made"' not in done.result.content
-    few = await registry.execute(
-        call(command=f"for i in $(seq {sh.MAX_MADE}); do echo $i > g$i; done")
-    )
+    few = await registry.execute(call(command=writes("g", sh.MAX_MADE)))
     assert (
         len(json.loads(few.result.content.split("\n", 1)[1].rsplit("\n", 1)[0])["made"])
         == sh.MAX_MADE
@@ -223,4 +225,44 @@ def test_too_large_a_folder_reports_nothing(root: Path, monkeypatch: pytest.Monk
     for name in "abc":
         (root / name).write_text(name)
     assert sh.stamps(root) is None
-    assert sh.made(None, {"x": (1, 1)}) == []
+    assert sh.made(None, {"x": (1, 1)}, "touch x") == []
+
+
+async def test_a_file_saved_elsewhere_while_a_command_runs_is_not_its_own(
+    registry: ToolRegistry, root: Path
+) -> None:
+    """Only files the command names are its own: a note the user saves in the Enzo folder
+    meanwhile (or one Enzo saves for another chat) never goes with this reply."""
+
+    async def save_meanwhile() -> None:
+        await asyncio.sleep(0.3)
+        (root / "personal-notes.md").write_text("mine\n")
+
+    saving = asyncio.create_task(save_meanwhile())
+    done = await registry.execute(call(command="sleep 1; seq 3 > counted.csv"))
+    await saving
+    body = json.loads(done.result.content.split("\n", 1)[1].rsplit("\n", 1)[0])
+    assert body["made"] == ["counted.csv"]
+
+
+@pytest.mark.parametrize(
+    ("command", "named"),
+    [
+        ("seq 3 > n.csv", True),
+        ("cp a.txt './n.csv'", True),
+        ("seq 3 > n.csv.bak", False),
+        ("seq 3 > xn.csv", False),
+        ("seq 3 > n.csvx", False),
+    ],
+)
+def test_a_file_is_the_commands_own_only_when_it_names_it(command: str, named: bool) -> None:
+    assert sh.names("sub/n.csv", command) is named
+
+
+def test_a_name_that_is_not_utf8_is_left_out(root: Path) -> None:
+    """Such a name could not be sent with the reply (the result is JSON): it would fail the
+    whole step. It is never reported, and the rest still are."""
+    (root / "ok.txt").write_text("ok")
+    os.close(os.open(os.fsencode(root) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY, 0o600))
+    assert sh.stamps(root) is not None
+    assert list(sh.stamps(root) or {}) == ["ok.txt"]
