@@ -73,13 +73,13 @@ function filePaths(
   return paths.every((p) => kind(p) && exists(p)) ? paths : null;
 }
 
-/** Saves a dragged document with the gateway, in the Enzo folder (ADR 0042). */
+/** Saves a dragged document with the gateway, in the Enzo folder (ADR 0042). The body is
+ * the file itself (`Bun.file`), streamed as it is sent: a recording can be gigabytes. */
 export async function uploadDocument(
-  upload: (data: Uint8Array, options: { name: string; type: string }) => Promise<DeliveredFile>,
+  upload: (data: Blob, options: { name: string; type: string }) => Promise<DeliveredFile>,
   path: string,
 ): Promise<DeliveredFile> {
-  const bytes = new Uint8Array(await readFile(path));
-  return upload(bytes, { name: basename(path), type: "application/octet-stream" });
+  return upload(Bun.file(path), { name: basename(path), type: "application/octet-stream" });
 }
 
 function isFile(path: string): boolean {
