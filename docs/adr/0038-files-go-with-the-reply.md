@@ -45,7 +45,8 @@ no way to get the file at all, and with `enzo deploy` the file is on another mac
    the files new or changed that the command names. `Tool.reports_made` tells `Delivery` to
    read that list.
    - Only a file the command names (its path in the Enzo folder or its own name, standing
-     alone: `n.csv` is not named by `n.csv.bak`) is the command's own. The folder is read
+     alone: `n.csv` is not named by `n.csv.bak`; a backslash escape such as `sales\ report.csv`
+     counts) is the command's own. The folder is read
      whole, so without this a note the user saved meanwhile, or a file Enzo wrote for another
      chat, would go with this reply and into the Library under this chat. No portable way to
      see which process wrote a file exists (it would need fanotify or fs_usage, both root), so
@@ -55,7 +56,8 @@ no way to get the file at all, and with `enzo deploy` the file is on another mac
    - Never hidden files or folders, `__pycache__` or `node_modules`. Up to 20,000 files are
      read; past that, nothing is reported rather than a wrong list.
    - More than 10 changed files is a batch (an unzip, a build), not a file to hand over: none
-     are attached, and the reply says where they are.
+     are attached, counted before the name check (an unzip that also writes a named summary is
+     still a batch), and the reply says where they are.
    - `made` is read only at the very start of the stored result, which Enzo wrote before
      anything the command printed (the printed text is JSON-escaped after it), and it is kept
      whole when a long result is shortened (`WHOLE_FIELDS`). A command cannot name a file to
