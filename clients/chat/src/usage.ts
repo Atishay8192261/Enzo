@@ -98,10 +98,12 @@ export function contextLines(c: ContextUse): string[] {
 /** What Enzo spent across every chat (`GET /usage`). */
 export type SpendingClient = Pick<GatewayClient, "spending">;
 
-/** A chat in the spending view, by name: a deleted or temporary chat is never named. */
+/** A chat in the spending view, by name: a deleted or temporary chat is never named. The
+ * deleted ones come as one row, and so do the temporary ones. How many chats were deleted is
+ * not known (those deleted for good kept no chat), so only the temporary ones are counted. */
 export function spentChatName(c: Spending["top_chats"][number]): string {
-  if (c.deleted) return "A deleted chat";
-  if (c.temporary) return "A temporary chat";
+  if (c.deleted) return c.chats > 1 ? "Deleted chats" : "A deleted chat";
+  if (c.temporary) return c.chats > 1 ? `${c.chats} temporary chats` : "A temporary chat";
   return c.title ?? "Untitled chat";
 }
 
