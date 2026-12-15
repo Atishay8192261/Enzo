@@ -87,6 +87,14 @@ export interface ChatFound {
   line: string;
 }
 
+/** A file a message may name with "@" (ADR 0076). */
+export interface FoundFile {
+  /** What goes after "@": "Documents/plan.docx", or "~/code/app/src/main.py" in a project. */
+  path: string;
+  /** "Enzo folder", or the code project's name. */
+  where: string;
+}
+
 export interface ChatSearch {
   results: ChatFound[];
   /** False: searched by words only (the search model is off or not ready yet). */
@@ -1195,6 +1203,11 @@ export class GatewayClient {
   searchConversations(q: string, limit = 10): Promise<ChatSearch> {
     const query = new URLSearchParams({ q, limit: String(limit) });
     return this.#json("GET", `/conversations/search?${query}`) as Promise<ChatSearch>;
+  }
+
+  /** Files to name with "@": the Enzo folder and granted code projects, best match first. */
+  findFiles(q: string): Promise<FoundFile[]> {
+    return this.#json("GET", `/files?${new URLSearchParams({ q })}`) as Promise<FoundFile[]>;
   }
 
   async renameConversation(id: string, title: string): Promise<void> {

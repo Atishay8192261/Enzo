@@ -25,6 +25,7 @@ import {
   type AgentEvent,
   type Brain,
   type Conversation,
+  type FoundFile,
   GatewayError,
   type GatewayEvent,
   type Idea,
@@ -304,6 +305,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     conversations: vi.fn(async () => []),
     searchConversations: vi.fn(async () => ({ results: [], by_meaning: true })),
+    findFiles: vi.fn(async (): Promise<FoundFile[]> => []),
     renameConversation: vi.fn(async () => {}),
     deleteConversation: vi.fn(async () => {}),
     pinConversation: vi.fn(async () => {}),
@@ -369,7 +371,7 @@ describe("App", () => {
     onTestFinished(() => {
       vi.unstubAllGlobals();
     });
-    expect(await hint()).toBe("Message Enzo, or / for your playbooks");
+    expect(await hint()).toBe("Message Enzo, / for playbooks, @ for files");
   });
 
   it("connects, lists brains and streams a reply", async () => {
@@ -1508,6 +1510,83 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     await typeAndEnter("/weekly-digest this week");
     await screen.findByText("Here is your digest.");
     expect(send.mock.calls[0]?.[1]).toBe("/weekly-digest this week");
+  });
+});
+
+describe("@ file references (EZ-08, ADR 0076)", () => {
+  const PLAN: FoundFile[] = [
+    { path: "Documents/plan.docx", where: "Enzo folder" },
+    { path: "~/code/app/src/planner.py", where: "app" },
+  ];
+  const typeAndEnter = async (text: string) => {
+    const box = await screen.findByLabelText("Message");
+    fireEvent.change(box, { target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+  };
+  const finished = (text: string): AgentEvent => ({
+    type: "done",
+    stop: "final_answer",
+    text,
+    steps: 1,
+    cost_usd: null,
+    brain: "claude-opus",
+    model: "m",
+    failure: null,
+    plan: false,
+    usage: NO_USAGE,
+  });
+
+  it("lists the files found after @ and attaches the chosen one when sent", async () => {
+    const findFiles = vi.fn(async (_q: string) => PLAN);
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ send, findFiles })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "sum up @pl" } });
+    const list = await screen.findByRole("list", { name: "Files" });
+    expect(findFiles).toHaveBeenLastCalledWith("pl");
+    expect(list.textContent).toContain("@Documents/plan.docx");
+    expect(list.textContent).toContain("app");
+    fireEvent.keyDown(box, { key: "Enter" }); // names the first file, does not send
+    expect(box.value).toBe("sum up @Documents/plan.docx ");
+    expect(send).not.toHaveBeenCalled();
+    await typeAndEnter("sum up @Documents/plan.docx please");
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(
+      "sum up @Documents/plan.docx please\n\nAttached: Documents/plan.docx",
+    );
+  });
+
+  it("never shows the list for older words while newer ones are searched", async () => {
+    const findFiles = vi.fn((q: string) =>
+      q === "pl" ? Promise.resolve(PLAN) : new Promise<FoundFile[]>(() => {}),
+    );
+    render(<App client={fakeClient({ findFiles })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "@pl" } });
+    await screen.findByRole("list", { name: "Files" });
+    fireEvent.change(box, { target: { value: "@plx" } });
+    expect(screen.queryByRole("list", { name: "Files" })).toBeNull();
+  });
+
+  it("sends an @word nobody chose as typed, and an email address never searches", async () => {
+    const findFiles = vi.fn(async (_q: string) => [] as FoundFile[]);
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Ok.");
+      })(),
+    );
+    render(<App client={fakeClient({ send, findFiles })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "mail ada@example.com" } });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(findFiles).not.toHaveBeenCalled();
+    await typeAndEnter("ping @nobody");
+    await screen.findByText("Ok.");
+    expect(send.mock.calls[0]?.[1]).toBe("ping @nobody");
   });
 });
 

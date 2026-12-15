@@ -1,4 +1,5 @@
-import type { DeliveredFile } from "@enzo/sdk";
+import { atWord, chooseFile, withReferences } from "@enzo/chat";
+import type { DeliveredFile, FoundFile } from "@enzo/sdk";
 import {
   decodePasteBytes,
   type KeyBinding,
@@ -72,6 +73,26 @@ export interface PromptProps {
   takeBack?: (() => string | null) | undefined;
   /** Filled with a reader of what the input holds now (pastes put back). */
   typed?: RefObject<(() => string) | null>;
+  /** Files to name after "@" (ADR 0076); without it, "@" is just text. */
+  findFiles?: (q: string) => Promise<FoundFile[]>;
+}
+
+/** The popup's lines for the "@words" being typed: the files found for exactly those words. */
+function fileChoices(text: string, found: Found): Suggestion[] {
+  const q = atWord(text);
+  if (q === null || found.q !== q) return [];
+  return found.files.map((f) => ({
+    value: chooseFile(text, f.path),
+    label: `@${f.path}`,
+    description: f.where,
+    complete: false,
+    file: f.path,
+  }));
+}
+
+interface Found {
+  q: string;
+  files: FoundFile[];
 }
 
 /** Said under the chips when the chat's model cannot see images (issue #53: before sending). */
@@ -90,6 +111,7 @@ export function Prompt({
   onRestored,
   takeBack,
   typed,
+  findFiles,
 }: PromptProps) {
   const renderer = useRenderer();
   const kitty = useKittyKeyboard(renderer);
@@ -101,8 +123,29 @@ export function Prompt({
   const recall = useRef<{ at: number; draft: string } | null>(null);
   const [selected, setSelected] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  // Files chosen after "@": the ones the message still names are attached when it is sent.
+  const chosen = useRef<string[]>([]);
+  const [found, setFound] = useState<Found>({ q: "", files: [] });
+  const at = findFiles ? atWord(text) : null;
+  useEffect(() => {
+    if (at === null || !findFiles) return;
+    let current = true;
+    const wait = setTimeout(() => {
+      findFiles(at).then(
+        (files) => current && setFound({ q: at, files }),
+        () => current && setFound({ q: at, files: [] }), // no list is no harm: "@" stays text
+      );
+    }, 120);
+    return () => {
+      current = false;
+      clearTimeout(wait);
+    };
+  }, [at, findFiles]);
+  const options = (t: string) =>
+    findFiles && atWord(t) !== null ? fileChoices(t, found) : suggest(t, sources);
 
-  const suggestions = useMemo(() => suggest(text, sources), [text, sources]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: options reads found and sources
+  const suggestions = useMemo(() => options(text), [text, sources, found]);
   // The line under the input: the keys that send and make a new line. The model and account are
   // in the status bar below it, said once.
   const { width } = useTerminalDimensions();
@@ -138,9 +181,10 @@ export function Prompt({
   }, [restore]);
 
   const send = (raw: string) => {
-    const message = expand(raw, pastes.current);
-    const chosen = attachedIn(raw, attachments.current).map((a) => a.image.id);
-    if (!onSubmit(message, chosen)) return;
+    const message = withReferences(expand(raw, pastes.current), chosen.current);
+    const shown = attachedIn(raw, attachments.current).map((a) => a.image.id);
+    if (!onSubmit(message, shown)) return;
+    chosen.current = [];
     pastes.current = [];
     attachments.current = [];
     recall.current = null;
@@ -180,6 +224,7 @@ export function Prompt({
 
   const choose = (s: Suggestion) => {
     if (s.complete) return send(s.value);
+    if (s.file) chosen.current.push(s.file);
     replace(s.value);
     setSelected(0);
   };
@@ -191,9 +236,9 @@ export function Prompt({
     // the input holds now, not by what was last drawn, or Enter runs a stale choice (#56).
     const typed = area.current?.plainText ?? text;
     const drawn = typed === text;
-    const options = drawn ? suggestions : suggest(typed, sources);
-    const open = focused && options.length > 0 && dismissed !== typed;
-    const picked = drawn ? choice : options[0];
+    const shown = drawn ? suggestions : options(typed);
+    const open = focused && shown.length > 0 && dismissed !== typed;
+    const picked = drawn ? choice : shown[0];
     if (key.ctrl && key.name === "v" && images) {
       // Ctrl+V pastes an image from the clipboard (Cmd+V pastes text in most terminals).
       key.preventDefault();
@@ -205,6 +250,7 @@ export function Prompt({
       key.preventDefault();
       pastes.current = [];
       attachments.current = [];
+      chosen.current = [];
       recall.current = null;
       return replace("");
     }
@@ -212,12 +258,11 @@ export function Prompt({
       if (key.name === "up" || key.name === "down") {
         key.preventDefault();
         const step = key.name === "up" ? -1 : 1;
-        return setSelected((i) => (i + step + options.length) % options.length);
+        return setSelected((i) => (i + step + shown.length) % shown.length);
       }
       if (key.name === "tab") {
         key.preventDefault();
-        replace(picked.value);
-        return setSelected(0);
+        return choose({ ...picked, complete: false });
       }
       if ((key.name === "return" || key.name === "kpenter") && plain) {
         key.preventDefault();
@@ -391,7 +436,11 @@ function Popup({ suggestions, selected }: { suggestions: Suggestion[]; selected:
         );
       })}
       <box paddingLeft={1}>
-        <text fg={COLOR.faint}>↑↓ choose · tab complete · enter run · esc close</text>
+        <text fg={COLOR.faint}>
+          {suggestions[0]?.file
+            ? "↑↓ choose · tab or enter add · esc close"
+            : "↑↓ choose · tab complete · enter run · esc close"}
+        </text>
       </box>
     </box>
   );

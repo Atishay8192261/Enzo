@@ -10,6 +10,8 @@ export interface Suggestion {
   description: string;
   /** Choosing it runs it at once: nothing is left to type. */
   complete: boolean;
+  /** A file named after "@" (ADR 0076): attached when the message is sent. */
+  file?: string;
 }
 
 export interface Sources {

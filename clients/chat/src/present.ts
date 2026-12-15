@@ -2,7 +2,7 @@
  * How the chat presents what Enzo made (spec §10.3, ADR 0042): citations, cards, the Library
  * and documents the user drops in. Shared by the web app and the terminal.
  */
-import type { Card, DeliveredFile, LibraryItem, LibraryKind } from "@enzo/sdk";
+import type { Card, LibraryItem, LibraryKind } from "@enzo/sdk";
 import { fileSize } from "./chat.ts";
 
 /** An address as people say it: `https://www.bbc.com/news/` is `bbc.com/news` (as the gateway). */
@@ -142,7 +142,7 @@ export function isDocument(name: string): boolean {
  * The message with the documents the user dropped in named at its end, so Enzo knows to read
  * them: "Attached: Documents/lease.pdf".
  */
-export function withAttached(text: string, files: DeliveredFile[]): string {
+export function withAttached(text: string, files: readonly { path: string }[]): string {
   if (files.length === 0) return text;
   const line = `Attached: ${files.map((f) => f.path).join(", ")}`;
   return text.trim() ? `${text.trim()}\n\n${line}` : line;

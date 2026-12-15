@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { atWord, chooseFile, referenced, withReferences } from "./refs.ts";
+
+describe("@ file references (ADR 0076)", () => {
+  it("reads only an @ that starts the last word", () => {
+    expect(atWord("@")).toBe("");
+    expect(atWord("sum up @pl")).toBe("pl");
+    expect(atWord("sum up\n@Documents/pl")).toBe("Documents/pl");
+    expect(atWord("mail ada@example.com")).toBeNull();
+    expect(atWord("@plan.md done")).toBeNull();
+    expect(atWord("no at here")).toBeNull();
+  });
+
+  it("puts the chosen file where the @ words were", () => {
+    expect(chooseFile("sum up @pl", "Documents/plan.docx")).toBe("sum up @Documents/plan.docx ");
+    expect(chooseFile("@", "notes/a.md")).toBe("@notes/a.md ");
+    expect(chooseFile("nothing typed", "notes/a.md")).toBe("nothing typed");
+  });
+
+  it("attaches only chosen files the message still names", () => {
+    const chosen = ["Documents/plan.docx", "notes/a.md", "notes/gone.md"];
+    const text = "compare @Documents/plan.docx with @notes/a.md, and @notes/other.md";
+    expect(referenced(text, chosen)).toEqual(["Documents/plan.docx", "notes/a.md"]);
+    expect(withReferences(text, chosen)).toBe(
+      `${text}\n\nAttached: Documents/plan.docx, notes/a.md`,
+    );
+    // A typed name that was never chosen is left as typed, and nothing is attached.
+    expect(withReferences("read @notes/other.md", chosen)).toBe("read @notes/other.md");
+    // A longer name is not the chosen one, and neither is a mail address.
+    expect(referenced("@notes/a.mdx and x@notes/a.md", chosen)).toEqual([]);
+    // Named twice, attached once.
+    expect(withReferences("@notes/a.md then @notes/a.md", chosen)).toBe(
+      "@notes/a.md then @notes/a.md\n\nAttached: notes/a.md",
+    );
+  });
+});

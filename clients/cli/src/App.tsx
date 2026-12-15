@@ -548,6 +548,7 @@ export function App({
   );
   // A newer Enzo: asked when the chat opens, when the gateway is back, and every hour (the
   // gateway asks PyPI at most every 12 hours).
+  const findFiles = useCallback((q: string) => client.findFiles(q), [client]);
   const loadUpdate = useCallback(() => {
     client.update().then(setUpdate, () => {});
   }, [client]);
@@ -1581,10 +1582,11 @@ export function App({
             : "y approves once · n declines · or type a new message"
           : busy
             ? "Enzo is working… (esc stops it)"
-            : "Message Enzo, or / for commands"
+            : "Message Enzo, / for commands, @ for files"
       }
       history={history}
       sources={sources}
+      findFiles={findFiles}
       onSubmit={submit}
       images={images}
       canSee={canSeeImages(state)}
