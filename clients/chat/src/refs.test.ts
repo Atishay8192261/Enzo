@@ -49,11 +49,11 @@ describe("@ file references (ADR 0076)", () => {
     expect(withReferences("read @Documents/plan.md review.md", chosen)).toBe(
       "read @Documents/plan.md review.md\n\nAttached: Documents/plan.md review.md",
     );
-    expect(referenced("compare @Documents/plan.md and @Documents/plan.md review.md", chosen)).toEqual(
-      ["Documents/plan.md", "Documents/plan.md review.md"],
-    );
-    expect(referenced("compare @Documents/plan.md review.md and @Documents/plan.md", chosen)).toEqual(
-      ["Documents/plan.md", "Documents/plan.md review.md"],
-    );
+    expect(
+      referenced("compare @Documents/plan.md and @Documents/plan.md review.md", chosen),
+    ).toEqual(["Documents/plan.md", "Documents/plan.md review.md"]);
+    expect(
+      referenced("compare @Documents/plan.md review.md and @Documents/plan.md", chosen),
+    ).toEqual(["Documents/plan.md", "Documents/plan.md review.md"]);
   });
 });
