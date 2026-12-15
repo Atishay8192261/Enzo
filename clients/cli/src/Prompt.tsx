@@ -1,4 +1,4 @@
-import { atWord, chooseFile, withReferences } from "@enzo/chat";
+import { atWord, chooseFile, type MessageDraft, type Queued, referenced } from "@enzo/chat";
 import type { DeliveredFile, FoundFile } from "@enzo/sdk";
 import {
   decodePasteBytes,
@@ -55,9 +55,8 @@ export interface PromptProps {
   /** Messages sent in this chat, oldest first: Up and Down bring them back. */
   history: readonly string[];
   sources: Sources;
-  /** The message as written (pastes put back), and the ids of its images in order. False keeps
-   * it in the input. */
-  onSubmit: (text: string, images: string[]) => boolean;
+  /** The message as written (pastes put back) and its attachments. False keeps it in the input. */
+  onSubmit: (draft: MessageDraft) => boolean;
   /** Keeps a dragged file's or the clipboard's image (#53); without it, images are not taken. */
   images?: ImageAttacher;
   /** The chat's model can see images (else the chips say so before sending). */
@@ -70,7 +69,7 @@ export interface PromptProps {
    * must not take it again. */
   onRestored?: () => void;
   /** ↑ in an empty input takes this back first: the message waiting to send (ADR 0060). */
-  takeBack?: (() => string | null) | undefined;
+  takeBack?: (() => Queued | null) | undefined;
   /** Filled with a reader of what the input holds now (pastes put back). */
   typed?: RefObject<(() => string) | null>;
   /** Files to name after "@" (ADR 0076); without it, "@" is just text. */
@@ -181,14 +180,37 @@ export function Prompt({
   }, [restore]);
 
   const send = (raw: string) => {
-    const message = withReferences(expand(raw, pastes.current), chosen.current);
-    const shown = attachedIn(raw, attachments.current).map((a) => a.image.id);
-    if (!onSubmit(message, shown)) return;
+    const text = expand(raw, pastes.current);
+    if (
+      !onSubmit({
+        text,
+        chosen: referenced(text, chosen.current),
+        images: attachedIn(raw, attachments.current),
+      })
+    ) {
+      return;
+    }
     chosen.current = [];
     pastes.current = [];
     attachments.current = [];
     recall.current = null;
     replace("");
+  };
+
+  const restoreWaiting = (waiting: Queued) => {
+    chosen.current = waiting.flatMap((part) => part.chosen);
+    attachments.current = [];
+    const text = waiting.map((part) => {
+      const tags = new Map<string, string>();
+      for (const { tag, image } of part.images) {
+        if (!tag) continue;
+        const fresh = nextTag(attachments.current);
+        tags.set(tag, fresh);
+        attachments.current.push({ tag: fresh, image });
+      }
+      return part.text.replace(/\[Image \d+\]/g, (tag) => tags.get(tag) ?? tag);
+    });
+    replace(text.filter(Boolean).join("\n\n"));
   };
 
   /** An image becomes a tag at the cursor once the gateway has kept it. */
@@ -295,7 +317,7 @@ export function Prompt({
     key.preventDefault();
     if (key.name === "up" && back === null) {
       const waiting = takeBack?.();
-      if (waiting) return replace(waiting);
+      if (waiting) return restoreWaiting(waiting);
     }
     if (key.name === "up") {
       const at = back === null ? history.length - 1 : back.at - 1;

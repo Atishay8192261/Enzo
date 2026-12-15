@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { AboutYou, AgentEvent, Playbook } from "@enzo/sdk";
+import { act } from "react";
 import {
   arrow,
   done,
@@ -49,6 +50,69 @@ describe("a message sent while Enzo works (ADR 0060)", () => {
     finish(done({ text: "Working on it" }));
     await settle(s, 300);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("removing a taken-back @ reference keeps the file out of the resend", async () => {
+    const { send, finish } = held();
+    const path = "notes/plan.md";
+    const findFiles = mock(async () => [{ path, where: "Enzo folder" }]);
+    await using s = await screen(fakeClient({ send, findFiles }), { height: 40 });
+    await enter(s, "first");
+    await until(s, "Working on it");
+    await type(s, "read @pl");
+    await until(s, `@${path}`);
+    await press(s, "TAB");
+    await press(s, "RETURN");
+    await until(s, "Waiting to send");
+    await arrow(s, "up");
+    const draft = await gone(s, "Waiting to send");
+    expect(draft).toContain(`❯ read @${path}`);
+    expect(draft).not.toContain("Attached:");
+    await act(async () => {
+      for (let i = 0; i < ` @${path}`.length; i++) s.mockInput.pressBackspace();
+      s.mockInput.pressEnter();
+    });
+    finish(done({ text: "First done." }));
+    await until(s, "Next one done.");
+    expect(send.mock.calls[1]?.[1]).toBe("read");
+  });
+
+  it("takes back images from several waiting messages and gives their tags distinct numbers", async () => {
+    const { send, finish } = held();
+    let count = 0;
+    const uploadImage = mock(async () => {
+      const n = ++count;
+      return {
+        id: `img_${n}`,
+        name: `shot${n}.png`,
+        width: 20,
+        height: 10,
+        bytes: 100,
+        media_type: "image/png",
+        stripped: [],
+      };
+    });
+    await using s = await screen(fakeClient({ send, uploadImage }), {
+      readClipboard: async () => ({ bytes: new Uint8Array([1, 2, 3]), type: "image/png" }),
+    });
+    await enter(s, "first");
+    await until(s, "Working on it");
+    await press(s, "v", { ctrl: true });
+    await until(s, "▣ [Image 1] shot1.png");
+    await enter(s, "compare");
+    await press(s, "v", { ctrl: true });
+    await until(s, "▣ [Image 1] shot2.png");
+    await enter(s, "with this");
+    await arrow(s, "up");
+    const restored = await gone(s, "Waiting to send");
+    expect(restored).toContain("[Image 1] shot1.png");
+    expect(restored).toContain("[Image 2] shot2.png");
+    await enter(s, " too");
+    finish(done({ text: "First done." }));
+    await until(s, "Next one done.");
+    expect(send.mock.calls[1]?.[1]).toBe("[Image 1] compare\n\n[Image 2] with this too");
+    expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_1", "img_2"] });
+    expect(uploadImage).toHaveBeenCalledTimes(2);
   });
 
   it("esc stops the reply and sends the waiting message at once", async () => {
