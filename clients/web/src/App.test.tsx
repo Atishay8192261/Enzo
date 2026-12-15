@@ -1536,6 +1536,25 @@ describe("@ file references (EZ-08, ADR 0076)", () => {
     usage: NO_USAGE,
   });
 
+  it("moves through the list with the arrow keys; Tab or Enter takes that file", async () => {
+    render(<App client={fakeClient({ findFiles: vi.fn(async (_q: string) => PLAN) })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "open @pl" } });
+    await screen.findByRole("list", { name: "Files" });
+    const current = () =>
+      screen
+        .getAllByRole("button", { name: /^@/ })
+        .filter((b) => b.getAttribute("aria-current") === "true")
+        .map((b) => b.textContent);
+    expect(current()).toEqual(["@Documents/plan.docx Enzo folder"]);
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(current()).toEqual(["@~/code/app/src/planner.py app"]);
+    fireEvent.keyDown(box, { key: "ArrowDown" }); // past the end: back to the first
+    fireEvent.keyDown(box, { key: "ArrowUp" }); // and before the first: the last
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(box.value).toBe("open @~/code/app/src/planner.py ");
+  });
+
   it("lists the files found after @ and attaches the chosen one when sent", async () => {
     const findFiles = vi.fn(async (_q: string) => PLAN);
     const send = vi.fn((_id: string, _text: string) =>
