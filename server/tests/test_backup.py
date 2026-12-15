@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import tarfile
 import threading
 from collections.abc import Iterator
@@ -19,17 +20,21 @@ from pathlib import Path, PurePosixPath
 import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from enzo import backup, cli
 from enzo.brain.models import Message
+from enzo.deploy import move
 from enzo.deploy.move import counts
 from enzo.deploy.move import tool as move_tool
 from enzo.goals.store import Goals
+from enzo.library.store import Library
 from enzo.memory.store import Memory
+from enzo.semantic import Off, SemanticIndex
 from enzo.store.repository import Store
+from enzo.store.schema import ChunkRow, NoteFileRow, NoteFolderRow
 from tests.fakes import fake_key
 from tests.pg import alembic_config, create_database, drop_database
 
@@ -162,6 +167,81 @@ def test_a_backup_comes_back_whole_on_an_empty_enzo(
     assert (folders.config / "skills" / "sunday.md").read_text() == "# Sunday reset\n"
     assert (folders.config / "about.md").read_text() == "Call me Ati. Answer briefly.\n"
     assert done.files == 5
+
+
+def test_backups_and_deploy_archives_leave_local_note_folders_behind(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (folders.workspace / "itinerary.md").write_text("Alfama is worth a visit.")
+
+    async def index_sources() -> None:
+        store = Store.from_url(database)
+        try:
+            index = SemanticIndex(store.engine, Off())
+            library = Library(store.engine, folders.workspace, index=index)
+            await library.keep("itinerary.md", origin="marked")
+            await index.sync()
+            async with async_sessionmaker(store.engine).begin() as session:
+                grant = NoteFolderRow(path="/local-note-folder")
+                session.add(grant)
+                await session.flush()
+                note = NoteFileRow(
+                    folder_id=grant.id,
+                    path="secret.md",
+                    text="A note that stays on this machine.",
+                    file_stamp="stamp",
+                    file_digest="digest",
+                )
+                session.add(note)
+                await session.flush()
+                session.add(
+                    ChunkRow(
+                        key=f"note:{note.id}",
+                        source="note",
+                        part=0,
+                        note_id=note.id,
+                        text=note.text,
+                        digest="digest",
+                        happened_at=note.updated_at,
+                    )
+                )
+        finally:
+            await store.close()
+
+    async def check_restored() -> None:
+        store = Store.from_url(database)
+        try:
+            async with async_sessionmaker(store.engine)() as session:
+                assert await session.scalar(select(NoteFolderRow.id)) is None
+                assert await session.scalar(select(NoteFileRow.id)) is None
+                assert await session.scalar(select(ChunkRow.id)) is None
+            index = SemanticIndex(store.engine, Off())
+            Library(store.engine, folders.workspace, index=index)
+            await index.sync()
+            [hit] = await index.find("Alfama", sources={"library"}, limit=2, mode="search")
+            assert hit.text == "Alfama is worth a visit."
+        finally:
+            await store.close()
+
+    asyncio.run(index_sources())
+    monkeypatch.setenv("ENZO_WORKSPACE_DIR", str(folders.workspace))
+    monkeypatch.setenv("ENZO_DATA_DIR", str(folders.data))
+    with tarfile.open(fileobj=io.BytesIO(move.pack(database)), mode="r:gz") as archive:
+        archive.extract(move.DUMP, tmp_path, filter="data")
+    entries = subprocess.run(  # noqa: S603 - Postgres's own tool, fixed arguments
+        [move_tool("pg_restore"), "--list", str(tmp_path / move.DUMP)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    for table in ("note_folders", "note_files", "chunks"):
+        assert f"TABLE public {table} " in entries
+        assert f"TABLE DATA public {table} " not in entries
+
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    asyncio.run(check_restored())
 
 
 def test_settings_and_data_folders_a_restore_makes_are_private(

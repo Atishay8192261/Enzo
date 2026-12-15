@@ -13,7 +13,7 @@ from enzo.gateway.app import create_app
 from enzo.notes import Notes, NotesError, NoteSource
 from enzo.notes.store import MAX_NOTE_BYTES
 from enzo.paths import shown
-from enzo.semantic import SemanticIndex
+from enzo.semantic import Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.store.schema import ChunkRow, NoteFileRow
 from tests.gateway.test_api import service
@@ -93,6 +93,40 @@ async def test_only_the_authenticated_user_can_grant_or_revoke_notes(
             await client.delete(f"/note-folders/{grant['id']}", headers=headers)
         ).status_code == 204
         assert (await client.get("/note-folders", headers=headers)).json() == []
+
+
+async def test_an_unchanged_passage_keeps_its_citation_after_an_offset_shift(
+    store: Store, home_folder: Path
+) -> None:
+    notes = Notes(store.engine)
+    await notes.grant(str(home_folder))
+    path = home_folder / "Schedule.md"
+    body = "a" * 760 + "\n" + "b" * 100 + "\nCobaltHandoff occurs on Tuesday.\n"
+    path.write_text(body)
+    index = SemanticIndex(store.engine, Off())
+    index.notes = notes
+
+    async def match() -> int:
+        [hit] = await index.find("CobaltHandoff", sources={"note"}, limit=2, mode="search")
+        assert hit.note is not None
+        return hit.note.line
+
+    first = await match()
+    path.write_text("Extra\n" + body)
+    assert await match() == first + 1
+
+
+async def test_long_notes_and_utf16_notes_are_searchable(store: Store, home_folder: Path) -> None:
+    notes = Notes(store.engine)
+    await notes.grant(str(home_folder))
+    (home_folder / "Journal.md").write_text(" ".join(["entry"] * 30_000) + "\nUltramarineMarker\n")
+    (home_folder / "Agenda.txt").write_text("BoardSession on Tuesday.", encoding="utf-16")
+    index = SemanticIndex(store.engine, Off())
+    index.notes = notes
+    for query, filename in (("UltramarineMarker", "Journal.md"), ("BoardSession", "Agenda.txt")):
+        [hit] = await index.find(query, sources={"note"}, limit=2, mode="search")
+        assert hit.note is not None
+        assert hit.note.path.endswith(filename)
 
 
 async def test_check_reads_the_live_note_and_refresh_tracks_changes(

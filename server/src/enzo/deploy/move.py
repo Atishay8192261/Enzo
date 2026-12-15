@@ -1,8 +1,8 @@
 """Copy chats, memory, goals and scheduled work to the always-on Enzo (asked first, ADR 0034).
 
-What goes: Enzo's database (``pg_dump``), the long results it keeps beside chats
-(``data/context``), and ``Memory.md`` / ``Goals.md``. What never goes: accounts (the user signs in
-again there, through the tunnel), the browser profile (its cookies are sign-ins) and logs.
+The copy includes Enzo's database, the long results it keeps beside chats (``data/context``), and
+``Memory.md`` / ``Goals.md``. The database dump omits local note folders and the search index.
+Accounts, the browser profile and logs stay here. The user signs in again through the tunnel.
 Reminders and scheduled tasks then run only there: they are turned off here, so nothing arrives
 twice. The copy travels inside the SSH connection, never through a file on another machine.
 """
@@ -101,6 +101,21 @@ def libpq(url: str) -> str:
     return url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
 
+def dump_args(url: str, dest: Path) -> list[str]:
+    return [
+        tool("pg_dump"),
+        "-Fc",
+        "--no-owner",
+        "--no-privileges",
+        "--exclude-table-data=public.note_folders",
+        "--exclude-table-data=public.note_files",
+        "--exclude-table-data=public.chunks",
+        "-f",
+        str(dest),
+        libpq(url),
+    ]
+
+
 def counts(url: str) -> Counts:
     async def read() -> Counts:
         engine = create_async_engine(url)
@@ -128,7 +143,7 @@ def pack(url: str) -> bytes:
     with tempfile.TemporaryDirectory(prefix="enzo-move-") as tmp:
         dump = Path(tmp) / DUMP
         done = subprocess.run(  # noqa: S603 - Postgres's own tool, fixed arguments
-            [tool("pg_dump"), "-Fc", "--no-owner", "--no-privileges", "-f", str(dump), libpq(url)],
+            dump_args(url, dump),
             capture_output=True,
             text=True,
             check=False,

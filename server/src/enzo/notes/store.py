@@ -245,9 +245,14 @@ def _read(fd: int, name: str) -> _Snapshot | None:
             if stamp is None:
                 return None
             raw = file.read(MAX_NOTE_BYTES + 1)
-            if len(raw) > MAX_NOTE_BYTES or b"\x00" in raw or stamp != _stamp(os.fstat(entry)):
+            if len(raw) > MAX_NOTE_BYTES or stamp != _stamp(os.fstat(entry)):
                 return None
-        words = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        words = raw.decode(encoding)
+        if "\x00" in words:
+            return None
     except (OSError, UnicodeError):
         return None
-    return _Snapshot(stamp, hashlib.sha256(raw).hexdigest(), words)
+    return _Snapshot(
+        stamp, hashlib.sha256(raw).hexdigest(), words.replace("\r\n", "\n").replace("\r", "\n")
+    )
