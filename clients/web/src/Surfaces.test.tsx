@@ -838,6 +838,19 @@ describe("side panels and the keyboard", () => {
     expect(document.activeElement).toBe(library);
   });
 
+  it("keeps the keyboard in an open panel: the app behind it is inert until it closes", async () => {
+    // jsdom has no `inert` property: check the attribute a browser acts on.
+    const { container } = render(<App client={client()} />);
+    const app = container.querySelector(".app");
+    fireEvent.click(await place("Goals"));
+    const panel = await screen.findByRole("dialog", { name: "Goals" });
+    expect(app?.hasAttribute("inert")).toBe(true);
+    expect(app?.contains(panel)).toBe(false);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    expect(app?.hasAttribute("inert")).toBe(false);
+  });
+
   it("gives focus to ☰ when the panel was opened from the drawer, which is gone by then", async () => {
     wide(false);
     render(<App client={client()} />);
