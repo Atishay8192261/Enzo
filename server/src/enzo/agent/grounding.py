@@ -9,10 +9,12 @@ currency or spelling (``1,299`` and ``1299.00`` are one number). It catches a pr
 source at all, not a misquoted one. Dates are left out (ADR 0079 #2).
 """
 
+import json
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
+from enzo.agent.prompt import PAST_HEADING
 from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.tools.cards import cards_of
 from enzo.tools.registry import ToolRegistry
@@ -24,33 +26,42 @@ Outside = Callable[[str], bool]
 _SYMBOL = r"(?:US\$|A\$|C\$|NZ\$|HK\$|S\$|R\$|\$|£|€|¥|₹|₩|₽|₺|₪|₫|฿)"
 _CODE = r"(?:USD|EUR|GBP|INR|JPY|CNY|CAD|AUD|CHF|SEK|NOK|DKK|NZD|SGD|HKD|MXN|BRL|ZAR|KRW|AED)"
 _WORD = r"(?:dollars?|euros?|pounds?|rupees?|yen|bucks)"
-#: An amount as written: digits with separators between them (``1,299.00``, ``1.299,00``,
-#: ``1 299``), never a separator at its end (the full stop after "£30.").
-_AMOUNT = r"\d(?:[\d,.'\u00a0\u202f]*\d)?"
+#: An amount grouped in threes by spaces or apostrophes (``1 299``, ``1\u202f299,50``,
+#: ``1'299``): one number, in a reply and in a source alike. A space groups only whole threes.
+_GROUPED = r"\d{1,3}(?:[ \u00a0\u202f']\d{3}(?!\d))+(?:[.,]\d+)?"
+#: An amount as written otherwise: digits with commas or points between them (``1,299.00``,
+#: ``1.299,00``), never a separator at its end (the full stop after "£30.").
+_AMOUNT = rf"(?:{_GROUPED}|\d(?:[\d,.]*\d)?)"
 PRICE = re.compile(
     rf"(?<![\w$£€¥₹])(?:{_SYMBOL}|{_CODE}\s?)\s?(?P<before>{_AMOUNT})"
     rf"|(?<![\d.,])(?P<after>{_AMOUNT})\s?(?:{_SYMBOL}|(?:{_CODE}|{_WORD})\b)"
 )
-#: A number in a source, as written.
-NUMBER = re.compile(r"\d(?:[\d,.]*\d)?")
+#: A number in a source, as written: the same grammar as a price's amount.
+NUMBER = re.compile(_AMOUNT)
+#: The line a message was sent with (``[sent …; timezone: …]``): the clock, not a source.
+_SENT = re.compile(r"^\[sent [^\]]*\]")
 
 
 def unchecked_of_turn(messages: Sequence[Message], outside: Outside) -> list[str]:
     """The prices the last turn's reply gave (from its user message on) that nothing Enzo read
     or the user wrote in the chat so far holds, as the reply wrote them, in order."""
     start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
-    return _unchecked(messages[start:], _sources(messages, outside))
+    return _flag(_claims(messages[start:]), _known(_sources(messages, outside)))
 
 
 def unchecked_per_message(history: Sequence[Message], outside: Outside) -> dict[int, list[str]]:
     """For a stored chat: each turn's unchecked prices, on the reply they go with (keyed like
     its files and cards: the turn's last assistant message with words). Each turn is checked
-    against the chat up to its end, never against what came after it."""
+    against the chat up to its end, never against what came after it; what was read is built
+    up turn by turn, so every source is read once however long the chat."""
     out: dict[int, list[str]] = {}
+    known: set[Decimal] = set()
+    calls = _arguments(history)
     starts = [i for i, m in enumerate(history) if m.role == "user"]
     for begin, end in zip([0, *starts], [*starts, len(history)], strict=True):
         turn = history[begin:end]
-        found = _unchecked(turn, _sources(history[:end], outside))
+        known |= _known(_sources(turn, outside, calls))
+        found = _flag(_claims(turn), known)
         replies = [begin + i for i, m in enumerate(turn) if m.role == "assistant"]
         texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]
         carriers = texts or replies
@@ -61,10 +72,25 @@ def unchecked_per_message(history: Sequence[Message], outside: Outside) -> dict[
 
 def unchecked(claims: Iterable[str], sources: Iterable[str]) -> list[str]:
     """The prices in ``claims`` whose number is in no source, as written, once each."""
+    return _flag(claims, _known(sources))
+
+
+def _known(sources: Iterable[str]) -> set[Decimal]:
     known: set[Decimal] = set()
     for text in sources:
-        for n in NUMBER.findall(text):
-            known |= values(n)
+        known |= _numbers(text)
+    return known
+
+
+def _numbers(text: str) -> set[Decimal]:
+    """Every number one source text holds, each in every way it could be meant."""
+    out: set[Decimal] = set()
+    for n in NUMBER.findall(text):
+        out |= values(n)
+    return out
+
+
+def _flag(claims: Iterable[str], known: set[Decimal]) -> list[str]:
     found: dict[str, None] = {}
     for text in claims:
         for m in PRICE.finditer(text):
@@ -99,25 +125,64 @@ def values(amount: str) -> set[Decimal]:
     return out
 
 
-def _unchecked(turn: Sequence[Message], sources: list[str]) -> list[str]:
+def _claims(turn: Sequence[Message]) -> list[str]:
     claims = [
         p.text for m in turn if m.role == "assistant" for p in m.parts if isinstance(p, TextPart)
     ]
-    claims += [item.price for card in cards_of(turn) for item in card.items if item.price]
-    return unchecked(claims, sources)
+    return claims + [item.price for card in cards_of(turn) for item in card.items if item.price]
 
 
-def _sources(messages: Sequence[Message], outside: Outside) -> list[str]:
-    """The user's words (with what rides in their message: memories, notes) and outside
-    content Enzo read."""
+def _sources(
+    messages: Sequence[Message], outside: Outside, calls: Mapping[str, set[str]] | None = None
+) -> list[str]:
+    """The user's words, with what rides in their message (memories, notes), but never the time
+    it was sent nor excerpts of past chats, which hold Enzo's own earlier replies; and outside
+    content Enzo read. A JSON result is read by its values, without the call's own arguments
+    echoed back in it (a search result repeats its query: the brain's words, not something it
+    read)."""
+    asked = _arguments(messages) if calls is None else calls
     texts: list[str] = []
     for m in messages:
-        for p in m.parts:
+        for i, p in enumerate(m.parts):
             if m.role == "user" and isinstance(p, TextPart):
-                texts.append(p.text)
+                if not (i and p.text.startswith(PAST_HEADING)):
+                    texts.append(_SENT.sub("", p.text) if i else p.text)
             elif isinstance(p, ToolResult) and outside(p.name):
-                texts.append(p.content)
+                echoed = asked.get(p.call_id, set())
+                texts += [v for v in _values(p.content) if v not in echoed]
     return texts
+
+
+def _values(content: str) -> list[str]:
+    """A result's text: the values of a JSON result (so ``\\u00a3`` reads as £), else as is."""
+    try:
+        parsed = json.loads(content)
+    except ValueError:
+        return [content]
+    return list(_leaves(parsed))
+
+
+def _arguments(messages: Sequence[Message]) -> dict[str, set[str]]:
+    """Each call's argument values, by call id."""
+    out: dict[str, set[str]] = {}
+    for m in messages:
+        for call in m.tool_calls if m.role == "assistant" else ():
+            try:
+                out[call.id] = set(_leaves(json.loads(call.arguments_json)))
+            except ValueError:
+                continue
+    return out
+
+
+def _leaves(value: object) -> Iterator[str]:
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _leaves(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _leaves(v)
+    elif value is not None and not isinstance(value, bool):
+        yield str(value)
 
 
 def outside_of(registry: ToolRegistry) -> Outside:

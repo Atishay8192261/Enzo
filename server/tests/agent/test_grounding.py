@@ -1,12 +1,15 @@
 """Prices Enzo did not read are listed under the reply (spec §14; ADR 0079)."""
 
 import json
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from enzo.agent import grounding
 from enzo.agent.grounding import unchecked, unchecked_of_turn, unchecked_per_message, values
+from enzo.agent.prompt import MemorySnippet, PastExcerpt, render_memory, render_past
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, TextPart, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
@@ -136,3 +139,115 @@ def test_text_parts_only_from_the_reply() -> None:
     """The user's own words are never listed, even with a price nobody read."""
     turn = [Message(role="user", parts=(TextPart(text="is £12 fair?"),)), Message.assistant("Yes.")]
     assert unchecked_of_turn(turn, lambda name: True) == []
+
+
+# ---------- Devin review on #159 ----------
+
+
+def _search(query: str, hits: list[str]) -> list[Message]:
+    call = ToolCall(id="s1", name="web_search", arguments_json=json.dumps({"query": query}))
+    result = {"query": query, "hits": [{"title": "Shop", "snippet": h} for h in hits]}
+    return [
+        Message.assistant(tool_calls=(call,)),
+        Message(
+            role="tool",
+            parts=(ToolResult(call_id="s1", name="web_search", content=json.dumps(result)),),
+        ),
+    ]
+
+
+def test_a_search_query_echoed_back_is_not_something_enzo_read() -> None:
+    guessed = _turn(*_search("copper kettle £59", []), Message.assistant("About £59."))
+    assert unchecked_of_turn(guessed, lambda _n: True) == ["£59"]
+    found = _turn(
+        *_search("copper kettle £59", ["Copper kettle, now £59"]), Message.assistant("About £59.")
+    )
+    assert unchecked_of_turn(found, lambda _n: True) == []
+
+
+def test_the_time_a_message_was_sent_is_not_a_source() -> None:
+    sent = Message(
+        role="user",
+        parts=(
+            TextPart(text="how much is a laptop?"),
+            TextPart(text="[sent 2026-12-15T09:00:00+00:00; timezone: UTC; device: web]"),
+        ),
+    )
+    assert unchecked_of_turn([sent, Message.assistant("About $2,026.")], lambda _n: True) == [
+        "$2,026"
+    ]
+    said = Message.user("my budget is 2026 dollars")
+    assert unchecked_of_turn([said, Message.assistant("So $2,026.")], lambda _n: True) == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "sources", "left"),
+    [
+        ("It is €1 299.", ["Prix : 1 299 €"], []),
+        ("It is €1 299.", ["Prix : 1\u00a0299 €"], []),
+        ("It is €1 299.", [], ["€1 299"]),
+        ("It is 1 299 €.", ["1299"], []),
+        ("Only $299, for 3 299 people.", ["3 299 people"], ["$299"]),
+        ("CHF 1'299", ["1'299.-"], []),
+    ],
+)
+def test_amounts_grouped_with_spaces_read_as_one_number(
+    reply: str, sources: list[str], left: list[str]
+) -> None:
+    assert unchecked([reply], sources) == left
+
+
+def test_a_long_reopened_chat_reads_each_source_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each turn is checked against the chat so far, built up turn by turn, not re-read."""
+    read: list[str] = []
+    real = grounding._numbers
+
+    def counting(text: str) -> set[Decimal]:
+        read.append(text)
+        return real(text)
+
+    monkeypatch.setattr(grounding, "_numbers", counting)
+    history: list[Message] = []
+    for i in range(30):
+        history += [Message.user(f"turn {i}"), Message.assistant(f"Costs £{i}.")]
+    found = unchecked_per_message(history, lambda _n: True)
+    assert len(read) == 30
+    assert found == {}  # each "£i" is in its own turn's words ("turn i")
+
+
+def test_enzos_own_words_from_past_chats_do_not_ground_a_price() -> None:
+    """Recall brings excerpts of earlier chats, Enzo's replies among them: an old unchecked
+    price must not vouch for itself (found as a flaky gateway test on a shared database)."""
+    asked = Message(
+        role="user",
+        parts=(
+            TextPart(text="kettles?"),
+            TextPart(text="[sent 2026-12-15T09:00:00+00:00; timezone: UTC; device: web]"),
+            TextPart(text=render_past([PastExcerpt("Enzo: a copper one is £59", "chat “K”")])),
+            TextPart(
+                text=render_memory(
+                    [MemorySnippet("My budget is £80", "user", date(2026, 12, 1), 1)]
+                )
+            ),
+        ),
+    )
+    turn = [asked, Message.assistant("Copper is £59, within your £80.")]
+    assert unchecked_of_turn(turn, lambda _n: True) == ["£59"]
+
+
+def test_a_price_read_in_an_earlier_turn_still_counts_when_the_chat_is_reopened() -> None:
+    history = [
+        Message.user("kettles?"),
+        Message.assistant(
+            tool_calls=(ToolCall(id="c1", name="read_shop", arguments_json='{"q": "k"}'),)
+        ),
+        _result("read_shop", "Steel kettle £29.99"),
+        Message.assistant("Steel is £29.99."),
+        Message.user("and the steel one again?"),
+        Message.assistant("Still £29.99, and copper £64."),
+    ]
+    assert unchecked_per_message(history, lambda _n: True) == {5: ["£64"]}
+
+
+def test_a_space_groups_only_three_digits() -> None:
+    assert unchecked(["It is €1 2999."], ["2999"]) == ["€1"]
