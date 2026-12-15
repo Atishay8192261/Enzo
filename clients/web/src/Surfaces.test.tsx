@@ -683,6 +683,50 @@ describe("the feed (spec §10.1)", () => {
     ]);
   });
 
+  it("keeps a file picked after @ with its own chat's draft (Devin, #154)", async () => {
+    const work: FeedItem = { ...reminder, text: "Send the plan", conversation_id: "c1" };
+    const feed = vi.fn(async () => feedOf([reminder, work]));
+    const send = vi.fn((_id: string, _text: string) => events({ ...DONE, text: "Done." }));
+    const findFiles = vi.fn(
+      async (_q: string): Promise<FoundFile[]> => [
+        { path: "Documents/plan.docx", where: "Enzo folder" },
+      ],
+    );
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ feed, send, conversation, findFiles } as Partial<Client>)} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByLabelText("Message");
+    fireEvent.change(box(), { target: { value: "Here is @pl" } });
+    await screen.findByRole("list", { name: "Files" });
+    fireEvent.keyDown(box(), { key: "Tab" });
+    expect(box().value).toBe("Here is @Documents/plan.docx ");
+
+    const open = async (text: string) => {
+      fireEvent.click(await place(/^Feed/));
+      const panel = await screen.findByRole("dialog", { name: "Feed" });
+      fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
+    };
+    await open("Water the plants");
+    await waitFor(() => expect(box().value).toBe(""));
+    fireEvent.change(box(), { target: { value: "Thanks" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+    await open("Send the plan");
+    await waitFor(() => expect(box().value).toBe("Here is @Documents/plan.docx "));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.slice(0, 2)).toEqual([
+      "c1",
+      "Here is @Documents/plan.docx\n\nAttached: Documents/plan.docx",
+    ]);
+  });
+
   it("leads back to a chat the feed never lists, and to its draft", async () => {
     const feed = vi.fn(async () => feedOf([reminder])); // nothing from "c1"
     let n = 0;
