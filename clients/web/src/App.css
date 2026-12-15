@@ -523,6 +523,9 @@ button.link {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.files .file.gone {
+  opacity: 0.6;
+}
 .file-error {
   color: var(--error);
   font-size: 13px;
