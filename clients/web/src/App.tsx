@@ -256,9 +256,12 @@ export function App({
     if (here && !blank) setTrail((left) => [...left, here]);
     void open();
   };
+  // The chat made main from the list here; until then the open chat says whether it is main.
+  const [mainId, setMainId] = useState<string | null>(null);
+  const isMain = mainId === null ? state.pinned : mainId === here;
   // The main chat is never kept for a new one, blank or not: the message would start it instead.
   const startNew = () => {
-    if (blank && !state.temporary && !state.pinned) setTypeNext((n) => n + 1);
+    if (blank && !state.temporary && !isMain) setTypeNext((n) => n + 1);
     else leave(newChat);
   };
   const back = () => {
@@ -376,6 +379,7 @@ export function App({
     },
     onMakeMain: async (id) => {
       await client.pinConversation(id);
+      setMainId(id); // the one before is an ordinary chat now, the open one too if it was
       relist();
     },
     onDelete: async (id) => {

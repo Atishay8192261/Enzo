@@ -858,6 +858,49 @@ describe("New chat and Back", () => {
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
   });
 
+  it("New chat keeps an empty chat that stopped being main when another was made main", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const createConversation = made();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id === "main-chat",
+    }));
+    const now = new Date().toISOString();
+    const lisbon: ChatSummary = {
+      id: "c-trip",
+      title: "Weekend in Lisbon",
+      brain: null,
+      created_at: now,
+      last_active: now,
+      messages: 2,
+    };
+    const conversations = vi.fn(async () => [lisbon]);
+    render(<App client={client({ createConversation, conversation, conversations })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await place("Main chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
+    const rail = screen.getByRole("navigation", { name: "Chats and places" });
+    fireEvent.click(
+      await within(rail).findByRole("button", { name: "More for Weekend in Lisbon" }),
+    );
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Make main chat" }));
+    await act(async () => {});
+    // The open chat is an ordinary empty one now: New chat keeps it instead of making another.
+    fireEvent.click(within(rail).getByRole("button", { name: "New chat" }));
+    await act(async () => {});
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+  });
+
   it("New chat from the phone drawer leaves the cursor in the message box", async () => {
     render(<App client={client({ createConversation: made() })} />);
     await screen.findByRole("region", { name: "Welcome" });
