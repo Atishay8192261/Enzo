@@ -9,17 +9,21 @@ command can do anything the user can, so there is no list of "safe" ones. Then i
 - in its own process group, stopped whole when it runs too long or the user stops the turn;
 - with its output capped, and fenced as outside data (§12.4): a command's output that says
   "ignore your instructions" is only text.
+
+Files a command makes or changes in the Enzo folder go with the reply (§10.3, ADR 0038 #5): the
+folder is read before and after, and the result starts with what changed (``made``).
 """
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import signal
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,6 +50,14 @@ MAX_OUTPUT_CHARS = 200_000
 MAX_COMMAND_CHARS = 4_000
 DEFAULT_COMMAND_TIMEOUT_S = 60
 MAX_COMMAND_TIMEOUT_S = 600
+#: The most files read in the Enzo folder before and after a command; past it, none are reported.
+MAX_SCANNED = 20_000
+#: More changed files than this is a batch (an unzip, a build), not a file to hand over.
+MAX_MADE = 10
+#: Folders whose files are a program's cache, never something the user asked for.
+_CACHES = frozenset({"__pycache__", "node_modules"})
+
+type Stamps = dict[str, tuple[int, int]]
 
 
 class ShellParams(BaseModel):
@@ -70,6 +82,11 @@ class ShellParams(BaseModel):
 
 
 class CommandResult(BaseModel):
+    #: Files the command made or changed in the Enzo folder: they go with the reply. First, and
+    #: kept whole when the rest is shortened, so it is read from Enzo's own words, never from
+    #: what the command printed.
+    made: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
+    WHOLE_FIELDS: ClassVar[tuple[str, ...]] = ("made",)
     command: str
     #: Where it ran, as the user would type it: ~/Enzo/project.
     ran_in: str
@@ -109,6 +126,7 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             "file tools) or for the web (use the web tools)."
         ),
         requires_approval=True,
+        reports_made=True,
         # The command's own limit is what stops it; this only backs it up.
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
@@ -124,9 +142,67 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         if not folder.is_dir():
             msg = f"{params.folder} is not a folder in the Enzo folder"
             raise FileToolError(msg)
-        return await run(params.command, folder, params.timeout_s)
+        top = workspace.resolve(".", folder_ok=True)
+        before = await asyncio.to_thread(stamps, top)
+        result = await run(params.command, folder, params.timeout_s)
+        changed = made(before, await asyncio.to_thread(stamps, top))
+        return result.model_copy(update={"made": changed or None})
 
     return [run_command]
+
+
+def stamps(root: Path) -> Stamps | None:
+    """Each file in the Enzo folder, by its path inside it: (modified time, size). Hidden files
+    and folders and caches are left out (Enzo never hands those over). None when the folder
+    holds more than ``MAX_SCANNED`` files: then nothing is reported."""
+    found: Stamps = {}
+    folders = [root]
+    while folders:
+        try:
+            entries = list(os.scandir(folders.pop()))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name in _CACHES:
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    folders.append(Path(entry.path))
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                stat = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            found[Path(entry.path).relative_to(root).as_posix()] = (stat.st_mtime_ns, stat.st_size)
+            if len(found) > MAX_SCANNED:
+                return None
+    return found
+
+
+def made(before: Stamps | None, after: Stamps | None) -> list[str]:
+    """The files new or changed between two readings, when there are at most ``MAX_MADE``."""
+    if before is None or after is None:
+        return []
+    changed = sorted(path for path, stamp in after.items() if before.get(path) != stamp)
+    return changed if len(changed) <= MAX_MADE else []
+
+
+#: The start of a ``CommandResult`` that names files: right after the fence, as Enzo wrote it.
+_MADE = re.compile(r'\A(?:<untrusted-data [^>\n]*>\n)?\{"made":')
+
+
+def made_in(content: str) -> list[str]:
+    """The files a stored ``run_command`` result says it made. Only its very start is read,
+    which Enzo wrote before anything the command printed."""
+    start = _MADE.match(content)
+    if start is None:
+        return []
+    try:
+        value, _ = json.JSONDecoder().raw_decode(content, start.end())
+    except ValueError:
+        return []
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
 #: Ways a command names Enzo's own settings folder without its full path.

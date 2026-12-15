@@ -173,6 +173,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: The workspace file the call writes, from its arguments: once the call succeeds, the
     #: file goes with the turn's reply (spec §3 step 7, §10.3; ADR 0038).
     delivers: Callable[[P], str] | None = None
+    #: Its result starts with the workspace files the call made (``made``), which go with the
+    #: reply too: for a call whose files do not follow from its arguments (a command).
+    reports_made: bool = False
     #: The toolbox it comes in (ADR 0040): offered once the brain loads it. None: always offered.
     toolbox: str | None = None
     #: Its result is a view of something live ("screen", "browser"): a newer result of the same
@@ -210,6 +213,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     prepare: Callable[[P], Awaitable[Prepared[P]]] | None = None,
     outbound: Callable[[P], Sequence[Outgoing]] | None = None,
     delivers: Callable[[P], str] | None = None,
+    reports_made: bool = False,
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
@@ -236,6 +240,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             prepare=prepare,
             outbound=outbound,
             delivers=delivers,
+            reports_made=reports_made,
             session=session,
             always_asks=always_asks,
         )

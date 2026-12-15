@@ -39,6 +39,20 @@ no way to get the file at all, and with `enzo deploy` the file is on another mac
    `ChatItem.files` from `@enzo/chat`.
 7. **The prompt** tells the brain the file is attached for it: make the file before saying it is
    ready, and never ask the user to go and find it.
+8. **Files a command makes** (added 2026-12-15). A command's files do not follow from its
+   arguments (`python chart.py` writes `chart.png`), so `run_command` reads the Enzo folder
+   before and after (modified time and size of each file) and its result starts with `made`:
+   the files new or changed. `Tool.reports_made` tells `Delivery` to read that list.
+   - Never hidden files or folders, `__pycache__` or `node_modules`. Up to 20,000 files are
+     read; past that, nothing is reported rather than a wrong list.
+   - More than 10 changed files is a batch (an unzip, a build), not a file to hand over: none
+     are attached, and the reply says where they are.
+   - `made` is read only at the very start of the stored result, which Enzo wrote before
+     anything the command printed (the printed text is JSON-escaped after it), and it is kept
+     whole when a long result is shortened (`WHOLE_FIELDS`). A command cannot name a file to
+     attach by printing something.
+   - Commands in a code project are not covered: those files are in the project, which the
+     apps do not serve.
 
 ## Not done
 

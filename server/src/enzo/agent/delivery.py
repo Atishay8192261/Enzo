@@ -18,6 +18,7 @@ from enzo.paths import shown
 from enzo.tools.cards import Card, cards_of
 from enzo.tools.files import FileToolError, Workspace
 from enzo.tools.registry import ToolRegistry
+from enzo.tools.shell import made_in
 
 
 class FileOut(BaseModel):
@@ -60,7 +61,10 @@ class Delivery:
 
     def _files(self, turn: Sequence[Message]) -> list[FileOut]:
         succeeded = {
-            p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult) and not p.is_error
+            p.call_id: p
+            for m in turn
+            for p in m.parts
+            if isinstance(p, ToolResult) and not p.is_error
         }
         paths: dict[str, None] = {}
         for m in turn:
@@ -69,6 +73,9 @@ class Delivery:
                     path = self.registry.delivered(p)
                     if path is not None:
                         paths[path] = None
+                    t = self.registry.get(p.name)
+                    if t is not None and t.reports_made:
+                        paths.update(dict.fromkeys(made_in(succeeded[p.id].content)))
         found: dict[Path, FileOut] = {}
         for relative in paths:
             try:
