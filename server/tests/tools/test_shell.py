@@ -2,10 +2,12 @@
 Enzo folder, never with Enzo's secrets, and never left running."""
 
 import asyncio
+import errno
 import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -259,13 +261,34 @@ def test_a_file_is_the_commands_own_only_when_it_names_it(command: str, named: b
     assert sh.names("sub/n.csv", command) is named
 
 
-def test_a_name_that_is_not_utf8_is_left_out(root: Path) -> None:
+def test_a_name_that_is_not_utf8_is_left_out(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Such a name could not be sent with the reply (the result is JSON): it would fail the
     whole step. It is never reported, and the rest still are."""
     (root / "ok.txt").write_text("ok")
-    os.close(os.open(os.fsencode(root) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY, 0o600))
-    assert sh.stamps(root) is not None
-    assert list(sh.stamps(root) or {}) == ["ok.txt"]
+    raw = b"caf\xe9.txt"
+    try:
+        os.close(os.open(os.fsencode(root) + b"/" + raw, os.O_CREAT | os.O_WRONLY, 0o600))
+    except OSError as exc:
+        if exc.errno != errno.EILSEQ:
+            raise
+        # APFS rejects this name before Enzo can see it. Supply the same scan entry an
+        # OS that accepts the bytes would return, alongside the real ordinary file.
+        with os.scandir(root) as entries:
+            ordinary = next(entry for entry in entries if entry.name == "ok.txt")
+        name = os.fsdecode(raw)
+        undecodable = SimpleNamespace(
+            name=name,
+            path=str(root / name),
+            is_dir=ordinary.is_dir,
+            is_file=ordinary.is_file,
+            stat=ordinary.stat,
+        )
+        monkeypatch.setattr(
+            sh, "os", SimpleNamespace(scandir=lambda _: iter((ordinary, undecodable)))
+        )
+    stamps = sh.stamps(root)
+    assert stamps is not None
+    assert list(stamps) == ["ok.txt"]
 
 
 async def test_a_batch_is_not_handed_over_even_when_the_command_names_one_of_it(
