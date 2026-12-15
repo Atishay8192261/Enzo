@@ -37,6 +37,7 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
+import { Files } from "./Files.tsx";
 import type { HomeClient } from "./Home.tsx";
 import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
@@ -557,12 +558,15 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Save plan.md" })).toBeTruthy(); // try again
   });
 
-  it("drops a file that is gone from the Enzo folder and says so", async () => {
-    // Deleted later in the chat, or by the user: a reopened chat no longer lists it either.
+  it("marks a file that is gone from the Enzo folder, says so, and saves it once it is back", async () => {
+    // Deleted later in the chat, or by the user (a reopened chat no longer lists it); an undo
+    // can bring it back, so the button stays.
     localStorage.setItem("enzo.conversation", "c1");
+    let there = false;
     render(
       <App
         client={madePlan(async () => {
+          if (there) return new Blob(["plan"]);
           throw new GatewayError(
             "/files/notes/plan.md failed: HTTP 404: notes/plan.md is not a file in your Enzo folder",
             404,
@@ -570,11 +574,41 @@ describe("App", () => {
         })}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Save plan.md" }));
+    URL.createObjectURL = vi.fn(() => "blob:plan");
+    URL.revokeObjectURL = vi.fn();
+    const button = await screen.findByRole("button", { name: "Save plan.md" });
+    fireEvent.click(button);
     expect((await screen.findByRole("alert")).textContent).toBe(
       "plan.md is no longer in your Enzo folder: it was moved or deleted.",
     );
-    expect(screen.queryByRole("button", { name: "Save plan.md" })).toBeNull();
+    expect(button.className).toContain("gone");
+    expect(button.textContent).toContain("No longer in your Enzo folder");
+
+    there = true; // undone
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(button.className).not.toContain("gone");
+    expect(button.textContent).toContain("~/Enzo/notes/plan.md");
+  });
+
+  it("shows a file made again at the same path as new, not as gone", async () => {
+    const plan = {
+      path: "notes/plan.md",
+      name: "plan.md",
+      location: "~/Enzo/notes/plan.md",
+      bytes: 10,
+      media_type: "text/markdown",
+    };
+    const client = madePlan(async () => {
+      throw new GatewayError("/files/notes/plan.md failed: HTTP 404: gone", 404);
+    });
+    const { rerender } = render(<Files files={[plan]} client={client} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save plan.md" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save plan.md" }).className).toContain("gone"),
+    );
+    rerender(<Files files={[{ ...plan, bytes: 12 }]} client={client} />); // a later reply's
+    expect(screen.getByRole("button", { name: "Save plan.md" }).className).not.toContain("gone");
   });
 
   it("shows the exact action for approval and resumes after a yes", async () => {
