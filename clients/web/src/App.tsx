@@ -5,6 +5,7 @@ import {
   browserSign,
   CHATGPT_USAGE_URL,
   type ChatClient,
+  type ChatItem,
   type ChatsClient,
   type ConnectorsClient,
   type ContextClient,
@@ -821,7 +822,7 @@ export function App({
                   {item.files && item.files.length > 0 && (
                     <Files files={item.files} client={client} />
                   )}
-                  {item.by && <small className="by">{item.by}</small>}
+                  {answeredBy(item) && <small className="by">{answeredBy(item)}</small>}
                 </div>
               </li>
             ))}
@@ -1073,6 +1074,11 @@ export function App({
       )}
     </div>
   );
+}
+
+/** The model that gave a reply, live or reopened, as the terminal names it. */
+function answeredBy(item: ChatItem): string | undefined {
+  return item.stats?.usage.models.at(-1) ?? item.by;
 }
 
 /** A side panel over the chat. Escape or the backdrop closes it. */
