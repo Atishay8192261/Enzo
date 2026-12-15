@@ -10,7 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.goals.store import Closed, Goal, GoalRefusedError, Goals, user_today
+from enzo.goals.store import Closed, Goal, GoalRefusedError, Goals
+from enzo.today import user_today
 from enzo.tools.registry import Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60

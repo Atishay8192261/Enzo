@@ -29,7 +29,7 @@ from typing import Literal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from enzo.context import current_conversation, timezone_var, turn_var
+from enzo.context import current_conversation, turn_var
 from enzo.goals.goals_md import (
     GOALS_FILE,
     render,
@@ -39,10 +39,10 @@ from enzo.goals.goals_md import (
 )
 from enzo.memory.guard import secret_reason
 from enzo.paths import shown
-from enzo.schedule.recurrence import local_zone, zone
 from enzo.schedule.store import Job, Schedule
 from enzo.store.links import UnknownPersonError, link_people
 from enzo.store.schema import Conversation, GoalEventRow, GoalRow, GoalStepRow, JobRow
+from enzo.today import not_yet, user_today
 
 log = logging.getLogger("enzo.goals")
 
@@ -122,12 +122,6 @@ class Closed:
     goal: Goal
     #: The check-ins that stopped with it.
     stopped: tuple[Job, ...]
-
-
-def user_today(now: datetime | None = None) -> date:
-    """Today in the user's zone (from their app, else this computer's)."""
-    tz = timezone_var.get()
-    return (now or datetime.now(UTC)).astimezone(zone(tz) if tz else local_zone()).date()
 
 
 class Goals:
@@ -494,6 +488,9 @@ def checked_evidence(
     if basis == "verified" and where is None:
         msg = "Verified evidence needs its source: the page, file or result you checked."
         raise GoalRefusedError(msg)
+    future = not_yet(happened_on)
+    if future:
+        raise GoalRefusedError(future)
     if done and _PLANNED.search(words):
         msg = (
             "Not recorded: the evidence reads as something planned or proposed, not done. "

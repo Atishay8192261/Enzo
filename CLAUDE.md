@@ -282,8 +282,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   JSON escapes C0 control characters but not C1 (`\x9b`): strip both before printing (`tracing.printable`).
 - Memory.md carries an "Enzo wrote this copy at …" comment: a missing line counts as removed only if its memory existed
   by then; without the comment nothing is removed. File tools refuse Memory.md and Goals.md by casefold name or samefile.
-- Goal rules live in `enzo.goals.store`, not only in the prompt; `user_today(now)` uses the turn's zone. The OpenAI
+- Goal rules live in `enzo.goals.store`, not only in the prompt; `user_today(now)` (in `enzo.today`) uses the turn's zone. The OpenAI
   adapter sends tool errors as `Error: {json}`: a mock provider must strip that prefix.
+- `enzo.today.not_yet` refuses a `happened_on` after the user's today (memory, person facts, goal and tracked
+  evidence; ADR 0020 #10). The memory tools cannot import `enzo.goals.store` (it imports the memory guard).
 - Compaction: the prompt is `build_view(transcript, latest compaction)`; never edit stored messages. Kept turns from
   before a summary lose their replay data (Claude's thinking prefix check). Tools + system prompt are ~6.6K tokens: a
   small `compact_at` in a test config must sit above that. Helpers: `tests/compaction/fakes.py` (`RuleBrain`, tiny

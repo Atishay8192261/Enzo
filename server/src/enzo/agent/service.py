@@ -60,7 +60,6 @@ from enzo.context import (
     turn_var,
 )
 from enzo.goals import Goals, goals_note
-from enzo.goals.store import user_today
 from enzo.ideas import Ideas
 from enzo.images.store import ImageStore
 from enzo.library.store import Library
@@ -76,6 +75,7 @@ from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
 from enzo.store.repository import ApprovalError, ConversationInfo, Store
 from enzo.store.schema import ApprovalRow
+from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
