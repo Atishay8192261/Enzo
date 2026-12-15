@@ -1,17 +1,22 @@
-# ADR 0070 — Scriptable `enzo ask`
+# ADR 0075 — Scriptable `enzo ask`
 
 - **Status** — Accepted.
 - **Spec** — §10.2, §12.2–12.3. Backlog EZ-14.
 
 Scripts and other agents can ask Enzo one question from the shell. The command uses the regular
 gateway and stores the turn in a normal chat. It writes the finished reply to stdout. With `--json`,
-stdout holds a single object with `reply`, `chat_id`, `model`, `cost_usd`, `status`, and
-`approvals`. Gateway startup messages go to stderr. Output before a chat opens has a null
-`chat_id`.
+stdout holds a single object with `reply`, `chat_id`, `model`, `cost_usd`, `status`,
+`approvals`, and `plan`. `plan: true` means at least one
+model call used a ChatGPT subscription. `cost_usd` only covers metered calls. Gateway startup
+messages go to stderr. Output before a chat opens has a null `chat_id`.
 
 `--chat ID` selects a chat. `--continue` or `-c` selects the last active ordinary chat with user
 history. Piped UTF-8 text is appended to the prompt. The byte limit is 100 KiB, and a larger pipe
 is refused before the gateway opens a chat.
+Use `--no-stdin` when the parent process keeps the input pipe open.
+
+When the gateway requires a token, the CLI checks ownership of the listening process before
+connecting. It connects directly to the loopback address, including for a configured SSH tunnel.
 
 Gated actions leave a durable card with the exact action in Enzo. An `ask` turn ignores session
 approval rules, including when resumed from the app. Its cards accept an individual decision.

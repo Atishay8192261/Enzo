@@ -1,4 +1,4 @@
-"""``enzo ask``: one message from a shell, a script or another agent (EZ-14, ADR 0070).
+"""``enzo ask``: one message from a shell, a script or another agent (EZ-14, ADR 0075).
 
 It talks to the gateway like the apps do: a chat (new, named, or the last one), one turn, its
 events read as they stream. Nothing is ever approved from here: a step that needs a yes waits
@@ -52,6 +52,7 @@ class Asked:
     status: Status
     #: The approval cards waiting in the apps (their summaries).
     approvals: list[str] = field(default_factory=list)
+    plan: bool = False
 
     def json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -121,6 +122,7 @@ def ask(
                         cost_usd=data.get("cost_usd"),
                         status=status,
                         approvals=approvals,
+                        plan=data.get("plan") is True,
                     )
         except KeyboardInterrupt:
             with contextlib.suppress(httpx2.HTTPError):

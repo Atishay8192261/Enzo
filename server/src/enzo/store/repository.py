@@ -158,7 +158,7 @@ class Store:
         )
 
     async def last_user_chat(self) -> uuid.UUID | None:
-        """The most recently active visible ordinary user chat (EZ-14, ADR 0070): not in the
+        """The most recently active visible ordinary user chat (EZ-14, ADR 0075): not in the
         trash, not temporary, not external, not a helper, scheduled task or watch chat, and with
         at least one message started by the user."""
         user_messages = func.count(MessageRow.id).filter(

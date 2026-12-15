@@ -47,6 +47,10 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
   …); "Show more chats" pages back. ⋯ on a chat: Rename (header follows), Make main chat (moves under "Main chat"),
   Delete (asks first; deleting the open chat opens a new one). Narrow the window under 1100 px or open it on a phone:
   ☰ opens the same list as a drawer; picking a chat closes it; no sideways scroll.
+- **Scriptable chat (ADR 0075).** Run `enzo ask --json --no-stdin "Reply with hello"` and check
+  stdout is one JSON object. Use `-c` to continue in the app's last chat. Ask for an action that
+  requires approval and check the command exits 3, leaving the exact card in the app. Approve one
+  action and check that a second gated action in the same turn still needs its own approval.
 - **Documents, Library and cards (new, ADR 0042, 0044).** Word and PDF files made and edited by Enzo, PDFs and Word files
   read, CSV sheets and web pages; everything a reply delivers is kept in the Library (`/library`, web Library panel);
   choices and products come as cards with citations. Steps: journey 19.

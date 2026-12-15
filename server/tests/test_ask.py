@@ -1,4 +1,4 @@
-"""``enzo ask`` (EZ-14, ADR 0070): one message from a script, against a real gateway over HTTP.
+"""``enzo ask`` (EZ-14, ADR 0075): one message from a script, against a real gateway over HTTP.
 
 The gateway runs in uvicorn (httpx2's ASGI transport does not stream); the client is the
 command's own synchronous code, run in a thread.
@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from enzo import ask, cli, launcher
 from enzo.agent.service import ConversationService
@@ -30,6 +31,7 @@ from enzo.tools import ToolRegistry
 from enzo.tools.shell import shell_tools
 from tests.agent import tools as t
 from tests.agent.strict import StrictBrain
+from tests.fakes import fake_key
 from tests.gateway.test_api import config, events
 from tests.schedule.test_delivery import free_port, served
 
@@ -45,9 +47,10 @@ def service(
 
 
 @contextlib.asynccontextmanager
-async def gateway(svc: ConversationService) -> AsyncIterator[str]:
+async def gateway(svc: ConversationService, token: SecretStr | None = None) -> AsyncIterator[str]:
     port = free_port()
-    async for _server in served(create_app(Settings(env="test"), service=svc), port):
+    settings = Settings(env="test", api_token=token)
+    async for _server in served(create_app(settings, service=svc), port):
         yield f"http://127.0.0.1:{port}"
 
 
@@ -135,6 +138,7 @@ async def test_a_reply_prints_and_json_says_what_happened(store: Store) -> None:
         "cost_usd": asked.cost_usd,
         "status": "done",
         "approvals": [],
+        "plan": False,
     }
     assert asked.chat_id is not None
     history = await store.history(uuid.UUID(asked.chat_id))
@@ -272,6 +276,35 @@ class Piped:
         return False
 
 
+def test_token_is_kept_local_when_listener_is_unverified(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @contextlib.contextmanager
+    def here(_dep: object = None) -> Iterator[launcher.Gateway]:
+        yield launcher.Gateway("http://127.0.0.1:60432", started=False)
+
+    checked: list[int] = []
+
+    def not_owned(port: int) -> bool:
+        checked.append(port)
+        return False
+
+    def no_connection(**_kwargs: Any) -> httpx2.Client:
+        pytest.fail("The CLI constructed an HTTP client for an unverified listener")
+
+    monkeypatch.setenv("ENZO_API_TOKEN", fake_key("github"))
+    monkeypatch.setattr(cli, "_gateway", here)
+    monkeypatch.setattr(launcher, "listener_is_mine", not_owned)
+    monkeypatch.setattr(httpx2, "Client", no_connection)
+    monkeypatch.setattr("sys.stdin", Piped(b""))
+
+    assert cli.main(["--local", "ask", "--json", "hello"]) == 1
+    assert checked == [60432]
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "failed"
+    assert "token was not sent" in result["reply"]
+
+
 async def test_the_command_prints_and_exits_as_scripts_expect(
     store: Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -279,7 +312,10 @@ async def test_the_command_prints_and_exits_as_scripts_expect(
     brain = ScriptedBrain(
         [Message.assistant("Notes: buy milk."), Message.assistant(tool_calls=(email,))]
     )
-    async with gateway(service(store, brain)) as url:
+    token = fake_key("github")
+    monkeypatch.setenv("ENZO_API_TOKEN", token)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: True)
+    async with gateway(service(store, brain), SecretStr(token)) as url:
 
         @contextlib.contextmanager
         def here(_dep: object = None) -> Iterator[launcher.Gateway]:
@@ -296,8 +332,8 @@ async def test_the_command_prints_and_exits_as_scripts_expect(
         sent = (await store.history(uuid.UUID(printed["chat_id"])))[0]
         assert sent.parts[0].text == "summarize\n\nPiped in:\nbuy milk\n"  # type: ignore[union-attr]
 
-        monkeypatch.setattr("sys.stdin", Piped(b""))
-        code = await asyncio.to_thread(cli.main, ["ask", "-c", "email", "bob"])
+        monkeypatch.setattr("sys.stdin", object())
+        code = await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "-c", "email", "bob"])
         shown = capsys.readouterr()
         assert code == 3
         assert "Waiting for your approval in Enzo: Review the action in the chat." in shown.err

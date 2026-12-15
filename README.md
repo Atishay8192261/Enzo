@@ -32,7 +32,8 @@ enzo ask --json -c "Summarize the next event"
 cat notes.txt | enzo ask "Pull out the action items"
 ```
 
-Use `--chat ID` to choose a chat. See the [exit codes and output fields](docs/adr/0070-scriptable-ask.md).
+Use `--chat ID` to choose a chat and `--no-stdin` when a caller keeps the input pipe open.
+See the [exit codes and output fields](docs/adr/0075-scriptable-ask.md).
 
 ## Docs
 

@@ -86,7 +86,7 @@ log = logging.getLogger("enzo.agent.service")
 PAST_CHATS = 2
 #: Library documents named with a message (names only), at most.
 DOCUMENTS = 2
-#: Device tag for one-shot script turns (`enzo ask`, ADR 0070): never inherits session grants.
+#: Device tag for one-shot script turns (`enzo ask`, ADR 0075): never inherits session grants.
 SCRIPT_DEVICE = "cli-ask"
 TITLE_CHARS = 120
 

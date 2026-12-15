@@ -34,6 +34,7 @@ from collections.abc import Callable, Iterator
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -87,6 +88,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     )
     ask_parser.add_argument("words", nargs="*", help="the message (text piped in is added)")
     ask_parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    ask_parser.add_argument(
+        "--no-stdin", dest="read_stdin", action="store_false", help="ignore piped input"
+    )
     ask_chat = ask_parser.add_mutually_exclusive_group()
     ask_chat.add_argument("--chat", metavar="ID", help="continue this chat")
     ask_chat.add_argument(
@@ -227,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             as_json=args.json,
             remote=args.remote,
             local=args.local,
+            read_stdin=args.read_stdin,
         ),
         "deploy": lambda: run_deploy(args),
         "doctor": doctor,
@@ -691,6 +696,7 @@ def ask_once(
     as_json: bool = False,
     remote: str | None = None,
     local: bool = False,
+    read_stdin: bool = True,
 ) -> int:
     """``enzo ask``: one message, the reply on stdout, an exit code for scripts (EZ-14)."""
     from enzo import ask  # noqa: PLC0415 - only this command needs it
@@ -699,27 +705,36 @@ def ask_once(
     chat_id = None
     output = sys.stdout
     try:
-        piped = None if sys.stdin.isatty() else sys.stdin.buffer.read(ask.MAX_PIPED + 1)
+        piped = (
+            sys.stdin.buffer.read(ask.MAX_PIPED + 1)
+            if read_stdin and not sys.stdin.isatty()
+            else None
+        )
         message = ask.message_of(words, piped)
         token = Settings().api_token
-        headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
         with (
             contextlib.redirect_stdout(sys.stderr),
             _gateway(_deployment(remote, local=local)) as gateway,
-            httpx2.Client(
+        ):
+            port = urlsplit(gateway.url).port
+            if token and (port is None or not launcher.listener_is_mine(port)):
+                msg = "Enzo could not verify who owns the gateway listener. The token was not sent."
+                raise ask.AskError(msg)
+            headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
+            with httpx2.Client(
                 base_url=gateway.url,
                 headers=headers,
                 timeout=httpx2.Timeout(None, connect=15.0),
-            ) as http,
-        ):
-            chat_id = ask.chat_for(http, chat, last=last)
-            asked = ask.ask(
-                http,
-                chat_id,
-                message,
-                timezone=local_zone().key,
-                out=None if as_json else output,
-            )
+                trust_env=False,
+            ) as http:
+                chat_id = ask.chat_for(http, chat, last=last)
+                asked = ask.ask(
+                    http,
+                    chat_id,
+                    message,
+                    timezone=local_zone().key,
+                    out=None if as_json else output,
+                )
     except (ask.AskError, launcher.LauncherError, DeployError, SshError, TunnelError) as exc:
         asked = ask.Asked(str(exc), chat_id, None, None, "failed")
     except (httpx2.HTTPError, json.JSONDecodeError):
