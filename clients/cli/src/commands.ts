@@ -828,10 +828,15 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/brief": {
-    usage: "/brief",
+    usage: "/brief [drafts on|drafts off]",
     summary: "your day now: calendar, unread email, what is due, goals, birthdays",
     args: 0,
-    async run(ctx) {
+    also: ["drafts off"],
+    async run(ctx, arg) {
+      if (arg === "drafts off") {
+        await ctx.client.disableBriefDrafts();
+        return "Gmail drafts are off. Your daily brief still runs.";
+      }
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const now = await ctx.client.brief(zone);
       return `${now.text}\n\nTo get it every morning, tell Enzo, like “send me my brief at 7:30”.`;

@@ -11,6 +11,7 @@ import logging
 from datetime import datetime
 
 from enzo.brief.compose import Brief
+from enzo.brief.drafts import DraftReplies
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import Notify, silent
 from enzo.schedule.recurrence import zone
@@ -23,12 +24,19 @@ class Briefs:
     """A ``Runner`` worker: starts each due brief; it runs on its own."""
 
     def __init__(
-        self, schedule: Schedule, brief: Brief, bus: Bus, *, notify: Notify = silent
+        self,
+        schedule: Schedule,
+        brief: Brief,
+        bus: Bus,
+        *,
+        notify: Notify = silent,
+        drafts: DraftReplies | None = None,
     ) -> None:
         self._schedule = schedule
         self.brief = brief
         self._bus = bus
         self._notify = notify
+        self._drafts = drafts
         self._runs: set[asyncio.Task[TaskEnd]] = set()
 
     async def recover(self, now: datetime) -> None:
@@ -66,6 +74,15 @@ class Briefs:
             log.exception("brief.failed", extra={"brief": job.id})
             outcome = "failed"
             text = headline = "Today's brief could not be put together; see enzo logs."
+        else:
+            if self._drafts is not None:
+                try:
+                    drafts = await self._drafts.prepare(job, inbox_available=made.inbox_available)
+                except Exception:
+                    log.exception("brief.drafts_failed", extra={"brief": job.id})
+                    drafts = ["Drafts could not be checked. See enzo logs."]
+                if drafts:
+                    text += "\n\nEmail drafts\n" + "\n".join(f"- {line}" for line in drafts)
         due = f"{start.due_at.astimezone(zone(job.timezone)):%a %H:%M}"
         if start.late:
             headline = f"{headline} (late: due {due}, Enzo wasn't running)"

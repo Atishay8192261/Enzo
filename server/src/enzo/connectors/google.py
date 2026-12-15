@@ -514,20 +514,44 @@ class GoogleConnectors:
         self._transport = transport
         self._urls = urls
         self._gmail: McpConnector | None = None
+        self._gmail_subject: str | None = None
         self._calendar: McpConnector | None = None
+
+    def draft_account(self) -> tuple[str, str] | None:
+        sign_in = self._sign_in()
+        credential = sign_in.credential() if sign_in else None
+        if (
+            credential is None
+            or not credential.email
+            or not {GMAIL_READ, GMAIL_DRAFT}.issubset(credential.scopes)
+        ):
+            return None
+        return credential.subject, credential.email
+
+    def draft_session(self, subject: str) -> McpConnector:
+        account = self.draft_account()
+        if account is None or subject != account[0] or subject != self._gmail_subject:
+            raise ConnectorError(
+                "Gmail draft access changed. Reconnect Gmail and approve drafts again.", stop="auth"
+            )
+        if self._gmail is None:
+            raise ConnectorError("Gmail is unavailable. Check the connection.", stop="auth")
+        return self._gmail
 
     def _build(self, sign_in: GoogleSignIn) -> tuple[McpConnector, McpConnector]:
         granted = sign_in.granted()
         credential = sign_in.credential()
         me = credential.email if credential else None
+        subject = credential.subject if credential else None
+        self._gmail_subject = subject
         info = mcp_types.Implementation(name="enzo", version=__version__)
 
         async def token() -> str:
-            return await sign_in.access_token()
+            return await sign_in.access_token(subject=subject)
 
         async def ready() -> None:
             try:
-                await sign_in.access_token()
+                await token()
             except AuthError as exc:
                 raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
@@ -554,6 +578,7 @@ class GoogleConnectors:
         sign_in = self._sign_in()
         if sign_in is None or sign_in.credential() is None:
             self._gmail = self._calendar = None
+            self._gmail_subject = None
             return []
         self._gmail, self._calendar = self._build(sign_in)
         out: list[Tool[Any, Any]] = []

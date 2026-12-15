@@ -1264,6 +1264,10 @@ export class GatewayClient {
     return this.#json("GET", `/brief${query}`) as Promise<BriefNow>;
   }
 
+  async disableBriefDrafts(): Promise<void> {
+    await this.#json("DELETE", "/brief/drafts");
+  }
+
   async scheduled(): Promise<Scheduled[]> {
     const body = (await this.#json("GET", "/scheduled")) as { scheduled: Scheduled[] };
     return body.scheduled;

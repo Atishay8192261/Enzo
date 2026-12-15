@@ -1236,7 +1236,13 @@ export function App({
       onQuit();
       return true;
     }
-    if (line.startsWith("/") && attached.length === 0 && !playbookRun(line, playbooks)) {
+    const enablesBriefDrafts = /^\/brief\s+drafts\s+on$/i.test(line);
+    if (
+      line.startsWith("/") &&
+      attached.length === 0 &&
+      !enablesBriefDrafts &&
+      !playbookRun(line, playbooks)
+    ) {
       void runLine(line);
       return true;
     }

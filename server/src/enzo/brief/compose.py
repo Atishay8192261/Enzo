@@ -61,6 +61,7 @@ class Composed:
     #: The whole brief: the headline, then a few short sections. Reads as plain text and as
     #: Markdown alike.
     text: str
+    inbox_available: bool
 
 
 def shown(text: object, limit: int = 80) -> str:
@@ -129,7 +130,7 @@ class Brief:
         body = "\n\n".join(
             "\n".join([title, *(f"- {line}" for line in lines)]) for title, lines in sections
         )
-        return Composed(headline, f"{headline}\n\n{body}" if body else headline)
+        return Composed(headline, f"{headline}\n\n{body}" if body else headline, email is not None)
 
     async def _part[T](self, label: str, missing: list[str], work: Awaitable[T]) -> T | None:
         """One part of the brief; one that cannot be read says why, and the rest still comes."""
