@@ -14,9 +14,10 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
-from enzo.agent.prompt import PAST_HEADING
+from enzo.agent.prompt import PAST_HEADING, REPORTS_HEADING
 from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.tools.cards import cards_of
+from enzo.tools.fence import unfence
 from enzo.tools.registry import ToolRegistry
 
 #: Says whether a tool's output is outside content (``Tool.untrusted_output``): a page, a search,
@@ -31,13 +32,17 @@ _WORD = r"(?:dollars?|euros?|pounds?|rupees?|yen|bucks)"
 _GROUPED = r"\d{1,3}(?:[ \u00a0\u202f']\d{3}(?!\d))+(?:[.,]\d+)?"
 #: An amount as written otherwise: digits with commas or points between them (``1,299.00``,
 #: ``1.299,00``), never a separator at its end (the full stop after "£30.").
-_AMOUNT = rf"(?:{_GROUPED}|\d(?:[\d,.]*\d)?)"
+_AMOUNT = rf"(?:{_GROUPED}|\d(?:[\d,.]*\d)?|\.\d+)"
+#: A scale after an amount (``$32k``, ``2 million``): part of the price, in a reply and a source.
+_SCALE = r"(?:\s?(?:thousand|million|billion)|k|K|m|M|bn)\b"
+_SCALES = {"thousand": 1000, "k": 1000, "million": 10**6, "m": 10**6, "billion": 10**9, "bn": 10**9}
 PRICE = re.compile(
-    rf"(?<![\w$£€¥₹])(?:{_SYMBOL}|{_CODE}\s?)\s?(?P<before>{_AMOUNT})"
-    rf"|(?<![\d.,])(?P<after>{_AMOUNT})\s?(?:{_SYMBOL}|(?:{_CODE}|{_WORD})\b)"
+    rf"(?<![\w$£€¥₹])(?:{_SYMBOL}|{_CODE}\s?)\s?(?P<before>{_AMOUNT})(?P<scale_b>{_SCALE})?"
+    rf"|(?<![\d.,])(?P<after>{_AMOUNT})(?P<scale_a>{_SCALE})?"
+    rf"\s?(?:{_SYMBOL}|(?:{_CODE}|{_WORD})\b)"
 )
 #: A number in a source, as written: the same grammar as a price's amount.
-NUMBER = re.compile(_AMOUNT)
+NUMBER = re.compile(rf"(?P<amount>{_AMOUNT})(?P<scale>{_SCALE})?")
 #: The line a message was sent with (``[sent …; timezone: …]``): the clock, not a source.
 _SENT = re.compile(r"^\[sent [^\]]*\]")
 
@@ -85,8 +90,9 @@ def _known(sources: Iterable[str]) -> set[Decimal]:
 def _numbers(text: str) -> set[Decimal]:
     """Every number one source text holds, each in every way it could be meant."""
     out: set[Decimal] = set()
-    for n in NUMBER.findall(text):
-        out |= values(n)
+    for m in NUMBER.finditer(text):
+        found = values(m.group("amount"))
+        out |= found | scaled(found, m.group("scale"))  # "32k": 32 and 32,000
     return out
 
 
@@ -94,9 +100,19 @@ def _flag(claims: Iterable[str], known: set[Decimal]) -> list[str]:
     found: dict[str, None] = {}
     for text in claims:
         for m in PRICE.finditer(text):
-            if not values(m.group("before") or m.group("after")) & known:
+            amount = values(m.group("before") or m.group("after"))
+            scale = m.group("scale_b") or m.group("scale_a")
+            if not (scaled(amount, scale) if scale else amount) & known:
                 found[" ".join(m.group(0).split())] = None
     return list(found)
+
+
+def scaled(amounts: set[Decimal], scale: str | None) -> set[Decimal]:
+    """``amounts`` times a scale word or letter (``k`` is a thousand); nothing without one."""
+    if not scale:
+        return set()
+    by = _SCALES[scale.strip().lower()]
+    return {a * by for a in amounts}
 
 
 def values(amount: str) -> set[Decimal]:
@@ -129,7 +145,12 @@ def _claims(turn: Sequence[Message]) -> list[str]:
     claims = [
         p.text for m in turn if m.role == "assistant" for p in m.parts if isinstance(p, TextPart)
     ]
-    return claims + [item.price for card in cards_of(turn) for item in card.items if item.price]
+    for card in cards_of(turn):  # everything a card shows in words, never its links
+        claims.append(card.title)
+        for item in card.items:
+            shown = (item.title, item.detail, item.when, item.where, item.price, item.note)
+            claims += [text for text in shown if text]
+    return claims
 
 
 def _sources(
@@ -145,7 +166,7 @@ def _sources(
     for m in messages:
         for i, p in enumerate(m.parts):
             if m.role == "user" and isinstance(p, TextPart):
-                if not (i and p.text.startswith(PAST_HEADING)):
+                if not (i and p.text.startswith((PAST_HEADING, REPORTS_HEADING))):
                     texts.append(_SENT.sub("", p.text) if i else p.text)
             elif isinstance(p, ToolResult) and outside(p.name):
                 echoed = asked.get(p.call_id, set())
@@ -154,11 +175,13 @@ def _sources(
 
 
 def _values(content: str) -> list[str]:
-    """A result's text: the values of a JSON result (so ``\\u00a3`` reads as £), else as is."""
+    """A result's text, out of its fence: the values of a JSON result (so ``\\u00a3`` reads as
+    £), else as is (a shortened result, with its pointer)."""
+    inside, _ = unfence(content)
     try:
-        parsed = json.loads(content)
+        parsed = json.loads(inside)
     except ValueError:
-        return [content]
+        return [inside]
     return list(_leaves(parsed))
 
 

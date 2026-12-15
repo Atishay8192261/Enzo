@@ -18,9 +18,8 @@ from enzo.compaction.summary import (
     looks_like_correction,
     merge,
     render,
-    unfence,
 )
-from enzo.tools.fence import fence
+from enzo.tools.fence import fence, unfence
 from enzo.tools.stored import OutputStore
 
 

@@ -1,7 +1,8 @@
 """Prices Enzo did not read are listed under the reply (spec §14; ADR 0079)."""
 
 import json
-from datetime import date
+import uuid
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -15,8 +16,11 @@ from enzo.brain import Message, TextPart, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
 from enzo.store.repository import Store
+from enzo.subagents import Helper
+from enzo.subagents.manager import reports_note
 from enzo.tools import ToolRegistry, tool
 from enzo.tools.cards import card_tools
+from enzo.tools.fence import fence
 from tests.gateway.test_api import client, config, events, new_conversation
 
 
@@ -151,7 +155,14 @@ def _search(query: str, hits: list[str]) -> list[Message]:
         Message.assistant(tool_calls=(call,)),
         Message(
             role="tool",
-            parts=(ToolResult(call_id="s1", name="web_search", content=json.dumps(result)),),
+            # Fenced as the registry stores outside content.
+            parts=(
+                ToolResult(
+                    call_id="s1",
+                    name="web_search",
+                    content=fence(json.dumps(result), source="web_search"),
+                ),
+            ),
         ),
     ]
 
@@ -251,3 +262,82 @@ def test_a_price_read_in_an_earlier_turn_still_counts_when_the_chat_is_reopened(
 
 def test_a_space_groups_only_three_digits() -> None:
     assert unchecked(["It is €1 2999."], ["2999"]) == ["€1"]
+
+
+def test_a_helpers_report_is_not_something_enzo_read() -> None:
+    """A helper's report is a model's words: repeating its guess is no check."""
+    helper = Helper(
+        id=7,
+        parent_id=uuid.uuid4(),
+        root_id=None,
+        chat_id=uuid.uuid4(),
+        coordinator_id=None,
+        depth=1,
+        title="Kettles",
+        brief="b",
+        request=None,
+        status="done",
+        report="A copper kettle costs about £59.",
+        delivered_at=None,
+        restarts=0,
+        stopped_by=None,
+        created_at=datetime.now(UTC),
+        finished_at=None,
+    )
+    asked = Message(
+        role="user",
+        parts=(TextPart(text="and the copper one?"), TextPart(text=reports_note([helper]))),
+    )
+    assert unchecked_of_turn([asked, Message.assistant("About £59.")], lambda _n: True) == ["£59"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "sources", "left"),
+    [
+        ("It costs $.99.", [], ["$.99"]),
+        ("It costs $.99.", ["now 0.99"], []),
+        ("The car costs $32k.", ["Price: $32,000"], []),
+        ("The car costs $32k.", ["Only 32 left"], ["$32k"]),
+        ("About 2 million dollars.", ["2,000,000"], []),
+        ("About 2 million dollars.", [], ["2 million dollars"]),
+        ("About $2 million.", ["2 left"], ["$2 million"]),
+        ("About $2 million.", ["$2M"], []),
+    ],
+)
+def test_short_and_scaled_amounts(reply: str, sources: list[str], left: list[str]) -> None:
+    assert unchecked([reply], sources) == left
+
+
+async def test_a_price_in_a_cards_other_text_is_checked_too() -> None:
+    card = {
+        "kind": "options",
+        "title": "Hotels from €99",
+        "items": [
+            {
+                "title": "Harbour Inn",
+                "price": "€120",
+                "detail": "Breakfast costs €25",
+                "source": "https://hotel.example/€120",
+            }
+        ],
+    }
+    call = ToolCall(id="k1", name="show_card", arguments_json=json.dumps(card))
+    shown = await ToolRegistry(card_tools()).execute(call)
+    assert shown.status == "ok", shown.result.content
+    turn = [
+        Message.user("hotels?"),
+        *_result_of("Harbour Inn, €120 a night"),
+        Message.assistant(tool_calls=(call,)),
+        Message(role="tool", parts=(shown.result,)),
+        Message.assistant("Here it is."),
+    ]
+    outside = lambda name: name != "show_card"  # noqa: E731
+    assert unchecked_of_turn(turn, outside) == ["€99", "€25"]
+
+
+def _result_of(text: str) -> list[Message]:
+    call = ToolCall(id="r9", name="read_shop", arguments_json='{"q": "h"}')
+    return [
+        Message.assistant(tool_calls=(call,)),
+        Message(role="tool", parts=(ToolResult(call_id="r9", name="read_shop", content=text),)),
+    ]

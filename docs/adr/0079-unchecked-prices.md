@@ -44,6 +44,17 @@ something people act on, so the gap is worth closing in code.
    groups digits only in whole threes (`1 299`, `1'299`), so `5 2` stays two numbers. A
    reopened chat is read once, turn by turn, adding each turn's numbers to what came before,
    so checking every reply costs one pass, not one per reply.
+7. **Gaps closed after landing** (2026-12-15).
+   - A result is taken out of its fence (`enzo.tools.fence.unfence`, moved there from
+     compaction) before its JSON is read. Before, every stored outside result failed to parse,
+     so the echoed-query rule in decision 6 never applied to a real search.
+   - A helper's report rides with the parent's message under `REPORTS_HEADING` and is a
+     model's words, so it is skipped like past-chat excerpts.
+   - An amount may start at its point (`$.99`) and carry a scale (`$32k`, `2 million
+     dollars`, `bn`). A claim is compared by its scaled value; a source counts both ways
+     (`32k` grounds 32 and 32,000), keeping the check generous.
+   - A card's own words are claims too: its title and each item's title, detail, time, place,
+     price and note. Its links and site names are not.
 
 ## Consequences
 
