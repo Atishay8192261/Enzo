@@ -44,6 +44,8 @@ granted project, and `read_document` asks first outside the Enzo folder.
    for older words is ignored, so a stale list never shows. Before a list arrives, Enter sends the
    text as typed. The terminal reads its options from the input's live text, as
    playbooks do (ADR 0060).
+7. **The list is safe to move through.** Up and down arrows move the highlighted file in both apps;
+   Tab or Enter takes it. A path whose link leads to a hidden or key file is never offered.
 
 **Not done:** folders, git diffs and URLs after `@` (Hermes has them). Projects are matched by path
 words only, not by meaning.

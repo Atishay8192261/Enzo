@@ -821,6 +821,10 @@ button.link {
 .commands span {
   color: var(--muted);
 }
+/* The file ↑↓ highlight in an "@" list: what Tab or Enter takes (ADR 0076). */
+.commands button[aria-current="true"] {
+  background: var(--surface-2);
+}
 .waiting {
   display: flex;
   flex-wrap: wrap;

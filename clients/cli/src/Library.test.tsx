@@ -193,4 +193,18 @@ describe("documents dragged onto the terminal (ADR 0042)", () => {
     await settle(s, 100);
     expect(send.mock.calls[0]?.[1]).toBe("Attached: Documents/My lease.pdf what is the rent?");
   });
+  it("a recording is saved too, to be turned into text on a card (ADR 0078)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "enzo-rec-"));
+    const call = join(dir, "standup.m4a");
+    writeFileSync(call, "....ftypM4A ");
+    const client = fakeClient({ send: sender() });
+    await using s = await screen(client);
+    await paste(s, call);
+    await until(s, "Attached: Documents/standup.m4a");
+    const [data, options] = (client.uploadDocument as ReturnType<typeof mock>).mock.calls[0] ?? [];
+    expect(options).toMatchObject({ name: "standup.m4a" });
+    // Streamed from the file, never read whole first: a long recording can be gigabytes, and
+    // Bun reads a whole Bun.file body at once before an HTTPS request.
+    expect(data).toBeInstanceOf(ReadableStream);
+  });
 });

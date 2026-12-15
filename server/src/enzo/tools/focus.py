@@ -35,7 +35,8 @@ TOOLBOXES: dict[str, str] = {
     "Markdown file into one; make or change a PowerPoint deck (.pptx) from slides; make sheets "
     "(CSV) and web pages; keep a file in the user's Library",
     "media": "Make images (and videos where the user's account offers it) with the user's own "
-    "connected accounts, with the cost shown first; see or set the daily spending limit",
+    "connected accounts, with the cost shown first; see or set the daily spending limit; turn a "
+    "recording (a meeting, a call) into a transcript and save its action items",
     "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",
     "computer": "The user's desktop apps (Notes, Mail, Finder, any app): see windows, click, type",
     "schedule": "Tasks Enzo does on its own later or again and again; the user's daily brief (set "
@@ -64,7 +65,7 @@ TOOLBOXES: dict[str, str] = {
 _WORDS = {
     "files": "files",
     "documents": "documents",
-    "media": "images and videos",
+    "media": "images, videos and recordings",
     "browser": "the browser",
     "computer": "your apps",
     "schedule": "scheduled tasks",

@@ -129,7 +129,22 @@ export function libraryFacts(item: LibraryItem): string {
   return `${KIND_WORDS[item.kind]} · ${fileSize(item.bytes)}`;
 }
 
-/** Documents a user can drop in for Enzo to read (the gateway's list). */
+/** Recordings a user can drop in to turn into a transcript (the gateway's list, ADR 0078). */
+export const RECORDING_EXTENSIONS = [
+  ".aac",
+  ".flac",
+  ".m4a",
+  ".mp3",
+  ".mp4",
+  ".mpeg",
+  ".mpga",
+  ".ogg",
+  ".opus",
+  ".wav",
+  ".webm",
+] as const;
+
+/** Documents a user can drop in for Enzo to read, and recordings (the gateway's list). */
 export const DOCUMENT_EXTENSIONS = [
   ".pdf",
   ".docx",
@@ -141,6 +156,7 @@ export const DOCUMENT_EXTENSIONS = [
   ".tsv",
   ".html",
   ".htm",
+  ...RECORDING_EXTENSIONS,
 ] as const;
 
 export function isDocument(name: string): boolean {

@@ -96,6 +96,7 @@ from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
+from enzo.recordings import recording_tools
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
@@ -304,6 +305,19 @@ async def _running(
             *stored_tools(outputs),
             *image_tools(images),
             *_media_tools(app, store, config, acct, cfg, images),
+            # Recordings to transcripts and action items, with the same key (ADR 0078).
+            *in_toolbox(
+                "media",
+                recording_tools(
+                    cfg.workspace_dir,
+                    app.state.voice,
+                    tracked,
+                    schedule,
+                    private=(cfg.config_dir,),
+                    on_set=runner.poke,
+                    kept=Library(store.engine, cfg.workspace_dir).paths,
+                ),
+            ),
             *in_toolbox("browser", browser_tools(browsers, images)),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),

@@ -215,6 +215,20 @@ describe("GatewayClient", () => {
     });
   });
 
+  it("uploads a document as a stream, read only as it is sent", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ path: "Documents/call.m4a" }), seen),
+    });
+    const stream = new Blob([new Uint8Array([1, 2, 3])]).stream();
+    await client.uploadDocument(stream, { name: "call.m4a" });
+    expect(seen[0]?.init.body).toBe(stream);
+    // The fetch standard requires it for a stream body (browsers refuse one without it).
+    const init: (RequestInit & { duplex?: string }) | undefined = seen[0]?.init;
+    expect(init?.duplex).toBe("half");
+  });
+
   it("reports HTTP errors with the server's reason before any streaming", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",

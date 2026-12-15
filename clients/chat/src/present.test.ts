@@ -135,6 +135,9 @@ describe("documents the user drops in", () => {
     expect(isDocument("Lease.PDF")).toBe(true);
     expect(isDocument("notes.docx")).toBe(true);
     expect(isDocument("photo.png")).toBe(false);
+    // A recording is dropped in to be turned into text (ADR 0078).
+    expect(isDocument("Standup.M4A")).toBe(true);
+    expect(isDocument("call.mp3")).toBe(true);
   });
 
   it("names them at the end of the message", () => {

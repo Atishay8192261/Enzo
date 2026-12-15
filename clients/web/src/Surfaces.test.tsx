@@ -2043,6 +2043,8 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       Object.assign(URL, { createObjectURL: () => "blob:trip", revokeObjectURL: vi.fn() }),
     );
     render(<App client={client({ exportConversation, file })} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const button = await screen.findByRole("button", { name: "Export this chat" });
     fireEvent.click(button);
     expect((await screen.findByRole("alert")).textContent).toBe(
@@ -3059,14 +3061,16 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     await waitFor(() => expect(createConversation.mock.calls.length).toBeGreaterThan(before));
   });
 
-  it("offers Fork only once the chat has something in it", async () => {
+  it("offers Fork and Export only once the chat has something in it", async () => {
     wide(true);
     render(<App client={client()} />);
     expect(await screen.findByLabelText("Message")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Fork this chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export this chat" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("button", { name: "Fork this chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export this chat" })).toBeTruthy();
   });
 
   it("names chats short enough for the rail", () => {

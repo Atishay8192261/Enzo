@@ -14,6 +14,7 @@ import {
   canSeeImages,
   chooseFile,
   computerSign,
+  DOCUMENT_EXTENSIONS,
   type FeedClient,
   type FilesClient,
   formatCost,
@@ -174,9 +175,12 @@ const PANEL_LABEL: Record<Panel, string> = {
 /** Waits before opening the live event stream again. */
 const FEED_RETRY_MS = 5000;
 
-/** What the file picker and a drop take: images and the documents Enzo reads (ADR 0042). */
-const PICKABLE =
-  "image/png,image/jpeg,image/gif,image/webp,image/bmp,.pdf,.docx,.pptx,.md,.markdown,.txt,.csv,.tsv,.html,.htm";
+/** What the file picker and a drop take: images, the documents Enzo reads (ADR 0042) and
+ * recordings to turn into text (ADR 0078). */
+const PICKABLE = [
+  "image/png,image/jpeg,image/gif,image/webp,image/bmp",
+  ...DOCUMENT_EXTENSIONS,
+].join(",");
 
 /** Said when the chat's model can't see images, before anything is sent (#53). */
 export const CANT_SEE =
@@ -516,6 +520,9 @@ export function App({
     };
   }, [at, client]);
   const matches = at !== null && found.q === at ? found.files : [];
+  // The highlighted file: ↑↓ move it, Tab or Enter take it; new words start at the top.
+  const [highlight, setHighlight] = useState({ q: "", i: 0 });
+  const fileIndex = highlight.q === at ? Math.min(highlight.i, matches.length - 1) : 0;
   const pickFile = (path: string) => {
     setChosen((all) => [...all, path]);
     setText((before) => chooseFile(before, path));
@@ -591,10 +598,15 @@ export function App({
       e.preventDefault(); // completes the playbook's name
       return pickPlaybook(first.name);
     }
-    const [file] = matches;
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && matches.length > 0) {
+      e.preventDefault(); // moves through the files, not the text
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      return setHighlight({ q: at ?? "", i: (fileIndex + step + matches.length) % matches.length });
+    }
+    const file = matches[fileIndex];
     const enter = e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
     if ((e.key === "Tab" || enter) && file) {
-      e.preventDefault(); // names the first file found; Enter sends once the list is gone
+      e.preventDefault(); // names the highlighted file; Enter sends once the list is gone
       return pickFile(file.path);
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
@@ -734,7 +746,7 @@ export function App({
                 </span>
               </button>
             )}
-            {here && (
+            {here && !empty && (
               <button
                 type="button"
                 className="ghost"
@@ -1058,9 +1070,14 @@ export function App({
           )}
           {matches.length > 0 && (
             <ul className="commands" aria-label="Files">
-              {matches.map((f) => (
+              {matches.map((f, i) => (
                 <li key={f.path}>
-                  <button type="button" className="ghost" onClick={() => pickFile(f.path)}>
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-current={i === fileIndex ? "true" : undefined}
+                    onClick={() => pickFile(f.path)}
+                  >
                     <strong>@{f.path}</strong> <span>{f.where}</span>
                   </button>
                 </li>

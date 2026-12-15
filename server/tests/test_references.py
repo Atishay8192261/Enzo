@@ -1,5 +1,6 @@
 """``@`` file references: what a message may name (EZ-08, ADR 0076)."""
 
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -70,6 +71,29 @@ async def test_only_files_enzo_may_read_are_offered(tmp_path: Path) -> None:
     assert "notes/shopping.md" in paths
     assert not [p for p in paths if "/." in f"/{p}" or "credentials" in p or "link" in p]
     assert not [p for p in paths if "build/" in p]
+
+
+@pytest.mark.parametrize("ripgrep", [True, False])
+async def test_a_link_to_a_hidden_or_key_file_is_never_offered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ripgrep: bool
+) -> None:
+    """Judged by where a link leads, not by its own name (Codex's review of #154). Without
+    ripgrep the project is walked, links included."""
+    if not ripgrep:
+        monkeypatch.setattr(shutil, "which", lambda _name: None)
+    folder = enzo_folder(tmp_path)
+    (folder / "notes/meeting.md").symlink_to(folder / ".enzo/changes.jsonl")
+    (folder / "notes/keys.md").symlink_to(folder / "notes/.env")
+    (folder / "notes/creds.md").symlink_to(folder / "notes/credentials.json")
+    (folder / "notes/fine.md").symlink_to(folder / "notes/shopping.md")
+    app = project(tmp_path)
+    (app.path / "src/settings.py").symlink_to(app.path / ".env")
+    (app.path / "src/history.txt").symlink_to(app.path / ".git/plan-notes")
+    paths = {f.path for f in await search("", Workspace(folder), [app])}
+    assert "notes/fine.md" in paths
+    leaked = {"notes/meeting.md", "notes/keys.md", "notes/creds.md"} & paths
+    assert not leaked
+    assert not {p for p in paths if p.endswith(("src/settings.py", "src/history.txt"))}
 
 
 async def test_paths_that_lead_out_are_never_offered(tmp_path: Path) -> None:

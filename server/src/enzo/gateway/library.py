@@ -8,12 +8,16 @@ drops in (spec §7.2.2 Documents). ADR 0042.
 - ``DELETE /library/{id}``: out of the Library, its file to the trash (recoverable).
 - ``POST /documents``: the file itself as the body (its name in ``x-enzo-file-name``); saved
   in the Enzo folder under ``Documents/``, where Enzo reads it when the message names it, and
-  kept in the Library (found later by words and meaning, ADR 0047).
+  kept in the Library (found later by words and meaning, ADR 0047). A recording is saved there
+  too, to be turned into text on a card (ADR 0078); its transcript joins the Library, not the
+  sound.
   Downloads go through ``GET /files/{path}`` (always an attachment, ADR 0038).
 """
 
 import contextlib
+import os
 import re
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -29,10 +33,13 @@ from enzo.gateway.conversations import ServiceDep
 from enzo.library import Library, LibraryError, LibraryItem
 from enzo.library.store import Kind
 from enzo.paths import shown
+from enzo.recordings.tools import AUDIO
 from enzo.tools.files import Workspace
 
 #: Where documents the user drops in are saved, inside the Enzo folder.
 DROPPED = "Documents"
+#: The biggest recording that can be dropped in: three hours of CD-quality WAV is 1.9 GB.
+MAX_RECORDING_BYTES = 2_000_000_000
 #: The most text an app is sent to show (the file itself is always there to save).
 MAX_SHOWN_CHARS = 200_000
 
@@ -147,19 +154,24 @@ def library_routes(auth: params.Depends) -> APIRouter:
         ``temporary``: dropped in a temporary chat (ADR 0065), so not kept in the Library."""
         library = _library(s.library)
         name = safe_name(unquote(x_enzo_file_name))
-        if Path(name).suffix.lower() not in READERS:
-            kinds = ", ".join(sorted(READERS))
+        recording = Path(name).suffix.lower() in AUDIO
+        if Path(name).suffix.lower() not in READERS and not recording:
+            kinds = ", ".join(sorted({*READERS, *AUDIO}))
             raise HTTPException(415, f"Enzo reads {kinds} files; {name} is not one of them.")
-        data = await _body(request)
         # A temporary drop never takes a hidden Library file's place: that entry would come
         # back holding this file (ADR 0065).
         reserved = await library.paths() if temporary else set()
-        target = _free(library.workspace, f"{DROPPED}/{name}", reserved)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        target.chmod(0o644)
+        folder = library.workspace.resolve(DROPPED)
+        folder.mkdir(parents=True, exist_ok=True)
+        part = await _receive(
+            request, folder, MAX_RECORDING_BYTES if recording else MAX_DOCUMENT_BYTES
+        )
+        try:
+            target = _publish(library.workspace, f"{DROPPED}/{name}", reserved, part)
+        finally:
+            part.unlink(missing_ok=True)
         dropped = file_out(target, library.workspace)
-        if temporary:
+        if temporary or recording:  # a recording's transcript is what the Library keeps
             return dropped
         # Kept in the Library, as the user's own: found later by its words and its meaning.
         with contextlib.suppress(LibraryError):
@@ -206,20 +218,42 @@ def _free(workspace: Workspace, relative: str, reserved: set[str]) -> Path:
     raise HTTPException(409, f"Too many files called {first.name} already.")
 
 
-async def _body(request: Request) -> bytes:
-    """The upload, refused as soon as it passes the limit (never read whole into memory)."""
-    most = MAX_DOCUMENT_BYTES // 1_000_000
-    too_big = HTTPException(413, f"That file is too big: the most is {most} MB.")
+def _publish(workspace: Workspace, relative: str, reserved: set[str], part: Path) -> Path:
+    """Gives the received ``part`` its name, never over another file: an upload of the same
+    name that finished first keeps it, and this one becomes ``name (2)``."""
+    for _ in range(1000):
+        target = _free(workspace, relative, reserved)
+        try:
+            os.link(part, target)
+        except FileExistsError:
+            continue
+        return target
+    raise HTTPException(409, f"Too many files called {Path(relative).name} already.")
+
+
+async def _receive(request: Request, folder: Path, most: int) -> Path:
+    """The upload, written to a file of its own in ``folder`` as it arrives (never held whole
+    in memory) and refused as soon as it passes ``most``: nothing is left behind by a refused or
+    broken upload. Hidden while it arrives, so it is never offered half written."""
+    too_big = HTTPException(413, f"That file is too big: the most is {most // 1_000_000} MB.")
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_DOCUMENT_BYTES:
+    if declared and declared.isdigit() and int(declared) > most:
         raise too_big
-    chunks: list[bytes] = []
+    fd, name = tempfile.mkstemp(prefix=".", suffix=".part", dir=folder)
+    part = Path(name)
     size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_DOCUMENT_BYTES:
-            raise too_big
-        chunks.append(chunk)
-    if size == 0:
-        raise HTTPException(422, "That file is empty.")
-    return b"".join(chunks)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > most:
+                    raise too_big
+                out.write(chunk)
+            os.fchmod(out.fileno(), 0o644)  # mkstemp makes it 0600; a dropped file is 0644
+        if size == 0:
+            raise HTTPException(422, "That file is empty.")
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+        raise
+    return part

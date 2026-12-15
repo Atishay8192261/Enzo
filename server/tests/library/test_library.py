@@ -1,7 +1,9 @@
 """The Library: what the user keeps (spec §10.2, ADR 0042)."""
 
+import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from enzo.brain.fake import ScriptedBrain
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
 from enzo.documents.tools import document_tools
+from enzo.gateway import library as library_routes
 from enzo.library import KeepDelivered, Library, LibraryError
 from enzo.store.repository import Store
 from enzo.tools.files import file_tools
@@ -219,6 +222,68 @@ async def test_a_dropped_document_is_saved_under_documents_with_a_safe_free_name
         assert refused.status_code == 415
         empty = await c.post("/documents", content=b"", headers={"x-enzo-file-name": "a.pdf"})
         assert empty.status_code == 422
+
+
+async def test_a_dropped_recording_is_saved_for_a_transcript_but_not_kept(
+    store: Store, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording is saved under Documents/ for transcribe_recording; the Library keeps its
+    transcript, not the sound (ADR 0078). Uploads stream to disk and leave nothing behind when
+    refused."""
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        sound = b"RIFF" + bytes(range(256)) * 400
+        r = await c.post("/documents", content=sound, headers={"x-enzo-file-name": "standup.m4a"})
+        assert r.status_code == 201, r.text
+        assert r.json()["path"] == "Documents/standup.m4a"
+        assert (folder / "Documents/standup.m4a").read_bytes() == sound
+        listed = {i["path"] for i in (await c.get("/library")).json()["items"]}
+        assert "Documents/standup.m4a" not in listed
+
+        monkeypatch.setattr(library_routes, "MAX_RECORDING_BYTES", 1_000_000)
+
+        async def chunks() -> AsyncIterator[bytes]:  # no length given: refused as it streams
+            for _ in range(5):
+                yield b"x" * 300_000
+
+        big = await c.post("/documents", content=chunks(), headers={"x-enzo-file-name": "big.mp3"})
+        assert big.status_code == 413
+        assert big.json()["detail"] == "That file is too big: the most is 1 MB."
+        assert sorted(p.name for p in (folder / "Documents").iterdir()) == ["standup.m4a"]
+
+
+async def test_two_uploads_with_the_same_name_at_once_each_keep_their_own_bytes(
+    store: Store, folder: Path
+) -> None:
+    """Uploads run side by side (the web app sends each attachment at once): the second one
+    starts while the first still streams, and each file ends up whole under its own name."""
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        halfway = asyncio.Event()
+        go_on = asyncio.Event()
+
+        async def slow() -> AsyncIterator[bytes]:
+            yield b"A" * 100_000
+            halfway.set()
+            await go_on.wait()
+            yield b"A" * 100_000
+
+        first = asyncio.create_task(
+            c.post("/documents", content=slow(), headers={"x-enzo-file-name": "same.m4a"})
+        )
+        await halfway.wait()
+        second = await c.post(
+            "/documents", content=b"B" * 50_000, headers={"x-enzo-file-name": "same.m4a"}
+        )
+        go_on.set()
+        one = await first
+        assert one.status_code == 201, one.text
+        assert second.status_code == 201, second.text
+        paths = {one.json()["path"], second.json()["path"]}
+        assert paths == {"Documents/same.m4a", "Documents/same (2).m4a"}
+        assert (folder / one.json()["path"]).read_bytes() == b"A" * 200_000
+        assert (folder / second.json()["path"]).read_bytes() == b"B" * 50_000
+        assert sorted(p.name for p in (folder / "Documents").iterdir()) == sorted(
+            Path(p).name for p in paths
+        )
 
 
 async def test_a_document_dropped_in_a_temporary_chat_is_saved_but_not_kept(
