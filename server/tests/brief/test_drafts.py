@@ -75,8 +75,8 @@ async def test_only_the_approved_brief_saves_one_reply_to_the_original_message(
 
     events = [e async for e in await service.send(job.conversation_id, "/brief drafts on")]
     (card,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
-    assert "up to three replies" in card.summary
-    assert "uses model quota" in card.summary
+    assert "up to three replies" in (card.summary or "")
+    assert "uses model quota" in (card.summary or "")
     assert not await consent.allowed(job.id, subject)
     assert gmail.calls == []
     await store.decide(job.conversation_id, card.id, approved=True)
