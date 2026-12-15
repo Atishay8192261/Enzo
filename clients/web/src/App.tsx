@@ -21,6 +21,7 @@ import {
   type IdeasClient,
   type ImagesClient,
   type ImportClient,
+  DOCUMENT_EXTENSIONS,
   isDocument,
   type LibraryClient,
   type MediaClient,
@@ -173,9 +174,12 @@ const PANEL_LABEL: Record<Panel, string> = {
 /** Waits before opening the live event stream again. */
 const FEED_RETRY_MS = 5000;
 
-/** What the file picker and a drop take: images and the documents Enzo reads (ADR 0042). */
-const PICKABLE =
-  "image/png,image/jpeg,image/gif,image/webp,image/bmp,.pdf,.docx,.pptx,.md,.markdown,.txt,.csv,.tsv,.html,.htm";
+/** What the file picker and a drop take: images, the documents Enzo reads (ADR 0042) and
+ * recordings to turn into text (ADR 0078). */
+const PICKABLE = [
+  "image/png,image/jpeg,image/gif,image/webp,image/bmp",
+  ...DOCUMENT_EXTENSIONS,
+].join(",");
 
 /** Said when the chat's model can't see images, before anything is sent (#53). */
 export const CANT_SEE =
