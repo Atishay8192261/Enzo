@@ -523,8 +523,9 @@ def code_tools(  # noqa: PLR0915 - closures
                 f"Undo Enzo's change to {change.path} in {project.name}: {verb} it", 200
             ),
             detail=_diff(change.path, now, after),
-            # Taking back a file Enzo made removes it from the project: that asks every time.
-            session=AlwaysAsks("deletes") if made else _file_rule(project, change.path),
+            # An undo asks with its diff every time (ADR 0056 #10); one that removes a file
+            # Enzo made says why on the card.
+            session=AlwaysAsks("deletes") if made else None,
         )
 
     @tool(

@@ -123,6 +123,14 @@ def test_a_damaged_change_log_line_is_skipped(ws: Workspace) -> None:
         assert ws.last_change().path == "c.md"
 
 
+def test_a_line_torn_inside_a_character_is_skipped(ws: Workspace) -> None:
+    with in_chat():
+        ws.create("c.md", "x")
+        with (ws.root / HIDDEN / CHANGES).open("ab") as f:
+            f.write('{"path": "caf\u00e9'.encode()[:-1] + b"\n")  # cut inside the \u00e9
+        assert ws.last_change().path == "c.md"
+
+
 def _router(brain: ScriptedBrain) -> Router:
     config = BrainsConfig.model_validate(
         {

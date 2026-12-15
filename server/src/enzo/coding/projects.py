@@ -154,7 +154,8 @@ def inside(project: Project, relative: str, *, folder_ok: bool = False) -> Path:
             "project again"
         )
         raise ProjectError(msg)
-    text = relative.strip() or "."
+    # Never trimmed: " app.py" is another file than "app.py", and the card names the real one.
+    text = relative if relative.strip() else "."
     if text.startswith("~"):
         msg = f"{text} is not inside {project.name}; use a path like src/app.py"
         raise ProjectError(msg)

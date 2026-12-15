@@ -108,7 +108,11 @@ class ProjectChanges:
         newest = next(
             (c for c in reversed(changes) if c.path == change.path and c.id not in undone), None
         )
-        if newest is None or newest.id != change.id:
+        if (
+            newest is None
+            or newest.id != change.id
+            or self._changed_through_another(project, change)
+        ):
             msg = (
                 f"Enzo changed {change.path} again since (here or in another chat), so this older "
                 "change cannot be undone on its own"
@@ -190,23 +194,25 @@ class ProjectChanges:
             f.write((b"\n" if torn else b"") + line.encode() + b"\n")
 
     def _changes(self, project: Project) -> tuple[list[CodeChange], set[str]]:
-        changes: list[CodeChange] = []
-        undone: set[str] = set()
-        try:
-            lines = (self._area(project) / LOG).read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            return changes, undone
-        for line in lines:
-            try:
-                change = CodeChange.model_validate_json(line)
-            except ValidationError:
-                with contextlib.suppress(ValidationError):
-                    undone.add(_Undone.model_validate_json(line).undone)
+        changes, undone = _read(self._area(project) / LOG)
+        # A log kept for a project id that now names another folder is not this project's.
+        return [c for c in changes if c.project == str(project.path)], undone
+
+    def _changed_through_another(self, project: Project, change: CodeChange) -> bool:
+        """Whether a grant that overlaps this one (a folder inside it, or one holding it) changed
+        the same file at or after ``change``: its log is another project's."""
+        mine = self._area(project)
+        file = project.path / change.path
+        for log in self.folder.glob(f"*/{LOG}"):
+            if log.parent == mine:
                 continue
-            # A log kept for a project id that now names another folder is not this project's.
-            if change.project == str(project.path):
-                changes.append(change)
-        return changes, undone
+            changes, undone = _read(log)
+            if any(
+                Path(c.project) / c.path == file and c.id not in undone and c.at >= change.at
+                for c in changes
+            ):
+                return True
+        return False
 
     def _kept(self, project: Project, change: CodeChange) -> Path:
         area = self._area(project).resolve()
@@ -215,6 +221,24 @@ class ProjectChanges:
             msg = f"Enzo no longer has the version of {change.path} from before its edit"
             raise ProjectError(msg)
         return kept
+
+
+def _read(log: Path) -> tuple[list[CodeChange], set[str]]:
+    """A log's changes and the ids undone; a damaged line (cut short, even inside a character)
+    is skipped."""
+    changes: list[CodeChange] = []
+    undone: set[str] = set()
+    try:
+        lines = log.read_bytes().splitlines()
+    except FileNotFoundError:
+        return changes, undone
+    for line in lines:
+        try:
+            changes.append(CodeChange.model_validate_json(line))
+        except ValidationError:
+            with contextlib.suppress(ValidationError):
+                undone.add(_Undone.model_validate_json(line).undone)
+    return changes, undone
 
 
 def _chat() -> str | None:
