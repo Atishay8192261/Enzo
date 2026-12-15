@@ -5,6 +5,8 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from time import perf_counter
+from types import SimpleNamespace
 from typing import Any
 
 import asyncpg
@@ -283,6 +285,28 @@ def test_first_token_is_the_first_word_not_the_last(database_url: str) -> None:
     assert task.first_token_ms is not None
     assert task.latency_ms is not None
     assert task.first_token_ms < task.latency_ms - 150  # "It leaves at 07:45.": 4 words
+
+
+def test_first_token_clock_starts_after_creating_the_chat(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = Store.create_conversation
+    offset = 0.0
+
+    async def create_with_delay(self: Store, **kwargs: Any) -> uuid.UUID:
+        nonlocal offset
+        offset += 60.0
+        return await create(self, **kwargs)
+
+    monkeypatch.setattr(Store, "create_conversation", create_with_delay)
+    monkeypatch.setattr(
+        harness, "time", SimpleNamespace(perf_counter=lambda: perf_counter() + offset)
+    )
+    result = run(database_url, {"suite-1": SuiteAgent(GOOD)}, tasks=select(["files.create"]))
+    (task,) = result.brains[0].tasks
+    assert task.first_token_ms is not None
+    assert task.latency_ms is not None
+    assert 0 < task.first_token_ms <= task.latency_ms < 60_000
 
 
 def test_a_run_started_inside_a_chat_does_not_leak_that_chat_into_tasks(
