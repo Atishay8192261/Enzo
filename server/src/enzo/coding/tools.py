@@ -8,6 +8,7 @@
 - Every command asks with its exact text (``run_command``'s rules: no secrets in its settings, its
   own process group, stopped with the turn). Pushing is never done from Enzo in this version.
 - git: status, diff and log run on their own; a commit asks with its message, files and diff.
+- Each change is noted outside the project, so "undo that" can take it back (ADR 0056 #10).
 """
 
 import contextlib
@@ -30,9 +31,18 @@ from enzo.coding.git import git, head, is_repo
 from enzo.coding.notes import ProjectNotes, read_notes
 from enzo.coding.projects import Project, ProjectError, Projects, inside, secret_file
 from enzo.coding.search import Hit, find, grep, ripgrep
+from enzo.coding.undo import ProjectChanges
 from enzo.context import turn_var
 from enzo.paths import shown
-from enzo.tools.registry import Outgoing, Prepared, SessionRule, Tool, plain_words, tool
+from enzo.tools.registry import (
+    AlwaysAsks,
+    Outgoing,
+    Prepared,
+    SessionRule,
+    Tool,
+    plain_words,
+    tool,
+)
 from enzo.tools.shell import (
     DEFAULT_COMMAND_TIMEOUT_S,
     MAX_COMMAND_CHARS,
@@ -184,6 +194,24 @@ class Changed(BaseModel):
     lines_removed: int
 
 
+class UndoParams(_Params):
+    project: str = _PROJECT
+    path: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Only this file's last change by Enzo. Leave out for Enzo's last change to "
+        "the project in this chat.",
+    )
+    #: The change the user was shown, pinned before the call asks (never from the brain).
+    change: SkipJsonSchema[str | None] = None
+
+
+class UndoneCode(BaseModel):
+    path: str
+    #: What the undo did, in plain words.
+    did: str
+
+
 class CommandParams(_Params):
     project: str = _PROJECT
     command: str = Field(
@@ -233,10 +261,11 @@ class Committed(BaseModel):
 
 
 def code_tools(  # noqa: PLR0915 - closures
-    projects: Projects, *, private: Sequence[Path] = ()
+    projects: Projects, *, changes: ProjectChanges, private: Sequence[Path] = ()
 ) -> list[Tool[Any, Any]]:
-    """The code steps over the user's granted projects. ``private``: folders a command may never
-    name (Enzo's settings, where the user's playbooks are; ADR 0050)."""
+    """The code steps over the user's granted projects. ``changes``: where each change is noted
+    for undo, outside the projects. ``private``: folders a command may never name (Enzo's
+    settings, where the user's playbooks are; ADR 0050)."""
     rg = ripgrep()
     #: Per turn, the projects whose notes went with a step already (the latest turns only).
     noted: OrderedDict[str, set[int]] = OrderedDict()
@@ -437,7 +466,7 @@ def code_tools(  # noqa: PLR0915 - closures
         rel = _rel(project, path)
         if _pin(project, rel, before) != args.seen:
             raise ProjectError(_CHANGED.format(rel))
-        _write(path, after)
+        changes.note(project, rel, path.read_bytes(), lambda: _write(path, after))
         return _changed(rel, before, after)
 
     async def prepare_write(args: WriteParams) -> Prepared[WriteParams]:
@@ -476,8 +505,46 @@ def code_tools(  # noqa: PLR0915 - closures
             raise ProjectError(_CHANGED.format(rel))
         path.parent.mkdir(parents=True, exist_ok=True)
         path = inside(project, args.path)  # still inside once its folders exist (no link swap)
-        _write(path, args.content)
+        old = path.read_bytes() if path.exists() else None
+        changes.note(project, rel, old, lambda: _write(path, args.content))
         return _changed(rel, before, args.content)
+
+    async def prepare_undo(args: UndoParams) -> Prepared[UndoParams]:
+        project = await projects.find(args.project)
+        change = changes.last(project, args.path)
+        now, after = changes.check(project, change)
+        made = change.kind == "created"
+        verb = "take back" if made else "put back the version before"
+        return Prepared(
+            args.model_copy(update={"change": change.id}),
+            summary=plain_words(
+                f"Undo Enzo's change to {change.path} in {project.name}: {verb} it", 200
+            ),
+            detail=_diff(change.path, now, after),
+            # Taking back a file Enzo made removes it from the project: that asks every time.
+            session=AlwaysAsks("deletes") if made else _file_rule(project, change.path),
+        )
+
+    @tool(
+        name="undo_code_change",
+        description=(
+            "Undo Enzo's last change to a granted project in this chat (or the last one to one "
+            "file): an edit gets its previous version back, a file Enzo made is moved out to "
+            "Enzo's trash. Refused if the file changed since. The user sees the diff first. "
+            "Use when the user says undo that, put it back, or the change was wrong."
+        ),
+        requires_approval=True,
+        summary=lambda a: plain_words(f"Undo Enzo's last change in {a.project}", 200),
+        activity=lambda a: plain_words(f"Undoing the change to {a.path or a.project}"),
+        prepare=prepare_undo,
+    )
+    async def undo_code_change(args: UndoParams) -> UndoneCode:
+        if args.change is None:
+            msg = "Enzo could not tell which change to undo; say which file"
+            raise ProjectError(msg)
+        project = await projects.find(args.project)
+        path, did = changes.undo(project, args.change, _write_bytes)
+        return UndoneCode(path=path, did=did)
 
     # -- commands ---------------------------------------------------------------------------
 
@@ -660,6 +727,7 @@ def code_tools(  # noqa: PLR0915 - closures
         read_code,
         edit_code,
         write_code_file,
+        undo_code_change,
         run_in_project,
         git_status,
         git_diff,
@@ -802,12 +870,16 @@ def _changed(rel: str, before: str | None, after: str) -> Changed:
 
 
 def _write(path: Path, text: str) -> None:
+    _write_bytes(path, text.encode("utf-8"))
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
     """Write fully or not at all, keeping the file's mode (a script stays runnable)."""
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:

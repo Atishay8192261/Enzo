@@ -10,7 +10,7 @@ import pytest
 from fastapi import Depends, FastAPI
 
 from enzo.brain.models import ToolCall
-from enzo.coding import Projects
+from enzo.coding import ProjectChanges, Projects
 from enzo.coding.notes import NOTES_BYTES
 from enzo.coding.tools import code_tools
 from enzo.context import turn_var
@@ -166,7 +166,7 @@ async def test_unreadable_notes_never_break_a_step_or_the_projects_list(
     monkeypatch.setattr(Path, "open", refuse)
     projects = Projects(store.engine)
     granted = await projects.grant(str(repo))
-    tools = {t.name: t for t in code_tools(projects)}
+    tools = {t.name: t for t in code_tools(projects, changes=ProjectChanges(repo.parent / "undo"))}
     turn_var.set("turn-unreadable")
     notes = notes_in(await step(tools, "find_code_files", project=granted.name, pattern="*.py"))
     assert notes is not None
@@ -216,7 +216,7 @@ async def test_git_log_of_a_repository_without_commits_carries_the_notes(
     (fresh / "AGENTS.md").write_text(NOTES)
     projects = Projects(store.engine)
     granted = await projects.grant(str(fresh))
-    tools = {t.name: t for t in code_tools(projects)}
+    tools = {t.name: t for t in code_tools(projects, changes=ProjectChanges(home_tmp / "undo"))}
     turn_var.set("turn-no-commits")
     content = await step(tools, "git_log", project=granted.name)
     assert "(no commits yet)" in content
