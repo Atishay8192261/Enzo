@@ -921,3 +921,14 @@ check the colored diff at phone width.
 - `enzo ask "price of a Kindle Paperwhite?"` prints only the reply to stdout. If the reply carries the line, it goes
   to stderr. `--json` has it as `unchecked`.
 - File an issue if a price Enzo plainly just read gets flagged, or if a reply's normal numbers (counts, years) do.
+
+### Google's own confirmations (ADR 0026 #10)
+
+- In Google Cloud, open the Enzo OAuth client (Google Auth platform → Clients) and check that "Use this client for
+  an AI-powered agent" is ticked. Note whether it was ticked already. If it was not, record what `/check google` said
+  before you ticked it.
+- "Send an email to <your own address> with subject Enzo confirm test saying hello". Enzo's card comes first. If
+  Google wants its own confirmation, a second card follows, with "Gmail asks you to confirm this too. Gmail says:" and
+  Google's words. Approve both: the email arrives once. Decline the second card: nothing arrives.
+- Record which actions brought Google's question (send, reply, a calendar invite to someone else, reads) and paste
+  Google's exact words into the issue. File a `user-testing` issue if a send fails with "requires user confirmation".

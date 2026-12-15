@@ -52,6 +52,11 @@ class ToolStoppedError(Exception):
     """The user stopped the step while it ran (Esc closed the browser under it): not a failure."""
 
 
+class ToolNotRunError(Exception):
+    """The step did nothing and says why (a service wants the user's own yes first): not a
+    failure, so the same call may run again once that is done (ADR 0026 #10)."""
+
+
 class ToolError(BaseModel):
     """The one error shape every tool returns (spec §7.2.1 "plus error shapes")."""
 
@@ -452,8 +457,9 @@ class ToolRegistry:
             return self._failed(
                 call, "timeout", f"{call.name} timed out after {t.timeout_s}s", started, began
             )
-        except ToolStoppedError as exc:
-            return self._failed(call, "stopped", str(exc), started, began)
+        except (ToolStoppedError, ToolNotRunError) as exc:
+            said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
+            return self._failed(call, said, str(exc), started, began)
         except Exception as exc:  # any tool bug becomes data for the brain (§4.2)
             return self._failed(call, "failed", f"{type(exc).__name__}: {exc}", started, began)
         if not isinstance(value, t.returns):

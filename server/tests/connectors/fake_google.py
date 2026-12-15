@@ -1,11 +1,19 @@
 """A fake Google for tests: its OAuth endpoints and the Gmail and Calendar MCP servers, over HTTP.
 
-It behaves like the real servers seen on 2026-11-25 (docs/adr/0026): stateless JSON-RPC over POST,
-GET answers 405, ``server/discover`` answers "Invalid params", ``initialize`` echoes a handshake
-version. Tool lists and input schemas are Google's own (``google_tools.json``). A ``tools/call``
-without a valid token gets HTTP 401 with a JSON-RPC *result* marked as an error (exactly what
-Google sends), a token without the tool's scope gets 403 ``insufficient_scope``, and a quota
-problem gets 429. Never a real account: everything lives in this object.
+It behaves like the real servers seen on 2026-11-25 and 2026-12-15 (docs/adr/0026): stateless
+JSON-RPC over POST, GET answers 405. A 2026-07-28 request must carry its method in the
+``Mcp-Method`` header (else "Header mismatch") and its protocol version and client capabilities in
+``params._meta`` (else "Invalid params"); ``initialize`` still echoes a handshake version. Tool
+lists and input schemas are Google's own (``google_tools.json``). A ``tools/call`` without a valid
+token gets HTTP 401 with a JSON-RPC *result* marked as an error (exactly what Google sends), a
+token without the tool's scope gets 403 ``insufficient_scope``, and a quota problem gets 429.
+
+Google's own confirmations ("Handle user approvals with form elicitation", read 2026-12-15): a
+tool in ``confirm`` pauses for the user. Without declared form elicitation the call is refused
+(-32021); with it, the answer is an ``input_required`` result whose ``requestState`` is bound to
+the exact arguments. The retry carries ``inputResponses``: ``ALLOW_ONCE`` runs the tool once,
+anything else ends it with Google's "declined" error, and a state bound to other arguments gets a
+new challenge. Never a real account: everything lives in this object.
 """
 
 import asyncio
@@ -106,6 +114,14 @@ class FakeGoogle:
     revoke_answers: int = 200
     #: What a Gmail search finds, when a test sets it (newest first).
     threads: list[dict[str, Any]] | None = None
+    #: Tools Google asks the user to confirm first, each with the Markdown it shows them.
+    confirm: dict[str, str] = field(default_factory=dict)
+    #: (tool, choice or action) of every answer to a confirmation that reached Google.
+    choices: list[tuple[str, str]] = field(default_factory=list)
+    #: The client capabilities each tools/call declared in its ``_meta`` (None: no ``_meta``).
+    declared: list[dict[str, Any] | None] = field(default_factory=list)
+    #: Open confirmations: elicitation id -> the binding of the call it was issued for.
+    _pending: dict[str, str] = field(default_factory=dict)
     _codes: dict[str, Code] = field(default_factory=dict)
     _grants: list[Grant] = field(default_factory=list)
     #: Access token -> grant.
@@ -259,6 +275,17 @@ class FakeGoogle:
         message = json.loads(request.content)
         method, rid = message.get("method"), message.get("id")
         self.requests.append((request.url.host, method))
+        if request.headers.get("mcp-protocol-version") == MODERN:
+            if request.headers.get("mcp-method") != method:
+                return _rpc_error(rid, -32020, "Header mismatch")
+            meta = (message.get("params") or {}).get("_meta") or {}
+            if meta.get(_VERSION) != MODERN or not isinstance(meta.get(_CAPABILITIES), dict):
+                return _rpc_error(
+                    rid,
+                    -32602,
+                    "Missing or invalid io.modelcontextprotocol/protocolVersion or "
+                    "io.modelcontextprotocol/clientCapabilities in _meta",
+                )
         if method == "server/discover":
             return _rpc_error(rid, -32602, "Invalid params")
         if method == "initialize":
@@ -276,7 +303,8 @@ class FakeGoogle:
         if rid is None:  # a notification
             return httpx2.Response(202)
         if method == "tools/list":
-            return _rpc(rid, {"tools": TOOLS[service]})
+            # Google's listing fields at 2026-07-28 (seen 2026-12-15): never cached.
+            return _rpc(rid, {"cacheScope": "public", "ttlMs": 0, "tools": TOOLS[service]})
         if method == "tools/call":
             return self._call(service, request, rid, message["params"])
         return _rpc_error(rid, -32601, "Method not supported")
@@ -304,6 +332,8 @@ class FakeGoogle:
                 challenge='Bearer error="insufficient_scope"',
             )
         mode = self.mode[service]
+        meta = params.get("_meta")
+        self.declared.append(meta.get(_CAPABILITIES) if isinstance(meta, dict) else None)
         if mode == "rate_limited":
             return _failed(
                 rid, 429, "Quota exceeded for quota metric 'Queries' (RESOURCE_EXHAUSTED)."
@@ -319,6 +349,8 @@ class FakeGoogle:
             return _failed(rid, 429, "Slow down.")
         if mode == "down":
             return httpx2.Response(503, text="Service Unavailable")
+        if name in self.confirm and (asked := self._confirmation(rid, name, args, params)):
+            return asked
         self.calls.append((service, name, args))
         try:
             data = getattr(self, f"_{name}")(args)
@@ -331,6 +363,73 @@ class FakeGoogle:
         # With structured data, the text may be prose: never parse it when data came along.
         words = f"The {name.replace('_', ' ')} result is in the structured data."
         return _rpc(rid, {"content": [{"type": "text", "text": words}], "structuredContent": data})
+
+    def _confirmation(
+        self, rid: object, name: str, args: dict[str, Any], params: dict[str, Any]
+    ) -> httpx2.Response | None:
+        """Google's confirmation for this call, or None once the user allowed it."""
+        capabilities = (self.declared[-1] or {}).get("elicitation")
+        if not isinstance(capabilities, dict):
+            return httpx2.Response(
+                200,
+                json={
+                    "error": {
+                        "code": -32021,
+                        "message": "Action could not be completed. This action requires user "
+                        "confirmation, which this client does not support. Use a client that "
+                        "supports form elicitation to perform this action.",
+                        "data": {"requiredCapabilities": {"elicitation": {"form": {}}}},
+                    },
+                    "id": rid,
+                    "jsonrpc": "2.0",
+                },
+            )
+        binding = _binding(name, args)
+        answer = (params.get("inputResponses") or {}).get("approval_choice")
+        try:
+            state = json.loads(params.get("requestState") or "{}")
+        except ValueError:
+            state = {}
+        issued = self._pending.pop(str(state.get("elicitationId")), None)
+        if answer is None or issued != binding or state.get("requestBinding") != binding:
+            return self._challenge(rid, name, binding)
+        choice = (answer.get("content") or {}).get("approval_choice")
+        self.choices.append((name, choice or answer.get("action")))
+        if answer.get("action") == "accept" and choice == "ALLOW_ONCE":
+            return None
+        declined = "Action canceled. The user declined the confirmation request."
+        return _rpc(rid, {"content": [{"type": "text", "text": declined}], "isError": True})
+
+    def _challenge(self, rid: object, name: str, binding: str) -> httpx2.Response:
+        elicitation = f"el-{next(self._ids)}"
+        self._pending[elicitation] = binding
+        choices = ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"]
+        question = {
+            "type": "string",
+            "title": f"Allow enzo to use {name}?",
+            "enum": choices,
+            "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
+        }
+        form = {
+            "mode": "form",
+            "message": self.confirm[name],
+            "requestedSchema": {
+                "type": "object",
+                "required": ["approval_choice"],
+                "properties": {"approval_choice": question},
+            },
+        }
+        state = {"elicitationId": elicitation, "requestBinding": binding}
+        return _rpc(
+            rid,
+            {
+                "resultType": "input_required",
+                "inputRequests": {
+                    "approval_choice": {"method": "elicitation/create", "params": form}
+                },
+                "requestState": json.dumps(state),
+            },
+        )
 
     # ---------- tools ----------
 
@@ -427,6 +526,15 @@ class FakeGoogle:
 
 
 CALLBACK = "http://127.0.0.1:8787/auth/google/callback"
+MODERN = "2026-07-28"
+_VERSION = "io.modelcontextprotocol/protocolVersion"
+_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+
+
+def _binding(name: str, args: dict[str, Any]) -> str:
+    """Google binds a confirmation to the exact call: any changed argument gets a new one."""
+    exact = json.dumps({"name": name, "arguments": args}, sort_keys=True)
+    return hashlib.sha256(exact.encode()).hexdigest()
 
 
 async def signed_in(
@@ -448,6 +556,7 @@ async def signed_in(
 
 
 def _rpc(rid: object, result: dict[str, Any], status: int = 200) -> httpx2.Response:
+    result = {"resultType": "complete", **result}  # Google tags every result (seen 2026-12-15)
     return httpx2.Response(status, json={"id": rid, "jsonrpc": "2.0", "result": result})
 
 
