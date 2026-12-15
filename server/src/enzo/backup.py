@@ -38,7 +38,7 @@ from sqlalchemy.pool import NullPool
 
 from enzo import __version__, launcher
 from enzo.config import Settings
-from enzo.deploy.move import Counts, MoveError, counts, libpq, tool
+from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, tool
 from enzo.paths import private_dir, shown
 from enzo.redact import redact
 
@@ -399,11 +399,11 @@ def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
 
 def _dump(url: str, out: Path) -> None:
     try:
-        pg_dump = tool("pg_dump")
+        args = dump_args(url, out)
     except MoveError as e:
         raise BackupError(str(e)) from e
     done = subprocess.run(  # noqa: S603 - Postgres's own tool, fixed arguments
-        [pg_dump, "-Fc", "--no-owner", "--no-privileges", "-f", str(out), libpq(url)],
+        args,
         capture_output=True,
         text=True,
         check=False,

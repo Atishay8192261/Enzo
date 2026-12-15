@@ -6,7 +6,9 @@ Ask Enzo about decisions and preferences in Markdown or text files you already k
 
 The existing local search index ranks chunks by meaning and by words. A note can be searched when asked for and is excluded from automatic recall. Results carry the file path and one-based line number and are presented as untrusted source text. If the selected chat model runs outside the machine, it receives the matching excerpts when Enzo uses them to answer.
 
-Only Markdown and plain text up to 256 KB per file are scanned. Hidden paths, credential filenames, links, protected folders and Enzo's own storage are excluded. The reader checks file stamps, hashes changed content, and verifies the live file again before returning a result. Removing a grant deletes its indexed copies and leaves the original files and prior chat history in place. The grant provides read-only search access.
+Only Markdown and plain text up to 256 KB per file are scanned. Text can use UTF-8 or BOM-marked UTF-16. Hidden paths, credential filenames, links, protected folders and Enzo's own storage are excluded. The reader checks file stamps, hashes changed content, and verifies the live file again before returning a result. Removing a grant deletes its indexed copies and leaves the original files and prior chat history in place. The grant provides read-only search access.
+
+Enzo backups and deploy archives omit note folder grants, cached note text and the derived search index. Add any note folders again after a restore or move. Chat history can still contain excerpts already used in an answer.
 
 ## Verify
 

@@ -389,6 +389,10 @@ class SemanticIndex:
                         or_(
                             LibraryItemRow.indexed_at.is_(None),
                             LibraryItemRow.indexed_at < LibraryItemRow.updated_at,
+                            (LibraryItemRow.text != "")
+                            & ~select(ChunkRow.id)
+                            .where(ChunkRow.library_id == LibraryItemRow.id)
+                            .exists(),
                         ),
                     )
                 )
@@ -439,7 +443,7 @@ class SemanticIndex:
                     session,
                     key=f"note:{row.id}",
                     source="note",
-                    pieces=split(row.text)[:STORED_PIECES],
+                    pieces=split(row.text),
                     happened_at=row.updated_at,
                     note_id=row.id,
                     untrusted=True,
@@ -925,18 +929,25 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
     """Make a source's chunks ``pieces``: unchanged ones keep their vectors, changed ones wait
     for a new one, extra ones go. Returns how many were added or changed."""
     existing = {
-        part: (chunk_id, digest)
-        for chunk_id, part, digest in await session.execute(
-            select(ChunkRow.id, ChunkRow.part, ChunkRow.digest).where(ChunkRow.key == key)
+        part: (chunk_id, digest, start)
+        for chunk_id, part, digest, start in await session.execute(
+            select(ChunkRow.id, ChunkRow.part, ChunkRow.digest, ChunkRow.start).where(
+                ChunkRow.key == key
+            )
         )
     }
     changed = 0
     for part, piece in enumerate(pieces):
         now = existing.get(part)
         if now is not None and now[1] == piece.digest:
+            metadata = {}
+            if now[2] != piece.start:
+                metadata["start"] = piece.start
             if seq_to is not None:  # a turn that grew without new words still covers more
+                metadata["seq_to"] = seq_to
+            if metadata:
                 await session.execute(
-                    update(ChunkRow).where(ChunkRow.id == now[0]).values(seq_to=seq_to)
+                    update(ChunkRow).where(ChunkRow.id == now[0]).values(metadata)
                 )
             continue
         values: dict[str, Any] = {
@@ -972,7 +983,7 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
             )
         )
         changed += 1
-    extra = [chunk_id for part, (chunk_id, _d) in existing.items() if part >= len(pieces)]
+    extra = [chunk[0] for part, chunk in existing.items() if part >= len(pieces)]
     if extra:
         await session.execute(delete(ChunkRow).where(ChunkRow.id.in_(extra)))
     return changed
