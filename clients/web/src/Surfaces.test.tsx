@@ -1661,6 +1661,34 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
   });
 });
 
+describe("Settings when Enzo does not answer", () => {
+  const down = () =>
+    vi.fn(async () => {
+      throw new GatewayError("/x failed: HTTP 502", 502);
+    });
+
+  it("Accounts says it couldn't load them, and stops saying it is loading", async () => {
+    const panel = await openSettings(client({ connections: down() }), "Accounts");
+    const section = within(panel).getByRole("region", { name: "Accounts" });
+    expect((await within(section).findByRole("alert")).textContent).toBe(
+      "Couldn't load your accounts: /x failed: HTTP 502",
+    );
+    expect(within(section).queryByText("Loading accounts…")).toBeNull();
+  });
+
+  it("Connectors and Memories say what they couldn't load, like every other tab", async () => {
+    let panel = await openSettings(client({ connectors: down() }), "Connectors");
+    expect((await within(panel).findByRole("alert")).textContent).toBe(
+      "Couldn't load your connectors: /x failed: HTTP 502",
+    );
+    cleanup();
+    panel = await openSettings(client({ importPrompt: down() }), "Memories");
+    expect((await within(panel).findByRole("alert")).textContent).toBe(
+      "Couldn't load the words to ask with: /x failed: HTTP 502",
+    );
+  });
+});
+
 describe("Ideas and the main chat (ADR 0059)", () => {
   const suggested: Idea = {
     ...IDEA,

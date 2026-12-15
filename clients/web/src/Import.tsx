@@ -22,7 +22,11 @@ export function ImportMemories({ client }: { client: ImportClient }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    client.importPrompt().then(setPrompt, (e: unknown) => setError(reasonOf(e)));
+    client
+      .importPrompt()
+      .then(setPrompt, (e: unknown) =>
+        setError(`Couldn't load the words to ask with: ${reasonOf(e)}`),
+      );
   }, [client]);
 
   const act = async (work: () => Promise<void>) => {
