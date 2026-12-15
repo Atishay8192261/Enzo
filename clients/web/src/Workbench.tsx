@@ -602,13 +602,27 @@ export function Board({
               <small>watch</small>
             </li>
           ))}
-          {running.scheduled.map((s) => (
-            <li key={`s${s.id}`}>
-              <span className="dot later" aria-hidden="true" />
-              <span>{s.text}</span>
-              <small>{s.next ?? s.kind}</small>
-            </li>
-          ))}
+          {running.scheduled.map((s) => {
+            // Running lists every chat's: a reminder set elsewhere opens its own chat.
+            const where = s.chat_id ?? s.conversation_id;
+            const elsewhere = where !== null && where !== chat;
+            return (
+              <li key={`s${s.id}`}>
+                <span className="dot later" aria-hidden="true" />
+                {elsewhere ? (
+                  <button type="button" className="link" onClick={() => onOpenChat(where)}>
+                    {s.text}
+                  </button>
+                ) : (
+                  <span>{s.text}</span>
+                )}
+                <small>
+                  {s.next ?? s.kind}
+                  {where === chat ? " · this chat" : ""}
+                </small>
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section className="tile" aria-label="Made in this chat">

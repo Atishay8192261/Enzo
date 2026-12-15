@@ -2234,6 +2234,56 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(within(board).getAllByRole("button", { name: "Save plan.md" })).toHaveLength(1);
   });
 
+  it("opens a reminder's own chat from Running, and says which one is this chat's", async () => {
+    wide(true);
+    const due = {
+      kind: "reminder" as const,
+      text: "Stretch your legs",
+      next_at: at(-1),
+      next: "Tue 15 Dec 01:02",
+      schedule: "once",
+      timezone: "UTC",
+      repeat: "once" as const,
+      ends_on: null,
+      runs: 0,
+      stop_when: null,
+      chat_id: null,
+    };
+    // The same words set in this chat and in another: only the place tells them apart.
+    const scheduled = vi.fn(async () => [
+      { ...due, id: 1, conversation_id: "c1" },
+      { ...due, id: 2, conversation_id: "c-other" },
+      // A task runs in a chat of its own: that is where its runs can be read.
+      {
+        ...due,
+        id: 3,
+        kind: "task" as const,
+        text: "Check the fares",
+        conversation_id: "c1",
+        chat_id: "c-task",
+      },
+    ]);
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ scheduled, conversation })} />);
+    const board = await screen.findByRole("complementary", { name: "This chat" });
+    const running = within(board).getByRole("region", { name: "Running" });
+    await waitFor(() => expect(within(running).getAllByRole("listitem")).toHaveLength(3));
+    const [here, other] = within(running).getAllByRole("listitem");
+    expect(here?.textContent).toContain("this chat");
+    expect(within(here as HTMLElement).queryByRole("button")).toBeNull();
+    fireEvent.click(
+      within(other as HTMLElement).getByRole("button", { name: "Stretch your legs" }),
+    );
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-other"));
+    fireEvent.click(await within(board).findByRole("button", { name: "Check the fares" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-task"));
+  });
+
   it("shows on the right what waits in this chat, what runs and the files it made", async () => {
     wide(true);
     const helpers = vi.fn(async () => [
