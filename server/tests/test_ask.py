@@ -33,6 +33,7 @@ from tests.agent import tools as t
 from tests.agent.strict import StrictBrain
 from tests.fakes import fake_key
 from tests.gateway.test_api import config, events
+from tests.gateway.test_files import service as file_service
 from tests.schedule.test_delivery import free_port, served
 
 
@@ -139,6 +140,7 @@ async def test_a_reply_prints_and_json_says_what_happened(store: Store) -> None:
         "status": "done",
         "approvals": [],
         "plan": False,
+        "files": [],
     }
     assert asked.chat_id is not None
     history = await store.history(uuid.UUID(asked.chat_id))
@@ -157,10 +159,40 @@ async def test_a_step_that_needs_a_yes_waits_in_the_apps(store: Store) -> None:
     assert asked.status == "waiting_for_approval"
     assert ask.EXIT[asked.status] == 3
     assert asked.approvals == ["Review the action in the chat."]
+    assert json.loads(asked.json())["files"] == []
     assert asked.chat_id is not None
     (pending,) = await store.pending_approvals(uuid.UUID(asked.chat_id))
     assert pending.tool == "send_email"
     assert t.ran == []  # nothing ran unasked
+
+
+async def test_json_includes_the_file_attached_to_the_reply(store: Store, tmp_path: Path) -> None:
+    contents = "# Release checklist\n- Verify backup\n"
+    call = ToolCall(
+        id="c1",
+        name="create_file",
+        arguments_json=json.dumps({"path": "notes/plan.md", "content": contents}),
+    )
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(call,)),
+            Message.assistant("Your plan is ready."),
+        ]
+    )
+    async with gateway(file_service(store, brain, tmp_path)) as url:
+
+        def run(http: httpx2.Client) -> None:
+            cid = ask.chat_for(http)
+            result = json.loads(ask.ask(http, cid, "make my plan").json())
+            messages = http.get(f"/conversations/{cid}/messages").json()
+            assert result["status"] == "done"
+            assert result["files"] == messages[-1]["files"]
+            [file] = result["files"]
+            assert file["path"] == "notes/plan.md"
+            assert file["bytes"] == len(contents.encode())
+            assert http.get(f"/files/{file['path']}").text == contents
+
+        await asking(url, run)
 
 
 def run_command(cid: str, command: str) -> Message:

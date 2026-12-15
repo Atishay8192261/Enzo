@@ -6,9 +6,14 @@
 Scripts and other agents can ask Enzo one question from the shell. The command uses the regular
 gateway and stores the turn in a normal chat. It writes the finished reply to stdout. With `--json`,
 stdout holds a single object with `reply`, `chat_id`, `model`, `cost_usd`, `status`,
-`approvals`, and `plan`. `plan: true` means at least one
+`approvals`, `plan`, and `files`. `plan: true` means at least one
 model call used a ChatGPT subscription. `cost_usd` only covers metered calls. Gateway startup
 messages go to stderr. Output before a chat opens has a null `chat_id`.
+
+`files` carries the same attachments as the chat apps (ADR 0038). Each entry has the name,
+workspace-relative `path`, display `location`, byte count, and media type. A script can use
+that path with `GET /files/{path}` on the same gateway and with the same authentication.
+The list is empty while an approval is pending or when no files were attached.
 
 `--chat ID` selects a chat. `--continue` or `-c` selects the last active ordinary chat with user
 history. Piped UTF-8 text is appended to the prompt. The byte limit is 100 KiB, and a larger pipe
