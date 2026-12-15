@@ -34,7 +34,7 @@ import {
 } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
 import { Files } from "./Files.tsx";
@@ -337,6 +337,31 @@ describe("App", () => {
     await screen.findByRole("option", { name: /claude-opus/ });
     expect(createConversation).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1");
+  });
+
+  it("keeps the message box hint to one line on a phone", async () => {
+    const hint = async () => {
+      render(<App client={fakeClient()} />);
+      await screen.findByRole("option", { name: /claude-opus/ });
+      const box = screen.getByRole("textbox", { name: "Message" });
+      const said = box.getAttribute("placeholder");
+      cleanup();
+      return said;
+    };
+    expect(await hint()).toBe("Message Enzo"); // jsdom has no matchMedia: a narrow window
+    const roomy = (media: string) => media === "(min-width: 600px)";
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: roomy(media),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    expect(await hint()).toBe("Message Enzo, or / for your playbooks");
   });
 
   it("connects, lists brains and streams a reply", async () => {

@@ -82,10 +82,13 @@ import {
   type Place,
   Rail,
   useChats,
+  useMedia,
   useWide,
 } from "./Workbench.tsx";
 
 const KEY = "enzo.conversation";
+/** Room for the long hints in the message box: from here up they fit on one line. */
+const ROOMY = "(min-width: 600px)";
 
 /** Browser storage can throw (private mode, blocked site data): never fatal. */
 const browserMemory: ConversationMemory = {
@@ -342,6 +345,8 @@ export function App({
   const end = useRef<HTMLDivElement>(null);
   // Wide windows get the Workbench (ADR 0067 #11): chats on the left, the board on the right.
   const wide = useWide();
+  // On a phone the message box is narrow: a long hint would wrap and make the box taller.
+  const roomy = useMedia(ROOMY);
   // The chat list: more on request, read again after each change made from it.
   const [listed, setListed] = useState(CHATS_PAGE);
   const [changed, setChanged] = useState(0);
@@ -1038,10 +1043,14 @@ export function App({
               value={text}
               placeholder={
                 state.status === "streaming"
-                  ? "Enzo is working… a message now waits until it's done"
+                  ? roomy
+                    ? "Enzo is working… a message now waits until it's done"
+                    : "Waits until Enzo is done"
                   : busy
                     ? "Enzo is working…"
-                    : "Message Enzo, or / for your playbooks"
+                    : roomy
+                      ? "Message Enzo, or / for your playbooks"
+                      : "Message Enzo"
               }
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKeyDown}
