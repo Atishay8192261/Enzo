@@ -19,6 +19,7 @@ def test_every_builtin_playbook_has_steps_checks_and_a_presentation() -> None:
         "book-a-table",
         "compare-prices",
         "fix-code",
+        "meeting-notes",
         "reply-to-email",
         "research",
         "research-a-topic",

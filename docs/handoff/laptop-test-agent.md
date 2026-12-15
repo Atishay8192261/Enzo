@@ -880,3 +880,19 @@ check the colored diff at phone width.
   project.
 - Ask for an edit, change the same file yourself in an editor, then "undo that": refused, saying the file changed after
   Enzo's change. Your edit stays.
+
+### Recordings to notes (ADR 0078)
+
+- Needs an OpenAI API key (`/login openai`); a ChatGPT sign-in does not cover transcription.
+- Record a 2-minute voice memo on the iPhone (or any m4a/mp3) with two people talking, AirDrop it to the Mac. Web: drop
+  it in a chat and send "notes from this". Terminal: drag the file into the input. The card says the file name, its
+  length in minutes and "about $0.01"; "Approve for this session" is not offered. Decline: nothing is sent (check
+  `enzo logs` for no `voice.transcribed`).
+- Approve: the reply attaches `standup.md` (`~/Enzo/Documents/Recordings/`), headed by the start time of each piece;
+  /library lists it, not the sound file. A notes file follows with Summary, Decisions, Action items.
+- Ask "save the action items": one card lists each item with its owner and date and "reminder at 09:00 that day";
+  after the yes, `/tracked` lists them and `/scheduled` the reminders.
+- A long recording (a 30-minute meeting, any format): the transcript has a heading at about 0:00, 10:00 and 20:00, each
+  at a pause, nothing repeated or missing at the joins. Stop Enzo halfway (Esc): the transcript so far is saved, ending
+  "Stopped before the end."
+- Ask for notes from the same file again: the card is refused ("already exists") and Enzo picks another name.
