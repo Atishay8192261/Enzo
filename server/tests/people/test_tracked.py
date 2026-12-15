@@ -8,11 +8,11 @@ import pytest
 
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
-from enzo.goals.store import user_today
 from enzo.people import People, Tracked, TrackedRefusedError, tracked_note
 from enzo.people.records import KIND_WORDS
 from enzo.schedule import Schedule
 from enzo.store.repository import Store
+from enzo.today import user_today
 from tests.gateway.test_api import client, events, new_conversation
 from tests.people.helpers import call, part, results, service
 

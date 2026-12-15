@@ -484,7 +484,7 @@ async def test_the_tools_say_what_they_do_in_plain_words(goals: Goals) -> None:
 
 async def test_today_is_the_users_own_date(goals: Goals) -> None:
     from enzo.context import timezone_var  # noqa: PLC0415
-    from enzo.goals.store import user_today  # noqa: PLC0415
+    from enzo.today import user_today  # noqa: PLC0415
 
     noon = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
     token = timezone_var.set("Pacific/Kiritimati")  # UTC+14: already the next day

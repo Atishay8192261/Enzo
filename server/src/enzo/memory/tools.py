@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.memory.store import RECALL, Fact, Kind, Memory, MemoryRefusedError, provenance
+from enzo.today import not_yet
 from enzo.tools.registry import Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -121,6 +122,9 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
         activity=remembering,
     )
     async def remember(p: RememberParams) -> Remembered:
+        future = not_yet(p.happened_on)
+        if future:
+            raise ValueError(future)
         try:
             fact = await memory.remember(
                 p.text,

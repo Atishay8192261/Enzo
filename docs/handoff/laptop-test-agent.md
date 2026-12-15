@@ -797,6 +797,12 @@ check the colored diff at phone width.
 - Terminal: `/memory import` shows the same prompt; paste the answer after `/memory import ChatGPT` and Enter; the
   card lists the rows; pick with the arrows and Enter. File an issue for a fact split badly or a mark that is wrong.
 
+### Plans are not saved as done (ADR 0020 #10)
+
+- With a real model, say "I'm flying to NYC next week, remember that". `/memory` shows it as a plan, with no date it
+  happened. If the model first tried to date it next week, `enzo trace last` shows that step refused ("has not
+  happened yet") and the retry. The same holds for a person ("Priya graduates in June"), a goal step and a tracked item.
+
 ### How full a chat is (ADR 0024 #16)
 
 - Terminal: after a reply the status bar says "context N%"; it turns yellow from 80%. `/context` lists instructions and

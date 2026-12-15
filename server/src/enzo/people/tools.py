@@ -13,7 +13,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.goals.store import user_today
 from enzo.people.records import (
     PeopleRefusedError,
     Person,
@@ -24,6 +23,7 @@ from enzo.people.records import (
 from enzo.people.store import NewFact, NewTie, People
 from enzo.people.tracked import KEEP, Tracked, TrackedItem, TrackedKind, TrackedRefusedError
 from enzo.schedule.tools import user_zone
+from enzo.today import not_yet, user_today
 from enzo.tools.registry import Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -325,6 +325,15 @@ def _who(p: NoteParams) -> str:
     return p.person if isinstance(p.person, str) else f"#{p.person}" if p.person else "someone"
 
 
+def _new_facts(facts: list[FactIn]) -> list[NewFact]:
+    """The facts to save, refusing one dated after today: it has not happened (spec §6.5)."""
+    for f in facts:
+        future = not_yet(f.happened_on)
+        if future:
+            raise ValueError(future)
+    return [NewFact(f.kind, f.text, f.replaces, f.happened_on) for f in facts]
+
+
 def people_tools(
     people: People, tracked: Tracked, *, on_set: Callable[[], None] = lambda: None
 ) -> list[Tool]:  # type: ignore[type-arg]
@@ -353,7 +362,7 @@ def people_tools(
                 relation=p.relation,
                 aliases=p.aliases,
                 birthday=parse_birthday(p.birthday, user_today()) if p.birthday else None,
-                facts=[NewFact(f.kind, f.text, f.replaces, f.happened_on) for f in p.facts],
+                facts=_new_facts(p.facts),
                 ties=[NewTie(t.other, t.relation) for t in p.ties],
                 said_by=p.said_by,
             )

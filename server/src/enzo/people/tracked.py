@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
-from enzo.goals.store import GoalRefusedError, checked_evidence, user_today, workspace_folder
+from enzo.goals.store import GoalRefusedError, checked_evidence, workspace_folder
 from enzo.memory.guard import secret_reason
 from enzo.people.records import KIND_WORDS
 from enzo.store.schema import (
@@ -31,6 +31,7 @@ from enzo.store.schema import (
     TrackedEventRow,
     TrackedItemRow,
 )
+from enzo.today import user_today
 
 if TYPE_CHECKING:
     from enzo.semantic import SemanticIndex

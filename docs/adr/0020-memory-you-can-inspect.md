@@ -56,6 +56,15 @@
 9. **#41:** developer instructions (prompt layer 2) name the user's folder as they type it
    (`~/Enzo`, never the full path with the account name). File tool results carry `location`
    (`~/Enzo/plan.md`).
+10. **Nothing dated after today counts as done** (§6.5: "date events by when they happened";
+    "do not record a proposed action as completed"; added 2026-12-15). `enzo.today.not_yet`
+    refuses a `happened_on` later than the user's today, in the zone their app sent with the
+    turn: in `remember`, a person's facts (`note_person`), and the evidence for a goal step or a
+    settled tracked item (`checked_evidence`). The error tells the brain to say it as a plan,
+    without the date, or to set a reminder. A date in the past is still taken as given; the
+    check catches the impossible case, not a wrong recollection. `user_today` moved to
+    `enzo.today` with it, because the memory tools cannot import the goals store (it imports
+    the memory guard).
 
 ## Known limits
 
