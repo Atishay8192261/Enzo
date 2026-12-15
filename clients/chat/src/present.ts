@@ -185,3 +185,17 @@ export function reasonOf(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
   return text.replace(/^.*?HTTP \d+: /, "");
 }
+
+/** "1 tool", "3 tools". */
+export const toolsWord = (n: number) => `${n} tool${n === 1 ? "" : "s"}`;
+
+/** What a connector offers, before the user decides (ADR 0062): reads run, changes ask first.
+ * "Notes offers 3 tools: 2 only read, 1 changes things (Enzo asks you before using it)." */
+export function offerWords(p: { label: string; tools: { changes: boolean }[] }): string {
+  const all = p.tools.length;
+  const changes = p.tools.filter((t) => t.changes).length;
+  const reads = all - changes;
+  const asks =
+    changes === 0 ? "" : ` (Enzo asks you before using ${changes === 1 ? "it" : "each"})`;
+  return `${p.label} offers ${toolsWord(all)}: ${reads} only ${reads === 1 ? "reads" : "read"}, ${changes} ${changes === 1 ? "changes" : "change"} things${asks}.`;
+}

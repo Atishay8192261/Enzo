@@ -27,6 +27,7 @@ import {
   localZone,
   type MediaClient,
   type MemoryClient,
+  offerWords,
   type PeopleClient,
   type PlaybooksClient,
   type PrivacyClient,
@@ -41,6 +42,7 @@ import {
   spendTokens,
   spendWords,
   spentChatName,
+  toolsWord,
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -1271,9 +1273,7 @@ export function parseConnector(
 
 /** What a server offers, before the user decides: reads run, changes ask first. */
 export function previewReply(p: ConnectorPreview): string {
-  const changes = p.tools.filter((t) => t.changes).length;
-  const reads = p.tools.length - changes;
-  const head = `${p.label} offers ${p.tools.length} tool${p.tools.length === 1 ? "" : "s"}: ${reads} only read, ${changes} change things (Enzo asks you before each of those).`;
+  const head = offerWords(p);
   const lines = p.tools.map((t) => `  ${t.changes ? "✎" : "·"} ${t.name}: ${t.title}`);
   return [head, ...lines, "Add it?"].join("\n");
 }
@@ -1281,7 +1281,7 @@ export function previewReply(p: ConnectorPreview): string {
 /** One server: its state, tools and where it is. */
 export function connectorLine(c: Connector): Reply {
   if (c.state === "working") {
-    return `✓ ${c.name} · ${c.tools.length} tools · ${c.where}`;
+    return `✓ ${c.name} · ${toolsWord(c.tools.length)} · ${c.where}`;
   }
   const why = c.detail ?? "checking…";
   const line = `${c.state === "checking" ? "…" : "✗"} ${c.name}: ${why}`;

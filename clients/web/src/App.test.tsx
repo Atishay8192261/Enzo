@@ -1589,7 +1589,9 @@ describe("Connectors (ADR 0062)", () => {
     fireEvent.change(key, { target: { value: "k-123" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Check" }));
     const shown = await within(panel).findByRole("region", { name: "New connector" });
-    expect(shown.textContent).toContain("1 only read, 1 change things");
+    expect(within(shown).getByText(/ offers /).textContent).toBe(
+      "Notes offers 2 tools: 1 only reads, 1 changes things (Enzo asks you before using it).",
+    );
     expect(addConnector).not.toHaveBeenCalled(); // nothing is added by looking
     expect(checkConnector).toHaveBeenCalledWith(
       { name: "notes", url: "https://n.example/mcp" },

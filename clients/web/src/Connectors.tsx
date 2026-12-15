@@ -1,4 +1,11 @@
-import { type ConnectorsClient, commandWords, readsOf, reasonOf } from "@enzo/chat";
+import {
+  type ConnectorsClient,
+  commandWords,
+  offerWords,
+  readsOf,
+  reasonOf,
+  toolsWord,
+} from "@enzo/chat";
 import type { Connector, ConnectorPreview, ConnectorSpec } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
@@ -83,7 +90,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
       setWhere("");
       setKeyGoes("");
       load();
-      return `Added ${added.label}: ${added.tools.length} tools. Anything that changes something asks you first.`;
+      return `Added ${added.label}: ${toolsWord(added.tools.length)}. Anything that changes something asks you first.`;
     });
   const cancel = () => {
     setPreview(null);
@@ -91,7 +98,6 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     setDone("Not added. Nothing was saved.");
   };
 
-  const changes = preview?.tools.filter((t) => t.changes).length ?? 0;
   return (
     <section className="settings connectors" aria-label="Connectors">
       <h2>Connectors</h2>
@@ -107,7 +113,9 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           {all.map((c) => (
             <li key={c.name}>
               <strong>{c.name}</strong> <span>{STATE[c.state]}</span>
-              {c.state === "working" && <span className="muted"> · {c.tools.length} tools</span>}
+              {c.state === "working" && (
+                <span className="muted"> · {toolsWord(c.tools.length)}</span>
+              )}
               <div className="muted">{c.where}</div>
               {c.detail && <div role="note">{c.detail}</div>}
               <div className="buttons">
@@ -146,10 +154,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
       ) : null}
       {preview ? (
         <section className="connector-preview" aria-label="New connector">
-          <p>
-            {preview.label} offers {preview.tools.length} tools: {preview.tools.length - changes}{" "}
-            only read, {changes} change things (Enzo asks you before each of those).
-          </p>
+          <p>{offerWords(preview)}</p>
           <ul>
             {preview.tools.map((t) => (
               <li key={t.name}>
