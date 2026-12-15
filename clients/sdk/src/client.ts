@@ -1803,7 +1803,7 @@ export class GatewayClient {
    * Documents/, where Enzo reads it. The name never goes in the URL.
    */
   async uploadDocument(
-    data: Blob | ArrayBuffer | Uint8Array,
+    data: Blob | ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>,
     { name, type, temporary = false }: { name: string; type?: string; temporary?: boolean },
   ): Promise<DeliveredFile> {
     const headers: Record<string, string> = {
@@ -1855,6 +1855,8 @@ export class GatewayClient {
     if (this.#token) headers.authorization = `Bearer ${this.#token}`;
     const init: RequestInit = { method, headers };
     if (body !== undefined) init.body = raw ? (body as BodyInit) : JSON.stringify(body);
+    // The fetch standard requires it for a stream body: sent as it is read (a recording).
+    if (body instanceof ReadableStream) (init as RequestInit & { duplex: "half" }).duplex = "half";
     if (signal) init.signal = signal;
     let res: Response;
     try {
