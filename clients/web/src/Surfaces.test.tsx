@@ -687,7 +687,15 @@ describe("the feed (spec §10.1)", () => {
       title: null,
       brain: null,
     }));
-    render(<App client={client({ feed, createConversation, conversation })} />);
+    // The reminder's chat holds the ask that made it.
+    const messages = async (id: string): Promise<StoredMessage[]> =>
+      id === "c-home"
+        ? [
+            { role: "user", parts: [{ type: "text", text: "Remind me to water the plants" }] },
+            { role: "assistant", parts: [{ type: "text", text: "I will." }] },
+          ]
+        : [];
+    render(<App client={client({ feed, createConversation, conversation, messages })} />);
     const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
@@ -704,10 +712,41 @@ describe("the feed (spec §10.1)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
-    console.log("DBG", createConversation.mock.calls.length, (await import("@enzo/chat")) && "");
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Half-written note"));
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+  });
+
+  it("Back never returns to a chat with nothing in it", async () => {
+    let n = 0;
+    const createConversation = vi.fn(async () => ({
+      id: `c${++n}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const feed = vi.fn(async () => feedOf([reminder]));
+    render(<App client={client({ createConversation, conversation, feed })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.change(box(), { target: { value: "Plan my week" } }); // c1 has words in it
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
+    fireEvent.click(await place(/^Feed/));
+    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
+    // One step back is the chat with words in it, not the blank one passed through.
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
+    await waitFor(() => expect(box().value).toBe("Plan my week"));
     expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
   });
 
@@ -764,6 +803,39 @@ describe("the feed (spec §10.1)", () => {
     render(<App client={client()} />);
     fireEvent.click(await place("Feed"));
     expect(await screen.findByText(/Nothing yet\. Reminders, scheduled reports/)).toBeTruthy();
+  });
+});
+
+describe("New chat and Back", () => {
+  const made = () => {
+    let n = 0;
+    return vi.fn(async () => ({
+      id: `c${++n}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+  };
+
+  it("New chat on a chat with nothing in it keeps that chat: no blank chats pile up", async () => {
+    const createConversation = made();
+    render(<App client={client({ createConversation })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await act(async () => {});
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box()); // ready to type, as a new chat would be
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    // Typed words are something: New chat then makes a chat, and Back finds the words.
+    fireEvent.change(box(), { target: { value: "half a thought" } });
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(box().value).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(box().value).toBe("half a thought"));
   });
 });
 

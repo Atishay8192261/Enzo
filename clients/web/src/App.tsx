@@ -250,8 +250,12 @@ export function App({
   // The chats the user left, newest last, so Back reaches each one and the draft left there.
   const [trail, setTrail] = useState<string[]>([]);
   const leave = (open: () => Promise<unknown>) => {
-    if (here) setTrail((left) => [...left, here]);
+    if (here && !blank) setTrail((left) => [...left, here]);
     void open();
+  };
+  const startNew = () => {
+    if (blank && !state.temporary) composer.current?.focus();
+    else leave(newChat);
   };
   const back = () => {
     const previous = trail.at(-1);
@@ -261,6 +265,16 @@ export function App({
   };
   const [imageError, setImageError] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  // A chat with nothing in it, said, typed or being recorded: New chat keeps it, and Back never
+  // returns to it.
+  const blank =
+    state.items.length === 0 &&
+    state.approvals.length === 0 &&
+    !state.draft &&
+    !text.trim() &&
+    attached.length === 0 &&
+    docs.length === 0 &&
+    !speaking;
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -551,7 +565,7 @@ export function App({
             capped={chats.length >= CHATS_MOST}
             onMore={() => setListed((n) => n + CHATS_PAGE)}
             onOpen={picked((id: string) => id !== here && leave(() => openChat(id)))}
-            onNew={picked(() => leave(newChat))}
+            onNew={picked(startNew)}
             onTemporary={picked(() => leave(() => newChat({ temporary: true })))}
             onMain={picked(openMain)}
             actions={actions}
@@ -643,12 +657,7 @@ export function App({
               </button>
             )}
             {!wide && (
-              <button
-                type="button"
-                className="ghost"
-                disabled={busy}
-                onClick={() => leave(newChat)}
-              >
+              <button type="button" className="ghost" disabled={busy} onClick={startNew}>
                 New chat
               </button>
             )}

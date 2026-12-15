@@ -1190,6 +1190,45 @@ describe("images in the web app (#53, ADR 0033)", () => {
     new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
   const seeing = BRAINS.map((b) => ({ ...b, vision: b.name === "claude-opus" }));
 
+  it("New chat makes a chat when a picture, a document or a temporary chat is open", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
+    let n = 0;
+    const createConversation = vi.fn(
+      async (_k?: unknown, _t?: unknown, _b?: unknown, temporary?: boolean) => ({
+        id: `c${++n}`,
+        kind: "main" as const,
+        title: null,
+        brain: null,
+        temporary: temporary ?? false,
+      }),
+    );
+    render(<App client={fakeClient({ createConversation, brains: async () => seeing })} />);
+    await screen.findByRole("option", { name: /claude-opus/ });
+    const file = () => screen.getByLabelText("Image or document file");
+    const newChat = () => fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    // A picture waiting to be sent is something: it stays with its chat, for Back.
+    fireEvent.change(file(), { target: { files: [png()] } });
+    await screen.findByRole("img", { name: "shot.png" });
+    newChat();
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+    // So is a document.
+    fireEvent.change(file(), {
+      target: { files: [new File(["%PDF"], "lease.pdf", { type: "application/pdf" })] },
+    });
+    await screen.findByText("lease.pdf");
+    newChat();
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(3));
+    // A blank temporary chat: New chat leaves it for an ordinary one.
+    fireEvent.click(await place("Temporary chat"));
+    await waitFor(() =>
+      expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true),
+    );
+    newChat();
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(5));
+    expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, false);
+  });
+
   it("a picked image is kept first, shown, and sent with the message by id", async () => {
     URL.createObjectURL = vi.fn(() => "blob:preview");
     URL.revokeObjectURL = vi.fn();
