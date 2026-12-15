@@ -1711,6 +1711,34 @@ describe("Connectors", () => {
       ),
     );
   });
+
+  it("cannot be kept once the removal has started", async () => {
+    const notes = {
+      name: "notes",
+      label: "Notes",
+      transport: "http" as const,
+      where: "https://notes.example/mcp",
+      has_key: true,
+      state: "working" as const,
+      detail: null,
+      tools: [],
+    };
+    let finish = () => {};
+    const removeConnector = vi.fn(() => new Promise<void>((done) => (finish = done)));
+    const panel = await openSettings(
+      client({ connectors: vi.fn(async () => [notes]), removeConnector }),
+      "Connectors",
+    );
+    fireEvent.click(await within(panel).findByRole("button", { name: "Remove notes" }));
+    const ask = within(panel).getByRole("group", { name: "Remove notes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Remove" }));
+    // The key is being deleted: "Keep" would only hide that, so it waits too.
+    await waitFor(() =>
+      expect(within(ask).getByRole("button", { name: "Keep" })).toHaveProperty("disabled", true),
+    );
+    finish();
+    await within(panel).findByRole("status");
+  });
 });
 
 describe("Settings when Enzo does not answer", () => {
