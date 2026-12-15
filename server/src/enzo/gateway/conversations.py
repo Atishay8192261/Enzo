@@ -12,6 +12,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message
+from enzo.agent.grounding import Outside, outside_of, unchecked_of_turn, unchecked_per_message
 from enzo.agent.loop import (
     ApprovalNeeded,
     SessionApproved,
@@ -298,7 +299,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             # A scheduled run, a watch, a helper's brief or helpers' reports: not the user typing.
             shown[i]["origin"] = origin
         _mark_summaries(shown, history, await s.store.compactions(conversation_id))
-        return _attach_files(shown, history, s.delivery)
+        return _attach_files(shown, history, s.delivery, outside_of(s.registry))
 
     @router.get("/{conversation_id}/usage")
     async def usage(conversation_id: uuid.UUID, s: ServiceDep) -> ConversationUsageOut:
@@ -329,7 +330,12 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
-            yield _sse(event, s.delivery, await _context_after(s, conversation_id, event))
+            yield _sse(
+                event,
+                s.delivery,
+                await _context_after(s, conversation_id, event),
+                outside_of(s.registry),
+            )
 
     @router.post(
         "/{conversation_id}/resume",
@@ -341,7 +347,12 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
         async for event in events:
-            yield _sse(event, s.delivery, await _context_after(s, conversation_id, event))
+            yield _sse(
+                event,
+                s.delivery,
+                await _context_after(s, conversation_id, event),
+                outside_of(s.registry),
+            )
 
     return router
 
@@ -452,7 +463,10 @@ def _mark_summaries(
 
 
 def _attach_files(
-    shown: list[dict[str, Any]], history: list[Message], delivery: Delivery | None
+    shown: list[dict[str, Any]],
+    history: list[Message],
+    delivery: Delivery | None,
+    outside: Outside,
 ) -> list[dict[str, Any]]:
     """Files a turn made go with its reply, as they did live (ADR 0038)."""
     if delivery is not None:
@@ -461,6 +475,9 @@ def _attach_files(
     # Cards the turn showed go with its reply the same way (spec §10.3, ADR 0042).
     for i, cards in cards_per_message(history).items():
         shown[i]["cards"] = [c.model_dump(mode="json") for c in cards]
+    # And the prices it gave that nothing Enzo read holds (spec §14, ADR 0079).
+    for i, prices in unchecked_per_message(history, outside).items():
+        shown[i]["unchecked"] = prices
     return shown
 
 
@@ -507,7 +524,10 @@ async def _context_after(
 
 
 def _sse(  # noqa: PLR0911 - one return per event kind
-    event: ServiceEvent, delivery: Delivery | None = None, context: ContextOut | None = None
+    event: ServiceEvent,
+    delivery: Delivery | None = None,
+    context: ContextOut | None = None,
+    outside: Outside = lambda _name: True,
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
@@ -575,6 +595,10 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 else [],
                 # Cards it showed (options, products, an agenda), likewise (ADR 0042).
                 "cards": [c.model_dump(mode="json") for c in cards_of_turn(o.messages)]
+                if o.stop != "approval_pending"
+                else [],
+                # Prices the reply gave that nothing Enzo read holds (spec §14, ADR 0079).
+                "unchecked": unchecked_of_turn(o.messages, outside)
                 if o.stop != "approval_pending"
                 else [],
                 # How full the chat now is, for the apps' meter (EZ-12).

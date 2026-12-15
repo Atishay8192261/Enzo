@@ -229,6 +229,8 @@ export interface ChatItem {
   files?: DeliveredFile[];
   /** For the last item of a turn: the cards it showed (options, products, an agenda; ADR 0042). */
   cards?: Card[];
+  /** For a reply: the prices it gave that nothing Enzo read holds (spec §14, ADR 0079). */
+  unchecked?: string[];
 }
 
 /** A file's size in plain words: "812 bytes", "4.2 KB", "1.3 MB". */
@@ -775,6 +777,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       const files = {
         ...(event.files?.length ? { files: event.files } : {}),
         ...(event.cards?.length ? { cards: event.cards } : {}),
+        // And the prices it gave that nothing Enzo read holds (spec §14, ADR 0079).
+        ...(event.unchecked?.length ? { unchecked: event.unchecked } : {}),
       };
       if (last && last.role !== "user")
         items[items.length - 1] = { ...last, stats: statsOf(state, event, at), ...files };
@@ -1011,6 +1015,7 @@ export function toItems(
     const files = {
       ...(m.files?.length ? { files: m.files } : {}),
       ...(m.cards?.length ? { cards: m.cards } : {}),
+      ...(m.unchecked?.length ? { unchecked: m.unchecked } : {}),
     };
     if (text || m.files?.length || m.cards?.length)
       items.push({ role: "assistant", text, ...files });

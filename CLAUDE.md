@@ -579,6 +579,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   fetch is debounced and a result for older words ignored. CLI/web fakes need `findFiles`. `withAttached` takes `{path}`.
 - Code undo (`enzo.coding.undo.ProjectChanges`): `code_tools(projects, changes=…)` is required; tests pass a folder
   under `home_tmp`. The log keys by project id and checks the folder. The project write is `_write_bytes` (keeps the mode).
+- Unchecked prices (`enzo.agent.grounding`, ADR 0079): only user messages and results of `untrusted_output` tools
+  ground a price (cards and memories echo the brain); a tool no longer registered counts as outside. `done.unchecked`
+  and stored messages' `unchecked` sit next to `files`/`cards`; `enzo ask` prints the line to stderr.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
@@ -803,4 +806,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Recordings to notes (EZ-16, ADR 0078): drop or name a recording, one card with length and cost, then a transcript
   in `Documents/Recordings` and the Library (cut at pauses into 10-minute pieces, in order; a stop keeps what was paid
   for); `save_action_items` saves tracked items and reminders from one card; `meeting-notes` playbook.
+- [x] Unchecked prices (spec §14, ADR 0079): every reply's prices (words and cards) checked in code against what Enzo
+  read in the chat and what the user wrote; any found in neither are named under the reply in both apps and `enzo ask`.
 - Then continue in the order of the spec §17 checklist.

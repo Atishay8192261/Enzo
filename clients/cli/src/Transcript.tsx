@@ -8,6 +8,7 @@ import {
   placeCitations,
   STEP_MARK,
   stepNote,
+  uncheckedWords,
   userText,
 } from "@enzo/chat";
 import type { DeliveredFile, Card as ReplyCard } from "@enzo/sdk";
@@ -122,6 +123,9 @@ export function ReplyBlock({
         inlineHookFilter={URL_SCHEMES}
       />
       {item.cards?.length ? <CardBlocks cards={item.cards} /> : null}
+      {item.unchecked?.length ? (
+        <text fg={COLOR.warn}>{`! ${uncheckedWords(item.unchecked)}`}</text>
+      ) : null}
       {item.files?.length ? <FileLines files={item.files} /> : null}
       {shown.length > 0 ? <Facts parts={shown} /> : null}
     </box>
