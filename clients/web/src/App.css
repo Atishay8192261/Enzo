@@ -1294,7 +1294,9 @@ button.google:hover:not(:disabled) {
 
 /* Scrolling to the newest message leaves room for the composer docked over the bottom. */
 .end {
-  scroll-margin-bottom: 120px;
+  /* Following the chat scrolls to the very end, past the dock under the last message, however
+     tall its signs make it (a browser stops at the end of the page). */
+  scroll-margin-bottom: 100vh;
 }
 
 .unsent {
