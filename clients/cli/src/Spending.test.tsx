@@ -41,6 +41,7 @@ const REPORT: Spending = {
       title: "Plan the trip",
       by_enzo: false,
       deleted: false,
+      temporary: false,
       spend: { ...NO_SPEND, calls: 9, cost_usd: 1.2 },
     },
     {
@@ -48,6 +49,7 @@ const REPORT: Spending = {
       title: "Price watch",
       by_enzo: true,
       deleted: false,
+      temporary: false,
       spend: { ...NO_SPEND, calls: 6, cost_usd: 0.3 },
     },
     {
@@ -55,7 +57,16 @@ const REPORT: Spending = {
       title: null,
       by_enzo: false,
       deleted: true,
+      temporary: false,
       spend: { ...NO_SPEND, calls: 1, unpriced: 1 },
+    },
+    {
+      id: "c4",
+      title: null, // the gateway never sends a temporary chat's name (ADR 0065)
+      by_enzo: false,
+      deleted: false,
+      temporary: true,
+      spend: { ...NO_SPEND, calls: 1, cost_usd: 0.05 },
     },
   ],
 };
@@ -75,6 +86,7 @@ describe("/usage (spec §13)", () => {
       "· Plan the trip · $1.20",
       "· Price watch (Enzo's own) · $0.30",
       "· A deleted chat · 1 call with no known price",
+      "· A temporary chat · $0.05",
     ])
       expect(frame).toContain(line);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;

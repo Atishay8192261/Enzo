@@ -1386,6 +1386,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           title: "Plan the trip",
           by_enzo: false,
           deleted: false,
+          temporary: false,
           spend: { ...NOTHING, calls: 2, cost_usd: 1.2 },
         },
         {
@@ -1393,6 +1394,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           title: "Price watch",
           by_enzo: true,
           deleted: false,
+          temporary: false,
           spend: { ...NOTHING, calls: 3, cost_usd: 0.3 },
         },
         {
@@ -1400,7 +1402,16 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           title: null,
           by_enzo: false,
           deleted: true,
+          temporary: false,
           spend: { ...NOTHING, calls: 1, unpriced: 1 },
+        },
+        {
+          id: "c4",
+          title: null, // the gateway never sends a temporary chat's name (ADR 0065)
+          by_enzo: false,
+          deleted: false,
+          temporary: true,
+          spend: { ...NOTHING, calls: 1, cost_usd: 0.05 },
         },
       ],
       per_day: [{ day: "2026-12-05", spend: { ...NOTHING, calls: 2, cost_usd: 0.12 } }],
@@ -1419,6 +1430,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
       "Plan the trip$1.20",
       "Price watch Enzo's own$0.30",
       "A deleted chat1 call with no known price",
+      "A temporary chat$0.05",
       "By day (last 7 days)Sat 5 Dec$0.12",
     ])
       expect(text).toContain(part);

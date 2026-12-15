@@ -73,6 +73,8 @@ class ChatSpendOut(BaseModel):
     title: str | None
     #: Deleted or in the trash: the apps say "A deleted chat", never its name.
     deleted: bool
+    #: A temporary chat (ADR 0065): the apps say "A temporary chat", never its name.
+    temporary: bool
     #: Started by Enzo on its own (a scheduled task, a watch, a helper).
     by_enzo: bool
     spend: SpendOut
@@ -144,6 +146,7 @@ def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int)
             title=cs[0].title,
             by_enzo=cs[0].by_enzo,
             deleted=cs[0].deleted,
+            temporary=cs[0].temporary,
             spend=spent(cs),
         )
         for chat, cs in per_chat.items()

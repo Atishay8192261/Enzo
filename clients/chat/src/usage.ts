@@ -1,4 +1,4 @@
-import type { ContextUse, GatewayClient, Spend, Usage } from "@enzo/sdk";
+import type { ContextUse, GatewayClient, Spend, Spending, Usage } from "@enzo/sdk";
 import type { ChatItem } from "./chat.ts";
 import { dollarWords } from "./present.ts";
 
@@ -97,6 +97,13 @@ export function contextLines(c: ContextUse): string[] {
 
 /** What Enzo spent across every chat (`GET /usage`). */
 export type SpendingClient = Pick<GatewayClient, "spending">;
+
+/** A chat in the spending view, by name: a deleted or temporary chat is never named. */
+export function spentChatName(c: Spending["top_chats"][number]): string {
+  if (c.deleted) return "A deleted chat";
+  if (c.temporary) return "A temporary chat";
+  return c.title ?? "Untitled chat";
+}
 
 /** What some calls cost, in words (`GET /usage`): "$1.20", "$0.40 · 3 calls with no known
  * price", "18 calls on your ChatGPT plan (≈$0.90 on a key)". An unknown price is never $0. */
