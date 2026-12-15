@@ -12,10 +12,10 @@ import {
   libraryOrigin,
   limitAsks,
   offerWords,
-  toolsWord,
   pageName,
   placeCitations,
   reasonOf,
+  toolsWord,
   withAttached,
 } from "./present.ts";
 
