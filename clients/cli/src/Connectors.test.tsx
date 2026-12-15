@@ -66,7 +66,7 @@ describe("/connectors (ADR 0062)", () => {
     await using s = await screen(fakeClient({ checkConnector, addConnector }));
     await enter(s, "/connectors add notes https://notes.example/mcp");
     const shown = await until(s, "Add this connector?");
-    expect(shown).toContain("Notes offers 2 tools: 1 only read, 1 change things");
+    expect(shown).toContain("Notes offers 2 tools: 1 only reads, 1 changes things");
     expect(shown).toContain("✎ add_note: Add a note.");
     expect(checkConnector).toHaveBeenCalledWith(
       { name: "notes", url: "https://notes.example/mcp" },

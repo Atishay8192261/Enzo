@@ -38,6 +38,7 @@ import {
   signInWithChatGPT,
   signInWithGoogle,
   TEMPORARY_SIGN,
+  toolsWord,
   useChat,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -769,7 +770,7 @@ export function App({
       adding.current = null;
       card.show(`Adding ${pending.label}…`);
       const added = await client.addConnector(pending.spec, pending.key, pending.reads);
-      return `Added ${added.label}: ${added.tools.length} tools. Ask Enzo to use it; anything that changes something asks you first. /connectors lists yours.`;
+      return `Added ${added.label}: ${toolsWord(added.tools.length)}. Ask Enzo to use it; anything that changes something asks you first. /connectors lists yours.`;
     },
     dropConnector: () => {
       const pending = adding.current;

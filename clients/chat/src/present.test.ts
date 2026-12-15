@@ -11,6 +11,8 @@ import {
   libraryFacts,
   libraryOrigin,
   limitAsks,
+  offerWords,
+  toolsWord,
   pageName,
   placeCitations,
   reasonOf,
@@ -170,5 +172,22 @@ describe("approval details and limits", () => {
     expect(reasonOf("offline")).toBe("offline");
     expect(dollarWords(0.053)).toBe("$0.053");
     expect(dollarWords(2)).toBe("$2.00");
+  });
+
+  it("says what a connector offers in words that agree with the numbers (ADR 0062)", () => {
+    const tools = (...changes: boolean[]) => changes.map((c) => ({ changes: c }));
+    expect(offerWords({ label: "Notes", tools: tools(false, false, true) })).toBe(
+      "Notes offers 3 tools: 2 only read, 1 changes things (Enzo asks you before using it).",
+    );
+    expect(offerWords({ label: "Notes", tools: tools(false, true) })).toBe(
+      "Notes offers 2 tools: 1 only reads, 1 changes things (Enzo asks you before using it).",
+    );
+    expect(offerWords({ label: "Shop", tools: tools(true, true) })).toBe(
+      "Shop offers 2 tools: 0 only read, 2 change things (Enzo asks you before using each).",
+    );
+    expect(offerWords({ label: "Wiki", tools: tools(false) })).toBe(
+      "Wiki offers 1 tool: 1 only reads, 0 change things.",
+    );
+    expect([toolsWord(1), toolsWord(0), toolsWord(3)]).toEqual(["1 tool", "0 tools", "3 tools"]);
   });
 });
