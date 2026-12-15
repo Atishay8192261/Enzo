@@ -77,6 +77,9 @@ class ChatSpendOut(BaseModel):
     temporary: bool
     #: Started by Enzo on its own (a scheduled task, a watch, a helper).
     by_enzo: bool
+    #: How many chats the row holds. Deleted chats are one row, and so are temporary ones:
+    #: rows that would all read alike tell the user nothing (chats deleted for good count as one).
+    chats: int = 1
     spend: SpendOut
 
 
@@ -128,11 +131,11 @@ def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int)
     dated = [(c, c.call.started_at.astimezone(tz).date()) for c in calls]
     per_day: dict[date, list[SpentCall]] = defaultdict(list)
     per_model: dict[tuple[str, str], list[SpentCall]] = defaultdict(list)
-    per_chat: dict[uuid.UUID | None, list[SpentCall]] = defaultdict(list)
+    per_chat: dict[uuid.UUID | str | None, list[SpentCall]] = defaultdict(list)
     for c, day in dated:
         per_day[day].append(c)
         per_model[(c.call.model, c.call.provider)].append(c)
-        per_chat[c.chat].append(c)
+        per_chat["deleted" if c.deleted else "temporary" if c.temporary else c.chat].append(c)
 
     def spent(of: Iterable[SpentCall]) -> SpendOut:
         return spend_of(c.call for c in of)
@@ -142,14 +145,15 @@ def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int)
     ]
     chats = [
         ChatSpendOut(
-            id=chat,
+            id=None if isinstance(key, str) else key,
             title=cs[0].title,
-            by_enzo=cs[0].by_enzo,
+            by_enzo=all(c.by_enzo for c in cs),
             deleted=cs[0].deleted,
             temporary=cs[0].temporary,
+            chats=len({c.chat for c in cs}),
             spend=spent(cs),
         )
-        for chat, cs in per_chat.items()
+        for key, cs in per_chat.items()
     ]
     return SpendingOut(
         zone=tz.key,

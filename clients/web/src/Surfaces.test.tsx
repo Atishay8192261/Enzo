@@ -1554,6 +1554,10 @@ describe("voice notes (ADR 0052)", () => {
 
 describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
   it("shows totals, models, costly chats and days in this browser's zone", async () => {
+    const complaints = vi.spyOn(console, "error");
+    onTestFinished(() => {
+      complaints.mockRestore();
+    });
     const spending = vi.fn(async () => ({
       ...NO_SPENDING,
       today: { ...NOTHING, calls: 2, cost_usd: 0.12, input_tokens: 30_000, output_tokens: 4_100 },
@@ -1580,6 +1584,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           by_enzo: false,
           deleted: false,
           temporary: false,
+          chats: 1,
           spend: { ...NOTHING, calls: 2, cost_usd: 1.2 },
         },
         {
@@ -1588,6 +1593,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           by_enzo: true,
           deleted: false,
           temporary: false,
+          chats: 1,
           spend: { ...NOTHING, calls: 3, cost_usd: 0.3 },
         },
         {
@@ -1596,15 +1602,26 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           by_enzo: false,
           deleted: true,
           temporary: false,
+          chats: 1,
           spend: { ...NOTHING, calls: 1, unpriced: 1 },
         },
         {
-          id: "c4",
+          id: null, // several chats in one row: the gateway sends no id
           title: null, // the gateway never sends a temporary chat's name (ADR 0065)
           by_enzo: false,
           deleted: false,
           temporary: true,
-          spend: { ...NOTHING, calls: 1, cost_usd: 0.05 },
+          chats: 4,
+          spend: { ...NOTHING, calls: 5, cost_usd: 0.05 },
+        },
+        {
+          id: null,
+          title: null,
+          by_enzo: false,
+          deleted: true,
+          temporary: false,
+          chats: 2,
+          spend: { ...NOTHING, calls: 2, cost_usd: 0.02 },
         },
       ],
       per_day: [{ day: "2026-12-05", spend: { ...NOTHING, calls: 2, cost_usd: 0.12 } }],
@@ -1623,11 +1640,15 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
       "Plan the trip$1.20",
       "Price watch Enzo's own$0.30",
       "A deleted chat1 call with no known price",
-      "A temporary chat$0.05",
+      "4 temporary chats$0.05",
+      "Deleted chats$0.02",
       "By day (last 7 days)Sat 5 Dec$0.12",
     ])
       expect(text).toContain(part);
     expect(spending).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    // The deleted row and the temporary row both come without an id: React must still tell
+    // them apart, or it may drop or mix them up.
+    expect(complaints).not.toHaveBeenCalled();
   });
 
   it("an empty month says so; a failure says why", async () => {

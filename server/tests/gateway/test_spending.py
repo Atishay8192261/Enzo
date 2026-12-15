@@ -122,6 +122,41 @@ def test_only_the_top_chats_are_listed() -> None:
     assert out.total.calls == TOP_CHATS + 3  # the totals count every chat
 
 
+def test_chats_never_shown_by_name_are_one_row_each() -> None:
+    def hidden(
+        chat: uuid.UUID | None, cost: str, *, temporary: bool = False, by_enzo: bool = False
+    ) -> SpentCall:
+        return SpentCall(
+            row(NOW, cost=cost, chat=chat),
+            chat,
+            None,
+            by_enzo,
+            deleted=not temporary,
+            temporary=temporary,
+        )
+
+    trip, twice = uuid.uuid4(), uuid.uuid4()
+    calls = [
+        spent(row(NOW, cost="0.06", chat=trip), "Trip"),
+        hidden(twice, "0.01", temporary=True),
+        *(hidden(uuid.uuid4(), "0.01", temporary=True) for _ in range(TOP_CHATS)),
+        hidden(twice, "0.01", temporary=True),  # two calls, still one chat
+        # A row of several chats is "Enzo's own" only when every one of them is.
+        hidden(uuid.uuid4(), "0.02", by_enzo=True),
+        hidden(None, "0.03"),
+    ]  # fmt: skip
+    out = spending(calls, NOW, BERLIN, 30)
+    # Nine rows that all read "A temporary chat" would tell the user nothing and push real
+    # chats off the list: they are one row, with how many chats it holds.
+    assert [(c.id, c.title, c.temporary, c.deleted, c.chats) for c in out.top_chats] == [
+        (None, None, True, False, TOP_CHATS + 1),
+        (trip, "Trip", False, False, 1),
+        (None, None, False, True, 2),
+    ]
+    assert out.top_chats[0].spend.calls == TOP_CHATS + 2
+    assert [c.by_enzo for c in out.top_chats] == [False, False, False]
+
+
 async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Store) -> None:
     mine = await store.create_conversation(title="Plan the trip")
     task = await store.create_conversation(title="Check the price")
@@ -170,8 +205,10 @@ async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Stor
         (passing, None, False, False, True),
     ]
     ranked = spending(got, NOW, BERLIN, 30).top_chats
-    assert {(c.id, c.deleted) for c in ranked} >= {(binned, True), (binned_too, True), (None, True)}
-    assert [(c.title, c.temporary) for c in ranked if c.id == passing] == [(None, True)]
+    # Chats never shown by name are one row each: the binned two and the one gone for good.
+    deleted = [c for c in ranked if c.deleted]
+    assert [(c.id, c.title, c.chats, c.spend.calls) for c in deleted] == [(None, None, 3, 3)]
+    assert [(c.id, c.title, c.chats) for c in ranked if c.temporary] == [(None, None, 1)]
 
 
 def test_the_window_ends_now_even_in_the_hour_clocks_repeat() -> None:

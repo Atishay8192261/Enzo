@@ -75,7 +75,7 @@ export function Spending({ client }: { client: SpendingClient }) {
           <h3>Chats that cost most</h3>
           <ul className="project-list">
             {report.top_chats.map((c) => (
-              <li key={c.id ?? "gone"} className="project">
+              <li key={c.id ?? (c.deleted ? "deleted" : "temporary")} className="project">
                 <div>
                   <strong>
                     {spentChatName(c)}

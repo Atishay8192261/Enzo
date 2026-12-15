@@ -984,13 +984,15 @@ export interface Spending {
   /** Most spent first. */
   per_model: { model: string; provider: string; spend: Spend }[];
   /** The chats that cost the most; `deleted`: gone or in the trash (never shown by name);
-   * `temporary`: a temporary chat (ADR 0065, never shown by name); `id` null: deleted for good. */
+   * `temporary`: a temporary chat (ADR 0065, never shown by name). The deleted chats are one
+   * row and the temporary ones another, `chats` saying how many it holds (`id` null). */
   top_chats: {
     id: string | null;
     title: string | null;
     by_enzo: boolean;
     deleted: boolean;
     temporary: boolean;
+    chats: number;
     spend: Spend;
   }[];
 }
