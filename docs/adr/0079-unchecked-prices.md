@@ -52,7 +52,10 @@ something people act on, so the gap is worth closing in code.
      model's words, so it is skipped like past-chat excerpts.
    - An amount may start at its point (`$.99`) and carry a scale (`$32k`, `2 million
      dollars`, `bn`). A claim is compared by its scaled value; a source counts both ways
-     (`32k` grounds 32 and 32,000), keeping the check generous.
+     (`32k` grounds 32 and 32,000), keeping the check generous. Scales match in any case
+     (`$2 Million`, `$3BN`), in ASCII only. An amount with no digits before its point
+     (`.999`) is a fraction only: three digits after a point group thousands only when digits
+     come before it (`1.299`).
    - A card's own words are claims too: its title and each item's title, detail, time, place,
      price and note. Its links and site names are not.
 

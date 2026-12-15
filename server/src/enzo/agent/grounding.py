@@ -33,8 +33,9 @@ _GROUPED = r"\d{1,3}(?:[ \u00a0\u202f']\d{3}(?!\d))+(?:[.,]\d+)?"
 #: An amount as written otherwise: digits with commas or points between them (``1,299.00``,
 #: ``1.299,00``), never a separator at its end (the full stop after "£30.").
 _AMOUNT = rf"(?:{_GROUPED}|\d(?:[\d,.]*\d)?|\.\d+)"
-#: A scale after an amount (``$32k``, ``2 million``): part of the price, in a reply and a source.
-_SCALE = r"(?:\s?(?:thousand|million|billion)|k|K|m|M|bn)\b"
+#: A scale after an amount (``$32k``, ``2 million``, ``$3BN``): part of the price, in a reply and
+#: a source, in any case (ASCII only: the Kelvin sign is no thousand).
+_SCALE = r"(?:\s?(?ai:thousand|million|billion)|(?ai:k|m|bn))\b"
 _SCALES = {"thousand": 1000, "k": 1000, "million": 10**6, "m": 10**6, "billion": 10**9, "bn": 10**9}
 PRICE = re.compile(
     rf"(?<![\w$£€¥₹])(?:{_SYMBOL}|{_CODE}\s?)\s?(?P<before>{_AMOUNT})(?P<scale_b>{_SCALE})?"
@@ -131,7 +132,9 @@ def values(amount: str) -> set[Decimal]:
     else:
         whole, _, tail = digits.partition(marks[0])
         grouped = whole + tail
-        readings = [grouped, f"{whole}.{tail}"] if len(tail) == 3 else [f"{whole}.{tail}"]
+        # Three digits after the mark may group thousands, but only after digits: ".999" is
+        # a fraction, never 999.
+        readings = [grouped, f"{whole}.{tail}"] if len(tail) == 3 and whole else [f"{whole}.{tail}"]
     out: set[Decimal] = set()
     for r in readings:
         try:
