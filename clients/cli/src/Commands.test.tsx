@@ -175,7 +175,7 @@ describe("the command palette (#35)", () => {
     await gone(s, "your ChatGPT plan pays, no key needed");
   });
 
-  it("a long label is cut at its column, never run into its description", async () => {
+  it("a long label is cut at its column with …, never run into its description", async () => {
     const choices = [{ label: "x".repeat(40), description: "what it does", value: "/x" }];
     await using s = await mount(
       <Picker title="Test" choices={choices} onPick={() => {}} onClose={() => {}} />,
@@ -183,7 +183,7 @@ describe("the command palette (#35)", () => {
       "what it does",
     );
     const row = lines(s.captureCharFrame()).find((l) => l.includes("what it does")) ?? "";
-    expect(row).toMatch(/x{20,28} +what it does/);
+    expect(row).toMatch(/x{20,27}… +what it does/);
     expect(row).not.toMatch(/x{29}/);
   });
 
