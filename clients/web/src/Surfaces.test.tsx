@@ -1669,6 +1669,58 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
   });
 });
 
+describe("Connectors", () => {
+  it("asks before removing one, since its key goes with it", async () => {
+    const notes = {
+      name: "notes",
+      label: "Notes",
+      transport: "http" as const,
+      where: "https://notes.example/mcp",
+      has_key: true,
+      state: "working" as const,
+      detail: null,
+      tools: [{ name: "search_notes", title: "Find notes.", changes: false }],
+    };
+    const files = { ...notes, name: "files", transport: "stdio" as const, has_key: false };
+    let saved = [notes, files];
+    const removeConnector = vi.fn(async (name: string) => {
+      saved = saved.filter((c) => c.name !== name);
+    });
+    const panel = await openSettings(
+      client({ connectors: vi.fn(async () => saved), removeConnector }),
+      "Connectors",
+    );
+    expect((await within(panel).findByText("notes")).closest("li")?.textContent).toContain(
+      "1 tool",
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove notes" }));
+    const ask = within(panel).getByRole("group", { name: "Remove notes?" });
+    expect(ask.textContent).toContain("Remove it and delete its key?");
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep" }));
+    expect(removeConnector).not.toHaveBeenCalled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove notes" }));
+    fireEvent.click(
+      within(within(panel).getByRole("group", { name: "Remove notes?" })).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+    expect((await within(panel).findByRole("status")).textContent).toBe(
+      "Removed notes: its tools and its key are gone.",
+    );
+    expect(removeConnector).toHaveBeenCalledWith("notes");
+    // One without a key says nothing about a key.
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove files" }));
+    const keyless = within(panel).getByRole("group", { name: "Remove files?" });
+    expect(keyless.textContent).toContain("Remove it?");
+    fireEvent.click(within(keyless).getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(within(panel).getByRole("status").textContent).toBe(
+        "Removed files: its tools are gone.",
+      ),
+    );
+  });
+});
+
 describe("Settings when Enzo does not answer", () => {
   const down = () =>
     vi.fn(async () => {

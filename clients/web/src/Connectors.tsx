@@ -51,6 +51,8 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  /** The server whose Remove was pressed: it asks first, since its key goes with it. */
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const load = useCallback(() => {
     client
@@ -118,36 +120,54 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
               )}
               <div className="muted">{c.where}</div>
               {c.detail && <div role="note">{c.detail}</div>}
-              <div className="buttons">
-                <button
-                  type="button"
-                  aria-label={`Check ${c.name} again`}
-                  disabled={busy}
-                  onClick={() =>
-                    act(async () => {
-                      const again = await client.recheckConnector(c.name);
-                      load();
-                      return again.state === "working" ? `${c.name} works.` : null;
-                    })
-                  }
-                >
-                  Check again
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Remove ${c.name}`}
-                  disabled={busy}
-                  onClick={() =>
-                    act(async () => {
-                      await client.removeConnector(c.name);
-                      load();
-                      return `Removed ${c.name}: its tools and its key are gone.`;
-                    })
-                  }
-                >
-                  Remove
-                </button>
-              </div>
+              {removing === c.name ? (
+                <fieldset className="buttons confirm" aria-label={`Remove ${c.name}?`}>
+                  <span>{c.has_key ? "Remove it and delete its key?" : "Remove it?"}</span>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={() =>
+                      act(async () => {
+                        await client.removeConnector(c.name);
+                        setRemoving(null);
+                        load();
+                        return `Removed ${c.name}: its tools${c.has_key ? " and its key" : ""} are gone.`;
+                      })
+                    }
+                  >
+                    Remove
+                  </button>
+                  <button type="button" onClick={() => setRemoving(null)}>
+                    Keep
+                  </button>
+                </fieldset>
+              ) : (
+                <div className="buttons">
+                  <button
+                    type="button"
+                    aria-label={`Check ${c.name} again`}
+                    disabled={busy}
+                    onClick={() =>
+                      act(async () => {
+                        const again = await client.recheckConnector(c.name);
+                        load();
+                        return again.state === "working" ? `${c.name} works.` : null;
+                      })
+                    }
+                  >
+                    Check again
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${c.name}`}
+                    disabled={busy}
+                    onClick={() => setRemoving(c.name)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
