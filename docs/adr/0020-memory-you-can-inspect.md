@@ -77,7 +77,9 @@
     carries `CONFLICTS`: when they disagree the other holds; ask first when acting on the wrong
     one would matter (money, other people, something that cannot be undone); forget the other
     once the user says which holds. `search_memory` results carry `outranked_by` (left out when
-    none), and its description carries the same ask-first rule (`enzo.memory.facts.ASK_FIRST`),
+    none), and its description carries the same ranking (`enzo.memory.facts.OUTRANKS`: two
+    guesses pair too, and the winner is still only a guess, never "the user's word") and the
+    same ask-first rule (`enzo.memory.facts.ASK_FIRST`),
     so a conflict the brain's own search finds is treated like one recall brought. A mark naming
     a memory cut from recall for room is dropped, and room is counted for the recall as sent, so
     a dropped mark never pushes out another memory (`fit_recall`).
