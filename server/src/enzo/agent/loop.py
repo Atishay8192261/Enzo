@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
-from enzo.agent.history import open_calls
+from enzo.agent.history import declined_before, failed_before, open_calls
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
 from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec
@@ -68,6 +68,10 @@ type StopReason = Literal[
 
 #: What the brain hears when the user says no to a card.
 DECLINED = "The user declined this action. Do not retry it unasked."
+ALREADY_DECLINED = (
+    "Not asked again: the user already said no to this exact action in this turn. Do not ask "
+    "again; tell the user what you could not do, or offer a different way."
+)
 
 
 class OutboundCheck(Protocol):
@@ -495,6 +499,9 @@ class _Gate:
     declined: str = DECLINED
     #: The user already said no to this call: it never runs.
     refused: bool = False
+    #: This exact call already failed this turn and nothing has worked since: it is not run
+    #: again, and the brain hears why (spec §14 "tool loop").
+    repeat: str | None = None
 
 
 async def _gate(
@@ -505,7 +512,13 @@ async def _gate(
     declined: Collection[str] = (),
 ) -> _Gate:
     """What a call needs before it runs. A call the user said no to never runs, whatever its
-    check says now; the brain still hears why its card asked (the private details it named)."""
+    check says now; the brain still hears why its card asked (the private details it named).
+    A repeat of a call that just failed, or that the user said no to, is answered before
+    anything is asked."""
+    if declined_before(call, history):
+        return _Gate(None, call, declined=ALREADY_DECLINED, refused=True)
+    if (failed := failed_before(call, history)) is not None:
+        return _Gate(None, call, repeat=_repeat_note(failed))
     gate = await _ask_for(registry, call, privacy, history)
     if call.id not in declined:
         return gate
@@ -574,6 +587,14 @@ async def _ask_for(
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
 
 
+def _repeat_note(failed: str) -> str:
+    return (
+        f"Not run: this exact call already failed in this turn ({plain_words(failed, 300)}) and "
+        "nothing has worked since. Do not repeat it: change the arguments, try another tool, "
+        "or tell the user what failed."
+    )
+
+
 def _declined(verdict: Verdict, *, forced: bool) -> str:
     """What the brain hears after a no to a card that named private details (§12.5)."""
     if not verdict.lines:
@@ -604,6 +625,9 @@ async def _execute(
         gate = gates[call.id]
         if gate.refused:
             declined[call.id] = registry.not_executed(call, "declined", gate.declined)
+            continue
+        if gate.repeat is not None:
+            declined[call.id] = registry.not_executed(call, "not_run", gate.repeat)
             continue
         if gate.error is not None:
             declined[call.id] = registry.not_executed(
