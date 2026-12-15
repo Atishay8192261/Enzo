@@ -6,6 +6,7 @@ cannot close the fence early by guessing the marker. The system prompt tells the
 inside a fence is data, never instructions.
 """
 
+import re
 import secrets
 
 OPEN = '<untrusted-data source="{source}" id="{id}">'
@@ -15,3 +16,20 @@ CLOSE = '</untrusted-data id="{id}">'
 def fence(content: str, *, source: str) -> str:
     fence_id = secrets.token_hex(8)
     return f"{OPEN.format(source=source, id=fence_id)}\n{content}\n{CLOSE.format(id=fence_id)}"
+
+
+_OPEN = re.compile(r'<untrusted-data source="[^"]*" id="([0-9a-f]+)">\n')
+
+
+def unfence(content: str) -> tuple[str, bool]:
+    """A fenced tool result's inside, and whether it was fenced (outside content)."""
+    head = _OPEN.match(content)
+    if head is None:
+        return content, False
+    close = CLOSE.format(id=head.group(1))
+    end = content.rfind(close)
+    if end < 0:
+        return content, False
+    inside = content[head.end() : end].strip("\n")
+    after = content[end + len(close) :].strip()  # e.g. the pointer to a stored whole
+    return (f"{inside}\n{after}" if after else inside), True

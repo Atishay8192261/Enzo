@@ -25,7 +25,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from enzo.brain.models import Message, NativePart, TextPart, ToolResult
-from enzo.compaction.summary import Summary, render, unfence
+from enzo.compaction.summary import Summary, render
+from enzo.tools.fence import unfence
 from enzo.tools.stored import IDS, TOOL_NAME, OutputStore
 
 type Shorten = Callable[[str], str]

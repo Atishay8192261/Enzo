@@ -96,6 +96,9 @@ class PastExcerpt:
 #: How recalled excerpts of earlier chats start: Enzo's own words among them, so they never
 #: count as something Enzo read (``enzo.agent.grounding``).
 PAST_HEADING = "Possibly relevant past chats, from Enzo's records"
+#: How the reports of helpers start when they ride with a message: a model's words, so they
+#: never count as something Enzo read either.
+REPORTS_HEADING = "Reports from helpers this chat handed work to."
 
 
 def render_past(excerpts: Sequence[PastExcerpt]) -> str:

@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextPart, ToolCall, ToolResult, ToolSpec
-from enzo.tools.fence import CLOSE, fence
+from enzo.tools.fence import fence, unfence
 from enzo.tools.stored import IDS, TOOL_NAME, OutputStore
 
 #: The tool that shows an image again (``enzo.images.tools``).
@@ -275,23 +275,6 @@ def _shown(
 
 
 #: ``fence``'s opening line (``enzo.tools.fence.OPEN``); a test round-trips the two.
-_OPEN = re.compile(r'<untrusted-data source="[^"]*" id="([0-9a-f]+)">\n')
-
-
-def unfence(content: str) -> tuple[str, bool]:
-    """A fenced tool result's inside, and whether it was fenced (outside content)."""
-    head = _OPEN.match(content)
-    if head is None:
-        return content, False
-    close = CLOSE.format(id=head.group(1))
-    end = content.rfind(close)
-    if end < 0:
-        return content, False
-    inside = content[head.end() : end].strip("\n")
-    after = content[end + len(close) :].strip()  # e.g. the pointer to a stored whole
-    return (f"{inside}\n{after}" if after else inside), True
-
-
 # --- corrections ----------------------------------------------------------------------------
 
 _CORRECTION = re.compile(
