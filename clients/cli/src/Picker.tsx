@@ -13,6 +13,8 @@ export interface Choice {
   muted?: boolean;
   /** Tells apart choices that run the same command (two feed items open the same chat). */
   key?: string;
+  /** Words the filter also matches, not shown: what a cut label left out. */
+  search?: string;
 }
 
 const ROWS = 12;
@@ -49,7 +51,8 @@ export function Picker({
   const { themeMode } = useRenderer();
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = choices.filter((c) => {
-    const hay = `${c.label} ${c.description ?? ""} ${c.group ?? ""}`.toLowerCase();
+    const hay =
+      `${c.label} ${c.description ?? ""} ${c.group ?? ""} ${c.search ?? ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
   const at = Math.min(selected, Math.max(0, shown.length - 1));

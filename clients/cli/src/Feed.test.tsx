@@ -1,6 +1,16 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
 import type { Feed, FeedItem, GatewayEvent } from "@enzo/sdk";
-import { CONVERSATION, enter, fakeClient, gone, press, screen, settle, until } from "./testing.tsx";
+import {
+  CONVERSATION,
+  enter,
+  fakeClient,
+  gone,
+  press,
+  screen,
+  settle,
+  type,
+  until,
+} from "./testing.tsx";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -100,6 +110,10 @@ describe("/feed in the terminal (spec §10.1)", () => {
     for (const row of rows) {
       expect(row).toContain("Reminder: Stretch your legs · in “set a goal: half ma…” · 8 min ago");
     }
+    // A word the cut left out still finds the row.
+    await type(s, "March");
+    await settle(s, 100);
+    expect(await until(s, "Reminder: Stretch your legs")).not.toContain("Nothing matches");
   });
 
   it("says so when there is nothing yet, and the bar says nothing", async () => {
