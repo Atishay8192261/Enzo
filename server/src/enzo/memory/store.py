@@ -235,13 +235,17 @@ class Memory:
     async def newer(self, facts: Sequence[Fact]) -> dict[int, int]:
         """For each of ``facts`` that a later one of them is about the same thing as: the
         latest such memory's number (spec §6.2 "reconcile conflicts, and use the latest
-        decision", §14 stale memory). Empty without the model: words alone cannot tell."""
+        decision", §14 stale memory). A memory Enzo inferred is never later than one the user
+        said. Empty without the model: words alone cannot tell."""
         if self._index is None or len(facts) < 2:
             return {}
         when = {f.id: (f.learned_at, f.id) for f in facts}
+        guessed = {f.id for f in facts if f.said_by == "inferred"}
         latest: dict[int, int] = {}
         for pair in await self._index.alike(when):
             older, later = sorted(pair, key=when.__getitem__)
+            if later in guessed and older not in guessed:
+                continue  # Enzo's guess is no correction of what the user said
             if older not in latest or when[later] > when[latest[older]]:
                 latest[older] = later
         return latest

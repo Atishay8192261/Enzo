@@ -10,6 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from enzo.memory.facts import ASK_FIRST
 from enzo.memory.store import RECALL, Fact, Kind, Memory, MemoryRefusedError, provenance
 from enzo.today import not_yet
 from enzo.tools.registry import Tool, plain_words, tool
@@ -167,7 +168,8 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             "Search your memory of the user. Try two or three phrasings when the first finds "
             "nothing; leave the query out to list the newest memories (for 'what do you "
             "remember about me?'). Each memory has a number, a source and a date (`later`: a newer "
-            "one about the same thing): when two disagree, trust the newer one and fix the other."
+            "one about the same thing): when two disagree, trust the newer one and fix the other. "
+            + ASK_FIRST
         ),
         activity=searching,
     )
