@@ -42,6 +42,7 @@ interface Connection {
   running: boolean;
   totals: Usage;
   temporary: boolean;
+  pinned: boolean;
   context: ContextUse | null;
 }
 
@@ -94,6 +95,7 @@ const FRESH: Omit<Connection, "brains"> = {
   running: false,
   totals: NO_USAGE,
   temporary: false,
+  pinned: false,
   context: null,
 };
 
@@ -136,6 +138,7 @@ async function load(
     running: conversation.running ?? false,
     totals: usage?.total ?? NO_USAGE,
     temporary: conversation.temporary ?? false,
+    pinned: conversation.pinned ?? false,
     context,
   };
 }

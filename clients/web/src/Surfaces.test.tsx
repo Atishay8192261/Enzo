@@ -23,6 +23,7 @@ import { NO_USAGE } from "@enzo/chat";
 import type {
   AgentEvent,
   Card,
+  ChatSummary,
   Conversation,
   FeedItem,
   GatewayEvent,
@@ -837,6 +838,67 @@ describe("New chat and Back", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(box().value).toBe("half a thought"));
   });
+
+  it("New chat on the main chat makes a chat, even before the main chat's first message", async () => {
+    const createConversation = made();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id === "main-chat",
+    }));
+    render(<App client={client({ createConversation, conversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await place("Main chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    // Kept open, the next message would start the main chat instead of a chat of its own.
+    fireEvent.click(await place("New chat"));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+  });
+
+  it("New chat from the phone drawer leaves the cursor in the message box", async () => {
+    render(<App client={client({ createConversation: made() })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    // The page behind the open drawer is inert: a focus call made before it closes is lost.
+    fireEvent.click(screen.getByRole("button", { name: "Chats" }));
+    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "New chat" }));
+    await act(async () => {});
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+  });
+
+  it("Back is gone when the chat it would reopen is already on screen", async () => {
+    const createConversation = made();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const travel: ChatSummary = {
+      id: "c1",
+      title: "Weekend in Lisbon",
+      brain: null,
+      created_at: new Date().toISOString(),
+      last_active: new Date().toISOString(),
+      messages: 1,
+    };
+    const conversations = vi.fn(async () => [travel]);
+    render(<App client={client({ createConversation, conversation, conversations })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.change(box(), { target: { value: "Flights first" } }); // c1 has words in it
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
+    expect(screen.getByRole("button", { name: "Back to the previous chat" })).toBeTruthy();
+    // The user goes back by the list instead: there is no chat behind this one to return to.
+    fireEvent.click(await place("Weekend in Lisbon"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
+    await waitFor(() => expect(box().value).toBe("Flights first"));
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+  });
 });
 
 describe("documents the user drops in (ADR 0042)", () => {
@@ -1631,6 +1693,25 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     await waitFor(() =>
       expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("half-typed"),
     );
+  });
+
+  it("starting an idea from a chat with nothing in it leaves no way Back to that blank chat", async () => {
+    let made = 0;
+    const createConversation = vi.fn(async () => ({
+      id: `c-${++made}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ ideas: async () => [IDEA], createConversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await place("Ideas"));
+    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(IDEA.text),
+    );
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
   });
 
   it("says why an idea was refused", async () => {
