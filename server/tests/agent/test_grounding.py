@@ -302,6 +302,18 @@ def test_a_helpers_report_is_not_something_enzo_read() -> None:
         ("About 2 million dollars.", [], ["2 million dollars"]),
         ("About $2 million.", ["2 left"], ["$2 million"]),
         ("About $2 million.", ["$2M"], []),
+        # A capitalised scale is a scale too, in a claim and in a source (#165 review).
+        ("Homes under $2 Million.", ["2 listings"], ["$2 Million"]),
+        ("Homes under $2 Million.", ["$2,000,000"], []),
+        ("About 2 Million dollars.", [], ["2 Million dollars"]),
+        ("A $3BN deal.", ["3 bidders"], ["$3BN"]),
+        ("A $3bn deal.", ["3BN"], []),
+        ("Read $32\u212a here.", ["32"], []),  # the Kelvin sign is no thousand
+        # Digits after a point with none before are a fraction, never a whole number.
+        ("It costs $.999 per kWh.", ["999 reviews"], ["$.999"]),
+        ("It costs $999.", [".999 per kWh"], ["$999"]),
+        ("It costs $1.299.", ["1299 sold"], []),
+        ("It costs $1.299.", ["1,299 sold"], []),
     ],
 )
 def test_short_and_scaled_amounts(reply: str, sources: list[str], left: list[str]) -> None:
