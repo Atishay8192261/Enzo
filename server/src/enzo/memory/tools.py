@@ -89,15 +89,16 @@ class MemoryOut(BaseModel):
     #: "you said, 20 Nov 2026, in “Trip to NYC”" or "Enzo inferred, …".
     source: str
     happened_on: date | None
-    #: A later memory found with it that is about the same thing (spec §6.2): left out when none.
-    later: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: A memory found with it about the same thing that holds over it (``Memory.outranked``,
+    #: spec §6.2): left out when none.
+    outranked_by: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class Found(BaseModel):
     memories: list[MemoryOut]
 
 
-def memory_out(fact: Fact, later: int | None = None) -> MemoryOut:
+def memory_out(fact: Fact, outranked_by: int | None = None) -> MemoryOut:
     return MemoryOut(
         id=fact.id,
         text=fact.text,
@@ -105,7 +106,7 @@ def memory_out(fact: Fact, later: int | None = None) -> MemoryOut:
         about=fact.about,
         source=provenance(fact),
         happened_on=fact.happened_on,
-        later=later,
+        outranked_by=outranked_by,
     )
 
 
@@ -167,16 +168,16 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
         description=(
             "Search your memory of the user. Try two or three phrasings when the first finds "
             "nothing; leave the query out to list the newest memories (for 'what do you "
-            "remember about me?'). Each memory has a number, a source and a date (`later`: a newer "
-            "one about the same thing): when two disagree, trust the newer one and fix the other. "
-            + ASK_FIRST
+            "remember about me?'). Each memory has a number, a source and a date. `outranked_by`: "
+            "another about the same thing that holds over it (the user's later word, or the user's "
+            "word over your guess); when they disagree, trust that one. " + ASK_FIRST
         ),
         activity=searching,
     )
     async def search_memory(p: SearchParams) -> Found:
         facts = await memory.search(p.query, p.limit) if p.query else (await memory.all())
         facts = facts[: p.limit]
-        later = await memory.newer(facts)
-        return Found(memories=[memory_out(f, later.get(f.id)) for f in facts])
+        holds = await memory.outranked(facts)
+        return Found(memories=[memory_out(f, holds.get(f.id)) for f in facts])
 
     return [remember, forget, search_memory]
