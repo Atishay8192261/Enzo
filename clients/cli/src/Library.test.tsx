@@ -194,9 +194,8 @@ describe("documents dragged onto the terminal (ADR 0042)", () => {
     await until(s, "Attached: Documents/standup.m4a");
     const [data, options] = (client.uploadDocument as ReturnType<typeof mock>).mock.calls[0] ?? [];
     expect(options).toMatchObject({ name: "standup.m4a" });
-    // Sent from the file, never read into memory first: a long recording can be gigabytes.
-    expect(data).toBeInstanceOf(Blob);
-    expect(data).not.toBeInstanceOf(Uint8Array);
-    expect((data as Blob).size).toBe(12);
+    // Streamed from the file, never read whole first: a long recording can be gigabytes, and
+    // Bun reads a whole Bun.file body at once before an HTTPS request.
+    expect(data).toBeInstanceOf(ReadableStream);
   });
 });

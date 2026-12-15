@@ -49,8 +49,8 @@ user gets notes and, if they want, saved action items. Nothing is sent and nothi
    to 2 GB. Uploads now stream to a hidden staging file of their own (`mkstemp`), so a refused or broken upload leaves
    nothing, and are then linked to the first free name (`os.link` never replaces a file). Two uploads of the same
    name at once (the web app sends each attachment at once) end up as `name` and `name (2)`, each whole. The Library
-   keeps the transcript, not the sound. The terminal sends the dragged file itself (`Bun.file`), streamed, never read
-   into memory first.
+   keeps the transcript, not the sound. The terminal streams the dragged file (`Bun.file(path).stream()`), never read
+   whole first: Bun reads a plain `Bun.file` body whole, on the terminal's thread, before an HTTPS request.
 9. **A built-in playbook, `meeting-notes`.** Transcribe, write `<name> notes.md` (Summary, Decisions, Action items with
    "not said" for a missing owner or date), offer `save_action_items`.
 
