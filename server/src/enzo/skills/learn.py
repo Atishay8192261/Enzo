@@ -122,7 +122,10 @@ class Coach:
         if self.ideas is not None:
             if any(similar(ask, words(a)) for a in await self.ideas.asks()):
                 return None  # suggested already: waiting in Ideas, started or said no to
-            days = ", ".join(f"{at:%a} {at.date().isoformat()}" for at, _ in sorted(past)[-3:])
+            # Each day once: three asks on one day read as that day, not the day three times.
+            days = ", ".join(
+                dict.fromkeys(f"{at:%a} {at.date().isoformat()}" for at, _ in sorted(past)[-3:])
+            )
             try:
                 await self.ideas.add(
                     f"Make a playbook for “{_clip(text, 60)}”",

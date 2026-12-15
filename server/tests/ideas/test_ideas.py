@@ -124,7 +124,11 @@ async def test_a_suggested_playbook_waits_in_ideas_and_is_never_suggested_twice(
     assert kept.source == "enzo"
     assert kept.text == "Make a playbook for “please tally my vorpelgrind receipts”"
     assert kept.why is not None
-    assert kept.why.startswith("You asked for this 3 times")
+    assert kept.why.startswith("You asked for this 3 times (before: ")
+    # Both earlier asks were today: the day is named once, not once per ask.
+    days = kept.why.removeprefix("You asked for this 3 times (before: ").removesuffix(").")
+    assert days.split(", ") == list(dict.fromkeys(days.split(", ")))
+    assert days.count(" ") == 1, days
     # Asked again without saving it: the suggestion is already waiting, so no new note.
     await asked(store, "please tally my vorpelgrind receipts")
     assert await c.note("tally vorpelgrind receipts again", [], "user") is None
