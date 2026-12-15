@@ -336,7 +336,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Files a turn makes go with its reply (ADR 0038): `Tool.delivers`; `enzo.agent.delivery` reads them from the transcript;
   `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
-  keys); own process group, killed at the end, on timeout or stop.
+  keys); own process group, killed at the end, on timeout or stop. Its result starts with `made` (files new or changed
+  in the Enzo folder, 1–10, kept whole when shortened); `Tool.reports_made` makes `Delivery` attach them (ADR 0038 #8).
 - Skills (ADR 0039): `enzo/skills/playbooks/*.md` (title/when header, `---`, Steps / Check before saying it is done /
   Present); a playbook without its check section fails to load.
 - Alembic options are configparser values: a URL holding `%` (the bundled server's `host=%2F…` once SQLAlchemy renders
