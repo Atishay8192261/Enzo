@@ -776,4 +776,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   desktop notification in the window (reminders still do), one "While you were away: N updates" note when it ends.
 - [x] Web Settings (ADR 0074): the Accounts panel became Settings, one tab per section (Accounts, About you,
   Connectors, Memories, Spending, Quiet hours, Images and videos, Code projects, Playbooks); only the open tab loads.
+- [x] Scriptable `enzo ask` (EZ-14, ADR 0075): one shell reply, piped input, JSON and exit codes.
+  `/conversations/last` selects the last ordinary chat. Device `cli-ask` requires individual approvals,
+  including on resume. The CLI verifies the gateway listener before sending its bearer token.
 - Then continue in the order of the spec §17 checklist.
