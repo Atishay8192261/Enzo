@@ -40,6 +40,16 @@ def _offered(relative: str) -> bool:
     return not any(p.startswith(".") for p in parts) and not secret_file(relative)
 
 
+def _leads_to_offered(path: Path, root: Path) -> bool:
+    """Where a file really is, inside ``root`` (already resolved), passes the same checks as
+    its own name: a link named ``notes/a.md`` to ``notes/.env`` is not offered."""
+    try:
+        real = path.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return False
+    return _offered(real)  # hidden parts (".git", ".enzo" too) and key files
+
+
 def enzo_files(workspace: Workspace) -> list[Found]:
     """Files in the Enzo folder the file tools accept (hidden ones and ``.enzo`` left out)."""
     root = workspace.resolve(".", folder_ok=True)
@@ -52,7 +62,7 @@ def enzo_files(workspace: Workspace) -> list[Found]:
                 continue
             try:
                 real = workspace.resolve(relative)  # a link out of the folder is refused
-                if not real.is_file():
+                if not real.is_file() or not _leads_to_offered(real, root):
                     continue
                 modified = real.stat().st_mtime
             except (FileToolError, OSError):
@@ -77,9 +87,12 @@ async def project_files(project: Project) -> list[Found]:
 
 def _checked(project: Project, files: list[str]) -> list[Found]:
     found: list[Found] = []
+    root = project.path.resolve()
     # ripgrep lists in no fixed order: sorted, the budget keeps the same files every time
     for relative in sorted(files):
         if not _offered(relative) or not kept(project.path, relative):
+            continue
+        if not _leads_to_offered(project.path / relative, root):
             continue
         try:
             modified = (project.path / relative).stat().st_mtime
