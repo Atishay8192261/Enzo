@@ -872,8 +872,11 @@ describe("New chat and Back", () => {
       kind: "main" as const,
       title: null,
       brain: null,
-      pinned: id === "main-chat",
+      pinned: id.startsWith("main-"),
     }));
+    // The second time, the main chat is a new one: the one made main was deleted.
+    let mains = 0;
+    const mainChat = vi.fn(async () => (++mains === 1 ? "main-chat" : "main-new"));
     const now = new Date().toISOString();
     const lisbon: ChatSummary = {
       id: "c-trip",
@@ -884,7 +887,7 @@ describe("New chat and Back", () => {
       messages: 2,
     };
     const conversations = vi.fn(async () => [lisbon]);
-    render(<App client={client({ createConversation, conversation, conversations })} />);
+    render(<App client={client({ createConversation, conversation, conversations, mainChat })} />);
     await screen.findByRole("region", { name: "Welcome" });
     fireEvent.click(await place("Main chat"));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
@@ -899,6 +902,11 @@ describe("New chat and Back", () => {
     await act(async () => {});
     expect(createConversation).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+    // The main chat that replaced it is main by its own word: New chat leaves it.
+    fireEvent.click(await place("Main chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-new"));
+    fireEvent.click(within(rail).getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
   });
 
   it("New chat from the phone drawer leaves the cursor in the message box", async () => {
@@ -2282,6 +2290,71 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-other"));
     fireEvent.click(await within(board).findByRole("button", { name: "Check the fares" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-task"));
+  });
+
+  it("keeps Running's links to other chats shut while this chat works, as the rail does", async () => {
+    wide(true);
+    const scheduled = vi.fn(async () => [
+      {
+        id: 2,
+        kind: "reminder" as const,
+        text: "Stretch your legs",
+        next_at: at(-1),
+        next: "Tue 15 Dec 01:02",
+        schedule: "once",
+        timezone: "UTC",
+        repeat: "once" as const,
+        ends_on: null,
+        runs: 0,
+        stop_when: null,
+        conversation_id: "c-other",
+        chat_id: null,
+      },
+    ]);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A reply that is still being written (a browser task, say): leaving would hide its Stop.
+    const send = vi.fn(async function* () {
+      await gate;
+      yield* events({ ...DONE, text: "Done." });
+    });
+    const helpers = vi.fn(async () => [
+      {
+        id: 5,
+        title: "Compare kettles",
+        status: "working" as const,
+        depth: 1,
+        chat_id: "c-helper",
+        parent_id: null,
+        conversation_id: null,
+        coordinator_id: null,
+        created_at: at(2),
+        finished_at: null,
+        steps: 3,
+        calls: 0,
+        cost_usd: null,
+        plan: false,
+        waiting: null,
+      },
+    ]);
+    render(<App client={client({ scheduled, send, helpers })} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "buy it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const board = await screen.findByRole("complementary", { name: "This chat" });
+    const link = await within(board).findByRole<HTMLButtonElement>("button", {
+      name: "Stretch your legs",
+    });
+    const helper = within(board).getByRole<HTMLButtonElement>("button", {
+      name: "Compare kettles",
+    });
+    await waitFor(() => expect(link.disabled).toBe(true));
+    expect(helper.disabled).toBe(true);
+    release();
+    expect(await screen.findByText("Done.")).toBeTruthy();
+    await waitFor(() => expect(link.disabled).toBe(false));
+    expect(helper.disabled).toBe(false);
   });
 
   it("shows on the right what waits in this chat, what runs and the files it made", async () => {
