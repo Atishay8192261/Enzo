@@ -81,7 +81,7 @@ class DraftStore:
 
     @asynccontextmanager
     async def dispatch(self, job_id: int, subject: str) -> AsyncIterator[bool]:
-        # Disabling the schedule waits for a write already in flight.
+        # Revocation waits for a transfer already in flight.
         async with self._sessions.begin() as session:
             yield await session.scalar(_allowed(job_id, subject).with_for_update()) is not None
 

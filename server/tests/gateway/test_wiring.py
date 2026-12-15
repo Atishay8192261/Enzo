@@ -320,6 +320,7 @@ async def test_the_app_registers_the_core_tools(
         "enable_watch",
         "set_daily_brief",  # it reads the user's email on its own after (ADR 0053)
         "enable_brief_drafts",
+        "disable_brief_drafts",
         "save_playbook",  # the exact file on a card, never for the session (ADR 0050)
     ]
     # Everything that sends text to a third party is checked first (§12.5, ADR 0029).

@@ -39,10 +39,10 @@ Once a daily brief is scheduled, ask Enzo to turn on Gmail drafts or type `/brie
 The approval names the Gmail account, model use, write scope and expiry. Drafting is off by
 default. Approval lasts seven days unless the user asks for a different duration, up to thirty
 days. It belongs to the active brief and the connected Google account. Replacing the brief
-turns drafting off. Use `/brief drafts off` in the terminal or ask Enzo in chat to turn drafts off.
-Existing drafts stay in Gmail.
+turns drafting off. Use `/brief drafts off` in the terminal or ask Enzo in chat and approve the
+change. Existing drafts stay in Gmail.
 
-The scheduled brief considers recent unread inbox threads, skips threads already answered by
+The scheduled brief checks up to 24 recent unread inbox threads, skips threads already answered by
 the account, and saves up to three replies. The model sees one fenced email at a time without
 tools or chat history. Enzo pins the recipient and original message itself. It checks the
 proposed text for private details and leaves flagged replies alone. The runner can only call
@@ -50,7 +50,8 @@ Gmail's draft creation endpoint for writes. It never sends mail, attaches files 
 Google scopes. The [Gmail draft API](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/create_draft)
 threads each reply using the original message ID.
 
-The brief reports confirmed drafts and connector problems. An attempt is recorded before a
+The brief reports confirmed drafts and connector problems. It checks consent again before
+sending any email content to the model or saving a draft. An attempt is recorded before a
 write so an ambiguous Gmail failure does not create another draft for the same message later.
 Drafting stops for that run if Gmail rejects the sign-in or limits requests. On-demand briefs
 stay read-only and make no model calls.

@@ -61,6 +61,10 @@ async def test_only_the_approved_brief_saves_one_reply_to_the_original_message(
             ),
             Message.assistant("Drafts on."),
             Message.assistant('{"body":"Thanks for the invitation. Let me get back to you."}'),
+            Message.assistant(
+                tool_calls=(ToolCall(id="t2", name="disable_brief_drafts", arguments_json="{}"),)
+            ),
+            Message.assistant("Drafting is still on."),
         ]
     )
     router = make_router(brain)
@@ -104,6 +108,12 @@ async def test_only_the_approved_brief_saves_one_reply_to_the_original_message(
 
     assert await drafts.prepare(job, inbox_available=True) == []
     assert len(gmail.drafts) == 1
+    events = [e async for e in await service.send(job.conversation_id, "Turn brief drafts off")]
+    (stop_card,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
+    assert await consent.allowed(job.id, subject)
+    await store.decide(job.conversation_id, stop_card.id, approved=False)
+    [e async for e in await service.resume(job.conversation_id)]
+    assert await consent.allowed(job.id, subject)
     assert await consent.disable()
     assert not await consent.allowed(job.id, subject)
     calls = list(gmail.calls)
@@ -175,7 +185,14 @@ async def test_unconfirmed_creation_is_not_retried_or_excluded_from_the_daily_li
     account = connectors.draft_account()
     assert account is not None
     await consent.set_consent(job.id, account[0], datetime.now(UTC) + timedelta(days=1))
-    gmail.threads = [{"id": str(i)} for i in range(1, 5)]
+
+    def search(args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("pageToken") == "older":
+            return {"threads": [{"id": "4"}]}
+        return {
+            "threads": [{"id": str(i)} for i in range(1, 4)],
+            "nextPageToken": "older",
+        }
 
     def thread(args: dict[str, Any]) -> dict[str, Any]:
         message = {
@@ -193,6 +210,7 @@ async def test_unconfirmed_creation_is_not_retried_or_excluded_from_the_daily_li
         return {} if mid == "1" else {**result, "threadId": mid}
 
     monkeypatch.setattr(gmail, "_get_thread", thread)
+    monkeypatch.setattr(gmail, "_search_threads", search)
     monkeypatch.setattr(gmail, "_create_draft", write)
     brain = ScriptedBrain([Message.assistant('{"body":"Thanks for the invitation."}')] * 4)
     worker = DraftReplies(
@@ -205,6 +223,38 @@ async def test_unconfirmed_creation_is_not_retried_or_excluded_from_the_daily_li
     assert len(await worker.prepare(job, inbox_available=True)) == 1
     assert [d["replyToMessageId"] for d in gmail.drafts] == ["1", "2", "3", "4"]
     assert gmail.sent == []
+
+
+async def test_disabling_during_an_inbox_read_stops_the_model_call(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = await scheduled(store, Schedule(store.engine))
+    consent = DraftStore(store.engine)
+    connectors, gmail, _ = await google(tmp_path)
+    await connectors.tools()
+    account = connectors.draft_account()
+    assert account is not None
+    subject, _ = account
+    await consent.set_consent(job.id, subject, datetime.now(UTC) + timedelta(days=1))
+    message = {**gmail.INBOX["m1"], "labelIds": ["UNREAD", "INBOX"]}
+    monkeypatch.setattr(gmail, "_get_thread", lambda _args: {"messages": [message]})
+    session = connectors.draft_session(subject)
+    call = session.call
+
+    async def read(name: str, args: dict[str, Any]) -> Any:
+        result = await call(name, args)
+        if name == "get_thread":
+            assert await consent.disable()
+        return result
+
+    monkeypatch.setattr(session, "call", read)
+    brain = ScriptedBrain([])
+    worker = DraftReplies(
+        store, consent, connectors, make_router(brain), Discretion(Rules(store.engine))
+    )
+    assert await worker.prepare(job, inbox_available=True) == []
+    assert not brain.calls
+    assert not gmail.drafts
 
 
 async def test_disabling_through_the_gateway_requires_the_user(

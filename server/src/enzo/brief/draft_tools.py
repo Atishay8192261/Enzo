@@ -74,6 +74,9 @@ def draft_tools(consent: DraftStore, google: GoogleConnectors) -> list[Tool[Any,
             "Turn Gmail reply drafts for the daily brief off when the user asks. "
             "The brief keeps running and existing Gmail drafts stay in place."
         ),
+        requires_approval=True,
+        always_asks="changes the scheduled Gmail task",
+        summary=lambda _: "Turn Gmail reply drafts off and keep your daily brief running.",
     )
     async def disable_brief_drafts(_p: _Disable) -> _Status:
         if origin_var.get() != "user":

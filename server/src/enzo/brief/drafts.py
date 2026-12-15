@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from email.utils import parseaddr
 from typing import Any
@@ -22,7 +23,8 @@ from enzo.tools.fence import fence
 from enzo.tools.registry import Outgoing
 
 MAX_DRAFTS = 3
-THREADS_CHECKED = 6
+THREADS_PER_PAGE = 6
+MAX_THREAD_PAGES = 4
 MODEL_INPUT_CHARS = 6_000
 MODEL_OUTPUT_CHARS = 1_000
 PROMPT = (
@@ -83,16 +85,9 @@ class DraftReplies:
         slots_used = 0
         try:
             gmail = self._google.draft_session(subject)
-            unread = await gmail.call(
-                "search_threads", {"query": UNREAD, "pageSize": THREADS_CHECKED}
-            )
-            threads = listed(unread, "threads", "Gmail")[:THREADS_CHECKED]
-            for item in threads:
-                if slots_used == MAX_DRAFTS or not await self._consent.allowed(job.id, subject):
+            async for thread_id in _unread_threads(gmail):
+                if not await self._consent.allowed(job.id, subject):
                     break
-                thread_id = item.get("id") if isinstance(item, dict) else None
-                if not isinstance(thread_id, str) or not thread_id:
-                    continue
                 try:
                     report = await self._draft(job, gmail, subject, email, thread_id)
                 except TimeoutError:
@@ -104,6 +99,8 @@ class DraftReplies:
                 if report:
                     reports.append(report)
                     slots_used += 1
+                    if slots_used == MAX_DRAFTS:
+                        break
         except ConnectorError as exc:
             messages = {
                 "rate_limited": "Drafts paused because Gmail limited requests.",
@@ -130,7 +127,10 @@ class DraftReplies:
             or await self._consent.attempted(subject, candidate.message_id)
         ):
             return None
-        body = await self._body(chat, candidate)
+        try:
+            body = await self._body(chat, job.id, subject, candidate)
+        except TimeoutError:
+            return "The connected model did not respond in time to draft a reply."
         if body is None:
             return None
         title = candidate.subject
@@ -139,9 +139,11 @@ class DraftReplies:
         verdict = await self._discretion.check(
             [Outgoing(title, "message"), Outgoing(body, "message")], []
         )
-        if verdict.ask or verdict.lines:
-            return None
-        if not await self._consent.reserve(job.id, subject, candidate.message_id):
+        if (
+            verdict.ask
+            or verdict.lines
+            or not await self._consent.reserve(job.id, subject, candidate.message_id)
+        ):
             return None
         async with self._consent.dispatch(job.id, subject) as enabled, asyncio.timeout(30):
             if not enabled:
@@ -165,20 +167,27 @@ class DraftReplies:
             raise ConnectorError("Gmail did not confirm the draft.")
         return f"Draft ready in Gmail · {shown(title or '(no subject)')}"
 
-    async def _body(self, chat: uuid.UUID, candidate: Candidate) -> str | None:
+    async def _body(
+        self, chat: uuid.UUID, job_id: int, subject: str, candidate: Candidate
+    ) -> str | None:
         turn_id = new_turn_id()
         try:
-            result = await self._router.chat(
-                "light",
-                [
-                    Message.system(PROMPT),
-                    Message.user(fence(f"{candidate.subject}\n\n{candidate.text}", source="Gmail")),
-                ],
-                tools=(),
-                tool_choice="none",
-                max_output_tokens=350,
-                fallback=False,
-            )
+            async with self._consent.dispatch(job_id, subject) as enabled, asyncio.timeout(30):
+                if not enabled:
+                    return None
+                result = await self._router.chat(
+                    "light",
+                    [
+                        Message.system(PROMPT),
+                        Message.user(
+                            fence(f"{candidate.subject}\n\n{candidate.text}", source="Gmail")
+                        ),
+                    ],
+                    tools=(),
+                    tool_choice="none",
+                    max_output_tokens=350,
+                    fallback=False,
+                )
         except AllBrainsFailedError as exc:
             await self._store.save_turn(
                 chat, messages=(), brain_calls=exc.attempts, turn_id=turn_id
@@ -192,6 +201,23 @@ class DraftReplies:
         except ValidationError:
             return None
         return (parsed.body or "").strip() or None
+
+
+async def _unread_threads(gmail: McpConnector) -> AsyncIterator[str]:
+    args = {"query": UNREAD, "pageSize": THREADS_PER_PAGE}
+    seen: set[str] = set()
+    for _ in range(MAX_THREAD_PAGES):
+        result = await gmail.call("search_threads", args)
+        for item in listed(result, "threads", "Gmail")[:THREADS_PER_PAGE]:
+            thread_id = item.get("id") if isinstance(item, dict) else None
+            if isinstance(thread_id, str) and thread_id and thread_id not in seen:
+                seen.add(thread_id)
+                yield thread_id
+        payload = result.payload()
+        page = payload.get("nextPageToken") if isinstance(payload, dict) else None
+        if not isinstance(page, str) or not page or page == args.get("pageToken"):
+            break
+        args = {**args, "pageToken": page}
 
 
 def _candidate(messages: list[Any], me: str) -> Candidate | None:
