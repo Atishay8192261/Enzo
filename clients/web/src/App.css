@@ -880,7 +880,8 @@ button.link {
   font-size: 13px;
   line-height: 1;
 }
-.image-warning {
+.image-warning,
+.dock > .banner {
   max-width: 46rem;
   margin: 0 auto 8px;
 }

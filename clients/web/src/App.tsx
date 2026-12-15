@@ -846,6 +846,16 @@ export function App({
             <SessionApprovals client={client} chat={state.conversationId} version={state.items} />
           )}
 
+          {state.error && state.status !== "offline" && (
+            <p className="banner error" role="alert">
+              {state.error}
+            </p>
+          )}
+          <div ref={end} className="end" />
+        </main>
+
+        <footer className="dock">
+          {/* The signs ride with the composer, so they stay on screen while the chat scrolls. */}
           {state.temporary && (
             // For as long as a temporary chat is open (ADR 0065): what it means, and the way out.
             <p className="banner" role="status">
@@ -873,15 +883,6 @@ export function App({
               </button>
             </p>
           )}
-          {state.error && state.status !== "offline" && (
-            <p className="banner error" role="alert">
-              {state.error}
-            </p>
-          )}
-          <div ref={end} className="end" />
-        </main>
-
-        <footer className="dock">
           {attached.length > 0 && (
             <ul className="attachments" aria-label="Images to send">
               {attached.map((a) => (
