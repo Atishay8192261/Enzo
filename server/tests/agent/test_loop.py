@@ -127,7 +127,7 @@ async def test_the_max_steps_report_is_plain_words_and_only_the_users_request() 
     """The report reaches the user: steps in plain words, never tool names (§10.3), and the
     request as they wrote it, without the context note or the memory that rode with it."""
     looping = [calls(call("step", "again", f"c{i}")) for i in range(2)]
-    failing = [calls(call("boom", "x", f"b{i}")) for i in range(2)]
+    failing = [calls(call("boom", f"x{i}", f"b{i}")) for i in range(2)]
     brain = ScriptedBrain([*looping, *failing])
     asked = Message(
         role="user",

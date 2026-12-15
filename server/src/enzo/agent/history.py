@@ -10,6 +10,7 @@ open, and it broke the chat for good.
   work again. The stored transcript is not rewritten.
 """
 
+import json
 from collections.abc import Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
@@ -27,6 +28,75 @@ def open_calls(messages: Sequence[Message]) -> tuple[ToolCall, ...]:
     if not messages or messages[-1].role != "assistant":
         return ()
     return messages[-1].tool_calls
+
+
+#: Failures that happen again for the same call. A timeout, a stop or a no can go another way.
+_REPEATS = frozenset({"failed", "bad_result", "invalid_arguments", "unknown_tool"})
+
+
+def failed_before(call: ToolCall, messages: Sequence[Message]) -> str | None:
+    """Why the same call (name and arguments) failed earlier in this turn, when nothing has
+    worked since: running it again would only fail again (spec §14 "tool loop"). A step that
+    worked in between (a file made, a fix applied) may change the outcome, so then it runs."""
+    turn = _this_turn(messages)
+    same = {c.id for m in turn for c in m.tool_calls if _same(c, call)}
+    why = None
+    for message in turn:
+        for part in message.parts if message.role == "tool" else ():
+            if not isinstance(part, ToolResult):
+                continue
+            if not part.is_error:
+                why = None
+            elif part.call_id in same and why is None:
+                why = _repeatable(part.content)
+    return why
+
+
+def declined_before(call: ToolCall, messages: Sequence[Message]) -> bool:
+    """The user already said no to this exact action earlier in this turn: asking again would
+    only tire them (spec §14 "approval fatigue"). A changed action still asks."""
+    turn = _this_turn(messages)
+    same = {c.id for m in turn for c in m.tool_calls if _same(c, call)}
+    return any(
+        isinstance(part, ToolResult) and part.call_id in same and _kind(part.content) == "declined"
+        for message in turn
+        if message.role == "tool"
+        for part in message.parts
+    )
+
+
+def _this_turn(messages: Sequence[Message]) -> Sequence[Message]:
+    """The messages after the user's last one."""
+    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+    return messages[start + 1 :]
+
+
+def _same(a: ToolCall, b: ToolCall) -> bool:
+    return a.name == b.name and _canonical(a.arguments_json) == _canonical(b.arguments_json)
+
+
+def _canonical(arguments: str) -> str:
+    try:
+        return json.dumps(json.loads(arguments), sort_keys=True)
+    except ValueError:
+        return arguments
+
+
+def _repeatable(content: str) -> str | None:
+    error = _error(content)
+    return error.message if error is not None and error.error in _REPEATS else None
+
+
+def _kind(content: str) -> str | None:
+    error = _error(content)
+    return error.error if error is not None else None
+
+
+def _error(content: str) -> ToolError | None:
+    try:
+        return ToolError.model_validate_json(content)
+    except ValueError:
+        return None
 
 
 def close_open_calls(messages: Sequence[Message], why: str = MOVED_ON) -> Message | None:
