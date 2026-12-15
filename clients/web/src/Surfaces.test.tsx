@@ -360,6 +360,23 @@ describe("cards (spec §10.3)", () => {
   });
 });
 
+describe("prices nothing Enzo read (ADR 0079)", () => {
+  it("are named under the reply", async () => {
+    const c = client({
+      send: () => events({ ...DONE, text: "A copper kettle is about £59.", unchecked: ["£59"] }),
+    });
+    render(<App client={c} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "kettles?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const reply = (await screen.findByText("A copper kettle is about £59.")).closest(
+      "li",
+    ) as HTMLElement;
+    expect(
+      within(reply).getByText("Not checked live: £59. Ask Enzo to check before you rely on it."),
+    ).toBeTruthy();
+  });
+});
+
 describe("citations (spec §10.3)", () => {
   it("show as sources, with punctuation before them", () => {
     const { container } = render(

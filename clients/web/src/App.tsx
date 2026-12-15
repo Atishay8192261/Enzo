@@ -33,6 +33,7 @@ import {
   STEP_MARK,
   stepLine,
   TEMPORARY_SIGN,
+  uncheckedWords,
   useChat,
   userText,
   withAttached,
@@ -917,6 +918,9 @@ export function App({
                   )}
                   {item.cards && item.cards.length > 0 && (
                     <Cards cards={item.cards} onChoose={suggest} />
+                  )}
+                  {item.unchecked && item.unchecked.length > 0 && (
+                    <p className="unchecked">{uncheckedWords(item.unchecked)}</p>
                   )}
                   {item.files && item.files.length > 0 && (
                     <Files files={item.files} client={client} />

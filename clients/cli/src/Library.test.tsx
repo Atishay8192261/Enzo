@@ -157,6 +157,15 @@ describe("cards and citations in the terminal (spec §10.3)", () => {
     expect(rows[at + 2]?.trim().replace(/^│\s*/, "")).toBe("argos.co.uk/p/1");
   });
 
+  it("names the prices nothing Enzo read under the reply (ADR 0079)", async () => {
+    const send = sender(() =>
+      events(done({ text: "A copper kettle is about £59.", unchecked: ["£59"] })),
+    );
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "kettles?");
+    await until(s, "! Not checked live: £59. Ask Enzo to check before you rely on it.");
+  });
+
   it("keeps punctuation before a citation", async () => {
     const text = "Kettles start at £30 [argos.co.uk/k](https://www.argos.co.uk/k).";
     const send = sender(() => events(done({ text })));

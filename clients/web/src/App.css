@@ -1304,6 +1304,13 @@ button.google:hover:not(:disabled) {
   font-size: 12px;
 }
 
+/* Prices nothing Enzo read holds (ADR 0079): quiet, but not missed. */
+.unchecked {
+  margin: 6px 0 0;
+  color: var(--warn);
+  font-size: 12px;
+}
+
 /* ---------- header labels: words on wide screens, a mark on phones ---------- */
 .narrow {
   display: none;

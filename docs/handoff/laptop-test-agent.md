@@ -880,3 +880,14 @@ check the colored diff at phone width.
   project.
 - Ask for an edit, change the same file yourself in an editor, then "undo that": refused, saying the file changed after
   Enzo's change. Your edit stays.
+
+### Prices Enzo did not read (ADR 0079)
+
+- With a real model and no web search, ask "how much is a Le Creuset kettle?". If the reply gives a price, a line
+  under it says "Not checked live: £… Ask Enzo to check before you rely on it." This should show in both apps and
+  again after reopening the chat.
+- Then say "check it": Enzo searches or reads a page. If the new reply quotes a price from that page, it has no line
+  under it.
+- `enzo ask "price of a Kindle Paperwhite?"` prints only the reply to stdout. If the reply carries the line, it goes
+  to stderr. `--json` has it as `unchecked`.
+- File an issue if a price Enzo plainly just read gets flagged, or if a reply's normal numbers (counts, years) do.

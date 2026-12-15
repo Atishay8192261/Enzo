@@ -141,6 +141,7 @@ async def test_a_reply_prints_and_json_says_what_happened(store: Store) -> None:
         "approvals": [],
         "plan": False,
         "files": [],
+        "unchecked": [],
     }
     assert asked.chat_id is not None
     history = await store.history(uuid.UUID(asked.chat_id))
@@ -376,3 +377,25 @@ async def test_the_command_prints_and_exits_as_scripts_expect(
         rejected = json.loads(capsys.readouterr().out)
         assert rejected["status"] == "failed"
         assert "over 100 KB" in rejected["reply"]
+
+
+async def test_prices_nothing_enzo_read_are_named_apart_from_the_reply(
+    store: Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In JSON as ``unchecked``; in text on stderr, so a pipe gets only the reply (ADR 0079)."""
+    brain = ScriptedBrain([Message.assistant("A copper kettle is about £59.")] * 2)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: True)
+    async with gateway(service(store, brain)) as url:
+
+        @contextlib.contextmanager
+        def here(_dep: object = None) -> Iterator[launcher.Gateway]:
+            yield launcher.Gateway(url, started=False)
+
+        monkeypatch.setattr(cli, "_gateway", here)
+        monkeypatch.setattr("sys.stdin", object())
+        assert await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "--json", "kettle?"]) == 0
+        assert json.loads(capsys.readouterr().out)["unchecked"] == ["£59"]
+        assert await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "kettle?"]) == 0
+        shown = capsys.readouterr()
+        assert shown.out == "A copper kettle is about £59.\n"
+        assert "Not checked live: £59. Ask Enzo to check before you rely on it." in shown.err

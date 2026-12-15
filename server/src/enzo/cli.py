@@ -794,6 +794,8 @@ def ask_once(
         print(f"Open chat {asked.chat_id} in Enzo to decide.", file=sys.stderr)
     elif asked.status != "done":
         print(f"{BAD} {asked.reply}", file=sys.stderr)
+    elif asked.unchecked:  # apart from the reply, so a pipe gets only the reply (ADR 0079)
+        print(ask.unchecked_words(asked.unchecked), file=sys.stderr)
     return ask.EXIT[asked.status]
 
 

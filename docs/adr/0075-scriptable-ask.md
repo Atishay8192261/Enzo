@@ -6,7 +6,8 @@
 Scripts and other agents can ask Enzo one question from the shell. The command uses the regular
 gateway and stores the turn in a normal chat. It writes the finished reply to stdout. With `--json`,
 stdout holds a single object with `reply`, `chat_id`, `model`, `cost_usd`, `status`,
-`approvals`, `plan`, and `files`. `plan: true` means at least one
+`approvals`, `plan`, `files`, and `unchecked` (prices nothing Enzo read; ADR 0079, also printed to
+stderr in text mode). `plan: true` means at least one
 model call used a ChatGPT subscription. `cost_usd` only covers metered calls. Gateway startup
 messages go to stderr. Output before a chat opens has a null `chat_id`.
 

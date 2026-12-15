@@ -826,6 +826,8 @@ export interface StoredMessage {
   files?: DeliveredFile[];
   /** Cards the turn showed, on its reply (ADR 0042). */
   cards?: Card[];
+  /** Prices the reply gave that nothing Enzo read holds, on its reply (ADR 0079). */
+  unchecked?: string[];
 }
 
 /** One thing Enzo did on its own, in the chat it arrived in (spec §10.1). */

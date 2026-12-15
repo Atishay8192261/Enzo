@@ -81,6 +81,17 @@ describe("toAgentEvent", () => {
     }
   });
 
+  it("carries the prices nothing Enzo read, as plain words (ADR 0079)", () => {
+    const base =
+      '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
+    expect(toAgentEvent("done", `{${base},"unchecked":["£59"]}`)).toMatchObject({
+      unchecked: ["£59"],
+    });
+    for (const bad of ['"unchecked":"£59"', '"unchecked":[59]', '"unchecked":[{"p":1}]']) {
+      expect(() => toAgentEvent("done", `{${base},${bad}}`)).toThrow("malformed done event");
+    }
+  });
+
   it("carries how full the chat now is, or null, never a malformed figure (EZ-12)", () => {
     const base =
       '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';

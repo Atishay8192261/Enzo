@@ -90,6 +90,16 @@ export function cardLines(card: Card): CardLine[] {
 }
 
 /** What picking an option says, put in the composer for the user to send. */
+/**
+ * The line under a reply whose prices nothing Enzo read holds (spec §14, ADR 0079): the brain
+ * may have recalled them, and a price is acted on.
+ */
+export function uncheckedWords(prices: readonly string[]): string {
+  return `Not checked live: ${prices.join(", ")}. Ask Enzo to check before you rely on ${
+    prices.length === 1 ? "it" : "them"
+  }.`;
+}
+
 export function choiceText(card: Card, index: number): string {
   const item = card.items[index];
   return item ? `I'll go with ${index + 1}: ${item.title}` : "";
