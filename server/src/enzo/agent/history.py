@@ -37,11 +37,15 @@ type Same = Callable[[ToolCall], bool]
 _REPEATS = frozenset({"failed", "bad_result", "invalid_arguments", "unknown_tool"})
 
 
-def failed_before(call: ToolCall, messages: Sequence[Message]) -> str | None:
+def failed_before(
+    call: ToolCall, messages: Sequence[Message], *, offered: bool = False
+) -> str | None:
     """Why the same call (name and arguments) failed earlier in this turn, when nothing has
     worked since: running it again would only fail again (spec §14 "tool loop"). A step that
     worked in between (a file made, a fix applied) may change the outcome, so then it runs.
-    Calls from one reply run together, so a sibling that worked is not a step in between."""
+    Calls from one reply run together, so a sibling that worked is not a step in between.
+    ``offered``: the tool is offered now, so an earlier "no such tool" (its toolbox was not
+    loaded yet) is not a failure to repeat: calling it again is what that answer asked for."""
     turn = _this_turn(messages)
     same = {c.id for m in turn for c in m.tool_calls if _same(c, call)}
     why = None
@@ -53,6 +57,8 @@ def failed_before(call: ToolCall, messages: Sequence[Message]) -> str | None:
             why = None
         for result in results:
             if result.is_error and result.call_id in same and why is None:
+                if offered and _kind(result.content) == "unknown_tool":
+                    continue
                 why = _repeatable(result.content)
     return why
 

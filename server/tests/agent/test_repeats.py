@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from enzo.agent.loop import ApprovalNeeded, ToolFinished
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
-from enzo.tools import Prepared, ToolRegistry, tool
+from enzo.tools import Prepared, Tool, ToolRegistry, tool
 from tests.agent import tools as t
 from tests.agent.test_loop import call, calls, results, run
 from tests.agent.tools import Args, Out
@@ -186,6 +186,39 @@ async def test_the_same_action_in_another_spelling_is_not_asked_again() -> None:
     events, paused = await run(ScriptedBrain([calls(limit("5", "l1"))]), registry)
     (asked,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
     brain = ScriptedBrain([calls(limit("5.0", "l2")), Message.assistant("left it")])
+    events, _ = await run(brain, registry, list(paused.messages), decisions={asked.id: False})
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]
+
+
+async def test_the_same_action_with_its_fields_in_another_order_is_not_asked_again() -> None:
+    """A connector's tool keeps the fields in the order the brain sent them (Devin on #163)."""
+
+    async def comment(_args: BaseModel) -> Out:
+        return Out(value="posted")
+
+    schema = {
+        "type": "object",
+        "properties": {"issue": {"type": "integer"}, "body": {"type": "string"}},
+    }
+    tool_ = Tool(
+        name="github_comment",
+        description="GitHub: comment on an issue",
+        params=BaseModel,
+        returns=Out,
+        handler=comment,
+        requires_approval=True,
+        schema=schema,
+    )
+
+    def posting(arguments: str, cid: str) -> ToolCall:
+        return ToolCall(id=cid, name="github_comment", arguments_json=arguments)
+
+    registry = ToolRegistry([tool_])
+    first = posting('{"issue": 42, "body": "Thanks!"}', "g1")
+    events, paused = await run(ScriptedBrain([calls(first)]), registry)
+    (asked,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
+    again = posting('{"body": "Thanks!", "issue": 42}', "g2")
+    brain = ScriptedBrain([calls(again), Message.assistant("left it")])
     events, _ = await run(brain, registry, list(paused.messages), decisions={asked.id: False})
     assert not [e for e in events if isinstance(e, ApprovalNeeded)]
 

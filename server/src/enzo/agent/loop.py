@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import json
 import logging
 from collections import Counter
 from collections.abc import (
@@ -517,7 +518,8 @@ async def _gate(
     anything is asked."""
     if _declined_again(registry, call, history):
         return _Gate(None, call, declined=ALREADY_DECLINED, refused=True)
-    if (failed := failed_before(call, history)) is not None:
+    offered = registry.get(call.name) is not None
+    if (failed := failed_before(call, history, offered=offered)) is not None:
         return _Gate(None, call, repeat=_repeat_note(failed))
     gate = await _ask_for(registry, call, privacy, history)
     if call.id not in declined:
@@ -601,7 +603,8 @@ def _declined_again(registry: ToolRegistry, call: ToolCall, history: Sequence[Me
 def _action(registry: ToolRegistry, call: ToolCall) -> str:
     checked = registry.validate(call)
     if isinstance(checked, ValidatedCall):
-        return f"{call.name}:{checked.args.model_dump_json()}"
+        # Sorted: a connector's tool keeps fields in the order the brain sent them.
+        return f"{call.name}:{json.dumps(checked.args.model_dump(mode='json'), sort_keys=True)}"
     return f"{call.name}:{call.arguments_json}"
 
 
