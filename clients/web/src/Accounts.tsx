@@ -65,6 +65,8 @@ export function Accounts({
 }) {
   const [rows, setRows] = useState<ProviderConnection[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  /** The account whose Disconnect or Sign out was pressed: it asks first. */
+  const [leaving, setLeaving] = useState<string | null>(null);
   /** Why the list of accounts could not be read: said, never an endless "Loading". */
   const [unread, setUnread] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -201,17 +203,35 @@ export function Accounts({
                   >
                     Check
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() =>
-                      void run(c.provider, async () => {
-                        return signedOut(c.provider, await client.disconnect(c.provider));
-                      })
-                    }
-                  >
-                    {c.method === "chatgpt" || c.method === "google" ? "Sign out" : "Disconnect"}
-                  </button>
+                  {leaving === c.provider ? (
+                    <span className="confirm" role="group" aria-label={leaveQuestion(c)}>
+                      <span>{leaveQuestion(c)}</span>{" "}
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setLeaving(null);
+                          void run(c.provider, async () => {
+                            return signedOut(c.provider, await client.disconnect(c.provider));
+                          });
+                        }}
+                      >
+                        {leaveVerb(c)}
+                      </button>
+                      <button type="button" onClick={() => setLeaving(null)}>
+                        Keep
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => setLeaving(c.provider)}
+                    >
+                      {leaveVerb(c)}
+                    </button>
+                  )}
                 </span>
               ) : c.methods.includes("google") ? (
                 <>
@@ -265,6 +285,17 @@ export function Accounts({
       )}
     </section>
   );
+}
+
+/** A sign-in is signed out of; a key is disconnected. */
+const leaveVerb = (c: ProviderConnection) =>
+  c.method === "chatgpt" || c.method === "google" ? "Sign out" : "Disconnect";
+
+/** What the confirm asks: "Sign out of ChatGPT?", "Disconnect Anthropic?". */
+function leaveQuestion(c: ProviderConnection): string {
+  if (c.method === "chatgpt") return "Sign out of ChatGPT?";
+  if (c.method === "google") return "Sign out of Google?";
+  return `Disconnect ${named(c.provider)}?`;
 }
 
 /** Who ends a sign-in, and where the user can end it by hand when that was not confirmed. */
