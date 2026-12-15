@@ -53,6 +53,7 @@ class Asked:
     #: The approval cards waiting in the apps (their summaries).
     approvals: list[str] = field(default_factory=list)
     plan: bool = False
+    files: list[dict[str, Any]] = field(default_factory=list)
 
     def json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -123,6 +124,7 @@ def ask(
                         status=status,
                         approvals=approvals,
                         plan=data.get("plan") is True,
+                        files=data.get("files") or [],
                     )
         except KeyboardInterrupt:
             with contextlib.suppress(httpx2.HTTPError):
