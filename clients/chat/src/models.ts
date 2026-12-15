@@ -21,6 +21,7 @@ export function describeCatalog(brains: Brain[], current: string | null): string
       lines.push(`${mark} ${star} ${b.name} (${b.model})${cost}${state}`);
     }
   }
+  if (brains.some((b) => b.recommended)) lines.push("★ Enzo's pick for each account in that tier");
   lines.push("Choose: /model <name>, /model <fast|balanced|powerful>, or /model auto");
   return lines.join("\n");
 }

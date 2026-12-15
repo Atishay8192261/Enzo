@@ -31,8 +31,11 @@ describe("model catalog", () => {
       "powerful (hardest tasks):",
       "› ★ opus (opus-model)",
       "    grok (grok-model) · cost unknown · needs /login xai",
+      "★ Enzo's pick for each account in that tier",
       "Choose: /model <name>, /model <fast|balanced|powerful>, or /model auto",
     ]);
+    // With no pick in the list, no line explains the star.
+    expect(describeCatalog(BRAINS.slice(2), null)).not.toContain("★");
   });
 
   it("describes auto, tiers and models", () => {
