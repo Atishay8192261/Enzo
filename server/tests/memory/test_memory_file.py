@@ -178,7 +178,7 @@ async def test_a_line_that_looks_like_a_secret_is_not_saved_and_the_user_is_told
     assert texts(await memory.all()) == ["Banks with a credit union."]  # the old one stays
     assert memory.file is not None
     text = memory.file.read_text()
-    assert "4321" not in text
+    assert "PIN: 4321" not in text  # its words: the timestamp can hold 4321
     assert "hunter2" not in text
     assert "## Not saved" in text
     assert "a line you changed under Other facts was not saved" in text
@@ -429,7 +429,7 @@ async def test_unread_lines_are_kept_but_never_a_secret_and_notes_stay_until_del
     await memory.read_edits()
     text = memory.file.read_text()
     assert "taken out of the file" in text
-    assert "4321" not in text
+    assert "PIN is 4321" not in text  # its words: the timestamp can hold 4321
     lines = memory.file.read_text().splitlines()
     memory.file.write_text("\n".join(x for x in lines if "taken out" not in x) + "\n")
     await memory.read_edits()

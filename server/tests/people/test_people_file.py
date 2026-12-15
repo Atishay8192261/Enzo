@@ -156,7 +156,8 @@ async def test_secrets_typed_into_the_file_are_never_kept(people: People) -> Non
     assert edits.added == 0
     assert any("was not saved: it looks like a password or code" in n for n in edits.notes)
     again = body(people)
-    assert "4471" not in again  # taken out of the file too
+    # The secret's words, not its digits: the file's timestamp can hold "4471" by chance.
+    assert "pin is 4471" not in again  # taken out of the file too
     assert "was not saved" in again  # with a dated note in "Not saved"
 
 
