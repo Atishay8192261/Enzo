@@ -1,13 +1,17 @@
 """``@`` file references: what a message may name (EZ-08, ADR 0076)."""
 
 import subprocess
+import threading
 from pathlib import Path
 
 import httpx2
+import pytest
 from pydantic import SecretStr
 
+from enzo import references
 from enzo.brain.fake import ScriptedBrain
 from enzo.coding import Project
+from enzo.coding.search import kept
 from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.references import Found, rank, search
@@ -80,6 +84,26 @@ async def test_a_moved_project_offers_nothing_and_breaks_nothing(tmp_path: Path)
     gone = Project(id=2, name="gone", path=tmp_path / "nowhere")
     found = await search("plan", Workspace(folder), [gone])
     assert {f.path for f in found} == {"Documents/plan.docx", "notes/plan.md"}
+
+
+async def test_a_big_project_is_checked_off_the_event_loop_and_only_up_to_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = project(tmp_path)
+    plant(app.path, *(f"src/mod{i}.py" for i in range(30)))
+    checked: list[bool] = []
+
+    def watched(root: Path, relative: str) -> bool:
+        checked.append(threading.current_thread() is threading.main_thread())
+        return kept(root, relative)
+
+    monkeypatch.setattr(references, "kept", watched)
+    monkeypatch.setattr(references, "MAX_LISTED", 5)
+    found = await references.project_files(app)
+    assert len(found) == 5
+    assert checked
+    assert not any(checked)  # never on the gateway's loop (Devin, #154)
+    assert len(checked) <= 6  # stops at the budget, not after every file
 
 
 def test_the_best_match_comes_first_then_the_newest() -> None:
