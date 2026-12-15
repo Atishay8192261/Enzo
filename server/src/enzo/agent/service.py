@@ -400,6 +400,8 @@ class ConversationService:
         # recalled (spec §11.2, §11.3), and the brain hears what was not saved, to tell them.
         edits = await self.memory.read_edits() if self.memory else None
         recalled = await self.memory.recall(text) if self.memory else []
+        # A recalled memory with a later one about the same thing says so (spec §6.2, §14).
+        later = await self.memory.newer(recalled) if self.memory else {}
         past = await self._past_chats(text, conversation_id)
         documents = await self._documents(text)
         # The people this message names come with it too (People.md edits read first), within
@@ -409,7 +411,7 @@ class ConversationService:
         people_edits, named = await self._people(text, origin, plan)
         people_block = people_note(named, int(budget * SHARE)) if named else None
         memory, past = fit_recall(
-            [_snippet(f) for f in recalled],
+            [_snippet(f, later.get(f.id)) for f in recalled],
             past,
             budget - (text_tokens(people_block) if people_block else 0),
         )
@@ -926,7 +928,7 @@ def edits_note(edits: FileEdits) -> str:
     return note
 
 
-def _snippet(fact: Fact) -> MemorySnippet:
+def _snippet(fact: Fact, newer: int | None = None) -> MemorySnippet:
     if fact.edited_by_hand:
         who = "the user edited it by hand in Memory.md"
     elif fact.imported_from:  # ADR 0064
@@ -935,7 +937,7 @@ def _snippet(fact: Fact) -> MemorySnippet:
         who = "the user said it" if fact.said_by == "user" else "Enzo inferred it"
     where = f" in “{fact.chat}”" if fact.chat else ""
     text = f"{fact.about}: {fact.text}" if fact.about else fact.text
-    return MemorySnippet(text, f"{who}{where}", fact.learned_at.date(), fact.id)
+    return MemorySnippet(text, f"{who}{where}", fact.learned_at.date(), fact.id, newer)
 
 
 _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")

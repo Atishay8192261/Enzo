@@ -54,6 +54,9 @@ class Tuning:
     #: Recall keeps only hits this close to the best one: a clearly weaker neighbour is a
     #: similar-but-different topic (spec §6.3 "does not confuse them").
     margin: float
+    #: Two memories this close to each other (memory to memory, not a question) are about the
+    #: same thing: if they disagree, the newer is the user's latest word (spec §6.2, §14).
+    same_subject: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +120,11 @@ MINILM = ModelSpec(
     # their note (median 0.42), unrelated ones at most 0.34 (median 0.17); a question to the
     # whole turn it is about 0.38-0.48, unrelated ones at most 0.30. Confusable neighbours sat
     # 0.19-0.59 below the right note.
-    tuning=Tuning(memory_floor=0.30, chat_floor=0.35, search_floor=0.20, margin=0.15),
+    # same_subject: 11 of 12 changed facts scored 0.54-0.92, 12 unrelated pairs 0.11-0.35
+    # (``tests/semantic/same_subject.json``, read 2026-12-15).
+    tuning=Tuning(
+        memory_floor=0.30, chat_floor=0.35, search_floor=0.20, margin=0.15, same_subject=0.50
+    ),
 )
 
 

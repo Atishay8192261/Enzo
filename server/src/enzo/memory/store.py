@@ -232,6 +232,20 @@ class Memory:
             log.info("memory.recalled", extra={"memories": [f.id for f in facts]})
         return facts
 
+    async def newer(self, facts: Sequence[Fact]) -> dict[int, int]:
+        """For each of ``facts`` that a later one of them is about the same thing as: the
+        latest such memory's number (spec §6.2 "reconcile conflicts, and use the latest
+        decision", §14 stale memory). Empty without the model: words alone cannot tell."""
+        if self._index is None or len(facts) < 2:
+            return {}
+        when = {f.id: (f.learned_at, f.id) for f in facts}
+        latest: dict[int, int] = {}
+        for pair in await self._index.alike(when):
+            older, later = sorted(pair, key=when.__getitem__)
+            if older not in latest or when[later] > when[latest[older]]:
+                latest[older] = later
+        return latest
+
     async def read_edits(self) -> FileEdits | None:
         """Read back what the user changed in Memory.md by hand since Enzo last looked.
 
