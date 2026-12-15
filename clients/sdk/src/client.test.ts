@@ -225,7 +225,8 @@ describe("GatewayClient", () => {
     await client.uploadDocument(stream, { name: "call.m4a" });
     expect(seen[0]?.init.body).toBe(stream);
     // The fetch standard requires it for a stream body (browsers refuse one without it).
-    expect((seen[0]?.init as RequestInit & { duplex?: string }).duplex).toBe("half");
+    const init: (RequestInit & { duplex?: string }) | undefined = seen[0]?.init;
+    expect(init?.duplex).toBe("half");
   });
 
   it("reports HTTP errors with the server's reason before any streaming", async () => {
