@@ -172,7 +172,13 @@ export type FilesClient = Pick<GatewayClient, "file">;
 /** The Library (spec §10.2, ADR 0042): what the user keeps, and documents they drop in. */
 export type LibraryClient = Pick<
   GatewayClient,
-  "library" | "keepInLibrary" | "libraryText" | "removeFromLibrary" | "uploadDocument" | "file"
+  | "library"
+  | "keepInLibrary"
+  | "libraryText"
+  | "removeFromLibrary"
+  | "uploadDocument"
+  | "file"
+  | "findFiles"
 >;
 
 /** Things to do some day: the user's own and Enzo's suggestions (ADR 0059). */

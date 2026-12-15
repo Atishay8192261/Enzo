@@ -100,7 +100,7 @@ Effort:
 | EZ-05 | Quiet hours: notices wait in the Feed overnight (**done**, ADR 0071) | P1 | M | server + apps | No |
 | EZ-06 | Deep research: cited report saved as a document (**done**, ADR 0066) | P1 | M | workflows | No |
 | EZ-07 | Import memory from ChatGPT, Claude, Gemini (each one approved): done, ADR 0064 | P1 | M | server + apps | No |
-| EZ-08 | `@` file references in the input | P2 | M | apps + server | No |
+| EZ-08 | `@` file references in the input (**done**, ADR 0076) | P2 | M | apps + server | No |
 | EZ-09 | Temporary chat (no memory, no recall, removed later) (**done**, ADR 0065: 7 days) | P2 | M | server + apps | Yes: keep how long |
 | EZ-10 | Search your chats (`/chats words`, web search box) (**done**, ADR 0070) | P2 | S | server + apps | No |
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects (**done**, ADR 0041 #6) | P2 | S | server | No |

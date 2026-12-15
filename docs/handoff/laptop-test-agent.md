@@ -860,3 +860,13 @@ check the colored diff at phone width.
 - Web: **Export** in the top bar downloads the same file and says where it was saved. A `/temp` chat's export is not
   in the Library.
 
+
+### `@` file references (ADR 0076)
+
+- With a file `~/Enzo/Documents/plan.docx` and a granted code project: type `summarize @pl` in the terminal. A list
+  shows `@Documents/plan.docx` ("Enzo folder") and project files with "plan" in the name (the project's name beside
+  them). Enter puts `@Documents/plan.docx ` in the box; Enter again sends, and Enzo reads that file.
+- `@.env`, `@.git`, `@.enzo`, `@credentials`: nothing is listed, even when such files exist.
+- `ping ada@example.com` and `@nothingmatches`: no list; the message is sent as typed.
+- Web: the same in the message box (click a row, or Tab/Enter). Pick a file, then delete it from the text before
+  sending: no "Attached" line is added. File an issue if a large project makes typing slow.

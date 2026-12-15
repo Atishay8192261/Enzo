@@ -2,6 +2,7 @@ import {
   type AboutClient,
   type AccountsClient,
   type ApprovalsClient,
+  atWord,
   browserSign,
   CHATGPT_USAGE_URL,
   type ChatClient,
@@ -11,6 +12,7 @@ import {
   type ContextClient,
   type ConversationMemory,
   canSeeImages,
+  chooseFile,
   computerSign,
   type FeedClient,
   type FilesClient,
@@ -26,6 +28,7 @@ import {
   type ProjectsClient,
   type QuietClient,
   reasonOf,
+  referenced,
   type SpendingClient,
   STEP_MARK,
   stepLine,
@@ -34,7 +37,7 @@ import {
   userText,
   withAttached,
 } from "@enzo/chat";
-import type { DeliveredFile, ImageSource, Playbook, UploadedImage } from "@enzo/sdk";
+import type { DeliveredFile, FoundFile, ImageSource, Playbook, UploadedImage } from "@enzo/sdk";
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -458,12 +461,15 @@ export function App({
     e?.preventDefault();
     const ids = attached.flatMap((a) => (a.image ? [a.image.id] : []));
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
-    // Documents the user dropped in are named at the end, for Enzo to read (ADR 0042).
-    const value = withAttached(text.trim(), files);
+    // Documents the user dropped in, and files chosen after "@" the message still names, are
+    // named at the end, for Enzo to read (ADR 0042, ADR 0076).
+    const named = referenced(text, chosen.current).map((path) => ({ path }));
+    const value = withAttached(text.trim(), [...files, ...named]);
     // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
     const waits = state.status === "streaming";
     if ((!value && ids.length === 0) || (busy && !waits) || uploading) return;
     setText("");
+    chosen.current = [];
     for (const a of attached) URL.revokeObjectURL(a.preview);
     setAttached([]);
     setDocs([]);
@@ -485,6 +491,31 @@ export function App({
     : [];
   const pickPlaybook = (name: string) => {
     setText(`/${name} `);
+    composer.current?.focus();
+  };
+
+  // "@words" lists files in the Enzo folder and code projects to name (EZ-08, ADR 0076).
+  const chosen = useRef<string[]>([]);
+  const [found, setFound] = useState<{ q: string; files: FoundFile[] }>({ q: "", files: [] });
+  const at = atWord(text);
+  useEffect(() => {
+    if (at === null) return;
+    let current = true;
+    const wait = setTimeout(() => {
+      client.findFiles(at).then(
+        (files) => current && setFound({ q: at, files }),
+        () => current && setFound({ q: at, files: [] }), // no list is no harm: "@" stays text
+      );
+    }, 120);
+    return () => {
+      current = false;
+      clearTimeout(wait);
+    };
+  }, [at, client]);
+  const matches = at !== null && found.q === at ? found.files : [];
+  const pickFile = (path: string) => {
+    chosen.current.push(path);
+    setText((before) => chooseFile(before, path));
     composer.current?.focus();
   };
 
@@ -556,6 +587,12 @@ export function App({
     if (e.key === "Tab" && first) {
       e.preventDefault(); // completes the playbook's name
       return pickPlaybook(first.name);
+    }
+    const [file] = matches;
+    const enter = e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
+    if ((e.key === "Tab" || enter) && file) {
+      e.preventDefault(); // names the first file found; Enter sends once the list is gone
+      return pickFile(file.path);
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
   };
@@ -1013,6 +1050,17 @@ export function App({
               ))}
             </ul>
           )}
+          {matches.length > 0 && (
+            <ul className="commands" aria-label="Files">
+              {matches.map((f) => (
+                <li key={f.path}>
+                  <button type="button" className="ghost" onClick={() => pickFile(f.path)}>
+                    <strong>@{f.path}</strong> <span>{f.where}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {queued && (
             <div className="waiting" role="status">
               <span>
@@ -1087,7 +1135,7 @@ export function App({
                   : busy
                     ? "Enzo is working…"
                     : roomy
-                      ? "Message Enzo, or / for your playbooks"
+                      ? "Message Enzo, / for playbooks, @ for files"
                       : "Message Enzo"
               }
               onChange={(e) => setText(e.target.value)}

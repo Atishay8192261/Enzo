@@ -570,6 +570,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   that depends on aliases builds its own database and points `zoneinfo.reset_tzpath` at it (`tests/test_quiet.py` `zones`).
 - pty journeys: read all output after a pause (loop `select` until quiet), or the screen copy lags behind a spinner; and
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
+- `@` files (`enzo.references`, ADR 0076): only paths chosen from the list are attached (`@enzo/chat` `referenced`); a
+  fetch is debounced and a result for older words ignored. CLI/web fakes need `findFiles`. `withAttached` takes `{path}`.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
@@ -787,4 +789,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Scriptable `enzo ask` (EZ-14, ADR 0075): one shell reply, piped input, JSON and exit codes.
   `/conversations/last` selects the last ordinary chat. Device `cli-ask` requires individual approvals,
   including on resume. The CLI verifies the gateway listener before sending its bearer token.
+- [x] `@` file references (EZ-08, ADR 0076): typing `@pl` in either app lists files in the Enzo folder and granted
+  projects (`GET /files?q=`, never hidden, secret or outside files); a chosen one rides as "Attached: <path>".
 - Then continue in the order of the spec §17 checklist.
