@@ -508,7 +508,8 @@ class Workspace:
         changes: builtins.list[FileChange] = []
         undone: set[str] = set()
         try:
-            lines = journal.read_text(encoding="utf-8").splitlines()
+            # Bytes: a line cut inside a character is skipped like any damaged line.
+            lines = journal.read_bytes().splitlines()
         except FileNotFoundError:
             return changes, undone
         for line in lines:

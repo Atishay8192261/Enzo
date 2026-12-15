@@ -96,8 +96,7 @@ async def test_an_edit_is_undone_byte_for_byte_and_nothing_else_lands_in_the_pro
         card = await prepared(tools["undo_code_change"], project="calc")
         assert "-    return a + b" in card.detail
         assert "+    return a - b" in card.detail
-        assert card.session is not None
-        assert not isinstance(card.session, AlwaysAsks)
+        assert card.session is None  # an undo asks with its diff every time (ADR 0056 #10)
         done = await run(tools["undo_code_change"], project="calc")
     assert done.path == "src/calc.py"
     assert "put back" in done.did
@@ -291,3 +290,73 @@ async def test_the_log_and_copies_are_private(
     assert (area / "history").stat().st_mode & 0o777 == 0o700
     for f in [area / "changes.jsonl", *(area / "history").iterdir()]:
         assert f.stat().st_mode & 0o777 == 0o600, f
+
+
+async def test_a_line_torn_inside_a_character_never_spoils_the_log(
+    tools: dict[str, Tool[Any, Any]], repo: Path, home_tmp: Path
+) -> None:
+    with in_chat():
+        await edit(tools, "a - b", "a + b")
+        log = next((home_tmp / "enzo-data" / "projects").glob("*/changes.jsonl"))
+        with log.open("ab") as f:
+            f.write('{"path": "caf\u00e9'.encode()[:-1])  # the disk filled inside the \u00e9
+        await edit(tools, "a + b", "b + a")
+        await run(tools["undo_code_change"], project="calc")
+        await run(tools["undo_code_change"], project="calc")
+    assert (repo / "src" / "calc.py").read_bytes() == CRLF
+
+
+async def test_a_name_with_spaces_at_its_ends_is_the_file_changed(
+    tools: dict[str, Tool[Any, Any]], repo: Path
+) -> None:
+    (repo / " calc.py").write_text("x = 1\n")
+    (repo / "calc.py ").write_text("x = 1\n")
+    with in_chat():
+        for name in (" calc.py", "calc.py "):
+            await edit(tools, "x = 1", "x = 2", path=str(repo / name))
+            assert (repo / name).read_text() == "x = 2\n"
+            assert not (repo / "calc.py").exists()  # never the file without the spaces
+            await run(tools["undo_code_change"], project="calc", path=str(repo / name))
+            assert (repo / name).read_text() == "x = 1\n"
+
+
+async def test_a_later_change_through_a_nested_project_blocks_an_older_undo(
+    tools: dict[str, Tool[Any, Any]], repo: Path, store: Store
+) -> None:
+    inner = await Projects(store.engine).grant(str(repo / "src"))
+    with in_chat() as first:
+        await edit(tools, "a - b", "a + b")
+        card = await prepared(tools["undo_code_change"], project="calc")
+    with in_chat():
+        # The same file through the other grant, ending with the bytes the first change left.
+        for old, new in (("a + b", "a * b"), ("a * b", "a + b")):
+            await run(
+                tools["edit_code"],
+                project=str(inner.id),
+                path="calc.py",
+                old_text=old,
+                new_text=new,
+            )
+    with in_chat(first), pytest.raises(ProjectError, match="again since"):
+        await tools["undo_code_change"].handler(card.args)
+    assert b"a + b" in (repo / "src" / "calc.py").read_bytes()
+
+
+async def test_an_older_or_undone_change_through_a_nested_project_never_blocks_an_undo(
+    tools: dict[str, Tool[Any, Any]], repo: Path, store: Store
+) -> None:
+    inner = str((await Projects(store.engine).grant(str(repo / "src"))).id)
+
+    async def through_inner(old: str, new: str) -> None:
+        await run(tools["edit_code"], project=inner, path="calc.py", old_text=old, new_text=new)
+
+    with in_chat() as other:
+        await through_inner("a - b", "a * b")  # before this chat's change: not a later one
+    with in_chat() as first:
+        await edit(tools, "a * b", "a + b")
+    with in_chat(other):
+        await through_inner("a + b", "b + a")
+        await run(tools["undo_code_change"], project=inner)  # undone: nothing of it is left
+    with in_chat(first):
+        await run(tools["undo_code_change"], project="calc")
+    assert b"a * b" in (repo / "src" / "calc.py").read_bytes()
