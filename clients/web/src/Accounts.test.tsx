@@ -147,6 +147,27 @@ describe("Accounts", () => {
     expect(screen.getByLabelText("xai API key")).toBeTruthy(); // still not connected
   });
 
+  it("says when the accounts could not be read again, until they can", async () => {
+    const start = fake();
+    let reads = 0;
+    const client = fake({
+      connections: async () => {
+        reads += 1;
+        if (reads === 2) throw new Error("/connections failed: HTTP 502");
+        return start.connections();
+      },
+    });
+    render(<Accounts client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't load your accounts: /connections failed: HTTP 502",
+    );
+    // The list read before stays on screen; the next read that works clears the warning.
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(reads).toBe(3);
+  });
+
   it("checks and disconnects a connected account", async () => {
     const checkConnection = vi.fn(async () => ({
       ok: false,

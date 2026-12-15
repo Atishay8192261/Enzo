@@ -3,6 +3,7 @@ import {
   CHATGPT_USAGE_URL,
   GOOGLE_PERMISSIONS_URL,
   methodName,
+  reasonOf,
   signInWithChatGPT,
   signInWithGoogle,
 } from "@enzo/chat";
@@ -64,6 +65,8 @@ export function Accounts({
 }) {
   const [rows, setRows] = useState<ProviderConnection[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  /** Why the list of accounts could not be read: said, never an endless "Loading". */
+  const [unread, setUnread] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   /** Google asked for the user's own OAuth client file: show where to paste it. */
   const [needsGoogleClient, setNeedsGoogleClient] = useState(false);
@@ -71,8 +74,9 @@ export function Accounts({
   const refresh = useCallback(async () => {
     try {
       setRows(await client.connections());
+      setUnread(null);
     } catch (e: unknown) {
-      setNotice(failure(e));
+      setUnread(reasonOf(e));
     }
   }, [client]);
 
@@ -165,8 +169,9 @@ export function Accounts({
           {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
         </p>
       )}
+      {unread && <p role="alert">Couldn't load your accounts: {unread}</p>}
       {rows === null ? (
-        <p role="status">Loading accounts…</p>
+        !unread && <p role="status">Loading accounts…</p>
       ) : (
         <ul>
           {rows.map((c) => (

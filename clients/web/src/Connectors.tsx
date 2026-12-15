@@ -46,7 +46,9 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
   const [done, setDone] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    client.connectors().then(setAll, (e: unknown) => setError(reasonOf(e)));
+    client
+      .connectors()
+      .then(setAll, (e: unknown) => setError(`Couldn't load your connectors: ${reasonOf(e)}`));
   }, [client]);
   useEffect(load, [load]);
 
