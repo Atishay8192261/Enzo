@@ -15,19 +15,23 @@ import { Files } from "./Files.tsx";
 /** The Workbench (ADR 0067 #11) needs room for three columns; narrower, the top bar stays. */
 export const WIDE = "(min-width: 1100px)";
 
-/** Whether the window is wide enough for the Workbench, following it as it resizes. */
-export function useWide(): boolean {
-  const query = () => typeof window.matchMedia === "function" && window.matchMedia(WIDE).matches;
-  const [wide, setWide] = useState(query);
+/** Whether the window matches a media query, following it as it resizes. */
+export function useMedia(media: string): boolean {
+  const query = () => typeof window.matchMedia === "function" && window.matchMedia(media).matches;
+  const [matches, setMatches] = useState(query);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const list = window.matchMedia(WIDE);
-    const changed = () => setWide(list.matches);
+    const list = window.matchMedia(media);
+    const changed = () => setMatches(list.matches);
+    changed();
     list.addEventListener("change", changed);
     return () => list.removeEventListener("change", changed);
-  }, []);
-  return wide;
+  }, [media]);
+  return matches;
 }
+
+/** Whether the window is wide enough for the Workbench, following it as it resizes. */
+export const useWide = (): boolean => useMedia(WIDE);
 
 /** How many chats the rail shows at first, and how many more each "Show more" adds. */
 export const CHATS_PAGE = 50;
