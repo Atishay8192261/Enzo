@@ -1,5 +1,6 @@
 """The Library: what the user keeps (spec §10.2, ADR 0042)."""
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -248,6 +249,41 @@ async def test_a_dropped_recording_is_saved_for_a_transcript_but_not_kept(
         assert big.status_code == 413
         assert big.json()["detail"] == "That file is too big: the most is 1 MB."
         assert sorted(p.name for p in (folder / "Documents").iterdir()) == ["standup.m4a"]
+
+
+async def test_two_uploads_with_the_same_name_at_once_each_keep_their_own_bytes(
+    store: Store, folder: Path
+) -> None:
+    """Uploads run side by side (the web app sends each attachment at once): the second one
+    starts while the first still streams, and each file ends up whole under its own name."""
+    async with client(service(store, ScriptedBrain([]), folder)) as c:
+        halfway = asyncio.Event()
+        go_on = asyncio.Event()
+
+        async def slow() -> AsyncIterator[bytes]:
+            yield b"A" * 100_000
+            halfway.set()
+            await go_on.wait()
+            yield b"A" * 100_000
+
+        first = asyncio.create_task(
+            c.post("/documents", content=slow(), headers={"x-enzo-file-name": "same.m4a"})
+        )
+        await halfway.wait()
+        second = await c.post(
+            "/documents", content=b"B" * 50_000, headers={"x-enzo-file-name": "same.m4a"}
+        )
+        go_on.set()
+        one = await first
+        assert one.status_code == 201, one.text
+        assert second.status_code == 201, second.text
+        paths = {one.json()["path"], second.json()["path"]}
+        assert paths == {"Documents/same.m4a", "Documents/same (2).m4a"}
+        assert (folder / one.json()["path"]).read_bytes() == b"A" * 200_000
+        assert (folder / second.json()["path"]).read_bytes() == b"B" * 50_000
+        assert sorted(p.name for p in (folder / "Documents").iterdir()) == sorted(
+            Path(p).name for p in paths
+        )
 
 
 async def test_a_document_dropped_in_a_temporary_chat_is_saved_but_not_kept(
