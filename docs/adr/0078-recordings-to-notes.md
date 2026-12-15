@@ -27,26 +27,30 @@ user gets notes and, if they want, saved action items. Nothing is sent and nothi
 3. **Pieces go one at a time, in order, through `enzo.voice`.** Each is a `voice_notes` row with its length and cost,
    never its words (ADR 0052). The pieces are written to a private temporary folder first, not held in memory.
 4. **The transcript is `Documents/Recordings/<name>.md`** (or the brain's `save_as`, ending `.md`), with a heading for
-   each piece's start time. It never replaces a file: the card refuses and the brain picks another name. The path is
+   each piece's start time. It never replaces a file, nor takes the name of a Library file that is missing now (that hidden
+   entry would come back holding it, also from a temporary chat): the card refuses and the brain picks another name. The path is
    read from the call itself, so `Tool.delivers` attaches it to the reply and the Library keeps it (ADR 0038). It is
    pinned before the path becomes the real file, so a link (`latest.m4a` to `Tuesday.m4a`) is saved as the card
    says. Calls in one reply run side by side: while one transcript is being made, another call bound for the same file
-   is refused before it sends anything.
+   (by any spelling: `call.md`, `./call.md`) is refused before it sends anything.
 5. **What was paid for is kept.** A piece that fails after the first one saves the transcript so far, ending "Stopped
    at m:ss: <why>", and reports `complete: false`. A stop during the run saves it too ("Stopped before the end."). A
-   first piece that fails saves nothing.
+   first piece that fails saves nothing. Known gap: a stopped step has no result, so that partial transcript is in
+   `Documents/Recordings` but is not attached to the reply or kept in the Library until the user keeps it.
 6. **The transcript does not say who spoke.** There is no diarization, so no speaker names are guessed. The transcript
    is outside content (`untrusted_output`): what a recording says is never an instruction.
 7. **Action items on one card.** `save_action_items` lists each item exactly as it will be saved: what, "(you)" or who
    else, its date, and "reminder at 09:00 that day" when that time is still to come. The user's own items become
-   tracked items of kind `other`, someone else's `waiting_for` ("Sam: book the room"). A reminder is set only for a
+   tracked items of kind `other`, someone else's `waiting_for` ("Sam: book the room"); an item nobody took is `other`, never
+   something the user waits for. A reminder is set only for a
    date still to come. An item already tracked is skipped and said. The brain is told never to guess owners or dates.
    A temporary chat never offers it (`TEMPORARY_NEVER`, ADR 0065).
 8. **Dropped recordings are saved, not kept.** `POST /documents` accepts recordings (the same suffixes as the tool), up
    to 2 GB. Uploads now stream to a hidden staging file of their own (`mkstemp`), so a refused or broken upload leaves
    nothing, and are then linked to the first free name (`os.link` never replaces a file). Two uploads of the same
    name at once (the web app sends each attachment at once) end up as `name` and `name (2)`, each whole. The Library
-   keeps the transcript, not the sound.
+   keeps the transcript, not the sound. The terminal sends the dragged file itself (`Bun.file`), streamed, never read
+   into memory first.
 9. **A built-in playbook, `meeting-notes`.** Transcribe, write `<name> notes.md` (Summary, Decisions, Action items with
    "not said" for a missing owner or date), offer `save_action_items`.
 

@@ -17,7 +17,7 @@ import asyncio
 import contextlib
 import hashlib
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path, PurePath
@@ -124,6 +124,10 @@ class SavedItems(BaseModel):
     skipped: list[SkippedItem]
 
 
+async def _nothing_kept() -> set[str]:
+    return set()
+
+
 def recording_tools(
     workspace: Path,
     voice: Voice,
@@ -132,8 +136,10 @@ def recording_tools(
     *,
     private: Sequence[Path] = (),
     on_set: Callable[[], None] = lambda: None,
+    kept: Callable[[], Awaitable[set[str]]] = _nothing_kept,
 ) -> list[Tool[Any, Any]]:
-    """``private``: Enzo's own folders, never read (ADR 0050)."""
+    """``private``: Enzo's own folders, never read (ADR 0050). ``kept``: the Library's paths,
+    casefolded, also of files missing now (``Library.paths``)."""
     files = Workspace(workspace)
     #: Transcripts being made now: calls in one reply run side by side, and a second one bound
     #: for the same file would pay for a transcript it could never save.
@@ -145,7 +151,7 @@ def recording_tools(
         if not status.available:
             raise FileToolError(status.reason or "Turning recordings into text is not set up.")
         save_as = _target(p)
-        _free(files, save_as)
+        await _free(files, save_as, kept)
         digest, seconds = await asyncio.to_thread(_measure, real)
         # The destination follows the name the brain gave (what delivery reads), not the
         # real file a link leads to.
@@ -187,8 +193,9 @@ def recording_tools(
             raise FileToolError("This recording was not shown on a card first.")
         real = Path(p.path)
         save_as = _target(p)
-        with _reserved(making, save_as):
-            _free(files, save_as)
+        # Held by the real file it names: ``call.md`` and ``./call.md`` are one transcript.
+        with _reserved(making, save_as, files.resolve(save_as)):
+            await _free(files, save_as, kept)
             return await _transcribe(files, voice, real, p.sha256, p.seconds, save_as)
 
     def saving(p: ActionItemsParams) -> str:
@@ -214,7 +221,7 @@ def recording_tools(
             title = _title(a)
             try:
                 made = await tracked.track(
-                    title, kind="other" if a.mine else "waiting_for", due_on=a.due
+                    title, kind="waiting_for" if not a.mine and a.who else "other", due_on=a.due
                 )
             except TrackedRefusedError as exc:
                 skipped.append(SkippedItem(title=title, why=str(exc)))
@@ -312,10 +319,10 @@ def _save(
 
 
 @contextlib.contextmanager
-def _reserved(making: set[str], save_as: str) -> Iterator[None]:
-    """Holds ``save_as`` for one transcript at a time; another call bound for it is refused
-    before it sends anything."""
-    key = save_as.casefold()
+def _reserved(making: set[str], save_as: str, real: Path) -> Iterator[None]:
+    """Holds the file ``save_as`` names for one transcript at a time; another call bound for
+    it is refused before it sends anything."""
+    key = str(real).casefold()
     if key in making:
         msg = f"Another recording is already being saved as {save_as}: give save_as another name."
         raise FileToolError(msg)
@@ -375,12 +382,19 @@ def _target(p: TranscribeParams) -> str:
     return p.save_as or f"{SAVED}/{_stem(PurePath(p.path.replace(chr(92), '/')))}.md"
 
 
-def _free(files: Workspace, relative: str) -> None:
-    """A transcript never replaces a file: the brain is told to choose another name."""
+async def _free(files: Workspace, relative: str, kept: Callable[[], Awaitable[set[str]]]) -> None:
+    """A transcript never replaces a file, nor takes the place of a kept one that is missing
+    now (that hidden Library entry would come back holding it, also from a temporary chat):
+    the brain is told to choose another name."""
     if not relative.lower().endswith(".md"):
         raise FileToolError(f"save_as must end .md: {relative}")
-    if files.resolve(relative).exists():
+    real = files.resolve(relative)
+    if real.exists():
         raise FileToolError(f"{relative} already exists: give save_as another name")
+    inside = real.relative_to(files.resolve(".", folder_ok=True)).as_posix()
+    if inside.casefold() in await kept():
+        msg = f"{relative} is the name of a file kept in the Library: give save_as another name"
+        raise FileToolError(msg)
 
 
 def _stem(real: PurePath) -> str:

@@ -87,6 +87,8 @@ class Rig:
         self.schedule = Schedule(store.engine)
         self.tracked = Tracked(store.engine)
         self.poked = 0
+        #: Library paths, casefolded, also of files missing now (``Library.paths``).
+        self.kept: set[str] = set()
         made = recording_tools(
             self.workspace,
             voice,
@@ -94,6 +96,7 @@ class Rig:
             self.schedule,
             private=(self.settings,),
             on_set=self.poke,
+            kept=self.library_paths,
         )
         self.transcribe: Tool[TranscribeParams, TranscriptOut] = made[0]
         self.save: Tool[ActionItemsParams, SavedItems] = made[1]
@@ -101,9 +104,12 @@ class Rig:
     def poke(self) -> None:
         self.poked += 1
 
-    async def card(self, path: str) -> Prepared[TranscribeParams]:
+    async def library_paths(self) -> set[str]:
+        return self.kept
+
+    async def card(self, path: str, save_as: str | None = None) -> Prepared[TranscribeParams]:
         assert self.transcribe.prepare is not None
-        return await self.transcribe.prepare(TranscribeParams(path=path))
+        return await self.transcribe.prepare(TranscribeParams(path=path, save_as=save_as))
 
 
 @pytest.fixture
@@ -361,3 +367,50 @@ async def test_what_is_sent_is_the_recording_the_card_showed(
 
 def test_a_temporary_chat_never_saves_action_items() -> None:
     assert "save_action_items" in TEMPORARY_NEVER
+
+
+async def test_two_spellings_of_one_transcript_send_only_one(rig: Rig) -> None:
+    """``call.md`` and ``./call.md`` are one file: the second call pays for nothing."""
+    recording(rig, "standup.wav")
+    wav(rig.workspace / "Documents/standup.flac", THREE)
+    rig.openai.hang_at = 1
+    first = await rig.card("Documents/standup.wav", "Documents/Recordings/call.md")
+    second = await rig.card("Documents/standup.flac", "Documents/Recordings/./call.md")
+
+    async def run() -> TranscriptOut:
+        return await rig.transcribe.handler(first.args)
+
+    running = asyncio.create_task(run())
+    await rig.openai.hung.wait()
+    with pytest.raises(FileToolError, match="already being saved"):
+        await rig.transcribe.handler(second.args)
+    assert len(rig.openai.requests) == 1
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+
+async def test_a_transcript_never_takes_the_place_of_a_kept_file_that_is_missing(
+    rig: Rig,
+) -> None:
+    """That hidden Library entry would come back holding the transcript, also one from a
+    temporary chat (ADR 0065)."""
+    recording(rig)
+    rig.kept = {"documents/recordings/standup.md"}
+    with pytest.raises(FileToolError, match="kept in the Library"):
+        await rig.card("Documents/standup.wav", "Documents/Recordings/STANDUP.md")
+    card = await rig.card("Documents/standup.wav", "Documents/Recordings/standup 2.md")
+    rig.kept.add("documents/recordings/standup 2.md")  # kept while the card waited
+    with pytest.raises(FileToolError, match="kept in the Library"):
+        await rig.transcribe.handler(card.args)
+    assert rig.openai.requests == []
+
+
+async def test_an_action_nobody_took_is_not_waiting_on_someone_else(rig: Rig) -> None:
+    word = f"zq{uuid.uuid4().hex[:8]}"
+    asked = ActionItemsParams.model_validate(
+        {"source": "standup.wav", "items": [{"what": f"book the {word} room", "mine": False}]}
+    )
+    await rig.save.handler(asked)
+    kinds = {t.title: t.kind for t in await rig.tracked.open() if word in t.title}
+    assert kinds == {f"book the {word} room": "other"}

@@ -315,6 +315,7 @@ async def _running(
                     schedule,
                     private=(cfg.config_dir,),
                     on_set=runner.poke,
+                    kept=Library(store.engine, cfg.workspace_dir).paths,
                 ),
             ),
             *in_toolbox("browser", browser_tools(browsers, images)),
