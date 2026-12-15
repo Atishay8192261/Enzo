@@ -3,7 +3,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
+from pydantic import SecretStr
 
 from enzo.agent.loop import ApprovalNeeded
 from enzo.agent.service import ConversationService
@@ -13,7 +15,9 @@ from enzo.brief import Briefs
 from enzo.brief.draft_store import DraftStore
 from enzo.brief.draft_tools import draft_tools
 from enzo.brief.drafts import DraftReplies
+from enzo.config import Settings
 from enzo.context import conversation_var
+from enzo.gateway.app import create_app
 from enzo.privacy import Discretion, Rules, Verdict
 from enzo.schedule import Bus, Schedule
 from enzo.schedule.store import Job
@@ -158,3 +162,74 @@ async def test_sensitive_draft_and_unavailable_inbox_make_no_gmail_writes(
     assert len(brain.calls) == 1, gmail.calls
     assert gmail.drafts == gmail.sent == []
     assert not await consent.attempted(account[0], "m1")
+
+
+async def test_unconfirmed_creation_is_not_retried_or_excluded_from_the_daily_limit(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schedule = Schedule(store.engine)
+    job = await scheduled(store, schedule)
+    consent = DraftStore(store.engine)
+    connectors, gmail, _ = await google(tmp_path)
+    await connectors.tools()
+    account = connectors.draft_account()
+    assert account is not None
+    await consent.set_consent(job.id, account[0], datetime.now(UTC) + timedelta(days=1))
+    gmail.threads = [{"id": str(i)} for i in range(1, 5)]
+
+    def thread(args: dict[str, Any]) -> dict[str, Any]:
+        message = {
+            **gmail.INBOX["m1"],
+            "id": args["threadId"],
+            "labelIds": ["UNREAD", "INBOX"],
+        }
+        return {"messages": [message]}
+
+    create = gmail._create_draft
+
+    def write(args: dict[str, Any]) -> dict[str, Any]:
+        result = create(args)
+        mid = args["replyToMessageId"]
+        return {} if mid == "1" else {**result, "threadId": mid}
+
+    monkeypatch.setattr(gmail, "_get_thread", thread)
+    monkeypatch.setattr(gmail, "_create_draft", write)
+    brain = ScriptedBrain([Message.assistant('{"body":"Thanks for the invitation."}')] * 4)
+    worker = DraftReplies(
+        store, consent, connectors, make_router(brain), Discretion(Rules(store.engine))
+    )
+    first = await worker.prepare(job, inbox_available=True)
+    assert first[0] == "Gmail could not confirm a draft. Check Gmail Drafts."
+    assert len(first) == 3
+    assert [d["replyToMessageId"] for d in gmail.drafts] == ["1", "2", "3"]
+    assert len(await worker.prepare(job, inbox_available=True)) == 1
+    assert [d["replyToMessageId"] for d in gmail.drafts] == ["1", "2", "3", "4"]
+    assert gmail.sent == []
+
+
+async def test_disabling_through_the_gateway_requires_the_user(
+    store: Store, tmp_path: Path
+) -> None:
+    schedule = Schedule(store.engine)
+    job = await scheduled(store, schedule)
+    consent = DraftStore(store.engine)
+    await consent.set_consent(job.id, "google-user", datetime.now(UTC) + timedelta(days=1))
+    service = ConversationService(store, make_router(ScriptedBrain([])), ToolRegistry([]))
+    app = create_app(
+        Settings(env="test", api_token=SecretStr("draft-test"), config_dir=tmp_path),
+        service=service,
+    )
+    app.state.brief_drafts = consent
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://localhost"
+    ) as client:
+        assert (await client.delete("/brief/drafts")).status_code == 401
+        headers = {"Authorization": "Bearer draft-test"}
+        crossed = await client.delete(
+            "/brief/drafts", headers={**headers, "Origin": "https://other.invalid"}
+        )
+        assert crossed.status_code == 403
+        assert await consent.allowed(job.id, "google-user")
+        assert (await client.delete("/brief/drafts", headers=headers)).status_code == 204
+    assert not await consent.allowed(job.id, "google-user")
+    assert (await schedule.active())[0].id == job.id

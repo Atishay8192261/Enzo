@@ -80,7 +80,7 @@ class DraftReplies:
 
     async def _prepare(self, job: Job, subject: str, email: str) -> list[str]:
         reports: list[str] = []
-        saved = 0
+        slots_used = 0
         try:
             gmail = self._google.draft_session(subject)
             unread = await gmail.call(
@@ -88,7 +88,7 @@ class DraftReplies:
             )
             threads = listed(unread, "threads", "Gmail")[:THREADS_CHECKED]
             for item in threads:
-                if saved == MAX_DRAFTS or not await self._consent.allowed(job.id, subject):
+                if slots_used == MAX_DRAFTS or not await self._consent.allowed(job.id, subject):
                     break
                 thread_id = item.get("id") if isinstance(item, dict) else None
                 if not isinstance(thread_id, str) or not thread_id:
@@ -96,15 +96,14 @@ class DraftReplies:
                 try:
                     report = await self._draft(job, gmail, subject, email, thread_id)
                 except TimeoutError:
-                    reports.append("Gmail could not confirm a draft. Check Gmail Drafts.")
+                    report = "Gmail could not confirm a draft. Check Gmail Drafts."
                 except ConnectorError as exc:
                     if exc.stop:
                         raise
-                    reports.append("Gmail could not confirm a draft. Check Gmail Drafts.")
-                else:
-                    if report:
-                        reports.append(report)
-                        saved += 1
+                    report = "Gmail could not confirm a draft. Check Gmail Drafts."
+                if report:
+                    reports.append(report)
+                    slots_used += 1
         except ConnectorError as exc:
             messages = {
                 "rate_limited": "Drafts paused because Gmail limited requests.",
@@ -157,7 +156,12 @@ class DraftReplies:
                 },
             )
         payload = created.payload()
-        if not isinstance(payload, dict) or not payload.get("id"):
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("id"), str)
+            or not payload["id"]
+            or payload.get("threadId") != thread_id
+        ):
             raise ConnectorError("Gmail did not confirm the draft.")
         return f"Draft ready in Gmail · {shown(title or '(no subject)')}"
 
@@ -191,12 +195,10 @@ class DraftReplies:
 
 
 def _candidate(messages: list[Any], me: str) -> Candidate | None:
-    recent = sorted(
-        (m for m in messages if isinstance(m, dict)),
-        key=lambda m: str(m.get("date") or ""),
-        reverse=True,
-    )
-    for message in recent:
+    # Gmail get_thread orders messages chronologically.
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
         labels = message.get("labelIds")
         if not isinstance(labels, list):
             continue
