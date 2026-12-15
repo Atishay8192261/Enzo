@@ -106,6 +106,22 @@ async def test_a_big_project_is_checked_off_the_event_loop_and_only_up_to_the_bu
     assert len(checked) <= 6  # stops at the budget, not after every file
 
 
+async def test_the_budget_keeps_the_first_files_by_name_whatever_order_they_are_listed_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = project(tmp_path)
+    names = [*(f"z_gen/f{i}.py" for i in range(5)), "src/planner.py"]
+    plant(app.path, *names)
+
+    async def unsorted(*_: object, **__: object) -> list[str]:
+        return names  # generated files first, as ripgrep may list them
+
+    monkeypatch.setattr(references, "listed", unsorted)
+    monkeypatch.setattr(references, "MAX_LISTED", 5)
+    found = await search("planner.py", Workspace(tmp_path / "enzo"), [app])
+    assert [f.path for f in found] == [f"{app.shown}/src/planner.py"]  # (Devin, #154)
+
+
 def test_the_best_match_comes_first_then_the_newest() -> None:
     def at(path: str, modified: float) -> Found:
         return Found(path, "Enzo folder", path, modified)
