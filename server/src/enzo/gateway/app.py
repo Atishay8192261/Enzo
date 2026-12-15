@@ -35,7 +35,7 @@ from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
-from enzo.coding import Projects, code_tools
+from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
@@ -308,7 +308,14 @@ async def _running(
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
             # The user's own code projects, each folder granted once (ADR 0041).
-            *in_toolbox("code", code_tools(_projects(app, store, cfg), private=(cfg.config_dir,))),
+            *in_toolbox(
+                "code",
+                code_tools(
+                    _projects(app, store, cfg),
+                    changes=ProjectChanges(data_dir() / "projects"),
+                    private=(cfg.config_dir,),
+                ),
+            ),
         ],
         retain=outputs,
     )

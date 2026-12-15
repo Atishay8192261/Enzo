@@ -111,7 +111,7 @@ Effort:
 | EZ-16 | Recordings to notes: transcript, summary, action items | P2 | M | voice + documents | No |
 | EZ-17 | Draft replies ahead (Gmail drafts, never sent) | P3 | M | brief + connectors | Yes: on by default? |
 | EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning (**done**, ADR 0077) | P3 | M | library | No |
-| EZ-19 | Undo for code project edits | P3 | S | coding | No |
+| EZ-19 | Undo for code project edits (**done**, ADR 0056 #10) | P3 | S | coding | No |
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
 
 **Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07 (done: ADR 0064), EZ-09 (done: ADR 0065),

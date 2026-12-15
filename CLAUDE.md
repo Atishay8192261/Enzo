@@ -372,7 +372,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - `npx biome check --write .` rewrites biome.json's `docs/verification/**` glob: run it on `clients` only.
 - Code projects (`enzo.coding`, ADR 0041, migration 0021): folders granted once (`/projects add`, or a `grant_project` card
   naming the real path); never home or anything holding it, `~/Library`, hidden, system or Enzo's own folders (casefold).
-  `inside()` refuses `..`, `~`, links out and `.git` in any case. "code" toolbox (13 tools): every change asks with its diff,
+  `inside()` refuses `..`, `~`, links out and `.git` in any case. "code" toolbox (14 tools): every change asks with its diff,
   pinned to the file's content; commands use `run_command`'s runner; git runs with `core.fsmonitor=false`,
   `--no-ext-diff --no-textconv`; commit only the named files; no push (a pushing command is refused).
 - Stop cancels a running step too (`_execute` runs under `_stoppable`): the command's group is killed, the step "stopped".
@@ -572,6 +572,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   write an escape sequence (`\x1b[A`) in one write, or the app sees a lone Esc.
 - `@` files (`enzo.references`, ADR 0076): only paths chosen from the list are attached (`@enzo/chat` `referenced`); a
   fetch is debounced and a result for older words ignored. CLI/web fakes need `findFiles`. `withAttached` takes `{path}`.
+- Code undo (`enzo.coding.undo.ProjectChanges`): `code_tools(projects, changes=…)` is required; tests pass a folder
+  under `home_tmp`. The log keys by project id and checks the folder. The project write is `_write_bytes` (keeps the mode).
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
@@ -791,4 +793,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   including on resume. The CLI verifies the gateway listener before sending its bearer token.
 - [x] `@` file references (EZ-08, ADR 0076): typing `@pl` in either app lists files in the Enzo folder and granted
   projects (`GET /files?q=`, never hidden, secret or outside files); a chosen one rides as "Attached: <path>".
+- [x] Undo in code projects (EZ-19, ADR 0056 #10): `undo_code_change` takes back Enzo's last edit or new file in a granted
+  project, byte for byte, refused over a later change; its log and copies live in Enzo's data folder, never the repo.
 - Then continue in the order of the spec §17 checklist.
