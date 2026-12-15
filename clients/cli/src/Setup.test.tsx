@@ -121,7 +121,7 @@ describe("guided setup (ADR 0048)", () => {
     await press(s, "ESCAPE");
     await until(s, "Cancelled. Nothing was saved.");
     await pick(s, "Skip");
-    const google = await until(s, "Gmail and Google Calendar (optional)");
+    const google = await until(s, "Gmail, Google Calendar and Drive (optional)");
     expect(google).toContain("– Model");
     expect(google).toContain("– Search");
   });
@@ -205,7 +205,7 @@ describe("guided setup (ADR 0048)", () => {
     await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 40 });
     await pick(s, "Skip for now");
     await pick(s, "Skip");
-    const steps = await until(s, "Gmail and Google Calendar (optional)");
+    const steps = await until(s, "Gmail, Google Calendar and Drive (optional)");
     // The link a user must open is whole, on a line of its own, at 80 columns.
     expect(
       lines(steps).some((l) => l.trim() === "https://console.cloud.google.com/projectcreate"),

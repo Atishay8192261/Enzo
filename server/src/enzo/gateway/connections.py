@@ -116,8 +116,11 @@ SERVICES = {
     ),
     "google": Service(
         name="google",
-        purpose="Gmail and Google Calendar: read, send and schedule (sign in with Google)",
-        tools=("gmail", "calendar"),
+        purpose=(
+            "Gmail, Google Calendar and Google Drive: read, send, schedule and save files (sign "
+            "in with Google)"
+        ),
+        tools=("gmail", "calendar", "drive"),
         env_var=None,
         methods=("google",),
     ),

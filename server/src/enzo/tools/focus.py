@@ -56,8 +56,8 @@ TOOLBOXES: dict[str, str] = {
     "search and read its files, change them (each change shown as a diff), run its tests or "
     "build, git status, diff, log and commit",
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
-    "google": "Gmail and Google Calendar: read, search, write and send email; read and change "
-    "events",
+    "google": "Gmail, Google Calendar and Google Drive: read, search, write and send email; read "
+    "and change events; find and read Drive files, save a new one",
 }
 
 
@@ -79,7 +79,7 @@ _WORDS = {
     "cards": "cards",
     "code": "your code projects",
     "github": "GitHub",
-    "google": "Gmail and Calendar",
+    "google": "Gmail, Calendar and Drive",
 }
 
 

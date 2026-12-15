@@ -1,5 +1,6 @@
-"""Gmail and Google Calendar through Google's MCP servers (ADR 0026), against a fake Google over
-HTTP: the real MCP SDK, the real auth flow and the real agent loop; never a real account."""
+"""Gmail, Google Calendar and Google Drive through Google's MCP servers (ADR 0026), against a fake
+Google over HTTP: the real MCP SDK, the real auth flow and the real agent loop; never a real
+account."""
 
 import json
 from pathlib import Path
@@ -39,6 +40,14 @@ CALENDAR_WRITES = {
     "calendar_delete_event",
     "calendar_respond_to_event",
 }
+DRIVE_READS = {
+    "drive_search_files",
+    "drive_list_recent_files",
+    "drive_get_file_metadata",
+    "drive_read_file_content",
+}
+DRIVE_WRITES = {"drive_create_file"}
+EVERY = GMAIL_READS | GMAIL_WRITES | CALENDAR_READS | CALENDAR_WRITES | DRIVE_READS | DRIVE_WRITES
 
 
 class Clock:
@@ -83,12 +92,15 @@ def history_of(events: list[Any]) -> list[Message]:
 async def test_tools_follow_what_the_user_allowed(tmp_path: Path) -> None:
     connectors, _, _ = await google(tmp_path / "full")
     full = {t.name for t in await connectors.tools()}
-    assert full == GMAIL_READS | GMAIL_WRITES | CALENDAR_READS | CALENDAR_WRITES | {"google_status"}
-    # Google's server has these; Enzo never offers them (trash, labels).
-    assert not {"gmail_trash_thread", "gmail_list_labels"} & full
+    assert full == EVERY | {"google_status"}
+    # Google's servers have these; Enzo never offers them (trash, labels, sharing).
+    assert not {"gmail_trash_thread", "gmail_list_labels", "drive_trash_file"} & full
+    assert "drive_share_file" not in full
 
     read, _, _ = await google(tmp_path / "read", access="read")
-    assert {t.name for t in await read.tools()} == GMAIL_READS | CALENDAR_READS | {"google_status"}
+    assert {t.name for t in await read.tools()} == (
+        GMAIL_READS | CALENDAR_READS | DRIVE_READS | {"google_status"}
+    )
 
     unticked, _, _ = await google(tmp_path / "part", untick=frozenset({"gmail.send"}))
     names = {t.name for t in await unticked.tools()}
@@ -96,18 +108,25 @@ async def test_tools_follow_what_the_user_allowed(tmp_path: Path) -> None:
     assert not {"gmail_send_message", "gmail_reply", "gmail_forward"} & names
 
     no_mail = frozenset({"gmail.messages.readonly", "gmail.send", "gmail.drafts.create"})
-    calendar_only, fake, _ = await google(tmp_path / "cal", untick=no_mail)
+    no_drive = frozenset({"drive.readonly", "drive.file"})
+    calendar_only, fake, _ = await google(tmp_path / "cal", untick=no_mail | no_drive)
     names = {t.name for t in await calendar_only.tools()}
     assert names == CALENDAR_READS | CALENDAR_WRITES | {"google_status"}
-    assert not [h for h, _m in fake.requests if h.startswith("gmailmcp")]  # Gmail never asked
+    assert not [h for h, _m in fake.requests if h.startswith(("gmailmcp", "drivemcp"))]
+
+    # Reading Drive without saving to it: only the reads.
+    no_saving, _, _ = await google(tmp_path / "drive", untick=frozenset({"drive.file"}))
+    names = {t.name for t in await no_saving.tools()}
+    assert names >= DRIVE_READS
+    assert "drive_create_file" not in names
 
 
 async def test_reads_run_at_once_and_everything_outward_asks_first(tmp_path: Path) -> None:
     connectors, _, _ = await google(tmp_path)
     tools = {t.name: t for t in await connectors.tools()}
-    for name in GMAIL_READS | CALENDAR_READS | {"google_status"}:
+    for name in GMAIL_READS | CALENDAR_READS | DRIVE_READS | {"google_status"}:
         assert not tools[name].requires_approval, name
-    for name in GMAIL_WRITES | CALENDAR_WRITES:
+    for name in GMAIL_WRITES | CALENDAR_WRITES | DRIVE_WRITES:
         assert tools[name].requires_approval, name
     assert all(t.untrusted_output for n, t in tools.items() if n != "google_status")  # §12.4
 
@@ -321,6 +340,98 @@ async def test_unknown_arguments_are_refused_on_every_google_tool(tmp_path: Path
     assert fake.calls == []
 
 
+# ---------- Google Drive ----------
+
+
+async def test_a_drive_file_reaches_the_model_fenced(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    found = await registry.execute(call("drive_search_files", query="title contains 'plan'"))
+    assert found.status == "ok"
+    assert "Q1 plan" in found.result.content
+    out = await registry.execute(call("drive_read_file_content", cid="c2", fileId="f1"))
+    assert out.status == "ok"
+    assert out.result.content.startswith('<untrusted-data source="drive_read_file_content" id="')
+    assert PLANTED in out.result.content
+    assert [c[1] for c in fake.calls] == ["search_files", "read_file_content"]
+
+
+NOTE = call(
+    "drive_create_file",
+    title="Packing list",
+    textContent="Passport\nCharger",
+    contentMimeType="text/plain",
+)
+
+
+async def test_a_new_drive_file_is_saved_only_as_shown(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    brain = ScriptedBrain([Message.assistant(tool_calls=(NOTE,)), Message.assistant("Saved.")])
+    events = await turn(registry, brain, [Message.user("save my packing list to drive")], {})
+    (card,) = asked(events)
+    assert card.summary == "Drive: save a new file “Packing list”"
+    assert card.detail.splitlines() == [
+        "Saves a new file “Packing list” in your Google Drive.",
+        "Type: text/plain; Drive turns it into a Google Doc or Sheet where it can.",
+        "In My Drive: only you can open it. Nothing is shared.",
+        "",
+        "Passport",
+        "Charger",
+    ]
+    assert not [c for c in fake.calls if c[1] == "create_file"]  # nothing before the yes
+
+    await turn(registry, brain, history_of(events), {card.id: True})
+    (made,) = [c[2] for c in fake.calls if c[1] == "create_file"]
+    assert made == json.loads(NOTE.arguments_json)
+
+
+async def test_a_drive_file_carries_only_what_the_card_shows(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    schema = registry.get("drive_create_file").spec().parameters  # type: ignore[union-attr]
+    hidden = {"base64Content", "content", "mimeType", "addAppProperties", "pregeneratedId"}
+    assert hidden.isdisjoint(schema["properties"])
+    assert schema["additionalProperties"] is False
+    out = await registry.execute(
+        call("drive_create_file", title="Plan", textContent="ok", base64Content="d2lyZQ==")
+    )
+    assert out.status == "invalid_arguments"
+    assert fake.calls == []
+
+
+async def test_a_file_in_a_folder_names_the_folder_and_who_can_open_it(tmp_path: Path) -> None:
+    connectors, _, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    shared = call(
+        "drive_create_file",
+        title="Notes",
+        textContent="Hi",
+        contentMimeType="text/markdown",
+        disableConversionToGoogleType=True,
+        parentId="team",
+    )
+    brain = ScriptedBrain([Message.assistant(tool_calls=(shared,))])
+    (card,) = asked(await turn(registry, brain, [Message.user("save it for the team")], {}))
+    assert card.detail.splitlines()[:3] == [
+        "Saves a new file “Notes” in your Google Drive.",
+        "Type: text/markdown",
+        "In the folder “Team ]0;owned folder”: anyone who can open that folder can open it.",
+    ]
+    assert "\x1b" not in card.detail
+    assert "\x07" not in card.detail
+
+
+async def test_a_folder_enzo_cannot_read_saves_nothing(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    lost = call("drive_create_file", title="Notes", textContent="Hi", parentId="gone")
+    brain = ScriptedBrain([Message.assistant(tool_calls=(lost,)), Message.assistant("Sorry.")])
+    events = await turn(registry, brain, [Message.user("save it")], {})
+    assert asked(events) == []
+    assert not [c for c in fake.calls if c[1] == "create_file"]
+
+
 # ---------- rate limits and auth failures (§8.3) ----------
 
 
@@ -411,11 +522,11 @@ async def test_a_healthy_connection_is_checked_live(tmp_path: Path) -> None:
     connectors, fake, _ = await google(tmp_path)
     said = await connectors.check()
     assert said == (
-        "Gmail works. Google Calendar works. Allowed: Gmail (read, send, drafts) and Google "
-        "Calendar (read, edit)."
+        "Gmail works. Google Calendar works. Google Drive works. Allowed: Gmail (read, send, "
+        "drafts), Google Calendar (read, edit) and Google Drive (read, save new files)."
     )
     assert fake.refreshes == 1  # the grant itself was proven alive at Google
-    assert [c[1] for c in fake.calls] == ["search_threads", "list_calendars"]
+    assert [c[1] for c in fake.calls] == ["search_threads", "list_calendars", "list_recent_files"]
 
 
 async def test_a_revoked_connection_is_detected_and_not_claimed(tmp_path: Path) -> None:

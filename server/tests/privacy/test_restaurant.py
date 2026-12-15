@@ -151,3 +151,28 @@ async def test_an_invite_names_a_private_detail_but_not_the_place_it_asks_for(
     assert card.privacy == (
         "This includes the name of someone in your life: “Saoirse” (your wife)",
     )
+
+
+async def test_a_drive_file_in_a_shared_folder_names_what_it_gives_away(
+    tmp_path: Path, rules: Rules
+) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    text = "Dinner plans. My wife is pregnant, so no alcohol."
+    mine = call("drive_create_file", title="Dinner", textContent=text, contentMimeType="text/plain")
+    shared = call(
+        "drive_create_file",
+        cid="c2",
+        title="Dinner",
+        textContent=text,
+        contentMimeType="text/plain",
+        parentId="team",
+    )
+    brain = ScriptedBrain([Message.assistant(tool_calls=(mine, shared))])
+    events = await turn(registry, brain, [Message.user("save it")], {}, Discretion(rules))
+    cards = {c.call.id: c for c in asked(events)}
+    # In My Drive only the user can open it: nothing is given away.
+    assert cards["c1"].privacy == ()
+    # In a folder others can open, the text reaches them: the card says what it gives away.
+    assert cards["c2"].privacy == ("This includes a health detail: “My wife is pregnant”",)
+    assert not [c for c in fake.calls if c[1] == "create_file"]

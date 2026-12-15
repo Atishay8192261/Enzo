@@ -109,10 +109,12 @@ async def test_connect_use_check_and_sign_out(
         rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
         assert (rows["google"]["method"], rows["google"]["label"]) == ("google", ME)
         assert rows["google"]["purpose"] == (
-            "Gmail (read, send, drafts) and Google Calendar (read, edit)"
+            "Gmail (read, send, drafts), Google Calendar (read, edit) and Google Drive (read, save "
+            "new files)"
         )
         assert "gmail_send_message" in await tools_named(app, "gmail_", present=True)
         assert "calendar_create_event" in await tools_named(app, "calendar_", present=True)
+        assert "drive_create_file" in await tools_named(app, "drive_", present=True)
 
         checked = (await c.post("/connections/google/check")).json()
         assert checked["ok"] is True
