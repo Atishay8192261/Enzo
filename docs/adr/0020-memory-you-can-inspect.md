@@ -75,8 +75,13 @@
     ends "#N is later and about the same thing", and the recall block then carries `CONFLICTS`:
     the later one is the user's latest word; ask first when acting on the wrong one would matter
     (money, other people, something that cannot be undone); forget the other once the user says
-    which holds. `search_memory` results carry `later` (left out when none). A mark naming a
-    memory cut from recall for room is dropped (`fit_recall`).
+    which holds. `search_memory` results carry `later` (left out when none), and its
+    description carries the same ask-first rule (`enzo.memory.facts.ASK_FIRST`), so a conflict
+    the brain's own search finds is treated like one recall brought. A memory Enzo inferred is
+    never "later" than one the user said: a guess is no correction (a later guess still updates
+    an earlier guess, and a later user's word updates both). A mark naming a memory cut from
+    recall for room is dropped, and room is counted for the recall as sent, so a dropped mark
+    never pushes out another memory (`fit_recall`).
     - The threshold is measured on the real model (`tests/semantic/same_subject.json`): 11 of
       12 changed facts scored 0.54 to 0.92, and 12 unrelated pairs 0.11 to 0.35. The floor is
       0.50. A move between cities ("Lives in Berlin" / "Moved to Lisbon", 0.38) is missed, as

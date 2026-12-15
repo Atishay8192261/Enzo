@@ -15,6 +15,12 @@ KINDS: dict[Kind, str] = {
     "decision": "Decisions",
     "fact": "Other facts",
 }
+#: When two memories about the same thing disagree (spec §14 "ask when conflict matters"): said
+#: with recall and in the search tool, so a conflict found either way gets the same rule.
+ASK_FIRST = (
+    "If acting on the wrong one would matter (money, other people, something that cannot be "
+    "undone), ask the user which holds first."
+)
 #: Where a memory was learned when the user wrote it in Memory.md by hand, not in a chat run.
 HAND_EDIT = "Memory.md"
 

@@ -10,7 +10,9 @@ from pathlib import Path
 from enzo.agent.prompt import CONFLICTS, MemorySnippet, fit_recall, render_memory
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.tokens import text_tokens
 from enzo.memory import Memory, memory_tools
+from enzo.memory.facts import ASK_FIRST
 from enzo.semantic import SemanticIndex
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
@@ -99,3 +101,44 @@ def test_a_mark_naming_a_memory_cut_for_room_is_dropped() -> None:
     assert kept.newer is None
     assert CONFLICTS not in render_memory([kept])
     assert fit_recall([old, new], [], budget=10_000) == ([old, new], [])
+
+
+async def test_a_later_guess_never_outranks_what_the_user_said(
+    store: Store, tmp_path: Path
+) -> None:
+    """A memory Enzo inferred is no correction from the user (#166 review): it is not marked as
+    the later word over one the user said; a later word from the user still is."""
+    memory = memory_with(store, tmp_path)
+    said = await memory.remember(WINDOW, kind="preference")
+    guessed = await memory.remember(AISLE, kind="preference", said_by="inferred")
+    assert await memory.newer([said, guessed]) == {}
+    regues = await memory.remember(
+        "Prefers exit-row seats on flights.", kind="preference", said_by="inferred"
+    )
+    assert await memory.newer([said, guessed, regues]) == {guessed.id: regues.id}  # guess by guess
+    corrected = await memory.remember("Prefers middle seats on flights.", kind="preference")
+    assert await memory.newer([said, guessed, corrected]) == {
+        said.id: corrected.id,
+        guessed.id: corrected.id,
+    }
+
+
+def test_the_search_tool_asks_first_too() -> None:
+    """A conflict first found by the brain's own search gets the same rule as recall."""
+    (search,) = [t for t in memory_tools(Memory.__new__(Memory)) if t.name == "search_memory"]
+    assert ASK_FIRST in search.description
+    assert ASK_FIRST in CONFLICTS
+
+
+def test_a_dangling_mark_takes_no_room_while_recall_is_fitted() -> None:
+    """Room is counted for what is sent: a mark naming a memory that is cut costs nothing, so it
+    never pushes out another memory that fits without it (#166 review)."""
+    fact = "the user said it"
+    old = MemorySnippet("Fact old " + "x" * 200, fact, date(2026, 11, 1), 1, newer=3)
+    other = MemorySnippet("Fact other " + "x" * 200, fact, date(2026, 11, 2), 2)
+    new = MemorySnippet("Fact new " + "x" * 200, fact, date(2026, 12, 1), 3)
+    plain = [replace(old, newer=None), other]
+    budget = text_tokens(render_memory(plain))
+    assert budget < text_tokens(render_memory([old, other]))
+    kept, _ = fit_recall([old, other, new], [], budget=budget)
+    assert kept == plain

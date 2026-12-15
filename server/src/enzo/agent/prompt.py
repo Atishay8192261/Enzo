@@ -7,6 +7,7 @@ from pathlib import Path
 
 from enzo.brain.models import Message, TextPart
 from enzo.brain.tokens import text_tokens
+from enzo.memory.facts import ASK_FIRST
 from enzo.paths import shown
 
 #: The most of one past chat's words that ride with a message (the search tool reads more).
@@ -76,9 +77,8 @@ def context_part(message: Message) -> str | None:
 #: "use the latest decision", §14 "ask when conflict matters").
 CONFLICTS = (
     " When a memory has a later one about the same thing and they disagree, the later one is "
-    "the user's latest word: use it. If acting on the wrong one would matter (money, other "
-    "people, something that cannot be undone), ask the user which holds first. Once the user "
-    "says which holds, forget the other."
+    f"the user's latest word: use it. {ASK_FIRST} Once the user says which holds, forget the "
+    "other."
 )
 
 
@@ -164,7 +164,8 @@ def fit_recall(
     kept_memory, kept_past = list(memory), list(past)
 
     def size() -> int:
-        parts = ([render_memory(kept_memory)] if kept_memory else []) + (
+        sent = _marked(kept_memory)
+        parts = ([render_memory(sent)] if sent else []) + (
             [render_past(kept_past)] if kept_past else []
         )
         return sum(text_tokens(p, chars_per_token) for p in parts)
@@ -173,9 +174,13 @@ def fit_recall(
         kept_past.pop()
     while kept_memory and size() > budget:
         kept_memory.pop()
-    shown = {m.id for m in kept_memory}
-    kept_memory = [m if m.newer in shown else replace(m, newer=None) for m in kept_memory]
-    return kept_memory, kept_past
+    return _marked(kept_memory), kept_past
+
+
+def _marked(memory: Sequence[MemorySnippet]) -> list[MemorySnippet]:
+    """``memory`` as sent: a mark naming a memory that is not among them is dropped."""
+    shown = {m.id for m in memory}
+    return [m if m.newer in shown else replace(m, newer=None) for m in memory]
 
 
 def install_note(workspace: Path) -> str:
