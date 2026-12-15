@@ -1,105 +1,31 @@
 {
- "_read": "2026-12-15, all-MiniLM-L6-v2 in the cloud container; scores in ADR 0020 decision 11",
- "same": [
-  [
-   "Drinks tea every morning.",
-   "Switched from tea to coffee in the mornings."
+  "_read": "2026-12-15, all-MiniLM-L6-v2 in the cloud container; scores in ADR 0020 decision 11",
+  "same": [
+    ["Drinks tea every morning.", "Switched from tea to coffee in the mornings."],
+    ["Prefers window seats on flights.", "Prefers aisle seats on flights now."],
+    ["Plans to fly to New York on 12 December.", "Moved the New York trip to 19 December."],
+    ["Is vegetarian.", "Started eating fish again; no longer vegetarian."],
+    ["Works at Acme as a designer.", "Left Acme; now works at Globex as a product manager."],
+    ["Gym on Mondays and Wednesdays.", "Gym moved to Tuesdays and Thursdays."],
+    ["Budget for the new laptop is $1500.", "Raised the laptop budget to $2000."],
+    ["Wants the weekly report every Friday.", "Wants the weekly report on Mondays instead."],
+    ["Uses an iPhone.", "Switched to a Pixel phone."],
+    ["Daughter Mia's school starts at 8:00.", "Mia's school now starts at 8:30."],
+    ["Prefers short answers in bullet points.", "Prefers detailed answers with full explanations."],
+    ["Drinks coffee black.", "Switched from tea to coffee in the mornings."]
   ],
-  [
-   "Prefers window seats on flights.",
-   "Prefers aisle seats on flights now."
+  "apart": [
+    ["Drinks tea every morning.", "Prefers window seats on flights."],
+    ["Prefers window seats on flights.", "Plans to fly to New York on 12 December."],
+    ["Is vegetarian.", "Likes Italian restaurants."],
+    ["Works at Acme as a designer.", "Wants the weekly report every Friday."],
+    ["Lives in Berlin.", "Plans to fly to New York on 12 December."],
+    ["Gym on Mondays and Wednesdays.", "Daughter Mia's school starts at 8:00."],
+    ["Budget for the new laptop is $1500.", "Uses an iPhone."],
+    ["Prefers short answers in bullet points.", "Wants the weekly report every Friday."],
+    ["Allergic to peanuts.", "Is vegetarian."],
+    ["Wife is Sara.", "Daughter Mia's school starts at 8:00."],
+    ["Prefers aisle seats on flights.", "Prefers hotels near the station."]
   ],
-  [
-   "Plans to fly to New York on 12 December.",
-   "Moved the New York trip to 19 December."
-  ],
-  [
-   "Is vegetarian.",
-   "Started eating fish again; no longer vegetarian."
-  ],
-  [
-   "Works at Acme as a designer.",
-   "Left Acme; now works at Globex as a product manager."
-  ],
-  [
-   "Gym on Mondays and Wednesdays.",
-   "Gym moved to Tuesdays and Thursdays."
-  ],
-  [
-   "Budget for the new laptop is $1500.",
-   "Raised the laptop budget to $2000."
-  ],
-  [
-   "Wants the weekly report every Friday.",
-   "Wants the weekly report on Mondays instead."
-  ],
-  [
-   "Uses an iPhone.",
-   "Switched to a Pixel phone."
-  ],
-  [
-   "Daughter Mia's school starts at 8:00.",
-   "Mia's school now starts at 8:30."
-  ],
-  [
-   "Prefers short answers in bullet points.",
-   "Prefers detailed answers with full explanations."
-  ],
-  [
-   "Drinks coffee black.",
-   "Switched from tea to coffee in the mornings."
-  ]
- ],
- "apart": [
-  [
-   "Drinks tea every morning.",
-   "Prefers window seats on flights."
-  ],
-  [
-   "Prefers window seats on flights.",
-   "Plans to fly to New York on 12 December."
-  ],
-  [
-   "Is vegetarian.",
-   "Likes Italian restaurants."
-  ],
-  [
-   "Works at Acme as a designer.",
-   "Wants the weekly report every Friday."
-  ],
-  [
-   "Lives in Berlin.",
-   "Plans to fly to New York on 12 December."
-  ],
-  [
-   "Gym on Mondays and Wednesdays.",
-   "Daughter Mia's school starts at 8:00."
-  ],
-  [
-   "Budget for the new laptop is $1500.",
-   "Uses an iPhone."
-  ],
-  [
-   "Prefers short answers in bullet points.",
-   "Wants the weekly report every Friday."
-  ],
-  [
-   "Allergic to peanuts.",
-   "Is vegetarian."
-  ],
-  [
-   "Wife is Sara.",
-   "Daughter Mia's school starts at 8:00."
-  ],
-  [
-   "Prefers aisle seats on flights.",
-   "Prefers hotels near the station."
-  ]
- ],
- "missed": [
-  [
-   "Lives in Berlin.",
-   "Moved to Lisbon in November."
-  ]
- ]
+  "missed": [["Lives in Berlin.", "Moved to Lisbon in November."]]
 }
