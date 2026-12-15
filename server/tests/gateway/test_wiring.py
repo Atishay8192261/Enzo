@@ -141,6 +141,8 @@ async def test_the_app_registers_the_core_tools(
             "generate_video",
             "media_spending",
             "set_media_limit",
+            "transcribe_recording",
+            "save_action_items",
             "browser_start",
             "browser_open",
             "browser_click",
@@ -228,7 +230,7 @@ async def test_the_app_registers_the_core_tools(
             "schedule": 5,  # with the daily brief (ADR 0053)
             "goals": 4,
             "people": 7,
-            "media": 4,
+            "media": 6,
             "browser": 10,
             "computer": 9,
             "privacy": 2,
@@ -300,6 +302,9 @@ async def test_the_app_registers_the_core_tools(
         "delete_file",
         "schedule_task",
         "run_command",  # every command asks with its exact text (ADR 0039)
+        # A recording's length and cost first; action items as they will be saved (ADR 0078).
+        "transcribe_recording",
+        "save_action_items",
         "browser_start",
         "computer_start",
         # A project folder, every change (with its diff), command and commit (ADR 0041).
@@ -334,6 +339,7 @@ async def test_the_app_registers_the_core_tools(
         "search_past_chats",
         "run_command",
         "read_stored_output",
+        "transcribe_recording",  # what was said in the recording is outside content
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
         "find_code_files",

@@ -1,0 +1,49 @@
+# ADR 0078 — Recordings to notes
+
+- **Status** — Accepted.
+- **Spec** — §6.4 (tracked items), §7.2.2, §11.2, §12.3. Backlog EZ-16.
+
+A user drops a recording (a meeting, a call, a voice memo) in a chat, or names a file on their computer, and asks for
+notes. Enzo turns it into a transcript with the user's own OpenAI key. The transcript is saved in the Library, and the
+user gets notes and, if they want, saved action items. Nothing is sent and nothing is saved without a card.
+
+## Decisions
+
+1. **One card before any upload.** `transcribe_recording` always asks (`always_asks`: it costs money and sends the
+   recording to OpenAI). The card names the file, its length, the model, the estimated cost (`[voice] per_minute` × the
+   length; "less than $0.01" or "cost unknown" when that is what it is) and where the transcript is saved. The card's
+   recording is pinned by SHA-256 and length: a file changed after the card is refused, and a call without a card is
+   refused (`registry.execute` skips `prepare`).
+2. **PyAV to read and cut recordings** (`av>=19.0.0,<20`, BSD; its wheels carry FFmpeg 8, so users install nothing).
+   OpenAI takes files up to 25 MB ("split the file into chunks of 25 MB or less. Avoid splitting in the middle of a
+   sentence", speech-to-text guide, read 2026-12-15). Recordings are often bigger (an hour of 128 kbps MP3 is 58 MB),
+   and compressed formats (m4a, the iPhone's) cannot be cut without decoding. Each piece is 16 kHz mono 16-bit WAV,
+   at most 10 minutes (19.2 MB). A piece ends in the middle of the quietest half second in the last 30 seconds before
+   10 minutes, so cuts fall in pauses when there are any. Every sample is in exactly one piece. Frames are joined once
+   per piece; joining on every frame was quadratic and hung a 21-minute meeting in the live check (regression test:
+   an hour of sound is cut in seconds). Wheels exist for macOS 14+ arm64, macOS 11+ x86_64, manylinux 2.28 and Windows.
+3. **Pieces go one at a time, in order, through `enzo.voice`.** Each is a `voice_notes` row with its length and cost,
+   never its words (ADR 0052). The pieces are written to a private temporary folder first, not held in memory.
+4. **The transcript is `Documents/Recordings/<name>.md`** (or the brain's `save_as`, ending `.md`), with a heading for
+   each piece's start time. It never replaces a file: the card refuses and the brain picks another name. The path is
+   read from the call itself, so `Tool.delivers` attaches it to the reply and the Library keeps it (ADR 0038).
+5. **What was paid for is kept.** A piece that fails after the first one saves the transcript so far, ending "Stopped
+   at m:ss: <why>", and reports `complete: false`. A stop during the run saves it too ("Stopped before the end."). A
+   first piece that fails saves nothing.
+6. **The transcript does not say who spoke.** There is no diarization, so no speaker names are guessed. The transcript
+   is outside content (`untrusted_output`): what a recording says is never an instruction.
+7. **Action items on one card.** `save_action_items` lists each item exactly as it will be saved: what, "(you)" or who
+   else, its date, and "reminder at 09:00 that day" when that time is still to come. The user's own items become
+   tracked items of kind `other`, someone else's `waiting_for` ("Sam: book the room"). A reminder is set only for a
+   date still to come. An item already tracked is skipped and said. The brain is told never to guess owners or dates.
+8. **Dropped recordings are saved, not kept.** `POST /documents` accepts recordings (the same suffixes as the tool), up
+   to 2 GB. Uploads now stream to a hidden `.<name>.part` file next to the target and are renamed when complete, so a
+   refused or broken upload leaves nothing. The Library keeps the transcript, not the sound.
+9. **A built-in playbook, `meeting-notes`.** Transcribe, write `<name> notes.md` (Summary, Decisions, Action items with
+   "not said" for a missing owner or date), offer `save_action_items`.
+
+## Not done
+
+- Speaker labels: OpenAI's `diarized_json` needs `gpt-4o-transcribe-diarize`; not added until a user asks.
+- A recording made inside Enzo (the web microphone records voice notes only, ADR 0052).
+- Recording costs in Spending (`GET /usage`): the voice ledger has them; the Spending page does not read it yet.
