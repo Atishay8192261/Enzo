@@ -17,6 +17,7 @@ from enzo.privacy.detect import Person
 from enzo.privacy.rules import said_by_user
 from enzo.privacy.tools import NOT_THEIR_WORDS
 from enzo.store.repository import Store
+from enzo.subagents.store import HelperStore
 from enzo.tools import ToolOutcome, ToolRegistry
 from enzo.tools.registry import Outgoing
 
@@ -53,6 +54,40 @@ async def test_a_rule_holds_in_its_chat_or_in_every_chat(store: Store, rules: Ru
     assert local.covers() == "the words “work”, “Acme”"
     assert everywhere.covers() == "health"
     assert everywhere.quote == HEALTH
+
+
+async def test_a_chats_rule_holds_for_the_helpers_it_started(store: Store, rules: Rules) -> None:
+    """Spec §14 "subagent drift": a helper works in its own chat, so a rule the user set for
+    the chat that asked must follow it down, to a helper's helper and to workflow steps."""
+    top, mid, low, step, other = [await chat(store) for _ in range(5)]
+    helpers = HelperStore(store.engine)
+
+    async def helper(parent: uuid.UUID | None, own: uuid.UUID, above: int | None = None) -> int:
+        added = await helpers.add(
+            parent_id=parent,
+            root_id=top,
+            chat_id=own,
+            coordinator_id=above,
+            depth=2 if above else 1,
+            title="t",
+            brief="b",
+            request=None,
+            turn_id=None,
+        )
+        return added.id
+
+    await helper(mid, low, await helper(top, mid))
+    await helper(None, step)
+    local = await rules.add(
+        "In this chat never bring up work",
+        kinds=[],
+        words=["Acme"],
+        conversation_id=top,
+        quote="in this chat never bring up work",
+    )
+    for helper_chat in (mid, low, step):
+        assert [r.id for r in await rules.applying(helper_chat)] == [local.id]
+    assert await rules.applying(other) == []
 
 
 async def test_a_rule_needs_something_to_cover(rules: Rules) -> None:

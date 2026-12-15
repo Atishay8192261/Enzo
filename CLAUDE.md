@@ -815,5 +815,5 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Unchecked prices (spec §14, ADR 0079): every reply's prices (words and cards) checked in code against what Enzo
   read in the chat and what the user wrote; any found in neither are named under the reply in both apps and `enzo ask`.
 - [x] Repeated calls (spec §14 tool loop + approval fatigue, ADR 0004 #6): a call that just failed is not run again unchanged,
-  and an action the user said no to is not asked again in the same turn.
+  and an action the user said no to is not asked again in the same turn; helpers keep their top chat's privacy rules.
 - Then continue in the order of the spec §17 checklist.
