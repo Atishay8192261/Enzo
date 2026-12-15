@@ -157,6 +157,19 @@ def test_chats_never_shown_by_name_are_one_row_each() -> None:
     assert [c.by_enzo for c in out.top_chats] == [False, False, False]
 
 
+def test_a_row_of_unnamed_chats_never_takes_a_named_chats_place() -> None:
+    named = [spent(row(NOW, cost="1", chat=uuid.uuid4()), f"chat {i}") for i in range(TOP_CHATS)]
+    two = [
+        SpentCall(row(NOW, cost="0.6", chat=chat), chat, None, False, temporary=True)
+        for chat in (uuid.uuid4(), uuid.uuid4())
+    ]
+    out = spending([*named, *two], NOW, BERLIN, 30)
+    # Neither temporary chat outranks a named one: together ($1.20) they still list beside
+    # all eight, never instead of the cheapest.
+    assert [c.title for c in out.top_chats] == [None, *(f"chat {i}" for i in range(TOP_CHATS))]
+    assert out.top_chats[0].chats == 2
+
+
 async def test_the_ledger_is_read_across_chats_with_who_started_each(store: Store) -> None:
     mine = await store.create_conversation(title="Plan the trip")
     task = await store.create_conversation(title="Check the price")
