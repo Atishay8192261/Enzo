@@ -7,7 +7,7 @@ from pathlib import Path
 
 from enzo.brain.models import Message, TextPart
 from enzo.brain.tokens import text_tokens
-from enzo.memory.facts import ASK_FIRST
+from enzo.memory.facts import ASK_FIRST, OUTRANKS
 from enzo.paths import shown
 
 #: The most of one past chat's words that ride with a message (the search tool reads more).
@@ -77,8 +77,7 @@ def context_part(message: Message) -> str | None:
 #: "use the latest decision", §14 "ask when conflict matters").
 CONFLICTS = (
     " When a memory is outranked by another about the same thing and they disagree, the other "
-    "holds: it is the user's later word, or the user's own word over a guess of Enzo's. Use it. "
-    f"{ASK_FIRST} Once the user says which holds, forget the other."
+    f"holds. {OUTRANKS} Use it. {ASK_FIRST} Once the user says which holds, forget the other."
 )
 
 

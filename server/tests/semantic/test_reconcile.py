@@ -12,7 +12,7 @@ from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.tokens import text_tokens
 from enzo.memory import Memory, memory_tools
-from enzo.memory.facts import ASK_FIRST
+from enzo.memory.facts import ASK_FIRST, OUTRANKS
 from enzo.semantic import SemanticIndex
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
@@ -138,6 +138,16 @@ def test_the_search_tool_asks_first_too() -> None:
     (search,) = [t for t in memory_tools(Memory.__new__(Memory)) if t.name == "search_memory"]
     assert ASK_FIRST in search.description
     assert ASK_FIRST in CONFLICTS
+
+
+def test_a_guess_that_outranks_another_is_not_called_the_users_word() -> None:
+    """Two guesses pair too (the later wins): the rule says how the ranking works and never
+    calls the winner the user's word (#166 review)."""
+    (search,) = [t for t in memory_tools(Memory.__new__(Memory)) if t.name == "search_memory"]
+    for text in (search.description, CONFLICTS):
+        assert OUTRANKS in text
+        assert "user's later word" not in text
+    assert "still only a guess" in OUTRANKS
 
 
 def test_a_dangling_mark_takes_no_room_while_recall_is_fitted() -> None:
