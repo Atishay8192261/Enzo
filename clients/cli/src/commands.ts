@@ -1098,7 +1098,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   "/workflows": {
     usage: "/workflows [stop]",
-    summary: "repeatable plans Enzo runs step by step, and their runs (stop: stop one)",
+    summary: "repeatable plans Enzo runs step by step, and their runs; stop ends one",
     args: 0,
     also: ["stop"],
     async run(ctx, arg) {
@@ -1796,7 +1796,7 @@ function personLine(p: Person): string {
 export function peopleReply({ people, file }: PeopleList): Reply {
   if (people.length === 0) {
     return [
-      "Enzo knows no one in your life yet. Tell it, like “my sister Priya is vegetarian” or “Sam is my manager; his birthday is 2 June”.",
+      "Enzo knows no one in your life yet. Tell it, like “my sister Priya is vegetarian” or “Sam is my manager; Sam’s birthday is 2 June”.",
     ].join("\n");
   }
   const lines = ["People in your life"];
