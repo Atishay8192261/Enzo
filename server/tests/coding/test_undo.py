@@ -222,3 +222,72 @@ async def test_a_log_never_applies_to_another_folder_with_the_same_project_id(
         moved = Project(id=granted.id, name=granted.name, path=home_tmp / "other")
         with pytest.raises(ProjectError, match="no change"):
             changes.last(moved)
+
+
+async def test_undo_never_acts_through_a_link_the_user_made(
+    tools: dict[str, Tool[Any, Any]], repo: Path
+) -> None:
+    with in_chat():
+        await run(tools["write_code_file"], project="calc", path="config.local", content="a=1\n")
+        (repo / "config.local").rename(repo / "config.defaults")
+        (repo / "config.local").symlink_to(repo / "config.defaults")
+        with pytest.raises(ProjectError, match="now a link"):
+            await prepared(tools["undo_code_change"], project="calc")
+    assert (repo / "config.defaults").read_text() == "a=1\n"  # Devin, #155
+
+
+@pytest.mark.parametrize("made", [False, True])
+async def test_a_change_that_cannot_be_noted_is_put_back(
+    tools: dict[str, Tool[Any, Any]], repo: Path, monkeypatch: pytest.MonkeyPatch, made: bool
+) -> None:
+    def full(*_: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(ProjectChanges, "_append", full)
+    step: dict[str, object] = (
+        {"name": "write_code_file", "path": "new.py", "content": "x\n"}
+        if made
+        else {"name": "edit_code", "path": "src/calc.py", "old_text": "a - b", "new_text": "a + b"}
+    )
+    name = str(step.pop("name"))
+    with in_chat(), pytest.raises(ProjectError, match="is as it was"):
+        await run(tools[name], project="calc", **step)
+    assert not (repo / "new.py").exists()
+    assert (repo / "src" / "calc.py").read_bytes() == CRLF  # Devin, #155
+
+
+async def test_a_line_cut_short_never_spoils_the_next_one(
+    tools: dict[str, Tool[Any, Any]], repo: Path, home_tmp: Path
+) -> None:
+    with in_chat():
+        await edit(tools, "a - b", "a + b")
+        log = next((home_tmp / "enzo-data" / "projects").glob("*/changes.jsonl"))
+        with log.open("a") as f:
+            f.write('{"id": "torn')  # the disk filled mid-line
+        await edit(tools, "a + b", "b + a")
+        await run(tools["undo_code_change"], project="calc")
+        await run(tools["undo_code_change"], project="calc")
+    assert (repo / "src" / "calc.py").read_bytes() == CRLF
+
+
+async def test_a_file_named_by_its_full_path_is_found(
+    tools: dict[str, Tool[Any, Any]], repo: Path
+) -> None:
+    with in_chat():
+        await edit(tools, "a - b", "a + b")
+        await run(tools["undo_code_change"], project="calc", path=str(repo / "src" / "calc.py"))
+    assert (repo / "src" / "calc.py").read_bytes() == CRLF
+
+
+async def test_the_log_and_copies_are_private(
+    tools: dict[str, Tool[Any, Any]], home_tmp: Path
+) -> None:
+    with in_chat():
+        await edit(tools, "a - b", "a + b")
+    base = home_tmp / "enzo-data" / "projects"
+    area = next(base.iterdir())
+    assert base.stat().st_mode & 0o777 == 0o700
+    assert area.stat().st_mode & 0o777 == 0o700
+    assert (area / "history").stat().st_mode & 0o777 == 0o700
+    for f in [area / "changes.jsonl", *(area / "history").iterdir()]:
+        assert f.stat().st_mode & 0o777 == 0o600, f
