@@ -249,18 +249,22 @@ export function App({
   }
   // The chats the user left, newest last, so Back reaches each one and the draft left there.
   const [trail, setTrail] = useState<string[]>([]);
+  // Never the chat on screen: the user may have reopened it from the list instead of with Back.
+  let behind = trail;
+  while (here && behind.at(-1) === here) behind = behind.slice(0, -1);
   const leave = (open: () => Promise<unknown>) => {
     if (here && !blank) setTrail((left) => [...left, here]);
     void open();
   };
+  // The main chat is never kept for a new one, blank or not: the message would start it instead.
   const startNew = () => {
-    if (blank && !state.temporary) composer.current?.focus();
+    if (blank && !state.temporary && !state.pinned) setTypeNext((n) => n + 1);
     else leave(newChat);
   };
   const back = () => {
-    const previous = trail.at(-1);
+    const previous = behind.at(-1);
     if (!previous) return;
-    setTrail((left) => left.slice(0, -1));
+    setTrail(behind.slice(0, -1));
     void openChat(previous);
   };
   const [imageError, setImageError] = useState<string | null>(null);
@@ -621,7 +625,7 @@ export function App({
             </div>
           )}
           <div className="actions">
-            {trail.length > 0 && (
+            {behind.length > 0 && (
               <button
                 type="button"
                 className="ghost"
@@ -722,7 +726,7 @@ export function App({
                   // A new chat with the idea in the message box, to read, change and send.
                   const id = await newChat();
                   if (id === null) return false; // the idea stays open, to try again
-                  if (here) setTrail((left) => [...left, here]);
+                  if (here && !blank) setTrail((left) => [...left, here]);
                   setPanel(null);
                   setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
                   setTypeNext((n) => n + 1);

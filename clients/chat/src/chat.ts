@@ -342,6 +342,8 @@ export interface ChatState {
   computer: string | null;
   /** A temporary chat: Enzo learns nothing from it and deletes it later (EZ-09, ADR 0065). */
   temporary: boolean;
+  /** The user's main chat (ADR 0059). */
+  pinned: boolean;
   /** How full the chat is before its next message (EZ-12); null: not known yet. */
   context: ContextUse | null;
 }
@@ -380,6 +382,7 @@ export const initialState: ChatState = {
   browser: null,
   computer: null,
   temporary: false,
+  pinned: false,
   context: null,
 };
 
@@ -399,6 +402,7 @@ export type ChatAction =
       /** What this chat used before it was opened here. */
       totals?: Usage;
       temporary?: boolean;
+      pinned?: boolean;
       context?: ContextUse | null;
     }
   | { type: "offline"; error: string }
@@ -553,6 +557,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         browser: null,
         computer: null,
         temporary: action.temporary ?? false,
+        pinned: action.pinned ?? false,
         context: action.context ?? null,
       };
     }
