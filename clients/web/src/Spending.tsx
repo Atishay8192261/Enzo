@@ -5,6 +5,7 @@ import {
   type SpendingClient,
   spendTokens,
   spendWords,
+  spentChatName,
 } from "@enzo/chat";
 import type { Spending as Report, Spend } from "@enzo/sdk";
 import { useEffect, useState } from "react";
@@ -77,7 +78,7 @@ export function Spending({ client }: { client: SpendingClient }) {
               <li key={c.id ?? "gone"} className="project">
                 <div>
                   <strong>
-                    {c.deleted ? "A deleted chat" : (c.title ?? "Untitled chat")}
+                    {spentChatName(c)}
                     {c.by_enzo && <small className="inline"> Enzo's own</small>}
                   </strong>
                   <small>{spendWords(c.spend)}</small>
