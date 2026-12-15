@@ -9,6 +9,7 @@ change (Enzo's, in any chat, or the user's own), and byte for byte.
 
 import contextlib
 import hashlib
+import os
 import shutil
 import uuid
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 
 from enzo.coding.projects import Project, ProjectError, inside
 from enzo.context import current_conversation
+from enzo.paths import private_dir
 
 LOG = "changes.jsonl"
 
@@ -53,16 +55,22 @@ class ProjectChanges:
         self.folder = folder
 
     def note(
-        self, project: Project, rel: str, before: bytes | None, write: Callable[[], None]
+        self,
+        project: Project,
+        rel: str,
+        before: bytes | None,
+        after: bytes,
+        write: Callable[[Path, bytes], None],
     ) -> None:
-        """Keeps ``before`` (the file's bytes, None for a new file), runs ``write``, then notes
-        what Enzo left. The copy is made first, so a change is never made without one."""
+        """Keeps ``before`` (the file's bytes, None for a new file), writes ``after`` with
+        ``write``, then notes it. The copy is made first, so a change is never made without one;
+        if the note fails, the file is put back as it was, so no change stands without one."""
         kept = None
         if before is not None:
             kept = f"history/{uuid.uuid4().hex}"
             self._copy(project, kept, before)
-        write()
         path = inside(project, rel)
+        write(path, after)
         change = CodeChange(
             id=uuid.uuid4().hex,
             chat=_chat(),
@@ -70,10 +78,18 @@ class ProjectChanges:
             project=str(project.path),
             path=rel,
             kept=kept,
-            sha256=_sha256(path.read_bytes()),
+            sha256=_sha256(after),
             at=datetime.now(UTC),
         )
-        self._append(project, change.model_dump_json())
+        try:
+            self._append(project, change.model_dump_json())
+        except OSError as exc:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                write(path, before)
+            msg = f"Enzo could not note the change, so {rel} is as it was: {exc.strerror}"
+            raise ProjectError(msg) from exc
 
     def last(self, project: Project, rel: str | None = None) -> CodeChange:
         """Enzo's newest change to this project in this chat not undone yet (to ``rel``)."""
@@ -99,6 +115,10 @@ class ProjectChanges:
             )
             raise ProjectError(msg)
         path = inside(project, change.path)
+        if path != project.path / change.path:
+            # The name now leads elsewhere (a link the user made): undo would act on another file.
+            msg = f"{change.path} is now a link to another file, so Enzo will not undo through it"
+            raise ProjectError(msg)
         if not path.is_file() or _sha256(path.read_bytes()) != change.sha256:
             msg = (
                 f"{change.path} changed after Enzo's change, so undoing it would lose those "
@@ -135,7 +155,7 @@ class ProjectChanges:
                 write(path, now)
 
         if change.kind == "created":
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            private_dir(target.parent)
             shutil.move(path, target)
             did = f"moved {change.path}, which Enzo made, out of {project.name} to Enzo's trash"
         else:
@@ -151,19 +171,23 @@ class ProjectChanges:
         return change.path, did
 
     def _area(self, project: Project) -> Path:
-        return self.folder / str(project.id)
+        """This project's folder, readable by the user only (it holds paths and file copies)."""
+        private_dir(self.folder)
+        return private_dir(self.folder / str(project.id))
 
     def _copy(self, project: Project, name: str, data: bytes) -> None:
         target = self._area(project) / name
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        target.write_bytes(data)
-        target.chmod(0o600)
+        private_dir(target.parent)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
 
     def _append(self, project: Project, line: str) -> None:
-        log = self._area(project) / LOG
-        log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with log.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        fd = os.open(self._area(project) / LOG, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "r+b") as f:
+            # A line cut short by a full disk must never run into this one: start a new line.
+            torn = f.seek(0, os.SEEK_END) > 0 and os.pread(f.fileno(), 1, f.tell() - 1) != b"\n"
+            f.write((b"\n" if torn else b"") + line.encode() + b"\n")
 
     def _changes(self, project: Project) -> tuple[list[CodeChange], set[str]]:
         changes: list[CodeChange] = []
