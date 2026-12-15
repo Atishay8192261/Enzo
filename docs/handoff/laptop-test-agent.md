@@ -441,6 +441,10 @@ For each journey:
       must not bring memories up.
     - Change one in plain words ("actually I eat fish now"). Ask again: only the new value is
       used, and `/memory` shows the new one, not both.
+    - A stale note (§14, ADR 0020 #11): add "Prefers window seats on flights." to `~/Enzo/Memory.md` by hand and save;
+      a minute later add "Prefers aisle seats on flights now." and save again (two notes, neither replacing the
+      other). In a new chat, "which seat should I pick?": Enzo picks the aisle. `enzo trace last` shows the window
+      line ending "#N is later and about the same thing". Once Atishay says which holds, the other goes from `/memory`.
     - `/memory`: each memory under its kind, with "you said, <date>, in “<chat>”". `~/Enzo/Memory.md`
       shows the same. `/forget` asks first ("No, keep it" is first) and then it is gone from both.
     - Ask "what do you remember about me?" and "forget that I'm vegetarian": both work in chat.

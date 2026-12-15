@@ -1,0 +1,101 @@
+"""Memories that a later one is about the same thing as (spec §6.2 "reconcile conflicts, and use
+the latest decision", §14 "Stale memory: reconcile on read, ask when conflict matters"): marked
+in code when they are recalled or searched, so the brain sees which is the user's latest word."""
+
+import json
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+
+from enzo.agent.prompt import CONFLICTS, MemorySnippet, fit_recall, render_memory
+from enzo.brain import Message, ToolCall
+from enzo.brain.fake import ScriptedBrain
+from enzo.memory import Memory, memory_tools
+from enzo.semantic import SemanticIndex
+from enzo.store.repository import Store
+from enzo.tools.registry import ToolRegistry
+from tests.gateway.test_api import client, new_conversation
+from tests.semantic.embedders import ConceptEmbedder
+from tests.semantic.test_recall import last_user_parts, service
+
+WINDOW = "Prefers window seats on flights."
+AISLE = "Prefers aisle seats on flights now."
+HOTEL = "Prefers hotels near the station."
+
+
+def memory_with(store: Store, tmp_path: Path, *, ready: bool = True) -> Memory:
+    index = SemanticIndex(store.engine, ConceptEmbedder(ready=ready))
+    return Memory(store.engine, tmp_path / "Enzo", index=index)
+
+
+async def test_a_recalled_memory_says_which_later_one_is_about_the_same_thing(
+    store: Store, tmp_path: Path
+) -> None:
+    """§14 stale memory, end to end: the old seat preference was never replaced; asked about
+    seats, the brain gets both, the older one naming the later, and the rule for conflicts."""
+    brain = ScriptedBrain([Message.assistant("An aisle seat, as you said last.")])
+    svc = service(store, brain, tmp_path)
+    assert svc.memory is not None
+    window = await svc.memory.remember(WINDOW, kind="preference")
+    aisle = await svc.memory.remember(AISLE, kind="preference")
+    async with client(svc) as c:
+        chat = await new_conversation(c)
+        await c.post(f"/conversations/{chat}/turns", json={"message": "Which seat on my flight?"})
+    (recalled,) = [p for p in last_user_parts(brain) if p.startswith("Relevant memory")]
+    assert CONFLICTS in recalled
+    lines = {line.split(" ", 2)[1]: line for line in recalled.splitlines()[1:]}
+    assert f"#{aisle.id} is later and about the same thing" in lines[f"#{window.id}"]
+    assert "later" not in lines[f"#{aisle.id}"]
+
+
+async def test_the_latest_of_several_alike_memories_is_named_and_others_are_left_alone(
+    store: Store, tmp_path: Path
+) -> None:
+    index = SemanticIndex(store.engine, ConceptEmbedder())
+    memory = Memory(store.engine, tmp_path / "Enzo", index=index)
+    first = await memory.remember("Prefers window seats on flights.", kind="preference")
+    hotel = await memory.remember(HOTEL, kind="preference")
+    second = await memory.remember("Prefers middle seats on flights.", kind="preference")
+    third = await memory.remember(AISLE, kind="preference")
+    facts = [third, hotel, first, second]  # any order: the dates decide
+    assert await memory.newer(facts) == {first.id: third.id, second.id: third.id}
+    assert await memory.newer([first, hotel]) == {}  # only the memories given count
+    # The dates decide, not the numbers: "middle seats" learned last wins.
+    moved = replace(second, learned_at=third.learned_at + timedelta(days=1))
+    assert await memory.newer([first, moved, third]) == {first.id: second.id, third.id: second.id}
+    pairs = [(first.id, second.id), (first.id, third.id), (second.id, third.id)]
+    assert await index.alike([third.id, hotel.id, first.id, second.id]) == pairs  # each once
+    assert await memory.newer([first]) == {}
+
+
+async def test_without_the_model_nothing_is_marked(store: Store, tmp_path: Path) -> None:
+    """Words alone cannot tell "prefers tea" from "prefers window seats": no guess."""
+    memory = memory_with(store, tmp_path, ready=False)
+    window = await memory.remember(WINDOW, kind="preference")
+    aisle = await memory.remember(AISLE, kind="preference")
+    assert await memory.newer([window, aisle]) == {}
+    assert await Memory(store.engine, tmp_path / "Other").newer([window, aisle]) == {}
+
+
+async def test_the_brains_search_names_the_later_memory_too(store: Store, tmp_path: Path) -> None:
+    memory = memory_with(store, tmp_path)
+    window = await memory.remember(WINDOW, kind="preference")
+    aisle = await memory.remember(AISLE, kind="preference")
+    registry = ToolRegistry(memory_tools(memory))
+    args = json.dumps({"query": "seat on a flight"})
+    found = await registry.execute(ToolCall(id="s1", name="search_memory", arguments_json=args))
+    shown = {m["id"]: m for m in json.loads(found.result.content)["memories"]}
+    assert shown[window.id]["later"] == aisle.id
+    assert "later" not in shown[aisle.id]  # left out, not null: results stay as they were
+
+
+def test_a_mark_naming_a_memory_cut_for_room_is_dropped() -> None:
+    old = MemorySnippet("Fact old " + "x" * 200, "the user said it", date(2026, 11, 1), 1, newer=2)
+    new = MemorySnippet("Fact new " + "x" * 200, "the user said it", date(2026, 12, 1), 2)
+    whole = render_memory([old, new])
+    assert CONFLICTS in whole
+    assert "#2 is later and about the same thing" in whole
+    (kept,), _ = fit_recall([old, new], [], budget=len(render_memory([old])) // 2)
+    assert kept.newer is None
+    assert CONFLICTS not in render_memory([kept])
+    assert fit_recall([old, new], [], budget=10_000) == ([old, new], [])
