@@ -204,7 +204,7 @@ export function Accounts({
                     Check
                   </button>
                   {leaving === c.provider ? (
-                    <span className="confirm" role="group" aria-label={leaveQuestion(c)}>
+                    <fieldset className="confirm" aria-label={leaveQuestion(c)}>
                       <span>{leaveQuestion(c)}</span>{" "}
                       <button
                         type="button"
@@ -222,7 +222,7 @@ export function Accounts({
                       <button type="button" onClick={() => setLeaving(null)}>
                         Keep
                       </button>
-                    </span>
+                    </fieldset>
                   ) : (
                     <button
                       type="button"
