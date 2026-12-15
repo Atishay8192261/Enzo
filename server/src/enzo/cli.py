@@ -96,6 +96,12 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     ask_chat.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="continue your last chat"
     )
+    notes_parser = commands.add_parser("notes", help="manage folders Enzo can search read-only")
+    notes_actions = notes_parser.add_subparsers(dest="notes_action")
+    notes_add = notes_actions.add_parser("add", help="grant a folder for read-only note search")
+    notes_add.add_argument("folder", metavar="FOLDER")
+    notes_remove = notes_actions.add_parser("remove", help="revoke access to a folder")
+    notes_remove.add_argument("folder_id", type=int, metavar="ID")
     deploy_parser = commands.add_parser(
         "deploy",
         help="keep Enzo working while this computer sleeps: run it on a machine you own (SSH)",
@@ -224,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "connect": lambda: chat(last=args.last, remote=args.host or "", local=False),
         "setup": lambda: chat(remote=args.remote, local=args.local, setup=True),
         "web": lambda: web(remote=args.remote, local=args.local),
+        "notes": lambda: notes(args),
         "ask": lambda: ask_once(
             " ".join(args.words),
             chat=args.chat,
@@ -688,6 +695,55 @@ def update() -> int:
     return 0
 
 
+@contextlib.contextmanager
+def _gateway_client(gateway: launcher.Gateway) -> Iterator[httpx2.Client]:
+    token = Settings().api_token
+    port = urlsplit(gateway.url).port
+    if token and (port is None or not launcher.listener_is_mine(port)):
+        msg = "Enzo could not verify who owns the gateway listener. The token was not sent."
+        raise launcher.LauncherError(msg)
+    headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
+    with httpx2.Client(
+        base_url=gateway.url,
+        headers=headers,
+        timeout=httpx2.Timeout(None, connect=15.0),
+        trust_env=False,
+    ) as http:
+        yield http
+
+
+def notes(args: argparse.Namespace) -> int:
+    try:
+        with (
+            _gateway(_deployment(args.remote, local=args.local)) as gateway,
+            _gateway_client(gateway) as http,
+        ):
+            if args.notes_action == "add":
+                result = http.post("/note-folders", json={"folder": args.folder}).raise_for_status()
+                item = result.json()
+                print(f"{OK} Read-only notes: {item['folder']} (#{item['id']})")
+            elif args.notes_action == "remove":
+                http.delete(f"/note-folders/{args.folder_id}").raise_for_status()
+                print(f"{OK} Removed access to that notes folder.")
+            else:
+                items = http.get("/note-folders").raise_for_status().json()
+                for item in items:
+                    print(f"{item['id']}  {item['folder']}")
+                if not items:
+                    print("No notes folders yet. Use enzo notes add FOLDER.")
+    except httpx2.HTTPStatusError as exc:
+        try:
+            detail = exc.response.json()["detail"]
+        except (KeyError, ValueError, TypeError):
+            detail = "Enzo could not update notes folders."
+        print(f"{BAD} {detail}", file=sys.stderr)
+        return 1
+    except httpx2.HTTPError:
+        print(f"{BAD} Could not reach Enzo.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def ask_once(
     words: str,
     *,
@@ -711,30 +767,19 @@ def ask_once(
             else None
         )
         message = ask.message_of(words, piped)
-        token = Settings().api_token
         with (
             contextlib.redirect_stdout(sys.stderr),
             _gateway(_deployment(remote, local=local)) as gateway,
+            _gateway_client(gateway) as http,
         ):
-            port = urlsplit(gateway.url).port
-            if token and (port is None or not launcher.listener_is_mine(port)):
-                msg = "Enzo could not verify who owns the gateway listener. The token was not sent."
-                raise ask.AskError(msg)
-            headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
-            with httpx2.Client(
-                base_url=gateway.url,
-                headers=headers,
-                timeout=httpx2.Timeout(None, connect=15.0),
-                trust_env=False,
-            ) as http:
-                chat_id = ask.chat_for(http, chat, last=last)
-                asked = ask.ask(
-                    http,
-                    chat_id,
-                    message,
-                    timezone=local_zone().key,
-                    out=None if as_json else output,
-                )
+            chat_id = ask.chat_for(http, chat, last=last)
+            asked = ask.ask(
+                http,
+                chat_id,
+                message,
+                timezone=local_zone().key,
+                out=None if as_json else output,
+            )
     except (ask.AskError, launcher.LauncherError, DeployError, SshError, TunnelError) as exc:
         asked = ask.Asked(str(exc), chat_id, None, None, "failed")
     except (httpx2.HTTPError, json.JSONDecodeError):

@@ -845,6 +845,8 @@ class ConversationService:
         tools = (
             self.registry if plan.tools is None else self.registry.only(plan.tools, ask=plan.ask)
         )
+        if info.kind == "external":
+            tools = tools.without({"search_notes"})
         return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
     async def _ended(self, conversation_id: uuid.UUID, stop: StopReason | None) -> None:

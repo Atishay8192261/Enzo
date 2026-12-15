@@ -65,6 +65,7 @@ from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
+from enzo.gateway.note_folders import note_routes
 from enzo.gateway.origin import SameSiteOnly
 from enzo.gateway.people import people_routes
 from enzo.gateway.playbooks import playbook_routes
@@ -89,6 +90,8 @@ from enzo.images.tools import image_tools
 from enzo.library import KeepDelivered, Library
 from enzo.media.tools import media_tools
 from enzo.memory import Memory
+from enzo.notes.store import Notes
+from enzo.notes.tools import notes_tools
 from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules, privacy_tools
@@ -233,6 +236,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(memory_routes(auth))
     app.include_router(privacy_routes(auth))
     app.include_router(project_routes(auth))
+    app.include_router(note_routes(auth))
     app.include_router(goal_routes(auth))
     app.include_router(idea_routes(auth))
     app.include_router(people_routes(auth))
@@ -327,7 +331,7 @@ async def _running(
         images=images,
         workspace=cfg.workspace_dir,
     )
-    _surfaces(service, store, cfg, images)
+    _surfaces(app, service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, reports)
@@ -378,13 +382,19 @@ async def _connectors(
 
 
 def _surfaces(
-    service: ConversationService, store: Store, cfg: Settings, images: ImageStore
+    app: FastAPI, service: ConversationService, store: Store, cfg: Settings, images: ImageStore
 ) -> None:
     """The Library, documents, other chats and cards (spec §7.2.2, §10.2, §10.3; ADR 0042),
     Word and PDF documents (ADR 0044): one "documents" toolbox; and Ideas (ADR 0059)."""
     # Its documents are searched by meaning too (ADR 0047).
     library = Library(store.engine, cfg.workspace_dir, index=service.index)
     service.library = library
+    if service.index is not None:
+        app.state.notes = service.index.notes = Notes(
+            store.engine, private=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir())
+        )
+        for t in in_toolbox("documents", notes_tools(service.index)):
+            service.registry.register(t)
     if service.delivery is not None:  # what a reply delivers joins the Library
         service.add_hook(KeepDelivered(library, service.delivery, store))
     # The user's own playbooks over the built-in ones, and learning new ones (ADR 0050).
