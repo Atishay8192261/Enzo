@@ -523,6 +523,9 @@ button.link {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.files .file.gone {
+  opacity: 0.6;
+}
 .file-error {
   color: var(--error);
   font-size: 13px;
@@ -877,7 +880,8 @@ button.link {
   font-size: 13px;
   line-height: 1;
 }
-.image-warning {
+.image-warning,
+.dock > .banner {
   max-width: 46rem;
   margin: 0 auto 8px;
 }
@@ -1290,7 +1294,9 @@ button.google:hover:not(:disabled) {
 
 /* Scrolling to the newest message leaves room for the composer docked over the bottom. */
 .end {
-  scroll-margin-bottom: 120px;
+  /* Following the chat scrolls to the very end, past the dock under the last message, however
+     tall its signs make it (a browser stops at the end of the page). */
+  scroll-margin-bottom: 100vh;
 }
 
 .unsent {
@@ -1440,8 +1446,12 @@ a.cite:hover {
 }
 
 /* ---------- library and goals panels ---------- */
+/* Every side panel's title is the same size. */
 .library h2,
-.goals h2 {
+.goals h2,
+.feed > h2,
+.ideas > h2,
+.appearance > h2 {
   margin: 0 0 4px;
   font-size: 18px;
 }

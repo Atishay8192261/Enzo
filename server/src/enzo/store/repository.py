@@ -74,6 +74,8 @@ class SpentCall:
     by_enzo: bool
     #: The chat is gone or in the trash: never shown by its name again.
     deleted: bool = False
+    #: A temporary chat (ADR 0065): what it spent counts, but it is never listed by name.
+    temporary: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -743,22 +745,30 @@ class Store:
         )
         async with self._sessions() as session:
             rows = await session.execute(
-                select(BrainCallRow, Conversation.title, Conversation.archived_at, first_origin)
+                select(
+                    BrainCallRow,
+                    Conversation.title,
+                    Conversation.archived_at,
+                    Conversation.temporary,
+                    first_origin,
+                )
                 .outerjoin(Conversation, Conversation.id == BrainCallRow.conversation_id)
                 .where(BrainCallRow.started_at >= since, BrainCallRow.started_at < until)
                 .order_by(BrainCallRow.started_at, BrainCallRow.id)
             )
             # A chat in the trash reads as deleted: its name is not shown again (§11.2), but it
-            # stays its own chat, so two of them are never ranked as one.
+            # stays its own chat, so two of them are never ranked as one. A temporary chat keeps
+            # its name to itself too (ADR 0065).
             return [
                 SpentCall(
                     call,
                     call.conversation_id,
-                    None if binned else title,
+                    None if binned or temporary else title,
                     origin not in (None, "user"),
                     deleted=binned is not None or call.conversation_id is None,
+                    temporary=bool(temporary),
                 )
-                for call, title, binned, origin in rows
+                for call, title, binned, temporary, origin in rows
             ]
 
     async def saves(self, conversation_id: uuid.UUID) -> list[tuple[datetime, bool]]:

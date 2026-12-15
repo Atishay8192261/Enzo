@@ -37,6 +37,7 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
+import { Files } from "./Files.tsx";
 import type { HomeClient } from "./Home.tsx";
 import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
@@ -530,11 +531,9 @@ describe("App", () => {
     expect(sessionStorage.getItem("enzo.update.handoff")).toBeNull(); // once
   });
 
-  it("says plainly when a file could not be saved", async () => {
-    const client = fakeClient({
-      file: vi.fn(async () => {
-        throw new GatewayError("notes/plan.md is not a file in your Enzo folder", 404);
-      }),
+  const madePlan = (file: () => Promise<Blob>) =>
+    fakeClient({
+      file: vi.fn(file),
       messages: async (): Promise<StoredMessage[]> => [
         { role: "user", parts: [{ type: "text", text: "write my plan" }] },
         {
@@ -552,10 +551,72 @@ describe("App", () => {
         },
       ],
     });
+
+  it("says plainly when a file could not be saved", async () => {
     localStorage.setItem("enzo.conversation", "c1");
-    render(<App client={client} />);
+    render(
+      <App
+        client={madePlan(async () => {
+          throw new GatewayError("/files/notes/plan.md failed: HTTP 500: disk error", 500);
+        })}
+      />,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Save plan.md" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't save plan.md");
+    expect(screen.getByRole("button", { name: "Save plan.md" })).toBeTruthy(); // try again
+  });
+
+  it("marks a file that is gone from the Enzo folder, says so, and saves it once it is back", async () => {
+    // Deleted later in the chat, or by the user (a reopened chat no longer lists it); an undo
+    // can bring it back, so the button stays.
+    localStorage.setItem("enzo.conversation", "c1");
+    let there = false;
+    render(
+      <App
+        client={madePlan(async () => {
+          if (there) return new Blob(["plan"]);
+          throw new GatewayError(
+            "/files/notes/plan.md failed: HTTP 404: notes/plan.md is not a file in your Enzo folder",
+            404,
+          );
+        })}
+      />,
+    );
+    URL.createObjectURL = vi.fn(() => "blob:plan");
+    URL.revokeObjectURL = vi.fn();
+    const button = await screen.findByRole("button", { name: "Save plan.md" });
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "plan.md is no longer in your Enzo folder: it was moved or deleted.",
+    );
+    expect(button.className).toContain("gone");
+    expect(button.textContent).toContain("No longer in your Enzo folder");
+
+    there = true; // undone
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(button.className).not.toContain("gone");
+    expect(button.textContent).toContain("~/Enzo/notes/plan.md");
+  });
+
+  it("shows a file made again at the same path as new, not as gone", async () => {
+    const plan = {
+      path: "notes/plan.md",
+      name: "plan.md",
+      location: "~/Enzo/notes/plan.md",
+      bytes: 10,
+      media_type: "text/markdown",
+    };
+    const client = madePlan(async () => {
+      throw new GatewayError("/files/notes/plan.md failed: HTTP 404: gone", 404);
+    });
+    const { rerender } = render(<Files files={[plan]} client={client} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save plan.md" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save plan.md" }).className).toContain("gone"),
+    );
+    rerender(<Files files={[{ ...plan, bytes: 12 }]} client={client} />); // a later reply's
+    expect(screen.getByRole("button", { name: "Save plan.md" }).className).not.toContain("gone");
   });
 
   it("shows the exact action for approval and resumes after a yes", async () => {
@@ -774,6 +835,8 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const sign = await screen.findByRole("status");
     expect(sign.textContent).toContain("Enzo is using your browser: shop.example");
+    // With the composer, which stays on screen: a long chat scrolled up still shows how to stop.
+    expect(sign.closest(".dock")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(screen.queryByText(/Enzo is using your browser/)).toBeNull());
     expect(stop).toHaveBeenCalledWith("c1");
@@ -802,6 +865,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const sign = await screen.findByRole("status");
     expect(sign.textContent).toContain("Enzo is using your computer: Postbox");
+    expect(sign.closest(".dock")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(screen.queryByText(/Enzo is using your computer/)).toBeNull());
     expect(stop).toHaveBeenCalledWith("c1");
@@ -829,6 +893,30 @@ describe("App", () => {
     expect(screen.getByRole("link", { name: "BBC" }).getAttribute("target")).toBe("_blank");
     expect(screen.queryByText(/\*\*/)).toBeNull();
     expect(screen.queryByText("[ctx]")).toBeNull();
+  });
+
+  it("names the model under each reply of a reopened chat, as the terminal does", async () => {
+    const client = fakeClient({
+      messages: async () => [
+        { role: "user", parts: [{ type: "text", text: "first question" }] },
+        { role: "assistant", parts: [{ type: "text", text: "first answer" }] },
+        { role: "user", parts: [{ type: "text", text: "second question" }] },
+        { role: "assistant", parts: [{ type: "text", text: "second answer" }] },
+      ],
+      usage: async () => ({
+        total: NO_USAGE,
+        turns: [
+          { ...NO_USAGE, models: ["gpt-6.2-sol"] },
+          // A fallback answered the second: the model that gave the reply is named.
+          { ...NO_USAGE, models: ["gpt-6.2-sol", "claude-sonnet-5-5"] },
+        ],
+      }),
+    });
+    render(<App client={client} />);
+    const reply = async (text: string) =>
+      (await screen.findByText(text)).closest("li")?.querySelector(".by")?.textContent;
+    expect(await reply("first answer")).toBe("gpt-6.2-sol");
+    expect(await reply("second answer")).toBe("claude-sonnet-5-5");
   });
 
   it("shows the glass mark in the header, beside each reply, and as the tab's icon", async () => {
@@ -1007,7 +1095,10 @@ describe("App", () => {
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
     fireEvent.click(await place("Temporary chat"));
-    expect(await screen.findByText(/Temporary chat: Enzo won't remember it/)).toBeDefined();
+    // With the composer, so an empty chat's front page never pushes it out of sight.
+    expect(
+      (await screen.findByText(/Temporary chat: Enzo won't remember it/)).closest(".dock"),
+    ).not.toBeNull();
     expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1"); // the last ordinary chat
     // A document dropped in it is saved for Enzo to read, but never kept in the Library.
@@ -1106,6 +1197,45 @@ describe("images in the web app (#53, ADR 0033)", () => {
   const png = () =>
     new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
   const seeing = BRAINS.map((b) => ({ ...b, vision: b.name === "claude-opus" }));
+
+  it("New chat makes a chat when a picture, a document or a temporary chat is open", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
+    let n = 0;
+    const createConversation = vi.fn(
+      async (_k?: unknown, _t?: unknown, _b?: unknown, temporary?: boolean) => ({
+        id: `c${++n}`,
+        kind: "main" as const,
+        title: null,
+        brain: null,
+        temporary: temporary ?? false,
+      }),
+    );
+    render(<App client={fakeClient({ createConversation, brains: async () => seeing })} />);
+    await screen.findByRole("option", { name: /claude-opus/ });
+    const file = () => screen.getByLabelText("Image or document file");
+    const newChat = () => fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    // A picture waiting to be sent is something: it stays with its chat, for Back.
+    fireEvent.change(file(), { target: { files: [png()] } });
+    await screen.findByRole("img", { name: "shot.png" });
+    newChat();
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+    // So is a document.
+    fireEvent.change(file(), {
+      target: { files: [new File(["%PDF"], "lease.pdf", { type: "application/pdf" })] },
+    });
+    await screen.findByText("lease.pdf");
+    newChat();
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(3));
+    // A blank temporary chat: New chat leaves it for an ordinary one.
+    fireEvent.click(await place("Temporary chat"));
+    await waitFor(() =>
+      expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true),
+    );
+    newChat();
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(5));
+    expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, false);
+  });
 
   it("a picked image is kept first, shown, and sent with the message by id", async () => {
     URL.createObjectURL = vi.fn(() => "blob:preview");

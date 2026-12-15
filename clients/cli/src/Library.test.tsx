@@ -36,6 +36,16 @@ const ITEM: LibraryItem = {
 };
 
 describe("/library in the terminal (spec §10.2)", () => {
+  it("ends a row that does not fit with …, never mid-word with no sign of more", async () => {
+    const long = { ...ITEM, chat: "Plan my runs this week and the week after" };
+    const library = mock(async () => ({ items: [long], folder: "~/Enzo", by_meaning: true }));
+    await using s = await screen(fakeClient({ library }), { width: 100 });
+    await enter(s, "/library");
+    const frame = await until(s, "Your Library: pick one");
+    const row = frame.split("\n").find((l) => l.includes("Trip budget")) ?? "";
+    expect(row).toMatch(/Sheet · 120 bytes · Made in “Plan my runs…\s*│/);
+  });
+
   it("lists what is kept; Enter offers open, save and remove; a copy is saved", async () => {
     const downloads = mkdtempSync(join(tmpdir(), "enzo-dl-"));
     const library = mock(async (q?: string) => ({

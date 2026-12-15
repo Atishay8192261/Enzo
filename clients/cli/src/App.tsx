@@ -1325,15 +1325,24 @@ export function App({
     if (kind === "palette") return PALETTE;
     if (kind === "library") return libraryChoices(libItems);
     if (kind === "feed") {
-      // The words get the whole width, cut so where and when stay on the line.
+      // The words come first; the chat's name gets what they leave (at least 16 letters, so it
+      // still says which chat), and when it came always stays on the line.
+      const cut = (text: string, room: number) =>
+        text.length > room ? `${text.slice(0, room - 1)}…` : text;
       return feedItems.map((item, i) => {
-        const where = ` · ${feedPlace(item)} · ${ago(item.at)}`;
+        const line = Math.min(76, width - 4) - 9; // the frame, the dot
+        const when = ` · ${ago(item.at)}`;
         const words = feedText(item);
-        const room = Math.max(12, Math.min(76, width - 4) - 9 - where.length); // the frame, the dot
+        const title = item.chat_title ?? "Untitled chat";
+        const frame = ` · ${feedPlace({ ...item, chat_title: "" })}`.length; // ` · in “”`
+        const name = cut(title, Math.max(16, line - when.length - frame - words.length));
+        const where = ` · ${feedPlace({ ...item, chat_title: name })}${when}`;
+        const room = Math.max(12, line - where.length);
         return {
-          label: `${item.new ? "● " : "  "}${words.length > room ? `${words.slice(0, room - 1)}…` : words}${where}`,
+          label: `${item.new ? "● " : "  "}${cut(words, room)}${where}`,
           value: `/open ${item.conversation_id}`,
           key: String(i),
+          search: `${words} ${title}`, // the filter finds what the cuts left out
         };
       });
     }

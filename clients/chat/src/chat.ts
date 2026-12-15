@@ -343,6 +343,8 @@ export interface ChatState {
   computer: string | null;
   /** A temporary chat: Enzo learns nothing from it and deletes it later (EZ-09, ADR 0065). */
   temporary: boolean;
+  /** The user's main chat (ADR 0059). */
+  pinned: boolean;
   /** How full the chat is before its next message (EZ-12); null: not known yet. */
   context: ContextUse | null;
 }
@@ -381,6 +383,7 @@ export const initialState: ChatState = {
   browser: null,
   computer: null,
   temporary: false,
+  pinned: false,
   context: null,
 };
 
@@ -400,12 +403,15 @@ export type ChatAction =
       /** What this chat used before it was opened here. */
       totals?: Usage;
       temporary?: boolean;
+      pinned?: boolean;
       context?: ContextUse | null;
     }
   | { type: "offline"; error: string }
   /** A fresh chat was created by its first message. */
   | { type: "created"; conversationId: string }
   | { type: "renamed"; title: string }
+  /** This chat was made the main one, or another was (ADR 0059). */
+  | { type: "pinned"; pinned: boolean }
   /** A temporary chat was kept: an ordinary chat from now on. */
   | { type: "kept" }
   /** The gateway stopped answering mid-session, or answers again. */
@@ -500,6 +506,22 @@ const STOP_NOTICES: Record<string, string> = {
   cancelled: "Stopped.",
 };
 
+/**
+ * The items without the waiting line the latest pause added (none before the user's message),
+ * and what else that line carried (the paused part's usage, files, cards), to stay in the chat.
+ */
+function withoutWaiting(items: ChatItem[]): [ChatItem[], Partial<ChatItem>] {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (!item || item.role === "user") break;
+    if (item.role === "notice" && item.text === STOP_NOTICES.approval_pending) {
+      const { role: _role, text: _text, ...carried } = item;
+      return [[...items.slice(0, i), ...items.slice(i + 1)], carried];
+    }
+  }
+  return [items, {}];
+}
+
 export function reduce(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "connected": {
@@ -538,11 +560,14 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         browser: null,
         computer: null,
         temporary: action.temporary ?? false,
+        pinned: action.pinned ?? false,
         context: action.context ?? null,
       };
     }
     case "created":
       return { ...state, conversationId: action.conversationId };
+    case "pinned":
+      return { ...state, pinned: action.pinned };
     case "renamed":
       return { ...state, title: action.title };
     case "kept":
@@ -637,10 +662,15 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case "approval_decided": {
       // The card goes; a line in the chat keeps what the user decided (spec §15.4).
       const decided = state.approvals.find((a) => a.id === action.id);
+      const open = state.approvals.filter((a) => a.id !== action.id);
+      // Once no card is open, Enzo no longer waits: the pause's own line goes, and the line
+      // saying what the user decided takes what it carried.
+      const [before, carried] = open.length ? [state.items, {}] : withoutWaiting(state.items);
       const items: ChatItem[] = decided
         ? [
-            ...state.items,
+            ...before,
             {
+              ...carried,
               role: "notice",
               text:
                 action.session && decided.session
@@ -649,7 +679,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
             },
           ]
         : state.items;
-      return { ...state, items, approvals: state.approvals.filter((a) => a.id !== action.id) };
+      return { ...state, items, approvals: open };
     }
     case "scheduled":
       // Shown where the user is now: it is about them, whichever chat it was set in.

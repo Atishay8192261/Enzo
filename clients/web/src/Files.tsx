@@ -1,5 +1,5 @@
 import { type FilesClient, fileSize } from "@enzo/chat";
-import type { DeliveredFile } from "@enzo/sdk";
+import { type DeliveredFile, GatewayError } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 
 /** Save a file from the Enzo folder through the gateway (with the token), as a download. */
@@ -20,12 +20,30 @@ export async function saveFile(client: FilesClient, path: string, name: string):
  */
 export function Files({ files, client }: { files: DeliveredFile[]; client: FilesClient }) {
   const [failed, setFailed] = useState<string | null>(null);
+  // Files found gone when saved: deleted later in the chat or by the user (a reopened chat no
+  // longer lists them). Each stays, marked, so a save after an undo works; marked per delivery,
+  // so a reply that makes the file again shows it as new.
+  const [gone, setGone] = useState<ReadonlySet<DeliveredFile>>(new Set());
+  const mark = (file: DeliveredFile, isGone: boolean) =>
+    setGone((g) => {
+      if (g.has(file) === isGone) return g;
+      const next = new Set(g);
+      if (isGone) next.add(file);
+      else next.delete(file);
+      return next;
+    });
 
   const save = async (file: DeliveredFile) => {
     setFailed(null);
     try {
       await saveFile(client, file.path, file.name);
+      mark(file, false);
     } catch (e: unknown) {
+      if (e instanceof GatewayError && e.status === 404) {
+        mark(file, true);
+        setFailed(`${file.name} is no longer in your Enzo folder: it was moved or deleted.`);
+        return;
+      }
       const why = e instanceof Error ? e.message : String(e);
       setFailed(`Couldn't save ${file.name}: ${why}`);
     }
@@ -39,7 +57,7 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
             {shows(f.media_type) && <Preview file={f} client={client} />}
             <button
               type="button"
-              className="file"
+              className={gone.has(f) ? "file gone" : "file"}
               onClick={() => void save(f)}
               aria-label={`Save ${f.name}`}
               title={f.location}
@@ -49,7 +67,9 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
               </span>
               <span className="file-name">{f.name}</span>
               <small>
-                {fileSize(f.bytes)} · {f.location}
+                {gone.has(f)
+                  ? "No longer in your Enzo folder"
+                  : `${fileSize(f.bytes)} · ${f.location}`}
               </small>
             </button>
           </li>

@@ -42,6 +42,7 @@ interface Connection {
   running: boolean;
   totals: Usage;
   temporary: boolean;
+  pinned: boolean;
   context: ContextUse | null;
 }
 
@@ -94,6 +95,7 @@ const FRESH: Omit<Connection, "brains"> = {
   running: false,
   totals: NO_USAGE,
   temporary: false,
+  pinned: false,
   context: null,
 };
 
@@ -136,6 +138,7 @@ async function load(
     running: conversation.running ?? false,
     totals: usage?.total ?? NO_USAGE,
     temporary: conversation.temporary ?? false,
+    pinned: conversation.pinned ?? false,
     context,
   };
 }
@@ -496,6 +499,7 @@ export function useChat(
 
   /** The chat's new name, after the gateway took it (/rename). */
   const renamed = useCallback((title: string) => dispatch({ type: "renamed", title }), []);
+  const pinned = useCallback((on: boolean) => dispatch({ type: "pinned", pinned: on }), []);
   /** Reopen the chat on screen from the gateway: a helper changed it in the background. */
   const latest = useRef(state);
   latest.current = state;
@@ -572,6 +576,7 @@ export function useChat(
     keep,
     openChat,
     renamed,
+    pinned,
     reminded,
     refresh,
     stop,
@@ -584,6 +589,8 @@ export function useChat(
     unqueue: () => Queued | null;
     refresh: () => Promise<void>;
     renamed: (title: string) => void;
+    /** The open chat became the main one, or stopped being it. */
+    pinned: (pinned: boolean) => void;
     reminded: (event: GatewayEvent) => void;
     state: ChatState;
     openChat: (conversationId: string) => Promise<void>;

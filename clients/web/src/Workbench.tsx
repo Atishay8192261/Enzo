@@ -517,13 +517,17 @@ export function Board({
   version,
   onShowWaiting,
   onOpenChat,
+  working = false,
 }: {
   client: BoardClient;
   chat: string | null;
+  /** This chat is working: its links to other chats wait, as the rail's do. */
+  working?: boolean;
   /** Approval cards open in this chat. */
   waiting: number;
   files: DeliveredFile[];
-  version: number;
+  /** The chat's items: a new list whenever they change (see `SessionApprovals`). */
+  version: unknown;
   onShowWaiting: () => void;
   onOpenChat: (id: string) => void;
 }) {
@@ -584,6 +588,7 @@ export function Board({
                 <button
                   type="button"
                   className="link"
+                  disabled={working && h.chat_id !== chat}
                   onClick={() => h.chat_id && onOpenChat(h.chat_id)}
                 >
                   {h.title}
@@ -601,13 +606,32 @@ export function Board({
               <small>watch</small>
             </li>
           ))}
-          {running.scheduled.map((s) => (
-            <li key={`s${s.id}`}>
-              <span className="dot later" aria-hidden="true" />
-              <span>{s.text}</span>
-              <small>{s.next ?? s.kind}</small>
-            </li>
-          ))}
+          {running.scheduled.map((s) => {
+            // Running lists every chat's: a reminder set elsewhere opens its own chat.
+            const where = s.chat_id ?? s.conversation_id;
+            const elsewhere = where !== null && where !== chat;
+            return (
+              <li key={`s${s.id}`}>
+                <span className="dot later" aria-hidden="true" />
+                {elsewhere ? (
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={working}
+                    onClick={() => onOpenChat(where)}
+                  >
+                    {s.text}
+                  </button>
+                ) : (
+                  <span>{s.text}</span>
+                )}
+                <small>
+                  {s.next ?? s.kind}
+                  {where === chat ? " · this chat" : ""}
+                </small>
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section className="tile" aria-label="Made in this chat">

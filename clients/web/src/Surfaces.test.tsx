@@ -23,6 +23,7 @@ import { NO_USAGE } from "@enzo/chat";
 import type {
   AgentEvent,
   Card,
+  ChatSummary,
   Conversation,
   FeedItem,
   GatewayEvent,
@@ -40,7 +41,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App.tsx";
 import { Cards } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
-import type { HomeClient } from "./Home.tsx";
+import { FrontPage, type HomeClient } from "./Home.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { place } from "./places.testing.ts";
@@ -695,7 +696,15 @@ describe("the feed (spec §10.1)", () => {
       title: null,
       brain: null,
     }));
-    render(<App client={client({ feed, createConversation, conversation })} />);
+    // The reminder's chat holds the ask that made it.
+    const messages = async (id: string): Promise<StoredMessage[]> =>
+      id === "c-home"
+        ? [
+            { role: "user", parts: [{ type: "text", text: "Remind me to water the plants" }] },
+            { role: "assistant", parts: [{ type: "text", text: "I will." }] },
+          ]
+        : [];
+    render(<App client={client({ feed, createConversation, conversation, messages })} />);
     const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
@@ -712,10 +721,41 @@ describe("the feed (spec §10.1)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
-    console.log("DBG", createConversation.mock.calls.length, (await import("@enzo/chat")) && "");
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Half-written note"));
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+  });
+
+  it("Back never returns to a chat with nothing in it", async () => {
+    let n = 0;
+    const createConversation = vi.fn(async () => ({
+      id: `c${++n}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const feed = vi.fn(async () => feedOf([reminder]));
+    render(<App client={client({ createConversation, conversation, feed })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.change(box(), { target: { value: "Plan my week" } }); // c1 has words in it
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
+    fireEvent.click(await place(/^Feed/));
+    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
+    // One step back is the chat with words in it, not the blank one passed through.
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
+    await waitFor(() => expect(box().value).toBe("Plan my week"));
     expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
   });
 
@@ -775,6 +815,151 @@ describe("the feed (spec §10.1)", () => {
   });
 });
 
+describe("New chat and Back", () => {
+  const made = () => {
+    let n = 0;
+    return vi.fn(async () => ({
+      id: `c${++n}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+  };
+
+  it("New chat on a chat with nothing in it keeps that chat: no blank chats pile up", async () => {
+    const createConversation = made();
+    render(<App client={client({ createConversation })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await act(async () => {});
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box()); // ready to type, as a new chat would be
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    // Typed words are something: New chat then makes a chat, and Back finds the words.
+    fireEvent.change(box(), { target: { value: "half a thought" } });
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(box().value).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    await waitFor(() => expect(box().value).toBe("half a thought"));
+  });
+
+  it("New chat on the main chat makes a chat, even before the main chat's first message", async () => {
+    const createConversation = made();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id === "main-chat",
+    }));
+    render(<App client={client({ createConversation, conversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await place("Main chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    // Kept open, the next message would start the main chat instead of a chat of its own.
+    fireEvent.click(await place("New chat"));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+  });
+
+  it("New chat keeps an empty chat that stopped being main when another was made main", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const createConversation = made();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id.startsWith("main-"),
+    }));
+    // The second time, the main chat is a new one: the one made main was deleted.
+    let mains = 0;
+    const mainChat = vi.fn(async () => (++mains === 1 ? "main-chat" : "main-new"));
+    const now = new Date().toISOString();
+    const lisbon: ChatSummary = {
+      id: "c-trip",
+      title: "Weekend in Lisbon",
+      brain: null,
+      created_at: now,
+      last_active: now,
+      messages: 2,
+    };
+    const conversations = vi.fn(async () => [lisbon]);
+    render(<App client={client({ createConversation, conversation, conversations, mainChat })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await place("Main chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
+    const rail = screen.getByRole("navigation", { name: "Chats and places" });
+    fireEvent.click(
+      await within(rail).findByRole("button", { name: "More for Weekend in Lisbon" }),
+    );
+    fireEvent.click(within(rail).getByRole("menuitem", { name: "Make main chat" }));
+    await act(async () => {});
+    // The open chat is an ordinary empty one now: New chat keeps it instead of making another.
+    fireEvent.click(within(rail).getByRole("button", { name: "New chat" }));
+    await act(async () => {});
+    expect(createConversation).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+    // The main chat that replaced it is main by its own word: New chat leaves it.
+    fireEvent.click(await place("Main chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-new"));
+    fireEvent.click(within(rail).getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
+  });
+
+  it("New chat from the phone drawer leaves the cursor in the message box", async () => {
+    render(<App client={client({ createConversation: made() })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    // The page behind the open drawer is inert: a focus call made before it closes is lost.
+    fireEvent.click(screen.getByRole("button", { name: "Chats" }));
+    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "New chat" }));
+    await act(async () => {});
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+  });
+
+  it("Back is gone when the chat it would reopen is already on screen", async () => {
+    const createConversation = made();
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    const travel: ChatSummary = {
+      id: "c1",
+      title: "Weekend in Lisbon",
+      brain: null,
+      created_at: new Date().toISOString(),
+      last_active: new Date().toISOString(),
+      messages: 1,
+    };
+    const conversations = vi.fn(async () => [travel]);
+    render(<App client={client({ createConversation, conversation, conversations })} />);
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.change(box(), { target: { value: "Flights first" } }); // c1 has words in it
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
+    expect(screen.getByRole("button", { name: "Back to the previous chat" })).toBeTruthy();
+    // The user goes back by the list instead: there is no chat behind this one to return to.
+    fireEvent.click(await place("Weekend in Lisbon"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
+    await waitFor(() => expect(box().value).toBe("Flights first"));
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+  });
+});
+
 describe("documents the user drops in (ADR 0042)", () => {
   it("are saved first, shown, and named in the message that goes", async () => {
     const send = vi.fn((_id: string, _text: string) => events({ ...DONE, text: "Rent is 1200." }));
@@ -816,6 +1001,61 @@ async function openSettings(c: Client, tab: string) {
   fireEvent.click(within(panel).getByRole("tab", { name: tab }));
   return panel;
 }
+
+describe("side panels and the keyboard", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const wide = (matches: boolean) =>
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} })),
+    );
+
+  it("gives focus back to the rail button that opened a panel, after Escape or Close", async () => {
+    wide(true);
+    render(<App client={client()} />);
+    const goals = await screen.findByRole("button", { name: "Goals" });
+    goals.focus();
+    fireEvent.click(goals);
+    const panel = await screen.findByRole("dialog", { name: "Goals" });
+    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    expect(document.activeElement).toBe(goals);
+
+    const library = screen.getByRole("button", { name: "Library" });
+    library.focus();
+    fireEvent.click(library);
+    const again = await screen.findByRole("dialog", { name: "Library" });
+    fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Library" })).toBeNull());
+    expect(document.activeElement).toBe(library);
+  });
+
+  it("keeps the keyboard in an open panel: the app behind it is inert until it closes", async () => {
+    // jsdom has no `inert` property: check the attribute a browser acts on.
+    const { container } = render(<App client={client()} />);
+    const app = container.querySelector(".app");
+    fireEvent.click(await place("Goals"));
+    const panel = await screen.findByRole("dialog", { name: "Goals" });
+    expect(app?.hasAttribute("inert")).toBe(true);
+    expect(app?.contains(panel)).toBe(false);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    expect(app?.hasAttribute("inert")).toBe(false);
+  });
+
+  it("gives focus to ☰ when the panel was opened from the drawer, which is gone by then", async () => {
+    wide(false);
+    render(<App client={client()} />);
+    const goals = await place("Goals");
+    goals.focus();
+    fireEvent.click(goals);
+    await screen.findByRole("dialog", { name: "Goals" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Chats" }));
+  });
+});
 
 describe("Settings, one section at a time (ADR 0074)", () => {
   it("opens on Accounts and draws only the chosen section", async () => {
@@ -1339,6 +1579,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           title: "Plan the trip",
           by_enzo: false,
           deleted: false,
+          temporary: false,
           spend: { ...NOTHING, calls: 2, cost_usd: 1.2 },
         },
         {
@@ -1346,6 +1587,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           title: "Price watch",
           by_enzo: true,
           deleted: false,
+          temporary: false,
           spend: { ...NOTHING, calls: 3, cost_usd: 0.3 },
         },
         {
@@ -1353,7 +1595,16 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
           title: null,
           by_enzo: false,
           deleted: true,
+          temporary: false,
           spend: { ...NOTHING, calls: 1, unpriced: 1 },
+        },
+        {
+          id: "c4",
+          title: null, // the gateway never sends a temporary chat's name (ADR 0065)
+          by_enzo: false,
+          deleted: false,
+          temporary: true,
+          spend: { ...NOTHING, calls: 1, cost_usd: 0.05 },
         },
       ],
       per_day: [{ day: "2026-12-05", spend: { ...NOTHING, calls: 2, cost_usd: 0.12 } }],
@@ -1372,6 +1623,7 @@ describe("what Enzo spent across chats (spec §13, ADR 0055)", () => {
       "Plan the trip$1.20",
       "Price watch Enzo's own$0.30",
       "A deleted chat1 call with no known price",
+      "A temporary chat$0.05",
       "By day (last 7 days)Sat 5 Dec$0.12",
     ])
       expect(text).toContain(part);
@@ -1493,11 +1745,32 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       ),
     );
     expect(createConversation).toHaveBeenCalled(); // a new chat, with nothing sent yet
+    // The words are ready to send: the message box keeps focus when the panel closes.
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
     // The chat left behind kept its own half-typed words: Back finds them.
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() =>
       expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("half-typed"),
     );
+  });
+
+  it("starting an idea from a chat with nothing in it leaves no way Back to that blank chat", async () => {
+    let made = 0;
+    const createConversation = vi.fn(async () => ({
+      id: `c-${++made}`,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ ideas: async () => [IDEA], createConversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(await place("Ideas"));
+    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(IDEA.text),
+    );
+    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
   });
 
   it("says why an idea was refused", async () => {
@@ -1738,6 +2011,30 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     expect(feedSeen).not.toHaveBeenCalled();
     fireEvent.click(within(meanwhile).getByRole("button", { name: "Reminder: Water the plants" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
+  });
+
+  it("keeps every report when two arrive at the same moment with the same words", async () => {
+    // Two chats each set "Stretch your legs" for 01:02: both are delivered in one tick, so the
+    // time and the words alike; only the chat tells them apart.
+    const same = { ...away, at: at(5), text: "Stretch your legs" };
+    const first = { ...same, conversation_id: "c-one", chat_title: "One" };
+    const second = { ...same, conversation_id: "c-two", chat_title: "Two" };
+    const later = { ...away, at: at(1), text: "Drink water" };
+    const feed = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [first, second], unread: 2, seen_at: null })
+      .mockResolvedValue({ items: [later, second, first], unread: 3, seen_at: null });
+    const props = { onOpenChat: () => {}, onWrite: () => {} };
+    const home = client({ ...day, feed }) as unknown as HomeClient;
+    const { rerender } = render(<FrontPage client={home} {...props} />);
+    const rows = async (n: number) => {
+      const meanwhile = await screen.findByRole("region", { name: "While you were away" });
+      await waitFor(() => expect(within(meanwhile).getAllByRole("listitem").length).toBe(n));
+      return meanwhile.textContent ?? "";
+    };
+    expect(await rows(2)).toMatch(/in “One”.*in “Two”/);
+    rerender(<FrontPage client={home} {...props} fresh={1} />);
+    expect(await rows(3)).toMatch(/Drink water.*in “Two”.*in “One”/);
   });
 
   it("puts under Waiting on you only what still waits, and opens the chat with its card", async () => {
@@ -1989,6 +2286,121 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     // Each reply keeps its own card in the chat; the board has the file once.
     expect(screen.getAllByRole("button", { name: "Save plan.md" }).length).toBeGreaterThan(1);
     expect(within(board).getAllByRole("button", { name: "Save plan.md" })).toHaveLength(1);
+  });
+
+  it("opens a reminder's own chat from Running, and says which one is this chat's", async () => {
+    wide(true);
+    const due = {
+      kind: "reminder" as const,
+      text: "Stretch your legs",
+      next_at: at(-1),
+      next: "Tue 15 Dec 01:02",
+      schedule: "once",
+      timezone: "UTC",
+      repeat: "once" as const,
+      ends_on: null,
+      runs: 0,
+      stop_when: null,
+      chat_id: null,
+    };
+    // The same words set in this chat and in another: only the place tells them apart.
+    const scheduled = vi.fn(async () => [
+      { ...due, id: 1, conversation_id: "c1" },
+      { ...due, id: 2, conversation_id: "c-other" },
+      // A task runs in a chat of its own: that is where its runs can be read.
+      {
+        ...due,
+        id: 3,
+        kind: "task" as const,
+        text: "Check the fares",
+        conversation_id: "c1",
+        chat_id: "c-task",
+      },
+    ]);
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+    }));
+    render(<App client={client({ scheduled, conversation })} />);
+    const board = await screen.findByRole("complementary", { name: "This chat" });
+    const running = within(board).getByRole("region", { name: "Running" });
+    await waitFor(() => expect(within(running).getAllByRole("listitem")).toHaveLength(3));
+    const [here, other] = within(running).getAllByRole("listitem");
+    expect(here?.textContent).toContain("this chat");
+    expect(within(here as HTMLElement).queryByRole("button")).toBeNull();
+    fireEvent.click(
+      within(other as HTMLElement).getByRole("button", { name: "Stretch your legs" }),
+    );
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-other"));
+    fireEvent.click(await within(board).findByRole("button", { name: "Check the fares" }));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-task"));
+  });
+
+  it("keeps Running's links to other chats shut while this chat works, as the rail does", async () => {
+    wide(true);
+    const scheduled = vi.fn(async () => [
+      {
+        id: 2,
+        kind: "reminder" as const,
+        text: "Stretch your legs",
+        next_at: at(-1),
+        next: "Tue 15 Dec 01:02",
+        schedule: "once",
+        timezone: "UTC",
+        repeat: "once" as const,
+        ends_on: null,
+        runs: 0,
+        stop_when: null,
+        conversation_id: "c-other",
+        chat_id: null,
+      },
+    ]);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A reply that is still being written (a browser task, say): leaving would hide its Stop.
+    const send = vi.fn(async function* () {
+      await gate;
+      yield* events({ ...DONE, text: "Done." });
+    });
+    const helpers = vi.fn(async () => [
+      {
+        id: 5,
+        title: "Compare kettles",
+        status: "working" as const,
+        depth: 1,
+        chat_id: "c-helper",
+        parent_id: null,
+        conversation_id: null,
+        coordinator_id: null,
+        created_at: at(2),
+        finished_at: null,
+        steps: 3,
+        calls: 0,
+        cost_usd: null,
+        plan: false,
+        waiting: null,
+      },
+    ]);
+    render(<App client={client({ scheduled, send, helpers })} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "buy it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const board = await screen.findByRole("complementary", { name: "This chat" });
+    const link = await within(board).findByRole<HTMLButtonElement>("button", {
+      name: "Stretch your legs",
+    });
+    const helper = within(board).getByRole<HTMLButtonElement>("button", {
+      name: "Compare kettles",
+    });
+    await waitFor(() => expect(link.disabled).toBe(true));
+    expect(helper.disabled).toBe(true);
+    release();
+    expect(await screen.findByText("Done.")).toBeTruthy();
+    await waitFor(() => expect(link.disabled).toBe(false));
+    expect(helper.disabled).toBe(false);
   });
 
   it("shows on the right what waits in this chat, what runs and the files it made", async () => {

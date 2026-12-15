@@ -5,6 +5,7 @@ import {
   browserSign,
   CHATGPT_USAGE_URL,
   type ChatClient,
+  type ChatItem,
   type ChatsClient,
   type ConnectorsClient,
   type ContextClient,
@@ -40,11 +41,13 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { About } from "./About.tsx";
 import { Accounts } from "./Accounts.tsx";
 import { AppearancePanel, useAppearance } from "./Appearance.tsx";
@@ -214,8 +217,18 @@ export function App({
     return h;
   });
   const chat = useChat(client, browserMemory, "web");
-  const { state, decide, deciding, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
-    chat;
+  const {
+    state,
+    decide,
+    deciding,
+    chooseBrain,
+    refreshBrains,
+    newChat,
+    openChat,
+    stop,
+    keep,
+    pinned,
+  } = chat;
   const { queued, sendOrQueue, unqueue } = chat;
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
@@ -263,18 +276,36 @@ export function App({
   }
   // The chats the user left, newest last, so Back reaches each one and the draft left there.
   const [trail, setTrail] = useState<string[]>([]);
+  // Never the chat on screen: the user may have reopened it from the list instead of with Back.
+  let behind = trail;
+  while (here && behind.at(-1) === here) behind = behind.slice(0, -1);
   const leave = (open: () => Promise<unknown>) => {
-    if (here) setTrail((left) => [...left, here]);
+    if (here && !blank) setTrail((left) => [...left, here]);
     void open();
   };
+  // The main chat is never kept for a new one, blank or not: the message would start it instead.
+  const startNew = () => {
+    if (blank && !state.temporary && !state.pinned) setTypeNext((n) => n + 1);
+    else leave(newChat);
+  };
   const back = () => {
-    const previous = trail.at(-1);
+    const previous = behind.at(-1);
     if (!previous) return;
-    setTrail((left) => left.slice(0, -1));
+    setTrail(behind.slice(0, -1));
     void openChat(previous);
   };
   const [imageError, setImageError] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  // A chat with nothing in it, said, typed or being recorded: New chat keeps it, and Back never
+  // returns to it.
+  const blank =
+    state.items.length === 0 &&
+    state.approvals.length === 0 &&
+    !state.draft &&
+    !text.trim() &&
+    attached.length === 0 &&
+    docs.length === 0 &&
+    !speaking;
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -319,6 +350,12 @@ export function App({
     return () => stop.abort();
   }, [client, countFeed]);
   const composer = useRef<HTMLTextAreaElement>(null);
+  // Focus for the message box once an open panel has closed: until then the app is inert
+  // and a browser refuses the focus. Effects run after the closing panel gives focus back.
+  const [typeNext, setTypeNext] = useState(0);
+  useEffect(() => {
+    if (typeNext > 0) composer.current?.focus();
+  }, [typeNext]);
   const end = useRef<HTMLDivElement>(null);
   // Wide windows get the Workbench (ADR 0067 #11): chats on the left, the board on the right.
   const wide = useWide();
@@ -366,6 +403,8 @@ export function App({
     },
     onMakeMain: async (id) => {
       await client.pinConversation(id);
+      // There is one main chat: the open one is it now, or stopped being it.
+      pinned(id === here);
       relist();
     },
     onDelete: async (id) => {
@@ -534,7 +573,8 @@ export function App({
   };
 
   return (
-    <div className={wide ? "app workbench" : "app"}>
+    // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
+    <div className={wide ? "app workbench" : "app"} inert={panel !== null}>
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
       {(wide || drawer) && (
         <>
@@ -558,7 +598,7 @@ export function App({
             capped={chats.length >= CHATS_MOST}
             onMore={() => setListed((n) => n + CHATS_PAGE)}
             onOpen={picked((id: string) => id !== here && leave(() => openChat(id)))}
-            onNew={picked(() => leave(newChat))}
+            onNew={picked(startNew)}
             onTemporary={picked(() => leave(() => newChat({ temporary: true })))}
             onMain={picked(openMain)}
             actions={actions}
@@ -614,7 +654,7 @@ export function App({
             </div>
           )}
           <div className="actions">
-            {trail.length > 0 && (
+            {behind.length > 0 && (
               <button
                 type="button"
                 className="ghost"
@@ -663,12 +703,7 @@ export function App({
               </button>
             )}
             {!wide && (
-              <button
-                type="button"
-                className="ghost"
-                disabled={busy}
-                onClick={() => leave(newChat)}
-              >
+              <button type="button" className="ghost" disabled={busy} onClick={startNew}>
                 New chat
               </button>
             )}
@@ -676,7 +711,12 @@ export function App({
         </header>
 
         {panel && (
-          <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
+          <SidePanel
+            label={PANEL_LABEL[panel]}
+            key={panel}
+            onClose={() => setPanel(null)}
+            fallback={menuButton}
+          >
             {panel === "look" && <AppearancePanel value={look} onChange={setLook} />}
             {panel === "settings" && (
               <Settings
@@ -728,10 +768,10 @@ export function App({
                   // A new chat with the idea in the message box, to read, change and send.
                   const id = await newChat();
                   if (id === null) return false; // the idea stays open, to try again
-                  if (here) setTrail((left) => [...left, here]);
+                  if (here && !blank) setTrail((left) => [...left, here]);
                   setPanel(null);
                   setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
-                  composer.current?.focus();
+                  setTypeNext((n) => n + 1);
                   return true;
                 }}
               />
@@ -837,7 +877,7 @@ export function App({
                   {item.files && item.files.length > 0 && (
                     <Files files={item.files} client={client} />
                   )}
-                  {item.by && <small className="by">{item.by}</small>}
+                  {answeredBy(item) && <small className="by">{answeredBy(item)}</small>}
                 </div>
               </li>
             ))}
@@ -865,13 +905,19 @@ export function App({
             />
           ))}
           {!wide && (
-            <SessionApprovals
-              client={client}
-              chat={state.conversationId}
-              version={state.items.length + state.approvals.length}
-            />
+            <SessionApprovals client={client} chat={state.conversationId} version={state.items} />
           )}
 
+          {state.error && state.status !== "offline" && (
+            <p className="banner error" role="alert">
+              {state.error}
+            </p>
+          )}
+          <div ref={end} className="end" />
+        </main>
+
+        <footer className="dock">
+          {/* The signs ride with the composer, so they stay on screen while the chat scrolls. */}
           {exported?.chat === here && (
             <p
               className={exported.ok ? "banner" : "banner error"}
@@ -907,15 +953,6 @@ export function App({
               </button>
             </p>
           )}
-          {state.error && state.status !== "offline" && (
-            <p className="banner error" role="alert">
-              {state.error}
-            </p>
-          )}
-          <div ref={end} className="end" />
-        </main>
-
-        <footer className="dock">
           {attached.length > 0 && (
             <ul className="attachments" aria-label="Images to send">
               {attached.map((a) => (
@@ -1091,31 +1128,53 @@ export function App({
               state.items.flatMap((item) => item.files ?? []).map((f) => [f.path, f]),
             ).values(),
           ]}
-          version={state.items.length + state.approvals.length}
+          version={state.items}
           onShowWaiting={() =>
             document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" })
           }
           onOpenChat={(id) => leave(() => openChat(id))}
+          working={busy}
         />
       )}
     </div>
   );
 }
 
+/** The model that gave a reply, live or reopened, as the terminal names it. */
+function answeredBy(item: ChatItem): string | undefined {
+  return item.stats?.usage.models.at(-1) ?? item.by;
+}
+
 /** A side panel over the chat. Escape or the backdrop closes it. */
 function SidePanel({
   label,
   onClose,
+  fallback,
   children,
 }: {
   label: string;
   onClose: () => void;
+  /** Where focus goes when what opened the panel is gone (a place picked in the closed drawer). */
+  fallback: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
   // Close takes focus once, when the panel opens: a re-render (a choice made in it, a reply
-  // streaming behind it) must not pull focus back from where the user is.
-  useEffect(() => close.current?.focus(), []);
+  // streaming behind it) must not pull focus back from where the user is. When the panel
+  // closes, focus goes back to what opened it, unless something else took it (Start on an
+  // idea puts it in the message box).
+  // Read while the panel first renders: effects that run after may move focus elsewhere.
+  const [opener] = useState(() => document.activeElement);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the panel opens
+  useEffect(() => {
+    close.current?.focus();
+    return () => {
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (!lost) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      else fallback.current?.focus();
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -1123,12 +1182,13 @@ function SidePanel({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  return (
+  return createPortal(
     <div className="overlay">
       <button
         type="button"
         className="backdrop"
         aria-label={`Close ${label.toLowerCase()}`}
+        tabIndex={-1}
         onClick={onClose}
       />
       <div className="panel" role="dialog" aria-modal="true" aria-label={label}>
@@ -1137,6 +1197,7 @@ function SidePanel({
         </button>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
