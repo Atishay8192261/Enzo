@@ -211,6 +211,8 @@ describe("guided setup (ADR 0048)", () => {
       lines(steps).some((l) => l.trim() === "https://console.cloud.google.com/projectcreate"),
     ).toBe(true);
     expect(steps).toContain("Desktop app");
+    // Google refuses its MCP servers to a client without this box (2026-12-11).
+    expect(steps).toContain("AI-powered agent");
     await pick(s, "Sign in with Google");
     await until(s, "Paste your Google OAuth client file (hidden)");
     await paste(s, '{"installed":{"client_id":"x"}}');

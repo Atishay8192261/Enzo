@@ -45,7 +45,7 @@ export const STEPS: Record<StepId, StepText> = {
       "https://console.cloud.google.com/projectcreate",
       "2. APIs & Services → Library: enable Gmail API, Google Calendar API, Gmail MCP and Calendar MCP.",
       "3. Google Auth platform → Branding: app name Enzo, your email. Audience: External, and add your own address under Test users.",
-      "4. Clients → Create client → Application type: Desktop app, name Enzo → Download JSON.",
+      '4. Clients → Create client → Application type: Desktop app, name Enzo, tick "Use this client for an AI-powered agent" → Download JSON.',
       "5. Recommended: Audience → Publish app. In Testing, Google signs you out every 7 days.",
     ],
     fix: "If Google says an API is not enabled, enable it with the link it gave, then try again.",

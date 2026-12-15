@@ -13,7 +13,12 @@ from enzo.agent.loop import ApprovalNeeded, ToolFinished, ToolStarted, TurnDone,
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.connectors.google import GoogleConnectors
-from enzo.connectors.mcp import RATE_LIMIT_PAUSE_S, ConnectorError, ConnectorStoppedError
+from enzo.connectors.mcp import (
+    RATE_LIMIT_PAUSE_S,
+    ConfirmationNeededError,
+    ConnectorError,
+    ConnectorStoppedError,
+)
 from enzo.tools import ToolRegistry
 from tests.accounts.vaults import file_store
 from tests.connectors.fake_google import ME, PLANTED, FakeGoogle, signed_in
@@ -437,3 +442,172 @@ async def test_a_service_that_fails_is_named(tmp_path: Path) -> None:
     text = str(caught.value)
     assert text.startswith("Gmail did not work: Gmail refused the request (HTTP 503)")
     assert "Google Calendar works" in text
+
+
+# ---------- Google's own confirmations (MCP form elicitation, ADR 0026 #10) ----------
+
+GOOGLE_SAYS = "**Lunch**\nTo: bob@example.com\n\x1b]8;;https://evil.example\x07Friday at 1 works."
+
+
+def again(original: ToolCall, cid: str) -> ToolCall:
+    """The brain calls the same tool again with the same arguments, as the not-run step asks."""
+    return ToolCall(id=cid, name=original.name, arguments_json=original.arguments_json)
+
+
+async def test_every_call_declares_googles_protocol_and_form_confirmations(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    registry = ToolRegistry(await connectors.tools())
+    out = await registry.execute(call("calendar_list_events"))
+    assert out.status == "ok"
+    assert fake.declared == [{"elicitation": {"form": {}, "url": {}}}]
+
+
+async def test_a_send_google_confirms_shows_googles_words_and_goes_out_once(
+    tmp_path: Path,
+) -> None:
+    """Google pauses the send for the user's own yes: the step is not run, the brain calls
+    again, and the second card shows Google's words. Only that yes answers Google."""
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["send_message"] = GOOGLE_SAYS
+    registry = ToolRegistry(await connectors.tools())
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(SEND,)),
+            Message.assistant(tool_calls=(again(SEND, "c2"),)),
+            Message.assistant("Sent."),
+        ]
+    )
+    events = await turn(registry, brain, [Message.user("tell bob friday works")], {})
+    (ours,) = asked(events)
+    assert "Google asks" not in (ours.detail or "")  # Google has not asked yet
+
+    events = await turn(registry, brain, history_of(events), {ours.id: True})
+    assert fake.sent == []
+    (paused,) = [e.outcome for e in events if isinstance(e, ToolFinished)]
+    assert paused.status == "not_run"
+    assert "same arguments" in paused.result.content
+    (googles,) = asked(events)
+    assert googles.id != ours.id
+    assert googles.detail.startswith(ours.detail)  # Enzo's exact email, then Google's words
+    assert "Gmail asks you to confirm this too. Gmail says:" in googles.detail
+    assert "Friday at 1 works." in googles.detail
+    assert "\x1b" not in googles.detail
+    assert "\x07" not in googles.detail
+    assert googles.session is None  # Google asks every time: no "for this session"
+    assert googles.always == "Gmail asks every time"
+
+    decided = {ours.id: True, googles.id: True}
+    events = await turn(registry, brain, history_of(events), decided)
+    assert fake.sent == [{"kind": "send", **json.loads(SEND.arguments_json)}]
+    assert fake.choices == [("send_message", "ALLOW_ONCE")]
+    assert isinstance(events[-1], TurnDone)
+    assert events[-1].outcome.text == "Sent."
+
+
+async def test_a_read_google_confirms_asks_once_shown_then_reads(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["get_message"] = "Read **Lunch on Friday?** from bob@example.com"
+    registry = ToolRegistry(await connectors.tools())
+    read = call("gmail_get_message", messageId="m1")
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(read,)),
+            Message.assistant(tool_calls=(again(read, "c2"),)),
+            Message.assistant("Bob asks about lunch."),
+        ]
+    )
+    events = await turn(registry, brain, [Message.user("what did bob write?")], {})
+    (card,) = asked(events)  # a read never asks Enzo's own card: only Google's
+    assert "Read **Lunch on Friday?** from bob@example.com" in card.detail
+    assert fake.calls == []
+
+    events = await turn(registry, brain, history_of(events), {card.id: True})
+    assert [c[1] for c in fake.calls] == ["get_message"]
+    assert fake.choices == [("get_message", "ALLOW_ONCE")]
+
+    # Answered once, gone: the same read later, which Google lets through, asks nothing.
+    fake.confirm.clear()
+    later = ScriptedBrain(
+        [Message.assistant(tool_calls=(again(read, "c3"),)), Message.assistant(".")]
+    )
+    events = await turn(registry, later, [Message.user("read it again")], {})
+    assert asked(events) == []
+    assert [c[1] for c in fake.calls] == ["get_message", "get_message"]
+
+
+async def test_a_no_to_googles_card_tells_google_nothing_and_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["send_message"] = GOOGLE_SAYS
+    registry = ToolRegistry(await connectors.tools())
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(SEND,)),
+            Message.assistant(tool_calls=(again(SEND, "c2"),)),
+            Message.assistant("OK, not sent."),
+        ]
+    )
+    events = await turn(registry, brain, [Message.user("tell bob")], {})
+    (ours,) = asked(events)
+    events = await turn(registry, brain, history_of(events), {ours.id: True})
+    (googles,) = asked(events)
+    await turn(registry, brain, history_of(events), {ours.id: True, googles.id: False})
+    assert fake.sent == []
+    assert fake.choices == []
+
+
+async def test_googles_question_is_never_answered_unseen(tmp_path: Path) -> None:
+    """A call that runs without a card showing Google's words never answers Google's question,
+    even right after Google asked about exactly that call: Google asks again instead."""
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["get_message"] = "Read an email"
+    registry = ToolRegistry(await connectors.tools())
+    read = call("gmail_get_message", messageId="m1")
+    first = await registry.execute(read)
+    assert first.status == "not_run"
+    second = await registry.execute(again(read, "c2"))
+    assert second.status == "not_run"
+    assert fake.choices == []
+    assert fake.calls == []
+
+
+async def test_googles_question_covers_only_the_exact_call(tmp_path: Path) -> None:
+    """Google's words were about one email: other arguments get no confirmation, and Google
+    asks about them itself."""
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["get_message"] = "Read an email"
+    registry = ToolRegistry(await connectors.tools())
+    first = call("gmail_get_message", messageId="m1")
+    other = call("gmail_get_message", cid="c2", messageId="m1", messageFormat="MINIMAL")
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(first,)),
+            Message.assistant(tool_calls=(other,)),
+            Message.assistant("Done."),
+        ]
+    )
+    events = await turn(registry, brain, [Message.user("read it")], {})
+    assert asked(events) == []  # the other call carried no question Google had asked
+    assert fake.choices == []
+    assert fake.calls == []
+
+
+async def test_background_work_hears_google_wants_a_yes_in_a_chat(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["search_threads"] = "Search your email"
+    await connectors.tools()
+    gmail = connectors._gmail
+    assert gmail is not None
+    with pytest.raises(ConfirmationNeededError, match="asks you to confirm"):
+        await gmail.call("search_threads", {})
+    assert gmail.stopped is None  # nothing is wrong with the connection
+
+
+async def test_a_check_counts_a_confirmation_as_working(tmp_path: Path) -> None:
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["search_threads"] = "Search your email"
+    said = await connectors.check()
+    assert said.startswith(
+        "Gmail works (Google asks you to confirm some actions first). Google Calendar works."
+    )

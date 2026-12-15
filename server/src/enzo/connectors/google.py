@@ -13,6 +13,10 @@ Setup and operations: docs/connectors/google.md. Auth: Sign in with Google
   attachments, sending a draft "as is") are not offered, and unknown ones are refused. A reply is
   pinned to explicit recipients before asking. Changed content means a new approval (ADR 0014).
 - **Untrusted content (§12.4):** emails and events are outside text: every result is fenced.
+- **Google's own confirmations (ADR 0026 #10):** Google's servers may pause a call for the user's
+  own yes (MCP form elicitation, protocol 2026-07-28). Enzo declares form elicitation, keeps the
+  question for that exact call, and shows Google's words on the card the next time it is called;
+  only a yes to that card answers Google, "allow once".
 - **§8.3:** a rate limit pauses that service (Gmail or Calendar) for 15 minutes with no retry; a
   rejected sign-in stops it until the user reconnects with ``/login google``.
 """
@@ -25,6 +29,7 @@ from typing import Any
 import httpx2
 import mcp_types
 from mcp import Client
+from mcp.client import ClientRequestContext
 from pydantic import BaseModel, ConfigDict
 
 from enzo import __version__
@@ -43,6 +48,7 @@ from enzo.accounts.service import CheckFailedError
 from enzo.brain.errors import AuthError, BrainError
 from enzo.connectors.mcp import (
     CallFn,
+    ConfirmationNeededError,
     ConnectorError,
     McpConnector,
     McpServer,
@@ -54,6 +60,10 @@ from enzo.tools.registry import Tool, tool
 
 log = logging.getLogger("enzo.connectors.google")
 
+#: The protocol Google's servers speak (checked 2026-12-15): stateless requests, each carrying its
+#: client's capabilities. Declaring form elicitation lets Google ask the user to confirm a call
+#: instead of refusing it (-32021, "this client does not support" confirmations).
+PROTOCOL = "2026-07-28"
 GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1"
 CALENDAR_MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1"
 LOGIN = "/login google"
@@ -291,6 +301,7 @@ def gmail_server(me: str | None, granted: frozenset[str]) -> McpServer:
         strict=True,
         login=LOGIN,
         rate_limit_phrases=RATE_LIMIT_PHRASES,
+        confirms=True,
     )
 
 
@@ -473,6 +484,7 @@ def calendar_server(granted: frozenset[str]) -> McpServer:
         strict=True,
         login=LOGIN,
         rate_limit_phrases=RATE_LIMIT_PHRASES,
+        confirms=True,
     )
 
 
@@ -537,9 +549,11 @@ class GoogleConnectors:
         def factory(url: str) -> Callable[[], Client]:
             def connect() -> Client:
                 streams = http_transport(url, {}, auth=_Bearer(token), transport=self._transport)
-                # Google's servers answer server/discover with "Invalid params" and speak the
-                # initialize handshake (checked 2026-11-25): skip the probe, one round trip less.
-                return Client(streams, client_info=info, mode="legacy")
+                # Pinned, so no discovery round trip. The callback only declares form
+                # elicitation: Google's questions come back to Enzo as results (McpConnector).
+                return Client(
+                    streams, client_info=info, mode=PROTOCOL, elicitation_callback=_not_here
+                )
 
             return connect
 
@@ -597,6 +611,8 @@ class GoogleConnectors:
                 continue
             try:
                 await connector.call(*probe)
+            except ConfirmationNeededError:  # Google answered and wants a yes: it works
+                said.append(f"{label} works (Google asks you to confirm some actions first)")
             except ConnectorError as exc:
                 failed = True
                 said.append(f"{label} did not work: {exc}")
@@ -627,6 +643,13 @@ class GoogleConnectors:
                 return GoogleStatus(works=False, detail=str(exc))
 
         return status
+
+
+async def _not_here(
+    context: ClientRequestContext, params: mcp_types.ElicitRequestParams
+) -> mcp_types.ErrorData:
+    """Never reached: Enzo reads Google's questions itself and puts them on a card."""
+    return mcp_types.ErrorData(code=-32603, message="Enzo asks on its own card")
 
 
 def _calendar_probe(granted: frozenset[str]) -> tuple[str, dict[str, Any]] | None:

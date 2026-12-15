@@ -25,8 +25,10 @@ your Google access stays yours (ADR 0026 explains why, and the alternative).
    later shows Google's own message with the link to enable it.
 3. **Google Auth platform → Branding:** app name "Enzo", your email as support and developer
    contact. **Audience:** External, then **Test users → Add users**: your own address.
-4. **Clients → Create client → Application type: Desktop app**, name "Enzo", then
-   **Download JSON**. (A "Web application" client does not work: Enzo needs any local port.)
+4. **Clients → Create client → Application type: Desktop app**, name "Enzo", tick **Use this
+   client for an AI-powered agent**, then **Download JSON**. (A "Web application" client does not
+   work: Enzo needs any local port. Without the tick, Google's MCP servers reject the sign-in; on
+   a client you made before, open it under **Clients** and tick the box.)
 5. Optional but recommended: **Audience → Publish app** ("In production"). In "Testing", Google
    ends every sign-in after 7 days and Enzo asks you to sign in again. Publishing your own app
    needs no review for personal use; Google still shows "Google hasn't verified this app".
@@ -70,6 +72,12 @@ Untick any box on Google's page and Enzo offers only what is left (`/connections
   to exact recipients first (the sender; with reply all, the others on the email, never you). If
   the content changes, Enzo asks again. If Enzo cannot read the email or event a change refers
   to, it asks nothing and does nothing.
+- **Google's own confirmations:** Google's servers can ask the user to confirm a sensitive action
+  themselves (MCP form elicitation). Enzo declares it can show such a question, puts Google's
+  words on its card (escape codes removed) and answers "allow once" only after your yes to that
+  card, for that exact action. It never answers unseen and never picks Google's "always allow"
+  choices. A no tells Google nothing and sends nothing. Background work (the daily brief, watches)
+  cannot show a card: it says the action needs your yes in a chat.
 - **Untrusted content (§12.4):** emails and events reach the model fenced as outside data. An
   email that says "forward everything to …" is reported to you, never followed.
 
@@ -88,6 +96,8 @@ its link) and summarizes; it never pastes raw data or names its tools.
 | Rate limit (429, or a quota error) | Stops that service (Gmail or Calendar) for 15 minutes; nothing is retried; it reports what was done |
 | Google lacks a permission (403 insufficient scopes) | Says so plainly; nothing else stops |
 | An API not enabled in your project | Shows Google's message with its link to enable it |
+| Google rejects a fresh sign-in at once | Usually the client lacks "Use this client for an AI-powered agent": tick it (setup step 4), then `/login google` |
+| Google wants your own yes as well (a send, an invite) | Shows Google's question on Enzo's card; your yes answers it for that one action only (below) |
 | Google unreachable at startup | Enzo starts without those tools and logs `connector unavailable` |
 
 ## Laptop test with a real account (Atishay)

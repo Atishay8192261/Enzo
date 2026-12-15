@@ -272,6 +272,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Google MCP (`gmailmcp`/`calendarmcp.googleapis.com/mcp/v1`, checked 2026-11-25) answers `server/discover` with
   "Invalid params": use `Client(mode="legacy")`. Its 401/429 bodies are JSON-RPC results, which the SDK turns into
   "Server returned an error response", so `enzo.connectors.mcp` reads the HTTP status through an event hook.
+- Google MCP confirmations (ADR 0026 #10, docs 2026-12-11): servers ask with MCP 2026-07-28 form elicitation
+  (`input_required` + `requestState`); a client without the capability gets -32021. `Client(mode="2026-07-28")` works
+  (the SDK needs `ttlMs` in tools/list). `McpServer.confirms` turns a question into a `not_run` step, then a card.
+  The OAuth client needs "Use this client for an AI-powered agent" ticked.
 - Google accepts any loopback port and path for a Desktop OAuth client. Tests fake Google over HTTP with its real
   tool schemas (`tests/connectors/fake_google.py`, `google_tools.json`).
 - Evals: each task runs in a fresh `contextvars.Context()` (`service.send` sets the chat var in the caller). Changing
