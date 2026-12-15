@@ -466,7 +466,7 @@ def code_tools(  # noqa: PLR0915 - closures
         rel = _rel(project, path)
         if _pin(project, rel, before) != args.seen:
             raise ProjectError(_CHANGED.format(rel))
-        changes.note(project, rel, path.read_bytes(), lambda: _write(path, after))
+        changes.note(project, rel, path.read_bytes(), after.encode("utf-8"), _write_bytes)
         return _changed(rel, before, after)
 
     async def prepare_write(args: WriteParams) -> Prepared[WriteParams]:
@@ -506,12 +506,14 @@ def code_tools(  # noqa: PLR0915 - closures
         path.parent.mkdir(parents=True, exist_ok=True)
         path = inside(project, args.path)  # still inside once its folders exist (no link swap)
         old = path.read_bytes() if path.exists() else None
-        changes.note(project, rel, old, lambda: _write(path, args.content))
+        changes.note(project, rel, old, args.content.encode("utf-8"), _write_bytes)
         return _changed(rel, before, args.content)
 
     async def prepare_undo(args: UndoParams) -> Prepared[UndoParams]:
         project = await projects.find(args.project)
-        change = changes.last(project, args.path)
+        # The file however the brain named it (an absolute path too), as the log names it.
+        rel = None if args.path is None else _rel(project, inside(project, args.path))
+        change = changes.last(project, rel)
         now, after = changes.check(project, change)
         made = change.kind == "created"
         verb = "take back" if made else "put back the version before"
@@ -867,10 +869,6 @@ def _changed(rel: str, before: str | None, after: str) -> Changed:
         elif line.startswith("-") and not line.startswith("---"):
             removed += 1
     return Changed(path=rel, lines_added=added, lines_removed=removed)
-
-
-def _write(path: Path, text: str) -> None:
-    _write_bytes(path, text.encode("utf-8"))
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
