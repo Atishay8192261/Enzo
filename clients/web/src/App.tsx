@@ -45,6 +45,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { About } from "./About.tsx";
 import { Accounts } from "./Accounts.tsx";
 import { AppearancePanel, useAppearance } from "./Appearance.tsx";
@@ -518,7 +519,8 @@ export function App({
   };
 
   return (
-    <div className={wide ? "app workbench" : "app"}>
+    // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
+    <div className={wide ? "app workbench" : "app"} inert={panel !== null}>
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
       {(wide || drawer) && (
         <>
@@ -1103,12 +1105,13 @@ function SidePanel({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  return (
+  return createPortal(
     <div className="overlay">
       <button
         type="button"
         className="backdrop"
         aria-label={`Close ${label.toLowerCase()}`}
+        tabIndex={-1}
         onClick={onClose}
       />
       <div className="panel" role="dialog" aria-modal="true" aria-label={label}>
@@ -1117,6 +1120,7 @@ function SidePanel({
         </button>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
