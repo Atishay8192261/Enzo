@@ -745,7 +745,7 @@ export function App({
                 </span>
               </button>
             )}
-            {here && (
+            {here && !empty && (
               <button
                 type="button"
                 className="ghost"
