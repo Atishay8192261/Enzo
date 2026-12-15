@@ -169,9 +169,9 @@ def test_a_project_whose_folder_became_a_link_is_refused(project: Project, home:
 # -- the grants ---------------------------------------------------------------------------
 
 
-async def test_grants_are_kept_listed_found_and_revoked(store: Store, tmp_path: Path) -> None:
-    one = tmp_path / "work" / "shop"
-    two = tmp_path / "play" / "shop"
+async def test_grants_are_kept_listed_found_and_revoked(store: Store, home_tmp: Path) -> None:
+    one = home_tmp / "work" / "shop"
+    two = home_tmp / "play" / "shop"
     one.mkdir(parents=True)
     two.mkdir(parents=True)
     projects = Projects(store.engine)

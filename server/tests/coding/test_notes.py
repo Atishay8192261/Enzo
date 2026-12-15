@@ -208,9 +208,9 @@ async def test_a_notes_file_linking_to_a_secret_file_is_never_read(
 
 
 async def test_git_log_of_a_repository_without_commits_carries_the_notes(
-    store: Store, tmp_path: Path
+    store: Store, home_tmp: Path
 ) -> None:
-    fresh = tmp_path / "fresh"
+    fresh = home_tmp / "fresh"
     fresh.mkdir()
     sh(fresh, "git", "init", "-q", "-b", "main")
     (fresh / "AGENTS.md").write_text(NOTES)

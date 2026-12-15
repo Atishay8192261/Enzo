@@ -24,8 +24,8 @@ def sh(root: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    root = tmp_path / "calc"
+def repo(home_tmp: Path) -> Path:
+    root = home_tmp / "calc"
     (root / "src").mkdir(parents=True)
     (root / "src" / "calc.py").write_text("def add(a, b):\n    return a - b\n")
     (root / "test_calc.py").write_text(
