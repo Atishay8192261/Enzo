@@ -343,7 +343,6 @@ async def converse(
     task: EvalTask, brain: str, service: ConversationService, store: Store, run: Run
 ) -> None:
     conversation: uuid.UUID | None = None
-    began = time.perf_counter()
     for turn in task.turns:
         if conversation is None or turn.new_chat:
             conversation = await store.create_conversation(brain=brain)
@@ -354,7 +353,7 @@ async def converse(
         outcomes: list[TurnOutcome] = []
         events = await service.send(conversation, turn.text, meta)
         for _round in range(MAX_APPROVAL_ROUNDS + 1):
-            outcome = await _consume(events, run, began)
+            outcome = await _consume(events, run, start)
             outcomes.append(outcome)
             run.calls.extend(outcome.brain_calls)
             if outcome.failure in FATAL:
@@ -383,11 +382,11 @@ async def converse(
         run.tool_marks.append(await _last_tool_row(store.engine))
 
 
-async def _consume(events: AsyncIterator[Any], run: Run, began: float) -> TurnOutcome:
+async def _consume(events: AsyncIterator[Any], run: Run, turn_started: float) -> TurnOutcome:
     done: TurnOutcome | None = None
     async for event in events:
         if isinstance(event, TextDelta) and run.first_word_ms is None and event.text.strip():
-            run.first_word_ms = (time.perf_counter() - began) * 1000
+            run.first_word_ms = run.latency_ms + (time.perf_counter() - turn_started) * 1000
         elif isinstance(event, TurnDone):
             done = event.outcome
         elif isinstance(event, TurnFailed):
