@@ -17,6 +17,7 @@ drops in (spec §7.2.2 Documents). ADR 0042.
 import contextlib
 import os
 import re
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -160,9 +161,15 @@ def library_routes(auth: params.Depends) -> APIRouter:
         # A temporary drop never takes a hidden Library file's place: that entry would come
         # back holding this file (ADR 0065).
         reserved = await library.paths() if temporary else set()
-        target = _free(library.workspace, f"{DROPPED}/{name}", reserved)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        await _receive(request, target, MAX_RECORDING_BYTES if recording else MAX_DOCUMENT_BYTES)
+        folder = library.workspace.resolve(DROPPED)
+        folder.mkdir(parents=True, exist_ok=True)
+        part = await _receive(
+            request, folder, MAX_RECORDING_BYTES if recording else MAX_DOCUMENT_BYTES
+        )
+        try:
+            target = _publish(library.workspace, f"{DROPPED}/{name}", reserved, part)
+        finally:
+            part.unlink(missing_ok=True)
         dropped = file_out(target, library.workspace)
         if temporary or recording:  # a recording's transcript is what the Library keeps
             return dropped
@@ -211,25 +218,42 @@ def _free(workspace: Workspace, relative: str, reserved: set[str]) -> Path:
     raise HTTPException(409, f"Too many files called {first.name} already.")
 
 
-async def _receive(request: Request, target: Path, most: int) -> None:
-    """The upload, written to ``target`` as it arrives (never held whole in memory) and refused
-    as soon as it passes ``most``: nothing is left behind by a refused or broken upload."""
+def _publish(workspace: Workspace, relative: str, reserved: set[str], part: Path) -> Path:
+    """Gives the received ``part`` its name, never over another file: an upload of the same
+    name that finished first keeps it, and this one becomes ``name (2)``."""
+    for _ in range(1000):
+        target = _free(workspace, relative, reserved)
+        try:
+            os.link(part, target)
+        except FileExistsError:
+            continue
+        return target
+    raise HTTPException(409, f"Too many files called {Path(relative).name} already.")
+
+
+async def _receive(request: Request, folder: Path, most: int) -> Path:
+    """The upload, written to a file of its own in ``folder`` as it arrives (never held whole
+    in memory) and refused as soon as it passes ``most``: nothing is left behind by a refused or
+    broken upload. Hidden while it arrives, so it is never offered half written."""
     too_big = HTTPException(413, f"That file is too big: the most is {most // 1_000_000} MB.")
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > most:
         raise too_big
-    part = target.with_name(f".{target.name}.part")  # hidden: never offered while it arrives
+    fd, name = tempfile.mkstemp(prefix=".", suffix=".part", dir=folder)
+    part = Path(name)
     size = 0
     try:
-        with part.open("wb") as out:
+        with os.fdopen(fd, "wb") as out:
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > most:
                     raise too_big
                 out.write(chunk)
+            os.fchmod(out.fileno(), 0o644)  # mkstemp makes it 0600; a dropped file is 0644
         if size == 0:
             raise HTTPException(422, "That file is empty.")
-        part.chmod(0o644)
-        os.replace(part, target)
-    finally:
-        part.unlink(missing_ok=True)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+        raise
+    return part
