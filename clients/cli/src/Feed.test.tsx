@@ -87,6 +87,21 @@ describe("/feed in the terminal (spec §10.1)", () => {
     expect(opened).not.toContain("What Enzo did on its own");
   });
 
+  it("cuts a long chat name before the words, so a reminder still says what it is", async () => {
+    // Two chats with the same long first line each set the same reminder (a live run, 100 wide).
+    const named = "set a goal: half marathon by March";
+    const stretch = { ...REMINDER, text: "Stretch your legs", at: ago(8), chat_title: named };
+    const feed = mock(async () => feedOf([stretch, { ...stretch, conversation_id: "c-two" }]));
+    await using s = await screen(fakeClient({ feed }), { width: 100 });
+    await enter(s, "/feed");
+    const list = await until(s, "What Enzo did on its own");
+    const rows = list.split("\n").filter((l) => l.includes("Reminder:"));
+    expect(rows.length).toBe(2);
+    for (const row of rows) {
+      expect(row).toContain("Reminder: Stretch your legs · in “set a goal: half ma…” · 8 min ago");
+    }
+  });
+
   it("says so when there is nothing yet, and the bar says nothing", async () => {
     await using s = await screen(fakeClient({}));
     await enter(s, "/feed");
