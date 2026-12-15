@@ -403,9 +403,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Phone numbers (ADR 0029, #89): a run of digits is not a phone. `detect.py` flags phone shapes (`+` 8–15 digits, North
   American groups, leading 0 with groups) and numbers the user gave (`Known.phones` via `phones_in`); a bare run only after
   "call/phone/…", never in a page address. Corpus: `tests/privacy/test_phones.py`.
-- Reconcile on read (ADR 0020 #11): `Memory.newer` pairs recalled or searched memories whose own vectors are
-  `Tuning.same_subject` (0.50, measured in `tests/semantic/same_subject.json`) close; `SemanticIndex.alike` catches up
-  first. A new `Tuning` field needs a value in `tests/semantic/embedders.py` too. Run real-model tests with
+- Reconcile on read (ADR 0020 #11): `Memory.outranked` pairs recalled or searched memories whose own vectors are
+  `Tuning.same_subject` (0.50, measured in `tests/semantic/same_subject.json`) close (`SemanticIndex.alike` catches up
+  first); the user's word outranks Enzo's guess, else the later one. A new `Tuning` field needs a value in `tests/semantic/embedders.py` too. Run real-model tests with
   `ENZO_TEST_MODEL_DIR=~/.local/share/enzo/models` when the model is there.
 - Memory recall by words (#90): the message's lexemes are already stemmed, so the query uses `to_tsquery('simple', …)`;
   `'english'` stems them again ("coffe" → "coff") and misses. Eval suite v4: `memory.correction` corrects the user's own

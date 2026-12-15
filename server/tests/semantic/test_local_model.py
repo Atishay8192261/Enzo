@@ -158,4 +158,4 @@ async def test_a_changed_preference_is_marked_through_the_index(
     coffee = await memory.remember(
         "Switched from tea to coffee in the mornings.", kind="preference"
     )
-    assert await memory.newer([tea, seats, coffee]) == {tea.id: coffee.id}
+    assert await memory.outranked([tea, seats, coffee]) == {tea.id: coffee.id}

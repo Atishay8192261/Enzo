@@ -70,25 +70,24 @@
     brain saved without `replaces` leaves the old memory active. So when memories are recalled
     with a message, and when the brain searches them, code pairs those about the same thing:
     `SemanticIndex.alike` compares the memories' own vectors (memory to memory), and two at least
-    `Tuning.same_subject` close are a pair. `Memory.newer` names, for each older memory, the
-    latest of its pairs by the date it was learned (the date, not the number). The older line
-    ends "#N is later and about the same thing", and the recall block then carries `CONFLICTS`:
-    the later one is the user's latest word; ask first when acting on the wrong one would matter
-    (money, other people, something that cannot be undone); forget the other once the user says
-    which holds. `search_memory` results carry `later` (left out when none), and its
-    description carries the same ask-first rule (`enzo.memory.facts.ASK_FIRST`), so a conflict
-    the brain's own search finds is treated like one recall brought. A memory Enzo inferred is
-    never "later" than one the user said: a guess is no correction (a later guess still updates
-    an earlier guess, and a later user's word updates both). A mark naming a memory cut from
-    recall for room is dropped, and room is counted for the recall as sent, so a dropped mark
-    never pushes out another memory (`fit_recall`).
+    `Tuning.same_subject` close are a pair. `Memory.outranked` says which of a pair holds: what
+    the user said outranks what Enzo inferred, whenever each was learned (a guess is no
+    correction); otherwise the later one by the date it was learned (not the number). The
+    outranked line ends "outranked by #N, about the same thing", and the recall block then
+    carries `CONFLICTS`: when they disagree the other holds; ask first when acting on the wrong
+    one would matter (money, other people, something that cannot be undone); forget the other
+    once the user says which holds. `search_memory` results carry `outranked_by` (left out when
+    none), and its description carries the same ask-first rule (`enzo.memory.facts.ASK_FIRST`),
+    so a conflict the brain's own search finds is treated like one recall brought. A mark naming
+    a memory cut from recall for room is dropped, and room is counted for the recall as sent, so
+    a dropped mark never pushes out another memory (`fit_recall`).
     - The threshold is measured on the real model (`tests/semantic/same_subject.json`): 11 of
       12 changed facts scored 0.54 to 0.92, and 12 unrelated pairs 0.11 to 0.35. The floor is
       0.50. A move between cities ("Lives in Berlin" / "Moved to Lisbon", 0.38) is missed, as
       before this decision. "Drinks coffee black" / "Switched from tea to coffee" (0.52) is
-      marked though both hold; the wording says "if they disagree", so the brain keeps both.
+      marked though both hold; the wording says "when they disagree", so the brain keeps both.
     - Without the model (an Intel Mac, or before it loads) nothing is marked: shared words cannot
-      tell "prefers tea" from "prefers window seats". The brain still reads the dates.
+      tell "prefers tea" from "prefers window seats". The brain still reads the dates and sources.
     - Nothing is changed in storage on read: only the brain, with the user's answer, forgets.
 
 ## Known limits
