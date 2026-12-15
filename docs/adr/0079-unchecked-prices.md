@@ -35,6 +35,15 @@ something people act on, so the gap is worth closing in code.
    as a quiet warning line under the reply; the terminal shows `! Not checked live: …` in its
    warning colour. `enzo ask --json` has `unchecked`. In text mode the line goes to stderr, so a
    pipe still gets only the reply.
+6. **What does not count as read.** A result is read by its JSON values, and a value equal to
+   one of the call's own arguments is skipped: a search echoes its query, so a price the brain
+   put in the query never grounds itself. The `[sent …]` line on a user message is the clock,
+   not the user's words. Recalled past-chat excerpts quote Enzo's own old replies, so they are
+   skipped too (found while fixing the rest: an old reply in the shared test database grounded
+   a price). Claims and sources share one amount grammar; a space, no-break space or apostrophe
+   groups digits only in whole threes (`1 299`, `1'299`), so `5 2` stays two numbers. A
+   reopened chat is read once, turn by turn, adding each turn's numbers to what came before,
+   so checking every reply costs one pass, not one per reply.
 
 ## Consequences
 
