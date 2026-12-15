@@ -821,4 +821,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   read in the chat and what the user wrote; any found in neither are named under the reply in both apps and `enzo ask`.
 - [x] Repeated calls (spec §14 tool loop + approval fatigue, ADR 0004 #6): a call that just failed is not run again unchanged,
   and an action the user said no to is not asked again in the same turn; helpers keep their top chat's privacy rules.
+- [x] Stale memory (spec §6.2, §14, ADR 0020 #11): a recalled or searched memory that a later one is about the same
+  thing as (the real model's own vectors, measured threshold) says so; the brain uses the later one and asks first
+  when the wrong one would matter.
 - Then continue in the order of the spec §17 checklist.
