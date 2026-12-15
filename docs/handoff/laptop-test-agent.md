@@ -486,7 +486,8 @@ For each journey:
       nothing; ask again and `y` shows the output. No tool names anywhere.
     - "with a command, make a CSV of the numbers 1 to 5 called numbers.csv": after the yes, the reply carries
       `numbers.csv` like a file Enzo wrote itself, also after `enzo -c` (ADR 0038 #8). Ask for a command that makes
-      twenty files: none are attached.
+      twenty files: none are attached. Save a note into `~/Enzo` from an editor while a slow command runs
+      (`sleep 20; seq 3 > counted.csv`): only `counted.csv` is attached, never the note.
     - "compare prices for <an item>": a step "Following the playbook for comparing prices", then
       totals with links and the date checked.
 19. **Documents, Library and cards (ADR 0042, 0044).**

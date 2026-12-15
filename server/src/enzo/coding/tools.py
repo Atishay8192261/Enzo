@@ -241,7 +241,11 @@ class GitText(_WithNotes):
 
 
 class ProjectCommand(CommandResult, _WithNotes):
-    pass
+    #: Both parents keep a field whole: the notes as well as ``made``.
+    WHOLE_FIELDS: ClassVar[tuple[str, ...]] = (
+        *CommandResult.WHOLE_FIELDS,
+        *_WithNotes.WHOLE_FIELDS,
+    )
 
 
 class CommitParams(_Params):
