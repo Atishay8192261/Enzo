@@ -827,6 +827,8 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const sign = await screen.findByRole("status");
     expect(sign.textContent).toContain("Enzo is using your browser: shop.example");
+    // With the composer, which stays on screen: a long chat scrolled up still shows how to stop.
+    expect(sign.closest(".dock")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(screen.queryByText(/Enzo is using your browser/)).toBeNull());
     expect(stop).toHaveBeenCalledWith("c1");
@@ -855,6 +857,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const sign = await screen.findByRole("status");
     expect(sign.textContent).toContain("Enzo is using your computer: Postbox");
+    expect(sign.closest(".dock")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(screen.queryByText(/Enzo is using your computer/)).toBeNull());
     expect(stop).toHaveBeenCalledWith("c1");
@@ -1060,7 +1063,10 @@ describe("App", () => {
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
     fireEvent.click(await place("Temporary chat"));
-    expect(await screen.findByText(/Temporary chat: Enzo won't remember it/)).toBeDefined();
+    // With the composer, so an empty chat's front page never pushes it out of sight.
+    expect(
+      (await screen.findByText(/Temporary chat: Enzo won't remember it/)).closest(".dock"),
+    ).not.toBeNull();
     expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1"); // the last ordinary chat
     // A document dropped in it is saved for Enzo to read, but never kept in the Library.
