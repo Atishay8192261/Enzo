@@ -108,7 +108,7 @@ Effort:
 | EZ-13 | `/fork`: continue a chat in a new one from a chosen message (**done**, ADR 0063) | P2 | M | server + apps | No |
 | EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves | P2 | M | server CLI | No |
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | Declined | — | brain | Decided 2026-12-14 |
-| EZ-16 | Recordings to notes: transcript, summary, action items | P2 | M | voice + documents | No |
+| EZ-16 | Recordings to notes: transcript, summary, action items (**done**, ADR 0078) | P2 | M | voice + documents | No |
 | EZ-17 | Draft replies ahead (Gmail drafts, never sent) | P3 | M | brief + connectors | Yes: on by default? |
 | EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning (**done**, ADR 0077) | P3 | M | library | No |
 | EZ-19 | Undo for code project edits | P3 | S | coding | No |
@@ -697,7 +697,7 @@ that user message. The original is untouched. Titles: "<title> (fork)".
 - [ ] The cost card comes before any upload to the provider.
 - [ ] Action items are saved only after approval.
 
-**ADR:** 0072. Spec §6.4, §11.2 (media provenance).
+**ADR:** 0078 (built). Spec §6.4, §11.2 (media provenance).
 
 ---
 

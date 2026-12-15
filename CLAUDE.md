@@ -438,6 +438,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `MediaRecorder` and `navigator.mediaDevices`; live: Chromium `--use-fake-device-for-media-stream`
   `--use-fake-ui-for-media-stream` and `[voice] base_url` at a mock. `ENZO_VAULT_KEY` must be padded base64. A raw-body
   route that costs money refuses CORS-simple types (none, `text/plain`, forms): a web page could POST them unasked.
+- Recordings (`enzo.recordings`, ADR 0078): PyAV (`av`, FFmpeg inside the wheel) reads and cuts them; `pieces()` reads
+  `PIECE_SECONDS`/`SEARCH_SECONDS` at call time (tests monkeypatch them to 10/3). Test sounds are tones with silences
+  (`tests/recordings/sounds.py`; a fake OpenAI answers each piece with its `pitch`). Join decoded frames once per piece,
+  never per frame (quadratic: a 21-minute file hung). `Tool.delivers` reads the brain's own arguments, never the
+  pinned ones: a delivered path must follow from what the brain sent (`_target`).
 - Daily brief (`enzo.brief`, ADR 0053, migration 0026): a `brief` job kind claimed by the `Briefs` runner worker
   (`claim_tasks(kind="brief")`), put together in code (no model call) through `Sources.call`; outside words pass through
   `brief.compose.shown` (no `[ ] < > `` \`). Gmail lists a conversation's newest message first (maybe the user's own reply: pick by `UNREAD`
@@ -791,4 +796,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   including on resume. The CLI verifies the gateway listener before sending its bearer token.
 - [x] `@` file references (EZ-08, ADR 0076): typing `@pl` in either app lists files in the Enzo folder and granted
   projects (`GET /files?q=`, never hidden, secret or outside files); a chosen one rides as "Attached: <path>".
+- [x] Recordings to notes (EZ-16, ADR 0078): drop or name a recording, one card with length and cost, then a transcript
+  in `Documents/Recordings` and the Library (cut at pauses into 10-minute pieces, in order; a stop keeps what was paid
+  for); `save_action_items` saves tracked items and reminders from one card; `meeting-notes` playbook.
 - Then continue in the order of the spec §17 checklist.
