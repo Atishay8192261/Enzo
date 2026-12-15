@@ -52,7 +52,10 @@ NAME = re.compile(r"[a-z][a-z0-9-]{1,30}")
 _HEADER = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,63}")
 _ENV = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 #: Names a user server may not take: Enzo's own toolboxes and connectors.
-RESERVED = frozenset({*TOOLBOXES, "ideas", "playbooks", "enzo", "load"})
+#: Gmail, Calendar and Drive name their tools gmail_*, calendar_*, drive_* (ADR 0026).
+RESERVED = frozenset(
+    {*TOOLBOXES, "ideas", "playbooks", "enzo", "load", "gmail", "calendar", "drive"}
+)
 #: Hosts plain http may reach: this computer only.
 LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 #: How long connecting and listing may take before the user is told it failed.
@@ -150,7 +153,7 @@ class CustomServers:
         self.path = path
         self._vault = vault
         #: Names a user server may not take: Enzo's own toolboxes and connectors.
-        self._reserved = reserved
+        self.reserved = reserved
 
     def all(self) -> list[Saved]:
         """The saved servers; a CustomError if the file cannot be read, so nothing is written
@@ -169,7 +172,7 @@ class CustomServers:
         return next((s for s in self.all() if s.name == name), None)
 
     def check_name(self, name: str) -> None:
-        if name in self._reserved:
+        if name in self.reserved:
             msg = f"“{name}” is taken by Enzo's own tools: pick another name"
             raise CustomError(msg)
         if self.get(name) is not None:

@@ -95,14 +95,18 @@
     - A question ends the step as **not run** (`ToolNotRunError`, not a failure, so the repeat
       guard of ADR 0004 #6 lets it run again) and is kept for that exact call (name + arguments).
       The step tells the model to call the same tool again with the same arguments.
-    - On that second call the gate's `prepare` finds the question and asks with Enzo's card plus
-      "Gmail asks you to confirm this too. Gmail says: …" (Google's words, made printable). Only
-      a yes to that card answers Google, with ALLOW_ONCE, once, for that call. The question is
+    - On that second call the gate's `prepare` finds the question and asks with "Gmail asks you
+      to confirm this too. Gmail says: …" (Google's words, made printable) above Enzo's own
+      detail, so a terminal card that cuts a long email short never cuts Google's question. Only
+      a yes to that card answers Google, with ALLOW_ONCE, once, for that call: the loop marks the
+      steps whose card the user approved (`approved_var`), and nothing else answers. The question is
       never answered unseen, never for other arguments, and no "always" choice is ever sent:
       the card offers no "for this session" either (`AlwaysAsks`), since Google asks every time.
     - A no sends nothing to Google (the question expires there after 7 days).
     - Background callers (daily brief, watches) cannot show a card: they get "asks you to
       confirm this first, in a chat with Enzo", and `/check google` counts a question as working.
+      A background read of the same thing while a card shows Google's question is not the
+      user's yes: it never answers Google.
     - Known costs: a write Google confirms shows two cards (Enzo's, then Enzo's with Google's
       words); a read Google confirms inside a card's `prepare` (a reply's lookup) fails the gate
       with that sentence. The OAuth client must have "Use this client for an AI-powered agent"

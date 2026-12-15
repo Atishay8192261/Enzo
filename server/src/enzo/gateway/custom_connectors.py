@@ -116,6 +116,13 @@ class UserConnectors:
         saved = self.servers.get(name)
         if saved is None:
             return None
+        if name in self.servers.reserved:  # saved before Enzo took the name: never started
+            self._fail(
+                name,
+                f"“{name}” is taken by Enzo's own tools now: remove it, then add it "
+                "again under another name",
+            )
+            return self.status(saved)
         generation = self._generation.get(name, 0)
         key = self.servers.key(name)
         connector = self._connector(saved, key, saved.reads, pin=saved.installed)

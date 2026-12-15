@@ -275,6 +275,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Google MCP confirmations (ADR 0026 #10, docs 2026-12-11): servers ask with MCP 2026-07-28 form elicitation
   (`input_required` + `requestState`); a client without the capability gets -32021. `Client(mode="2026-07-28")` works
   (the SDK needs `ttlMs` in tools/list). `McpServer.confirms` turns a question into a `not_run` step, then a card.
+  Only a step whose card the user approved answers it (`enzo.context.approved_var`, set by `registry.execute`; None =
+  background work such as `Sources.call`, which hears the plain reason). Custom connectors can't be named gmail/calendar/drive.
   The OAuth client needs "Use this client for an AI-powered agent" ticked.
 - Google Drive (ADR 0026 #11): `drive.readonly` + `drive.file` (never `drive`); reads + `create_file` only. Real Drive tools
   carry `outputSchema` and the SDK validates `structuredContent` against it: fake results must fit (`tests/connectors/fake_google.py`).

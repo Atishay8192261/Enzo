@@ -35,6 +35,7 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, JsonValue
 
 from enzo.brain.models import TOOL_NAME_PATTERN
+from enzo.context import approved_var
 from enzo.tools.registry import AlwaysAsks, JsonArgs, Outgoing, Prepared, Tool, ToolNotRunError
 
 log = logging.getLogger("enzo.connectors.mcp")
@@ -515,9 +516,16 @@ class McpConnector:
         recheck = read_only and self.server.reads is not None
 
         async def handler(args: JsonArgs, _name: str = remote.name) -> McpResult:
+            # Only a chat step whose card the user said yes to answers the server's question;
+            # background work (a watch, the brief) never does, and hears why (ADR 0026 #10).
+            approved = approved_var.get()
             try:
-                return await self.call(_name, args.as_dict(), still_reads=recheck, confirmed=True)
+                return await self.call(
+                    _name, args.as_dict(), still_reads=recheck, confirmed=approved is True
+                )
             except ConfirmationNeededError:
+                if approved is None:
+                    raise
                 raise ToolNotRunError(_not_run(self.server.label)) from None
 
         prepare_fn = self.server.prepare.get(remote.name)
@@ -538,7 +546,8 @@ class McpConnector:
                 said = asked.card(self.server.label)
                 return Prepared(
                     JsonArgs(**ready.args),
-                    f"{ready.detail}\n\n{said}" if ready.detail else said,
+                    # The server's question first: a terminal card cuts a long detail short.
+                    f"{said}\n\n{ready.detail}" if ready.detail else said,
                     ask=True,
                     sends=sends,
                     session=AlwaysAsks(f"{self.server.label} asks every time"),
