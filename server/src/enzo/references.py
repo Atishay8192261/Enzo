@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from enzo.coding.projects import Project, ProjectError, inside, secret_file
-from enzo.coding.search import SearchError, list_files
+from enzo.coding.search import SearchError, kept, listed
 from enzo.tools.files import FileToolError, Workspace
 
 #: The most files one search returns.
@@ -64,15 +64,21 @@ def enzo_files(workspace: Workspace) -> list[Found]:
 
 
 async def project_files(project: Project) -> list[Found]:
-    """A granted project's files (``.gitignore`` respected), as paths the user would type."""
+    """A granted project's files (``.gitignore`` respected), as paths the user would type. The
+    files are checked in a worker thread, at most ``MAX_LISTED`` of them: a huge project never
+    holds up the gateway."""
     try:
         inside(project, ".", folder_ok=True)  # moved, removed or now a link: nothing
-        files = await list_files(project.path, project.path, rg=shutil.which("rg"))
+        files = await listed(project.path, project.path, rg=shutil.which("rg"))
     except (ProjectError, SearchError, OSError):
         return []
+    return await asyncio.to_thread(_checked, project, files)
+
+
+def _checked(project: Project, files: list[str]) -> list[Found]:
     found: list[Found] = []
     for relative in files:
-        if not _offered(relative):
+        if not _offered(relative) or not kept(project.path, relative):
             continue
         try:
             modified = (project.path / relative).stat().st_mtime
@@ -119,6 +125,6 @@ async def search(typed: str, workspace: Workspace | None, projects: list[Project
     if workspace is not None:
         with contextlib.suppress(FileToolError, OSError):  # no Enzo folder yet: projects only
             files += await asyncio.to_thread(enzo_files, workspace)
-    for listed in await asyncio.gather(*(project_files(p) for p in projects)):
-        files += listed
+    for theirs in await asyncio.gather(*(project_files(p) for p in projects)):
+        files += theirs
     return rank(typed, files)

@@ -60,6 +60,12 @@ def _matches(path: str, pattern: str) -> bool:
 
 async def list_files(root: Path, folder: Path, *, rg: str | None) -> list[str]:
     """Every file under ``folder`` (paths relative to ``root``), ignored ones left out."""
+    return sorted(f for f in await listed(root, folder, rg=rg) if kept(root, f))
+
+
+async def listed(root: Path, folder: Path, *, rg: str | None) -> list[str]:
+    """The files ``list_files`` starts from, not yet checked with ``kept`` (a caller with a
+    budget checks them off the event loop, ADR 0076)."""
     base = folder.relative_to(root).as_posix()
     where = "." if base == "." else base
     if rg is not None:
@@ -83,11 +89,14 @@ async def list_files(root: Path, folder: Path, *, rg: str | None) -> list[str]:
             where,
             cwd=root,
         )
-        files = [f for f in out.split("\0") if f] if code == 0 else _walk(root, folder)
+        if code == 0:
+            files = [f for f in out.split("\0") if f]
+        else:
+            files = await asyncio.to_thread(_walk, root, folder)
     else:
-        files = _walk(root, folder)
+        files = await asyncio.to_thread(_walk, root, folder)
     clean = [PurePosixPath(f).as_posix().removeprefix("./") for f in files]
-    return sorted(f for f in dict.fromkeys(clean) if _kept(root, f))
+    return list(dict.fromkeys(clean))
 
 
 def _walk(root: Path, folder: Path) -> list[str]:
@@ -98,7 +107,7 @@ def _walk(root: Path, folder: Path) -> list[str]:
     return found
 
 
-def _kept(root: Path, relative: str) -> bool:
+def kept(root: Path, relative: str) -> bool:
     """A real file inside the project (a link is kept only if it stays inside)."""
     if any(p.casefold() == ".git" for p in PurePosixPath(relative).parts):
         return False
@@ -182,7 +191,7 @@ async def _rg(  # noqa: PLR0913, PLR0917
             continue
         data = event["data"]
         path = PurePosixPath(data["path"].get("text", "")).as_posix().removeprefix("./")
-        if not _kept(root, path):
+        if not kept(root, path):
             continue
         if len(hits) == limit:
             return hits, True
