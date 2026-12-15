@@ -887,6 +887,30 @@ describe("App", () => {
     expect(screen.queryByText("[ctx]")).toBeNull();
   });
 
+  it("names the model under each reply of a reopened chat, as the terminal does", async () => {
+    const client = fakeClient({
+      messages: async () => [
+        { role: "user", parts: [{ type: "text", text: "first question" }] },
+        { role: "assistant", parts: [{ type: "text", text: "first answer" }] },
+        { role: "user", parts: [{ type: "text", text: "second question" }] },
+        { role: "assistant", parts: [{ type: "text", text: "second answer" }] },
+      ],
+      usage: async () => ({
+        total: NO_USAGE,
+        turns: [
+          { ...NO_USAGE, models: ["gpt-6.2-sol"] },
+          // A fallback answered the second: the model that gave the reply is named.
+          { ...NO_USAGE, models: ["gpt-6.2-sol", "claude-sonnet-5-5"] },
+        ],
+      }),
+    });
+    render(<App client={client} />);
+    const reply = async (text: string) =>
+      (await screen.findByText(text)).closest("li")?.querySelector(".by")?.textContent;
+    expect(await reply("first answer")).toBe("gpt-6.2-sol");
+    expect(await reply("second answer")).toBe("claude-sonnet-5-5");
+  });
+
   it("shows the glass mark in the header, beside each reply, and as the tab's icon", async () => {
     const client = fakeClient({
       messages: async () => [
