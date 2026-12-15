@@ -51,6 +51,10 @@ search, a page address, a typed form field) would carry it with no card at all.
    note, and the check applies them everywhere: a rule-covered detail always asks, whatever a
    field asks for. `/privacy` lists the rules that hold in the chat; `/privacy lift` removes one
    after a yes (keep is first). `GET /privacy?conversation=`, `DELETE /privacy/{id}`.
+   **Helpers (amended 2026-12-15, spec §14 "subagent drift"):** a helper or a workflow step works
+   in its own chat, so a "this chat only" rule set in the user's chat did not reach it. Now
+   `Rules.applying` also returns the rules of the helper's top chat (`helpers.root_id`), for its
+   note and for the check, at every depth.
 6. **A no is final.** A call the user declined never runs, even if its check would no longer ask
    (a memory forgotten while the card waited). The service passes the declined call ids to the
    loop (`Store.declined_calls`).
