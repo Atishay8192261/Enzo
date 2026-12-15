@@ -40,7 +40,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App.tsx";
 import { Cards } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
-import type { HomeClient } from "./Home.tsx";
+import { FrontPage, type HomeClient } from "./Home.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { place } from "./places.testing.ts";
@@ -1833,6 +1833,30 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     expect(feedSeen).not.toHaveBeenCalled();
     fireEvent.click(within(meanwhile).getByRole("button", { name: "Reminder: Water the plants" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
+  });
+
+  it("keeps every report when two arrive at the same moment with the same words", async () => {
+    // Two chats each set "Stretch your legs" for 01:02: both are delivered in one tick, so the
+    // time and the words alike; only the chat tells them apart.
+    const same = { ...away, at: at(5), text: "Stretch your legs" };
+    const first = { ...same, conversation_id: "c-one", chat_title: "One" };
+    const second = { ...same, conversation_id: "c-two", chat_title: "Two" };
+    const later = { ...away, at: at(1), text: "Drink water" };
+    const feed = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [first, second], unread: 2, seen_at: null })
+      .mockResolvedValue({ items: [later, second, first], unread: 3, seen_at: null });
+    const props = { onOpenChat: () => {}, onWrite: () => {} };
+    const home = client({ ...day, feed }) as unknown as HomeClient;
+    const { rerender } = render(<FrontPage client={home} {...props} />);
+    const rows = async (n: number) => {
+      const meanwhile = await screen.findByRole("region", { name: "While you were away" });
+      await waitFor(() => expect(within(meanwhile).getAllByRole("listitem").length).toBe(n));
+      return meanwhile.textContent ?? "";
+    };
+    expect(await rows(2)).toMatch(/in “One”.*in “Two”/);
+    rerender(<FrontPage client={home} {...props} fresh={1} />);
+    expect(await rows(3)).toMatch(/Drink water.*in “Two”.*in “One”/);
   });
 
   it("puts under Waiting on you only what still waits, and opens the chat with its card", async () => {

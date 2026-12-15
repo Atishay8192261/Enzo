@@ -112,9 +112,12 @@ export function FrontPage({
       {waiting.length > 0 && (
         <Story label="Waiting on you" tone="warn">
           <ul>
-            {waiting.map((item) => (
+            {/* By place, as the Feed does: two reports can share their moment and words (two
+                chats' reminders in one tick), and a row holds nothing to keep. */}
+            {waiting.map((item, i) => (
               <FeedRow
-                key={`${item.at}${item.text}`}
+                // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                key={i}
                 item={item}
                 // The card to answer is in the run's own chat, not the one the report went to.
                 onOpen={() => onOpenChat(item.chat_id ?? item.conversation_id)}
@@ -126,9 +129,10 @@ export function FrontPage({
       {away.length > 0 && (
         <Story label="While you were away">
           <ul>
-            {away.map((item) => (
+            {away.map((item, i) => (
               <FeedRow
-                key={`${item.at}${item.text}`}
+                // biome-ignore lint/suspicious/noArrayIndexKey: see Waiting on you
+                key={i}
                 item={item}
                 onOpen={() => onOpenChat(item.conversation_id)}
               />
