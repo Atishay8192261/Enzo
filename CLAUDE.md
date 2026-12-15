@@ -579,6 +579,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   fetch is debounced and a result for older words ignored. CLI/web fakes need `findFiles`. `withAttached` takes `{path}`.
 - Code undo (`enzo.coding.undo.ProjectChanges`): `code_tools(projects, changes=…)` is required; tests pass a folder
   under `home_tmp`. The log keys by project id and checks the folder. The project write is `_write_bytes` (keeps the mode).
+- Repeats (ADR 0004 #6, `enzo.agent.history.failed_before` / `declined_before`): within one turn, a call equal (name +
+  parsed arguments) to one that failed with nothing working since, or one the user declined, is answered before any card.
+  Tests that need a tool to fail twice must vary its arguments.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
@@ -803,4 +806,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Recordings to notes (EZ-16, ADR 0078): drop or name a recording, one card with length and cost, then a transcript
   in `Documents/Recordings` and the Library (cut at pauses into 10-minute pieces, in order; a stop keeps what was paid
   for); `save_action_items` saves tracked items and reminders from one card; `meeting-notes` playbook.
+- [x] Repeated calls (spec §14 tool loop + approval fatigue, ADR 0004 #6): a call that just failed is not run again unchanged,
+  and an action the user said no to is not asked again in the same turn.
 - Then continue in the order of the spec §17 checklist.
