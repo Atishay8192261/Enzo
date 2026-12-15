@@ -110,7 +110,7 @@ Effort:
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | Declined | — | brain | Decided 2026-12-14 |
 | EZ-16 | Recordings to notes: transcript, summary, action items | P2 | M | voice + documents | No |
 | EZ-17 | Draft replies ahead (Gmail drafts, never sent) | P3 | M | brief + connectors | Yes: on by default? |
-| EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning | P3 | M | library | No |
+| EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning (**done**, ADR 0077) | P3 | M | library | No |
 | EZ-19 | Undo for code project edits | P3 | S | coding | No |
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
 
@@ -119,7 +119,7 @@ EZ-13 (done: ADR 0063). They need the deepest knowledge of the loop, the prompt 
 any build agent; take the next ADR and migration numbers when your PR lands.
 
 **Suggested order (parallel lanes that rarely touch the same files):**
-- Lane A, server-heavy: EZ-02 → EZ-01 → EZ-15.
+- Lane A, server-heavy: EZ-02 → EZ-01.
 - Lane B, chat features: EZ-03 → EZ-10 → EZ-13 → EZ-09.
 - Lane C, personal: EZ-04 → EZ-05 → EZ-07 → EZ-06 → EZ-16.
 - Lane D, coding: EZ-11 → EZ-12 → EZ-08 → EZ-19 → EZ-14.
@@ -664,42 +664,9 @@ that user message. The original is untouched. Titles: "<title> (fork)".
 
 ---
 
-### EZ-15 Local models (Ollama, LM Studio)
+### EZ-15 Local models
 
-**Declined by Atishay, 2026-12-14.** The existing model providers cover the product. This brief is kept as research history.
-
-**Why:**
-- Free, private, offline.
-- Most open agents support local models (OpenClaw, Hermes, goose, OpenCode).
-- Fits "bring your own account": the user brings their own machine.
-- Ollama serves an OpenAI-compatible `/v1/responses` with streaming and tools since v0.13.3, but stateless only (no
-  `previous_response_id`) ([Ollama docs](https://docs.ollama.com/api/openai-compatibility)).
-
-**What the user sees:**
-- `/login ollama` (or the setup step) finds a local Ollama on `127.0.0.1:11434` and lists its models.
-- The user picks the ones that support tools. They appear in `/models` under "On this computer", cost $0.
-- Routing uses them only when picked (`/model`) or for tiers the user assigns. A model without tool support is refused
-  for agent turns with a plain reason.
-
-**Build notes:**
-- **Reuse `OpenAIBrain` with `base_url`** (ADR 0002 #11, as Kimi and Grok do). Verify against a real Ollama:
-  - tool-call streaming;
-  - `store` / `previous_response_id` are not sent (stateless);
-  - how errors look.
-  Record the version tested.
-- **Model list:** read from Ollama's `/api/tags` and `/api/show` (capabilities include `tools`).
-- **Network:** only loopback by default. Another host is allowed only with an explicit `http://` URL the user typed,
-  and the SSRF guard applies.
-- **Context:** budgets from the model's reported context length; leave unknown prices out (`brains.toml` rule).
-
-**Acceptance:**
-- [ ] With a fake Ollama (an HTTP mock of `/api/tags` and `/v1/responses` streaming), a turn with a tool call
-  completes.
-- [ ] A non-tool model is refused for agent turns.
-- [ ] Usage shows $0 and "local".
-- [ ] Live on the laptop with a real small model (Atishay's machine; note it in the handoff doc).
-
-**ADR:** 0071. Spec §1.
+**Declined by Atishay, 2026-12-14.** The existing model providers cover the product.
 
 ---
 
@@ -766,7 +733,7 @@ account, so turning it on is one approval card naming exactly that.
 **Why:** Many users keep notes in an Obsidian vault or a folder of Markdown files. Khoj's main use is chatting with
 your Obsidian vault and documents ([GitHub](https://github.com/khoj-ai/khoj)).
 
-**What the user sees:** `/notes add ~/Documents/Vault` (granted once, read-only). Enzo indexes `.md` / `.txt` there for
+**What the user sees:** `enzo notes add ~/Documents/Vault` (granted once, read-only). Enzo indexes `.md` / `.txt` there for
 search by meaning, cites notes by path, and never edits them.
 
 **Build notes:**
@@ -778,9 +745,9 @@ search by meaning, cites notes by path, and never edits them.
 **Acceptance:**
 - [ ] A paraphrased question finds the right note.
 - [ ] Edits to the note are seen after refresh.
-- [ ] No write tool reaches the folder.
+- [ ] A notes grant does not grant any write access.
 
-**ADR:** 0073. Spec §6.3.
+**ADR:** 0077. Spec §6.3.
 
 ---
 
@@ -915,7 +882,6 @@ Read for this backlog (2026-12-05), besides those linked in each brief:
   - [Antigravity headless](https://antigravity.google/docs/cli/headless/).
 - Building blocks:
   - [MCP registry](https://modelcontextprotocol.io/registry/about);
-  - [Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility);
   - [ntfy](https://github.com/binwiederhier/ntfy);
   - [GPT Researcher](https://github.com/assafelovic/gpt-researcher);
   - [Open Deep Research](https://github.com/langchain-ai/open_deep_research).
