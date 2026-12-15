@@ -870,3 +870,13 @@ check the colored diff at phone width.
 - `ping ada@example.com` and `@nothingmatches`: no list; the message is sent as typed.
 - Web: the same in the message box (click a row, or Tab/Enter). Pick a file, then delete it from the text before
   sending: no "Attached" line is added. File an issue if a large project makes typing slow.
+
+### Undo in a code project (ADR 0056 #10)
+
+- In a granted project with a file that has Windows line endings: ask Enzo to change one line and approve the diff.
+  Then say "undo that": a card shows the reverse diff; approve it. `git status` is clean and `git diff` shows nothing
+  (the line endings are intact). Nothing new appears in the project (no log, no backup file).
+- Ask for a new file, then "undo that": the card asks every time. After approving it, the file is gone from the
+  project.
+- Ask for an edit, change the same file yourself in an editor, then "undo that": refused, saying the file changed after
+  Enzo's change. Your edit stays.

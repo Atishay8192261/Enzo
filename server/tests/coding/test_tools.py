@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from enzo.brain.models import ToolCall
-from enzo.coding import Projects, code_tools
+from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.coding.projects import secret_file
 from enzo.coding.tools import pushes
 from enzo.store.repository import Store
@@ -47,7 +47,7 @@ def repo(home_tmp: Path) -> Path:
 async def tools(store: Store, repo: Path) -> dict[str, Tool[Any, Any]]:
     projects = Projects(store.engine)
     await projects.grant(str(repo))
-    return {t.name: t for t in code_tools(projects)}
+    return {t.name: t for t in code_tools(projects, changes=ProjectChanges(repo.parent / "undo"))}
 
 
 async def run(t: Tool[Any, Any], **args: object) -> Any:
@@ -71,7 +71,14 @@ async def test_find_and_search_skip_ignored_files_git_and_secrets(
         monkeypatch.setattr("enzo.coding.tools.ripgrep", lambda: None)
     elif not __import__("shutil").which("rg"):
         pytest.skip("ripgrep is not installed")
-    projects_tools = tools if with_rg else {t.name: t for t in code_tools(_projects(tools))}
+    projects_tools = (
+        tools
+        if with_rg
+        else {
+            t.name: t
+            for t in code_tools(_projects(tools), changes=ProjectChanges(repo.parent / "undo"))
+        }
+    )
     found = await run(projects_tools["find_code_files"], project="calc", pattern="*.py")
     assert found.files == ["src/calc.py", "test_calc.py"]
     deep = await run(projects_tools["find_code_files"], project="calc", pattern="src/**/*.py")
@@ -98,7 +105,10 @@ async def test_search_never_follows_a_link_out_of_the_project(
     for rg in (True, False):
         if not rg:
             monkeypatch.setattr("enzo.coding.tools.ripgrep", lambda: None)
-        made = {t.name: t for t in code_tools(_projects(tools))}
+        made = {
+            t.name: t
+            for t in code_tools(_projects(tools), changes=ProjectChanges(repo.parent / "undo"))
+        }
         hits = await run(made["search_code"], project="calc", pattern="secret")
         assert hits.matches == [], rg
         found = await run(made["find_code_files"], project="calc", pattern="*.txt")
@@ -358,7 +368,7 @@ async def test_grant_card_names_the_exact_folder_and_revoke_ends_access(
     store: Store, repo: Path, tmp_path: Path
 ) -> None:
     projects = Projects(store.engine)
-    tools = {t.name: t for t in code_tools(projects)}
+    tools = {t.name: t for t in code_tools(projects, changes=ProjectChanges(tmp_path / "undo"))}
     link = tmp_path / "shortcut"
     link.symlink_to(repo)
     p = await prepared(tools["grant_project"], folder=str(link))
