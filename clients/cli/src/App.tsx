@@ -1331,6 +1331,7 @@ export function App({
           label: `${item.new ? "● " : "  "}${cut(words, room)}${where}`,
           value: `/open ${item.conversation_id}`,
           key: String(i),
+          search: `${words} ${title}`, // the filter finds what the cuts left out
         };
       });
     }
