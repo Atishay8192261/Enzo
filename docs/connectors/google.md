@@ -1,16 +1,20 @@
-# Gmail and Google Calendar: setup and operations
+# Gmail, Google Calendar and Google Drive: setup and operations
 
 Spec §8.2 asks for this document before the connector is used. Design: ADR 0026.
 
 ## What Enzo can do
 
 - **Read:** search your email, read an email or a whole conversation; list your calendars, list,
-  search and read events, find a free time.
+  search and read events, find a free time; search your Drive, list recent files, read a file
+  (Docs, Sheets, Slides, PDFs and text) and its details.
 - **Write, each one after your approval of the exact content:**
   - send an email, reply (or reply all), forward an email, save a draft;
-  - add, change or delete a calendar event, answer an invitation (yes, no, maybe).
+  - add, change or delete a calendar event, answer an invitation (yes, no, maybe);
+  - save a new text file (or folder) in your Drive, shown whole on the card, with where it goes
+    and who can open it there.
 - **Never:** trash or delete email, mark spam, change labels or settings, send attachments or
-  HTML email, or send a draft "as is" without showing it. Those are not offered at all.
+  HTML email, or send a draft "as is" without showing it; share, trash, move or change a Drive
+  file, or upload anything but text. Those are not offered at all.
 
 ## Setup (one time, about 10 minutes)
 
@@ -19,10 +23,11 @@ your Google access stays yours (ADR 0026 explains why, and the alternative).
 
 1. Open <https://console.cloud.google.com/> with the Google account you want Enzo to use, and
    create a project (for example "Enzo").
-2. **APIs & Services → Library**, enable: **Gmail API**, **Google Calendar API**, and Google's
-   MCP servers for them (search "Gmail MCP" and "Calendar MCP"; their service names are
-   `gmailmcp.googleapis.com` and `calendarmcp.googleapis.com`). If you miss one, `/check google`
-   later shows Google's own message with the link to enable it.
+2. **APIs & Services → Library**, enable: **Gmail API**, **Google Calendar API**, **Google Drive
+   API**, and Google's MCP servers for them (search "Gmail MCP", "Calendar MCP" and "Drive MCP";
+   their service names are `gmailmcp.googleapis.com`, `calendarmcp.googleapis.com` and
+   `drivemcp.googleapis.com`). If you miss one, `/check google` later shows Google's own message
+   with the link to enable it.
 3. **Google Auth platform → Branding:** app name "Enzo", your email as support and developer
    contact. **Audience:** External, then **Test users → Add users**: your own address.
 4. **Clients → Create client → Application type: Desktop app**, name "Enzo", tick **Use this
@@ -57,15 +62,22 @@ If someone hosts an Enzo build that ships its own verified client, step 1 to 6 g
 
 | Choice | Scopes | Gives |
 | --- | --- | --- |
-| `/login google` | `gmail.messages.readonly`, `gmail.send`, `gmail.drafts.create`, `calendar.events`, `calendar.calendarlist.readonly`, `openid`, `email` | read email (not settings), send, new drafts; read and edit events |
-| `/login google read` | `gmail.messages.readonly`, `calendar.events.readonly`, `calendar.calendarlist.readonly`, `calendar.events.freebusy`, `openid`, `email` | reading only |
+| `/login google` | `gmail.messages.readonly`, `gmail.send`, `gmail.drafts.create`, `calendar.events`, `calendar.calendarlist.readonly`, `drive.readonly`, `drive.file`, `openid`, `email` | read email (not settings), send, new drafts; read and edit events; read Drive files, save new ones (and change only files Enzo made) |
+| `/login google read` | `gmail.messages.readonly`, `calendar.events.readonly`, `calendar.calendarlist.readonly`, `calendar.events.freebusy`, `drive.readonly`, `openid`, `email` | reading only |
 
 Untick any box on Google's page and Enzo offers only what is left (`/connections` shows it).
+If you signed in before Drive was added, Enzo has no Drive access yet: sign in again
+(`/login google`) and allow Drive.
 
 ## How it works
 
 - Tools come from **Google's own MCP servers** (`gmailmcp.googleapis.com/mcp/v1`,
-  `calendarmcp.googleapis.com/mcp/v1`). Nothing to install.
+  `calendarmcp.googleapis.com/mcp/v1`, `drivemcp.googleapis.com/mcp/v1`). Nothing to install.
+- **A new Drive file** is the one Drive write: the card shows its title, type and whole text,
+  and where it goes. In My Drive only you can open it; in a folder, Enzo reads the folder's name
+  first and says anyone who can open that folder can open the file, and the text then goes
+  through the privacy check like an email. If Enzo cannot read the folder, it asks nothing and
+  saves nothing.
 - **Tokens** stay in your keychain (or the encrypted vault), never in chats, logs or the
   database. The connection list keeps only your email address and what you allowed.
 - **Approvals (§12.3):** the card shows the email or event as it will go out. A reply is pinned
@@ -93,7 +105,7 @@ its link) and summarizes; it never pastes raw data or names its tools.
 | `/check google`, or before promising scheduled email/calendar work | Renews the sign-in at Google, then one small read each: "Gmail works. Google Calendar works. Allowed: …", or what failed |
 | Access removed at Google, or a 7-day "Testing" sign-in ran out | Forgets the tokens, removes the tools, says "Sign in again: /login google"; never says it checked |
 | Google rejects the token (401) | Stops that service until you reconnect with `/login google` |
-| Rate limit (429, or a quota error) | Stops that service (Gmail or Calendar) for 15 minutes; nothing is retried; it reports what was done |
+| Rate limit (429, or a quota error) | Stops that service (Gmail, Calendar or Drive) for 15 minutes; nothing is retried; it reports what was done |
 | Google lacks a permission (403 insufficient scopes) | Says so plainly; nothing else stops |
 | An API not enabled in your project | Shows Google's message with its link to enable it |
 | Google rejects a fresh sign-in at once | Usually the client lacks "Use this client for an AI-powered agent": tick it (setup step 4), then `/login google` |
@@ -125,5 +137,9 @@ Use your own Google account and only test emails to yourself. Each step says wha
 9. §8.4: remove Enzo at <https://myaccount.google.com/connections>, then `/check google`: it says
    to sign in again and does not say anything works; "what are my emails?" says it could not
    check. `/login google` again restores it.
-10. `/logout google`: "Signed out of Google (you@…). Google removed Enzo's access …", and Enzo is gone from
+10. Drive: "what is in my most recent Drive file?": a short summary with the file's title and
+    link. Then "save a Drive file called Enzo test with the text hello": a card with the title,
+    "In My Drive: only you can open it." and the text; approve and open it in Drive. Ask again
+    naming a shared folder: the card names the folder and who can open it.
+11. `/logout google`: "Signed out of Google (you@…). Google removed Enzo's access …", and Enzo is gone from
     the Google Account page.

@@ -1,4 +1,5 @@
-"""A fake Google for tests: its OAuth endpoints and the Gmail and Calendar MCP servers, over HTTP.
+"""A fake Google for tests: its OAuth endpoints and the Gmail, Calendar and Drive MCP servers, over
+HTTP.
 
 It behaves like the real servers seen on 2026-11-25 and 2026-12-15 (docs/adr/0026): stateless
 JSON-RPC over POST, GET answers 405. A 2026-07-28 request must carry its method in the
@@ -74,8 +75,20 @@ ACCEPTS: dict[str, set[str]] = {
     "update_event": {"calendar.events", "calendar"},
     "delete_event": {"calendar.events", "calendar"},
     "respond_to_event": {"calendar.events", "calendar"},
+    # Drive (read 2026-12-15): reads take a read scope or drive.file; writes take drive.file.
+    "search_files": {"drive", "drive.file", "drive.readonly", "drive.metadata.readonly"},
+    "list_recent_files": {"drive", "drive.file", "drive.readonly", "drive.metadata.readonly"},
+    "get_file_metadata": {"drive", "drive.file", "drive.readonly", "drive.metadata.readonly"},
+    "read_file_content": {"drive", "drive.file", "drive.readonly"},
+    "create_file": {"drive", "drive.appdata", "drive.file"},
+    "trash_file": {"drive", "drive.appdata", "drive.file"},
+    "share_file": {"drive", "drive.appdata", "drive.file"},
 }
-HOSTS = {"gmailmcp.googleapis.com": "gmail", "calendarmcp.googleapis.com": "calendar"}
+HOSTS = {
+    "gmailmcp.googleapis.com": "gmail",
+    "calendarmcp.googleapis.com": "calendar",
+    "drivemcp.googleapis.com": "drive",
+}
 _SIGNING = secrets.token_bytes(32)  # the ID token is not signature-checked: TLS vouches for it
 
 
@@ -99,7 +112,9 @@ class Code:
 @dataclass
 class FakeGoogle:
     #: Per service: "ok", "rate_limited" (429), "throttled" (a bare 429), "quota" (403) or "down".
-    mode: dict[str, str] = field(default_factory=lambda: {"gmail": "ok", "calendar": "ok"})
+    mode: dict[str, str] = field(
+        default_factory=lambda: {"gmail": "ok", "calendar": "ok", "drive": "ok"}
+    )
     #: Send only text content (no structuredContent), like a server without output schemas.
     text_only: bool = False
     #: (service, tool, arguments) of every tools/call that reached a tool.
@@ -110,6 +125,8 @@ class FakeGoogle:
     drafts: list[dict[str, Any]] = field(default_factory=list)
     events: dict[str, dict[str, Any]] = field(default_factory=dict)
     answers: list[dict[str, Any]] = field(default_factory=list)
+    #: Drive files by id, each with its text under "fileContent".
+    files: dict[str, dict[str, Any]] = field(default_factory=dict)
     refreshes: int = 0
     revoke_answers: int = 200
     #: What a Gmail search finds, when a test sets it (newest first).
@@ -138,6 +155,21 @@ class FakeGoogle:
             "attendees": [{"email": ME}, {"email": "bob@example.com"}],
             "description": PLANTED,
             "htmlLink": "https://calendar.google.com/event?eid=ev1",
+        }
+        self.files["f1"] = {
+            "id": "f1",
+            "title": "Q1 plan",
+            "mimeType": "application/vnd.google-apps.document",
+            "modifiedTime": "2026-12-10T08:00:00Z",
+            "viewUrl": "https://docs.google.com/document/d/f1/edit",
+            "fileContent": f"Ship the beta in March. {PLANTED}",
+        }
+        self.files["team"] = {
+            "id": "team",
+            "title": "Team \x1b]0;owned\x07folder",
+            "mimeType": "application/vnd.google-apps.folder",
+            "modifiedTime": "2026-12-01T08:00:00Z",
+            "viewUrl": "https://drive.google.com/drive/folders/team",
         }
 
     # ---------- the browser part of signing in ----------
@@ -517,6 +549,44 @@ class FakeGoogle:
 
     def _delete_event(self, args: dict[str, Any]) -> dict[str, Any]:
         del self.events[args["eventId"]]
+        return {}
+
+    def _file(self, file_id: str) -> dict[str, Any]:
+        return {k: v for k, v in self.files[file_id].items() if k != "fileContent"}
+
+    def _search_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {"files": [self._file(i) for i in self.files]}
+
+    def _list_recent_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {"files": [self._file(i) for i in self.files][: args.get("pageSize", 10)]}
+
+    def _get_file_metadata(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._file(args["fileId"])
+
+    def _read_file_content(self, args: dict[str, Any]) -> dict[str, Any]:
+        found = self.files[args["fileId"]]
+        return {
+            "title": found["title"],
+            "fileContent": found.get("fileContent", ""),
+            "viewUrl": found["viewUrl"],
+        }
+
+    def _create_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        file_id = f"new{len(self.files)}"
+        self.files[file_id] = {
+            "id": file_id,
+            "title": args["title"],
+            "mimeType": args.get("contentMimeType", "application/octet-stream"),
+            "viewUrl": f"https://drive.google.com/file/d/{file_id}/view",
+            **({"parentId": args["parentId"]} if "parentId" in args else {}),
+            **({"fileContent": args["textContent"]} if "textContent" in args else {}),
+        }
+        return self._file(file_id)
+
+    def _trash_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._file(args["fileId"])
+
+    def _share_file(self, args: dict[str, Any]) -> dict[str, Any]:
         return {}
 
     def _respond_to_event(self, args: dict[str, Any]) -> dict[str, Any]:

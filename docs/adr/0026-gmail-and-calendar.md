@@ -107,6 +107,25 @@
       words); a read Google confirms inside a card's `prepare` (a reply's lookup) fails the gate
       with that sentence. The OAuth client must have "Use this client for an AI-powered agent"
       ticked, or Google rejects the token. Unverified with a real account until the laptop test.
+11. **Google Drive (added 2026-12-15; spec §2.3 and §8 name Drive with Gmail and Calendar).**
+    Google's Drive MCP server (`drivemcp.googleapis.com/mcp/v1`, tools and per-tool scopes read
+    from the cloud container) through the same sign-in and the same `McpConnector`.
+    - **Scopes:** `drive.readonly` with either access (find and read), and `drive.file` with full
+      access only (make new files; change only files Enzo made). `drive` (every file, every
+      change) is never asked for.
+    - **Allowlist:** `search_files`, `list_recent_files`, `get_file_metadata`,
+      `read_file_content` (reads, fenced as outside text), and `create_file`. Sharing, trashing,
+      changing or copying a file, comments and binary downloads are not offered: a new file is
+      the one write a card shows whole.
+    - **create_file** keeps only `title`, `textContent`, `contentMimeType`, `parentId` and
+      `disableConversionToGoogleType` (strict schema): encoded content, app properties and
+      preset ids could carry what the card does not show. The card shows the title, type, whole
+      text and where it goes. In a folder, Enzo reads the folder's name first (a folder it cannot
+      read means no card and nothing saved) and says anyone who can open the folder can open the
+      file; then the title and text go through the privacy check (`Ready(sends=…)`). In My Drive
+      the file reaches no one, so nothing is checked, like a draft.
+    - People signed in before this keep their grant and see no Drive tools until they sign in
+      again; `/connections` says what is allowed.
 
 ## Decision for Atishay: whose OAuth client
 

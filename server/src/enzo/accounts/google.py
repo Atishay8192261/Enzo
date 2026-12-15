@@ -1,4 +1,4 @@
-"""Sign in with Google, for Gmail and Google Calendar (ADR 0026).
+"""Sign in with Google, for Gmail, Google Calendar and Google Drive (ADR 0026).
 
 OAuth 2.0 for installed apps, as Google documents it for desktop programs:
 
@@ -68,18 +68,31 @@ CALENDAR_LIST = _AUTH + "calendar.calendarlist.readonly"
 CALENDAR_FREEBUSY = _AUTH + "calendar.events.freebusy"
 #: Create, change, delete and answer events (Google's MCP server accepts no narrower scope).
 CALENDAR_WRITE = _AUTH + "calendar.events"
+#: Find and read Drive files (Drive's reads accept it; per-tool metadata, 2026-12-15).
+DRIVE_READ = _AUTH + "drive.readonly"
+#: Make new files; change only files Enzo made (Drive's narrowest write scope).
+DRIVE_FILE = _AUTH + "drive.file"
 #: Only to name the account ("Connected as ada@example.com").
 IDENTITY = ("openid", "email")
 
 type Access = Literal["full", "read"]
 #: What each choice asks Google for: the least each set of features needs.
 ACCESS: dict[Access, tuple[str, ...]] = {
-    "read": (*IDENTITY, GMAIL_READ, CALENDAR_READ, CALENDAR_LIST, CALENDAR_FREEBUSY),
-    "full": (*IDENTITY, GMAIL_READ, GMAIL_SEND, GMAIL_DRAFT, CALENDAR_WRITE, CALENDAR_LIST),
+    "read": (*IDENTITY, GMAIL_READ, CALENDAR_READ, CALENDAR_LIST, CALENDAR_FREEBUSY, DRIVE_READ),
+    "full": (
+        *IDENTITY,
+        GMAIL_READ,
+        GMAIL_SEND,
+        GMAIL_DRAFT,
+        CALENDAR_WRITE,
+        CALENDAR_LIST,
+        DRIVE_READ,
+        DRIVE_FILE,
+    ),
 }
 SERVICE_SCOPES = frozenset(
     {GMAIL_READ, GMAIL_SEND, GMAIL_DRAFT, CALENDAR_READ, CALENDAR_LIST, CALENDAR_FREEBUSY}
-    | {CALENDAR_WRITE}
+    | {CALENDAR_WRITE, DRIVE_READ, DRIVE_FILE}
 )
 
 #: Set this when Enzo ships its own verified OAuth client (Atishay's decision, ADR 0026).
@@ -166,12 +179,20 @@ def describe_access(scopes: frozenset[str] | set[str] | tuple[str, ...]) -> str:
         calendar.append("read")
     if CALENDAR_WRITE in granted:
         calendar.append("edit")
+    drive = [
+        word
+        for scope, word in ((DRIVE_READ, "read"), (DRIVE_FILE, "save new files"))
+        if scope in granted
+    ]
     parts = []
     if gmail:
         parts.append(f"Gmail ({', '.join(gmail)})")
     if calendar:
         parts.append(f"Google Calendar ({', '.join(calendar)})")
-    return " and ".join(parts) or "nothing yet"
+    if drive:
+        parts.append(f"Google Drive ({', '.join(drive)})")
+    *rest, last = parts or ["nothing yet"]
+    return f"{', '.join(rest)} and {last}" if rest else last
 
 
 @dataclass
@@ -319,8 +340,8 @@ class GoogleSignIn:
         services = granted & SERVICE_SCOPES
         if not services:
             msg = (
-                "You signed in, but did not allow Enzo to use Gmail or Calendar, so nothing was "
-                "connected. Sign in again and tick the boxes: /login google"
+                "You signed in, but did not allow Enzo to use Gmail, Calendar or Drive, so "
+                "nothing was connected. Sign in again and tick the boxes: /login google"
             )
             raise SignInError(msg)
         email = claims.get("email") if isinstance(claims.get("email"), str) else None

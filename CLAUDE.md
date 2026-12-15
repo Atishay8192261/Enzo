@@ -276,6 +276,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`input_required` + `requestState`); a client without the capability gets -32021. `Client(mode="2026-07-28")` works
   (the SDK needs `ttlMs` in tools/list). `McpServer.confirms` turns a question into a `not_run` step, then a card.
   The OAuth client needs "Use this client for an AI-powered agent" ticked.
+- Google Drive (ADR 0026 #11): `drive.readonly` + `drive.file` (never `drive`); reads + `create_file` only. Real Drive tools
+  carry `outputSchema` and the SDK validates `structuredContent` against it: fake results must fit (`tests/connectors/fake_google.py`).
 - Google accepts any loopback port and path for a Desktop OAuth client. Tests fake Google over HTTP with its real
   tool schemas (`tests/connectors/fake_google.py`, `google_tools.json`).
 - Evals: each task runs in a fresh `contextvars.Context()` (`service.send` sets the chat var in the caller). Changing
@@ -630,7 +632,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `docs/connectors/github.md`): schema tools, prepare-before-approval (merge pinned to head + diff), §8.3 stops;
   [x] batch 3 Gmail + Calendar via Google's MCP servers (ADR 0026, `docs/connectors/google.md`): `/login google [read]`,
   exact approval cards, reply recipients pinned, `google_status`; OAuth client choice pending Atishay (built for
-  bring-your-own); batch 4 [x] memory tools (ADR 0020), [x] reminders (ADR 0021), [x] scheduled agent tasks (ADR 0022)
+  bring-your-own); Google's own confirmations on Enzo's card and Drive (find, read, save a new file; ADR 0026 #10–11); batch 4 [x] memory tools (ADR 0020), [x] reminders (ADR 0021), [x] scheduled agent tasks (ADR 0022)
 - [x] Spec §4 agent loop (`enzo.agent`: `run_turn`, approvals, prompt order; ADR 0004)
 - [x] Spec §11 persistence base: Postgres store for transcripts, brain/tool call ledgers, approvals (ADR 0005)
 - [x] Gateway: conversations, SSE turns, approvals, brain choice, auth (`enzo.gateway`, `enzo.agent.service`, ADR 0006)

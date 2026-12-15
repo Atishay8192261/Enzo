@@ -928,3 +928,14 @@ check the colored diff at phone width.
   Google's words. Approve both: the email arrives once. Decline the second card: nothing arrives.
 - Record which actions brought Google's question (send, reply, a calendar invite to someone else, reads) and paste
   Google's exact words into the issue. File a `user-testing` issue if a send fails with "requires user confirmation".
+
+### Google Drive (ADR 0026 #11)
+
+- Enable "Google Drive API" and "Drive MCP" in the Enzo Google Cloud project, then `/login google` again: the consent
+  screen now lists Drive (see and download files; files made with this app). `/connections` shows "Google Drive (read,
+  save new files)" and `/check google` ends with "Google Drive works."
+- "What is my most recent Drive file about?": a short summary with its title and link, no tool names.
+- "Save a Drive file called Enzo test with the text hello": the card shows the title, "In My Drive: only you can open
+  it. Nothing is shared." and the text. Decline: nothing appears in Drive. Approve: the file appears once.
+- Ask to save it in a folder shared with someone: the card names the folder and says anyone who can open it can open
+  the file. File an issue if Google's own confirmation card appears for a Drive read.

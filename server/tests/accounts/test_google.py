@@ -15,6 +15,8 @@ import pytest
 from enzo.accounts.google import (
     ACCESS,
     CALENDAR_WRITE,
+    DRIVE_FILE,
+    DRIVE_READ,
     GMAIL_READ,
     GMAIL_SEND,
     SIGN_IN_AGAIN,
@@ -22,6 +24,7 @@ from enzo.accounts.google import (
     GoogleSignIn,
     NoClientError,
     challenge,
+    describe_access,
     parse_client,
 )
 from enzo.accounts.revoke import Revocation
@@ -97,10 +100,24 @@ async def test_the_result_says_what_was_allowed_and_what_was_not(tmp_path: Path)
     done = await sign_in.finish(back)
     assert done is not None
     assert done.message == (
-        f"Connected Google as {ME}: Gmail (read, drafts) and Google Calendar (read, edit). "
-        "You did not allow: Gmail (send)."
+        f"Connected Google as {ME}: Gmail (read, drafts), Google Calendar (read, edit) and Google "
+        "Drive (read, save new files). You did not allow: Gmail (send)."
     )
     assert GMAIL_SEND not in sign_in.granted()
+
+
+def test_what_a_grant_allows_is_said_in_plain_words() -> None:
+    assert describe_access(ACCESS["read"]) == (
+        "Gmail (read), Google Calendar (read) and Google Drive (read)"
+    )
+    assert describe_access({DRIVE_READ}) == "Google Drive (read)"
+    assert describe_access({GMAIL_SEND, DRIVE_FILE}) == (
+        "Gmail (send) and Google Drive (save new files)"
+    )
+    assert describe_access(set()) == "nothing yet"
+    # Reading never brings saving with it; saving is asked for only with full access.
+    assert DRIVE_FILE not in ACCESS["read"]
+    assert {DRIVE_READ, DRIVE_FILE} <= set(ACCESS["full"])
 
 
 async def test_a_state_works_once_and_strangers_change_nothing(tmp_path: Path) -> None:
@@ -127,10 +144,12 @@ async def test_a_state_works_once_and_strangers_change_nothing(tmp_path: Path) -
                     "gmail.drafts.create",
                     "calendar.events",
                     "calendar.calendarlist.readonly",
+                    "drive.readonly",
+                    "drive.file",
                 }
             ),
             False,
-            "did not allow Enzo to use Gmail or Calendar",
+            "did not allow Enzo to use Gmail, Calendar or Drive",
         ),
     ],
 )
