@@ -32,6 +32,7 @@ import {
   type PlaybooksClient,
   type ProjectsClient,
   type QuietClient,
+  queuedText,
   reasonOf,
   referenced,
   type SpendingClient,
@@ -41,7 +42,6 @@ import {
   uncheckedWords,
   useChat,
   userText,
-  withAttached,
 } from "@enzo/chat";
 import type { DeliveredFile, FoundFile, ImageSource, Playbook, UploadedImage } from "@enzo/sdk";
 import {
@@ -149,7 +149,7 @@ function greeting(now = new Date()): string {
 interface Attached {
   key: number;
   name: string;
-  preview: string;
+  preview: string | null;
   image: UploadedImage | null;
 }
 
@@ -491,21 +491,48 @@ export function App({
     speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    const ids = attached.flatMap((a) => (a.image ? [a.image.id] : []));
+    const images = attached.flatMap((a) => (a.image ? [{ image: a.image }] : []));
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
-    // Documents the user dropped in, and files chosen after "@" the message still names, are
-    // named at the end, for Enzo to read (ADR 0042, ADR 0076).
-    const named = referenced(text, chosen).map((path) => ({ path }));
-    const value = withAttached(text.trim(), [...files, ...named]);
+    const value = text.trim();
     // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
     const waits = state.status === "streaming";
-    if ((!value && ids.length === 0) || (busy && !waits) || uploading) return;
+    if ((!value && images.length === 0 && files.length === 0) || (busy && !waits) || uploading)
+      return;
     setText("");
     setChosen([]);
-    for (const a of attached) URL.revokeObjectURL(a.preview);
+    for (const a of attached) if (a.preview) URL.revokeObjectURL(a.preview);
     setAttached([]);
     setDocs([]);
-    sendOrQueue(value, ids);
+    sendOrQueue({ text: value, chosen: referenced(value, chosen), documents: files, images });
+  };
+
+  const editWaiting = () => {
+    const back = unqueue();
+    if (!back) return;
+    const images = back.flatMap((part) =>
+      part.images.map(({ image }) => ({
+        key: nextKey.current++,
+        name: image.name ?? "",
+        preview: null,
+        image,
+      })),
+    );
+    const files = back.flatMap((part) =>
+      (part.documents ?? []).map((file) => ({ key: nextKey.current++, name: file.name, file })),
+    );
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      return {
+        ...all,
+        [here]: {
+          text: [...back.map((part) => part.text), draft.text].filter(Boolean).join("\n\n"),
+          attached: [...images, ...draft.attached],
+          docs: [...files, ...draft.docs],
+          chosen: [...back.flatMap((part) => part.chosen), ...draft.chosen],
+        },
+      };
+    });
+    composer.current?.focus();
   };
 
   // Playbooks are commands too: "/weekly-review …" runs one (ADR 0060). Read again after each
@@ -597,7 +624,7 @@ export function App({
   const remove = (key: number) =>
     setAttached((all) => {
       const gone = all.find((a) => a.key === key);
-      if (gone) URL.revokeObjectURL(gone.preview);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
       return all.filter((a) => a.key !== key);
     });
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1060,7 +1087,11 @@ export function App({
             <ul className="attachments" aria-label="Images to send">
               {attached.map((a) => (
                 <li key={a.key} className={a.image ? "" : "uploading"}>
-                  <img src={a.preview} alt={a.name || "image"} />
+                  {a.preview ? (
+                    <img src={a.preview} alt={a.name || "image"} />
+                  ) : (
+                    <span>{a.name || "Image"}</span>
+                  )}
                   <button
                     type="button"
                     className="remove"
@@ -1130,23 +1161,12 @@ export function App({
           {queued && (
             <div className="waiting" role="status">
               <span>
-                Waiting to send: <em>{queued.text}</em>
+                Waiting to send: <em>{queuedText(queued)}</em>
               </span>
               <span className="actions">
-                {queued.images.length === 0 && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      const back = unqueue();
-                      // A draft typed meanwhile is kept, after the waiting words.
-                      if (back) setText((draft) => [back.text, draft].filter(Boolean).join("\n\n"));
-                      composer.current?.focus();
-                    }}
-                  >
-                    Edit
-                  </button>
-                )}
+                <button type="button" className="ghost" onClick={editWaiting}>
+                  Edit
+                </button>
                 <button type="button" className="ghost" onClick={() => void stop()}>
                   Send now
                 </button>

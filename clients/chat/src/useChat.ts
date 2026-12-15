@@ -3,9 +3,11 @@ import {
   type Brain,
   type ContextUse,
   type Conversation,
+  type DeliveredFile,
   GatewayError,
   type GatewayEvent,
   GatewayUnreachableError,
+  type UploadedImage,
   type Usage,
 } from "@enzo/sdk";
 import { type Dispatch, useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -24,6 +26,8 @@ import {
   toItems,
   type WorkflowsClient,
 } from "./chat.ts";
+import { withAttached } from "./present.ts";
+import { referenced } from "./refs.ts";
 
 /** Where a surface keeps the current conversation id (browser storage, a config file, ...). */
 export interface ConversationMemory {
@@ -207,11 +211,26 @@ const FOLLOW_EVERY_MS = 1000;
 const FOLLOW_READS = 600;
 const FOLLOW_QUIET = 2;
 
-/** A message typed while Enzo replies (ADR 0060): it goes when the reply ends. */
-export interface Queued {
+export interface MessageDraft {
   text: string;
-  /** Ids of images kept with `uploadImage`, in order. */
-  images: string[];
+  chosen: readonly string[];
+  documents?: readonly DeliveredFile[];
+  images: readonly { image: UploadedImage; tag?: string }[];
+}
+
+/** A message typed while Enzo replies (ADR 0060): each submitted draft stays editable. */
+export type Queued = readonly MessageDraft[];
+
+export function queuedText(queued: Queued): string {
+  return queued
+    .map(({ text, chosen, documents }) =>
+      withAttached(text, [
+        ...(documents ?? []),
+        ...referenced(text, chosen).map((path) => ({ path })),
+      ]),
+    )
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export function useChat(
@@ -300,23 +319,23 @@ export function useChat(
   const here = state.conversationId;
   const queued = here ? (queue[here] ?? null) : null;
 
+  const sendDrafts = useCallback(
+    (drafts: Queued) =>
+      send(
+        queuedText(drafts),
+        drafts.flatMap(({ images }) => images.map(({ image }) => image.id)),
+      ),
+    [send],
+  );
+
   /** Send now, or, while Enzo replies in this chat, after the reply (added to what waits). */
   const sendOrQueue = useCallback(
-    (text: string, images: string[] = []) => {
+    (draft: MessageDraft) => {
       const id = state.conversationId;
-      if (!id || state.status !== "streaming") return void send(text, images);
-      setQueue((all) => {
-        const was = all[id];
-        const next = was
-          ? {
-              text: [was.text, text].filter(Boolean).join("\n\n"),
-              images: [...was.images, ...images],
-            }
-          : { text, images };
-        return { ...all, [id]: next };
-      });
+      if (!id || state.status !== "streaming") return void sendDrafts([draft]);
+      setQueue((all) => ({ ...all, [id]: [...(all[id] ?? []), draft] }));
     },
-    [send, state.conversationId, state.status],
+    [sendDrafts, state.conversationId, state.status],
   );
 
   /** Take back what waits in this chat (to edit it); null when nothing does. */
@@ -331,8 +350,8 @@ export function useChat(
     if (!here || !queued || state.status !== "ready" || !state.online) return;
     if (state.approvals.length > 0) return; // the card first: the answer may change things
     setQueue(({ [here]: _, ...rest }) => rest);
-    void send(queued.text, queued.images);
-  }, [here, queued, state.status, state.online, state.approvals.length, send]);
+    void sendDrafts(queued);
+  }, [here, queued, state.status, state.online, state.approvals.length, sendDrafts]);
 
   /** Send the last message that did not go through again (/retry, #44). False: there is none. */
   const resend = useCallback(async (): Promise<boolean> => {
@@ -585,7 +604,7 @@ export function useChat(
     unqueue,
   } satisfies {
     queued: Queued | null;
-    sendOrQueue: (text: string, images?: string[]) => void;
+    sendOrQueue: (draft: MessageDraft) => void;
     unqueue: () => Queued | null;
     refresh: () => Promise<void>;
     renamed: (title: string) => void;

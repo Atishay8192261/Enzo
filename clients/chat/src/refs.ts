@@ -20,15 +20,24 @@ export function chooseFile(text: string, path: string): string {
 /** The chosen files still named in the message: "@path", then the end, a space, or stops that
  * end the sentence or close a quote ("@plan.md, please", "read @plan.md.”"), never more of a longer name ("@plan.md.bak"). */
 export function referenced(text: string, chosen: readonly string[]): string[] {
-  return [...new Set(chosen)].filter((path) => {
-    const named = `@${path}`;
-    for (let at = text.indexOf(named); at >= 0; at = text.indexOf(named, at + 1)) {
-      const before = at === 0 ? " " : text.charAt(at - 1);
-      const rest = text.slice(at + named.length);
-      if (/\s/.test(before) && /^[.,;:!?)\]"'”’»]*(\s|$)/.test(rest)) return true;
+  const unique = [...new Set(chosen)];
+  const byLength = [...unique].sort((a, b) => b.length - a.length);
+  const matched = new Set<string>();
+  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+    const before = at === 0 ? " " : text.charAt(at - 1);
+    if (!/\s/.test(before)) continue;
+    const hit = byLength.find((path) => {
+      const named = `@${path}`;
+      return (
+        text.startsWith(named, at) && /^[.,;:!?)\]"'”’»]*(\s|$)/.test(text.slice(at + named.length))
+      );
+    });
+    if (hit !== undefined) {
+      matched.add(hit);
+      at += hit.length;
     }
-    return false;
-  });
+  }
+  return unique.filter((path) => matched.has(path));
 }
 
 /** The message with each chosen file it names attached at its end: "Attached: a, b". A typed

@@ -1476,7 +1476,7 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
   /** The first reply streams a word and waits for `release`; later ones answer at once. */
   function held() {
     let release: (text: string) => void = () => {};
-    const send = vi.fn((_id: string, text: string) =>
+    const send = vi.fn((_id: string, text: string, _context?: unknown) =>
       (async function* (): AsyncGenerator<AgentEvent> {
         if (send.mock.calls.length > 1) return yield finished(`Done: ${text}`);
         yield { type: "text", text: "Working on it" };
@@ -1531,6 +1531,62 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(stop).toHaveBeenCalledWith("c1");
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]?.[1]).toBe("shorter please!");
+  });
+
+  it("restores editable @ references without an attachment line", async () => {
+    const { send, release } = held();
+    const path = "notes/plan.md";
+    const findFiles = vi.fn(async () => [{ path, where: "Enzo folder" }]);
+    render(<App client={fakeClient({ send, findFiles })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "read @pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(box.value).toBe(`read @${path}`);
+    await typeAndEnter("read instead");
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("read instead");
+  });
+
+  it("keeps uploaded images and dropped documents when editing the waiting message", async () => {
+    const { send, release } = held();
+    const client = fakeClient({ send });
+    URL.createObjectURL = vi.fn(() => "blob:waiting");
+    URL.revokeObjectURL = vi.fn();
+    render(<App client={client} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    fireEvent.change(screen.getByLabelText("Image or document file"), {
+      target: {
+        files: [
+          new File(["image"], "shot.png", { type: "image/png" }),
+          new File(["document"], "record.pdf", { type: "application/pdf" }),
+        ],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "shot.png" }).closest("li")?.className).toBe("");
+      expect(
+        screen.getByRole("button", { name: "Remove record.pdf" }).closest("li")?.className,
+      ).toBe("");
+    });
+    await typeAndEnter("compare");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    expect(box.value).toBe("compare");
+    expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
+    await typeAndEnter("compare closely");
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("compare closely\n\nAttached: Documents/record.pdf");
+    expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_0123456789abcdef"] });
+    expect(client.uploadImage).toHaveBeenCalledTimes(1);
+    expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
 
   it("lists playbooks for /, Tab completes one, and it is sent as typed", async () => {

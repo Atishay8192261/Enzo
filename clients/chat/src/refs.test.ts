@@ -40,4 +40,20 @@ describe("@ file references (ADR 0076)", () => {
       "@notes/a.md then @notes/a.md\n\nAttached: notes/a.md",
     );
   });
+
+  it("prefers the longest valid chosen path at each mention without dropping separate mentions", () => {
+    const chosen = ["Documents/plan.md", "Documents/plan.md review.md"];
+    expect(referenced("read @Documents/plan.md review.md", chosen)).toEqual([
+      "Documents/plan.md review.md",
+    ]);
+    expect(withReferences("read @Documents/plan.md review.md", chosen)).toBe(
+      "read @Documents/plan.md review.md\n\nAttached: Documents/plan.md review.md",
+    );
+    expect(referenced("compare @Documents/plan.md and @Documents/plan.md review.md", chosen)).toEqual(
+      ["Documents/plan.md", "Documents/plan.md review.md"],
+    );
+    expect(referenced("compare @Documents/plan.md review.md and @Documents/plan.md", chosen)).toEqual(
+      ["Documents/plan.md", "Documents/plan.md review.md"],
+    );
+  });
 });
