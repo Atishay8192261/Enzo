@@ -809,6 +809,48 @@ async function openSettings(c: Client, tab: string) {
   return panel;
 }
 
+describe("side panels and the keyboard", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const wide = (matches: boolean) =>
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} })),
+    );
+
+  it("gives focus back to the rail button that opened a panel, after Escape or Close", async () => {
+    wide(true);
+    render(<App client={client()} />);
+    const goals = await screen.findByRole("button", { name: "Goals" });
+    goals.focus();
+    fireEvent.click(goals);
+    const panel = await screen.findByRole("dialog", { name: "Goals" });
+    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    expect(document.activeElement).toBe(goals);
+
+    const library = screen.getByRole("button", { name: "Library" });
+    library.focus();
+    fireEvent.click(library);
+    const again = await screen.findByRole("dialog", { name: "Library" });
+    fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Library" })).toBeNull());
+    expect(document.activeElement).toBe(library);
+  });
+
+  it("gives focus to ☰ when the panel was opened from the drawer, which is gone by then", async () => {
+    wide(false);
+    render(<App client={client()} />);
+    const goals = await place("Goals");
+    goals.focus();
+    fireEvent.click(goals);
+    await screen.findByRole("dialog", { name: "Goals" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Chats" }));
+  });
+});
+
 describe("Settings, one section at a time (ADR 0074)", () => {
   it("opens on Accounts and draws only the chosen section", async () => {
     const spending = vi.fn(client().spending);
@@ -1485,6 +1527,8 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       ),
     );
     expect(createConversation).toHaveBeenCalled(); // a new chat, with nothing sent yet
+    // The words are ready to send: the message box keeps focus when the panel closes.
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
     // The chat left behind kept its own half-typed words: Back finds them.
     fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
     await waitFor(() =>
