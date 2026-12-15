@@ -89,7 +89,7 @@ export function Library({ client }: { client: LibraryClient }) {
           type="search"
           className="library-query"
           aria-label="Search your Library"
-          placeholder="Search titles and what they say"
+          placeholder="Search titles and contents"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
