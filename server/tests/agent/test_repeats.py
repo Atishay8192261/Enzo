@@ -3,10 +3,12 @@
 import asyncio
 import json
 
+from pydantic import BaseModel, ConfigDict
+
 from enzo.agent.loop import ApprovalNeeded, ToolFinished
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
-from enzo.tools import ToolRegistry, tool
+from enzo.tools import Prepared, ToolRegistry, tool
 from tests.agent import tools as t
 from tests.agent.test_loop import call, calls, results, run
 from tests.agent.tools import Args, Out
@@ -164,3 +166,77 @@ async def test_a_no_in_an_earlier_turn_still_lets_a_new_request_ask() -> None:
     events, out = await run(brain, t.registry(), later)
     assert [e for e in events if isinstance(e, ApprovalNeeded)]
     assert out.stop == "approval_pending"
+
+
+class Limit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dollars: float
+
+
+@tool(name="set_limit", description="Set a limit.", requires_approval=True)
+async def set_limit(args: Limit) -> Out:
+    return Out(value="set")
+
+
+async def test_the_same_action_in_another_spelling_is_not_asked_again() -> None:
+    def limit(value: str, cid: str) -> ToolCall:
+        return ToolCall(id=cid, name="set_limit", arguments_json=f'{{"dollars": {value}}}')
+
+    registry = ToolRegistry([set_limit])
+    events, paused = await run(ScriptedBrain([calls(limit("5", "l1"))]), registry)
+    (asked,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
+    brain = ScriptedBrain([calls(limit("5.0", "l2")), Message.assistant("left it")])
+    events, _ = await run(brain, registry, list(paused.messages), decisions={asked.id: False})
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]
+
+
+page = {"form": "standard shipping"}
+
+
+async def place_order(args: Args) -> Prepared[Args]:
+    return Prepared(args, summary=f"Place the order with {page['form']}")
+
+
+@tool(name="click", description="Click.", requires_approval=True, prepare=place_order)
+async def click(args: Args) -> Out:
+    return Out(value="clicked")
+
+
+async def test_a_prepared_action_asks_again_since_what_it_does_may_have_changed() -> None:
+    """The same button can place a different order once the form changed (Devin, #160)."""
+    page["form"] = "standard shipping"
+    registry = ToolRegistry([click])
+    events, paused = await run(ScriptedBrain([calls(call("click", "e5", "k1"))]), registry)
+    (asked,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
+    page["form"] = "express shipping"
+    brain = ScriptedBrain([calls(call("click", "e5", "k2"))])
+    events, _ = await run(brain, registry, list(paused.messages), decisions={asked.id: False})
+    (again,) = [e.request for e in events if isinstance(e, ApprovalNeeded)]
+    assert again.summary == "Place the order with express shipping"
+
+
+async def test_a_failure_beside_a_success_in_one_reply_counts_in_either_order() -> None:
+    """Calls in one reply run together: a sibling that worked is not a step in between."""
+    for first, second in ((("boom", "x"), ("step", "ok")), (("step", "ok"), ("boom", "x"))):
+        brain = ScriptedBrain(
+            [
+                calls(call(*first, "a1"), call(*second, "a2")),
+                calls(call("boom", "x", "b9")),
+                Message.assistant("done"),
+            ]
+        )
+        await run(brain, t.registry())
+        assert t.ran.count(("boom", "x")) == 1, (first, second)
+
+
+async def test_a_later_reply_where_one_step_worked_lets_the_call_run_again() -> None:
+    brain = ScriptedBrain(
+        [
+            calls(call("boom", "x", "b1")),
+            calls(call("step", "fix it", "s1"), call("boom", "other", "b2")),
+            calls(call("boom", "x", "b3")),
+            Message.assistant("tried"),
+        ]
+    )
+    await run(brain, t.registry())
+    assert t.ran.count(("boom", "x")) == 2

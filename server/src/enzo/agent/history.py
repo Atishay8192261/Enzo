@@ -11,7 +11,7 @@ open, and it broke the chat for good.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.tools.registry import ToolError
@@ -30,6 +30,9 @@ def open_calls(messages: Sequence[Message]) -> tuple[ToolCall, ...]:
     return messages[-1].tool_calls
 
 
+#: Whether an earlier call is the same action as the one about to run.
+type Same = Callable[[ToolCall], bool]
+
 #: Failures that happen again for the same call. A timeout, a stop or a no can go another way.
 _REPEATS = frozenset({"failed", "bad_result", "invalid_arguments", "unknown_tool"})
 
@@ -37,28 +40,32 @@ _REPEATS = frozenset({"failed", "bad_result", "invalid_arguments", "unknown_tool
 def failed_before(call: ToolCall, messages: Sequence[Message]) -> str | None:
     """Why the same call (name and arguments) failed earlier in this turn, when nothing has
     worked since: running it again would only fail again (spec §14 "tool loop"). A step that
-    worked in between (a file made, a fix applied) may change the outcome, so then it runs."""
+    worked in between (a file made, a fix applied) may change the outcome, so then it runs.
+    Calls from one reply run together, so a sibling that worked is not a step in between."""
     turn = _this_turn(messages)
     same = {c.id for m in turn for c in m.tool_calls if _same(c, call)}
     why = None
     for message in turn:
-        for part in message.parts if message.role == "tool" else ():
-            if not isinstance(part, ToolResult):
-                continue
-            if not part.is_error:
-                why = None
-            elif part.call_id in same and why is None:
-                why = _repeatable(part.content)
+        results = [p for p in message.parts if isinstance(p, ToolResult)]
+        if message.role != "tool" or not results:
+            continue
+        if any(not r.is_error for r in results):
+            why = None
+        for result in results:
+            if result.is_error and result.call_id in same and why is None:
+                why = _repeatable(result.content)
     return why
 
 
-def declined_before(call: ToolCall, messages: Sequence[Message]) -> bool:
+def declined_before(call: ToolCall, messages: Sequence[Message], same: Same | None = None) -> bool:
     """The user already said no to this exact action earlier in this turn: asking again would
-    only tire them (spec §14 "approval fatigue"). A changed action still asks."""
+    only tire them (spec §14 "approval fatigue"). A changed action still asks. ``same`` says
+    whether an earlier call is the same action (default: name and parsed arguments)."""
     turn = _this_turn(messages)
-    same = {c.id for m in turn for c in m.tool_calls if _same(c, call)}
+    match = same or (lambda earlier: _same(earlier, call))
+    ids = {c.id for m in turn for c in m.tool_calls if match(c)}
     return any(
-        isinstance(part, ToolResult) and part.call_id in same and _kind(part.content) == "declined"
+        isinstance(part, ToolResult) and part.call_id in ids and _kind(part.content) == "declined"
         for message in turn
         if message.role == "tool"
         for part in message.parts
