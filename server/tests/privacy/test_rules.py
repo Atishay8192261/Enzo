@@ -88,6 +88,21 @@ async def test_a_chats_rule_holds_for_the_helpers_it_started(store: Store, rules
     for helper_chat in (mid, low, step):
         assert [r.id for r in await rules.applying(helper_chat)] == [local.id]
     assert await rules.applying(other) == []
+    # A workflow a helper started has the helper's chat as its top (Devin on #163): the
+    # rule still reaches its steps, through the helper.
+    nested = await chat(store)
+    await helpers.add(
+        parent_id=None,
+        root_id=mid,
+        chat_id=nested,
+        coordinator_id=None,
+        depth=1,
+        title="t",
+        brief="b",
+        request=None,
+        turn_id=None,
+    )
+    assert [r.id for r in await rules.applying(nested)] == [local.id]
 
 
 async def test_a_rule_needs_something_to_cover(rules: Rules) -> None:

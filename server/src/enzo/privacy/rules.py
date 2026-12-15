@@ -158,14 +158,22 @@ class Rules:
 
     async def applying(self, conversation_id: uuid.UUID | None) -> list[Rule]:
         """The rules that hold in this chat: its own and the ones for every chat, oldest first.
-        A helper's chat (a workflow step's too) also keeps the rules of the user's chat at the
-        top, where they were set (spec §14 "subagent drift")."""
+        A helper's chat (a workflow step's too) also keeps the rules of every chat above it, up
+        to the user's own, where they were set (spec §14 "subagent drift")."""
         if conversation_id is None:
             return await self._rules(DiscretionRuleRow.conversation_id.is_(None))
-        root = select(HelperRow.root_id).where(HelperRow.chat_id == conversation_id)
+        chats = {conversation_id}
+        above: uuid.UUID | None = conversation_id
         async with self._sessions() as session:
-            top = (await session.execute(root)).scalar()
-        chats = {conversation_id, *((top,) if top is not None else ())}
+            # Up to the user's own chat: a workflow a helper started has the helper's chat as
+            # its top, so one step up is not always enough.
+            while above is not None:
+                root = select(HelperRow.root_id).where(HelperRow.chat_id == above)
+                above = (await session.execute(root)).scalar()
+                if above in chats:
+                    break
+                if above is not None:
+                    chats.add(above)
         return await self._rules(
             or_(
                 DiscretionRuleRow.conversation_id.is_(None),

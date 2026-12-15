@@ -155,6 +155,20 @@ async def test_a_call_from_one_reply_with_its_load_waits_for_the_next() -> None:
     assert "not loaded yet" in refused.content
 
 
+async def test_a_call_refused_as_not_loaded_runs_when_tried_again_unchanged() -> None:
+    """The refusal tells the brain to load and call again: the repeat guard must let that same
+    call through once its toolbox is loaded (Devin on #163)."""
+    brain = ScriptedBrain(
+        [
+            calls(load("mail"), call("send_email", "hi", cid="e1")),
+            calls(call("send_email", "hi", cid="e2")),
+        ]
+    )
+    events, _ = await run(brain, boxed())
+    asked = [e.request for e in events if isinstance(e, ApprovalNeeded)]
+    assert [a.tool for a in asked] == ["send_email"]
+
+
 def test_connectors_come_as_their_own_toolbox() -> None:
     registry = boxed()
     registry.replace_group("github", [replace(t.step, name="github_get_me")])
