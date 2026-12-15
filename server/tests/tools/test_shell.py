@@ -266,3 +266,18 @@ def test_a_name_that_is_not_utf8_is_left_out(root: Path) -> None:
     os.close(os.open(os.fsencode(root) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY, 0o600))
     assert sh.stamps(root) is not None
     assert list(sh.stamps(root) or {}) == ["ok.txt"]
+
+
+async def test_a_batch_is_not_handed_over_even_when_the_command_names_one_of_it(
+    registry: ToolRegistry, root: Path
+) -> None:
+    """An unzip that also writes a named summary is still a batch: nothing is attached."""
+    command = f"for i in $(seq {sh.MAX_MADE + 1}); do echo $i > raw$i.csv; done; ls > summary.csv"
+    done = await registry.execute(call(command=command))
+    assert '"made"' not in done.result.content
+
+
+async def test_a_name_spelled_with_escapes_is_named(registry: ToolRegistry, root: Path) -> None:
+    done = await registry.execute(call(command="seq 3 > sales\\ report.csv"))
+    body = json.loads(done.result.content.split("\n", 1)[1].rsplit("\n", 1)[0])
+    assert body["made"] == ["sales report.csv"]

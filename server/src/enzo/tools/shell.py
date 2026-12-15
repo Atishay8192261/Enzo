@@ -187,23 +187,25 @@ def stamps(root: Path) -> Stamps | None:
 
 
 def made(before: Stamps | None, after: Stamps | None, command: str) -> list[str]:
-    """The files new or changed between two readings that ``command`` names, when there are at
-    most ``MAX_MADE``. Anything else changed meanwhile (a note the user saved, a file Enzo
+    """The files new or changed between two readings that ``command`` names, when at most
+    ``MAX_MADE`` changed in all. Anything else changed meanwhile (a note the user saved, a file Enzo
     wrote for another chat) is not the command's own."""
     if before is None or after is None:
         return []
-    changed = sorted(
-        path for path, stamp in after.items() if before.get(path) != stamp and names(path, command)
-    )
-    return changed if len(changed) <= MAX_MADE else []
+    changed = [path for path, stamp in after.items() if before.get(path) != stamp]
+    if len(changed) > MAX_MADE:  # a batch (an unzip), even if the command names one of it
+        return []
+    return sorted(path for path in changed if names(path, command))
 
 
 def names(path: str, command: str) -> bool:
     """Whether ``command`` names the file at ``path`` (inside the Enzo folder): that path or the
     file's own name, standing on its own (``n.csv`` is not named by ``n.csv.bak``)."""
+    unescaped = re.sub(r"\\(.)", r"\1", command)  # sales\ report.csv names "sales report.csv"
     return any(
-        re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", command)
+        re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", text)
         for name in {path, path.rsplit("/", 1)[-1]}
+        for text in (command, unescaped)
     )
 
 
