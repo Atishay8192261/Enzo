@@ -9,5 +9,5 @@ export default defineConfig({
     // Same-origin in dev: /api/* is forwarded to the gateway, so no CORS is needed.
     proxy: { "/api": { target: gateway, rewrite: (p) => p.replace(/^\/api/, "") } },
   },
-  test: { environment: "jsdom" },
+  test: { environment: "jsdom", setupFiles: ["./src/inert.setup.ts"] },
 });

@@ -304,6 +304,12 @@ export function App({
     return () => stop.abort();
   }, [client, countFeed]);
   const composer = useRef<HTMLTextAreaElement>(null);
+  // Focus for the message box once an open panel has closed: until then the app is inert
+  // and a browser refuses the focus. Effects run after the closing panel gives focus back.
+  const [typeNext, setTypeNext] = useState(0);
+  useEffect(() => {
+    if (typeNext > 0) composer.current?.focus();
+  }, [typeNext]);
   const end = useRef<HTMLDivElement>(null);
   // Wide windows get the Workbench (ADR 0067 #11): chats on the left, the board on the right.
   const wide = useWide();
@@ -709,7 +715,7 @@ export function App({
                   if (here) setTrail((left) => [...left, here]);
                   setPanel(null);
                   setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
-                  composer.current?.focus();
+                  setTypeNext((n) => n + 1);
                   return true;
                 }}
               />
