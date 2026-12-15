@@ -14,9 +14,11 @@ import httpx2
 import openai
 import pytest
 
+from enzo.agent.temporary import TEMPORARY_NEVER
 from enzo.brain.config import VoiceConfig, load_config
 from enzo.people.tracked import Tracked
 from enzo.recordings import audio
+from enzo.recordings import tools as tools_module
 from enzo.recordings.tools import (
     ActionItemsParams,
     SavedItems,
@@ -301,3 +303,61 @@ async def test_action_items_are_saved_exactly_as_the_card_lists_them(rig: Rig) -
     again: Any = await rig.save.handler(asked)  # the same items again: already tracked
     assert again.saved == []
     assert len(again.skipped) == 3
+
+
+async def test_a_recording_named_by_a_link_is_saved_where_the_card_says(rig: Rig) -> None:
+    recording(rig, "Tuesday.wav")
+    (rig.workspace / "Documents/latest.wav").symlink_to("Tuesday.wav")
+    asked = TranscribeParams(path="Documents/latest.wav")  # as the brain sent it
+    card = await rig.card("Documents/latest.wav")
+    assert "saved as Documents/Recordings/latest.md" in (card.summary or "")
+    assert rig.transcribe.delivers is not None
+    assert rig.transcribe.delivers(asked) == "Documents/Recordings/latest.md"
+    await rig.transcribe.handler(card.args)
+    assert (rig.workspace / "Documents/Recordings/latest.md").is_file()
+    assert not (rig.workspace / "Documents/Recordings/Tuesday.md").exists()
+
+
+async def test_two_recordings_bound_for_one_transcript_send_only_one(rig: Rig) -> None:
+    """Calls in one reply run side by side: the second waits for nothing and pays nothing."""
+    recording(rig, "standup.wav")
+    wav(rig.workspace / "Documents/standup.flac", THREE)
+    rig.openai.hang_at = 1
+    first = await rig.card("Documents/standup.wav")
+    second = await rig.card("Documents/standup.flac")  # the same Documents/Recordings/standup.md
+
+    async def run() -> TranscriptOut:
+        return await rig.transcribe.handler(first.args)
+
+    running = asyncio.create_task(run())
+    await rig.openai.hung.wait()
+    with pytest.raises(FileToolError, match="already being saved as Documents/Recordings/standup"):
+        await rig.transcribe.handler(second.args)
+    assert len(rig.openai.requests) == 1
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+
+async def test_what_is_sent_is_the_recording_the_card_showed(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recording is copied as it is checked; a change made after the check never reaches
+    OpenAI."""
+    path = recording(rig)
+    card = await rig.card("Documents/standup.wav")
+    cut = tools_module._cut
+
+    def swap_then_cut(real: Path, folder: Path) -> list[tuple[float, Path]]:
+        wav(path, ((500, 29.0),))  # replaced right after the check
+        return cut(real, folder)
+
+    monkeypatch.setattr(tools_module, "_cut", swap_then_cut)
+    await rig.transcribe.handler(card.args)
+    saved = (rig.workspace / "Documents/Recordings/standup.md").read_text()
+    assert "tone 300" in saved
+    assert "tone 500" not in saved
+
+
+def test_a_temporary_chat_never_saves_action_items() -> None:
+    assert "save_action_items" in TEMPORARY_NEVER
