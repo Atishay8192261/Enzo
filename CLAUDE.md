@@ -533,6 +533,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   a new colour needs a value in every theme, and `appearance.test.ts` checks its contrast. Fonts are bundled
   (`@fontsource-variable/*` pinned exact), never fetched. Vitest reads CSS with `fs` from `process.cwd()` (`?raw` comes back
   empty). A `<fieldset>` lays out as a grid in Chromium: give it the class, not a `[role]` selector.
+- Export (`enzo.agent.export`, ADR 0069): pure `chat_markdown` over the stored chat; only a user message's first part is
+  their words (the context part and notes follow it). `POST /conversations/{id}/export` saves into `Exports/` and the
+  Library (not for a temporary chat). CLI/web fakes need `exportConversation`.
 - Project notes (`enzo.coding.notes`): only fenced code steps carry `project_notes` (`exclude_if` drops it when None, so
   results without notes are unchanged); once per project per `turn_var`, taken when the result is made.
 - Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
@@ -770,6 +773,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Backup and restore (EZ-02, ADR 0068, `docs/ops/backup.md`): `enzo backup [--to] [--keep]` one checked file (database,
   Enzo folder, kept results, pictures, playbooks, settings; never keys or sign-ins); `enzo restore FILE [--replace]` checks
   the whole archive first, refuses while Enzo runs, backs up before replacing, loads in one transaction.
+- [x] Export a chat (EZ-03, ADR 0069): `/export` and web **Export** save the chat as Markdown in `~/Enzo/Exports` and the
+  Library (steps, approvals, files, cards in order; never the context part or tool data; keys redacted).
 - [x] Context meter (EZ-12, ADR 0024 #16): "context N%" in the terminal status bar and a web meter by the model menu,
   `/context` lists the parts; the figure is `fit`'s own estimate against `compact_at`, and drops after a summary.
 - [x] Web chat history (Atishay 2026-12-14, ADR 0072): the whole history in the rail (pages of 50, grouped Today /

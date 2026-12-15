@@ -122,6 +122,7 @@ export type ChatsClient = Pick<
   | "mainChat"
   | "pinConversation"
   | "forkConversation"
+  | "exportConversation"
   | "searchConversations"
 >;
 

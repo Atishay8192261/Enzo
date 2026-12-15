@@ -841,3 +841,13 @@ check the colored diff at phone width.
 - New Mac user account (or a second machine): install Enzo, `enzo restore` the file, start `enzo`: the guided setup runs
   and the old chats are there. File an issue for anything missing.
 
+### Export a chat (ADR 0069)
+
+- In a chat with a web search, a file Enzo made and an approval you declined: `/export`. It shows `▤ <title> <date>.md`
+  with its size and `~/Enzo/Exports/…`, and "Also in /library."
+- Open the file (Finder, a Markdown viewer, or paste into GitHub): your messages and Enzo's replies in order, each step
+  as one line, "Declined: …", the file as a link that opens it, cards as lists. No `[sent …]` line, no memory notes.
+- Paste a fake key (`sk-` and 30 zeros) in a message, export again: it reads `[redacted]` in the file.
+- Web: **Export** in the top bar downloads the same file and says where it was saved. A `/temp` chat's export is not
+  in the Library.
+

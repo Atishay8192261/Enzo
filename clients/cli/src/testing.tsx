@@ -405,6 +405,13 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     pinConversation: mock(async () => {}),
     keepConversation: mock(async () => {}),
     forkConversation: mock(async () => ({ id: "forked", title: "Trip (fork)" })),
+    exportConversation: mock(async () => ({
+      path: "Exports/Trip 2026-12-07.md",
+      name: "Trip 2026-12-07.md",
+      location: "~/Enzo/Exports/Trip 2026-12-07.md",
+      bytes: 2048,
+      media_type: "text/markdown",
+    })),
     searchConversations: mock(async () => ({ results: [], by_meaning: true })),
     ideas: mock(async () => []),
     addIdea: mock(async (text: string) => idea({ text })),
