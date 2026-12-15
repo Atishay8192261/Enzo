@@ -14,7 +14,8 @@ TABLES = (
     "ideas, projects, media_generations, media_limits, voice_notes, "
     "library_items, workflow_notices, workflow_steps, workflow_runs, hook_events, hooks, "
     "helper_notices, helpers, "
-    "chunks, compactions, tracked_events, tracked_items, person_links, person_facts, "
+    "chunks, note_files, note_folders, compactions, tracked_events, tracked_items, person_links, "
+    "person_facts, "
     "person_aliases, people, goal_events, goal_steps, goals, job_runs, jobs, memories, approvals, "
     "tool_calls, brain_calls, messages, conversations"
 )

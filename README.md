@@ -35,6 +35,9 @@ cat notes.txt | enzo ask "Pull out the action items"
 Use `--chat ID` to choose a chat and `--no-stdin` when a caller keeps the input pipe open.
 See the [exit codes and output fields](docs/adr/0075-scriptable-ask.md).
 
+Run `enzo notes add "~/Documents/My Notes"` to let Enzo answer questions from Markdown and plain-text
+notes with the file and line it used. The folder grant is read-only. [Note folders](docs/adr/0077-read-only-note-folders.md)
+
 ## Docs
 
 - [Specification](docs/spec/ENZO_SPEC.md) — the source of truth

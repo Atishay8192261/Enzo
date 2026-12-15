@@ -776,7 +776,8 @@ class ChunkRow(Base):
     __table_args__ = (
         UniqueConstraint("key", "part"),
         CheckConstraint(
-            "source IN ('memory', 'goal', 'turn', 'stored', 'person', 'tracked', 'library')",
+            "source IN ('memory', 'goal', 'turn', 'stored', 'person', 'tracked', 'library', "
+            "'note')",
             name="source",
         ),
         Index(None, "search", postgresql_using="gin"),
@@ -804,6 +805,9 @@ class ChunkRow(Base):
     #: A document in the Library (ADR 0047).
     library_id: Mapped[int | None] = mapped_column(
         ForeignKey("library_items.id", ondelete="CASCADE"), index=True
+    )
+    note_id: Mapped[int | None] = mapped_column(
+        ForeignKey("note_files.id", ondelete="CASCADE"), index=True
     )
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
@@ -1108,6 +1112,27 @@ class LibraryItemRow(Base):
             persisted=True,
         ),
     )
+
+
+class NoteFolderRow(Base):
+    __tablename__ = "note_folders"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    path: Mapped[str] = mapped_column(Text, unique=True)
+
+
+class NoteFileRow(Base):
+    __tablename__ = "note_files"
+    __table_args__ = (UniqueConstraint("folder_id", "path"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    folder_id: Mapped[int] = mapped_column(ForeignKey("note_folders.id", ondelete="CASCADE"))
+    path: Mapped[str] = mapped_column(Text)
+    file_stamp: Mapped[str] = mapped_column(Text)
+    file_digest: Mapped[str] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = _created_at()
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MediaGenerationRow(Base):

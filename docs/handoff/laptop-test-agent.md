@@ -43,6 +43,11 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 
 **Works now:**
 
+- **Read-only note folders (ADR 0077).** `enzo notes add "~/Documents/My Notes"` grants one folder. Ask Enzo
+  about something in a Markdown or text note using different words and check the cited file and line. Edit the
+  note and try again in a fresh chat. `enzo notes` lists grants, and `enzo notes remove ID` removes the search
+  access and index copies. Use a quoted path whenever it contains spaces.
+
 - **Web chat history (new, ADR 0072).** `enzo web` with a few chats: the left rail groups them (Today, Yesterday,
   …); "Show more chats" pages back. ⋯ on a chat: Rename (header follows), Make main chat (moves under "Main chat"),
   Delete (asks first; deleting the open chat opens a new one). Narrow the window under 1100 px or open it on a phone:

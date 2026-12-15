@@ -60,6 +60,7 @@ from enzo.store.schema import (
     LibraryItemRow,
     MemoryRow,
     MessageRow,
+    NoteFileRow,
     PersonAliasRow,
     PersonFactRow,
     PersonRow,
@@ -68,10 +69,11 @@ from enzo.store.schema import (
 
 if TYPE_CHECKING:
     from enzo.library.store import Library, Shelf
+    from enzo.notes.store import Notes, NoteSource
 
 log = logging.getLogger("enzo.semantic")
 
-type Source = Literal["memory", "goal", "person", "tracked", "turn", "stored", "library"]
+type Source = Literal["memory", "goal", "person", "tracked", "turn", "stored", "library", "note"]
 #: recall: what rides with a message unasked (precise: higher bars, close to the best hit).
 #: search: what the brain looks for itself (it asked, and it checks what it gets).
 type Mode = Literal["recall", "search"]
@@ -83,6 +85,7 @@ SOURCES: tuple[Source, ...] = (
     "turn",
     "stored",
     "library",
+    "note",
 )
 #: Records written moments ago are chunked and embedded before a search (they are small).
 RECORDS: tuple[Source, ...] = ("memory", "goal", "person", "tracked")
@@ -138,6 +141,7 @@ class Hit:
     #: A document in the Library, and where it is (title, path, place), checked just now.
     library_id: int | None = None
     shelf: "Shelf | None" = None
+    note: "NoteSource | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +180,7 @@ class SemanticIndex:
         self._vectors: bool | None = None
         #: The Library, whose documents are indexed too (it sets itself here, ADR 0047).
         self.library: Library | None = None
+        self.notes: Notes | None = None
 
     @property
     def by_meaning(self) -> bool:
@@ -289,6 +294,9 @@ class SemanticIndex:
         if "library" in sources and self.library is not None:
             async with self._locks["library"]:
                 await self._chunk_library(self.library, done)
+        if "note" in sources and self.notes is not None:
+            async with self._locks["note"]:
+                await self._chunk_notes(self.notes, done)
 
     async def _chunk_turns(self, done: Pass) -> None:
         async with self._sessions() as session:
@@ -413,6 +421,31 @@ class SemanticIndex:
             )
         done.removed += gone.rowcount or 0  # type: ignore[attr-defined]
 
+    async def _chunk_notes(self, notes: "Notes", done: Pass) -> None:
+        await notes.refresh()
+        async with self._sessions.begin() as session:
+            waiting = await session.execute(
+                select(NoteFileRow)
+                .where(
+                    or_(
+                        NoteFileRow.indexed_at.is_(None),
+                        NoteFileRow.indexed_at < NoteFileRow.updated_at,
+                    )
+                )
+                .with_for_update(of=NoteFileRow)
+            )
+            for row in waiting.scalars():
+                done.chunked += await _replace(
+                    session,
+                    key=f"note:{row.id}",
+                    source="note",
+                    pieces=split(row.text)[:STORED_PIECES],
+                    happened_at=row.updated_at,
+                    note_id=row.id,
+                    untrusted=True,
+                )
+                row.indexed_at = row.updated_at
+
     async def _embed_waiting(self, most: int, sources: Collection[Source]) -> int:
         """Embed up to ``most`` chunks that have no vector from the current model."""
         model = self.embedder.id
@@ -446,7 +479,7 @@ class SemanticIndex:
 
     async def catch_up(self, sources: Collection[Source]) -> None:
         """Records written moments ago: chunked and embedded before a search."""
-        quick = [s for s in sources if s in RECORDS]
+        quick = [s for s in sources if s in RECORDS or s == "note"]
         if not quick:
             return
         await self._chunk(Pass(), quick)
@@ -725,9 +758,17 @@ class SemanticIndex:
                 return await _check_turn(session, chunk, hit)
         if chunk.source == "library":
             check = self._check_library(chunk, hit)
+        elif chunk.source == "note":
+            check = self._check_note(chunk, hit)
         else:
             check = asyncio.to_thread(_check_stored, self._stored, chunk, hit)
         return await check
+
+    async def _check_note(self, chunk: ChunkRow, hit: Hit) -> Hit | None:
+        if self.notes is None or chunk.note_id is None:
+            return None
+        note = await self.notes.check(chunk.note_id, chunk.start, chunk.text)
+        return replace(hit, note=note) if note is not None else None
 
     async def _check_library(self, chunk: ChunkRow, hit: Hit) -> Hit | None:
         """The document is still in the Library, its file unchanged, and its text still holds
@@ -874,6 +915,7 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
     person_id: int | None = None,
     tracked_id: int | None = None,
     library_id: int | None = None,
+    note_id: int | None = None,
     conversation_id: uuid.UUID | None = None,
     seq_from: int | None = None,
     seq_to: int | None = None,
@@ -906,6 +948,7 @@ async def _replace(  # noqa: PLR0913 - keyword-only parts of a chunk's source
             "person_id": person_id,
             "tracked_id": tracked_id,
             "library_id": library_id,
+            "note_id": note_id,
             "conversation_id": conversation_id,
             "seq_from": seq_from,
             "seq_to": seq_to,
