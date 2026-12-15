@@ -515,7 +515,7 @@ async def _gate(
     check says now; the brain still hears why its card asked (the private details it named).
     A repeat of a call that just failed, or that the user said no to, is answered before
     anything is asked."""
-    if declined_before(call, history):
+    if _declined_again(registry, call, history):
         return _Gate(None, call, declined=ALREADY_DECLINED, refused=True)
     if (failed := failed_before(call, history)) is not None:
         return _Gate(None, call, repeat=_repeat_note(failed))
@@ -585,6 +585,24 @@ async def _ask_for(
         pin=tool.pin,
     )
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
+
+
+def _declined_again(registry: ToolRegistry, call: ToolCall, history: Sequence[Message]) -> bool:
+    """The user said no to this action in this turn. Compared by validated arguments, so ``5``
+    and ``5.0`` are one action. A tool that prepares its call is left out: the same arguments
+    can do something else by now (the same button places a changed order), so it asks again."""
+    tool = registry.get(call.name)
+    if tool is None or tool.prepare is not None:
+        return False
+    key = _action(registry, call)
+    return declined_before(call, history, lambda earlier: _action(registry, earlier) == key)
+
+
+def _action(registry: ToolRegistry, call: ToolCall) -> str:
+    checked = registry.validate(call)
+    if isinstance(checked, ValidatedCall):
+        return f"{call.name}:{checked.args.model_dump_json()}"
+    return f"{call.name}:{call.arguments_json}"
 
 
 def _repeat_note(failed: str) -> str:
