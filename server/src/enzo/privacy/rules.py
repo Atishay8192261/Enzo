@@ -13,12 +13,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, false, or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
 from enzo.privacy.detect import RULE_KINDS, RuleKind, RuleTerms
-from enzo.store.schema import Conversation, DiscretionRuleRow
+from enzo.store.schema import Conversation, DiscretionRuleRow, HelperRow
 
 log = logging.getLogger("enzo.privacy")
 
@@ -157,13 +157,21 @@ class Rules:
         return found[0]
 
     async def applying(self, conversation_id: uuid.UUID | None) -> list[Rule]:
-        """The rules that hold in this chat: its own and the ones for every chat, oldest first."""
-        here = (
-            DiscretionRuleRow.conversation_id == conversation_id
-            if conversation_id is not None
-            else false()
+        """The rules that hold in this chat: its own and the ones for every chat, oldest first.
+        A helper's chat (a workflow step's too) also keeps the rules of the user's chat at the
+        top, where they were set (spec §14 "subagent drift")."""
+        if conversation_id is None:
+            return await self._rules(DiscretionRuleRow.conversation_id.is_(None))
+        root = select(HelperRow.root_id).where(HelperRow.chat_id == conversation_id)
+        async with self._sessions() as session:
+            top = (await session.execute(root)).scalar()
+        chats = {conversation_id, *((top,) if top is not None else ())}
+        return await self._rules(
+            or_(
+                DiscretionRuleRow.conversation_id.is_(None),
+                DiscretionRuleRow.conversation_id.in_(chats),
+            )
         )
-        return await self._rules(or_(DiscretionRuleRow.conversation_id.is_(None), here))
 
     async def get(self, rule_id: int) -> Rule | None:
         found = await self._rules(DiscretionRuleRow.id == rule_id)
