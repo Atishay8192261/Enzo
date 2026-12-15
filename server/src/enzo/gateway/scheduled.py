@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, params, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
+from enzo.brief.draft_store import DraftStore
 from enzo.schedule import Background, Job, ScheduleRefusedError
 from enzo.schedule.recurrence import zone
 
@@ -133,6 +134,13 @@ def scheduled_routes(auth: params.Depends) -> APIRouter:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the brief is not running")
         made = await bg.briefs.brief.compose(zone(timezone).key)
         return BriefOut(headline=made.headline, text=made.text)
+
+    @router.delete("/brief/drafts", status_code=status.HTTP_204_NO_CONTENT)
+    async def disable_drafts(request: Request) -> None:
+        consent: DraftStore | None = getattr(request.app.state, "brief_drafts", None)
+        if consent is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the brief is not running")
+        await consent.disable()
 
     @router.get("/events", response_class=EventSourceResponse)
     async def events(bg: BackgroundDep) -> AsyncIterator[ServerSentEvent]:

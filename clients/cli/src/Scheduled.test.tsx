@@ -274,6 +274,16 @@ describe("the daily brief (ADR 0053)", () => {
     expect(frame).toContain("Calendar today");
   });
 
+  it("turns draft replies off without stopping the daily brief", async () => {
+    const disableBriefDrafts = mock(async () => {});
+    const cancelScheduled = mock(async () => {});
+    await using s = await screen(fakeClient({ disableBriefDrafts, cancelScheduled }));
+    await enter(s, "/brief drafts off");
+    await until(s, "Gmail drafts are off.");
+    expect(disableBriefDrafts).toHaveBeenCalledTimes(1);
+    expect(cancelScheduled).not.toHaveBeenCalled();
+  });
+
   it("/scheduled lists it apart, and /cancel can stop it", async () => {
     const brief: Scheduled = {
       ...MOM,

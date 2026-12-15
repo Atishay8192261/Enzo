@@ -33,6 +33,9 @@ from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
+from enzo.brief.draft_store import DraftStore
+from enzo.brief.draft_tools import draft_tools
+from enzo.brief.drafts import DraftReplies
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import ProjectChanges, Projects, code_tools
@@ -333,9 +336,22 @@ async def _running(
         ],
         retain=outputs,
     )
+    app.state.brief_drafts = draft_consent = DraftStore(store.engine)
+    drafts = DraftReplies(store, draft_consent, google, router, discretion)
     app.state.background, watcher = _background(
-        store, http, tools, runner, cfg, reports, goals=goals, people=people, stored=outputs.root
+        store,
+        http,
+        tools,
+        runner,
+        cfg,
+        reports,
+        goals=goals,
+        people=people,
+        stored=outputs.root,
+        drafts=drafts,
     )
+    for t in in_toolbox("schedule", draft_tools(draft_consent, google)):
+        tools.register(t)
     app.state.service = service = ConversationService(
         store,
         router,
@@ -628,13 +644,14 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     goals: Goals,
     people: People,
     stored: Path,
+    drafts: DraftReplies,
 ) -> tuple[Background, Watcher]:
     """Watches, then the daily brief (ADR 0053): put together in code on the runner's clock,
     reading the calendar and email the way a watch does."""
     watcher = _watcher(store, http, tools, runner, cfg, notify)
     schedule = runner.schedule
     brief = Brief(schedule=schedule, goals=goals, people=people, reader=watcher.sources)
-    briefs = Briefs(schedule, brief, runner.bus, notify=notify)
+    briefs = Briefs(schedule, brief, runner.bus, notify=notify, drafts=drafts)
     for t in in_toolbox("schedule", brief_tools(schedule, brief, on_set=runner.poke)):
         tools.register(t)
     runner.add(briefs)

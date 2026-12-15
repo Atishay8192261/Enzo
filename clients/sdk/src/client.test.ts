@@ -128,6 +128,18 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("can stop scheduled email drafts without sending a chat message", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => new Response(null, { status: 204 }), seen),
+    });
+    await client.disableBriefDrafts();
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "DELETE http://enzo/brief/drafts",
+    ]);
+  });
+
   it("saves the user's own edit of a playbook as JSON, with what they saw", async () => {
     const seen: Seen[] = [];
     const saved = { name: "fix-code", text: "title: x", seen: "abc" };

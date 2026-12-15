@@ -446,7 +446,7 @@ class GoogleSignIn:
             return frozenset()
         return frozenset(connection.scopes or ())
 
-    async def access_token(self, *, renew: bool = False) -> str:
+    async def access_token(self, *, renew: bool = False, subject: str | None = None) -> str:
         """A valid access token, renewed shortly before it expires (or now, with ``renew``: a
         status check proves the grant is still alive). One renewal at a time."""
         async with self._renewing:
@@ -455,6 +455,8 @@ class GoogleSignIn:
                 raise AuthError(
                     "Google is not connected: /login google", provider=PROVIDER, model=""
                 )
+            if subject is not None and credential.subject != subject:
+                raise AuthError("The Google account changed.", provider=PROVIDER, model="")
             if not renew and credential.expires_at - self._now() > REFRESH_MARGIN:
                 return credential.access_token.get_secret_value()
             renewed = await self._renew(credential)

@@ -380,7 +380,8 @@ class FakeGoogle:
 
     def _create_draft(self, args: dict[str, Any]) -> dict[str, Any]:
         self.drafts.append(args)
-        return {"id": f"d{len(self.drafts)}"}
+        original = self.INBOX.get(args.get("replyToMessageId") or "", {})
+        return {"id": f"d{len(self.drafts)}", "threadId": original.get("threadId", "t9")}
 
     def _trash_thread(self, args: dict[str, Any]) -> dict[str, Any]:
         return {"id": args["threadId"]}

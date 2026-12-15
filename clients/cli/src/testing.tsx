@@ -436,6 +436,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       headline: "Fri 4 Dec: nothing on record.",
       text: "Fri 4 Dec: nothing on record.",
     }),
+    disableBriefDrafts: mock(async () => {}),
     cancelScheduled: mock(async () => {}),
     conversationScheduled: async () => [],
     helpers: async () => [],

@@ -351,8 +351,17 @@ class JobRow(Base):
     runs: Mapped[int] = mapped_column(Integer, server_default="0")
     #: When it fires next; None once it is done or cancelled.
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    brief_drafts_subject: Mapped[str | None] = mapped_column(Text)
+    brief_drafts_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(Text, server_default="active")
     created_at: Mapped[datetime] = _created_at()
+
+
+class BriefDraftAttemptRow(Base):
+    __tablename__ = "brief_draft_attempts"
+
+    subject: Mapped[str] = mapped_column(Text, primary_key=True)
+    message_id: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
 class JobRunRow(Base):

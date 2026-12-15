@@ -184,6 +184,8 @@ async def test_the_app_registers_the_core_tools(
             "cancel_watch",
             "set_daily_brief",
             "show_brief",
+            "enable_brief_drafts",
+            "disable_brief_drafts",
             "search_notes",
             "save_playbook",
             "keep_idea",
@@ -227,7 +229,7 @@ async def test_the_app_registers_the_core_tools(
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
         assert {b: len(n) for b, n in registry.toolboxes().items()} == {
             "files": 7,
-            "schedule": 5,  # with the daily brief (ADR 0053)
+            "schedule": 7,  # the daily brief and its draft controls (ADR 0053)
             "goals": 4,
             "people": 7,
             "media": 6,
@@ -317,6 +319,8 @@ async def test_the_app_registers_the_core_tools(
         "watch",
         "enable_watch",
         "set_daily_brief",  # it reads the user's email on its own after (ADR 0053)
+        "enable_brief_drafts",
+        "disable_brief_drafts",
         "save_playbook",  # the exact file on a card, never for the session (ADR 0050)
     ]
     # Everything that sends text to a third party is checked first (§12.5, ADR 0029).
