@@ -138,7 +138,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
                   >
                     Remove
                   </button>
-                  <button type="button" onClick={() => setRemoving(null)}>
+                  <button type="button" disabled={busy} onClick={() => setRemoving(null)}>
                     Keep
                   </button>
                 </fieldset>
