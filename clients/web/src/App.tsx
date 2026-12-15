@@ -152,8 +152,10 @@ interface Draft {
   text: string;
   attached: Attached[];
   docs: Dropped[];
+  /** Files picked after "@" (ADR 0076): attached on send if the text still names them. */
+  chosen: string[];
 }
-const BLANK: Draft = { text: "", attached: [], docs: [] };
+const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
 type Change<T> = T | ((before: T) => T);
 
 /** The side panels over the chat. */
@@ -259,7 +261,7 @@ export function App({
       setExported({ chat: here, ok: false, text: `Couldn't export this chat: ${reasonOf(e)}` });
     }
   };
-  const { text, attached, docs } = drafts[here] ?? BLANK;
+  const { text, attached, docs, chosen } = drafts[here] ?? BLANK;
   const edit = <K extends keyof Draft>(field: K, change: Change<Draft[K]>) =>
     setDrafts((all) => {
       const draft = all[here] ?? BLANK;
@@ -272,6 +274,7 @@ export function App({
   const setText = (change: Change<string>) => edit("text", change);
   const setAttached = (change: Change<Attached[]>) => edit("attached", change);
   const setDocs = (change: Change<Dropped[]>) => edit("docs", change);
+  const setChosen = (change: Change<string[]>) => edit("chosen", change);
   // What was written before the first chat opened (the gateway was away) belongs to it. Moved
   // during render, so no frame ever shows an empty box.
   const [opened, setOpened] = useState(here);
@@ -463,13 +466,13 @@ export function App({
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
     // Documents the user dropped in, and files chosen after "@" the message still names, are
     // named at the end, for Enzo to read (ADR 0042, ADR 0076).
-    const named = referenced(text, chosen.current).map((path) => ({ path }));
+    const named = referenced(text, chosen).map((path) => ({ path }));
     const value = withAttached(text.trim(), [...files, ...named]);
     // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
     const waits = state.status === "streaming";
     if ((!value && ids.length === 0) || (busy && !waits) || uploading) return;
     setText("");
-    chosen.current = [];
+    setChosen([]);
     for (const a of attached) URL.revokeObjectURL(a.preview);
     setAttached([]);
     setDocs([]);
@@ -495,7 +498,6 @@ export function App({
   };
 
   // "@words" lists files in the Enzo folder and code projects to name (EZ-08, ADR 0076).
-  const chosen = useRef<string[]>([]);
   const [found, setFound] = useState<{ q: string; files: FoundFile[] }>({ q: "", files: [] });
   const at = atWord(text);
   useEffect(() => {
@@ -514,7 +516,7 @@ export function App({
   }, [at, client]);
   const matches = at !== null && found.q === at ? found.files : [];
   const pickFile = (path: string) => {
-    chosen.current.push(path);
+    setChosen((all) => [...all, path]);
     setText((before) => chooseFile(before, path));
     composer.current?.focus();
   };

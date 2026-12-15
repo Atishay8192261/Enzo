@@ -25,15 +25,21 @@ granted project, and `read_document` asks first outside the Enzo folder.
      list never fails because of one project.
 3. **Order.** Files whose name starts with the typed words come first. Then files whose name
    contains them, then files whose path contains them, then subsequence matches. Recent files come
-   first within each group, then by path. Each root lists at most 5,000 files, so a huge project
-   cannot stall the input.
+   first within each group, then by path. Each root offers at most 5,000 files. The files are
+   checked in a worker thread that stops at that budget, so a huge project never holds up the
+   gateway. The project's ripgrep or git listing runs as a subprocess.
 4. **Paths.** An Enzo-folder file is relative (`Documents/plan.docx`), which is how the file tools
    name it. A project file is the project's shown path plus the relative path
    (`~/code/app/src/planner.py`), so Enzo can see which project it belongs to.
 5. **Only chosen files are attached.** A typed `@name` that was never picked from the list stays
    text. An email address is never searched, because `@` must start a word. A chosen file the user
-   later deleted from the text is dropped. The apps keep the chosen paths beside the input and
-   check them on send (`@enzo/chat` `atWord`, `chooseFile`, `referenced`, `withReferences`).
+   later deleted from the text is dropped. So is one edited into a longer name: `@plan.md.bak` is
+   not `@plan.md`, while `@plan.md, please` still names it. The web app keeps the chosen paths in
+   each chat's draft. The terminal keeps them beside its one input. Both check them on send
+   (`@enzo/chat` `atWord`, `chooseFile`, `referenced`, `withReferences`).
+   A message that waits while Enzo replies (ADR 0060) already carries its `Attached:` line. Taking
+   it back puts that line in the box as visible text, the same as a dropped document's line, and
+   the user can edit or remove it.
 6. **Typing stays live.** The list is fetched 120 ms after the typed words stop changing. A result
    for older words is ignored, so a stale list never shows. Before a list arrives, Enter sends the
    text as typed. The terminal reads its options from the input's live text, as

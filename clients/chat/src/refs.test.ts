@@ -28,6 +28,11 @@ describe("@ file references (ADR 0076)", () => {
     expect(withReferences("read @notes/other.md", chosen)).toBe("read @notes/other.md");
     // A longer name is not the chosen one, and neither is a mail address.
     expect(referenced("@notes/a.mdx and x@notes/a.md", chosen)).toEqual([]);
+    // Stops after the name end the sentence; a longer name is another file (Devin, #154).
+    expect(referenced("see @notes/a.md, please", chosen)).toEqual(["notes/a.md"]);
+    expect(referenced("is it @notes/a.md?!", chosen)).toEqual(["notes/a.md"]);
+    expect(referenced("use @notes/a.md.bak instead", chosen)).toEqual([]);
+    expect(referenced("@notes/a.md.", chosen)).toEqual(["notes/a.md"]);
     // Named twice, attached once.
     expect(withReferences("@notes/a.md then @notes/a.md", chosen)).toBe(
       "@notes/a.md then @notes/a.md\n\nAttached: notes/a.md",
