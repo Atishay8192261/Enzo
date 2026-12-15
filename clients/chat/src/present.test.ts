@@ -16,6 +16,7 @@ import {
   placeCitations,
   reasonOf,
   toolsWord,
+  uncheckedWords,
   withAttached,
 } from "./present.ts";
 
@@ -64,6 +65,17 @@ const KETTLES: Card = {
     { title: "Glass kettle", price: "£35", source: "https://shop.example/g", site: null },
   ],
 };
+
+describe("prices nothing Enzo read (ADR 0079)", () => {
+  it("are named under the reply, one or several", () => {
+    expect(uncheckedWords(["£59"])).toBe(
+      "Not checked live: £59. Ask Enzo to check before you rely on it.",
+    );
+    expect(uncheckedWords(["£59", "$12"])).toBe(
+      "Not checked live: £59, $12. Ask Enzo to check before you rely on them.",
+    );
+  });
+});
 
 describe("cards as text (the terminal)", () => {
   it("draws a title, numbered items, details and each source on its own line", () => {

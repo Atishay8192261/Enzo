@@ -54,9 +54,17 @@ class Asked:
     approvals: list[str] = field(default_factory=list)
     plan: bool = False
     files: list[dict[str, Any]] = field(default_factory=list)
+    #: Prices the reply gave that nothing Enzo read holds (spec §14, ADR 0079).
+    unchecked: list[str] = field(default_factory=list)
 
     def json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
+
+
+def unchecked_words(prices: list[str]) -> str:
+    """The line under a reply, as the apps say it (``uncheckedWords`` in ``@enzo/chat``)."""
+    them = "it" if len(prices) == 1 else "them"
+    return f"Not checked live: {', '.join(prices)}. Ask Enzo to check before you rely on {them}."
 
 
 def message_of(words: str, piped: bytes | None) -> str:
@@ -125,6 +133,7 @@ def ask(
                         approvals=approvals,
                         plan=data.get("plan") is True,
                         files=data.get("files") or [],
+                        unchecked=data.get("unchecked") or [],
                     )
         except KeyboardInterrupt:
             with contextlib.suppress(httpx2.HTTPError):

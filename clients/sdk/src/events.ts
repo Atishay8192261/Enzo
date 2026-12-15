@@ -56,6 +56,8 @@ export type AgentEvent =
       files?: DeliveredFile[];
       /** Cards the turn showed (options, products, an agenda), under this reply (ADR 0042). */
       cards?: Card[];
+      /** Prices the reply gave that nothing Enzo read in the chat holds (spec §14, ADR 0079). */
+      unchecked?: string[];
       /** How full the chat now is (EZ-12); null when no model account is connected. */
       context?: ContextUse | null;
     }
@@ -220,6 +222,13 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
     throw new MalformedEventError(event, data);
   }
   if (type === "done" && body.cards !== undefined && !isCards(body.cards)) {
+    throw new MalformedEventError(event, data);
+  }
+  if (
+    type === "done" &&
+    body.unchecked !== undefined &&
+    !(Array.isArray(body.unchecked) && body.unchecked.every((p) => typeof p === "string"))
+  ) {
     throw new MalformedEventError(event, data);
   }
   if (type === "done" && body.context != null && !matches(body.context, CONTEXT_SHAPE)) {

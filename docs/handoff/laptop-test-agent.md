@@ -896,3 +896,14 @@ check the colored diff at phone width.
   at a pause, nothing repeated or missing at the joins. Stop Enzo halfway (Esc): the transcript so far is saved, ending
   "Stopped before the end."
 - Ask for notes from the same file again: the card is refused ("already exists") and Enzo picks another name.
+
+### Prices Enzo did not read (ADR 0079)
+
+- With a real model and no web search, ask "how much is a Le Creuset kettle?". If the reply gives a price, a line
+  under it says "Not checked live: £… Ask Enzo to check before you rely on it." This should show in both apps and
+  again after reopening the chat.
+- Then say "check it": Enzo searches or reads a page. If the new reply quotes a price from that page, it has no line
+  under it.
+- `enzo ask "price of a Kindle Paperwhite?"` prints only the reply to stdout. If the reply carries the line, it goes
+  to stderr. `--json` has it as `unchecked`.
+- File an issue if a price Enzo plainly just read gets flagged, or if a reply's normal numbers (counts, years) do.

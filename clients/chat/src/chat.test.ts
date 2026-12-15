@@ -655,6 +655,28 @@ describe("files a reply made (ADR 0038)", () => {
     expect(plain(items).at(-1)).toEqual({ role: "assistant", text: "", cards: [card] });
   });
 
+  it("prices nothing Enzo read go with the reply, live and reopened (ADR 0079)", () => {
+    let s = reduce(ready, { type: "user_sent", text: "kettles?" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "About £59.", unchecked: ["£59"] } });
+    expect(plain(s.items).at(-1)).toEqual({
+      role: "assistant",
+      text: "About £59.",
+      unchecked: ["£59"],
+    });
+    s = reduce(s, { type: "user_sent", text: "thanks" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Any time.", unchecked: [] } });
+    expect(s.items.at(-1)).not.toHaveProperty("unchecked");
+    const items = toItems([
+      { role: "user", parts: [{ type: "text", text: "kettles?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "About £59." }], unchecked: ["£59"] },
+    ]);
+    expect(plain(items).at(-1)).toEqual({
+      role: "assistant",
+      text: "About £59.",
+      unchecked: ["£59"],
+    });
+  });
+
   it("say their size in plain words", () => {
     expect([1, 812, 4200, 1_300_000].map(fileSize)).toEqual([
       "1 byte",
