@@ -1,6 +1,6 @@
 import type { AccountsClient } from "@enzo/chat";
 import type { Disconnected, ProviderConnection } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts } from "./Accounts.tsx";
 
@@ -10,6 +10,14 @@ afterEach(() => {
 });
 
 const KEY = "fake-xai-000000000000";
+
+/** Press an account's Disconnect or Sign out, then say yes where it asks. */
+async function leave(verb: string, question: string) {
+  fireEvent.click(await screen.findByRole("button", { name: verb }));
+  fireEvent.click(
+    within(screen.getByRole("group", { name: question })).getByRole("button", { name: verb }),
+  );
+}
 
 function row(provider: string, connected: boolean): ProviderConnection {
   return {
@@ -180,7 +188,13 @@ describe("Accounts", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Anthropic: anthropic rejected this key",
     );
+    // It asks first: a key or a sign-in is not one click away from gone.
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const ask = screen.getByRole("group", { name: "Disconnect Anthropic?" });
+    expect(ask.textContent).toBe("Disconnect Anthropic? DisconnectKeep"); // the question is shown
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep" }));
+    expect(client.disconnect).not.toHaveBeenCalled();
+    await leave("Disconnect", "Disconnect Anthropic?");
     await screen.findByText("Disconnected Anthropic. Its API key was deleted from this computer.");
     expect(client.disconnect).toHaveBeenCalledWith("anthropic");
     await screen.findByLabelText("anthropic API key");
@@ -210,7 +224,7 @@ describe("Accounts", () => {
     const disconnect = vi.fn(async () => outcomes.shift() as Disconnected);
     const client = fake({ disconnect }, [signedIn]);
     render(<Accounts client={client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await leave("Sign out", "Sign out of ChatGPT?");
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
       "Signed out of ChatGPT (ada@example.com) on this computer, but OpenAI did not confirm the sign-in ended (OpenAI could not be reached).",
@@ -218,7 +232,7 @@ describe("Accounts", () => {
     expect(alert.textContent).not.toContain("key was deleted"); // there was no key
     const link = screen.getByRole("link", { name: "ChatGPT Settings → Usage" });
     expect(link.getAttribute("href")).toBe("https://chatgpt.com/settings/usage");
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await leave("Sign out", "Sign out of ChatGPT?");
     await screen.findByText("Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
   });
 
