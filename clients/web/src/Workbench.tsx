@@ -517,9 +517,12 @@ export function Board({
   version,
   onShowWaiting,
   onOpenChat,
+  working = false,
 }: {
   client: BoardClient;
   chat: string | null;
+  /** This chat is working: its links to other chats wait, as the rail's do. */
+  working?: boolean;
   /** Approval cards open in this chat. */
   waiting: number;
   files: DeliveredFile[];
@@ -585,6 +588,7 @@ export function Board({
                 <button
                   type="button"
                   className="link"
+                  disabled={working && h.chat_id !== chat}
                   onClick={() => h.chat_id && onOpenChat(h.chat_id)}
                 >
                   {h.title}
@@ -610,7 +614,12 @@ export function Board({
               <li key={`s${s.id}`}>
                 <span className="dot later" aria-hidden="true" />
                 {elsewhere ? (
-                  <button type="button" className="link" onClick={() => onOpenChat(where)}>
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={working}
+                    onClick={() => onOpenChat(where)}
+                  >
                     {s.text}
                   </button>
                 ) : (

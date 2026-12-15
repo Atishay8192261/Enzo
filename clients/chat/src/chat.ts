@@ -409,6 +409,8 @@ export type ChatAction =
   /** A fresh chat was created by its first message. */
   | { type: "created"; conversationId: string }
   | { type: "renamed"; title: string }
+  /** This chat was made the main one, or another was (ADR 0059). */
+  | { type: "pinned"; pinned: boolean }
   /** A temporary chat was kept: an ordinary chat from now on. */
   | { type: "kept" }
   /** The gateway stopped answering mid-session, or answers again. */
@@ -563,6 +565,8 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     }
     case "created":
       return { ...state, conversationId: action.conversationId };
+    case "pinned":
+      return { ...state, pinned: action.pinned };
     case "renamed":
       return { ...state, title: action.title };
     case "kept":
