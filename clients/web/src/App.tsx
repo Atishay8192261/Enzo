@@ -39,6 +39,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -646,7 +647,12 @@ export function App({
         </header>
 
         {panel && (
-          <SidePanel label={PANEL_LABEL[panel]} key={panel} onClose={() => setPanel(null)}>
+          <SidePanel
+            label={PANEL_LABEL[panel]}
+            key={panel}
+            onClose={() => setPanel(null)}
+            fallback={menuButton}
+          >
             {panel === "look" && <AppearancePanel value={look} onChange={setLook} />}
             {panel === "settings" && (
               <Settings
@@ -1064,16 +1070,32 @@ export function App({
 function SidePanel({
   label,
   onClose,
+  fallback,
   children,
 }: {
   label: string;
   onClose: () => void;
+  /** Where focus goes when what opened the panel is gone (a place picked in the closed drawer). */
+  fallback: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
   // Close takes focus once, when the panel opens: a re-render (a choice made in it, a reply
-  // streaming behind it) must not pull focus back from where the user is.
-  useEffect(() => close.current?.focus(), []);
+  // streaming behind it) must not pull focus back from where the user is. When the panel
+  // closes, focus goes back to what opened it, unless something else took it (Start on an
+  // idea puts it in the message box).
+  // Read while the panel first renders: effects that run after may move focus elsewhere.
+  const [opener] = useState(() => document.activeElement);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the panel opens
+  useEffect(() => {
+    close.current?.focus();
+    return () => {
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (!lost) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      else fallback.current?.focus();
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") onClose();
