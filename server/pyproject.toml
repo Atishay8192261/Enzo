@@ -34,6 +34,9 @@ dependencies = [
     "markdown-it-py>=4.3.0",
     "mcp>=2.3.0",
     # No ONNX Runtime build for Intel Macs: there search by meaning stays off (ADR 0030).
+    # recordings.audio uses it directly; onnxruntime, its only other source, is left out on
+    # Intel Macs.
+    "numpy>=2.5,<3",
     "onnxruntime>=1.23.2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "openai>=3.52.0",
     # FastAPI's own telemetry calls opentelemetry-api's get_logger the 1.45 way; 1.46.0

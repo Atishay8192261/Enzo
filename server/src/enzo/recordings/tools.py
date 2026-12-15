@@ -14,9 +14,10 @@ the voice ledger (ADR 0052): each piece is a row with its length and cost only.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path, PurePath
@@ -134,6 +135,9 @@ def recording_tools(
 ) -> list[Tool[Any, Any]]:
     """``private``: Enzo's own folders, never read (ADR 0050)."""
     files = Workspace(workspace)
+    #: Transcripts being made now: calls in one reply run side by side, and a second one bound
+    #: for the same file would pay for a transcript it could never save.
+    making: set[str] = set()
 
     async def pin(p: TranscribeParams) -> Prepared[TranscribeParams]:
         real = _locate(files, p.path, private)
@@ -143,7 +147,11 @@ def recording_tools(
         save_as = _target(p)
         _free(files, save_as)
         digest, seconds = await asyncio.to_thread(_measure, real)
-        pinned = p.model_copy(update={"path": str(real), "sha256": digest, "seconds": seconds})
+        # The destination follows the name the brain gave (what delivery reads), not the
+        # real file a link leads to.
+        pinned = p.model_copy(
+            update={"path": str(real), "save_as": save_as, "sha256": digest, "seconds": seconds}
+        )
         cost = _cost(seconds, status.per_minute_usd)
         price = (
             ", cost unknown"
@@ -178,12 +186,10 @@ def recording_tools(
         if p.sha256 is None or p.seconds is None:
             raise FileToolError("This recording was not shown on a card first.")
         real = Path(p.path)
-        digest, _ = await asyncio.to_thread(_measure, real)
-        if digest != p.sha256:
-            raise FileToolError(f"{real.name} changed after the card: ask again to see it.")
         save_as = _target(p)
-        _free(files, save_as)
-        return await _transcribe(files, voice, real, p.seconds, save_as)
+        with _reserved(making, save_as):
+            _free(files, save_as)
+            return await _transcribe(files, voice, real, p.sha256, p.seconds, save_as)
 
     def saving(p: ActionItemsParams) -> str:
         return f"Saving {len(p.items)} action items from {plain_words(p.source, 60)}"
@@ -228,7 +234,7 @@ def recording_tools(
 
 
 async def _transcribe(
-    files: Workspace, voice: Voice, real: Path, seconds: float, save_as: str
+    files: Workspace, voice: Voice, real: Path, sha256: str, seconds: float, save_as: str
 ) -> TranscriptOut:
     parts: list[tuple[float, str]] = []
     paid: list[Decimal] = []
@@ -236,7 +242,12 @@ async def _transcribe(
     stopped: str | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="enzo-recording-") as folder:
-            cut = await asyncio.to_thread(_cut, real, Path(folder))
+            # Copied as it is checked: what is sent is exactly what the card showed, even if the
+            # file changes after the check.
+            copy = Path(folder) / f"recording{real.suffix.lower()}"
+            if await asyncio.to_thread(_snapshot, real, copy) != sha256:
+                raise FileToolError(f"{real.name} changed after the card: ask again to see it.")
+            cut = await asyncio.to_thread(_cut, copy, Path(folder))
             for start, piece in cut:
                 try:
                     made = await voice.transcribe(piece.read_bytes())
@@ -298,6 +309,31 @@ def _save(
     end = f"\n\n{stopped}" if stopped else ""
     files.create(save_as, f"{head}\n\n{body}{end}\n")
     return body
+
+
+@contextlib.contextmanager
+def _reserved(making: set[str], save_as: str) -> Iterator[None]:
+    """Holds ``save_as`` for one transcript at a time; another call bound for it is refused
+    before it sends anything."""
+    key = save_as.casefold()
+    if key in making:
+        msg = f"Another recording is already being saved as {save_as}: give save_as another name."
+        raise FileToolError(msg)
+    making.add(key)
+    try:
+        yield
+    finally:
+        making.discard(key)
+
+
+def _snapshot(real: Path, copy: Path) -> str:
+    """Copies ``real`` to ``copy`` and gives the SHA-256 of what was copied."""
+    digest = hashlib.sha256()
+    with real.open("rb") as f, copy.open("xb") as out:
+        while block := f.read(1 << 20):
+            digest.update(block)
+            out.write(block)
+    return digest.hexdigest()
 
 
 def _measure(real: Path) -> tuple[str, float]:

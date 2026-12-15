@@ -24,6 +24,7 @@ TEMPORARY_NEVER = frozenset(
         "note_person",
         "forget_person",
         "track_item",
+        "save_action_items",
         "close_tracked_item",
         "remind_birthday",
         "create_goal",
