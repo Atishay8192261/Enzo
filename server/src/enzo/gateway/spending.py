@@ -124,6 +124,14 @@ def _weight(s: SpendOut) -> tuple[float, int]:
     return (s.cost_usd + s.plan_estimate_usd, s.input_tokens + s.output_tokens)
 
 
+def _top(chats: list[ChatSpendOut]) -> list[ChatSpendOut]:
+    """The chats that cost most, plus the rows of chats never shown by name (temporary,
+    deleted): those sit beside the named ones, never taking one's place."""
+    ranked = sorted(chats, key=lambda c: _weight(c.spend), reverse=True)
+    named = [c for c in ranked if c.id is not None][:TOP_CHATS]
+    return [c for c in ranked if c.id is None or c in named]
+
+
 def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int) -> SpendingOut:
     """``calls``: those of the last ``days`` days in the user's zone, today included."""
     today = now.astimezone(tz).date()
@@ -166,7 +174,7 @@ def spending(calls: Sequence[SpentCall], now: datetime, tz: ZoneInfo, days: int)
             DaySpendOut(day=d, spend=spent(per_day[d])) for d in sorted(per_day, reverse=True)
         ],
         per_model=sorted(models, key=lambda m: _weight(m.spend), reverse=True),
-        top_chats=sorted(chats, key=lambda c: _weight(c.spend), reverse=True)[:TOP_CHATS],
+        top_chats=_top(chats),
     )
 
 

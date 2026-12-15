@@ -24,7 +24,8 @@ accounts, so that is the question they ask first when a bill arrives.
 4. **"On its own" = a chat Enzo started.** A chat whose first message is not the user's (a schedule, a watch, a
    helper's brief, a handoff) counts as Enzo's own. A deleted chat's calls stay in the totals as "A deleted chat".
 5. **Ranked by what it would cost.** Models and chats are ranked by dollars plus the plan estimate, then tokens; the
-   8 chats that cost most are listed. The totals count every chat.
+   8 chats that cost most are listed. Chats never shown by name (temporary, deleted) are one row per kind ("3
+   temporary chats"), listed beside those 8, never in place of one. The totals count every chat.
 6. **Pure aggregation.** `enzo.gateway.spending.spending(calls, now, tz, days)` is a pure function over the rows,
    tested without the shared test database; the store query is tested once with its own far-future rows.
 7. **Worded once.** `@enzo/chat` `spendWords`, `spendTokens`, `dayWords` say the same in both apps: terminal
