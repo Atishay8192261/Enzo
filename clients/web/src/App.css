@@ -1444,8 +1444,12 @@ a.cite:hover {
 }
 
 /* ---------- library and goals panels ---------- */
+/* Every side panel's title is the same size. */
 .library h2,
-.goals h2 {
+.goals h2,
+.feed > h2,
+.ideas > h2,
+.appearance > h2 {
   margin: 0 0 4px;
   font-size: 18px;
 }
