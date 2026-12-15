@@ -18,14 +18,14 @@ export function chooseFile(text: string, path: string): string {
 }
 
 /** The chosen files still named in the message: "@path", then the end, a space, or stops that
- * end the sentence ("@plan.md, please"), never more of a longer name ("@plan.md.bak"). */
+ * end the sentence or close a quote ("@plan.md, please", "read @plan.md.”"), never more of a longer name ("@plan.md.bak"). */
 export function referenced(text: string, chosen: readonly string[]): string[] {
   return [...new Set(chosen)].filter((path) => {
     const named = `@${path}`;
     for (let at = text.indexOf(named); at >= 0; at = text.indexOf(named, at + 1)) {
       const before = at === 0 ? " " : text.charAt(at - 1);
       const rest = text.slice(at + named.length);
-      if (/\s/.test(before) && /^[.,;:!?)]*(\s|$)/.test(rest)) return true;
+      if (/\s/.test(before) && /^[.,;:!?)\]"'”’»]*(\s|$)/.test(rest)) return true;
     }
     return false;
   });

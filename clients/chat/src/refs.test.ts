@@ -33,6 +33,8 @@ describe("@ file references (ADR 0076)", () => {
     expect(referenced("is it @notes/a.md?!", chosen)).toEqual(["notes/a.md"]);
     expect(referenced("use @notes/a.md.bak instead", chosen)).toEqual([]);
     expect(referenced("@notes/a.md.", chosen)).toEqual(["notes/a.md"]);
+    expect(referenced("She said “read @notes/a.md.” then left", chosen)).toEqual(["notes/a.md"]);
+    expect(referenced("'see @notes/a.md'", chosen)).toEqual(["notes/a.md"]);
     // Named twice, attached once.
     expect(withReferences("@notes/a.md then @notes/a.md", chosen)).toBe(
       "@notes/a.md then @notes/a.md\n\nAttached: notes/a.md",

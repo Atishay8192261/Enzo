@@ -77,7 +77,8 @@ async def project_files(project: Project) -> list[Found]:
 
 def _checked(project: Project, files: list[str]) -> list[Found]:
     found: list[Found] = []
-    for relative in files:
+    # ripgrep lists in no fixed order: sorted, the budget keeps the same files every time
+    for relative in sorted(files):
         if not _offered(relative) or not kept(project.path, relative):
             continue
         try:
