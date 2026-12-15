@@ -373,7 +373,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   the handler refuses a call without a pinned maker. xAI reports exact cost in `usage.cost_in_usd_ticks` (1e10 per
   dollar). Tests: `tests/media/fakes.py` (`FakeProviders`); media tests clear the media tables themselves.
 - `npx biome check --write .` rewrites biome.json's `docs/verification/**` glob: run it on `clients` only.
-- Biome's linter can stop with "terminated abnormally (possibly out of memory)" in cloud sessions and then reports nothing: run `NODE_OPTIONS=--max-old-space-size=4096 pnpm check` (CI caught a lint error it hid).
+- Biome's linter can stop with "terminated abnormally (possibly out of memory)" in cloud sessions and then reports nothing: run `NODE_OPTIONS=--max-old-space-size=4096 pnpm check` (CI caught a lint error it hid). If it still stops, run
+  `node_modules/.bin/biome check .` directly (that worked when `npx` did not). Biome formats JSON files too (test data included).
 - Code projects (`enzo.coding`, ADR 0041, migration 0021): folders granted once (`/projects add`, or a `grant_project` card
   naming the real path); never home or anything holding it, `~/Library`, hidden, system or Enzo's own folders (casefold).
   `inside()` refuses `..`, `~`, links out and `.git` in any case. "code" toolbox (14 tools): every change asks with its diff,
