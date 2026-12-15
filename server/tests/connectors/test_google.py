@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 
 from enzo.accounts.google import GoogleSignIn
@@ -20,6 +21,7 @@ from enzo.connectors.mcp import (
     ConnectorError,
     ConnectorStoppedError,
 )
+from enzo.hooks.sources import PollError, Sources
 from enzo.tools import ToolRegistry
 from tests.accounts.vaults import file_store
 from tests.connectors.fake_google import ME, PLANTED, FakeGoogle, signed_in
@@ -599,8 +601,10 @@ async def test_a_send_google_confirms_shows_googles_words_and_goes_out_once(
     assert "same arguments" in paused.result.content
     (googles,) = asked(events)
     assert googles.id != ours.id
-    assert googles.detail.startswith(ours.detail)  # Enzo's exact email, then Google's words
-    assert "Gmail asks you to confirm this too. Gmail says:" in googles.detail
+    # Google's words first, then Enzo's exact email: a terminal card that cuts a long email
+    # short never cuts Google's question.
+    assert googles.detail.startswith("Gmail asks you to confirm this too. Gmail says:")
+    assert googles.detail.endswith(ours.detail)
     assert "Friday at 1 works." in googles.detail
     assert "\x1b" not in googles.detail
     assert "\x07" not in googles.detail
@@ -679,6 +683,27 @@ async def test_googles_question_is_never_answered_unseen(tmp_path: Path) -> None
     assert first.status == "not_run"
     second = await registry.execute(again(read, "c2"))
     assert second.status == "not_run"
+    assert fake.choices == []
+    assert fake.calls == []
+
+
+async def test_a_background_read_never_answers_a_question_a_card_shows(tmp_path: Path) -> None:
+    """A chat's card shows Google's question and the user has not decided. A watch or the brief
+    reading the same thing meanwhile is not the user's yes: Google is not answered, nothing is
+    read, and the background work hears that a yes in a chat is needed."""
+    connectors, fake, _ = await google(tmp_path)
+    fake.confirm["get_message"] = "Read an email"
+    registry = ToolRegistry(await connectors.tools())
+    read = call("gmail_get_message", messageId="m1")
+    brain = ScriptedBrain(
+        [Message.assistant(tool_calls=(read,)), Message.assistant(tool_calls=(again(read, "c2"),))]
+    )
+    events = await turn(registry, brain, [Message.user("what did bob write?")], {})
+    assert len(asked(events)) == 1  # Google's question is on a card, not decided yet
+    async with httpx2.AsyncClient() as http:
+        sources = Sources(http=http, tools=registry.get)
+        with pytest.raises(PollError, match="asks you to confirm this first, in a chat"):
+            await sources.call("gmail_get_message", {"messageId": "m1"}, "Gmail")
     assert fake.choices == []
     assert fake.calls == []
 

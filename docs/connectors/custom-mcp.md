@@ -55,6 +55,6 @@ Web: Accounts → Connectors: a name, the address or command, the key if it need
 | did not answer within 20 seconds | Check the address, or that the command starts by itself in a terminal |
 | could not connect (FileNotFoundError …) | The command is not installed or not on PATH |
 | paused: rate limited | Wait 15 minutes, or `/connectors check <name>` |
-| taken by Enzo's own tools | Pick another name |
+| taken by Enzo's own tools | Pick another name (one saved before Enzo took the name: remove it, add it again under another) |
 | …mcp-servers.json could not be read | The settings file is damaged: fix or move it; Enzo never writes over it |
 | no longer marks this tool as only reading | The server changed the tool: `/connectors check <name>`; from then on it asks first |

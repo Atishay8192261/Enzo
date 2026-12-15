@@ -25,6 +25,10 @@ request_var: ContextVar[str | None] = ContextVar("enzo_request", default=None)
 origin_var: ContextVar[str | None] = ContextVar("enzo_origin", default=None)
 #: The brain whose reply asked for the tool calls now running (an image's provenance, §11.2).
 brain_var: ContextVar[str | None] = ContextVar("enzo_brain", default=None)
+#: Set while a chat's step runs: True when the user said yes to that step's own card, else False.
+#: None (the default) means no chat step is running it: background work (a watch, the brief). A
+#: service's own question is answered only for a True step (ADR 0026 #10).
+approved_var: ContextVar[bool | None] = ContextVar("enzo_approved", default=None)
 
 
 def new_turn_id() -> str:

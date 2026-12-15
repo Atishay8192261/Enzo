@@ -274,6 +274,24 @@ async def test_names_that_are_taken_or_clash_are_refused(tmp_path: Path) -> None
     assert custom.servers.get("my-notes") is None  # refused before anything was saved
 
 
+async def test_googles_tool_names_are_taken_even_by_a_server_saved_before(tmp_path: Path) -> None:
+    """Enzo's Gmail, Calendar and Drive tools are named gmail_*, calendar_*, drive_*: a server of
+    the user's under one of those names would clash with them. It is refused when added, and one
+    saved before Enzo had that connector is not started: it says why, and nothing is installed."""
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url:
+        for taken in ("gmail", "calendar", "drive"):
+            with pytest.raises(ValueError, match="taken by Enzo"):
+                await custom.preview(ServerSpec(name=taken, url=url), None)
+        before = CustomServers(custom.servers.path, None, reserved=frozenset())
+        before.add(ServerSpec(name="drive", url=url), None, reads=READS)
+        status = await custom.check("drive")
+    assert status is not None
+    assert status.state == "failed"
+    assert "taken by Enzo" in (status.detail or "")
+    assert custom._registry.all() == []
+
+
 @pytest.mark.parametrize(
     ("body", "why"),
     [

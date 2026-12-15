@@ -12,7 +12,7 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.brain.models import ImagePart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
+from enzo.context import approved_var
 from enzo.tools.fence import fence
 
 log = logging.getLogger(__name__)
@@ -441,8 +442,16 @@ class ToolRegistry:
             return _validate_schema(call, t.schema)
         return validate_call(call, {name: t.params for name, t in self._tools.items()})
 
-    async def execute(self, call: ToolCall) -> ToolOutcome:
-        """Validate, then run with a timeout. Tool problems become results; cancellation passes."""
+    async def execute(self, call: ToolCall, *, approved: bool = False) -> ToolOutcome:
+        """Validate, then run with a timeout. Tool problems become results; cancellation passes.
+        ``approved``: the user said yes to this call's own card (``approved_var``)."""
+        mark = approved_var.set(approved)
+        try:
+            return await self._execute(call)
+        finally:
+            approved_var.reset(mark)
+
+    async def _execute(self, call: ToolCall) -> ToolOutcome:
         started = time.perf_counter()
         began = datetime.now(UTC)
         checked = self.validate(call)
@@ -485,10 +494,13 @@ class ToolRegistry:
             started_at=began,
         )
 
-    async def execute_all(self, calls: Sequence[ToolCall]) -> list[ToolOutcome]:
-        """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order."""
+    async def execute_all(
+        self, calls: Sequence[ToolCall], approved: Collection[str] = ()
+    ) -> list[ToolOutcome]:
+        """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order.
+        ``approved``: ids of the calls whose own card the user said yes to."""
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(self.execute(c)) for c in calls]
+            tasks = [group.create_task(self.execute(c, approved=c.id in approved)) for c in calls]
         return [t.result() for t in tasks]
 
     @staticmethod

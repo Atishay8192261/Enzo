@@ -641,6 +641,7 @@ async def _execute(
     stop: asyncio.Event | None = None,
 ) -> AsyncIterator[AgentEvent]:
     runnable: list[ToolCall] = []
+    approved: set[str] = set()  # the user said yes to these calls' own cards
     declined: dict[str, ToolOutcome] = {}
     for call in calls:
         gate = gates[call.id]
@@ -659,6 +660,8 @@ async def _execute(
             declined[call.id] = registry.not_executed(call, "declined", gate.declined)
             continue
         runnable.append(gate.run)
+        if gate.request is not None:
+            approved.add(gate.run.id)
     # A call to a tool that was not offered is refused before it runs, and the brain loads its
     # toolbox: plumbing, not a step the user needs to see fail (ADR 0040). It is still recorded.
     unseen = {c.id for c in runnable if registry.not_offered(c.name)}
@@ -670,7 +673,7 @@ async def _execute(
         # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
         # so a command's whole process group is killed, and it is answered as stopped.
         async with _stoppable(stop):
-            done = await registry.execute_all(runnable)
+            done = await registry.execute_all(runnable, approved)
     except _StoppedError:
         stopped = True
         done = [registry.not_executed(c, "stopped", STEP_STOPPED) for c in runnable]
