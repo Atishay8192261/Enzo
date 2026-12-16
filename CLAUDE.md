@@ -819,6 +819,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   update", under the same rules as desktop notices (quiet hours hold them, "here" stays on this computer). `/phone`,
   web Settings → Phone, `/phone` endpoints, `phone.json` in backups. The web app installs (manifest, a service worker
   that caches nothing).
+- [x] Loose ends in the brief (R2-02, ADR 0085): a "Loose ends" part, at most 5 lines: open goals with no progress for
+  14 days, tracked items past their date, and unread inbox mail 3 to 14 days old that "Unread email" did not already
+  list (read-only, only when Gmail could be read). Free and deterministic, like the rest of the brief.
 - [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-07). Claude context
   editing (#92) was measured and is not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
