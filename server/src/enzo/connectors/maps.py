@@ -17,7 +17,7 @@ from mcp import Client
 
 from enzo import __version__
 from enzo.brain.errors import (
-    AuthError,
+    KeyAdviceError,
     ProviderConnectionError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -127,13 +127,14 @@ async def check_maps_key(api_key: str, *, http_client: httpx2.AsyncClient | None
         raise ProviderConnectionError(msg, **ctx) from exc
     status = response.status_code
     if status == httpx2.codes.BAD_REQUEST and "API_KEY_INVALID" in response.text:
-        raise AuthError("Google rejected this key: copy it again from Keys & Credentials", **ctx)
+        msg = "Google rejected this key: copy it again from Keys & Credentials"
+        raise KeyAdviceError(msg, **ctx)
     if status == httpx2.codes.FORBIDDEN:
         msg = (
             "Google refused this key for Maps: turn on Maps Experience agent tools for its "
             f"project, allow it on the key, and make sure billing is on.\n{CONSOLE}"
         )
-        raise AuthError(msg, **ctx)
+        raise KeyAdviceError(msg, **ctx)
     if status == httpx2.codes.TOO_MANY_REQUESTS:
         raise RateLimitError("Google Maps is rate limiting; try again in a few minutes", **ctx)
     if status != httpx2.codes.OK:

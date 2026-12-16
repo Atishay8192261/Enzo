@@ -292,6 +292,26 @@ async def test_googles_tool_names_are_taken_even_by_a_server_saved_before(tmp_pa
     assert custom._registry.all() == []
 
 
+async def test_a_server_saved_under_a_name_enzo_took_never_touches_enzos_own_tools(
+    tmp_path: Path,
+) -> None:
+    """A server saved as "maps" before Enzo had its Maps connector shares the name of Enzo's
+    Maps toolbox. Not starting it, and removing it, leave Enzo's own Maps tools offered."""
+    registry = ToolRegistry([])
+    registry.replace_group("maps", [dataclasses.replace(t.step, name="maps_search_places")])
+    custom = connectors(tmp_path, registry)
+    async with http_notes(Notes()) as url:
+        before = CustomServers(custom.servers.path, None, reserved=frozenset())
+        before.add(ServerSpec(name="maps", url=url), None, reads=READS)
+        status = await custom.check("maps")
+    assert status is not None
+    assert status.state == "failed"
+    assert [x.name for x in registry.all()] == ["maps_search_places"]
+    assert custom.remove("maps")
+    assert custom.servers.get("maps") is None
+    assert [x.name for x in registry.all()] == ["maps_search_places"]
+
+
 @pytest.mark.parametrize(
     ("body", "why"),
     [

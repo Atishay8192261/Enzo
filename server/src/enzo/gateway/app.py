@@ -694,13 +694,21 @@ class Connectors:
         self._google = google
         self._custom = custom
         self._tasks: set[asyncio.Task[None]] = set()
+        #: Per connector, the latest refresh: an older one still listing changes nothing.
+        self._latest: dict[str, int] = {}
 
     async def refresh(self, name: str) -> None:
+        run = self._latest[name] = self._latest.get(name, 0) + 1
         if name == "google" and self._google is not None:
-            self._registry.replace_group(name, await self._google.tools())  # never raises
+            loaded = await self._google.tools()  # never raises
+        elif name in ("github", "maps"):
+            loaded = await self._listed(name)
+        else:
             return
-        if name not in ("github", "maps"):
-            return
+        if self._latest[name] == run:  # else a later change (a disconnect) decides
+            self._registry.replace_group(name, loaded)
+
+    async def _listed(self, name: str) -> list[Tool[Any, Any]]:
         try:
             key = functools.partial(self._accounts.api_key, name)
             loaded = (
@@ -709,7 +717,7 @@ class Connectors:
         except Exception as exc:  # unreachable or rejected: keep running without these tools
             log.warning("connector unavailable", extra={"connector": name, "error": str(exc)})
             loaded = []
-        self._registry.replace_group(name, loaded)
+        return loaded
 
     def changed(self, name: str) -> None:
         task = asyncio.get_running_loop().create_task(self.refresh(name))

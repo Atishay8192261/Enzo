@@ -26,7 +26,7 @@ from enzo.accounts.service import (
 from enzo.accounts.store import CredentialStore
 from enzo.accounts.vault import VaultCorruptError, VaultUnavailableError, open_vault
 from enzo.brain.config import BrainsConfig
-from enzo.brain.errors import AuthError, BrainError
+from enzo.brain.errors import AuthError, BrainError, KeyAdviceError
 from enzo.config import Settings
 from enzo.connectors.github import check_github_token
 from enzo.connectors.maps import check_maps_key
@@ -218,6 +218,8 @@ def account_errors(provider: str) -> Iterator[None]:
         raise HTTPException(503, str(exc)) from exc
     except VaultCorruptError as exc:
         raise HTTPException(500, str(exc)) from exc
+    except KeyAdviceError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except AuthError as exc:
         raise HTTPException(422, f"{provider} rejected this key") from exc
     except BrainError as exc:

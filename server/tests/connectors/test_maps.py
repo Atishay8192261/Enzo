@@ -1,6 +1,7 @@
 """Google Maps (ADR 0080): Google's own tool schemas with the Pro options taken out, results that
 are never kept, the key check, and tools following the account."""
 
+import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +19,7 @@ from enzo.brain import (
     ToolCall,
 )
 from enzo.brain.config import load_config
+from enzo.config import Settings
 from enzo.connectors.maps import (
     CONSOLE,
     KEY_HEADER,
@@ -28,7 +30,7 @@ from enzo.connectors.maps import (
     maps_tools,
 )
 from enzo.connectors.mcp import ConnectorError
-from enzo.gateway.app import Connectors
+from enzo.gateway.app import Connectors, create_app
 from enzo.gateway.connections import SERVICES
 from enzo.tools import ToolRegistry
 from enzo.tools.registry import JsonArgs
@@ -150,6 +152,41 @@ async def test_the_key_check_says_when_google_cannot_be_reached() -> None:
             await check_maps_key(KEY, http_client=http)
 
 
+async def test_connect_and_check_say_what_to_turn_on(tmp_path: Path) -> None:
+    """A key whose project lacks the Maps API: the user is told what to turn on and where, both
+    when connecting it and when checking it later (not only "maps rejected this key")."""
+    answer = {"status": 403}
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(answer["status"], json={"error": {"status": "PERMISSION_DENIED"}})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as google:
+
+        async def check(key: str) -> None:
+            await check_maps_key(key, http_client=google)
+
+        async def check_key(_cfg: Any, _key: str) -> None:
+            return None
+
+        services = {"maps": replace(SERVICES["maps"], check=check)}
+        accounts = AccountsService(
+            load_config(), file_store(tmp_path), check_key, services=services
+        )
+        app = create_app(Settings(env="test"), accounts=accounts)
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://enzo") as c:
+            r = await c.put("/connections/maps", json={"api_key": KEY})
+            assert r.status_code == 422
+            assert CONSOLE in r.json()["detail"]
+            assert KEY not in r.text
+            answer["status"] = 200
+            assert (await c.put("/connections/maps", json={"api_key": KEY})).status_code == 200
+            answer["status"] = 403
+            r = await c.post("/connections/maps/check")
+            assert r.json()["ok"] is False
+            assert CONSOLE in r.json()["detail"]
+
+
 async def test_maps_tools_follow_the_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -178,5 +215,43 @@ async def test_maps_tools_follow_the_account(
         assert registry.get("maps_search_places") is not None
         accounts.disconnect("maps")
         await hub.refresh("maps")
+        assert registry.get("maps_search_places") is None
+        await hub.close()
+
+
+async def test_a_slow_listing_never_brings_back_a_disconnected_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Listing Maps' tools for a key is still waiting on Google when the user disconnects: the
+    disconnect's refresh decides, and the late listing installs nothing."""
+    server, _ = fake_maps()
+    release = asyncio.Event()
+
+    async def check(_key: str) -> None:
+        return None
+
+    async def check_key(_cfg: Any, _key: str) -> None:
+        return None
+
+    services = {"maps": replace(SERVICES["maps"], check=check)}
+    accounts = AccountsService(load_config(), file_store(tmp_path), check_key, services=services)
+    await accounts.connect_api_key("maps", KEY)
+    registry = ToolRegistry()
+
+    async def slow_tools(key: Any) -> list[Any]:
+        tools = await maps_tools(key, connect=lambda: client_for(server))
+        if tools:
+            await release.wait()  # Google is slow to answer this one
+        return tools
+
+    monkeypatch.setattr("enzo.gateway.app.maps_tools", slow_tools)
+    async with httpx2.AsyncClient() as http:
+        hub = Connectors(registry, accounts, http)
+        slow = asyncio.create_task(hub.refresh("maps"))
+        await asyncio.sleep(0.2)
+        accounts.disconnect("maps")
+        await hub.refresh("maps")
+        release.set()
+        await slow
         assert registry.get("maps_search_places") is None
         await hub.close()

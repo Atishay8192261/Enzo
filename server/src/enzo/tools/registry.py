@@ -12,7 +12,7 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -293,6 +293,9 @@ class ToolRegistry:
         self._hidden: dict[str, str | None] = {}
         #: Long results are stored whole and shortened in the context (ADR 0024).
         self.retain = retain
+        #: Tool name → service, of every tool ever held whose results are never kept (ADR 0080):
+        #: a connector removed while its call runs still has that result left out.
+        self._unstored: dict[str, str] = {}
         for t in tools:
             self.register(t)
 
@@ -304,10 +307,21 @@ class ToolRegistry:
         if t.schema is not None:
             jsonschema.validators.validator_for(t.schema).check_schema(t.schema)
         self._tools[t.name] = t
+        self._note(t)
 
     def replace_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
         """Swap a group's tools at once (a connector connected, reconnected or disconnected)."""
         self._tools = self._staged(group, tools)
+        for t in self._tools.values():
+            self._note(t)
+
+    def unstored(self) -> Mapping[str, str]:
+        """Every tool this registry ever held whose results are never kept, and its service."""
+        return self._unstored
+
+    def _note(self, t: Tool[Any, Any]) -> None:
+        if t.unstored:
+            self._unstored[t.name] = t.unstored
 
     def check_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
         """Raise ``ValueError`` if ``replace_group`` would (a clash, a repeated name, a bad

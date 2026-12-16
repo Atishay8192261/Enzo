@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
@@ -271,8 +271,6 @@ class ConversationService:
         #: Per chat: results that may never be kept (ADR 0080), by call id, held only while
         #: their turn lasts (an approval wait included), so a resume answers with them.
         self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
-        #: Tool name → service, of every tool seen here whose results are never kept.
-        self._unstored: dict[str, str] = {}
 
     def _developer_now(self) -> str | None:
         """Facts about this install, then the user's standing instructions, as they read now
@@ -897,11 +895,10 @@ class ConversationService:
         if self.index is not None:  # the new turn becomes searchable in the background
             self.index.wake()
 
-    def unstored(self) -> dict[str, str]:
-        """Tools whose results are never kept: every one seen here, so a connector removed
-        mid-turn still has its results left out."""
-        self._unstored.update({t.name: t.unstored for t in self.registry.all() if t.unstored})
-        return self._unstored
+    def unstored(self) -> Mapping[str, str]:
+        """Tools whose results are never kept: every one the registry ever held, so a connector
+        removed mid-turn still has its results left out."""
+        return self.registry.unstored()
 
     def _kept(self, conversation_id: uuid.UUID, message: Message) -> Message:
         """``message`` as it is saved: a result that may never be kept becomes its stub, and
