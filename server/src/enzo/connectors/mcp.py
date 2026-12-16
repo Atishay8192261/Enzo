@@ -205,6 +205,14 @@ class McpServer:
     #: goes on a card, and a yes answers it (Google's servers, ADR 0026 #10). The client must
     #: declare form elicitation for it.
     confirms: bool = False
+    #: Per server-side tool: the arguments' schema made narrower, after ``drop`` (e.g. a list
+    #: capped where a longer one costs more). The server's own checks still apply.
+    narrow: Mapping[str, Callable[[dict[str, Any]], dict[str, Any]]] = field(default_factory=dict)
+    #: Phrases in this server's errors that mean its key was rejected, besides the usual ones.
+    auth_phrases: tuple[str, ...] = ()
+    #: Its results may never be kept (Google Maps, ADR 0080): each answers its turn whole, and
+    #: only a stub naming its sources is saved.
+    unstored: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -483,7 +491,13 @@ class McpConnector:
             )
             return "rate_limited"
         if httpx2.codes.UNAUTHORIZED in statuses or any(
-            p in lowered for p in ("bad credentials", "401 unauthorized", "requires authentication")
+            p in lowered
+            for p in (
+                "bad credentials",
+                "401 unauthorized",
+                "requires authentication",
+                *self.server.auth_phrases,
+            )
         ):
             self._stop(
                 float("inf"),
@@ -602,19 +616,21 @@ class McpConnector:
             # a read from a server the user added (ADR 0062).
             outbound=outbound if not read_only or self.server.check_reads else None,
             pin=self.server.pin,
+            unstored=self.server.label if self.server.unstored else None,
+            keep_whole=self.server.unstored,  # never written to stored texts either
         )
 
     def _schema(self, remote: types.Tool) -> dict[str, Any]:
         schema = dict(remote.input_schema)
         dropped = self.server.drop.get(remote.name, frozenset())
-        if not dropped and not self.server.strict:
-            return schema
-        properties = schema.get("properties", {})
-        schema["properties"] = {k: v for k, v in properties.items() if k not in dropped}
-        if "required" in schema:
-            schema["required"] = [r for r in schema["required"] if r not in dropped]
-        schema["additionalProperties"] = False  # a dropped field must not come back unseen
-        return schema
+        narrow = self.server.narrow.get(remote.name)
+        if dropped or self.server.strict:
+            properties = schema.get("properties", {})
+            schema["properties"] = {k: v for k, v in properties.items() if k not in dropped}
+            if "required" in schema:
+                schema["required"] = [r for r in schema["required"] if r not in dropped]
+            schema["additionalProperties"] = False  # a dropped field must not come back unseen
+        return narrow(schema) if narrow is not None else schema
 
 
 def _not_run(label: str) -> str:

@@ -56,6 +56,8 @@ class Asked:
     files: list[dict[str, Any]] = field(default_factory=list)
     #: Prices the reply gave that nothing Enzo read holds (spec §14, ADR 0079).
     unchecked: list[str] = field(default_factory=list)
+    #: Where results Enzo never keeps came from (service, title, url; ADR 0080).
+    sources: list[dict[str, Any]] = field(default_factory=list)
 
     def json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -65,6 +67,11 @@ def unchecked_words(prices: list[str]) -> str:
     """The line under a reply, as the apps say it (``uncheckedWords`` in ``@enzo/chat``)."""
     them = "it" if len(prices) == 1 else "them"
     return f"Not checked live: {', '.join(prices)}. Ask Enzo to check before you rely on {them}."
+
+
+def source_lines(sources: list[dict[str, Any]]) -> list[str]:
+    """One line per source, the service named first, as Google Maps asks (ADR 0080)."""
+    return [f"{s.get('service')}: {s.get('title')} {s.get('url')}" for s in sources]
 
 
 def message_of(words: str, piped: bytes | None) -> str:
@@ -134,6 +141,7 @@ def ask(
                         plan=data.get("plan") is True,
                         files=data.get("files") or [],
                         unchecked=data.get("unchecked") or [],
+                        sources=data.get("sources") or [],
                     )
         except KeyboardInterrupt:
             with contextlib.suppress(httpx2.HTTPError):

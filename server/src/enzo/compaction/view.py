@@ -28,6 +28,7 @@ from enzo.brain.models import Message, NativePart, TextPart, ToolResult
 from enzo.compaction.summary import Summary, render
 from enzo.tools.fence import unfence
 from enzo.tools.stored import IDS, TOOL_NAME, OutputStore
+from enzo.tools.unstored import is_stub
 
 type Shorten = Callable[[str], str]
 
@@ -137,10 +138,29 @@ def build_view(
         if message.role == "user" and shorten is not None and paste_limit is not None:
             message = _shorten_paste(message, paste_limit, shorten)
         kept.append((turn, message))
+    kept = _after_stubs(kept)
     if retire is not None:
         kept = _retired(kept, retire)
     view.extend(m for _, m in kept)
     return view
+
+
+def _after_stubs(kept: list[tuple[int, Message]]) -> list[tuple[int, Message]]:
+    """A result that was never kept is a stub now (ADR 0080): replay data recorded after it in
+    its own turn was made with the whole result, so it is dropped there. Later turns were made
+    with the stub already and keep theirs."""
+    out: list[tuple[int, Message]] = []
+    stubbed: int | None = None  # the turn whose rest follows a stub
+    for turn, message in kept:
+        plain: Message | None = message
+        if turn == stubbed:
+            plain = without_replay(message)
+        if plain is None:  # nothing but replay data in it
+            continue
+        if any(isinstance(p, ToolResult) and is_stub(p) for p in plain.parts):
+            stubbed = turn
+        out.append((turn, plain))
+    return out
 
 
 _REPLACED = "An earlier view, replaced by a newer one below, is not repeated."

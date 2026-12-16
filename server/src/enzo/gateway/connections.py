@@ -29,6 +29,7 @@ from enzo.brain.config import BrainsConfig
 from enzo.brain.errors import AuthError, BrainError
 from enzo.config import Settings
 from enzo.connectors.github import check_github_token
+from enzo.connectors.maps import check_maps_key
 
 log = logging.getLogger("enzo.gateway.connections")
 
@@ -113,6 +114,13 @@ SERVICES = {
         tools=("github",),
         env_var="GITHUB_TOKEN",
         check=check_github_token,
+    ),
+    "maps": Service(
+        name="maps",
+        purpose="optional: places, routes and weather from Google Maps (your own Maps key)",
+        tools=("maps",),
+        env_var="GOOGLE_MAPS_API_KEY",
+        check=check_maps_key,
     ),
     "google": Service(
         name="google",

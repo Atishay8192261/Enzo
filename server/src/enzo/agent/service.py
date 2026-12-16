@@ -43,7 +43,7 @@ from enzo.agent.prompt import (
 )
 from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
 from enzo.brain.errors import BrainError
-from enzo.brain.models import ImagePart, Message, TextPart
+from enzo.brain.models import ImagePart, Message, TextPart, ToolResult
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
@@ -79,6 +79,7 @@ from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
+from enzo.tools.unstored import is_stub, stub
 
 log = logging.getLogger("enzo.agent.service")
 
@@ -267,6 +268,11 @@ class ConversationService:
         #: The developer message each chat's turn started with: a resume continues under the
         #: same instructions and prefix (ADR 0061); an edit applies from the next message.
         self._developer_at: dict[uuid.UUID, str | None] = {}
+        #: Per chat: results that may never be kept (ADR 0080), by call id, held only while
+        #: their turn lasts (an approval wait included), so a resume answers with them.
+        self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
+        #: Tool name → service, of every tool seen here whose results are never kept.
+        self._unstored: dict[str, str] = {}
 
     def _developer_now(self) -> str | None:
         """Facts about this install, then the user's standing instructions, as they read now
@@ -353,6 +359,7 @@ class ConversationService:
         them, the router's ``CantSeeImagesError`` says so before anything is saved or sent.
         """
         info = await self._claim(conversation_id, wait=origin == "user")
+        self._live.pop(conversation_id, None)  # a new turn: the last one's results go
         try:
             attached = self._attached(images)
             if attached:
@@ -550,7 +557,7 @@ class ConversationService:
             origin_var.set(origins.get(last, "user") if last is not None else None)
             # And in the user's zone, as when it started: an approved tool runs now (PR #103).
             timezone_var.set(_zone_of(stored[last]) if last is not None else None)
-            history = repair(stored)
+            history = repair(self._restored(conversation_id, stored))
             # After a restart the snapshot is gone: the instructions as they read now.
             at = self._developer_at
             developer = at[conversation_id] if conversation_id in at else self._developer_now()
@@ -852,6 +859,8 @@ class ConversationService:
         return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
     async def _ended(self, conversation_id: uuid.UUID, stop: StopReason | None) -> None:
+        if stop != "approval_pending":  # the turn is over: what it was not to keep goes
+            self._live.pop(conversation_id, None)
         for hook in self._hooks:
             try:
                 await hook.turn_ended(conversation_id, stop)
@@ -874,9 +883,9 @@ class ConversationService:
         marked = saved.marked
         await self.store.save_turn(
             conversation_id,
-            messages=messages[saved.messages :],
+            messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
             brain_calls=calls[saved.calls :],
-            tool_outcomes=tools[saved.tools :],
+            tool_outcomes=[self._kept_outcome(o) for o in tools[saved.tools :]],
             pending=pending,
             turn_id=turn_id,
             # Which saved message someone other than the user wrote (counted within this save).
@@ -887,6 +896,54 @@ class ConversationService:
         saved.compactions, saved.marked = len(compactions), None
         if self.index is not None:  # the new turn becomes searchable in the background
             self.index.wake()
+
+    def unstored(self) -> dict[str, str]:
+        """Tools whose results are never kept: every one seen here, so a connector removed
+        mid-turn still has its results left out."""
+        self._unstored.update({t.name: t.unstored for t in self.registry.all() if t.unstored})
+        return self._unstored
+
+    def _kept(self, conversation_id: uuid.UUID, message: Message) -> Message:
+        """``message`` as it is saved: a result that may never be kept becomes its stub, and
+        the whole of it stays in memory for this turn (ADR 0080)."""
+        labels = self.unstored()
+        parts = list(message.parts)
+        for i, part in enumerate(parts):
+            if isinstance(part, ToolResult) and part.name in labels and _content(part):
+                self._live.setdefault(conversation_id, {})[part.call_id] = part
+                parts[i] = stub(part, labels[part.name])
+        return (
+            message
+            if parts == list(message.parts)
+            else message.model_copy(update={"parts": tuple(parts)})
+        )
+
+    def _kept_outcome(self, outcome: ToolOutcome) -> ToolOutcome:
+        """The ledger keeps a stub too: the call, its status and time, never the result."""
+        label = self.unstored().get(outcome.call.name)
+        if label is None or not _content(outcome.result):
+            return outcome
+        return replace(outcome, result=stub(outcome.result, label))
+
+    def _restored(self, conversation_id: uuid.UUID, stored: list[Message]) -> list[Message]:
+        """A paused turn's saved messages with the results held in memory put back: the brain
+        goes on with exactly what it saw (after a restart, it sees the stub)."""
+        live = self._live.get(conversation_id)
+        if not live:
+            return stored
+        out: list[Message] = []
+        for m in stored:
+            parts = tuple(
+                live.get(p.call_id, p) if isinstance(p, ToolResult) and is_stub(p) else p
+                for p in m.parts
+            )
+            out.append(m if parts == m.parts else m.model_copy(update={"parts": parts}))
+        return out
+
+
+def _content(result: ToolResult) -> bool:
+    """A result that holds the service's content: not a stub, not an error (its words)."""
+    return not result.is_error and not is_stub(result)
 
 
 def _log_end(outcome: TurnOutcome, began: float) -> None:

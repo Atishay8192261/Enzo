@@ -195,6 +195,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: Which installation of a connector this tool calls: an approval names it, so a decision
     #: never carries over to a server put in its place (ADR 0062). None: not a connector.
     pin: str | None = None
+    #: The service whose results may never be kept, e.g. "Google Maps" (ADR 0080): its result
+    #: answers the turn from memory, and only a stub naming its sources is saved.
+    unstored: str | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user

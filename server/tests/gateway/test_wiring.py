@@ -2,7 +2,10 @@
 
 import json
 import os
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -17,12 +20,15 @@ from enzo.brain.router import NoBrainAvailableError, Router
 from enzo.brain.tokens import estimate_tokens
 from enzo.config import Settings
 from enzo.connectors.custom import RESERVED
+from enzo.connectors.maps import maps_tools
 from enzo.evals.scripted import _load_first, call
 from enzo.gateway.app import create_app
+from enzo.gateway.connections import SERVICES
 from enzo.library import KeepDelivered
 from enzo.tools.focus import focused
 from enzo.workflows.research import Research
 from tests.accounts.vaults import file_store
+from tests.connectors.fake_maps import client_for, fake_maps
 from tests.fakes import fake_key
 
 
@@ -399,3 +405,28 @@ async def test_compare_these_links_goes_to_the_compare_products_workflow(
         assert "instead of doing its steps yourself" in about
         assert "- compare-products: Reads each product page you give it" in about
         assert "for “compare these: <links>”" in about
+
+
+async def test_a_connected_maps_key_gives_maps_tools_from_the_start(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0080: Maps is listed at start, like GitHub, in its own "maps" toolbox."""
+    server, _ = fake_maps()
+
+    async def check(_key: str) -> None:
+        return None
+
+    async def tools_with_fake(key: Callable[[], str | None]) -> list[Any]:
+        return await maps_tools(key, connect=lambda: client_for(server))
+
+    monkeypatch.setattr("enzo.gateway.app.maps_tools", tools_with_fake)
+    services = {"maps": replace(SERVICES["maps"], check=check)}
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept, services=services)
+    await accounts.connect_api_key("maps", fake_key("maps"))
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        found = app.state.service.registry.get("maps_search_places")
+    assert found is not None
+    assert found.toolbox == "maps"
+    assert found.unstored == "Google Maps"
