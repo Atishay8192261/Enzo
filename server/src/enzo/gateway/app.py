@@ -34,6 +34,7 @@ from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
+from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import ProjectChanges, Projects, code_tools
@@ -55,6 +56,7 @@ from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
 from enzo.gateway.custom_connectors import UserConnectors, custom_connector_routes
+from enzo.gateway.drafts import draft_routes
 from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
 from enzo.gateway.files import file_routes
@@ -117,7 +119,7 @@ from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool, ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
-from enzo.workflows.builtin import DEEP_RESEARCH
+from enzo.workflows.builtin import DEEP_RESEARCH, DRAFT_REPLIES
 from enzo.workflows.research import Research
 
 log = logging.getLogger("enzo.gateway")
@@ -260,6 +262,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(feed_routes(auth, cfg))
     app.include_router(quiet_routes(auth))
     app.include_router(phone_routes(auth))
+    app.include_router(draft_routes(auth))
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
@@ -369,6 +372,7 @@ async def _running(
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, reports)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
     app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, reports)
+    app.state.drafts = _drafts(cfg, tools, schedule, flows, app.state.background.briefs)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
@@ -549,6 +553,19 @@ def _workflows(
     for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows
+
+
+def _drafts(
+    cfg: Settings, tools: ToolRegistry, schedule: Schedule, flows: Workflows, briefs: Briefs
+) -> DraftReplies:
+    """Draft replies ahead (ADR 0082): off until the user turns it on; then a drafting run after
+    each brief, whose result lists the drafts really saved."""
+    drafts = DraftReplies(cfg.config_dir, tools.get)
+    for t in in_toolbox("schedule", draft_tools(drafts, schedule)):
+        tools.register(t)
+    flows.finishers[DRAFT_REPLIES.name] = finisher(drafts)
+    briefs.then(after_brief(drafts, flows))
+    return drafts
 
 
 def _quiet(app: FastAPI, cfg: Settings, store: Store, runner: Runner, notify: Notify) -> Notify:

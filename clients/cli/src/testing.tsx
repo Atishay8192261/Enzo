@@ -546,6 +546,11 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     phoneOff: mock(async () => PHONE_OFF),
     phoneTest: mock(async () => true),
+    draftReplies: mock(async () => ({ on: false, words: "Draft replies are off." })),
+    setDraftReplies: mock(async (on: boolean) => ({
+      on,
+      words: on ? "Draft replies are on." : "Draft replies are off.",
+    })),
     quiet: mock(async () => ({ start: null, end: null, held: 0 })),
     setQuiet: mock(async (start: string, end: string) => ({ start, end, held: 0 })),
     quietOff: mock(async () => ({ start: null, end: null, held: 0 })),

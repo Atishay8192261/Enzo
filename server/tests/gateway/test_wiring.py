@@ -122,6 +122,20 @@ async def test_reminders_and_waiting_reports_ping_the_phone_with_fixed_words(
     assert pinged == ["Enzo has a reminder", "An approval is waiting", "Enzo has an update"]
 
 
+async def test_draft_replies_are_off_and_follow_the_brief(
+    database_url: str, tmp_path: Path
+) -> None:
+    """ADR 0082: off until the user turns them on; then they follow the brief, and the run's
+    result lists the drafts really saved."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        assert app.state.drafts.on() is False
+        assert "draft-replies" in app.state.workflows.finishers
+        assert app.state.background.briefs._after
+
+
 async def test_the_app_registers_the_core_tools(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -238,6 +252,8 @@ async def test_the_app_registers_the_core_tools(
             "stop_helper",
             "run_workflow",
             "stop_workflow",
+            "set_draft_replies",
+            "save_reply_draft",
         ]
         # Each brain call offers only the core; the rest load by toolbox (spec §3 step 2, ADR
         # 0040). A new tool lands in a toolbox unless it truly belongs in every call.
@@ -259,7 +275,7 @@ async def test_the_app_registers_the_core_tools(
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
         assert {b: len(n) for b, n in registry.toolboxes().items()} == {
             "files": 7,
-            "schedule": 5,  # with the daily brief (ADR 0053)
+            "schedule": 7,  # with the daily brief (ADR 0053) and draft replies (ADR 0082)
             "goals": 4,
             "people": 7,
             "media": 6,
@@ -315,7 +331,7 @@ async def test_the_app_registers_the_core_tools(
         assert flows in helpers._listeners
         # A research report cites only pages its own steps read, checked in code (ADR 0066).
         assert (list(flows.catalog), type(flows.finishers["deep-research"])) == (
-            ["compare-products", "inbox-digest", "check-my-prs", "deep-research"],
+            ["compare-products", "inbox-digest", "check-my-prs", "deep-research", "draft-replies"],
             Research,
         )
         assert app.state.service._note_sources == (flows.note,)
@@ -363,6 +379,7 @@ async def test_the_app_registers_the_core_tools(
         "browser_type",
         "computer_type",
         "run_in_project",
+        "save_reply_draft",  # a draft sits in the user's Gmail (ADR 0082)
     ]
     assert fenced == [
         "web_search",

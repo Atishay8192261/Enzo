@@ -811,14 +811,16 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`persona.md`), and a name the user picks (product signs keep "Enzo"); it rides in the developer message before About
   you and never lifts approvals. A face shows Enzo's mood (idle, thinking, acting, waiting, away) in the web top bar and
   the terminal header. `/persona`, web Look → Persona, `/persona` endpoints; both files in backups.
+- [x] Draft replies ahead (EZ-17, Atishay 2026-12-16: off by default, ADR 0082): turned on by one card or `/brief
+  drafts on`; after each brief the `draft-replies` workflow saves up to 3 reply drafts in Gmail, pinned by
+  `save_reply_draft` to a recent unread email's sender and thread; never sends; the result lists the drafts saved.
 - [x] Phone pings (EZ-20, Atishay 2026-12-16, ADR 0083): off until the user turns them on; a 32-character ntfy
   topic kept in the vault; the phone only ever gets "Enzo has a reminder", "An approval is waiting" or "Enzo has an
   update", under the same rules as desktop notices (quiet hours hold them, "here" stays on this computer). `/phone`,
   web Settings → Phone, `/phone` endpoints, `phone.json` in backups. The web app installs (manifest, a service worker
   that caches nothing).
-- [ ] Next (Atishay 2026-12-16): EZ-17 draft replies ahead, off by default. Claude context editing (#92) was measured
-  and is not built: with prompt caching it costs more than it saves (ADR 0024 #15). After the delegation backlog:
-  `user-testing` and `idea` issues, then `docs/research/agent-features-2026-12.md`.
+- [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-07). Claude context
+  editing (#92) was measured and is not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
   test (glows too); web Look panel.

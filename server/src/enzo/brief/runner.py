@@ -8,15 +8,19 @@ desktop notification. A brief going when Enzo stopped is recorded as failed on t
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from enzo.brief.compose import Brief
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import Notify, silent
 from enzo.schedule.recurrence import zone
-from enzo.schedule.store import Outcome, Schedule, TaskEnd, TaskStart
+from enzo.schedule.store import Job, Outcome, Schedule, TaskEnd, TaskStart
 
 log = logging.getLogger("enzo.brief")
+
+#: What runs once a brief is delivered (draft replies, ADR 0082), with the brief's job.
+type AfterBrief = Callable[[Job], Awaitable[None]]
 
 
 class Briefs:
@@ -30,6 +34,11 @@ class Briefs:
         self._bus = bus
         self._notify = notify
         self._runs: set[asyncio.Task[TaskEnd]] = set()
+        self._after: list[AfterBrief] = []
+
+    def then(self, after: AfterBrief) -> None:
+        """Run ``after`` once each brief is delivered (a failure there never undoes the brief)."""
+        self._after.append(after)
 
     async def recover(self, now: datetime) -> None:
         """Nothing of its own: the schedule already ended a brief that was going."""
@@ -92,4 +101,10 @@ class Briefs:
             )
         )
         await self._notify("Enzo: your daily brief", headline)
+        if outcome == "reported":
+            for after in self._after:
+                try:
+                    await after(job)
+                except Exception:  # the brief went out: what follows it fails on its own
+                    log.exception("brief.after_failed", extra={"brief": job.id})
         return end

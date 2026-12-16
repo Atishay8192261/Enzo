@@ -56,6 +56,7 @@ CONFIG_PARTS = (
     "about.md",
     "persona.json",
     "persona.md",
+    "brief.json",
     "feed.json",
     "phone.json",
     "mcp-servers.json",

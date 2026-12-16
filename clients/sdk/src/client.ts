@@ -1012,6 +1012,13 @@ export interface PhonePings {
   subscribe: string | null;
 }
 
+/** Draft replies ahead (ADR 0082): reply drafts saved in Gmail after the brief, never sent. */
+export interface DraftReplies {
+  on: boolean;
+  /** What to know now, in plain words: it needs a daily brief, or Gmail, first. */
+  words: string;
+}
+
 /** What Enzo spent on models across every chat, in the user's time zone. */
 /** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
@@ -1304,6 +1311,16 @@ export class GatewayClient {
   brief(timezone?: string): Promise<BriefNow> {
     const query = timezone ? `?timezone=${enc(timezone)}` : "";
     return this.#json("GET", `/brief${query}`) as Promise<BriefNow>;
+  }
+
+  /** Draft replies ahead (ADR 0082): whether they are on, and what they need. */
+  draftReplies(): Promise<DraftReplies> {
+    return this.#json("GET", "/brief/drafts") as Promise<DraftReplies>;
+  }
+
+  /** Turn draft replies on or off: the user's own action, like the card's yes in a chat. */
+  setDraftReplies(on: boolean): Promise<DraftReplies> {
+    return this.#json("PUT", "/brief/drafts", { on }) as Promise<DraftReplies>;
   }
 
   async scheduled(): Promise<Scheduled[]> {

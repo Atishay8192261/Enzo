@@ -187,6 +187,22 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ server: "https://ntfy.example.com" });
   });
 
+  it("reads and switches draft replies (ADR 0082)", async () => {
+    const seen: Seen[] = [];
+    const state = { on: true, words: "Draft replies are on." };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(state), seen),
+    });
+    expect(await client.draftReplies()).toEqual(state);
+    expect(await client.setDraftReplies(true)).toEqual(state);
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/brief/drafts",
+      "PUT http://enzo/brief/drafts",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
+  });
+
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
