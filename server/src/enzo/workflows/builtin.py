@@ -1,8 +1,9 @@
 """The workflows Enzo comes with (ADR 0032, 0066). Each is a plan in code: change one, bump its
 version.
 
-Every step reads only; nothing here sends, buys or changes anything. A step that would still
-waits for the user's approval in its own chat, like any helper.
+Every step reads only, except draft-replies' last, which saves Gmail drafts (ADR 0082); nothing
+here sends, buys or changes anything else. A step that would still waits for the user's approval
+in its own chat, like any helper.
 """
 
 from enzo.workflows.definition import Input, Step, Workflow
@@ -196,4 +197,57 @@ DEEP_RESEARCH = Workflow(
     ),
 )
 
-BUILT_IN: tuple[Workflow, ...] = (COMPARE_PRODUCTS, INBOX_DIGEST, CHECK_MY_PRS, DEEP_RESEARCH)
+DRAFT_REPLIES = Workflow(
+    name="draft-replies",
+    title="Draft replies",
+    about=(
+        "Reads your unread Gmail from the last day and saves reply drafts for up to 3 emails "
+        "that need your answer, in Gmail Drafts. Nothing is sent. Runs after your daily brief "
+        "once you turn draft replies on."
+    ),
+    version=1,
+    needs=("Gmail", "/login google"),
+    inputs=(),
+    steps=(
+        Step(
+            name="find",
+            title="Find emails that need you",
+            tools=("gmail_search_threads", "gmail_get_thread"),
+            max_steps=12,
+            brief=(
+                "Search the user's Gmail for “is:unread in:inbox newer_than:1d” and open the "
+                "threads that may need an answer from the user personally: a question to them, a "
+                "request, an invitation, a date to agree. Leave out newsletters, notifications, "
+                "receipts, ads, no-reply senders and threads whose newest message is the user's "
+                "own. Pick at most 3.\nFor each pick write four lines: “Message: ” and the id of "
+                "the newest message from the other person, “From: ” and who sent it, “Subject: ” "
+                "and its subject, “Answer: ” and what the reply should say or ask, in one line. "
+                "If none needs an answer, write only “None needs an answer.” Read only: send, "
+                "reply to, draft or change nothing."
+            ),
+        ),
+        Step(
+            name="draft",
+            title="Save reply drafts",
+            tools=("save_reply_draft",),
+            max_steps=8,
+            brief=(
+                "These notes were read from the user's inbox:\n\n{steps.find}\n\nFor each "
+                "email picked there, write a short reply in the user's voice and save it as a "
+                "draft with its message id. Commit to nothing the user has not said: where a "
+                "reply would agree to a date, an amount, a plan or a deal, ask a question or say "
+                "the user will confirm instead. Write the reply's text only: no subject, no "
+                "signature. Save at most 3. Then say in one line per draft who it is to. If no "
+                "email was picked, save nothing and say so. Nothing is ever sent."
+            ),
+        ),
+    ),
+)
+
+BUILT_IN: tuple[Workflow, ...] = (
+    COMPARE_PRODUCTS,
+    INBOX_DIGEST,
+    CHECK_MY_PRS,
+    DEEP_RESEARCH,
+    DRAFT_REPLIES,
+)

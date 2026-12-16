@@ -868,10 +868,22 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/brief": {
-    usage: "/brief",
-    summary: "your day now: calendar, unread email, what is due, goals, birthdays",
-    args: 0,
-    async run(ctx) {
+    usage: "/brief [drafts [on|off]]",
+    summary:
+      "your day now: calendar, unread email, what is due, goals, birthdays (drafts: reply drafts after it)",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, choice, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      if (word) {
+        const usage = "Usage: /brief, /brief drafts, or /brief drafts on|off";
+        if (word !== "drafts" || extra.length > 0) return error(usage);
+        if (choice === undefined) return (await ctx.client.draftReplies()).words;
+        if (choice !== "on" && choice !== "off") return error(usage);
+        // Typing it is the user's own yes, like the card's in a chat (ADR 0082).
+        return (await ctx.client.setDraftReplies(choice === "on")).words;
+      }
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const now = await ctx.client.brief(zone);
       return `${now.text}\n\nTo get it every morning, tell Enzo, like “send me my brief at 7:30”.`;

@@ -212,6 +212,8 @@ async def test_the_app_registers_the_core_tools(
             "stop_helper",
             "run_workflow",
             "stop_workflow",
+            "set_draft_replies",
+            "save_reply_draft",
         ]
         # Each brain call offers only the core; the rest load by toolbox (spec §3 step 2, ADR
         # 0040). A new tool lands in a toolbox unless it truly belongs in every call.
@@ -233,7 +235,7 @@ async def test_the_app_registers_the_core_tools(
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
         assert {b: len(n) for b, n in registry.toolboxes().items()} == {
             "files": 7,
-            "schedule": 5,  # with the daily brief (ADR 0053)
+            "schedule": 7,  # with the daily brief (ADR 0053) and draft replies (ADR 0082)
             "goals": 4,
             "people": 7,
             "media": 6,
@@ -289,9 +291,14 @@ async def test_the_app_registers_the_core_tools(
         assert flows in helpers._listeners
         # A research report cites only pages its own steps read, checked in code (ADR 0066).
         assert (list(flows.catalog), type(flows.finishers["deep-research"])) == (
-            ["compare-products", "inbox-digest", "check-my-prs", "deep-research"],
+            ["compare-products", "inbox-digest", "check-my-prs", "deep-research", "draft-replies"],
             Research,
         )
+        # Draft replies are off until the user turns them on; then they follow the brief, and
+        # the run's result lists the drafts really saved (ADR 0082).
+        assert app.state.drafts.on() is False
+        assert "draft-replies" in flows.finishers
+        assert app.state.background.briefs._after
         assert app.state.service._note_sources == (flows.note,)
         # Watches check on the runner's clock and never read Enzo's own port (ADR 0031).
         watcher = app.state.background.watcher
@@ -337,6 +344,7 @@ async def test_the_app_registers_the_core_tools(
         "browser_type",
         "computer_type",
         "run_in_project",
+        "save_reply_draft",  # a draft sits in the user's Gmail (ADR 0082)
     ]
     assert fenced == [
         "web_search",

@@ -92,6 +92,7 @@ def fill(url: str, folders: backup.Folders) -> None:
     (folders.config / "skills").mkdir()
     (folders.config / "skills" / "sunday.md").write_text("# Sunday reset\n")
     (folders.config / "about.md").write_text("Call me Ati. Answer briefly.\n")
+    (folders.config / "brief.json").write_text('{"drafts": true, "drafted": []}\n')  # ADR 0082
     # Never in a backup:
     (folders.config / "vault.json").write_text(json.dumps({"openai": fake_key("vault")}))
     (folders.config / "vault.key").write_text(fake_key("vaultkey"))
@@ -166,7 +167,8 @@ def test_a_backup_comes_back_whole_on_an_empty_enzo(
     assert (folders.data / "images" / "pic.png").read_bytes() == b"\x89PNG fake"
     assert (folders.config / "skills" / "sunday.md").read_text() == "# Sunday reset\n"
     assert (folders.config / "about.md").read_text() == "Call me Ati. Answer briefly.\n"
-    assert done.files == 5
+    assert (folders.config / "brief.json").read_text() == '{"drafts": true, "drafted": []}\n'
+    assert done.files == 6
 
 
 def test_backups_and_deploy_archives_leave_local_note_folders_behind(

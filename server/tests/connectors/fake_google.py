@@ -131,6 +131,8 @@ class FakeGoogle:
     revoke_answers: int = 200
     #: What a Gmail search finds, when a test sets it (newest first).
     threads: list[dict[str, Any]] | None = None
+    #: Emails a test adds to the inbox, by id (read before ``INBOX``).
+    mail: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Tools Google asks the user to confirm first, each with the Markdown it shows them.
     confirm: dict[str, str] = field(default_factory=dict)
     #: (tool, choice or action) of every answer to a confirmation that reached Google.
@@ -489,10 +491,10 @@ class FakeGoogle:
         return {"id": args["threadId"], "messages": [self.INBOX["m1"]]}
 
     def _get_message(self, args: dict[str, Any]) -> dict[str, Any]:
-        message = dict(self.INBOX[args["messageId"]])
+        message = dict({**self.INBOX, **self.mail}[args["messageId"]])
         if args.get("messageFormat") == "MINIMAL":
-            message.pop("plaintextBody")
-            message.pop("attachmentIds")
+            message.pop("plaintextBody", None)
+            message.pop("attachmentIds", None)
         return message
 
     def _send_message(self, args: dict[str, Any]) -> dict[str, Any]:

@@ -134,6 +134,8 @@ export type ScheduleClient = Pick<
   | "scheduled"
   | "cancelScheduled"
   | "brief"
+  | "draftReplies"
+  | "setDraftReplies"
   | "events"
   | "watches"
   | "checkWatch"

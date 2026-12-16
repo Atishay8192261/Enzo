@@ -40,6 +40,7 @@ TEMPORARY_NEVER = frozenset(
         "watch",
         "enable_watch",
         "set_daily_brief",
+        "set_draft_replies",
         "keep_in_library",
     }
 )
