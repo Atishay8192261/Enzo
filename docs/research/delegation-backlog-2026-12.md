@@ -94,7 +94,7 @@ Effort:
 | ID | Feature | Pri | Effort | Area | Needs Atishay? |
 | -- | ------- | --- | ------ | ---- | -------------- |
 | EZ-01 | Add your own MCP servers (connectors you choose) (**done**, ADR 0062) | P1 | L | server + apps | No |
-| EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) | P1 | M | server CLI | No |
+| EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) (**done**, ADR 0068) | P1 | M | server CLI | No |
 | EZ-03 | Export a chat as Markdown (`/export`, web download) (**done**, ADR 0069) | P1 | S | server + apps | No |
 | EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
 | EZ-05 | Quiet hours: notices wait in the Feed overnight (**done**, ADR 0071) | P1 | M | server + apps | No |
@@ -106,7 +106,7 @@ Effort:
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects (**done**, ADR 0041 #6) | P2 | S | server | No |
 | EZ-12 | Context meter and `/context` (**done**, ADR 0024 #16) | P2 | S | server + apps | No |
 | EZ-13 | `/fork`: continue a chat in a new one from a chosen message (**done**, ADR 0063) | P2 | M | server + apps | No |
-| EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves | P2 | M | server CLI | No |
+| EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves (**done**, ADR 0075) | P2 | M | server CLI | No |
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | Declined | — | brain | Decided 2026-12-14 |
 | EZ-16 | Recordings to notes: transcript, summary, action items (**done**, ADR 0078) | P2 | M | voice + documents | No |
 | EZ-17 | Draft replies ahead (Gmail drafts, never sent) | P3 | M | brief + connectors | Yes: on by default? |
