@@ -148,10 +148,16 @@ class UserConnectors:
         if not self.servers.remove(name):
             return False  # never one of Enzo's own: their tools stay
         self._bump(name)
-        self._registry.replace_group(name, [])
+        self._drop_tools(name)
         for kept in (self._live, self._tools, self._failed):
             kept.pop(name, None)
         return True
+
+    def _drop_tools(self, name: str) -> None:
+        """Take its tools out of the offer. A server saved under a name Enzo took since never
+        had tools installed, and that group is Enzo's own now (its Maps tools): leave it."""
+        if name not in self.servers.reserved:
+            self._registry.replace_group(name, [])
 
     def _bump(self, name: str) -> None:
         self._generation[name] = self._generation.get(name, 0) + 1
@@ -205,7 +211,7 @@ class UserConnectors:
         log.info("custom.listed", extra={"server": name, "count": len(tools)})
 
     def _fail(self, name: str, why: str) -> None:
-        self._registry.replace_group(name, [])
+        self._drop_tools(name)
         self._live.pop(name, None)
         self._tools.pop(name, None)
         self._failed[name] = why

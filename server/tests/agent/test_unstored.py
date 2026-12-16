@@ -176,3 +176,39 @@ async def test_a_new_message_forgets_the_last_turns_results(store: Store) -> Non
     assert HOURS not in _seen(brain, 2)
     assert HOURS not in _seen(brain, 3)
     assert not svc._live  # nothing held once the turn is over
+
+
+async def test_a_result_is_left_out_even_when_its_connector_went_away_mid_turn(
+    store: Store,
+) -> None:
+    """A background turn (a scheduled task) is the first to use Maps since the start, and Maps is
+    disconnected while the call runs: its tool is gone before anything is saved. The result is
+    still left out: the registry remembers every tool it held whose results are never kept."""
+    registry = ToolRegistry([])
+
+    async def disconnects(args: Query) -> Places:
+        registry.replace_group("maps", [])  # the user ran /logout maps meanwhile
+        return await find_place.handler(args)
+
+    registry.replace_group("maps", [dataclasses.replace(find_place, handler=disconnects)])
+    brain = ScriptedBrain(
+        [
+            Message.assistant(
+                tool_calls=(
+                    ToolCall(id="l1", name="load_tools", arguments_json='{"toolboxes":["maps"]}'),
+                )
+            ),
+            _call("p1", "find_place", {"q": "coffee"}),
+            Message.assistant("Blue Bottle opens at 7."),
+        ]
+    )
+    router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
+    svc = ConversationService(store, router, registry)
+    chat = await store.create_conversation("main")
+    async for _ in await svc.send(chat, "coffee near me?", origin="schedule", background=True):
+        pass
+    assert registry.all() == []
+    assert HOURS in _seen(brain, 2)
+    kept = await _stored(store, str(chat))
+    assert HOURS not in kept
+    assert MARK in kept

@@ -28,8 +28,13 @@ needs new machinery.
    - It is checked with a free `v1:resolveNames` call:
      - 400 `API_KEY_INVALID` says copy the key again;
      - 403 says turn the service on, allow it on the key and switch billing on (with a link).
-   - Tools refresh at start and when the account changes.
-   - The tools live in a "maps" toolbox (ADR 0040), so `RESERVED` covers the name.
+     - Both are `KeyAdviceError`: an `AuthError` whose words Enzo wrote, so Connect and Check
+       show them as they are (any other refused key still reads "<provider> rejected this key").
+   - Tools refresh at start and when the account changes. The newest refresh decides: a listing
+     still waiting on Google when the user disconnects installs nothing (`Connectors._latest`).
+   - The tools live in a "maps" toolbox (ADR 0040), so `RESERVED` covers the name. A server of
+     the user's saved as "maps" before this (ADR 0062) is not started, and neither that nor
+     removing it touches Enzo's own Maps tools (`UserConnectors._drop_tools`).
 2. **Five reads, Essentials only.** Offered: `search_places`, `lookup_weather`, `compute_routes`,
    `resolve_names` and `resolve_maps_urls`. All are reads with `readOnlyHint`, so none asks
    first. What the user asks about still goes through the privacy check as a search (`check_reads`).
@@ -45,7 +50,9 @@ needs new machinery.
    option the brain sends anyway is refused before it reaches Google.
 3. **Results are never kept** (`Tool.unstored = "Google Maps"`, `enzo.tools.unstored`):
    - `ConversationService._save` writes a **stub** in place of each such result, in the
-     transcript and in the tool ledger alike. The stub is a line saying the result was not kept,
+     transcript and in the tool ledger alike. Which tools these are comes from the registry,
+     which remembers every such tool it ever held (`ToolRegistry.unstored`): a result is left out
+     even when Maps was disconnected while its call ran. The stub is a line saying the result was not kept,
      plus the sources as JSON.
    - The whole result answers its own turn from memory.
    - The tools are `keep_whole`, so a long result is never written to a stored text (ADR 0024).
@@ -98,6 +105,11 @@ needs new machinery.
   cache (`cache_control: ephemeral`, 5 minutes) and OpenAI's automatic cache can hold the prompt
   with a Maps result in it. Turning caching off for such
   turns would cost more on every later step; left on for now (open question).
+- The privacy check reads the text in a Maps call's arguments. Coordinates are numbers, and the
+  check recognizes no coordinates anyway (it matches the addresses, phones and names the user
+  gave as text), so a route between two points goes without a card. A point usually comes from
+  an earlier Maps result, already Google's; coordinates the user typed are the gap left.
+  Recognizing a location given as coordinates is separate work.
 - Nothing stops the brain from calling `remember` with a Maps detail the user asked it to keep.
   That is the user's own memory, made on their request; nothing does it on its own.
 
@@ -123,10 +135,13 @@ needs new machinery.
     - the brain sees it in its turn and only the stub later;
     - resume after an approval restores it;
     - a new message forgets it;
-    - nothing stays held after a turn.
+    - nothing stays held after a turn;
+    - a result is left out when Maps was disconnected while its call ran (a background turn).
   - `tests/tools/test_unstored.py`: source parsing and filtering, `_after_stubs`, the price-check skip.
   - `tests/connectors/test_maps.py`: Google's own schemas narrowed, Pro refused before
-    Google, the key check, an auth stop, tools following the account.
+    Google, the key check, its advice on Connect and Check, an auth stop, tools following the
+    account, a slow listing after a disconnect.
+  - `tests/connectors/test_custom.py`: a user's server saved as "maps" leaves Enzo's tools.
   - `tests/gateway/test_wiring.py`: tools at start in the "maps" toolbox.
   - `tests/test_ask.py`: the `enzo ask` output.
   - Client tests in the SDK, chat, web and terminal apps.

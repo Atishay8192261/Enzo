@@ -45,6 +45,11 @@ class AuthError(BrainError):
     kind = "auth"
 
 
+class KeyAdviceError(AuthError):
+    """A refused key whose message Enzo wrote itself (never the provider's words, never the key):
+    safe to show, and it says what to do (ADR 0080)."""
+
+
 class BadRequestError(BrainError):
     kind = "bad_request"
 
