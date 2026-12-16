@@ -30,8 +30,9 @@ own character, and the two stay separate.
    Each preset is a short paragraph in `enzo.persona` (`PRESETS`). Its tests pin the shape, not the
    wording.
 2. **A name the user picks.** The default is "Enzo". A name is 1 to 24 characters: letters (any
-   script), digits, spaces, `-`, `'` and `.`. It has no line breaks, so it cannot carry an
-   instruction into the prompt. The brain is told that its name is the chosen one and that it
+   script, with their combining marks, so रेखा works), digits, spaces, `-`, `'` and `.`. It is
+   normalized to NFC first, so a name typed with a separate accent is the same name. It has no
+   line breaks, so it cannot carry an instruction into the prompt. The brain is told that its name is the chosen one and that it
    runs on Enzo, built by Atishay Jain, so "what are you?" stays honest (spec §0). The system
    prompt's identity line allows a name the user gave, so the two never conflict.
 

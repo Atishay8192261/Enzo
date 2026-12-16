@@ -77,7 +77,8 @@ _I = re.IGNORECASE
 
 _KIN = (
     r"wife|husband|partner|spouse|son|daughter|kids?|child|children|baby|mom|mum|mother|dad|"
-    r"father|parents?|brother|sister|siblings?|grandma|grandmother|grandpa|grandfather|aunt|"
+    r"father|parents?|brother|sister|siblings?|grandma|grandmother|granny|nana|grandpa|"
+    r"grandfather|grandad|granddad|gramps|aunt|auntie|aunty|"
     r"uncle|cousin|niece|nephew|fianc[eé]e?|girlfriend|boyfriend|friend|boss|colleague|"
     r"coworker|co-worker|roommate|flatmate|neighbou?r|doctor|therapist"
 )

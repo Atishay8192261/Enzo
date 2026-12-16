@@ -1,5 +1,7 @@
 """Private details in outgoing text (spec §12.5, ADR 0029): what counts depends on how it leaves."""
 
+import pytest
+
 from enzo.privacy.check import card_lines
 from enzo.privacy.detect import (
     Finding,
@@ -147,6 +149,14 @@ def test_people_the_user_named_in_their_own_words() -> None:
     assert people_in(["Wife Sara is pregnant"]) == []  # a message says "my"
     assert people_in(["Wife Sara is pregnant"], loose=True) == [Person("Sara", "wife")]
     assert found("Please tell my sister Priya.") == [("people", "Priya")]
+
+
+@pytest.mark.parametrize(
+    "kin", ["grandad", "granddad", "gramps", "granny", "nana", "auntie", "aunty"]
+)
+def test_other_words_for_family_still_name_a_person(kin: str) -> None:
+    # The people list knows these words (enzo.people.names); the check must too.
+    assert found(f"Ask my {kin} Ivor about it") == [("people", "Ivor")]
 
 
 def test_which_memory_abouts_name_a_person() -> None:

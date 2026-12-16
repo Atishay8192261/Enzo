@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,9 +31,10 @@ DEFAULT_PRESET = "friend"
 #: The user's own words: a character, not an essay (it costs every message).
 MAX_PERSONA_CHARS = 2000
 MAX_NAME_CHARS = 24
-#: Letters of any script and digits, with spaces, dots, hyphens and apostrophes between: no line
-#: break, colon or bracket, so a name cannot carry an instruction into the prompt.
-_NAME = re.compile(r"[^\W_](?:[^\W_]|[ .'-])*")
+#: Letters of any script and digits (a letter's combining marks with it: रेखा), with spaces, dots,
+#: hyphens and apostrophes between: no line break, colon or bracket, so a name cannot carry an
+#: instruction into the prompt. Matched on each character's kind: letter, mark or separator.
+_NAME = re.compile(r"am*(?:am*|s)*")
 _OPEN, _CLOSE = "<persona>\n", "\n</persona>"
 _WRITE_FIRST = "Write it first: /persona edit, or Look → Persona on the web"
 
@@ -114,21 +116,24 @@ class Persona:
             except PersonaError as exc:
                 problems.append(str(exc))
         if "preset" in raw:
-            if raw["preset"] in PRESETS:
-                preset = raw["preset"]
+            saved = raw["preset"]
+            if isinstance(saved, str) and saved in PRESETS:
+                preset = saved
             else:
-                problems.append(f"Unknown preset {raw['preset']!r} in {self.path.name}")
+                problems.append(f"Unknown preset {saved!r} in {self.path.name}")
         if preset == "own" and (why := self._words_problem()):
             problems.append(why)
         return PersonaChoice(name, preset, "; ".join(problems) or None)
 
     def choose(self, *, name: str, preset: str) -> PersonaChoice:
-        """Save the name ("" for Enzo) and the preset. Own words must be written first."""
+        """Save the name ("" for Enzo) and the preset. Own words must be written before they are
+        chosen; a rename keeps them chosen even while they are cleared (the friend speaks)."""
         clean = _name(name) if name.strip() else DEFAULT_NAME
         if preset not in PRESETS:
             msg = f"Unknown preset {preset!r}; choose one of {', '.join(PRESETS)}"
             raise PersonaError(msg)
-        if preset == "own" and (why := self._words_problem()):
+        newly_own = preset == "own" and self.choice().preset != "own"
+        if newly_own and (why := self._words_problem()):
             raise PersonaError(why)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -190,11 +195,26 @@ def persona_in(messages: Iterable[Message]) -> str:
 
 
 def _name(value: object) -> str:
-    name = " ".join(value.split()) if isinstance(value, str) and "\n" not in value else ""
-    if not name or len(name) > MAX_NAME_CHARS or not _NAME.fullmatch(name):
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    name = " ".join(text.split()) if "\n" not in text else ""
+    if not name or len(name) > MAX_NAME_CHARS or not _NAME.fullmatch(_kinds(name)):
         msg = (
             f"That name can't be used: up to {MAX_NAME_CHARS} letters or digits, with spaces, "
             "dots, hyphens or apostrophes between"
         )
         raise PersonaError(msg)
     return name
+
+
+def _kinds(name: str) -> str:
+    """Each character as a (letter or digit), m (combining mark), s (separator) or x."""
+    return "".join(
+        "a"
+        if c.isalnum()
+        else "m"
+        if unicodedata.category(c).startswith("M")
+        else "s"
+        if c in " .'-"
+        else "x"
+        for c in name
+    )
