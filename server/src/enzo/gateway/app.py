@@ -71,6 +71,7 @@ from enzo.gateway.note_folders import note_routes
 from enzo.gateway.origin import SameSiteOnly
 from enzo.gateway.people import people_routes
 from enzo.gateway.persona import persona_routes
+from enzo.gateway.phone import phone_routes
 from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
@@ -98,6 +99,7 @@ from enzo.notes.tools import notes_tools
 from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
 from enzo.persona import Persona
+from enzo.phone import Phone, kind_of
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
 from enzo.recordings import recording_tools
@@ -257,6 +259,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
     app.include_router(quiet_routes(auth))
+    app.include_router(phone_routes(auth))
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
@@ -280,11 +283,14 @@ async def _running(
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
     memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index)
-    # Reminders and reports: a desktop notification.
+    # Reminders and reports: a desktop notification, and a ping on the phone that says only
+    # what kind of thing it is, once the user turned that on (ADR 0083).
     notify = here = desktop if cfg.notify else silent
-    runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
+    app.state.phone = phone = Phone(cfg.config_dir, acct.vault, http)
+    reminders = phone.alongside(notify, lambda _title: "reminder")
+    runner = Runner(schedule, Bus(), notify=reminders, on_idle=on_idle)
     # Reports Enzo makes on its own wait out the user's quiet hours; reminders do not.
-    reports = _quiet(app, cfg, store, runner, notify)
+    reports = _quiet(app, cfg, store, runner, phone.alongside(notify, kind_of))
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
     # a browser or desktop task is a notification on this computer only (#87).

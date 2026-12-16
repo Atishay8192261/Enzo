@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { apply, load } from "./appearance.ts";
+import { registerInstall } from "./install.ts";
 import "./themes.css";
 import "./App.css";
 
@@ -16,3 +17,6 @@ createRoot(root).render(
     <App client={new GatewayClient({ baseUrl: "/api" })} />
   </StrictMode>,
 );
+
+// Installable on a phone's home screen (ADR 0083); never in development, where Vite serves.
+if (import.meta.env.PROD) void registerInstall();

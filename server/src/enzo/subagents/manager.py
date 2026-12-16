@@ -33,7 +33,7 @@ from enzo.agent.service import (
 from enzo.brain import ToolResult
 from enzo.context import request_var, timezone_var, turn_var
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
 from enzo.subagents.store import Closed, Helper, HelperStore, NoticeKind
 from enzo.tools.fence import fence
@@ -606,7 +606,7 @@ class Subagents:
             await self.store.notice(helper, kind, words)
             self._publish(helper, kind, words)
             if notify:
-                await self._notify("Enzo: helper", words)
+                await self._notify(WAITING_TITLE if kind == "waiting" else "Enzo: helper", words)
         else:
             self._publish(helper, kind)
         await self._tell(helper, kind, detail)

@@ -1,6 +1,6 @@
 import type { FeedItem } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
-import { feedPlace, feedText, unreadWords } from "./feed.ts";
+import { feedPlace, feedText, phoneWords, unreadWords } from "./feed.ts";
 
 const reminder: FeedItem = {
   kind: "reminder",
@@ -48,5 +48,24 @@ describe("the feed (spec §10.1)", () => {
     expect(feedPlace({ ...reminder, chat_title: null })).toBe("in “Untitled chat”");
     expect(unreadWords(3)).toBe("3 new");
     expect(unreadWords(0)).toBeNull();
+  });
+});
+
+describe("phone pings (ADR 0083)", () => {
+  it("says how to subscribe while on, and how to turn them on while off", () => {
+    const off = phoneWords({ on: false, server: "https://ntfy.sh", topic: null, subscribe: null });
+    expect(off).toContain("Phone pings are off. /phone on");
+    const on = phoneWords({
+      on: true,
+      server: "https://ntfy.sh",
+      topic: "t0p1c",
+      subscribe: "https://ntfy.sh/t0p1c",
+    });
+    expect(on.split("\n")).toEqual([
+      "Phone pings are on, through https://ntfy.sh.",
+      "On your phone: install the ntfy app and subscribe to this topic (keep it secret: anyone with it can read the pings): t0p1c",
+      "Or open https://ntfy.sh/t0p1c",
+      "A ping says only “Enzo has a reminder”, “An approval is waiting” or “Enzo has an update”: open Enzo to see what. /phone test sends one now; /phone off stops them.",
+    ]);
   });
 });

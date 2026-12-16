@@ -118,6 +118,8 @@ class Rig:
     helpers: Subagents
     bus: RecordingBus
     notified: list[str] = field(default_factory=list)
+    #: The notifications' titles, in the same order (set in code, ADR 0083).
+    titles: list[str] = field(default_factory=list)
 
     async def until(self, ok: Callable[[], object], limit_s: float = 5.0) -> None:
         """Wait (with real time: background turns must run) until ``ok()`` is truthy."""
@@ -155,9 +157,11 @@ def rig(
     )
     bus = RecordingBus()
     notified: list[str] = []
+    titles: list[str] = []
 
-    async def notify(_title: str, body: str) -> bool:
+    async def notify(title: str, body: str) -> bool:
         notified.append(body)
+        titles.append(title)
         return True
 
     helpers = Subagents(
@@ -172,7 +176,7 @@ def rig(
     for x in subagent_tools(helpers):
         svc.registry.register(x)
     posted.clear()
-    made = Rig(store, brain, svc, helpers, bus, notified)
+    made = Rig(store, brain, svc, helpers, bus, notified, titles)
     RIGS.append(made)
     return made
 

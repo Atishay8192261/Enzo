@@ -281,6 +281,10 @@ function client(overrides: Partial<Client> = {}): Client {
     quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
     setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
     quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    phone: vi.fn(async () => PHONE_OFF),
+    phoneOn: vi.fn(async () => PHONE_OFF),
+    phoneOff: vi.fn(async () => PHONE_OFF),
+    phoneTest: vi.fn(async () => false),
     setMediaLimit: vi.fn(none),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({
@@ -1254,6 +1258,44 @@ describe("quiet hours in the web app (ADR 0071)", () => {
     fireEvent.click(within(quiet).getByRole("button", { name: "Turn off" }));
     await within(quiet).findByText(/^No quiet hours/);
     expect(quietOff).toHaveBeenCalled();
+  });
+});
+
+const PHONE_OFF = { on: false, server: "https://ntfy.sh", topic: null, subscribe: null };
+
+describe("phone pings in the web app (ADR 0083)", () => {
+  it("turns pings on with the topic to subscribe to, tests them, refuses a bad server and turns them off", async () => {
+    const phoneOn = vi.fn(async (server?: string) => {
+      if (server?.startsWith("http://"))
+        throw new Error("HTTP 422: An ntfy server is an https:// address.");
+      const at = server ?? "https://ntfy.sh";
+      return { on: true, server: at, topic: "t0p1c", subscribe: `${at}/t0p1c` };
+    });
+    const phoneTest = vi.fn(async () => true);
+    const phoneOff = vi.fn(async () => PHONE_OFF);
+    const panel = await openSettings(
+      client({ phone: vi.fn(async () => PHONE_OFF), phoneOn, phoneTest, phoneOff }),
+      "Phone",
+    );
+    const phone = within(panel).getByRole("region", { name: "Phone" });
+    expect(within(phone).queryByText("t0p1c")).toBeNull();
+    fireEvent.click(await within(phone).findByRole("button", { name: "Turn on" }));
+    await within(phone).findByText("t0p1c");
+    expect(phoneOn).toHaveBeenCalledWith(undefined);
+    const link = within(phone).getByRole("link", { name: "Open the subscribe link" });
+    expect(link.getAttribute("href")).toBe("https://ntfy.sh/t0p1c");
+    fireEvent.click(within(phone).getByRole("button", { name: "Send a test ping" }));
+    await within(phone).findByText(/^Test ping sent/);
+    const server = within(phone).getByLabelText("Your own ntfy server (optional)");
+    fireEvent.change(server, { target: { value: "http://ntfy.example.com" } });
+    fireEvent.click(within(phone).getByRole("button", { name: "Save" }));
+    expect((await within(phone).findByRole("alert")).textContent).toBe(
+      "An ntfy server is an https:// address.",
+    );
+    fireEvent.click(within(phone).getByRole("button", { name: "Turn off" }));
+    await within(phone).findByRole("button", { name: "Turn on" });
+    expect(phoneOff).toHaveBeenCalled();
+    expect(within(phone).queryByText("t0p1c")).toBeNull();
   });
 });
 

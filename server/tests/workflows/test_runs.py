@@ -15,6 +15,7 @@ from enzo.agent.loop import TurnDone
 from enzo.brain import Message
 from enzo.context import conversation_var
 from enzo.schedule import FinishedTasks, Schedule
+from enzo.schedule.notify import WAITING_TITLE
 from enzo.schedule.tasks import TaskRunner
 from enzo.store.repository import Store
 from enzo.subagents import HelperRefusedError
@@ -101,6 +102,7 @@ async def test_a_run_goes_step_by_step_and_records_each_steps_input_output_and_a
     assert await f.rig.helpers.store.notices(chat) == []
     assert f.rig.notified == []  # no desktop notice per step
     assert f.notified == ["Page sweep: A is the one to buy: $40 and in stock."]
+    assert f.titles == ["Enzo: workflow"]
     events = [e.data for e in f.rig.bus.published if e.kind == "workflow"]
     assert [e["status"] for e in events] == ["started", "done"]
     assert events[-1]["conversation_id"] == str(chat)
@@ -291,6 +293,7 @@ async def test_a_gated_action_in_a_step_waits_for_the_user_in_that_steps_chat(
     assert waiting.text == words
     assert waiting.step_id == row.id  # the line names the step whose card it is about
     assert f.notified == [words]
+    assert f.titles == [WAITING_TITLE]  # a phone ping says only "An approval is waiting"
     (card,) = await f.rig.service.pending_approvals(helper.chat_id)
     await store.decide(helper.chat_id, card.id, approved=True)
     held = f.rig.brain.hold("POST-IT", 2)

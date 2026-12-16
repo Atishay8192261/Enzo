@@ -1001,6 +1001,17 @@ export interface Spend {
   cached_input_tokens: number;
 }
 
+/** Phone pings (ADR 0083): the phone hears that Enzo has something, never what. */
+export interface PhonePings {
+  on: boolean;
+  /** "https://ntfy.sh", or the user's own ntfy server. */
+  server: string;
+  /** The secret topic to subscribe to in the ntfy app; null while off. */
+  topic: string | null;
+  /** The subscribe link (server and topic); null while off. */
+  subscribe: string | null;
+}
+
 /** What Enzo spent on models across every chat, in the user's time zone. */
 /** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
@@ -1789,6 +1800,28 @@ export class GatewayClient {
 
   /** What Enzo spent on models across every chat over `days` days (spec §13); days end at
    * midnight in `zone`. */
+  /** Phone pings through ntfy (ADR 0083): whether they are on, and the topic to subscribe to. */
+  phone(): Promise<PhonePings> {
+    return this.#json("GET", "/phone") as Promise<PhonePings>;
+  }
+
+  /** Turn phone pings on, with the user's own ntfy server or the one set before; a server that
+   * is not https:// (or this computer) is refused (422) with a reason. */
+  phoneOn(server?: string): Promise<PhonePings> {
+    return this.#json("PUT", "/phone", server ? { server } : {}) as Promise<PhonePings>;
+  }
+
+  /** Turn phone pings off: the topic is forgotten. */
+  phoneOff(): Promise<PhonePings> {
+    return this.#json("DELETE", "/phone") as Promise<PhonePings>;
+  }
+
+  /** Send "Enzo test ping" to the phone. */
+  async phoneTest(): Promise<boolean> {
+    const body = (await this.#json("POST", "/phone/test")) as { sent: boolean };
+    return body.sent;
+  }
+
   /** Quiet hours (ADR 0071). */
   quiet(): Promise<QuietHours> {
     return this.#json("GET", "/quiet") as Promise<QuietHours>;

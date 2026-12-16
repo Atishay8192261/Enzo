@@ -190,6 +190,25 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
     setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
     quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    phone: vi.fn(async () => ({
+      on: false,
+      server: "https://ntfy.sh",
+      topic: null,
+      subscribe: null,
+    })),
+    phoneOn: vi.fn(async () => ({
+      on: false,
+      server: "https://ntfy.sh",
+      topic: null,
+      subscribe: null,
+    })),
+    phoneOff: vi.fn(async () => ({
+      on: false,
+      server: "https://ntfy.sh",
+      topic: null,
+      subscribe: null,
+    })),
+    phoneTest: vi.fn(async () => false),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({

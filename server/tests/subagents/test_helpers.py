@@ -14,6 +14,7 @@ import pytest
 from enzo.agent.loop import TurnDone
 from enzo.agent.service import TurnMeta
 from enzo.brain import Message
+from enzo.schedule.notify import WAITING_TITLE
 from enzo.store.repository import Store
 from enzo.subagents import Helper
 from enzo.subagents.manager import reports_note
@@ -109,6 +110,7 @@ async def test_long_work_goes_to_a_helper_the_chat_stays_free_and_the_report_com
     assert [e["words"] for e in r.bus.helper("done")] == [words]
     assert r.bus.helper("done")[0]["conversation_id"] == str(chat)
     assert r.notified == [words]
+    assert r.titles == ["Enzo: helper"]
     assert t.ran == [("step", "laptop A")]
 
 
@@ -401,6 +403,7 @@ async def test_a_gated_step_in_a_helper_waits_for_the_user_and_says_which_helper
     )
     assert [n.text for n in await r.helpers.store.notices(chat)] == [words]
     assert r.notified == [words]
+    assert r.titles == [WAITING_TITLE]  # a phone ping says only "An approval is waiting"
     assert r.bus.helper("waiting")[0]["chat_id"] == str(helper.chat_id)
     assert r.brain.asked[MAIN] == 2  # nothing is reviewed while it waits
     (card,) = await r.service.pending_approvals(helper.chat_id)

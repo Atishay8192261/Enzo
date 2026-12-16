@@ -57,6 +57,7 @@ CONFIG_PARTS = (
     "persona.json",
     "persona.md",
     "feed.json",
+    "phone.json",
     "mcp-servers.json",
 )
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
