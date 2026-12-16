@@ -811,8 +811,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`persona.md`), and a name the user picks (product signs keep "Enzo"); it rides in the developer message before About
   you and never lifts approvals. A face shows Enzo's mood (idle, thinking, acting, waiting, away) in the web top bar and
   the terminal header. `/persona`, web Look → Persona, `/persona` endpoints; both files in backups.
-- [ ] Next (decision 2026-12-03, "credible features like Muse"): other "thoughtful features" wait for Atishay;
-  Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
+- [ ] Next (Atishay 2026-12-16): EZ-17 draft replies ahead, off by default; then EZ-20 phone pings that carry no
+  private text ("Enzo has a reminder") plus an installable web app. Claude context editing (#92) was measured and is
+  not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
   test (glows too); web Look panel.

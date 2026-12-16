@@ -176,7 +176,8 @@ SCENARIOS = {
 #: Tokens in, summed over every brain call: (before, after), as measured on 2026-12-03 (#92).
 #: After must stay at or under these; before is checked to show the comparison still measures.
 #: Claude's desktop task saves least: its thinking binds every earlier view within a turn, so
-#: views go only once the turn ends (server-side context editing would be the next step).
+#: views go only once the turn ends. Server-side context editing was measured and is not used: with
+#: prompt caching it costs more than it saves (ADR 0024 #15).
 PINNED = {
     ("compare 3 pages", "openai"): (123_713, 99_041),
     ("desktop, 10 steps", "openai"): (459_886, 241_156),
