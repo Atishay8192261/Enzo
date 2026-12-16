@@ -47,8 +47,14 @@ class AboutText:
 
 
 class About:
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self, path: Path, *, limit: int = MAX_ABOUT_CHARS, label: str = "About you"
+    ) -> None:
         self.path = path
+        #: The longest text kept, and what the user calls it in a reason (the persona's own
+        #: words reuse this file handling, ADR 0081).
+        self.limit = limit
+        self.label = label
 
     def read(self) -> AboutText:
         try:
@@ -58,7 +64,7 @@ class About:
         except OSError as exc:  # optional: a file Enzo cannot read is skipped, never a failed turn
             return AboutText(text="", seen=None, problem=_unreadable(self.path, exc))
         text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
-        return AboutText(text=text, seen=_hash(raw), problem=_problem(text))
+        return AboutText(text=text, seen=_hash(raw), problem=self._problem(text))
 
     def note(self) -> str | None:
         """For the developer message: the instructions, or None (none, or not sendable)."""
@@ -79,7 +85,7 @@ class About:
         """Write the user's words, only if the file is still what they saw (``seen``). Empty
         words remove the file."""
         text = text.replace("\r\n", "\n").strip()
-        if problem := _problem(text):
+        if problem := self._problem(text):
             raise AboutError(problem)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".about.", suffix=".md")
@@ -93,14 +99,14 @@ class About:
             raise AboutError(_unreadable(self.path, exc)) from exc
         if now != seen:
             Path(tmp).unlink()
-            msg = "About you changed after you opened it; nothing was saved"
+            msg = f"{self.label} changed after you opened it; nothing was saved"
             raise AboutChangedError(msg)
         if text:
             Path(tmp).replace(self.path)
         else:
             Path(tmp).unlink()
             self.path.unlink(missing_ok=True)
-        log.info("about.saved", extra={"chars": len(text)})
+        log.info("about.saved", extra={"chars": len(text), "file": self.path.name})
         return self.read()
 
     def ensure(self) -> Path:
@@ -110,26 +116,31 @@ class About:
             self.path.touch(mode=0o600)
         return self.path
 
+    def _problem(self, text: str) -> str | None:
+        if len(text) > self.limit:
+            return f"{self.label} is {len(text)} characters; keep it under {self.limit}"
+        if reason := secret_reason(text):
+            return f"{self.label} seems to hold a secret ({reason}); secrets belong in the vault"
+        return None
+
 
 def about_in(messages: Iterable[Message]) -> str:
     """The instructions a turn carries (its developer message), not the file as it is now: a
     resumed turn keeps the words it started with, and the privacy check knows the same ones."""
+    return fenced_in(messages, _OPEN, _CLOSE)
+
+
+def fenced_in(messages: Iterable[Message], opening: str, closing: str) -> str:
+    """The user's words between ``opening`` and the last ``closing`` in a turn's developer
+    message: their own text may hold the closing marker, and what follows it is still theirs."""
     for m in messages:
         if m.role != "system":
             continue
         for part in m.parts:
-            if isinstance(part, TextPart) and (start := part.text.find(_OPEN)) >= 0:
-                end = part.text.rfind(_CLOSE, start)
-                return part.text[start + len(_OPEN) : end if end >= 0 else None]
+            if isinstance(part, TextPart) and (start := part.text.find(opening)) >= 0:
+                end = part.text.rfind(closing, start)
+                return part.text[start + len(opening) : end if end >= 0 else None]
     return ""
-
-
-def _problem(text: str) -> str | None:
-    if len(text) > MAX_ABOUT_CHARS:
-        return f"About you is {len(text)} characters; keep it under {MAX_ABOUT_CHARS}"
-    if reason := secret_reason(text):
-        return f"About you seems to hold a secret ({reason}); secrets belong in the vault"
-    return None
 
 
 def _unreadable(path: Path, exc: OSError) -> str:

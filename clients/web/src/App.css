@@ -107,6 +107,79 @@ a {
   width: 34px;
   height: 34px;
 }
+/* Enzo's face (ADR 0081): its mood at a glance in the top bar. It blinks only when idle, pulses
+   once when a card waits for the user, and keeps still for those who ask for less motion. */
+.face {
+  display: inline-flex;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
+}
+.face svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.face .head {
+  fill: var(--accent-soft);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.face .eye {
+  fill: currentColor;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.face path,
+.face .mouth-o {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.face.idle .eye {
+  animation: face-blink 6s infinite;
+}
+.face.waiting {
+  color: var(--warn);
+  border-radius: 50%;
+  animation: face-pulse 1.2s ease-out 1;
+}
+.face.away {
+  color: var(--muted);
+}
+@keyframes face-blink {
+  0%,
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+  98% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes face-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 55%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .face .eye,
+  .face.waiting {
+    animation: none;
+  }
+}
+.topbar .who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
 /* A step's mark: a small glass bubble tinted by how the step went (.ok, .failed). */
 .mark {
   display: inline-grid;
@@ -2576,4 +2649,46 @@ button.danger,
 .drawer-close {
   font-size: 16px;
   padding: 4px 10px;
+}
+
+/* Persona (ADR 0081): the name on one row, then one row per character. */
+.persona-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.persona-name .name-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.persona-name .name-field {
+  flex: 1;
+  min-width: 0;
+}
+.persona .presets {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+.persona .preset {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.persona .preset:has(input:checked) {
+  background: var(--accent-soft);
+}
+.persona .preset-blurb {
+  grid-column: 2;
+  color: var(--muted);
 }

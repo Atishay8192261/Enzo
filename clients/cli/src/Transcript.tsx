@@ -1,6 +1,7 @@
 import {
   type ChatItem,
   cardLines,
+  DEFAULT_NAME,
   describeStats,
   fileSize,
   formatClock,
@@ -44,12 +45,13 @@ export function Spinner({ color = COLOR.accent }: { color?: string }) {
 }
 
 /** Enzo's side of a turn starts with its name; what follows hangs under it. */
-export function EnzoHeader() {
+/** The lead above each reply: Enzo, or the name the user gave it (ADR 0081). */
+export function EnzoHeader({ name = DEFAULT_NAME }: { name?: string }) {
   return (
     <box marginTop={1} flexShrink={0}>
       <text>
         <span fg={COLOR.accent}>◆ </span>
-        <strong>enzo</strong>
+        <strong>{name.toLowerCase()}</strong>
       </text>
     </box>
   );

@@ -16,6 +16,7 @@ from enzo.brain.models import Message, TextPart
 from enzo.context import current_conversation
 from enzo.memory import Memory
 from enzo.people import People
+from enzo.persona import persona_in
 from enzo.privacy.detect import (
     LABELS,
     Finding,
@@ -93,8 +94,9 @@ class Discretion:
         facts = await self._memory.all() if self._memory is not None else []
         rules = await self.rules.applying(current_conversation())
         said = list(user_words(history))
-        # About you as this turn carries it (ADR 0061): the user's own words, private like a chat.
-        said += [t for t in (about_in(history),) if t]
+        # About you and the persona's own words as this turn carries them (ADR 0061, ADR 0081):
+        # the user's own words, private like a chat.
+        said += [t for t in (about_in(history), persona_in(history)) if t]
         people: dict[str, Person] = {}
         for fact in facts:
             if fact.kind == "person" and fact.about and is_name(fact.about):

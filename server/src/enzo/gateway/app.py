@@ -70,6 +70,7 @@ from enzo.gateway.memory import memory_routes
 from enzo.gateway.note_folders import note_routes
 from enzo.gateway.origin import SameSiteOnly
 from enzo.gateway.people import people_routes
+from enzo.gateway.persona import persona_routes
 from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
@@ -96,6 +97,7 @@ from enzo.notes.store import Notes
 from enzo.notes.tools import notes_tools
 from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
+from enzo.persona import Persona
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
 from enzo.recordings import recording_tools
@@ -231,6 +233,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(approval_routes(auth))
     app.include_router(playbook_routes(auth))
     app.include_router(about_routes(auth))
+    app.include_router(persona_routes(auth))
     app.include_router(image_routes(auth))
     app.include_router(media_routes(auth))
     app.include_router(file_routes(auth))
@@ -424,6 +427,7 @@ def _surfaces(
     # The user's own playbooks over the built-in ones, and learning new ones (ADR 0050).
     service.playbooks = playbooks = Playbooks(cfg.config_dir / "skills")
     service.about = About(cfg.config_dir / "about.md")
+    service.persona = Persona(cfg.config_dir)  # Enzo's character and name (ADR 0081)
     playbooks.refresh(service.registry)
     # Things to do some day: the user's own, and Enzo's suggestions with why (ADR 0059).
     service.ideas = ideas = Ideas(store.engine)

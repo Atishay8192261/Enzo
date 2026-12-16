@@ -67,6 +67,7 @@ from enzo.memory import Fact, FileEdits, Memory
 from enzo.people import FileEdits as PeopleEdits
 from enzo.people import People, Person, Tracked, tracked_note
 from enzo.people.recall import SHARE, people_edits_note, people_note
+from enzo.persona import Persona
 from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
 from enzo.semantic import SemanticIndex
@@ -244,6 +245,8 @@ class ConversationService:
         self.ideas: Ideas | None = None
         #: The user's standing instructions (ADR 0061); set by the gateway.
         self.about: About | None = None
+        #: Enzo's character and the name the user gave it (ADR 0081); set by the gateway.
+        self.persona: Persona | None = None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.
@@ -273,9 +276,12 @@ class ConversationService:
         self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
 
     def _developer_now(self) -> str | None:
-        """Facts about this install, then the user's standing instructions, as they read now
-        (ADR 0061): the same bytes on every call until the user changes them."""
-        parts = [p for p in (self._developer, self.about.note() if self.about else None) if p]
+        """Facts about this install, Enzo's persona (ADR 0081), then the user's standing
+        instructions (ADR 0061), as they read now: the same bytes on every call until the user
+        changes them. About you comes last, so it wins on style."""
+        persona = self.persona.note() if self.persona else None
+        about = self.about.note() if self.about else None
+        parts = [p for p in (self._developer, persona, about) if p]
         return "\n\n".join(parts) or None
 
     def add_hook(self, hook: TurnHooks) -> None:

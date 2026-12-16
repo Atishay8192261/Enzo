@@ -115,7 +115,7 @@ describe("the main chat in the terminal (spec §10.2, ADR 0059)", () => {
 
     await enter(s, "/main");
     await until(s, "Your main chat: one long-running chat for everything.");
-    await until(s, "◆ ENZO  │  Main chat");
+    await until(s, "(•‿•) ENZO  │  Main chat");
     expect(conversation).toHaveBeenCalledWith("main-chat");
     await enter(s, "/pin");
     await until(s, "This is now your main chat");

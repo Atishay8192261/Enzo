@@ -14,6 +14,7 @@ import type {
   ImportClient,
   LibraryClient,
   MediaClient,
+  PersonaClient,
   PlaybooksClient,
   ProjectsClient,
   QuietClient,
@@ -45,6 +46,7 @@ import { Goals } from "./Goals.tsx";
 import { FrontPage, type HomeClient } from "./Home.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { personaOf } from "./persona.testing.ts";
 import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
@@ -83,6 +85,7 @@ type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  PersonaClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
@@ -288,6 +291,12 @@ function client(overrides: Partial<Client> = {}): Client {
     })),
     saveAbout: vi.fn(),
     openAbout: vi.fn(),
+    persona: vi.fn(async () => personaOf()),
+    choosePersona: vi.fn(async (name: string, preset: string) =>
+      personaOf(name.trim() || "Enzo", preset),
+    ),
+    savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
+    openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
     connectors: vi.fn(async () => []),
     checkConnector: vi.fn(),
     addConnector: vi.fn(),
