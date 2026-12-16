@@ -31,9 +31,10 @@ class PersonaOut(BaseModel):
 class PersonaEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    #: Empty: Enzo.
-    name: str = Field(max_length=4 * MAX_NAME_CHARS)
-    preset: str = Field(max_length=32)
+    #: Left out: unchanged, so a rename never picks the character again, nor a pick renames.
+    #: An empty name: Enzo.
+    name: str | None = Field(default=None, max_length=4 * MAX_NAME_CHARS)
+    preset: str | None = Field(default=None, max_length=32)
 
 
 class WordsEdit(BaseModel):

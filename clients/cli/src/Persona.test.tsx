@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { AgentEvent } from "@enzo/sdk";
+import type { AgentEvent, PersonaEdit } from "@enzo/sdk";
 import { done, enter, events, fakeClient, personaOf, screen, until } from "./testing.tsx";
 
 const card: AgentEvent = {
@@ -28,17 +28,17 @@ describe("/persona (ADR 0081)", () => {
 
   it("picks a preset, keeping the name", async () => {
     const persona = mock(async () => personaOf("Jarvis", "friend"));
-    const choosePersona = mock(async (name: string, preset: string) => personaOf(name, preset));
+    const choosePersona = mock(async (edit: PersonaEdit) => personaOf("Jarvis", edit.preset));
     await using s = await screen(fakeClient({ persona, choosePersona }));
     await enter(s, "/persona playful");
     await until(s, "Playful: More wit and personality; the answer still comes first.");
-    expect(choosePersona).toHaveBeenCalledWith("Jarvis", "playful");
+    expect(choosePersona).toHaveBeenCalledWith({ preset: "playful" }); // the name stays
   });
 
   it("renames Enzo, keeping the preset: the header and each reply use the new name", async () => {
     const persona = mock(async () => personaOf("Enzo", "aide"));
-    const choosePersona = mock(async (name: string, preset: string) =>
-      personaOf(name.trim() || "Enzo", preset),
+    const choosePersona = mock(async (edit: PersonaEdit) =>
+      personaOf(edit.name?.trim() || "Enzo", "aide"),
     );
     const client = fakeClient({
       persona,
@@ -48,14 +48,14 @@ describe("/persona (ADR 0081)", () => {
     await using s = await screen(client);
     await enter(s, "/persona name Mr. Jones");
     await until(s, "From your next message, Enzo goes by Mr. Jones.");
-    expect(choosePersona).toHaveBeenCalledWith("Mr. Jones", "aide");
+    expect(choosePersona).toHaveBeenCalledWith({ name: "Mr. Jones" }); // the preset stays
     await enter(s, "hello");
     const frame = await until(s, "At your service.");
     expect(frame).toContain("(•‿•) MR. JONES  │");
     expect(frame).toContain("◆ mr. jones");
     await enter(s, "/persona name");
     await until(s, "Back to Enzo, from your next message.");
-    expect(choosePersona).toHaveBeenLastCalledWith("", "aide");
+    expect(choosePersona).toHaveBeenLastCalledWith({ name: "" });
     await until(s, "(•‿•) ENZO  │");
   });
 

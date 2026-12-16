@@ -97,7 +97,9 @@ own character, and the two stay separate.
    - **Gateway:**
      - `GET /persona` returns the name, the preset, the list of presets, the user's own words with
        `seen`, `problem` and `limit`, and the file location.
-     - `PUT /persona {name, preset}` saves the name and preset.
+     - `PUT /persona {name?, preset?}` saves a new name, a new preset or both; a field left out
+       stays. So a rename never picks the character again, and a pick never renames. Picking
+       `own` always needs usable words; a rename keeps `own` while they are cleared.
      - `PUT /persona/words {text, seen}` saves the user's own words.
      - `POST /persona/open` opens the file in an editor.
      - A bad name or preset gets a 422 with a reason.

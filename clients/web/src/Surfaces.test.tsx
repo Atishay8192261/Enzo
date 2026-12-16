@@ -33,6 +33,7 @@ import type {
   Idea,
   LibraryItem,
   MediaOverview,
+  PersonaEdit,
   Project,
   StoredMessage,
 } from "@enzo/sdk";
@@ -292,8 +293,8 @@ function client(overrides: Partial<Client> = {}): Client {
     saveAbout: vi.fn(),
     openAbout: vi.fn(),
     persona: vi.fn(async () => personaOf()),
-    choosePersona: vi.fn(async (name: string, preset: string) =>
-      personaOf(name.trim() || "Enzo", preset),
+    choosePersona: vi.fn(async (edit: PersonaEdit) =>
+      personaOf(edit.name?.trim() || "Enzo", edit.preset ?? "friend"),
     ),
     savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
     openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),

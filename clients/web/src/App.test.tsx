@@ -31,6 +31,7 @@ import {
   type GatewayEvent,
   type Idea,
   type ImportRow,
+  type PersonaEdit,
   type Playbook,
   type StoredMessage,
 } from "@enzo/sdk";
@@ -207,8 +208,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     openAbout: vi.fn(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
     persona: vi.fn(async () => personaOf()),
-    choosePersona: vi.fn(async (name: string, preset: string) =>
-      personaOf(name.trim() || "Enzo", preset),
+    choosePersona: vi.fn(async (edit: PersonaEdit) =>
+      personaOf(edit.name?.trim() || "Enzo", edit.preset ?? "friend"),
     ),
     savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
     openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
@@ -1910,19 +1911,23 @@ describe("Persona and the face (ADR 0081)", () => {
   });
 
   it("Look picks a preset and renames, keeping the other; the top bar follows", async () => {
-    const choosePersona = vi.fn(async (name: string, preset: string) =>
-      personaOf(name.trim() || "Enzo", preset),
-    );
+    const saved = { name: "Enzo", preset: "friend" };
+    const choosePersona = vi.fn(async (edit: PersonaEdit) => {
+      saved.name = edit.name === undefined ? saved.name : edit.name.trim() || "Enzo";
+      saved.preset = edit.preset ?? saved.preset;
+      return personaOf(saved.name, saved.preset);
+    });
     const { container } = render(<App client={fakeClient({ choosePersona })} />);
     fireEvent.click(await place("Look"));
     const panel = await screen.findByRole("region", { name: "Persona" });
     fireEvent.click(await within(panel).findByRole("radio", { name: /Aide/ }));
     await within(panel).findByText("Aide. From your next message.");
-    expect(choosePersona).toHaveBeenLastCalledWith("Enzo", "aide");
+    expect(choosePersona).toHaveBeenLastCalledWith({ preset: "aide" }); // the name stays
     fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: " Jarvis " } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save name" }));
     await within(panel).findByText("From your next message. Enzo goes by Jarvis.");
-    expect(choosePersona).toHaveBeenLastCalledWith(" Jarvis ", "aide");
+    expect(choosePersona).toHaveBeenLastCalledWith({ name: " Jarvis " }); // the preset stays
+    expect(within(panel).getByRole("radio", { name: /Aide/ })).toHaveProperty("checked", true);
     // The field shows the name as saved.
     expect((within(panel).getByLabelText("Name") as HTMLInputElement).value).toBe("Jarvis");
     await waitFor(() => expect(container.querySelector(".topbar h1")?.textContent).toBe("Jarvis"));
@@ -1930,8 +1935,8 @@ describe("Persona and the face (ADR 0081)", () => {
 
   it("own words are written first, then used", async () => {
     const savePersonaWords = vi.fn(async (text: string) => personaOf("Enzo", "friend", text));
-    const choosePersona = vi.fn(async (name: string, preset: string) =>
-      personaOf(name, preset, "Talk like a ship's cook."),
+    const choosePersona = vi.fn(async (edit: PersonaEdit) =>
+      personaOf("Enzo", edit.preset, "Talk like a ship's cook."),
     );
     render(<App client={fakeClient({ savePersonaWords, choosePersona })} />);
     fireEvent.click(await place("Look"));
@@ -1946,15 +1951,15 @@ describe("Persona and the face (ADR 0081)", () => {
     fireEvent.click(use);
     await within(panel).findByText("Your own words. From your next message.");
     expect(savePersonaWords).toHaveBeenCalledWith("Talk like a ship's cook.", null);
-    expect(choosePersona).toHaveBeenCalledWith("Enzo", "own");
+    expect(choosePersona).toHaveBeenCalledWith({ preset: "own" });
   });
 
   it("saving one field keeps unsaved typing in the other, in either order", async () => {
     const saved = { name: "Enzo", text: "Old words." };
     const persona = vi.fn(async () => personaOf(saved.name, "own", saved.text));
-    const choosePersona = vi.fn(async (name: string, preset: string) => {
-      saved.name = name;
-      return personaOf(name, preset, saved.text);
+    const choosePersona = vi.fn(async (edit: PersonaEdit) => {
+      saved.name = edit.name ?? saved.name;
+      return personaOf(saved.name, "own", saved.text);
     });
     const savePersonaWords = vi.fn(async (text: string) => {
       saved.text = text;
@@ -1984,6 +1989,65 @@ describe("Persona and the face (ADR 0081)", () => {
     await within(ui.panel).findByText("Saved. From your next message.");
     expect(savePersonaWords).toHaveBeenLastCalledWith("Newer words.", "w1");
     expect(ui.nameField.value).toBe("Friday"); // still there to save
+  });
+
+  it("words changed elsewhere are never overwritten by a draft, even after a rename", async () => {
+    const version = (text: string, seen: string, name = "Enzo") => {
+      const p = personaOf(name, "own", text);
+      return { ...p, words: { ...p.words, seen } };
+    };
+    const persona = vi.fn(async () => version("Be brief.", "w1"));
+    // Meanwhile the user saved other words in their editor: the rename returns them.
+    const choosePersona = vi.fn(async (edit: PersonaEdit) =>
+      version("Use formal language.", "w2", edit.name),
+    );
+    const savePersonaWords = vi.fn(async (text: string) => version(text, "w3", "Jarvis"));
+    const open = async () => {
+      fireEvent.click(await place("Look"));
+      const panel = await screen.findByRole("region", { name: "Persona" });
+      const nameField = (await within(panel).findByLabelText("Name")) as HTMLInputElement;
+      const wordsField = within(panel).getByLabelText("Your own words") as HTMLTextAreaElement;
+      return { panel, nameField, wordsField };
+    };
+    const first = render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    let ui = await open();
+    fireEvent.change(ui.wordsField, { target: { value: "Be playful." } });
+    fireEvent.change(ui.nameField, { target: { value: "Jarvis" } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save name" }));
+    await within(ui.panel).findByText("From your next message. Enzo goes by Jarvis.");
+    expect(ui.wordsField.value).toBe("Be playful.");
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await within(ui.panel).findByText("Saved. From your next message.");
+    // The draft's own version goes along, so the gateway refuses it (409) if it is stale.
+    expect(savePersonaWords).toHaveBeenLastCalledWith("Be playful.", "w1");
+    fireEvent.change(ui.wordsField, { target: { value: "Be bold." } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savePersonaWords).toHaveBeenLastCalledWith("Be bold.", "w3"));
+    first.unmount();
+
+    render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    ui = await open();
+    fireEvent.change(ui.nameField, { target: { value: "Jarvis" } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save name" }));
+    await within(ui.panel).findByText("From your next message. Enzo goes by Jarvis.");
+    // Nothing typed in the words: they show the newer ones, with their version.
+    expect(ui.wordsField.value).toBe("Use formal language.");
+    fireEvent.change(ui.wordsField, { target: { value: "Be terse." } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await within(ui.panel).findByText("Saved. From your next message.");
+    expect(savePersonaWords).toHaveBeenLastCalledWith("Be terse.", "w2");
+  });
+
+  it("picking a character shows words saved elsewhere when none are typed", async () => {
+    const persona = vi.fn(async () => personaOf("Enzo", "own", "Be brief."));
+    const choosePersona = vi.fn(async () => personaOf("Enzo", "own", "Use formal language."));
+    render(<App client={fakeClient({ persona, choosePersona })} />);
+    fireEvent.click(await place("Look"));
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    fireEvent.click(await within(panel).findByRole("radio", { name: /Aide/ }));
+    await within(panel).findByText("Aide. From your next message.");
+    const words = within(panel).getByLabelText("Your own words") as HTMLTextAreaElement;
+    expect(words.value).toBe("Use formal language.");
   });
 
   it("says why a change was refused, and what is not used", async () => {

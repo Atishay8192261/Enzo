@@ -17,6 +17,9 @@ export function PersonaPanel({
   const [persona, setPersona] = useState<Persona | null>(null);
   const [name, setName] = useState("");
   const [words, setWords] = useState("");
+  // The saved words the draft started from: a save sends its `seen`, so a newer change made
+  // elsewhere is refused (409), never overwritten.
+  const [base, setBase] = useState<Persona["words"] | null>(null);
   // "own" is picked here before it is saved: the words come first.
   const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +30,7 @@ export function PersonaPanel({
     setPersona(p);
     setName(p.name);
     setWords(p.words.text);
+    setBase(p.words);
   }, []);
   useEffect(() => {
     client
@@ -34,11 +38,18 @@ export function PersonaPanel({
       .then(shown, (e: unknown) => setError(`Couldn't load the persona: ${reasonOf(e)}`));
   }, [client, shown]);
 
-  // A save refreshes only its own field's draft: the other field may hold unsaved typing.
+  // A save refreshes only its own field's draft: the other field may hold unsaved typing. The
+  // words follow a newer save made elsewhere only while they hold no typing of their own.
+  const clean = base !== null && words.trim() === base.text;
+  const follow = (saved: Persona) => {
+    if (!clean) return;
+    setWords(saved.words.text);
+    setBase(saved.words);
+  };
   const act = async (
     run: () => Promise<Persona>,
     said: string,
-    draft: (saved: Persona) => void = () => {},
+    draft: (saved: Persona) => void = follow,
   ) => {
     setBusy(true);
     setError(null);
@@ -58,7 +69,7 @@ export function PersonaPanel({
     }
   };
 
-  if (!persona) {
+  if (!persona || !base) {
     return (
       <section className="settings persona" aria-label="Persona">
         <h2>Persona</h2>
@@ -67,7 +78,7 @@ export function PersonaPanel({
     );
   }
   const own = writing || persona.preset === "own";
-  const changed = words.trim() !== persona.words.text;
+  const changed = !clean;
   const next = "From your next message.";
   return (
     <section className="settings persona" aria-label="Persona">
@@ -83,9 +94,12 @@ export function PersonaPanel({
         onSubmit={(e) => {
           e.preventDefault();
           void act(
-            () => client.choosePersona(name, persona.preset),
+            () => client.choosePersona({ name }),
             name.trim() ? `${next} Enzo goes by ${name.trim()}.` : `${next} Back to Enzo.`,
-            (p) => setName(p.name),
+            (p) => {
+              setName(p.name);
+              follow(p);
+            },
           );
         }}
       >
@@ -118,7 +132,7 @@ export function PersonaPanel({
                   return;
                 }
                 setWriting(false);
-                void act(() => client.choosePersona(persona.name, p.id), `${p.label}. ${next}`);
+                void act(() => client.choosePersona({ preset: p.id }), `${p.label}. ${next}`);
               }}
             />
             <b>{p.label}</b>
@@ -133,16 +147,16 @@ export function PersonaPanel({
             void (async () => {
               const saved = changed
                 ? await act(
-                    () => client.savePersonaWords(words, persona.words.seen),
+                    () => client.savePersonaWords(words, base.seen),
                     `Saved. ${next}`,
-                    (p) => setWords(p.words.text),
+                    (p) => {
+                      setWords(p.words.text);
+                      setBase(p.words);
+                    },
                   )
                 : true;
               if (saved && words.trim() && persona.preset !== "own") {
-                await act(
-                  () => client.choosePersona(persona.name, "own"),
-                  `Your own words. ${next}`,
-                );
+                await act(() => client.choosePersona({ preset: "own" }), `Your own words. ${next}`);
               }
               if (saved) setWriting(false);
             })();
