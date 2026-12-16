@@ -147,10 +147,14 @@ _POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b")
 #: A point in decimal degrees, latitude first: "37.3349, -122.0090", "46.85° N, 121.76° W". At
 #: least two decimals each, so prices ("12.5, 30.0") and versions ("3.12.1") are not points.
 _POINT = re.compile(
-    r"(?<![\d.])([-+]?\d{1,2}\.\d{2,})\s*°?\s*([NS])?(?:\s*[,;/]\s*|\s+)"
+    # Spaces before the separator belong to one part each, so padding is scanned once (#174).
+    r"(?<![\d.])([-+]?\d{1,2}\.\d{2,})(?:\s*°)?(?:\s*([NS]))?(?:\s*[,;/]\s*|\s+)"
     r"([-+]?\d{1,3}\.\d{2,})\s*°?\s*([EW])?(?!\w|\.\d)",
     _I,
 )
+#: A link's encoded comma and typographic minus signs, as plain ones of the same length, so a
+#: point's place in the text stays where it was.
+_PLAIN_POINT = str.maketrans({"\u2212": "-", "\u2013": "-"})
 #: How far, in degrees on each axis, a point may be from one the user typed and still be theirs:
 #: about 110 m of latitude, so a brain that rounds to three decimals still sends their point.
 POINT_SLACK = 0.001
@@ -424,7 +428,8 @@ def coordinates_in(texts: Iterable[str]) -> list[tuple[float, float]]:
 def _points(text: str) -> list[tuple[tuple[float, float], tuple[int, int]]]:
     """Each point the text gives in decimal degrees, and where it is."""
     out: list[tuple[tuple[float, float], tuple[int, int]]] = []
-    for m in _POINT.finditer(text):
+    plain = re.sub("%2C", ",  ", text, flags=_I).translate(_PLAIN_POINT)
+    for m in _POINT.finditer(plain):
         lat, north_south, lng, east_west = m.groups()
         latitude = float(lat) * (-1 if (north_south or "").upper() == "S" else 1)
         longitude = float(lng) * (-1 if (east_west or "").upper() == "W" else 1)

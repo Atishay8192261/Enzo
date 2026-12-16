@@ -79,13 +79,16 @@ search, a page address, a typed form field) would carry it with no card at all.
    **Points (amended 2026-12-16, #172):** coordinates the user gave (memory, people, this chat)
    are theirs, like their address. A point is decimal degrees, latitude first, at least two
    decimals each, with optional degree signs and N/S/E/W letters ("37.3349, -122.0090",
-   "46.8523° N, 121.7603° W"); one past ±90/±180, part of a dotted run ("1.2.34, 5.67") or with
+   "46.8523° N, 121.7603° W"), also in a pasted link (an encoded comma, `%2C`) or with a
+   typographic minus (U+2212, U+2013); one past ±90/±180, part of a dotted run ("1.2.34, 5.67") or with
    one decimal ("12.5, 30.0") is not a point. Outgoing text with a point within 0.001° on both axes
    of one of theirs (about 110 m: a brain that rounds to three decimals still matches) is flagged
    as where they live, so a search, page address or Maps call carrying it asks first. A point the
    user never gave (from a Maps result: already Google's) is not flagged. Connector arguments that
    hold a `{"latitude": …, "longitude": …}` object (Google's LatLng) are read as "37.33490,
    -122.00900" (`enzo.connectors.mcp._point`); other numbers in arguments are still not read.
+   The scan stays linear in padding (a 20,000-space table row reads at once; an earlier pattern
+   took 20 s for 1,600 spaces, found in review).
 
 ## Limits (honest)
 

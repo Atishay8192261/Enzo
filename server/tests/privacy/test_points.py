@@ -3,6 +3,7 @@ theirs, like their street address; a Maps call that sends one asks first. A poin
 from the user (one from an earlier Maps result: already Google's) goes without a card."""
 
 import json
+import time
 
 import pytest
 
@@ -72,6 +73,27 @@ def test_a_point_the_user_typed_with_hemisphere_letters_still_matches() -> None:
     (cabin,) = coordinates_in(["46.8523° N, 121.7603° W"])
     assert places("46.85230, -121.76030", known=Known(places=(cabin,))) == ["46.85230, -121.76030"]
     assert places("46.8523 S, 121.7603 E", known=Known(places=(cabin,))) == []
+
+
+def test_a_pasted_maps_link_or_a_typographic_minus_still_gives_the_point() -> None:
+    """Devin on #174: a link's encoded comma and a Unicode minus (U+2212) hid the point."""
+    link = "https://www.google.com/maps/search/?api=1&query=37.3349%2C-122.0090"
+    assert coordinates_in([link]) == [HOME]
+    assert coordinates_in([link.replace("%2C", "%2c")]) == [HOME]
+    assert coordinates_in(["I'm at 37.3349, \u2212122.0090"]) == [HOME]
+    assert coordinates_in(["Sydney: \u221233.8568, 151.2153"]) == [(-33.8568, 151.2153)]
+    assert coordinates_in(["Lima: \u201312.0464, \u201377.0428"]) == [(-12.0464, -77.0428)]
+    assert places(link) == ["37.3349%2C-122.0090"]  # the words on the card are the link's own
+    assert places("37.3349, \u2212122.0090") == ["37.3349, \u2212122.0090"]
+
+
+def test_a_padded_table_is_read_in_linear_time() -> None:
+    """Devin on #174: padding after a decimal made the scan cubic (1,600 spaces took 20 s)."""
+    pad = " " * 20_000
+    rows = [f"12.34{pad}total", f"12.34{pad}56.78 x", f"12.35 56.79{pad}x"]
+    started = time.perf_counter()
+    assert coordinates_in(rows) == [(12.34, 56.78), (12.35, 56.79)]
+    assert time.perf_counter() - started < 1
 
 
 # ---------- through a real Maps call ----------
