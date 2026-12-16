@@ -109,7 +109,7 @@ Effort:
 | EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves (**done**, ADR 0075) | P2 | M | server CLI | No |
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | Declined | — | brain | Decided 2026-12-14 |
 | EZ-16 | Recordings to notes: transcript, summary, action items (**done**, ADR 0078) | P2 | M | voice + documents | No |
-| EZ-17 | Draft replies ahead (Gmail drafts, never sent) | P3 | M | brief + connectors | Yes: on by default? |
+| EZ-17 | Draft replies ahead (Gmail drafts, never sent) (**done**, ADR 0082: off by default) | P3 | M | brief + connectors | Decided 2026-12-16 |
 | EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning (**done**, ADR 0077) | P3 | M | library | No |
 | EZ-19 | Undo for code project edits (**done**, ADR 0056 #10) | P3 | S | coding | No |
 | EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
@@ -720,11 +720,11 @@ account, so turning it on is one approval card naming exactly that.
 - Outbound privacy check on the draft text (ADR 0029), even though it is not sent.
 
 **Acceptance:**
-- [ ] With the fake Google server, a run creates drafts only for chosen threads and calls `send_message` zero times
+- [x] With the fake Google server, a run creates drafts only for chosen threads and calls `send_message` zero times
   (assert).
-- [ ] Off by default; turning it on shows the card.
+- [x] Off by default; turning it on shows the card.
 
-**ADR:** amend ADR 0053. Spec §8, §12.3.
+**ADR:** 0082 (built; amends ADR 0053). Spec §8, §12.3.
 
 ---
 

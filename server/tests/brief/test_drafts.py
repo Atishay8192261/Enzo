@@ -2,6 +2,7 @@
 the email's sender, thread and subject, at most 3 a day, once per email; never sent."""
 
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,10 +34,17 @@ from tests.brief.test_brief import Heard
 from tests.connectors.fake_google import FakeGoogle
 from tests.connectors.test_google import asked, call, google, history_of, turn
 from tests.subagents.fakes import call as step_call
-from tests.subagents.fakes import calls
+from tests.subagents.fakes import calls, close_all
 from tests.workflows.fakes import flows
 
 SENDS = {"send_message", "reply", "forward"}
+
+
+@pytest.fixture(autouse=True)
+async def _no_turn_outlives_its_test(store: Store) -> AsyncIterator[None]:
+    """A drafting run's steps are helpers' turns: end them before the database is emptied."""
+    yield
+    await close_all()
 
 
 def recent(hours: float = 3) -> str:

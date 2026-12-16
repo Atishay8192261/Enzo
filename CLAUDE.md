@@ -811,8 +811,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (`persona.md`), and a name the user picks (product signs keep "Enzo"); it rides in the developer message before About
   you and never lifts approvals. A face shows Enzo's mood (idle, thinking, acting, waiting, away) in the web top bar and
   the terminal header. `/persona`, web Look → Persona, `/persona` endpoints; both files in backups.
-- [ ] Next (Atishay 2026-12-16): EZ-17 draft replies ahead, off by default; then EZ-20 phone pings that carry no
-  private text ("Enzo has a reminder") plus an installable web app. Claude context editing (#92) was measured and is
+- [x] Draft replies ahead (EZ-17, Atishay 2026-12-16: off by default, ADR 0082): turned on by one card or `/brief
+  drafts on`; after each brief the `draft-replies` workflow saves up to 3 reply drafts in Gmail, pinned by
+  `save_reply_draft` to a recent unread email's sender and thread; never sends; the result lists the drafts saved.
+- [ ] Next (Atishay 2026-12-16): EZ-20 phone pings that carry no private text ("Enzo has a reminder") plus an
+  installable web app. Claude context editing (#92) was measured and is
   not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
