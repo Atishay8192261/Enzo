@@ -34,13 +34,19 @@ export function PersonaPanel({
       .then(shown, (e: unknown) => setError(`Couldn't load the persona: ${reasonOf(e)}`));
   }, [client, shown]);
 
-  const act = async (run: () => Promise<Persona>, said: string) => {
+  // A save refreshes only its own field's draft: the other field may hold unsaved typing.
+  const act = async (
+    run: () => Promise<Persona>,
+    said: string,
+    draft: (saved: Persona) => void = () => {},
+  ) => {
     setBusy(true);
     setError(null);
     setDone(null);
     try {
       const saved = await run();
-      shown(saved);
+      setPersona(saved);
+      draft(saved);
       onChange(saved);
       setDone(said);
       return true;
@@ -79,6 +85,7 @@ export function PersonaPanel({
           void act(
             () => client.choosePersona(name, persona.preset),
             name.trim() ? `${next} Enzo goes by ${name.trim()}.` : `${next} Back to Enzo.`,
+            (p) => setName(p.name),
           );
         }}
       >
@@ -128,6 +135,7 @@ export function PersonaPanel({
                 ? await act(
                     () => client.savePersonaWords(words, persona.words.seen),
                     `Saved. ${next}`,
+                    (p) => setWords(p.words.text),
                   )
                 : true;
               if (saved && words.trim() && persona.preset !== "own") {

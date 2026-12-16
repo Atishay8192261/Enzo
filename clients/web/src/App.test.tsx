@@ -1919,10 +1919,12 @@ describe("Persona and the face (ADR 0081)", () => {
     fireEvent.click(await within(panel).findByRole("radio", { name: /Aide/ }));
     await within(panel).findByText("Aide. From your next message.");
     expect(choosePersona).toHaveBeenLastCalledWith("Enzo", "aide");
-    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Jarvis" } });
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: " Jarvis " } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save name" }));
     await within(panel).findByText("From your next message. Enzo goes by Jarvis.");
-    expect(choosePersona).toHaveBeenLastCalledWith("Jarvis", "aide");
+    expect(choosePersona).toHaveBeenLastCalledWith(" Jarvis ", "aide");
+    // The field shows the name as saved.
+    expect((within(panel).getByLabelText("Name") as HTMLInputElement).value).toBe("Jarvis");
     await waitFor(() => expect(container.querySelector(".topbar h1")?.textContent).toBe("Jarvis"));
   });
 
@@ -1945,6 +1947,43 @@ describe("Persona and the face (ADR 0081)", () => {
     await within(panel).findByText("Your own words. From your next message.");
     expect(savePersonaWords).toHaveBeenCalledWith("Talk like a ship's cook.", null);
     expect(choosePersona).toHaveBeenCalledWith("Enzo", "own");
+  });
+
+  it("saving one field keeps unsaved typing in the other, in either order", async () => {
+    const saved = { name: "Enzo", text: "Old words." };
+    const persona = vi.fn(async () => personaOf(saved.name, "own", saved.text));
+    const choosePersona = vi.fn(async (name: string, preset: string) => {
+      saved.name = name;
+      return personaOf(name, preset, saved.text);
+    });
+    const savePersonaWords = vi.fn(async (text: string) => {
+      saved.text = text;
+      return personaOf(saved.name, "own", text);
+    });
+    const open = async () => {
+      fireEvent.click(await place("Look"));
+      const panel = await screen.findByRole("region", { name: "Persona" });
+      const nameField = (await within(panel).findByLabelText("Name")) as HTMLInputElement;
+      const wordsField = within(panel).getByLabelText("Your own words") as HTMLTextAreaElement;
+      return { panel, nameField, wordsField };
+    };
+    const first = render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    let ui = await open();
+    fireEvent.change(ui.wordsField, { target: { value: "New words." } });
+    fireEvent.change(ui.nameField, { target: { value: "Jarvis" } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save name" }));
+    await within(ui.panel).findByText("From your next message. Enzo goes by Jarvis.");
+    expect(ui.wordsField.value).toBe("New words."); // still there to save
+    first.unmount();
+
+    render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    ui = await open();
+    fireEvent.change(ui.nameField, { target: { value: "Friday" } });
+    fireEvent.change(ui.wordsField, { target: { value: "Newer words." } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await within(ui.panel).findByText("Saved. From your next message.");
+    expect(savePersonaWords).toHaveBeenLastCalledWith("Newer words.", "w1");
+    expect(ui.nameField.value).toBe("Friday"); // still there to save
   });
 
   it("says why a change was refused, and what is not used", async () => {
