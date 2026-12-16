@@ -65,6 +65,8 @@ class Inbox:
     more: bool
     #: The newest few: "“Lunch on Friday?” from Bob".
     lines: list[str]
+    #: The threads those lines show, so a loose end does not repeat one (ADR 0085).
+    shown: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,9 +116,7 @@ class Brief:
         due = await self._part("Due today", missing, self._due(today, timezone))
         goals = await self._part("Goals", missing, self._goals_due(today))
         birthdays = await self._part("Birthdays", missing, self._birthdays(today))
-        loose = await self._part(
-            "Loose ends", missing, self._loose_ends(now, mail=email is not None)
-        )
+        loose = await self._part("Loose ends", missing, self._loose_ends(now, mail=email))
 
         counts: list[str] = []
         if calendar is not None:
@@ -193,14 +193,16 @@ class Brief:
         lines = [line for t in threads[:EMAILS_SHOWN] if (line := _thread_line(t))]
         if len(threads) > EMAILS_SHOWN:
             lines.append(f"and {len(threads) - EMAILS_SHOWN} more")
-        return Inbox(len(threads), len(threads) >= EMAILS_READ, lines)
+        listed_ids = frozenset(str(t.get("id")) for t in threads[:EMAILS_SHOWN] if t.get("id"))
+        return Inbox(len(threads), len(threads) >= EMAILS_READ, lines, listed_ids)
 
-    async def _loose_ends(self, now: datetime, *, mail: bool) -> list[str]:
+    async def _loose_ends(self, now: datetime, *, mail: Inbox | None) -> list[str]:
         """What has stalled (ADR 0085): goals, tracked items past their date, and, when the
-        unread email could be read (Gmail is connected), mail waiting on the user."""
+        unread email could be read (Gmail is connected), mail waiting on the user that the
+        unread part did not already show."""
         lines = await self._stalled(now)
-        if mail and len(lines) < LOOSE_ENDS_MAX:
-            lines += await self._waiting(LOOSE_ENDS_MAX - len(lines))
+        if mail is not None and len(lines) < LOOSE_ENDS_MAX:
+            lines += await self._waiting(LOOSE_ENDS_MAX - len(lines), mail.shown)
         return lines[:LOOSE_ENDS_MAX]
 
     async def _stalled(self, now: datetime) -> list[str]:
@@ -226,13 +228,15 @@ class Brief:
                     lines.append(f"{shown(t.title)} ({t.what}): was due {t.due_on:%a %-d %b}")
         return lines
 
-    async def _waiting(self, room: int) -> list[str]:
-        """Unread inbox mail that has waited a few days, read like the unread part (read-only)."""
+    async def _waiting(self, room: int, skip: frozenset[str]) -> list[str]:
+        """Unread inbox mail that has waited a few days, read like the unread part (read-only),
+        leaving out the threads already listed under "Unread email"."""
         result = await self._reader.call(
-            "gmail_search_threads", {"query": WAITING, "pageSize": room}, "Gmail"
+            "gmail_search_threads", {"query": WAITING, "pageSize": room + len(skip)}, "Gmail"
         )
         threads = [t for t in listed(result, "threads", "Gmail") if isinstance(t, dict)]
-        found = (_thread_line(t) for t in threads[:room])
+        fresh = [t for t in threads if str(t.get("id")) not in skip]
+        found = (_thread_line(t) for t in fresh[:room])
         return [f"{line} (waiting on you)" for line in found if line]
 
     async def _due(self, today: date, timezone: str) -> list[str]:
