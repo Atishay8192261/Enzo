@@ -11,6 +11,7 @@ import httpx2
 import pytest
 
 from enzo.accounts.service import AccountsService
+from enzo.agent.service import ConversationService
 from enzo.brain import (
     AuthError,
     ProviderConnectionError,
@@ -19,6 +20,7 @@ from enzo.brain import (
     ToolCall,
 )
 from enzo.brain.config import load_config
+from enzo.brain.router import Router
 from enzo.config import Settings
 from enzo.connectors.maps import (
     CONSOLE,
@@ -32,12 +34,17 @@ from enzo.connectors.maps import (
 from enzo.connectors.mcp import ConnectorError
 from enzo.gateway.app import Connectors, create_app
 from enzo.gateway.connections import SERVICES
+from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
 from enzo.tools.registry import JsonArgs
 from enzo.tools.unstored import Source, sources
 from tests.accounts.vaults import file_store
+from tests.brain.test_anthropic_brain import brain as claude_brain
+from tests.brain.test_anthropic_brain import streaming, wire_message
 from tests.connectors.fake_maps import PLACE, client_for, fake_maps
 from tests.fakes import fake_key
+from tests.gateway.test_api import client, new_conversation
+from tests.gateway.test_api import config as gateway_config
 
 KEY = fake_key("maps")
 
@@ -255,3 +262,47 @@ async def test_a_slow_listing_never_brings_back_a_disconnected_key(
         await slow
         assert registry.get("maps_search_places") is None
         await hub.close()
+
+
+async def test_a_turn_holding_a_maps_result_never_reaches_claudes_prompt_cache(
+    store: Store,
+) -> None:
+    """Atishay, 2026-12-16 (ADR 0080 #9): Claude caches a request only while it holds no whole
+    Maps result. The bodies here are what the Claude SDK really sends."""
+    tools, _ = await _tools()
+    replies = iter(
+        [
+            wire_message(
+                [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_1",
+                        "name": "maps_search_places",
+                        "input": {"textQuery": "coffee"},
+                    }
+                ],
+                stop_reason="tool_use",
+            ),
+            wire_message([{"type": "text", "text": "Blue Bottle Coffee."}]),
+            wire_message([{"type": "text", "text": "You're welcome."}]),
+        ]
+    )
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return streaming(next(replies), sent)(request)
+
+    claude = claude_brain(handler)
+    router = Router(gateway_config(), build=lambda _c: claude, available=lambda _c: True)
+    svc = ConversationService(store, router, ToolRegistry(tools))
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "coffee near me?"})
+        await c.post(f"/conversations/{cid}/turns", json={"message": "thanks"})
+    address = str(PLACE["formattedAddress"])
+    assert len(sent) == 3
+    assert sent[0]["cache_control"] == {"type": "ephemeral"}  # no Maps content yet
+    assert "cache_control" not in sent[1]  # it holds Google's whole result
+    assert address in json.dumps(sent[1])
+    assert sent[2]["cache_control"] == {"type": "ephemeral"}  # the next turn holds the stub
+    assert address not in json.dumps(sent[2])

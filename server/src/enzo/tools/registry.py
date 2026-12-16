@@ -505,7 +505,13 @@ class ToolRegistry:
             content = fence(content, source=call.name)
         return ToolOutcome(
             call=call,
-            result=ToolResult(call_id=call.id, name=call.name, content=content, images=images),
+            result=ToolResult(
+                call_id=call.id,
+                name=call.name,
+                content=content,
+                images=images,
+                unstored=t.unstored is not None,
+            ),
             status="ok",
             latency_ms=_since(started),
             started_at=began,

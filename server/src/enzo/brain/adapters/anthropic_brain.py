@@ -35,6 +35,7 @@ from enzo.brain.models import (
     ToolChoice,
     ToolSpec,
     Usage,
+    cacheable,
 )
 
 PROVIDER = "anthropic"
@@ -166,7 +167,7 @@ class AnthropicBrain:
             request["tool_choice"] = wire_choice
         if self._effort:
             request["output_config"] = {"effort": self._effort}
-        if self._prompt_caching:
+        if self._prompt_caching and cacheable(messages):
             request["cache_control"] = {"type": "ephemeral"}
         return request
 

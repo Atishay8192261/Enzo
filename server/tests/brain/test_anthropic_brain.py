@@ -175,6 +175,21 @@ def test_request_translation() -> None:
     assert request["max_tokens"] == 1000
 
 
+def test_a_request_holding_an_unkept_result_skips_the_prompt_cache() -> None:
+    """Google Maps content may not be cached (ADR 0080): a request that holds a whole result
+    goes without ``cache_control``, wherever in the turn the result sits; others keep it."""
+    b = brain(streaming(wire_message([])))
+    call = ToolCall(id="t1", name="find_place", arguments_json="{}")
+    whole = ToolResult(call_id="t1", name="find_place", content="opens at 7", unstored=True)
+    turn = [Message.user("x"), Message.assistant(tool_calls=(call,))]
+    after = [Message.assistant("Blue Bottle opens at 7."), Message.user("and on Sunday?")]
+    request = b.build_request([*turn, Message.tool(whole), *after], [SPEC], "auto", 10)
+    assert "cache_control" not in request
+    kept = whole.model_copy(update={"unstored": False})
+    request = b.build_request([*turn, Message.tool(kept), *after], [SPEC], "auto", 10)
+    assert request["cache_control"] == {"type": "ephemeral"}
+
+
 def test_malformed_arguments_from_another_brain_stay_visible() -> None:
     bad = ToolCall(id="t1", name="search_web", arguments_json='{"query": ')
     request = brain(streaming(wire_message([]))).build_request(

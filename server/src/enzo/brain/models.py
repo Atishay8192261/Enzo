@@ -1,6 +1,7 @@
 """Canonical, provider-neutral types for every brain (spec §1.3.1, §1.3.2, §7.2.1)."""
 
 import json
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -76,6 +77,9 @@ class ToolResult(_Frozen):
     is_error: bool = False
     #: Images the result shows the brain (a browser screenshot), after ``content``.
     images: tuple[ImagePart, ...] = ()
+    #: Content that may never be kept, not even in a provider's prompt cache (Google Maps,
+    #: ADR 0080): only ever held in memory, so a stored dump never carries the mark.
+    unstored: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 type Part = Annotated[
@@ -145,6 +149,12 @@ class Message(_Frozen):
         return next(
             (p for p in self.parts if isinstance(p, NativePart) and p.provider == provider), None
         )
+
+
+def cacheable(messages: Sequence[Message]) -> bool:
+    """Whether a provider may keep this prompt in its cache: never while it holds a result
+    marked ``unstored`` (ADR 0080)."""
+    return not any(isinstance(p, ToolResult) and p.unstored for m in messages for p in m.parts)
 
 
 class ToolSpec(_Frozen):

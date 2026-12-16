@@ -536,6 +536,25 @@ def test_plan_requests_follow_the_plan_route_rules() -> None:
     assert plain["tools"][0]["type"] == "function"
 
 
+def test_a_request_holding_an_unkept_result_turns_the_prompt_cache_off() -> None:
+    """Google Maps content may not be cached (ADR 0080). OpenAI caches on its own; on GPT-5.6
+    and later, explicit mode with no breakpoint "does not use prompt caching or create cache
+    writes" (prompt caching guide, read 2026-12-16). Only OpenAI documents that switch."""
+    call = ToolCall(id="c1", name="find_place", arguments_json="{}")
+    whole = ToolResult(call_id="c1", name="find_place", content="opens at 7", unstored=True)
+    turn = [Message.user("x"), Message.assistant(tool_calls=(call,))]
+    after = [Message.assistant("Blue Bottle opens at 7."), Message.user("and on Sunday?")]
+    holding = [*turn, Message.tool(whole), *after]
+    plain = [*turn, Message.tool(whole.model_copy(update={"unstored": False})), *after]
+    for b in (brain(streaming(response([]))), plan_brain(streaming(response([])))):
+        off = b.build_request(holding, [SPEC], "auto", 10)
+        assert off["prompt_cache_options"] == {"mode": "explicit"}
+        assert "prompt_cache_options" not in b.build_request(plain, [SPEC], "auto", 10)
+    for provider in ("xai", "moonshot"):  # automatic caching, no documented way to turn it off
+        other = brain(streaming(response([])), provider=provider)
+        assert "prompt_cache_options" not in other.build_request(holding, [SPEC], "auto", 10)
+
+
 async def test_each_plan_request_asks_for_a_fresh_token_and_is_paid_by_the_plan() -> None:
     seen: list[str] = []
 

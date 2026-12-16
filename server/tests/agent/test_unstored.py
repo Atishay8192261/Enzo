@@ -8,7 +8,7 @@ import uuid
 from pydantic import BaseModel, ConfigDict
 
 from enzo.agent.service import ConversationService
-from enzo.brain import Message, ToolCall
+from enzo.brain import Message, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
 from enzo.store.repository import Store
@@ -80,6 +80,13 @@ def _call(cid: str, name: str, args: dict[str, str]) -> Message:
     )
 
 
+def _whole(brain: ScriptedBrain, n: int) -> bool:
+    """Whether the brain's ``n``-th call carried a whole result marked as never cached."""
+    return any(
+        isinstance(p, ToolResult) and p.unstored for m in brain.calls[n].messages for p in m.parts
+    )
+
+
 def _seen(brain: ScriptedBrain, n: int) -> str:
     """Everything the brain was sent on its ``n``-th call."""
     return "".join(m.model_dump_json() for m in brain.calls[n].messages)
@@ -106,6 +113,8 @@ async def test_a_result_answers_its_turn_and_only_its_sources_are_kept(store: St
         r = await c.post(f"/conversations/{cid}/turns", json={"message": "coffee near me?"})
         assert events(r.text)[-1][1]["sources"] == [SOURCE]
         assert HOURS in _seen(brain, 1)  # the reply was written from the whole result
+        assert _whole(brain, 1)  # so that request goes without the prompt cache
+        assert not _whole(brain, 0)
         assert not svc._live  # and nothing is held once the turn is over
 
         kept = await _stored(store, cid)
@@ -119,6 +128,7 @@ async def test_a_result_answers_its_turn_and_only_its_sources_are_kept(store: St
         assert events(r.text)[-1][1]["sources"] == []
     assert HOURS not in _seen(brain, 2)  # a later turn sees the stub: it asks again
     assert MARK in _seen(brain, 2)
+    assert not _whole(brain, 2)  # and is cached again
 
 
 async def test_a_turn_waiting_for_a_yes_goes_on_with_the_whole_result(store: Store) -> None:
@@ -147,6 +157,7 @@ async def test_a_turn_waiting_for_a_yes_goes_on_with_the_whole_result(store: Sto
         resumed = events((await c.post(f"/conversations/{cid}/resume")).text)
         assert resumed[-1][1]["sources"] == [SOURCE]
     assert HOURS in _seen(brain, 2)  # the paused turn's result was held, not re-read
+    assert _whole(brain, 2)  # and still keeps the resumed request out of the prompt cache
     assert HOURS not in await _stored(store, cid)
 
 
@@ -212,3 +223,20 @@ async def test_a_result_is_left_out_even_when_its_connector_went_away_mid_turn(
     kept = await _stored(store, str(chat))
     assert HOURS not in kept
     assert MARK in kept
+
+
+async def test_only_a_whole_result_of_an_unstored_tool_is_marked_never_cached() -> None:
+    """Errors hold Google's words, not Maps content (ADR 0080 #3): they are kept and cached.
+    The mark never reaches a stored dump: a result without it serializes as before."""
+    tools = ToolRegistry([find_place, save_note])
+    ok = await tools.execute(ToolCall(id="a", name="find_place", arguments_json='{"q": "x"}'))
+    bad = await tools.execute(ToolCall(id="b", name="find_place", arguments_json='{"x": 1}'))
+    other = await tools.execute(
+        ToolCall(id="c", name="save_note", arguments_json='{"text": "x"}'), approved=True
+    )
+    assert ok.result.unstored
+    assert bad.result.is_error
+    assert not bad.result.unstored
+    assert not other.result.unstored
+    assert "unstored" not in other.result.model_dump_json()
+    assert ToolResult.model_validate_json(ok.result.model_dump_json()) == ok.result
