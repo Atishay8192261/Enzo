@@ -3,6 +3,7 @@ import {
   type Card,
   type ContextUse,
   type DeliveredFile,
+  type Source,
   toAgentEvent,
   type Usage,
 } from "./events.ts";
@@ -828,6 +829,8 @@ export interface StoredMessage {
   cards?: Card[];
   /** Prices the reply gave that nothing Enzo read holds, on its reply (ADR 0079). */
   unchecked?: string[];
+  /** Where results Enzo never keeps came from, on its reply (ADR 0080). */
+  sources?: Source[];
 }
 
 /** One thing Enzo did on its own, in the chat it arrived in (spec §10.1). */

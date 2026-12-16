@@ -2,7 +2,7 @@
  * How the chat presents what Enzo made (spec §10.3, ADR 0042): citations, cards, the Library
  * and documents the user drops in. Shared by the web app and the terminal.
  */
-import type { Card, LibraryItem, LibraryKind } from "@enzo/sdk";
+import type { Card, LibraryItem, LibraryKind, Source } from "@enzo/sdk";
 import { fileSize } from "./chat.ts";
 
 /** An address as people say it: `https://www.bbc.com/news/` is `bbc.com/news` (as the gateway). */
@@ -94,6 +94,16 @@ export function cardLines(card: Card): CardLine[] {
  * The line under a reply whose prices nothing Enzo read holds (spec §14, ADR 0079): the brain
  * may have recalled them, and a price is acted on.
  */
+/**
+ * A reply's sources by service, in the order each service first appears (ADR 0080): each app
+ * names the service ("Google Maps", as written) and then links each title.
+ */
+export function sourcesByService(sources: readonly Source[]): [string, Source[]][] {
+  const groups = new Map<string, Source[]>();
+  for (const s of sources) groups.set(s.service, [...(groups.get(s.service) ?? []), s]);
+  return [...groups];
+}
+
 export function uncheckedWords(prices: readonly string[]): string {
   return `Not checked live: ${prices.join(", ")}. Ask Enzo to check before you rely on ${
     prices.length === 1 ? "it" : "them"

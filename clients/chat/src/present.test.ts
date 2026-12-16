@@ -15,6 +15,7 @@ import {
   pageName,
   placeCitations,
   reasonOf,
+  sourcesByService,
   toolsWord,
   uncheckedWords,
   withAttached,
@@ -74,6 +75,18 @@ describe("prices nothing Enzo read (ADR 0079)", () => {
     expect(uncheckedWords(["£59", "$12"])).toBe(
       "Not checked live: £59, $12. Ask Enzo to check before you rely on them.",
     );
+  });
+});
+
+describe("sources of unkept results (ADR 0080)", () => {
+  it("are grouped by service in the order each first appears", () => {
+    const a = { service: "Google Maps", title: "A", url: "https://maps.google.com/a" };
+    const b = { service: "Other", title: "B", url: "https://other.example/b" };
+    const c = { service: "Google Maps", title: "C", url: "https://maps.google.com/c" };
+    expect(sourcesByService([a, b, c])).toEqual([
+      ["Google Maps", [a, c]],
+      ["Other", [b]],
+    ]);
   });
 });
 

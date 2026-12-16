@@ -1315,6 +1315,21 @@ button.google:hover:not(:disabled) {
   font-size: 12px;
 }
 
+/* Where results Enzo never keeps came from (ADR 0080): right under the reply. */
+.sources {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sources-group + .sources-group::before {
+  content: " · ";
+}
+
+.sources-service {
+  white-space: nowrap;
+}
+
 /* ---------- header labels: words on wide screens, a mark on phones ---------- */
 .narrow {
   display: none;

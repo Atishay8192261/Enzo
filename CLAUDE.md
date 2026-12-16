@@ -602,6 +602,13 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Repeats (ADR 0004 #6, `enzo.agent.history.failed_before` / `declined_before`): within one turn, a call equal (name +
   parsed arguments) to one that failed with nothing working since, or one the user declined, is answered before any card.
   Tests that need a tool to fail twice must vary its arguments.
+- Google Maps (`enzo.connectors.maps`, ADR 0080): results are never stored. `Tool.unstored` (label) makes
+  `ConversationService._save` write a stub (`enzo.tools.unstored`, `[not kept] … {"service": …, "sources": [...]}`) in
+  the transcript and the ledger; the whole result lives in `_live` for its turn (restored on `resume`, dropped at the
+  turn's end or a new `send`). `build_view` drops replay data after a stub in its own turn; grounding skips such turns.
+  Sources ride as `done.sources` / stored `sources` (web: `translate="no"` "Google Maps"). Pro options are dropped from
+  Google's schemas (`McpServer.drop`/`narrow`). Tests: `tests/connectors/fake_maps.py` (low-level MCP `Server` with
+  Google's own schemas, `maps_tools.json`); a test key of one letter gets redacted inside tool names (use `fake_key`).
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
@@ -833,4 +840,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Stale memory (spec §6.2, §14, ADR 0020 #11): a recalled or searched memory that a later one is about the same
   thing as (the real model's own vectors, measured threshold) says so; the brain uses the later one and asks first
   when the wrong one would matter.
+- [x] Google Maps (Atishay 2026-12-15, ADR 0080, `docs/connectors/maps.md`): places, routes and weather with the user's
+  own Maps key (`/login maps`), Essentials only (Pro options removed), results never stored (only their sources), the
+  sources right under each reply in both apps and `enzo ask`. Real key pending the laptop.
 - Then continue in the order of the spec §17 checklist.

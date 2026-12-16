@@ -92,6 +92,26 @@ describe("toAgentEvent", () => {
     }
   });
 
+  it("carries where unkept results came from, https links only (ADR 0080)", () => {
+    const base =
+      '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
+    const source =
+      '{"service":"Google Maps","title":"Blue Bottle","url":"https://maps.google.com/?cid=1"}';
+    expect(toAgentEvent("done", `{${base},"sources":[${source}]}`)).toMatchObject({
+      sources: [
+        { service: "Google Maps", title: "Blue Bottle", url: "https://maps.google.com/?cid=1" },
+      ],
+    });
+    for (const bad of [
+      '"sources":"x"',
+      '"sources":[{"service":"Google Maps","title":"A"}]',
+      '"sources":[{"service":"Google Maps","title":"A","url":"javascript:alert(1)"}]',
+      '"sources":[{"service":"Google Maps","title":"A","url":"http://maps.google.com"}]',
+    ]) {
+      expect(() => toAgentEvent("done", `{${base},${bad}}`)).toThrow("malformed done event");
+    }
+  });
+
   it("carries how full the chat now is, or null, never a malformed figure (EZ-12)", () => {
     const base =
       '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
