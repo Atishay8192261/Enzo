@@ -105,7 +105,10 @@ needs new machinery.
      2026-12-16). Earlier models reject the option, so a brain sends it only when `brains.toml`
      says it can (`cache_off = true`, set on the three GPT-6.x brains). A user's own brains file
      naming an older model leaves the request as before: OpenAI's cache stays on for it, as for
-     xAI. The ChatGPT plan route does not list the field as unsupported (its preview limitations
+     xAI. A copy of the catalog made before this change (`ENZO_BRAINS_CONFIG`, a test setting used
+     by `scripts/compaction-check.py`) lacks the flag too, so it keeps the cache on until
+     copied again. Guessing the switch from model names was weighed and rejected: a wrong guess
+     makes every Maps reply fail (HTTP 400). The ChatGPT plan route does not list the field as unsupported (its preview limitations
      list only `prompt_cache_retention`); a live plan-route check is pending the laptop.
    - xAI (Grok) caches automatically and documents no way to turn it off (docs.grok.com, read
      2026-12-16). Moonshot (Kimi) prices cache hits and documents no switch in pages a script can
