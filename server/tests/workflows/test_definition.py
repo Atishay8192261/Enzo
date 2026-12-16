@@ -16,6 +16,7 @@ PINNED = {
     "inbox-digest": (1, "0257658dc967cff4"),
     "check-my-prs": (1, "6435facdb337571d"),
     "deep-research": (1, "c2e90b2c00546f0f"),
+    "draft-replies": (1, "e431717ae80d3f13"),
 }
 
 
@@ -39,7 +40,8 @@ def test_a_changed_definition_has_another_fingerprint_and_a_stored_one_comes_bac
 
 
 def test_built_ins_only_read_and_use_tools_that_exist() -> None:
-    """Every step of a built-in reads only: no tool that sends, changes or deletes."""
+    """Every step of a built-in reads only: no tool that sends, changes or deletes. The one
+    write is draft-replies' saving a Gmail draft, pinned to the email it answers (ADR 0082)."""
     reads = {
         "web_search",
         "read_page",
@@ -50,14 +52,18 @@ def test_built_ins_only_read_and_use_tools_that_exist() -> None:
         "github_pull_request_read",
     }
     for flow in BUILT_IN:
-        assert set(flow.tools()) <= reads, flow.name
+        writes = {"save_reply_draft"} if flow.name == "draft-replies" else set()
+        assert set(flow.tools()) <= reads | writes, flow.name
         assert all(not s.ask for s in flow.steps)
     assert BUILT_IN[0].needs is None  # comparing pages needs no account
     assert [w.needs for w in BUILT_IN[1:]] == [
         ("Gmail", "/login google read"),
         ("GitHub", "/login github"),
         None,  # researching the web needs no account either
+        ("Gmail", "/login google"),  # drafts need full access
     ]
+    (drafting,) = [w for w in BUILT_IN if w.name == "draft-replies"]
+    assert drafting.steps[-1].tools == ("save_reply_draft",)  # the last step can only save
 
 
 def _step(**changes: object) -> Workflow:
