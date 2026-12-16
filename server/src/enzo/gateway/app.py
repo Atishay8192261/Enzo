@@ -56,6 +56,7 @@ from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
 from enzo.gateway.custom_connectors import UserConnectors, custom_connector_routes
+from enzo.gateway.drafts import draft_routes
 from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
 from enzo.gateway.files import file_routes
@@ -75,7 +76,6 @@ from enzo.gateway.persona import persona_routes
 from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
-from enzo.gateway.drafts import draft_routes
 from enzo.gateway.quiet import quiet_routes
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
