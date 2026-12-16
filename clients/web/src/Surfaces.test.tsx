@@ -377,6 +377,28 @@ describe("prices nothing Enzo read (ADR 0079)", () => {
   });
 });
 
+describe("sources of unkept results (ADR 0080)", () => {
+  it("follow the reply: Google Maps as written, never translated, and a link per source", async () => {
+    const source = {
+      service: "Google Maps",
+      title: "Blue Bottle",
+      url: "https://maps.google.com/?cid=1",
+    };
+    const c = client({
+      send: () => events({ ...DONE, text: "Blue Bottle opens at 7.", sources: [source] }),
+    });
+    render(<App client={c} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "coffee?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const reply = (await screen.findByText("Blue Bottle opens at 7.")).closest("li") as HTMLElement;
+    const service = within(reply).getByText("Google Maps");
+    expect(service.getAttribute("translate")).toBe("no");
+    const link = within(reply).getByRole("link", { name: "Blue Bottle" });
+    expect(link.getAttribute("href")).toBe("https://maps.google.com/?cid=1");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+});
+
 describe("citations (spec §10.3)", () => {
   it("show as sources, with punctuation before them", () => {
     const { container } = render(

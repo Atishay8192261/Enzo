@@ -58,6 +58,8 @@ export type AgentEvent =
       cards?: Card[];
       /** Prices the reply gave that nothing Enzo read in the chat holds (spec §14, ADR 0079). */
       unchecked?: string[];
+      /** Where results Enzo never keeps came from, shown right under the reply (ADR 0080). */
+      sources?: Source[];
       /** How full the chat now is (EZ-12); null when no model account is connected. */
       context?: ContextUse | null;
     }
@@ -82,6 +84,17 @@ export interface DeliveredFile {
   location: string;
   bytes: number;
   media_type: string;
+}
+
+/**
+ * A source a reply must show (ADR 0080): Google Maps results carry one each, and the service
+ * asks that its name ("Google Maps", never translated) and each title link back right under it.
+ */
+export interface Source {
+  service: string;
+  title: string;
+  /** Always https (the gateway drops anything else). */
+  url: string;
 }
 
 /** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda or products. */
@@ -231,6 +244,9 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
   ) {
     throw new MalformedEventError(event, data);
   }
+  if (type === "done" && body.sources !== undefined && !isSources(body.sources)) {
+    throw new MalformedEventError(event, data);
+  }
   if (type === "done" && body.context != null && !matches(body.context, CONTEXT_SHAPE)) {
     throw new MalformedEventError(event, data);
   }
@@ -247,6 +263,16 @@ const FILE_SHAPE: Shape = {
 
 function isFiles(v: unknown): v is DeliveredFile[] {
   return Array.isArray(v) && v.every((f) => matches(f, FILE_SHAPE));
+}
+
+const SOURCE_SHAPE: Shape = { service: "string", title: "string", url: "string" };
+
+/** Sources whose links are https: anything else (`javascript:`) is malformed. */
+function isSources(v: unknown): v is Source[] {
+  return (
+    Array.isArray(v) &&
+    v.every((s) => matches(s, SOURCE_SHAPE) && (s.url as string).startsWith("https://"))
+  );
 }
 
 const CONTEXT_SHAPE: Shape = {

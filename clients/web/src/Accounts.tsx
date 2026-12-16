@@ -28,6 +28,7 @@ const NAMES: Record<string, string> = {
   tavily: "Tavily",
   github: "GitHub",
   google: "Google",
+  maps: "Google Maps",
 };
 
 /** A provider as people know it: "xAI", not "xai". */

@@ -166,6 +166,23 @@ describe("cards and citations in the terminal (spec §10.3)", () => {
     await until(s, "! Not checked live: £59. Ask Enzo to check before you rely on it.");
   });
 
+  it("names where unkept results came from right under the reply (ADR 0080)", async () => {
+    const source = {
+      service: "Google Maps",
+      title: "Blue Bottle",
+      url: "https://maps.google.com/?cid=1",
+    };
+    const send = sender(() => events(done({ text: "Blue Bottle opens at 7.", sources: [source] })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "coffee?");
+    const frame = await until(s, "Sources: Google Maps");
+    const rows = frame.split("\n");
+    const at = rows.findIndex((r) => r.includes("Sources: Google Maps"));
+    expect(rows[at - 1]).toContain("Blue Bottle opens at 7.");
+    expect(rows[at + 1]).toContain("Blue Bottle");
+    expect(rows[at + 2]).toContain("https://maps.google.com/?cid=1");
+  });
+
   it("keeps punctuation before a citation", async () => {
     const text = "Kettles start at £30 [argos.co.uk/k](https://www.argos.co.uk/k).";
     const send = sender(() => events(done({ text })));

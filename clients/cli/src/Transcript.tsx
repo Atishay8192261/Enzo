@@ -7,11 +7,12 @@ import {
   formatDuration,
   placeCitations,
   STEP_MARK,
+  sourcesByService,
   stepNote,
   uncheckedWords,
   userText,
 } from "@enzo/chat";
-import type { DeliveredFile, Card as ReplyCard } from "@enzo/sdk";
+import type { DeliveredFile, Card as ReplyCard, Source } from "@enzo/sdk";
 import type { SyntaxStyle } from "@opentui/core";
 import { useEffect, useState } from "react";
 import type { Reply } from "./commands.ts";
@@ -122,6 +123,7 @@ export function ReplyBlock({
         inlineHook={urlsOnTheirOwnLines}
         inlineHookFilter={URL_SCHEMES}
       />
+      {item.sources?.length ? <SourceLines sources={item.sources} /> : null}
       {item.cards?.length ? <CardBlocks cards={item.cards} /> : null}
       {item.unchecked?.length ? (
         <text fg={COLOR.warn}>{`! ${uncheckedWords(item.unchecked)}`}</text>
@@ -175,6 +177,29 @@ export function CardBlocks({ cards }: { cards: ReplyCard[] }) {
  * The files a reply made (spec §3 step 7, ADR 0038): each name and size, then where it is on
  * its own line, so a long path wraps whole and can be copied or clicked.
  */
+/**
+ * Where results Enzo never keeps came from, right under the reply (ADR 0080): the service as
+ * written ("Google Maps"), then each title with its link on a line of its own (so it is never
+ * wrapped mid-address).
+ */
+function SourceLines({ sources }: { sources: Source[] }) {
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      {sourcesByService(sources).map(([service, list]) => (
+        <box key={service} flexDirection="column" flexShrink={0}>
+          <text fg={COLOR.dim}>{`Sources: ${service}`}</text>
+          {list.map((s) => (
+            <box key={s.url} flexDirection="column" flexShrink={0}>
+              <text>{`  ${s.title}`}</text>
+              <text fg={COLOR.dim} wrapMode="none">{`  ${s.url}`}</text>
+            </box>
+          ))}
+        </box>
+      ))}
+    </box>
+  );
+}
+
 function FileLines({ files }: { files: DeliveredFile[] }) {
   return (
     <box flexDirection="column" flexShrink={0} marginTop={1}>

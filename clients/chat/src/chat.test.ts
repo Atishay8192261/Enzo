@@ -677,6 +677,33 @@ describe("files a reply made (ADR 0038)", () => {
     });
   });
 
+  it("sources of unkept results go with the reply, live and reopened (ADR 0080)", () => {
+    const source = {
+      service: "Google Maps",
+      title: "Blue Bottle",
+      url: "https://maps.google.com/?cid=1",
+    };
+    let s = reduce(ready, { type: "user_sent", text: "coffee?" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Blue Bottle.", sources: [source] } });
+    expect(plain(s.items).at(-1)).toEqual({
+      role: "assistant",
+      text: "Blue Bottle.",
+      sources: [source],
+    });
+    s = reduce(s, { type: "user_sent", text: "thanks" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Any time.", sources: [] } });
+    expect(s.items.at(-1)).not.toHaveProperty("sources");
+    const items = toItems([
+      { role: "user", parts: [{ type: "text", text: "coffee?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Blue Bottle." }], sources: [source] },
+    ]);
+    expect(plain(items).at(-1)).toEqual({
+      role: "assistant",
+      text: "Blue Bottle.",
+      sources: [source],
+    });
+  });
+
   it("say their size in plain words", () => {
     expect([1, 812, 4200, 1_300_000].map(fileSize)).toEqual([
       "1 byte",

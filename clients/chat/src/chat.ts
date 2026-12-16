@@ -9,6 +9,7 @@ import type {
   GatewayEvent,
   HelperNotice,
   ScheduledNotice,
+  Source,
   StoredMessage,
   StoredPart,
   Usage,
@@ -231,6 +232,8 @@ export interface ChatItem {
   cards?: Card[];
   /** For a reply: the prices it gave that nothing Enzo read holds (spec §14, ADR 0079). */
   unchecked?: string[];
+  /** For a reply: where results Enzo never keeps came from, shown right under it (ADR 0080). */
+  sources?: Source[];
 }
 
 /** A file's size in plain words: "812 bytes", "4.2 KB", "1.3 MB". */
@@ -779,6 +782,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         ...(event.cards?.length ? { cards: event.cards } : {}),
         // And the prices it gave that nothing Enzo read holds (spec §14, ADR 0079).
         ...(event.unchecked?.length ? { unchecked: event.unchecked } : {}),
+        // And where results Enzo never keeps came from (ADR 0080).
+        ...(event.sources?.length ? { sources: event.sources } : {}),
       };
       if (last && last.role !== "user")
         items[items.length - 1] = { ...last, stats: statsOf(state, event, at), ...files };
@@ -1016,6 +1021,7 @@ export function toItems(
       ...(m.files?.length ? { files: m.files } : {}),
       ...(m.cards?.length ? { cards: m.cards } : {}),
       ...(m.unchecked?.length ? { unchecked: m.unchecked } : {}),
+      ...(m.sources?.length ? { sources: m.sources } : {}),
     };
     if (text || m.files?.length || m.cards?.length)
       items.push({ role: "assistant", text, ...files });

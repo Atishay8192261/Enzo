@@ -943,3 +943,17 @@ check the colored diff at phone width.
   it. Nothing is shared." and the text. Decline: nothing appears in Drive. Approve: the file appears once.
 - Ask to save it in a folder shared with someone: the card names the folder and says anyone who can open it can open
   the file. File an issue if Google's own confirmation card appears for a Drive read.
+
+### Google Maps, never kept (ADR 0080, `docs/connectors/maps.md`)
+
+- In a Google Cloud project with billing on, enable "Maps Experience agent tools" and make an API key restricted to it.
+  `/login maps` with the key: it is checked first. Try a wrong key once and record the words.
+- "Find a quiet café near <a real place> open now": a reply with places, then "Sources: Google Maps" and each place's
+  title and link right under it (terminal) or a "Google Maps: …" line with links (web). The links open Google Maps.
+- "How long to walk from <A> to <B>?": record whether the reply warns that walking routes are in beta.
+- Close and reopen the chat: the reply and its sources are still there. Then ask "what were its hours again?": Enzo
+  looks it up again (a new Maps step) instead of remembering.
+- `enzo ask "weather in Lisbon tomorrow"`: the reply on stdout, then a `Google Maps: …` line on stderr.
+- Check nothing was kept: right after a Maps reply, run `enzo trace last --full`. Each Maps step's result must start
+  with `[not kept] Google Maps results are used only for the reply …` and hold only titles and links, never hours,
+  addresses or ratings. File a `user-testing` issue if Google's result text is there.
