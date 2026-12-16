@@ -96,6 +96,20 @@ async def test_opted_in_shell_keys_are_used_and_shown(
         assert not status["anthropic"].connected  # what the app says matches what it uses
 
 
+async def test_draft_replies_are_off_and_follow_the_brief(
+    database_url: str, tmp_path: Path
+) -> None:
+    """ADR 0082: off until the user turns them on; then they follow the brief, and the run's
+    result lists the drafts really saved."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        assert app.state.drafts.on() is False
+        assert "draft-replies" in app.state.workflows.finishers
+        assert app.state.background.briefs._after
+
+
 async def test_the_app_registers_the_core_tools(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -294,11 +308,6 @@ async def test_the_app_registers_the_core_tools(
             ["compare-products", "inbox-digest", "check-my-prs", "deep-research", "draft-replies"],
             Research,
         )
-        # Draft replies are off until the user turns them on; then they follow the brief, and
-        # the run's result lists the drafts really saved (ADR 0082).
-        assert app.state.drafts.on() is False
-        assert "draft-replies" in flows.finishers
-        assert app.state.background.briefs._after
         assert app.state.service._note_sources == (flows.note,)
         # Watches check on the runner's clock and never read Enzo's own port (ADR 0031).
         watcher = app.state.background.watcher
