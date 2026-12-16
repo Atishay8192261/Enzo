@@ -4,7 +4,7 @@ from enzo.brain import AuthError
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain
 from enzo.brain.adapters.openai_brain import OpenAIBrain
 from enzo.brain.config import load_config
-from enzo.brain.factory import build_brain, has_key
+from enzo.brain.factory import PlanLogin, build_brain, has_key
 from tests.fakes import fake_key
 
 CFG = load_config()
@@ -31,6 +31,23 @@ def test_openai_compatible_providers_keep_their_base_url_and_name() -> None:
     assert (brain.provider, brain.model) == ("xai", "grok-4.7")
     assert str(brain._client.base_url).rstrip("/") == "https://api.x.ai/v1"
     assert brain._client.max_retries == 0
+
+
+def test_only_brains_that_can_skip_the_prompt_cache_are_told_to() -> None:
+    """ADR 0080 #9: OpenAI's switch exists on GPT-5.6 and later; Grok and Kimi have none."""
+    switchable = {name for name, cfg in CFG.brains.items() if cfg.cache_off}
+    assert switchable == {"gpt-astra", "gpt-sol", "gpt-luna"}
+    for name in sorted(CFG.brains):
+        cfg = CFG.brains[name]
+        built = build_brain(cfg, env={cfg.api_key_env: "k"})
+        assert getattr(built, "_cache_off", False) is cfg.cache_off
+
+    async def token() -> str:
+        return "tok"
+
+    plan = build_brain(CFG.brains["gpt-sol"], keys=lambda _p: PlanLogin(token))
+    assert isinstance(plan, OpenAIBrain)
+    assert plan._cache_off
 
 
 def test_a_connected_account_wins_over_the_environment() -> None:

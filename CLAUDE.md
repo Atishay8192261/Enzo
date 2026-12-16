@@ -610,7 +610,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Google's schemas (`McpServer.drop`/`narrow`). Tests: `tests/connectors/fake_maps.py` (low-level MCP `Server` with
   Google's own schemas, `maps_tools.json`); a test key of one letter gets redacted inside tool names (use `fake_key`).
   No prompt cache while a request holds a whole result (`ToolResult.unstored`, set by the registry, in memory only;
-  `brain.models.cacheable`): Claude drops `cache_control`, OpenAI sends `prompt_cache_options.mode: "explicit"`.
+  `brain.models.cacheable`): Claude drops `cache_control`; an OpenAI brain with `cache_off = true` in brains.toml
+  (GPT-5.6 and later only: older models reject it) sends `prompt_cache_options.mode: "explicit"`.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
