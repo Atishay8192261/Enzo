@@ -18,7 +18,9 @@ address) still goes through Enzo's privacy check like a web search.
 **Nothing from Google Maps is kept.** Google's terms forbid storing Maps content. Enzo uses a
 result only for the reply it answers. The chat, its logs and backups keep only a note naming the
 sources. Ask again later and Enzo looks it up again. Each reply that used Maps lists its
-sources right under it ("Google Maps: …", with links).
+sources right under it ("Google Maps: …", with links). While a reply is being written from
+Maps results, Enzo asks Claude and OpenAI not to keep that request in their prompt cache (those
+steps cost a little more). Grok and Kimi offer no such option.
 
 ## Setup
 

@@ -49,6 +49,7 @@ from enzo.brain.models import (
     ToolChoice,
     ToolSpec,
     Usage,
+    cacheable,
 )
 from enzo.brain.tokens import estimate_tokens
 
@@ -273,6 +274,9 @@ class OpenAIBrain:
             raise ValueError(msg)
         if self._reasoning_effort:
             request["reasoning"] = {"effort": self._reasoning_effort}
+        if self._provider == PROVIDER and not cacheable(messages):
+            # Explicit mode with no breakpoint caches nothing (GPT-5.6 and later; ADR 0080).
+            request["prompt_cache_options"] = {"mode": "explicit"}
         return request
 
 

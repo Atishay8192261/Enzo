@@ -957,3 +957,6 @@ check the colored diff at phone width.
 - Check nothing was kept: right after a Maps reply, run `enzo trace last --full`. Each Maps step's result must start
   with `[not kept] Google Maps results are used only for the reply …` and hold only titles and links, never hours,
   addresses or ratings. File a `user-testing` issue if Google's result text is there.
+- Signed in with ChatGPT (and again with an OpenAI key), ask a Maps question: the reply must come back. Enzo sends
+  `prompt_cache_options` with `mode: "explicit"` on those requests (ADR 0080 #9); a 400 naming that field means the
+  route refuses it: file a `user-testing` issue with the words.

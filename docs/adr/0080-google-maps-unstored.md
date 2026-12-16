@@ -91,6 +91,29 @@ needs new machinery.
    in code adds it.
 8. **Price check.** A reopened turn that read unkept results is not price-checked (ADR 0079):
    its words are gone, so every price would look unchecked. It was checked when the reply came.
+9. **No prompt cache while a request holds a whole result** (Atishay, 2026-12-16: "turn prompt
+   caching off for turns that use Maps").
+   - The registry marks each whole result of an unstored tool (`ToolResult.unstored`; never an
+     error, which holds Google's words). The mark lives only in memory: a result without it
+     serializes as before, and a stub never has it. A resumed turn gets its marked results back
+     with the rest of the whole result (#4).
+   - `enzo.brain.models.cacheable(messages)` is false while any message holds a marked result.
+   - Claude: such a request goes without `cache_control`, so nothing is written to or read from
+     its cache.
+   - OpenAI caches on its own. On GPT-5.6 and later, `prompt_cache_options.mode: "explicit"` with
+     no breakpoint "does not use prompt caching or create cache writes" (prompt caching guide, read
+     2026-12-16). Every OpenAI brain in `brains.toml` is GPT-6.x, so such a request sends it. The
+     ChatGPT plan route does not list the field as unsupported (its preview limitations list only
+     `prompt_cache_retention`); a live plan-route check is pending the laptop.
+   - xAI (Grok) caches automatically and documents no way to turn it off (docs.grok.com, read
+     2026-12-16). Moonshot (Kimi) prices cache hits and documents no switch in pages a script can
+     read. Both requests go unchanged: Maps content can sit in those providers' caches for a
+     turn. Atishay knows.
+   - Only these requests change. The turn's requests before its first Maps result, and every
+     later turn (which holds stubs), are cached as before, so the cost pins stay.
+10. **A saved reply may repeat Maps details** (Atishay, 2026-12-16): a reply such as "Blue Bottle
+    opens at 7", with its sources under it, is kept like every reply. Other agents do the same, and
+    he accepts the small risk. No code change.
 
 ## What else was checked, and the gaps left
 
@@ -100,11 +123,10 @@ needs new machinery.
 - The reply itself is kept, as every reply is: it may restate a few details (a name, an opening
   time) in Enzo's own words. Google's attribution page calls a reply built from Maps the "Maps
   Experience agent tools result" and puts its record under "the applicable data caching and
-  storage limits"; whether a kept reply is within them is Atishay's call (open question).
-- The model provider side: Enzo sends OpenAI `store: false`. Within one turn, Claude's prompt
-  cache (`cache_control: ephemeral`, 5 minutes) and OpenAI's automatic cache can hold the prompt
-  with a Maps result in it. Turning caching off for such
-  turns would cost more on every later step; left on for now (open question).
+  storage limits". Atishay accepted this (#10).
+- The model provider side: Enzo sends OpenAI `store: false`, and no prompt cache is used for a
+  request holding a whole result on Claude or OpenAI (#9). Those requests cost more (no cache
+  reads within the turn). xAI and Moonshot offer no switch (#9).
 - The privacy check reads the text in a Maps call's arguments. Coordinates are numbers, and the
   check recognizes no coordinates anyway (it matches the addresses, phones and names the user
   gave as text), so a route between two points goes without a card. A point usually comes from
@@ -140,7 +162,12 @@ needs new machinery.
   - `tests/tools/test_unstored.py`: source parsing and filtering, `_after_stubs`, the price-check skip.
   - `tests/connectors/test_maps.py`: Google's own schemas narrowed, Pro refused before
     Google, the key check, its advice on Connect and Check, an auth stop, tools following the
-    account, a slow listing after a disconnect.
+    account, a slow listing after a disconnect; the bodies the Claude SDK sends over a Maps turn
+    and the next one (no `cache_control` only while the whole result is in the request).
+  - `tests/brain/test_anthropic_brain.py`, `tests/brain/test_openai_brain.py`: no cache on a
+    request holding a marked result (OpenAI, API key and plan; never for xAI or Moonshot).
+  - `tests/agent/test_unstored.py`: only whole results are marked (never errors or other
+    tools), the mark never reaches a dump, and a resumed turn keeps it.
   - `tests/connectors/test_custom.py`: a user's server saved as "maps" leaves Enzo's tools.
   - `tests/gateway/test_wiring.py`: tools at start in the "maps" toolbox.
   - `tests/test_ask.py`: the `enzo ask` output.
