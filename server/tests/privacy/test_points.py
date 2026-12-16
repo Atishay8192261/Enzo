@@ -75,6 +75,16 @@ def test_a_point_the_user_typed_with_hemisphere_letters_still_matches() -> None:
     assert places("46.8523 S, 121.7603 E", known=Known(places=(cabin,))) == []
 
 
+def test_a_minus_sign_and_a_hemisphere_letter_together_name_one_side() -> None:
+    """Devin on #174: "-33.86 S" flipped twice and read as north; the letter names the side."""
+    sydney = (-33.8568, 151.2153)
+    assert coordinates_in(["-33.8568 S, 151.2153 E"]) == [sydney]
+    assert coordinates_in(["\u221233.8568° S, 151.2153° E"]) == [sydney]
+    assert coordinates_in(["33.8568 S, -151.2153 W"]) == [(-33.8568, -151.2153)]
+    assert coordinates_in(["-33.8568 N, -151.2153 E"]) == [(33.8568, 151.2153)]
+    assert coordinates_in(["-33.8568 s, 151.2153 e"]) == [sydney]
+
+
 def test_a_pasted_maps_link_or_a_typographic_minus_still_gives_the_point() -> None:
     """Devin on #174: a link's encoded comma and a Unicode minus (U+2212) hid the point."""
     link = "https://www.google.com/maps/search/?api=1&query=37.3349%2C-122.0090"

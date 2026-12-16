@@ -80,7 +80,8 @@ search, a page address, a typed form field) would carry it with no card at all.
    are theirs, like their address. A point is decimal degrees, latitude first, at least two
    decimals each, with optional degree signs and N/S/E/W letters ("37.3349, -122.0090",
    "46.8523° N, 121.7603° W"), also in a pasted link (an encoded comma, `%2C`) or with a
-   typographic minus (U+2212, U+2013); one past ±90/±180, part of a dotted run ("1.2.34, 5.67") or with
+   typographic minus (U+2212, U+2013). A letter names the side whatever sign comes with it
+   ("-33.86 S" is south); one past ±90/±180, part of a dotted run ("1.2.34, 5.67") or with
    one decimal ("12.5, 30.0") is not a point. Outgoing text with a point within 0.001° on both axes
    of one of theirs (about 110 m: a brain that rounds to three decimals still matches) is flagged
    as where they live, so a search, page address or Maps call carrying it asks first. A point the

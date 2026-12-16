@@ -431,11 +431,17 @@ def _points(text: str) -> list[tuple[tuple[float, float], tuple[int, int]]]:
     plain = re.sub("%2C", ",  ", text, flags=_I).translate(_PLAIN_POINT)
     for m in _POINT.finditer(plain):
         lat, north_south, lng, east_west = m.groups()
-        latitude = float(lat) * (-1 if (north_south or "").upper() == "S" else 1)
-        longitude = float(lng) * (-1 if (east_west or "").upper() == "W" else 1)
+        latitude, longitude = _side(float(lat), north_south, "S"), _side(float(lng), east_west, "W")
         if abs(latitude) <= 90 and abs(longitude) <= 180:  # the globe's bounds
             out.append(((latitude, longitude), m.span()))
     return out
+
+
+def _side(degrees: float, letter: str | None, negative: str) -> float:
+    """A hemisphere letter names the side outright, whatever sign came with it (#174)."""
+    if not letter:
+        return degrees
+    return -abs(degrees) if letter.upper() == negative else abs(degrees)
 
 
 def is_name(about: str) -> bool:
