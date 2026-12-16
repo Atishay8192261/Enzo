@@ -102,9 +102,11 @@ needs new machinery.
      its cache.
    - OpenAI caches on its own. On GPT-5.6 and later, `prompt_cache_options.mode: "explicit"` with
      no breakpoint "does not use prompt caching or create cache writes" (prompt caching guide, read
-     2026-12-16). Every OpenAI brain in `brains.toml` is GPT-6.x, so such a request sends it. The
-     ChatGPT plan route does not list the field as unsupported (its preview limitations list only
-     `prompt_cache_retention`); a live plan-route check is pending the laptop.
+     2026-12-16). Earlier models reject the option, so a brain sends it only when `brains.toml`
+     says it can (`cache_off = true`, set on the three GPT-6.x brains). A user's own brains file
+     naming an older model leaves the request as before: OpenAI's cache stays on for it, as for
+     xAI. The ChatGPT plan route does not list the field as unsupported (its preview limitations
+     list only `prompt_cache_retention`); a live plan-route check is pending the laptop.
    - xAI (Grok) caches automatically and documents no way to turn it off (docs.grok.com, read
      2026-12-16). Moonshot (Kimi) prices cache hits and documents no switch in pages a script can
      read. Both requests go unchanged: Maps content can sit in those providers' caches for a

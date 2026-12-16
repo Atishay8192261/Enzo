@@ -500,7 +500,7 @@ async def test_cache_writes_are_counted_with_their_retention() -> None:
 # ---------- Signed in with ChatGPT: the plan route's rules (ADR 0013, SIWC limits) ----------
 
 
-def plan_brain(handler: Handler, tokens: list[str] | None = None) -> OpenAIBrain:
+def plan_brain(handler: Handler, tokens: list[str] | None = None, **kwargs: Any) -> OpenAIBrain:
     """A plan-mode brain whose token source hands out the next token on each request."""
     issued = iter(tokens or ["tok-1", "tok-2", "tok-3"])
 
@@ -512,6 +512,7 @@ def plan_brain(handler: Handler, tokens: list[str] | None = None) -> OpenAIBrain
         model=MODEL,
         client=openai.AsyncOpenAI(api_key=access_token, http_client=http),
         plan=True,
+        **kwargs,
     )
 
 
@@ -539,19 +540,23 @@ def test_plan_requests_follow_the_plan_route_rules() -> None:
 def test_a_request_holding_an_unkept_result_turns_the_prompt_cache_off() -> None:
     """Google Maps content may not be cached (ADR 0080). OpenAI caches on its own; on GPT-5.6
     and later, explicit mode with no breakpoint "does not use prompt caching or create cache
-    writes" (prompt caching guide, read 2026-12-16). Only OpenAI documents that switch."""
+    writes" (prompt caching guide, read 2026-12-16). Older models reject the option, and xAI and
+    Moonshot document no switch: only a brain configured with ``cache_off`` sends it."""
     call = ToolCall(id="c1", name="find_place", arguments_json="{}")
     whole = ToolResult(call_id="c1", name="find_place", content="opens at 7", unstored=True)
     turn = [Message.user("x"), Message.assistant(tool_calls=(call,))]
     after = [Message.assistant("Blue Bottle opens at 7."), Message.user("and on Sunday?")]
     holding = [*turn, Message.tool(whole), *after]
     plain = [*turn, Message.tool(whole.model_copy(update={"unstored": False})), *after]
-    for b in (brain(streaming(response([]))), plan_brain(streaming(response([])))):
+    for b in (
+        brain(streaming(response([])), cache_off=True),
+        plan_brain(streaming(response([])), cache_off=True),
+    ):
         off = b.build_request(holding, [SPEC], "auto", 10)
         assert off["prompt_cache_options"] == {"mode": "explicit"}
         assert "prompt_cache_options" not in b.build_request(plain, [SPEC], "auto", 10)
-    for provider in ("xai", "moonshot"):  # automatic caching, no documented way to turn it off
-        other = brain(streaming(response([])), provider=provider)
+    # GPT-5.5 (a user's brains.toml may name it), Grok or Kimi: no switch, the request is as before.
+    for other in (brain(streaming(response([]))), plan_brain(streaming(response([])))):
         assert "prompt_cache_options" not in other.build_request(holding, [SPEC], "auto", 10)
 
 

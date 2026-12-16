@@ -86,7 +86,7 @@ _PLAN_ERRORS: dict[str, tuple[type[BrainError], str]] = {
 class OpenAIBrain:
     """A GPT model behind Enzo's ``BrainProvider`` interface."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - keyword-only settings from brains.toml
         self,
         *,
         model: str,
@@ -96,6 +96,7 @@ class OpenAIBrain:
         forced_tool_choice: bool = True,
         provider: str = PROVIDER,
         plan: bool = False,
+        cache_off: bool = False,
     ) -> None:
         # The SDK retries 429/5xx by default; Enzo never retries around a failure (ADR 0002).
         self._client = (client or openai.AsyncOpenAI()).with_options(max_retries=0)
@@ -106,6 +107,8 @@ class OpenAIBrain:
         self._provider = provider
         #: Signed in with ChatGPT: the plan pays, and OpenAI's plan-route rules apply (ADR 0013).
         self._plan = plan
+        #: It can skip the prompt cache for one request (GPT-5.6 and later; ADR 0080 #9).
+        self._cache_off = cache_off
 
     @property
     def billing(self) -> Literal["usage", "plan"]:
@@ -274,7 +277,7 @@ class OpenAIBrain:
             raise ValueError(msg)
         if self._reasoning_effort:
             request["reasoning"] = {"effort": self._reasoning_effort}
-        if self._provider == PROVIDER and not cacheable(messages):
+        if self._cache_off and not cacheable(messages):
             # Explicit mode with no breakpoint caches nothing (GPT-5.6 and later; ADR 0080).
             request["prompt_cache_options"] = {"mode": "explicit"}
         return request

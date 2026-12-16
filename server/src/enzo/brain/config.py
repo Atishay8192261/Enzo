@@ -77,6 +77,9 @@ class BrainConfig(_Strict):
     chars_per_token: float | None = Field(default=None, gt=0)
     #: The ``[vision.<name>]`` profile saying how it sees images; None: it cannot see images.
     vision: str | None = None
+    #: It can skip the provider's own prompt cache for one request (OpenAI, GPT-5.6 and later),
+    #: as a request holding Google Maps content must (ADR 0080 #9). False: no such switch.
+    cache_off: bool = False
 
     @model_validator(mode="after")
     def _effort_is_valid(self) -> Self:

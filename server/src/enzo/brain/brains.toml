@@ -68,6 +68,8 @@ long_context = { from_input_tokens = 100001, rates = { input = 0.50, output = 2.
 [brains.gpt-astra]
 api = "openai-responses"
 model = "gpt-6.2-astra"
+# GPT-5.6 and later skip the prompt cache on request (prompt caching guide, read 2026-12-16)
+cache_off = true
 api_key_env = "OPENAI_API_KEY"
 vision = "gpt"
 tier = "powerful"
@@ -84,6 +86,8 @@ long_context = { from_input_tokens = 272001, rates = { input = 16.00, output = 6
 [brains.gpt-sol]
 api = "openai-responses"
 model = "gpt-6.2-sol"
+# GPT-5.6 and later skip the prompt cache on request (prompt caching guide, read 2026-12-16)
+cache_off = true
 api_key_env = "OPENAI_API_KEY"
 vision = "gpt"
 tier = "balanced"
@@ -101,6 +105,8 @@ long_context = { from_input_tokens = 272001, rates = { input = 4.00, output = 15
 [brains.gpt-luna]
 api = "openai-responses"
 model = "gpt-6-luna"
+# GPT-5.6 and later skip the prompt cache on request (prompt caching guide, read 2026-12-16)
+cache_off = true
 api_key_env = "OPENAI_API_KEY"
 vision = "gpt"
 tier = "fast"
