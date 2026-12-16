@@ -19,6 +19,7 @@ from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.tools.cards import cards_of
 from enzo.tools.fence import unfence
 from enzo.tools.registry import ToolRegistry
+from enzo.tools.unstored import is_stub
 
 #: Says whether a tool's output is outside content (``Tool.untrusted_output``): a page, a search,
 #: an email, a file. Cards and memories echo the brain's own words, so they ground nothing.
@@ -67,6 +68,8 @@ def unchecked_per_message(history: Sequence[Message], outside: Outside) -> dict[
     for begin, end in zip([0, *starts], [*starts, len(history)], strict=True):
         turn = history[begin:end]
         known |= _known(_sources(turn, outside, calls))
+        if any(isinstance(p, ToolResult) and is_stub(p) for m in turn for p in m.parts):
+            continue  # what it read was never kept (ADR 0080): checked when the reply came only
         found = _flag(_claims(turn), known)
         replies = [begin + i for i, m in enumerate(turn) if m.role == "assistant"]
         texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]

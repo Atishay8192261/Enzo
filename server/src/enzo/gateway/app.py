@@ -1,6 +1,7 @@
 """The agent gateway: auth, health, brains, and the route groups (spec §2.3, §3)."""
 
 import asyncio
+import functools
 import logging
 import os
 import secrets
@@ -40,6 +41,7 @@ from enzo.config import Settings
 from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
+from enzo.connectors.maps import maps_tools
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.overlay import Overlay
 from enzo.desktop.session import Desktops
@@ -390,13 +392,14 @@ async def _connectors(
     http: httpx2.AsyncClient,
     google: GoogleConnectors,
 ) -> "Connectors":
-    """GitHub and Google (ADR 0012, 0026), then the user's own MCP servers (ADR 0062), listed in
-    the background so a slow one never holds up the start."""
+    """GitHub, Google and Google Maps (ADR 0012, 0026, 0080), then the user's own MCP servers
+    (ADR 0062), listed in the background so a slow one never holds up the start."""
     servers = CustomServers(cfg.config_dir / "mcp-servers.json", acct.vault, reserved=RESERVED)
     app.state.custom_connectors = custom = UserConnectors(servers, tools, cwd=cfg.workspace_dir)
     connectors = Connectors(tools, acct, http, google, custom=custom)
     await connectors.refresh("github")
     await connectors.refresh("google")
+    await connectors.refresh("maps")
     acct.on_change(connectors.changed)
     custom.start()
     return connectors
@@ -696,10 +699,13 @@ class Connectors:
         if name == "google" and self._google is not None:
             self._registry.replace_group(name, await self._google.tools())  # never raises
             return
-        if name != "github":
+        if name not in ("github", "maps"):
             return
         try:
-            loaded = await github_tools(lambda: self._accounts.api_key("github"), self._http)
+            key = functools.partial(self._accounts.api_key, name)
+            loaded = (
+                await github_tools(key, self._http) if name == "github" else await maps_tools(key)
+            )
         except Exception as exc:  # unreachable or rejected: keep running without these tools
             log.warning("connector unavailable", extra={"connector": name, "error": str(exc)})
             loaded = []

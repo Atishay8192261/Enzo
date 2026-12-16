@@ -3,15 +3,16 @@
 
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Mapping
 from datetime import datetime
+from types import MappingProxyType
 from typing import Annotated, Any, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, params
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message
+from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message, per_reply
 from enzo.agent.grounding import Outside, outside_of, unchecked_of_turn, unchecked_per_message
 from enzo.agent.loop import (
     ApprovalNeeded,
@@ -39,6 +40,7 @@ from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.tools.focus import focused
 from enzo.tools.registry import ToolRegistry
+from enzo.tools.unstored import sources_of, sources_of_turn
 
 
 def get_service(request: Request) -> ConversationService:
@@ -335,6 +337,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 s.delivery,
                 await _context_after(s, conversation_id, event),
                 outside_of(s.registry),
+                s.unstored(),
             )
 
     @router.post(
@@ -352,6 +355,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 s.delivery,
                 await _context_after(s, conversation_id, event),
                 outside_of(s.registry),
+                s.unstored(),
             )
 
     return router
@@ -478,6 +482,9 @@ def _attach_files(
     # And the prices it gave that nothing Enzo read holds (spec §14, ADR 0079).
     for i, prices in unchecked_per_message(history, outside).items():
         shown[i]["unchecked"] = prices
+    # The sources of results Enzo never kept, from their stubs (ADR 0080).
+    for i, found in per_reply(history, lambda turn: sources_of(turn, {})).items():
+        shown[i]["sources"] = [f.model_dump(mode="json") for f in found]
     return shown
 
 
@@ -528,6 +535,7 @@ def _sse(  # noqa: PLR0911 - one return per event kind
     delivery: Delivery | None = None,
     context: ContextOut | None = None,
     outside: Outside = lambda _name: True,
+    unstored: Mapping[str, str] = MappingProxyType({}),
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
@@ -599,6 +607,13 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 else [],
                 # Prices the reply gave that nothing Enzo read holds (spec §14, ADR 0079).
                 "unchecked": unchecked_of_turn(o.messages, outside)
+                if o.stop != "approval_pending"
+                else [],
+                # Where results Enzo never keeps came from: shown right under the reply,
+                # as the service asks (ADR 0080).
+                "sources": [
+                    f.model_dump(mode="json") for f in sources_of_turn(o.messages, unstored)
+                ]
                 if o.stop != "approval_pending"
                 else [],
                 # How full the chat now is, for the apps' meter (EZ-12).

@@ -58,6 +58,8 @@ TOOLBOXES: dict[str, str] = {
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
     "google": "Gmail, Google Calendar and Google Drive: read, search, write and send email; read "
     "and change events; find and read Drive files, save a new one",
+    "maps": "Google Maps: find places (hours, ratings, addresses), work out routes and travel "
+    "times, the weather and air quality anywhere",
 }
 
 
@@ -80,6 +82,7 @@ _WORDS = {
     "code": "your code projects",
     "github": "GitHub",
     "google": "Gmail, Calendar and Drive",
+    "maps": "Google Maps",
 }
 
 
