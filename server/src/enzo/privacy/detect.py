@@ -144,6 +144,16 @@ _STREET = re.compile(
     r"Parkway|Pkwy|Highway|Hwy|Gardens|Grove|Row|Mews)\b\.?"
 )
 _POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b")
+#: A point in decimal degrees, latitude first: "37.3349, -122.0090", "46.85° N, 121.76° W". At
+#: least two decimals each, so prices ("12.5, 30.0") and versions ("3.12.1") are not points.
+_POINT = re.compile(
+    r"(?<![\d.])([-+]?\d{1,2}\.\d{2,})\s*°?\s*([NS])?(?:\s*[,;/]\s*|\s+)"
+    r"([-+]?\d{1,3}\.\d{2,})\s*°?\s*([EW])?(?!\w|\.\d)",
+    _I,
+)
+#: How far, in degrees on each axis, a point may be from one the user typed and still be theirs:
+#: about 110 m of latitude, so a brain that rounds to three decimals still sends their point.
+POINT_SLACK = 0.001
 
 _SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _DIGIT_RUN = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
@@ -327,6 +337,8 @@ class Known:
     addresses: tuple[str, ...] = ()
     #: Phone numbers the user gave (memory, people, this chat), as digits.
     phones: tuple[str, ...] = ()
+    #: Points the user gave as coordinates (memory, this chat), (latitude, longitude): theirs.
+    places: tuple[tuple[float, float], ...] = ()
     memories: tuple[Remembered, ...] = ()
     rules: tuple[RuleTerms, ...] = ()
 
@@ -402,6 +414,23 @@ def addresses_in(texts: Iterable[str]) -> list[str]:
         out += [" ".join(m.group().split()).rstrip(".") for m in _STREET.finditer(text)]
         out += [m.group() for m in _POSTCODE.finditer(text)]
     return list(dict.fromkeys(a for a in out if len(a) >= 5))
+
+
+def coordinates_in(texts: Iterable[str]) -> list[tuple[float, float]]:
+    """Points in the user's own words (memory, this chat), as (latitude, longitude)."""
+    return list(dict.fromkeys(point for text in texts for point, _ in _points(text)))
+
+
+def _points(text: str) -> list[tuple[tuple[float, float], tuple[int, int]]]:
+    """Each point the text gives in decimal degrees, and where it is."""
+    out: list[tuple[tuple[float, float], tuple[int, int]]] = []
+    for m in _POINT.finditer(text):
+        lat, north_south, lng, east_west = m.groups()
+        latitude = float(lat) * (-1 if (north_south or "").upper() == "S" else 1)
+        longitude = float(lng) * (-1 if (east_west or "").upper() == "W" else 1)
+        if abs(latitude) <= 90 and abs(longitude) <= 180:  # the globe's bounds
+            out.append(((latitude, longitude), m.span()))
+    return out
 
 
 def is_name(about: str) -> bool:
@@ -500,6 +529,11 @@ def _addresses(text: str, known: Known) -> list[Finding]:
     for address in known.addresses:
         for m in re.finditer(rf"\b{_loose(address)}\b", text, _I):
             out.append(Finding("location", _short(m.group()), span=(m.start(), m.end())))
+    for (lat, lng), (start, end) in _points(text) if known.places else []:
+        if any(
+            abs(lat - a) <= POINT_SLACK and abs(lng - b) <= POINT_SLACK for a, b in known.places
+        ):
+            out.append(Finding("location", _short(text[start:end]), span=(start, end)))
     return out
 
 

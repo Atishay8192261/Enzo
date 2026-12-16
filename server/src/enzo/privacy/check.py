@@ -23,6 +23,7 @@ from enzo.privacy.detect import (
     Person,
     Remembered,
     addresses_in,
+    coordinates_in,
     detect_all,
     is_name,
     people_in,
@@ -87,7 +88,8 @@ class Discretion:
         )
 
     async def known(self, history: Sequence[Message]) -> Known:
-        """What is private right now: memories, names and addresses from this chat, rules."""
+        """What is private right now: memories, names, addresses and points from this chat,
+        rules."""
         facts = await self._memory.all() if self._memory is not None else []
         rules = await self.rules.applying(current_conversation())
         said = list(user_words(history))
@@ -118,6 +120,7 @@ class Discretion:
             people=tuple(people.values()),
             addresses=tuple(addresses_in(texts)),
             phones=tuple(phones_in(texts)),
+            places=tuple(coordinates_in(texts)),
             memories=(*(Remembered(f.id, f.text) for f in facts), *details),
             rules=tuple(r.terms for r in rules),
         )

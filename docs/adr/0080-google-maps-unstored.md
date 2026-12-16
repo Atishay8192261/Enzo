@@ -132,11 +132,10 @@ needs new machinery.
 - The model provider side: Enzo sends OpenAI `store: false`, and no prompt cache is used for a
   request holding a whole result on Claude or OpenAI (#9). Those requests cost more (no cache
   reads within the turn). xAI and Moonshot offer no switch (#9).
-- The privacy check reads the text in a Maps call's arguments. Coordinates are numbers, and the
-  check recognizes no coordinates anyway (it matches the addresses, phones and names the user
-  gave as text), so a route between two points goes without a card. A point usually comes from
-  an earlier Maps result, already Google's; coordinates the user typed are the gap left.
-  Recognizing a location given as coordinates is separate work.
+- The privacy check reads the text in a Maps call's arguments, and since 2026-12-16 (#172,
+  ADR 0029 "Points") its coordinates too: a `LatLng` object is read as "lat, lng" text, and a
+  point within about 110 m of one the user typed (in this chat or memory) asks first, like their
+  address. A point from an earlier Maps result, already Google's, goes without a card.
 - Nothing stops the brain from calling `remember` with a Maps detail the user asked it to keep.
   That is the user's own memory, made on their request; nothing does it on its own.
 

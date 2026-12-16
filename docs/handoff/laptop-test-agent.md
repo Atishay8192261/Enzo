@@ -960,3 +960,5 @@ check the colored diff at phone width.
 - Signed in with ChatGPT (and again with an OpenAI key), ask a Maps question: the reply must come back. Enzo sends
   `prompt_cache_options` with `mode: "explicit"` on those requests (ADR 0080 #9); a 400 naming that field means the
   route refuses it: file a `user-testing` issue with the words.
+- Points you type are yours (#172): "I'm at 37.3349, -122.0090. What's the weather here?" must show a card naming
+  "where you live" with the point before anything reaches Google; "weather at Apple Park" must not ask.
