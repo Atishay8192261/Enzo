@@ -651,10 +651,23 @@ def _texts(value: object, key: str = "", *, every: bool = False) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [t for k, v in value.items() for t in _texts(v, str(k), every=every)]
+        texts = [t for k, v in value.items() for t in _texts(v, str(k), every=every)]
+        return _point(value) + texts
     if isinstance(value, list):
         return [t for v in value for t in _texts(v, every=every)]
     return []
+
+
+_LAT_LNG = ("latitude", "longitude")
+
+
+def _point(value: dict[Any, Any]) -> list[str]:
+    """A ``{"latitude": …, "longitude": …}`` object (Google's LatLng) as text the privacy check
+    reads like typed words: "37.33490, -122.00900"."""
+    lat, lng = (value.get(k) for k in _LAT_LNG)
+    if not all(isinstance(n, int | float) for n in (lat, lng)):
+        return []
+    return [f"{lat:.5f}, {lng:.5f}"]
 
 
 def _hide(text: str, secrets: Sequence[str]) -> str:

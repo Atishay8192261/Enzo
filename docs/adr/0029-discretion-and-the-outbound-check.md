@@ -76,6 +76,17 @@ search, a page address, a typed form field) would carry it with no card at all.
    (`phonenumberslite`, a 0.5 MB wheel) was weighed: it needs the user's region for national numbers,
    which Enzo does not know, so hand-built shapes plus the user's own numbers are used.
 
+   **Points (amended 2026-12-16, #172):** coordinates the user gave (memory, people, this chat)
+   are theirs, like their address. A point is decimal degrees, latitude first, at least two
+   decimals each, with optional degree signs and N/S/E/W letters ("37.3349, -122.0090",
+   "46.8523° N, 121.7603° W"); one past ±90/±180, part of a dotted run ("1.2.34, 5.67") or with
+   one decimal ("12.5, 30.0") is not a point. Outgoing text with a point within 0.001° on both axes
+   of one of theirs (about 110 m: a brain that rounds to three decimals still matches) is flagged
+   as where they live, so a search, page address or Maps call carrying it asks first. A point the
+   user never gave (from a Maps result: already Google's) is not flagged. Connector arguments that
+   hold a `{"latitude": …, "longitude": …}` object (Google's LatLng) are read as "37.33490,
+   -122.00900" (`enzo.connectors.mcp._point`); other numbers in arguments are still not read.
+
 ## Limits (honest)
 
 - A national phone number written without separators and without a word like "call" is missed
@@ -93,6 +104,8 @@ search, a page address, a typed form field) would carry it with no card at all.
   no such signal, so every private detail is named on the card.
 - Only text Enzo sends is checked: what a site already holds, or learns from the user's own
   sign-in, is out of reach.
+- Points in degrees, minutes and seconds (37°20'05"N) or as a place code (a plus code) are not
+  read; a point said in words ("near the big oak by my house") is out of reach.
 
 ## Consequences
 
