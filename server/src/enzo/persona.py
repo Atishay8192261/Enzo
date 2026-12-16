@@ -125,15 +125,18 @@ class Persona:
             problems.append(why)
         return PersonaChoice(name, preset, "; ".join(problems) or None)
 
-    def choose(self, *, name: str, preset: str) -> PersonaChoice:
-        """Save the name ("" for Enzo) and the preset. Own words must be written before they are
-        chosen; a rename keeps them chosen even while they are cleared (the friend speaks)."""
-        clean = _name(name) if name.strip() else DEFAULT_NAME
-        if preset not in PRESETS:
+    def choose(self, *, name: str | None = None, preset: str | None = None) -> PersonaChoice:
+        """Save a new name ("" for Enzo), a new preset, or both; what is left out stays. Picking
+        own needs the words written first; a rename keeps own while they are cleared (the friend
+        speaks meanwhile)."""
+        now = self.choice()
+        clean = now.name if name is None else _name(name) if name.strip() else DEFAULT_NAME
+        if preset is None:
+            preset = now.preset
+        elif preset not in PRESETS:
             msg = f"Unknown preset {preset!r}; choose one of {', '.join(PRESETS)}"
             raise PersonaError(msg)
-        newly_own = preset == "own" and self.choice().preset != "own"
-        if newly_own and (why := self._words_problem()):
+        elif preset == "own" and (why := self._words_problem()):
             raise PersonaError(why)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -46,6 +46,7 @@ import type {
   ImportRow,
   MediaOverview,
   Persona,
+  PersonaEdit,
   PersonaPreset,
   ProviderConnection,
   Spend,
@@ -595,8 +596,8 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     openAbout: mock(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
     persona: mock(async () => personaOf()),
-    choosePersona: mock(async (name: string, preset: string) =>
-      personaOf(name.trim() || "Enzo", preset),
+    choosePersona: mock(async (edit: PersonaEdit) =>
+      personaOf(edit.name?.trim() || "Enzo", edit.preset ?? "friend"),
     ),
     savePersonaWords: mock(async (text: string) => personaOf("Enzo", "friend", text)),
     openPersona: mock(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),

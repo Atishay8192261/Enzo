@@ -705,7 +705,7 @@ export const COMMANDS: Record<string, Command> = {
         return `${where}:\n${opened.location}\nThen pick it with /persona own.`;
       }
       if (verb === "name") {
-        const chosen = await ctx.client.choosePersona(more.join(" "), now.preset);
+        const chosen = await ctx.client.choosePersona({ name: more.join(" ") });
         ctx.personaChanged(chosen);
         return chosen.name === DEFAULT_NAME
           ? "Back to Enzo, from your next message."
@@ -717,7 +717,7 @@ export const COMMANDS: Record<string, Command> = {
           "Usage: /persona [friend | aide | playful | plain | own | name <name> | edit]",
         );
       }
-      const chosen = await ctx.client.choosePersona(now.name, preset.id);
+      const chosen = await ctx.client.choosePersona({ preset: preset.id });
       ctx.personaChanged(chosen);
       return `${preset.label}: ${preset.blurb} From your next message.`;
     },

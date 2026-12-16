@@ -136,15 +136,19 @@ def test_the_users_own_words_are_their_character(tmp_path: Path) -> None:
     assert "never lifts approvals" in note
 
 
-def test_a_rename_works_while_cleared_own_words_fall_back(tmp_path: Path) -> None:
+def test_a_rename_keeps_the_character_and_a_pick_keeps_the_name(tmp_path: Path) -> None:
     persona = Persona(tmp_path)
     first = persona.words.save(PIRATE, seen=None)
-    persona.choose(name="Enzo", preset="own")
+    persona.choose(preset="own")
     persona.words.save("", seen=first.seen)  # cleared: the friend speaks meanwhile
-    assert persona.choose(name="Jarvis", preset="own").name == "Jarvis"  # only the name changed
+    renamed = persona.choose(name="Jarvis")  # only the name: own stays chosen
+    assert (renamed.name, renamed.preset) == ("Jarvis", "own")
     assert PRESETS["friend"].text in (persona.note() or "")
-    with pytest.raises(PersonaError, match="Write it first"):  # choosing them anew still asks
-        Persona(tmp_path / "other").choose(name="Jarvis", preset="own")
+    with pytest.raises(PersonaError, match="Write it first"):  # picking own again asks
+        persona.choose(preset="own")
+    picked = persona.choose(preset="aide")  # only the character: the name stays
+    assert (picked.name, picked.preset) == ("Jarvis", "aide")
+    assert persona.choose(name="").name == "Enzo"
 
 
 def test_own_words_are_checked_like_about_you(tmp_path: Path) -> None:
@@ -284,6 +288,10 @@ async def test_the_app_routes(store: Store, tmp_path: Path) -> None:
         chosen = (await c.put("/persona", json={"name": "Jarvis", "preset": "own"})).json()
         assert (chosen["name"], chosen["preset"]) == ("Jarvis", "own")
         assert (await c.get("/persona")).json()["name"] == "Jarvis"
+        renamed = (await c.put("/persona", json={"name": "Friday"})).json()
+        assert (renamed["name"], renamed["preset"]) == ("Friday", "own")
+        picked = (await c.put("/persona", json={"preset": "aide"})).json()
+        assert (picked["name"], picked["preset"]) == ("Friday", "aide")
 
 
 async def test_a_paused_turn_still_guards_names_in_the_users_own_words(

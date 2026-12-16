@@ -149,7 +149,7 @@ describe("GatewayClient", () => {
       fetch: fakeFetch(() => Response.json(persona), seen),
     });
     expect(await client.persona()).toEqual(persona);
-    await client.choosePersona("Jarvis", "aide");
+    await client.choosePersona({ name: "Jarvis" });
     await client.savePersonaWords("Talk like a ship's cook.", "h1");
     await client.openPersona();
     expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
@@ -158,7 +158,7 @@ describe("GatewayClient", () => {
       "PUT http://enzo/persona/words",
       "POST http://enzo/persona/open",
     ]);
-    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ name: "Jarvis", preset: "aide" });
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ name: "Jarvis" }); // the preset stays
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({
       text: "Talk like a ship's cook.",
       seen: "h1",

@@ -751,6 +751,13 @@ export interface Persona {
   name_limit: number;
 }
 
+/** A change to the persona: what is left out stays, so a rename never picks the character
+ * again and a pick never renames. An empty name is Enzo. */
+export interface PersonaEdit {
+  name?: string;
+  preset?: string;
+}
+
 /** An MCP server the user adds (ADR 0062): a URL, or a command with its arguments. */
 export interface ConnectorSpec {
   /** 2-31 lowercase letters, digits or dashes: it names the server's tools and toolbox. */
@@ -1604,10 +1611,10 @@ export class GatewayClient {
     return this.#json("GET", "/persona") as Promise<Persona>;
   }
 
-  /** Save the name ("" for Enzo) and the preset. Refused (422) with a reason: a name that can't
-   * be used, an unknown preset, or "own" before the user's words are written. */
-  choosePersona(name: string, preset: string): Promise<Persona> {
-    return this.#json("PUT", "/persona", { name, preset }) as Promise<Persona>;
+  /** Save a new name, a new preset, or both. Refused (422) with a reason: a name that can't be
+   * used, an unknown preset, or "own" picked while the user's words are missing. */
+  choosePersona(edit: PersonaEdit): Promise<Persona> {
+    return this.#json("PUT", "/persona", edit) as Promise<Persona>;
   }
 
   /** Save the user's own words for Enzo's character (empty removes them); refused like
