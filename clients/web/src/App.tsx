@@ -76,6 +76,7 @@ import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { PersonaPanel } from "./PersonaPanel.tsx";
+import { Phone } from "./Phone.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
@@ -812,6 +813,7 @@ export function App({
                     Memories: <ImportMemories client={client} />,
                     Spending: <Spending client={client} />,
                     "Quiet hours": <Quiet client={client} />,
+                    Phone: <Phone client={client} />,
                     "Images and videos": <Media client={client} />,
                     "Code projects": <Projects client={client} />,
                     Playbooks: <Playbooks client={client} />,

@@ -165,6 +165,28 @@ describe("GatewayClient", () => {
     });
   });
 
+  it("reads, turns on, tests and turns off phone pings (ADR 0083)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ sent: true }), seen),
+    });
+    await client.phone();
+    await client.phoneOn();
+    await client.phoneOn("https://ntfy.example.com");
+    expect(await client.phoneTest()).toBe(true);
+    await client.phoneOff();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/phone",
+      "PUT http://enzo/phone",
+      "PUT http://enzo/phone",
+      "POST http://enzo/phone/test",
+      "DELETE http://enzo/phone",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({});
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ server: "https://ntfy.example.com" });
+  });
+
   it("reads and switches draft replies (ADR 0082)", async () => {
     const seen: Seen[] = [];
     const state = { on: true, words: "Draft replies are on." };

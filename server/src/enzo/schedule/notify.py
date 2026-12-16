@@ -17,6 +17,10 @@ log = logging.getLogger("enzo.schedule")
 
 type Notify = Callable[[str, str], Awaitable[bool]]
 
+#: The title of a helper's or workflow's notification when it waits for the user's approval: a
+#: phone ping says "An approval is waiting" for it, and nothing more (ADR 0083).
+WAITING_TITLE = "Enzo: waiting for you"
+
 _SCRIPT = [
     "on run argv",
     "display notification (item 2 of argv) with title (item 1 of argv)",

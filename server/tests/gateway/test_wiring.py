@@ -25,6 +25,7 @@ from enzo.evals.scripted import _load_first, call
 from enzo.gateway.app import create_app
 from enzo.gateway.connections import SERVICES
 from enzo.library import KeepDelivered
+from enzo.schedule.notify import WAITING_TITLE
 from enzo.tools.focus import focused
 from enzo.workflows.research import Research
 from tests.accounts.vaults import file_store
@@ -94,6 +95,31 @@ async def test_opted_in_shell_keys_are_used_and_shown(
         status = {s.provider: s for s in app.state.accounts.status()}
         assert (status["openai"].connected, status["openai"].method) == (True, "environment")
         assert not status["anthropic"].connected  # what the app says matches what it uses
+
+
+async def test_reminders_and_waiting_reports_ping_the_phone_with_fixed_words(
+    database_url: str, tmp_path: Path
+) -> None:
+    """ADR 0083: the runner's reminders and the reports' gate both ping the phone, once on."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    pinged: list[str] = []
+
+    def relay(request: httpx2.Request) -> httpx2.Response:
+        pinged.append(request.content.decode())
+        return httpx2.Response(200)
+
+    async with app.router.lifespan_context(app):
+        phone = app.state.phone
+        phone._http = httpx2.AsyncClient(transport=httpx2.MockTransport(relay))
+        await app.state.background.runner._notify("Enzo reminder", "Call Dana")
+        assert pinged == []  # off until the user turns it on
+        phone.turn_on()
+        await app.state.background.runner._notify("Enzo reminder", "Call Dana")
+        await app.state.helpers._notify(WAITING_TITLE, "Helper #1 waits for your approval")
+        await app.state.helpers._notify("Enzo: helper", "Helper #1 finished")
+    assert pinged == ["Enzo has a reminder", "An approval is waiting", "Enzo has an update"]
 
 
 async def test_draft_replies_are_off_and_follow_the_brief(

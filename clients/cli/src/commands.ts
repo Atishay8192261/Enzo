@@ -35,6 +35,7 @@ import {
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  phoneWords,
   type QuietClient,
   quietRange,
   quietWords,
@@ -809,6 +810,40 @@ export const COMMANDS: Record<string, Command> = {
       if (!range) return error("Usage: /quiet 22:00-07:30, or /quiet off");
       try {
         return quietWords(await ctx.client.setQuiet(...range));
+      } catch (e) {
+        return error(reasonOf(e));
+      }
+    },
+  },
+  "/phone": {
+    usage: "/phone [on [server] | off | test]",
+    summary:
+      "pings on your phone through ntfy, with no content: Enzo has a reminder, an approval is waiting",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, server, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      const usage = "Usage: /phone, /phone on [your ntfy server], /phone off, or /phone test";
+      if (!word) return phoneWords(await ctx.client.phone());
+      if (extra.length > 0 || (server !== undefined && word !== "on")) return error(usage);
+      if (word === "off") {
+        await ctx.client.phoneOff();
+        return "Phone pings are off: the topic is forgotten. Remove it from the ntfy app too.";
+      }
+      if (word === "test") {
+        try {
+          const sent = await ctx.client.phoneTest();
+          return sent
+            ? "Test ping sent: it should show on your phone now."
+            : error("The test ping did not go out: check the ntfy server, then try again.");
+        } catch (e) {
+          return error(reasonOf(e));
+        }
+      }
+      if (word !== "on") return error(usage);
+      try {
+        return phoneWords(await ctx.client.phoneOn(server));
       } catch (e) {
         return error(reasonOf(e));
       }

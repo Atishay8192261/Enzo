@@ -26,7 +26,7 @@ from typing import Literal
 from enzo.agent.service import ConversationService
 from enzo.context import timezone_var, turn_var
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
 from enzo.subagents import Helper, HelperRefusedError, Subagents
 from enzo.subagents.manager import Change
@@ -600,7 +600,7 @@ class Workflows:
             )
         )
         if notify:
-            await self._notify("Enzo: workflow", words)
+            await self._notify(WAITING_TITLE if kind == "waiting" else "Enzo: workflow", words)
 
 
 def plan_steps(flow: Workflow, inputs: Inputs) -> list[NewStep]:

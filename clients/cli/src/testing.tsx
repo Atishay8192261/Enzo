@@ -400,6 +400,8 @@ export function idea(more: Partial<Idea> = {}): Idea {
   };
 }
 
+const PHONE_OFF = { on: false, server: "https://ntfy.sh", topic: null, subscribe: null };
+
 export function fakeClient(overrides: Partial<Client> = {}): Client {
   const usage: ConversationUsage = { total: NONE, turns: [] };
   return {
@@ -535,6 +537,15 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       top_chats: [],
     })),
     context: mock(async (): Promise<ContextUse | null> => null),
+    phone: mock(async () => PHONE_OFF),
+    phoneOn: mock(async (server?: string) => ({
+      on: true,
+      server: server ?? "https://ntfy.sh",
+      topic: "t0p1c",
+      subscribe: `${server ?? "https://ntfy.sh"}/t0p1c`,
+    })),
+    phoneOff: mock(async () => PHONE_OFF),
+    phoneTest: mock(async () => true),
     draftReplies: mock(async () => ({ on: false, words: "Draft replies are off." })),
     setDraftReplies: mock(async (on: boolean) => ({
       on,

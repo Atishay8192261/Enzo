@@ -112,7 +112,7 @@ Effort:
 | EZ-17 | Draft replies ahead (Gmail drafts, never sent) (**done**, ADR 0082: off by default) | P3 | M | brief + connectors | Decided 2026-12-16 |
 | EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning (**done**, ADR 0077) | P3 | M | library | No |
 | EZ-19 | Undo for code project edits (**done**, ADR 0056 #10) | P3 | S | coding | No |
-| EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
+| EZ-20 | Phone pings (ntfy, no private text) and an installable web app (**done**, ADR 0083) | P3 | M | server + web | Decided 2026-12-16: (a) |
 
 **Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07 (done: ADR 0064), EZ-09 (done: ADR 0065),
 EZ-13 (done: ADR 0063). They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
@@ -774,7 +774,7 @@ is refused if the file changed since.
 
 ---
 
-### EZ-20 Phone notifications and an installable web app (needs Atishay)
+### EZ-20 Phone notifications and an installable web app (**done**, ADR 0083)
 
 **Why:**
 - With Telegram removed (ADR 0057), Enzo cannot reach the user's phone.
@@ -788,7 +788,10 @@ is refused if the file changed since.
 - (b) full text only to a self-hosted ntfy;
 - (c) skip.
 
-**Build notes (if approved):**
+**Decided (Atishay 2026-12-16):** (a). The phone gets one of three fixed phrases ("Enzo has a reminder", "An
+approval is waiting", "Enzo has an update"); the text itself stays in the web app.
+
+**Build notes:**
 - The topic name is a secret: random 32+ characters, stored in the vault.
 - Opt-in in setup; respects quiet hours (EZ-05).
 - The PWA needs HTTPS or localhost; it waits for the Tailscale decision.
