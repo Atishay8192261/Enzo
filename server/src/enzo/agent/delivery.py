@@ -107,14 +107,28 @@ def per_reply[T](
     starts = [i for i, m in enumerate(history) if m.role == "user"]
     bounds = zip([0, *starts], [*starts, len(history)], strict=True)
     for begin, end in bounds:
-        turn = history[begin:end]
-        things = found(turn)
-        replies = [begin + i for i, m in enumerate(turn) if m.role == "assistant"]
-        texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]
-        carriers = texts or replies
-        if things and carriers:
-            out[carriers[-1]] = things
+        things = found(history[begin:end])
+        carrier = _carrier(history, begin, end)
+        if things and carrier is not None:
+            out[carrier] = things
     return out
+
+
+def reply_of_message(history: Sequence[Message]) -> dict[int, int]:
+    """For each user message, the index of the reply that carries what its turn shows."""
+    starts = [i for i, m in enumerate(history) if m.role == "user"]
+    ends = [*starts[1:], len(history)]
+    replies = (
+        (begin, _carrier(history, begin, end)) for begin, end in zip(starts, ends, strict=True)
+    )
+    return {begin: carrier for begin, carrier in replies if carrier is not None}
+
+
+def _carrier(history: Sequence[Message], begin: int, end: int) -> int | None:
+    replies = [i for i in range(begin, end) if history[i].role == "assistant"]
+    texts = [i for i in replies if any(p.type == "text" for p in history[i].parts)]
+    carriers = texts or replies
+    return carriers[-1] if carriers else None
 
 
 def file_out(path: Path, workspace: Workspace) -> FileOut:

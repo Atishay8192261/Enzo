@@ -42,6 +42,7 @@ from enzo.agent.prompt import (
     render_past,
 )
 from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
+from enzo.agent.used import Used, read_back
 from enzo.brain.errors import BrainError
 from enzo.brain.models import ImagePart, Message, TextPart, ToolResult
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
@@ -74,7 +75,7 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
-from enzo.store.repository import ApprovalError, ConversationInfo, Store
+from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
 from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
@@ -196,6 +197,8 @@ class _Saved:
     compactions: int = 0
     #: The new message's position in the prompt, and who wrote it, until it is saved.
     marked: tuple[int, Origin] | None = None
+    #: The same for what recall put in that message's prompt (ADR 0084).
+    recalled: tuple[int, Recalled] | None = None
 
 
 class ConversationService:
@@ -300,6 +303,18 @@ class ConversationService:
         if info is None:
             raise ConversationNotFoundError(str(conversation_id))
         return info
+
+    async def used(self, conversation_id: uuid.UUID) -> dict[int, Used]:
+        """What recall put in each message's prompt, by the message's place in the chat."""
+        recalls = await self.store.recalls(conversation_id)
+        return {seq: await read_back(self.store, self.memory, r) for seq, r in recalls.items()}
+
+    async def used_last(self, conversation_id: uuid.UUID) -> Used | None:
+        """The same for the last message the user sent: what the reply now ending used."""
+        history = await self.store.history(conversation_id)
+        last = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
+        recalled = (await self.store.recalls(conversation_id)).get(-1 if last is None else last)
+        return await read_back(self.store, self.memory, recalled) if recalled else None
 
     async def context(self, conversation_id: uuid.UUID) -> ContextUse | None:
         """How full this chat's prompt is before its next message (EZ-12), counted the way
@@ -460,8 +475,15 @@ class ConversationService:
         # helper's brief for what it is. (The brain sees a user message; its note says who wrote
         # it.)
         marked: tuple[int, Origin] | None = (len(prompt) - 1, origin) if origin != "user" else None
+        # What really went into the prompt, after the budget cut: that is what the user is shown.
         return self._start(
-            info, prompt, first_new=saved_from, plan=plan, marked=marked, background=background
+            info,
+            prompt,
+            first_new=saved_from,
+            plan=plan,
+            marked=marked,
+            background=background,
+            recalled=(len(prompt) - 1, _recalled(memory, past)),
         )
 
     async def _read_message(
@@ -525,7 +547,7 @@ class ConversationService:
             other_chats_only=True,
             by_meaning_only=True,
         )
-        return [PastExcerpt(h.text, where(h)) for h in hits]
+        return [PastExcerpt(h.text, where(h), h.conversation_id) for h in hits]
 
     async def _documents(self, text: str) -> list[DocumentHint]:
         """Library documents this message is about, by meaning only, named but never quoted:
@@ -706,10 +728,11 @@ class ConversationService:
         plan: TurnPlan,
         marked: tuple[int, Origin] | None = None,
         background: bool = False,
+        recalled: tuple[int, Recalled] | None = None,
     ) -> AsyncGenerator[ServiceEvent]:
         queue: asyncio.Queue[ServiceEvent | object] = asyncio.Queue()
         stop = asyncio.Event()
-        saved = _Saved(messages=first_new, marked=marked)
+        saved = _Saved(messages=first_new, marked=marked, recalled=recalled)
         task = asyncio.create_task(self._drive(info, prompt, saved, queue, stop, plan))
         self._running[info.id] = task
         self._stops[info.id] = stop
@@ -884,7 +907,7 @@ class ConversationService:
         turn_id: str,
     ) -> None:
         """Save what is new since this turn's last save (all of it, for most turns)."""
-        marked = saved.marked
+        marked, used = saved.marked, saved.recalled
         await self.store.save_turn(
             conversation_id,
             messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
@@ -894,10 +917,11 @@ class ConversationService:
             turn_id=turn_id,
             # Which saved message someone other than the user wrote (counted within this save).
             marked=None if marked is None else (marked[0] - saved.messages, marked[1]),
+            recalled=None if used is None else (used[0] - saved.messages, used[1]),
             compactions=compactions[saved.compactions :],
         )
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
-        saved.compactions, saved.marked = len(compactions), None
+        saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
         if self.index is not None:  # the new turn becomes searchable in the background
             self.index.wake()
 
@@ -986,6 +1010,14 @@ def edits_note(edits: FileEdits) -> str:
             "saved and why."
         )
     return note
+
+
+def _recalled(memory: Sequence[MemorySnippet], past: Sequence[PastExcerpt]) -> Recalled:
+    """The memories and chats left in the prompt, by id (ADR 0084)."""
+    return Recalled(
+        tuple(m.id for m in memory if m.id is not None),
+        tuple(dict.fromkeys(e.conversation_id for e in past if e.conversation_id)),
+    )
 
 
 def _snippet(fact: Fact, outranked_by: int | None = None) -> MemorySnippet:

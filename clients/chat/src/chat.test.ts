@@ -704,6 +704,27 @@ describe("files a reply made (ADR 0038)", () => {
     });
   });
 
+  it("what Enzo used goes with the reply, live and reopened, and is absent when nothing was (ADR 0084)", () => {
+    const used = { memories: ["Likes oolong"], chats: ["Trip to Lisbon"] };
+    let s = reduce(ready, { type: "user_sent", text: "tea?" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Oolong.", used } });
+    expect(plain(s.items).at(-1)).toEqual({ role: "assistant", text: "Oolong.", used });
+    s = reduce(s, { type: "user_sent", text: "thanks" });
+    s = reduce(s, { type: "event", event: { ...DONE, text: "Any time.", used: null } });
+    expect(s.items.at(-1)).not.toHaveProperty("used");
+    s = reduce(s, { type: "user_sent", text: "bye" });
+    s = reduce(s, {
+      type: "event",
+      event: { ...DONE, text: "Bye.", used: { memories: [], chats: [] } },
+    });
+    expect(s.items.at(-1)).not.toHaveProperty("used");
+    const items = toItems([
+      { role: "user", parts: [{ type: "text", text: "tea?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Oolong." }], used },
+    ]);
+    expect(plain(items).at(-1)).toEqual({ role: "assistant", text: "Oolong.", used });
+  });
+
   it("say their size in plain words", () => {
     expect([1, 812, 4200, 1_300_000].map(fileSize)).toEqual([
       "1 byte",

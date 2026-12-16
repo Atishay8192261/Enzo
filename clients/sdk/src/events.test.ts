@@ -112,6 +112,19 @@ describe("toAgentEvent", () => {
     }
   });
 
+  it("carries what Enzo used for the reply, never a malformed list (ADR 0084)", () => {
+    const base =
+      '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';
+    const used = '{"memories":["Likes oolong",null],"chats":["Trip to Lisbon"]}';
+    expect(toAgentEvent("done", `{${base},"used":${used}}`)).toMatchObject({
+      used: { memories: ["Likes oolong", null], chats: ["Trip to Lisbon"] },
+    });
+    expect(toAgentEvent("done", `{${base},"used":null}`)).toMatchObject({ used: null });
+    for (const bad of ['"used":"x"', '"used":{"memories":[1],"chats":[]}', '"used":{"chats":[]}']) {
+      expect(() => toAgentEvent("done", `{${base},${bad}}`)).toThrow("malformed done event");
+    }
+  });
+
   it("carries how full the chat now is, or null, never a malformed figure (EZ-12)", () => {
     const base =
       '"stop":"final_answer","text":"ok","steps":1,"cost_usd":null,"brain":"b","model":"m","failure":null,"plan":false,"usage":{}';

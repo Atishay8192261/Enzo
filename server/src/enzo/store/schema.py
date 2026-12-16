@@ -105,6 +105,31 @@ class MessageRow(Base):
     origin: Mapped[str] = mapped_column(Text, server_default="user")
 
 
+class ReplyRecallRow(Base):
+    """What recall put in a prompt for one message of the user's (ADR 0084): a memory (by its
+    number, so a memory forgotten since reads as forgotten) or an earlier chat. Shown under the
+    reply as "what Enzo used"."""
+
+    __tablename__ = "reply_recalls"
+    __table_args__ = (
+        CheckConstraint("(memory_id IS NULL) <> (chat_id IS NULL)", name="one_thing"),
+        Index(None, "conversation_id", "message_seq"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    #: The user's message it came with (its place in the chat).
+    message_seq: Mapped[int] = mapped_column(Integer)
+    #: No foreign key: forgetting a memory deletes it, and the reply must still say so.
+    memory_id: Mapped[int | None] = mapped_column(BigInteger)
+    #: A chat deleted since takes its line with it.
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+
+
 class BrainCallRow(Base):
     """One brain call (spec §1.3.5, §13): what ran, what it cost, how it ended."""
 
