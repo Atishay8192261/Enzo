@@ -962,3 +962,9 @@ check the colored diff at phone width.
   route refuses it: file a `user-testing` issue with the words.
 - Points you type are yours (#172): "I'm at 37.3349, -122.0090. What's the weather here?" must show a card naming
   "where you live" with the point before anything reaches Google; "weather at Apple Park" must not ask.
+- Persona (ADR 0081): `/persona` lists the five characters with the one in use marked. `/persona aide`, then ask
+  anything: the reply is calm and tidy; `/persona playful` makes the next one wittier. `/persona name Jarvis`: the
+  header reads `JARVIS`, each reply's lead `◆ jarvis`, and "what are you?" says Jarvis, running on Enzo, built by
+  Atishay Jain. "Enzo is using your computer" signs keep the name Enzo. In the web app, Look → Persona does the same,
+  and the face in the top bar turns to "waiting for you" while a card is open. File a `user-testing` issue if a
+  persona ever skips an approval card.

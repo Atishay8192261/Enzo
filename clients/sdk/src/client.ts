@@ -730,6 +730,27 @@ export interface AboutYou {
   limit: number;
 }
 
+/** A character Enzo can have (ADR 0081): one line for the picker. */
+export interface PersonaPreset {
+  id: "friend" | "aide" | "playful" | "plain" | "own" | (string & {});
+  label: string;
+  blurb: string;
+}
+
+/** Enzo's persona (ADR 0081): the name the user gave it and its character. */
+export interface Persona {
+  /** "Enzo" unless the user renamed it. */
+  name: string;
+  preset: string;
+  /** Why a part of the choice is not used (a bad hand edit, own words missing); null when all is. */
+  problem: string | null;
+  presets: PersonaPreset[];
+  /** The user's own words (`persona.md`), kept like About you. */
+  words: AboutYou;
+  /** The longest name. */
+  name_limit: number;
+}
+
 /** An MCP server the user adds (ADR 0062): a URL, or a command with its arguments. */
 export interface ConnectorSpec {
   /** 2-31 lowercase letters, digits or dashes: it names the server's tools and toolbox. */
@@ -1576,6 +1597,28 @@ export class GatewayClient {
   /** The file, opened in the computer's editor when there is one. */
   openAbout(): Promise<{ location: string; opened: boolean }> {
     return this.#json("POST", "/about/open") as Promise<{ location: string; opened: boolean }>;
+  }
+
+  /** Enzo's persona: its name and character (ADR 0081). */
+  persona(): Promise<Persona> {
+    return this.#json("GET", "/persona") as Promise<Persona>;
+  }
+
+  /** Save the name ("" for Enzo) and the preset. Refused (422) with a reason: a name that can't
+   * be used, an unknown preset, or "own" before the user's words are written. */
+  choosePersona(name: string, preset: string): Promise<Persona> {
+    return this.#json("PUT", "/persona", { name, preset }) as Promise<Persona>;
+  }
+
+  /** Save the user's own words for Enzo's character (empty removes them); refused like
+   * `saveAbout` (409 changed since `seen`, 422 a secret or too long). */
+  savePersonaWords(text: string, seen: string | null): Promise<Persona> {
+    return this.#json("PUT", "/persona/words", { text, seen }) as Promise<Persona>;
+  }
+
+  /** The words' file, opened in the computer's editor when there is one. */
+  openPersona(): Promise<{ location: string; opened: boolean }> {
+    return this.#json("POST", "/persona/open") as Promise<{ location: string; opened: boolean }>;
   }
 
   /** The MCP servers the user added (ADR 0062). */

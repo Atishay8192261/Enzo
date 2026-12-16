@@ -93,7 +93,7 @@ describe("/feed in the terminal (spec §10.1)", () => {
     await press(s, "RETURN");
     const opened = await until(s, "I'll check daily.");
     expect(conversation).toHaveBeenCalledWith("c-trip");
-    expect(opened).toContain("◆ ENZO  │  Trip to Lisbon");
+    expect(opened).toContain("(•‿•) ENZO  │  Trip to Lisbon");
     expect(opened).not.toContain("What Enzo did on its own");
   });
 

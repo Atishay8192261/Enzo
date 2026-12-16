@@ -9,11 +9,13 @@ import {
   type ContextClient,
   commandWords,
   contextLines,
+  DEFAULT_NAME,
   dayWords,
   describeCatalog,
   describeChoice,
   describeConnection,
   dollarWords,
+  FACE,
   type FeedClient,
   formatDuration,
   formatMoney,
@@ -29,6 +31,7 @@ import {
   type MemoryClient,
   offerWords,
   type PeopleClient,
+  type PersonaClient,
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
@@ -62,6 +65,7 @@ import type {
   MemoryList,
   PeopleList,
   Person,
+  Persona,
   PlaybookList,
   PrivacyRule,
   Project,
@@ -140,7 +144,8 @@ export interface CommandContext {
     IdeasClient &
     SpendingClient &
     ContextClient &
-    QuietClient;
+    QuietClient &
+    PersonaClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -153,6 +158,8 @@ export interface CommandContext {
   temporary: boolean;
   /** Make this temporary chat an ordinary one. */
   keepChat(): Promise<Reply>;
+  /** The persona changed (ADR 0081): the header shows the new name. */
+  personaChanged(persona: Persona): void;
   /** Open the hidden key prompt for a provider. */
   startLogin(provider: string): void;
   /** Sign in with ChatGPT in the browser. Shows progress itself; resolves with the outcome. */
@@ -680,6 +687,39 @@ export const COMMANDS: Record<string, Command> = {
           : `Edit it in any text editor:\n${opened.location}\nEnzo follows it from your next message.`;
       }
       return aboutReply(await ctx.client.about());
+    },
+  },
+  "/persona": {
+    usage: "/persona [friend | aide | playful | plain | own | name <name> | edit]",
+    summary: "Enzo's character and the name you call it",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [verb = "", ...more] = arg.trim().split(/\s+/);
+      const now = await ctx.client.persona();
+      if (!verb) return personaReply(now);
+      if (verb === "edit" && !more.length) {
+        const opened = await ctx.client.openPersona();
+        const where = opened.opened ? "Opened in your editor" : "Edit it in any text editor";
+        return `${where}:\n${opened.location}\nThen pick it with /persona own.`;
+      }
+      if (verb === "name") {
+        const chosen = await ctx.client.choosePersona(more.join(" "), now.preset);
+        ctx.personaChanged(chosen);
+        return chosen.name === DEFAULT_NAME
+          ? "Back to Enzo, from your next message."
+          : `From your next message, Enzo goes by ${chosen.name}.`;
+      }
+      const preset = now.presets.find((p) => p.id === verb);
+      if (!preset || more.length) {
+        return error(
+          "Usage: /persona [friend | aide | playful | plain | own | name <name> | edit]",
+        );
+      }
+      const chosen = await ctx.client.choosePersona(now.name, preset.id);
+      ctx.personaChanged(chosen);
+      return `${preset.label}: ${preset.blurb} From your next message.`;
     },
   },
   "/playbooks": {
@@ -1394,6 +1434,22 @@ export const ruleLine = (r: PrivacyRule) =>
 
 /** What /privacy shows: the rules that hold in this chat, what each covers, in whose words. */
 /** About you (ADR 0061): the user's standing instructions, or how to write them. */
+/** Enzo's persona: its name, its character, and how to change them (ADR 0081). */
+export function personaReply(p: Persona): Reply {
+  const lines = [`${FACE.idle} ${p.name}${p.name === DEFAULT_NAME ? "" : " (runs on Enzo)"}`, ""];
+  for (const preset of p.presets) {
+    const mark = preset.id === p.preset ? "●" : "○";
+    lines.push(`${mark} ${preset.label} (/persona ${preset.id}): ${preset.blurb}`);
+  }
+  if (p.preset === "own" && p.words.text) lines.push("", p.words.text);
+  if (p.problem) lines.push("", `Not used: ${p.problem}.`);
+  lines.push(
+    "",
+    "Rename: /persona name <name> · back to Enzo: /persona name · your own words: /persona edit",
+  );
+  return lines.join("\n");
+}
+
 export function aboutReply(about: AboutYou): Reply {
   if (!about.text)
     return "Nothing about you yet. Write how you like answers and what Enzo should always keep in mind (up to 3,000 characters): /about edit";

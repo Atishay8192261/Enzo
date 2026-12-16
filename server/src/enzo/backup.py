@@ -51,7 +51,14 @@ WORKSPACE, DATA, CONFIG = "workspace", "data", "config"
 DATA_PARTS = ("context", "images")
 #: The user's own settings. Never the vault, `connections.json` (accounts, signed in again),
 #: `setup.json` (the guided setup runs again to sign in) or the install's own id.
-CONFIG_PARTS = ("skills", "about.md", "feed.json", "mcp-servers.json")
+CONFIG_PARTS = (
+    "skills",
+    "about.md",
+    "persona.json",
+    "persona.md",
+    "feed.json",
+    "mcp-servers.json",
+)
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")

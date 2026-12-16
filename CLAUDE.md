@@ -760,7 +760,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   budget in `enzo eval --compare` (same model only).
 - [x] #87 following Enzo in the app: a mid-task card notifies (desktop and browser), rings the terminal bell and stands out;
   "via Enzo's desktop control" on each step; a pill and a ring on the screen (X11 tested, macOS pending the laptop).
-  The persona in the status bar waits for Atishay.
+  The face in the status bar landed with the persona (ADR 0081).
 - [x] Feed (spec §10.1, ADR 0051): `GET /feed` gathers reminders, task/watch reports and how helpers and runs ended across
   chats, newest first, "new" after a seen mark (`feed.json`); terminal `/feed` + "N new in /feed", web Feed panel + badge.
 - [x] Voice notes (decision 2026-12-04, ADR 0052): web microphone button, the user's OpenAI key (`gpt-transcribe`), the
@@ -807,7 +807,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   fenced code step in it each turn; 8 KB cap; a notes file linking outside is never read; `/projects` says "uses …".
 - [x] Search your chats (EZ-10, ADR 0070): `/chats <words>` and the web rail's "Search chats" box find a chat by words
   or meaning (stricter floor than the brain's), each once with the line that matched; never temporary chats or the trash.
-- [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
+- [x] Persona (Atishay 2026-12-16, ADR 0081): presets friend (default), aide, playful, plain, or the user's own words
+  (`persona.md`), and a name the user picks (product signs keep "Enzo"); it rides in the developer message before About
+  you and never lifts approvals. A face shows Enzo's mood (idle, thinking, acting, waiting, away) in the web top bar and
+  the terminal header. `/persona`, web Look → Persona, `/persona` endpoints; both files in backups.
+- [ ] Next (decision 2026-12-03, "credible features like Muse"): other "thoughtful features" wait for Atishay;
   Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by

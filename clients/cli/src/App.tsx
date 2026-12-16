@@ -10,6 +10,7 @@ import {
   type ConversationMemory,
   canSeeImages,
   computerSign,
+  DEFAULT_NAME,
   type FeedClient,
   feedPlace,
   feedText,
@@ -25,6 +26,7 @@ import {
   type MediaClient,
   type MemoryClient,
   type PeopleClient,
+  type PersonaClient,
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
@@ -345,7 +347,8 @@ export function App({
     UpdateClient &
     SpendingClient &
     ContextClient &
-    QuietClient;
+    QuietClient &
+    PersonaClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
   onQuit: (code?: number) => void;
@@ -421,6 +424,8 @@ export function App({
   const [sidebar, setSidebar] = useState<boolean | null>(null); // null: by terminal width
   const [details, setDetails] = useState(true);
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
+  // The name the user gave Enzo (ADR 0081): the header and each reply's lead use it.
+  const [name, setName] = useState(DEFAULT_NAME);
   // Past chats: the newest one for the opening screen's "continue" line, all of them for /chats.
   const [chats, setChats] = useState<ChatSummary[]>([]);
   // /forget: what Enzo remembers, and the one the user is being asked about.
@@ -529,6 +534,13 @@ export function App({
   useEffect(() => {
     if (opened && state.online) loadAccounts();
   }, [opened, state.online, loadAccounts]);
+  useEffect(() => {
+    if (opened && state.online)
+      client.persona().then(
+        (p) => setName(p.name),
+        () => {},
+      );
+  }, [client, opened, state.online]);
   useEffect(() => {
     if (opened && state.online) loadUnread();
   }, [opened, state.online, loadUnread]);
@@ -692,6 +704,7 @@ export function App({
     current: state.brain,
     chatId: state.conversationId,
     chooseBrain,
+    personaChanged: (p) => setName(p.name),
     newChat: async (options) => {
       await newChat(options);
       setCards([]);
@@ -1628,7 +1641,7 @@ export function App({
       (previous === undefined || (previous.role === "user" && !previous.unsent))
     ) {
       // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
-      transcript.push(<EnzoHeader key={`lead-${i}`} />);
+      transcript.push(<EnzoHeader key={`lead-${i}`} name={name} />);
     }
     // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
     transcript.push(<Item key={`item-${i}`} item={item} markdown={markdown} details={details} />);
@@ -1669,7 +1682,7 @@ export function App({
         {upLine ? (
           <UpdateLine words={upLine} width={width} onClick={() => void runLine("/update")} />
         ) : null}
-        {empty ? null : <Header state={state} width={width} />}
+        {empty ? null : <Header state={state} width={width} name={name} />}
         <box flexDirection="row" flexGrow={1} minHeight={0}>
           <box
             flexDirection="column"
@@ -1699,7 +1712,7 @@ export function App({
               <>
                 <scrollbox ref={scroll} flexGrow={1} stickyScroll stickyStart="bottom">
                   {transcript}
-                  {waiting ? <EnzoHeader /> : null}
+                  {waiting ? <EnzoHeader name={name} /> : null}
                   {state.draft ? (
                     <ReplyBlock
                       item={{ role: "assistant", text: state.draft }}

@@ -141,6 +141,30 @@ describe("GatewayClient", () => {
     expect(new Headers(seen[0]?.init.headers).get("content-type")).toBe("application/json");
   });
 
+  it("reads and changes the persona: name and preset, own words with what was seen (ADR 0081)", async () => {
+    const seen: Seen[] = [];
+    const persona = { name: "Jarvis", preset: "own", problem: null, presets: [], name_limit: 24 };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(persona), seen),
+    });
+    expect(await client.persona()).toEqual(persona);
+    await client.choosePersona("Jarvis", "aide");
+    await client.savePersonaWords("Talk like a ship's cook.", "h1");
+    await client.openPersona();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/persona",
+      "PUT http://enzo/persona",
+      "PUT http://enzo/persona/words",
+      "POST http://enzo/persona/open",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ name: "Jarvis", preset: "aide" });
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({
+      text: "Talk like a ship's cook.",
+      seen: "h1",
+    });
+  });
+
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

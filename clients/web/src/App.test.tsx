@@ -15,6 +15,7 @@ import type {
   ImportClient,
   LibraryClient,
   MediaClient,
+  PersonaClient,
   PlaybooksClient,
   ProjectsClient,
   QuietClient,
@@ -40,6 +41,7 @@ import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
 import { Files } from "./Files.tsx";
 import type { HomeClient } from "./Home.tsx";
+import { personaOf } from "./persona.testing.ts";
 import { place } from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
@@ -107,6 +109,7 @@ type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  PersonaClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
@@ -203,6 +206,12 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       limit: 3000,
     })),
     openAbout: vi.fn(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
+    persona: vi.fn(async () => personaOf()),
+    choosePersona: vi.fn(async (name: string, preset: string) =>
+      personaOf(name.trim() || "Enzo", preset),
+    ),
+    savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
+    openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
     connectors: vi.fn(async () => []),
     checkConnector: vi.fn(),
     addConnector: vi.fn(),
@@ -1841,5 +1850,119 @@ describe("Import memories (ADR 0064)", () => {
     expect(readImport).toHaveBeenCalledWith("Claude", "- Likes tea\n- Has a cat");
     expect(saveImport).toHaveBeenCalledWith("Claude", "- Likes tea\n- Has a cat", [1, 2]);
     expect(within(panel).queryByRole("list", { name: "Lines to import" })).toBeNull();
+  });
+});
+
+describe("Persona and the face (ADR 0081)", () => {
+  const done = (
+    text: string,
+    stop: "final_answer" | "approval_pending" = "final_answer",
+  ): AgentEvent => ({
+    type: "done",
+    stop,
+    text,
+    steps: 1,
+    cost_usd: null,
+    brain: null,
+    model: null,
+    failure: null,
+    plan: false,
+    usage: NO_USAGE,
+  });
+  const face = () => screen.getByRole("img", { name: /^(Enzo|Jarvis) / });
+
+  it("shows a face in the top bar, and the name the user gave Enzo", async () => {
+    const { container } = render(
+      <App client={fakeClient({ persona: vi.fn(async () => personaOf("Jarvis")) })} />,
+    );
+    await waitFor(() => expect(container.querySelector(".topbar h1")?.textContent).toBe("Jarvis"));
+    expect(face().getAttribute("aria-label")).toBe("Jarvis is here");
+    expect(face().className).toBe("face idle");
+    expect(container.querySelector(".topbar img.logo")).not.toBeNull(); // the mark stays
+  });
+
+  it("waits with the user while a card is open, and is idle again after", async () => {
+    const client = fakeClient({
+      send: () =>
+        events(
+          {
+            type: "approval_needed",
+            id: "appr_1",
+            tool: "send_email",
+            summary: "Email bob@example.com",
+            detail: null,
+            arguments: { to: "bob@example.com" },
+            privacy: [],
+          },
+          done("Waiting", "approval_pending"),
+        ),
+      resume: () => events(done("Sent.")),
+    });
+    render(<App client={client} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "email bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("region", { name: "Approval needed" });
+    expect(face().getAttribute("aria-label")).toBe("Enzo is waiting for you");
+    expect(face().className).toBe("face waiting");
+    fireEvent.click(screen.getByRole("button", { name: "Approve once" }));
+    await screen.findByText("Sent.");
+    expect(face().className).toBe("face idle");
+  });
+
+  it("Look picks a preset and renames, keeping the other; the top bar follows", async () => {
+    const choosePersona = vi.fn(async (name: string, preset: string) =>
+      personaOf(name.trim() || "Enzo", preset),
+    );
+    const { container } = render(<App client={fakeClient({ choosePersona })} />);
+    fireEvent.click(await place("Look"));
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    fireEvent.click(await within(panel).findByRole("radio", { name: /Aide/ }));
+    await within(panel).findByText("Aide. From your next message.");
+    expect(choosePersona).toHaveBeenLastCalledWith("Enzo", "aide");
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Jarvis" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save name" }));
+    await within(panel).findByText("From your next message. Enzo goes by Jarvis.");
+    expect(choosePersona).toHaveBeenLastCalledWith("Jarvis", "aide");
+    await waitFor(() => expect(container.querySelector(".topbar h1")?.textContent).toBe("Jarvis"));
+  });
+
+  it("own words are written first, then used", async () => {
+    const savePersonaWords = vi.fn(async (text: string) => personaOf("Enzo", "friend", text));
+    const choosePersona = vi.fn(async (name: string, preset: string) =>
+      personaOf(name, preset, "Talk like a ship's cook."),
+    );
+    render(<App client={fakeClient({ savePersonaWords, choosePersona })} />);
+    fireEvent.click(await place("Look"));
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    fireEvent.click(await within(panel).findByRole("radio", { name: /Your own/ }));
+    expect(choosePersona).not.toHaveBeenCalled(); // nothing to use yet
+    const use = within(panel).getByRole("button", { name: "Use these words" });
+    expect((use as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(panel).getByLabelText("Your own words"), {
+      target: { value: "Talk like a ship's cook." },
+    });
+    fireEvent.click(use);
+    await within(panel).findByText("Your own words. From your next message.");
+    expect(savePersonaWords).toHaveBeenCalledWith("Talk like a ship's cook.", null);
+    expect(choosePersona).toHaveBeenCalledWith("Enzo", "own");
+  });
+
+  it("says why a change was refused, and what is not used", async () => {
+    const choosePersona = vi.fn(async () => {
+      throw new Error("That name can't be used: up to 24 letters or digits");
+    });
+    const persona = vi.fn(async () => ({
+      ...personaOf(),
+      problem: "Unknown preset 'grumpy' in persona.json",
+    }));
+    render(<App client={fakeClient({ persona, choosePersona })} />);
+    fireEvent.click(await place("Look"));
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    await within(panel).findByText("Not used: Unknown preset 'grumpy' in persona.json.");
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Jar:vis" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save name" }));
+    expect(
+      await within(panel).findByText("That name can't be used: up to 24 letters or digits"),
+    ).toBeDefined();
   });
 });

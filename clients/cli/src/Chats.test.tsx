@@ -84,7 +84,7 @@ describe("starting Enzo (#57)", () => {
     expect(s.captureCharFrame()).not.toContain(WORDMARK); // no flash of the opening screen
     open();
     const frame = await until(s, "Monday: gym.");
-    expect(frame).toContain("◆ ENZO  │  Plan my week");
+    expect(frame).toContain("(•‿•) ENZO  │  Plan my week");
   });
 
   it("the opening screen offers to continue the last chat", async () => {
@@ -127,7 +127,7 @@ describe("past chats (#38)", () => {
       await press(s, "RETURN");
       const frame = await until(s, "Monday: gym.");
       expect(conversation).toHaveBeenCalledWith("c-old");
-      expect(frame).toContain("◆ ENZO  │  Plan my week");
+      expect(frame).toContain("(•‿•) ENZO  │  Plan my week");
       expect(mem.get()).toBe("c-old"); // `enzo --continue` would open it next time
     });
   }
@@ -155,7 +155,7 @@ describe("past chats (#38)", () => {
     await enter(s, "/rename   Weekly   plan ");
     await until(s, "Renamed this chat “Weekly plan”.");
     expect(renameConversation).toHaveBeenCalledWith("c1", "Weekly plan");
-    expect(await until(s, "◆ ENZO  │  Weekly plan")).toContain("╭─ /rename Weekly plan");
+    expect(await until(s, "(•‿•) ENZO  │  Weekly plan")).toContain("╭─ /rename Weekly plan");
     await enter(s, "/rename");
     await until(s, "Usage: /rename <name>");
   });

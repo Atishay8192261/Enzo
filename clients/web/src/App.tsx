@@ -14,6 +14,7 @@ import {
   canSeeImages,
   chooseFile,
   computerSign,
+  DEFAULT_NAME,
   DOCUMENT_EXTENSIONS,
   type FeedClient,
   type FilesClient,
@@ -25,6 +26,8 @@ import {
   isDocument,
   type LibraryClient,
   type MediaClient,
+  mood,
+  type PersonaClient,
   type PlaybooksClient,
   type ProjectsClient,
   type QuietClient,
@@ -60,6 +63,7 @@ import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
+import { Face } from "./Face.tsx";
 import { Feed } from "./Feed.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
@@ -71,6 +75,7 @@ import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { PersonaPanel } from "./PersonaPanel.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
@@ -206,6 +211,7 @@ export function App({
     SpendingClient &
     ContextClient &
     QuietClient &
+    PersonaClient &
     FeedClient &
     IdeasClient &
     Pick<
@@ -325,6 +331,15 @@ export function App({
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [look, setLook] = useAppearance();
+  // The name the user gave Enzo (ADR 0081): the top bar and the rail use it.
+  const [name, setName] = useState(DEFAULT_NAME);
+  useEffect(() => {
+    if (state.online)
+      client.persona().then(
+        (p) => setName(p.name),
+        () => {},
+      );
+  }, [client, state.online]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Accounts");
   /** Settings on the tab last used, or on a given one ("Connect an account" opens Accounts). */
   const openSettings = (tab?: SettingsTab) => {
@@ -664,7 +679,7 @@ export function App({
           >
             <div className="brand">
               <img className="logo" src="/enzo.svg" alt="" />
-              <h1>Enzo</h1>
+              <h1>{name}</h1>
               {!wide && (
                 <button
                   type="button"
@@ -683,13 +698,16 @@ export function App({
       <div className="stage" inert={modal}>
         <header className="topbar">
           {wide ? (
-            <h2 className="chat-title">
-              {chatName(
-                chats.find((c) => c.id === here),
-                state.temporary,
-                state.items.find((item) => item.role === "user")?.text,
-              )}
-            </h2>
+            <div className="who">
+              <Face mood={mood(state)} name={name} />
+              <h2 className="chat-title">
+                {chatName(
+                  chats.find((c) => c.id === here),
+                  state.temporary,
+                  state.items.find((item) => item.role === "user")?.text,
+                )}
+              </h2>
+            </div>
           ) : (
             <div className="brand">
               <button
@@ -708,7 +726,8 @@ export function App({
                 )}
               </button>
               <img className="logo" src="/enzo.svg" alt="" />
-              <h1>Enzo</h1>
+              <h1>{name}</h1>
+              <Face mood={mood(state)} name={name} />
             </div>
           )}
           <div className="actions">
@@ -775,7 +794,12 @@ export function App({
             onClose={() => setPanel(null)}
             fallback={menuButton}
           >
-            {panel === "look" && <AppearancePanel value={look} onChange={setLook} />}
+            {panel === "look" && (
+              <>
+                <AppearancePanel value={look} onChange={setLook} />
+                <PersonaPanel client={client} onChange={(p) => setName(p.name)} />
+              </>
+            )}
             {panel === "settings" && (
               <Settings
                 tab={settingsTab}
@@ -854,7 +878,7 @@ export function App({
               <img className="hero-mark" src="/enzo.svg" alt="" />
               <p className="dateline">{dateLine()}</p>
               <h2>{greeting()}</h2>
-              <p className="muted">I'm Enzo, your personal agent. What can I do for you?</p>
+              <p className="muted">I'm {name}, your personal agent. What can I do for you?</p>
               {!nothingConnected && (
                 <FrontPage
                   client={client}

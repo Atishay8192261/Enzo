@@ -1,11 +1,16 @@
 import {
   type ChatState,
   contextShort,
+  DEFAULT_NAME,
+  DOING,
   describeChoice,
   describeTotals,
+  FACE,
   formatDuration,
   formatSpend,
   formatTokens,
+  type Mood,
+  mood,
   unreadWords,
 } from "@enzo/chat";
 import type { ChatSummary, ProviderConnection } from "@enzo/sdk";
@@ -53,11 +58,34 @@ export function ago(iso: string, now = Date.now()): string {
 
 export const isOnline = (state: ChatState) => state.online && state.status !== "offline";
 
-/** The top line: Enzo, this chat, and whether Enzo can be reached (#35, #44). */
-export function Header({ state, width }: { state: ChatState; width: number }) {
+/** The face's colour per mood (ADR 0081): a waiting card stands out. */
+const MOOD_COLOR: Record<Mood, string> = {
+  idle: COLOR.accent,
+  thinking: COLOR.accent2,
+  acting: COLOR.accent2,
+  waiting: COLOR.warn,
+  away: COLOR.error,
+};
+
+/**
+ * The top line: Enzo's face and name (ADR 0081), this chat, and whether Enzo can be reached (#35,
+ * #44). The face says what Enzo is doing; past idle, so do a few words.
+ */
+export function Header({
+  state,
+  width,
+  name = DEFAULT_NAME,
+}: {
+  state: ChatState;
+  width: number;
+  name?: string;
+}) {
   const online = isOnline(state);
   const status =
     state.status === "connecting" ? "connecting" : online ? "connected" : "offline · retrying";
+  const m = mood(state);
+  // Offline already says so on the right; idle needs no words.
+  const doing = m === "idle" || m === "away" ? "" : ` ${DOING[m]}`;
   return (
     <box
       flexDirection="row"
@@ -67,10 +95,11 @@ export function Header({ state, width }: { state: ChatState; width: number }) {
       flexShrink={0}
     >
       <text wrapMode="none">
-        <span fg={COLOR.accent}>◆ </span>
-        <strong>ENZO</strong>
+        <span fg={MOOD_COLOR[m]}>{`${FACE[m]} `}</span>
+        <strong>{name.toUpperCase()}</strong>
+        {doing ? <span fg={MOOD_COLOR[m]}>{doing}</span> : null}
         <span fg={COLOR.faint}>{"  │  "}</span>
-        <span fg={COLOR.dim}>{chatTitle(state, Math.max(10, width - 40))}</span>
+        <span fg={COLOR.dim}>{chatTitle(state, Math.max(10, width - 40 - doing.length))}</span>
       </text>
       <text wrapMode="none">
         <span fg={online ? COLOR.ok : COLOR.error}>{online ? "● " : "○ "}</span>
