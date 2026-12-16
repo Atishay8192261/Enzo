@@ -200,7 +200,10 @@ async def test_the_brief_says_the_day_in_a_few_short_parts(
             },
         ),
         ("gmail_search_threads", {"query": UNREAD, "pageSize": 20}),
-        ("gmail_search_threads", {"query": WAITING_QUERY, "pageSize": 5}),  # nothing stalled yet
+        (
+            "gmail_search_threads",
+            {"query": WAITING_QUERY, "pageSize": 10},
+        ),  # 5 free lines + the 5 shown
     ]
 
 
@@ -441,6 +444,27 @@ async def test_mail_that_has_waited_is_a_loose_end_read_only(
     waiting = [c for c in reader.calls if c[1].get("query") == WAITING_QUERY]
     assert waiting == [("gmail_search_threads", {"query": WAITING_QUERY, "pageSize": 4})]
     assert {c[0] for c in reader.calls} <= {"calendar_list_events", "gmail_search_threads"}
+
+
+async def test_waiting_mail_already_under_unread_email_is_not_repeated(
+    store: Store, schedule: Schedule
+) -> None:
+    reader = Reader(
+        calendar_list_events={},
+        gmail_search_threads={"threads": [thread(1, "Contract", "Bob <bob@example.com>")]},
+        waiting={
+            "threads": [
+                thread(1, "Contract", "Bob <bob@example.com>"),
+                thread(2, "Invoice 42", "billing@example.com"),
+            ]
+        },
+    )
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert made.text.split("Loose ends\n", 1)[1] == (
+        "- “Invoice 42” from billing@example.com (waiting on you)"
+    )
+    waiting = [c for c in reader.calls if c[1].get("query") == WAITING_QUERY]
+    assert waiting == [("gmail_search_threads", {"query": WAITING_QUERY, "pageSize": 6})]
 
 
 async def test_without_gmail_there_is_no_mail_part_and_no_section(

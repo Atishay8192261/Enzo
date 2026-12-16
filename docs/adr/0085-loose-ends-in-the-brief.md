@@ -26,7 +26,9 @@ dismiss stale goals. Enzo already holds all of this, and reading it needs no mod
 5. **No Gmail, no mail part.** The waiting-mail read happens only when the unread email part could be read. When Gmail is
    not connected, the "Email" line under "Not included" already says so, and nothing is added. Any other read error is
    listed under "Not included" as "Loose ends: ...", and the goal and item lines still come.
-6. **Not repeated.** A goal already under "Goals due soon" (due within 7 days or past due) is left out of loose ends.
+6. **Not repeated.** A goal already under "Goals due soon" (due within 7 days or past due) is left out of loose ends,
+   and so is a thread already listed under "Unread email": the waiting-mail search asks for that many more threads
+   and drops the ones shown.
 7. **Outside words are data.** Subjects, senders, and goal and item titles go through `shown()`: one short line, nothing
    that turns into a link or markup.
 8. **Still free and deterministic.** No model call; the thresholds are module constants in `brief/compose.py`.
