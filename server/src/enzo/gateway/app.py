@@ -348,7 +348,16 @@ async def _running(
         retain=outputs,
     )
     app.state.background, watcher = _background(
-        store, http, tools, runner, cfg, reports, goals=goals, people=people, stored=outputs.root
+        store,
+        http,
+        tools,
+        runner,
+        cfg,
+        reports,
+        goals=goals,
+        people=people,
+        tracked=tracked,
+        stored=outputs.root,
     )
     app.state.service = service = ConversationService(
         store,
@@ -657,13 +666,16 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     *,
     goals: Goals,
     people: People,
+    tracked: Tracked,
     stored: Path,
 ) -> tuple[Background, Watcher]:
     """Watches, then the daily brief (ADR 0053): put together in code on the runner's clock,
     reading the calendar and email the way a watch does."""
     watcher = _watcher(store, http, tools, runner, cfg, notify)
     schedule = runner.schedule
-    brief = Brief(schedule=schedule, goals=goals, people=people, reader=watcher.sources)
+    brief = Brief(
+        schedule=schedule, goals=goals, people=people, tracked=tracked, reader=watcher.sources
+    )
     briefs = Briefs(schedule, brief, runner.bus, notify=notify)
     for t in in_toolbox("schedule", brief_tools(schedule, brief, on_set=runner.poke)):
         tools.register(t)

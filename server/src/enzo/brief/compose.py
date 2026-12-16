@@ -19,6 +19,7 @@ from enzo.connectors.mcp import McpResult
 from enzo.goals.store import Goals
 from enzo.hooks.sources import PollError, listed
 from enzo.people.store import People
+from enzo.people.tracked import Tracked
 from enzo.schedule.recurrence import zone
 from enzo.schedule.store import Schedule
 from enzo.tools.registry import plain_words
@@ -34,6 +35,18 @@ GOALS_AHEAD = 7
 BIRTHDAYS_AHEAD = 7
 #: Unread email in the inbox, whenever it came.
 UNREAD = "is:unread in:inbox"
+
+#: Loose ends (ADR 0085): an open goal with no progress for this many days...
+GOAL_STALE_DAYS = 14
+#: ...unread inbox mail older than this many days is "waiting on you", up to this old...
+MAIL_WAITING_DAYS = 3
+MAIL_FORGOTTEN_DAYS = 14
+#: ...and at most this many lines in all.
+LOOSE_ENDS_MAX = 5
+WAITING = (
+    f"in:inbox is:unread older_than:{MAIL_WAITING_DAYS}d newer_than:{MAIL_FORGOTTEN_DAYS}d "
+    "-category:promotions -category:social"
+)
 
 #: Characters that would make a link, an image or markup out of outside words.
 _INERT = str.maketrans({"[": "(", "]": ")", "<": "(", ">": ")", "`": "'", "\\": "/"})
@@ -80,15 +93,17 @@ class Brief:
         goals: Goals,
         people: People,
         reader: Reader,
+        tracked: Tracked | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._schedule = schedule
         self._goals = goals
         self._people = people
+        self._tracked = tracked
         self._reader = reader
         self._clock = clock
 
-    async def compose(self, timezone: str) -> Composed:
+    async def compose(self, timezone: str) -> Composed:  # noqa: PLR0912 - one line per part
         now = self._clock().astimezone(zone(timezone))
         today = now.date()
         missing: list[str] = []
@@ -99,6 +114,9 @@ class Brief:
         due = await self._part("Due today", missing, self._due(today, timezone))
         goals = await self._part("Goals", missing, self._goals_due(today))
         birthdays = await self._part("Birthdays", missing, self._birthdays(today))
+        loose = await self._part(
+            "Loose ends", missing, self._loose_ends(now, mail=email is not None)
+        )
 
         counts: list[str] = []
         if calendar is not None:
@@ -111,6 +129,8 @@ class Brief:
             counts.append(_plural(len(goals), "goal") + " due soon")
         if birthdays:
             counts.append(_plural(len(birthdays), "birthday") + " this week")
+        if loose:
+            counts.append(_plural(len(loose), "loose end"))
         headline = f"{now:%a %-d %b}: {', '.join(counts) if counts else 'nothing on record'}."
 
         sections: list[tuple[str, list[str]]] = []
@@ -124,6 +144,8 @@ class Brief:
             sections.append(("Goals due soon", goals))
         if birthdays:
             sections.append(("Birthdays this week", birthdays))
+        if loose:
+            sections.append(("Loose ends", loose))
         if missing:
             sections.append(("Not included", missing))
         body = "\n\n".join(
@@ -168,20 +190,50 @@ class Brief:
             "gmail_search_threads", {"query": UNREAD, "pageSize": EMAILS_READ}, "Gmail"
         )
         threads = [t for t in listed(result, "threads", "Gmail") if isinstance(t, dict)]
-        lines = []
-        for thread in threads[:EMAILS_SHOWN]:
-            messages = [m for m in thread.get("messages") or [] if isinstance(m, dict)]
-            if not messages:
-                continue
-            # Gmail lists a conversation's newest message first; it may be the user's own read
-            # reply, so the newest unread one (the labels missing: the newest).
-            unread = [m for m in messages if "UNREAD" in (m.get("labelIds") or [])]
-            newest = (unread or messages)[0]
-            subject = shown(newest.get("subject") or "(no subject)", 70)
-            lines.append(f"“{subject}” from {_sender(newest.get('sender'))}")
+        lines = [line for t in threads[:EMAILS_SHOWN] if (line := _thread_line(t))]
         if len(threads) > EMAILS_SHOWN:
             lines.append(f"and {len(threads) - EMAILS_SHOWN} more")
         return Inbox(len(threads), len(threads) >= EMAILS_READ, lines)
+
+    async def _loose_ends(self, now: datetime, *, mail: bool) -> list[str]:
+        """What has stalled (ADR 0085): goals, tracked items past their date, and, when the
+        unread email could be read (Gmail is connected), mail waiting on the user."""
+        lines = await self._stalled(now)
+        if mail and len(lines) < LOOSE_ENDS_MAX:
+            lines += await self._waiting(LOOSE_ENDS_MAX - len(lines))
+        return lines[:LOOSE_ENDS_MAX]
+
+    async def _stalled(self, now: datetime) -> list[str]:
+        today = now.date()
+        stale: list[tuple[int, str]] = []
+        for g in await self._goals.open():
+            if _due_soon(g.due_on, today):
+                continue  # already under "Goals due soon"
+            last = max([g.created_at, *(e.recorded_at for e in g.history)])
+            days = (now - last).days
+            if days >= GOAL_STALE_DAYS:
+                stale.append(
+                    (
+                        days,
+                        f"{shown(g.title)}: no progress for {days} days "
+                        "(close it with /goals if it is done)",
+                    )
+                )
+        lines = [line for _, line in sorted(stale, key=lambda s: -s[0])]  # the longest first
+        if self._tracked is not None:
+            for t in await self._tracked.open():
+                if t.due_on is not None and t.due_on < today:
+                    lines.append(f"{shown(t.title)} ({t.what}): was due {t.due_on:%a %-d %b}")
+        return lines
+
+    async def _waiting(self, room: int) -> list[str]:
+        """Unread inbox mail that has waited a few days, read like the unread part (read-only)."""
+        result = await self._reader.call(
+            "gmail_search_threads", {"query": WAITING, "pageSize": room}, "Gmail"
+        )
+        threads = [t for t in listed(result, "threads", "Gmail") if isinstance(t, dict)]
+        found = (_thread_line(t) for t in threads[:room])
+        return [f"{line} (waiting on you)" for line in found if line]
 
     async def _due(self, today: date, timezone: str) -> list[str]:
         lines = []
@@ -197,7 +249,7 @@ class Brief:
     async def _goals_due(self, today: date) -> list[str]:
         lines = []
         for g in await self._goals.open():
-            if g.due_on is None or g.due_on > today + timedelta(days=GOALS_AHEAD):
+            if g.due_on is None or not _due_soon(g.due_on, today):
                 continue
             if g.due_on < today:
                 when = f"was due {g.due_on:%a %-d %b}"
@@ -222,6 +274,22 @@ class Brief:
             turns = f", turns {day.year - born.year}" if born.year else ""
             found.append((day, f"{shown(p.name, 40)}: {when}{turns}"))
         return [line for _, line in sorted(found)]
+
+
+def _due_soon(due: date | None, today: date) -> bool:
+    return due is not None and due <= today + timedelta(days=GOALS_AHEAD)
+
+
+def _thread_line(thread: dict[str, Any]) -> str | None:
+    messages = [m for m in thread.get("messages") or [] if isinstance(m, dict)]
+    if not messages:
+        return None
+    # Gmail lists a conversation's newest message first; it may be the user's own read
+    # reply, so the newest unread one (the labels missing: the newest).
+    unread = [m for m in messages if "UNREAD" in (m.get("labelIds") or [])]
+    newest = (unread or messages)[0]
+    subject = shown(newest.get("subject") or "(no subject)", 70)
+    return f"“{subject}” from {_sender(newest.get('sender'))}"
 
 
 def _sender(raw: object) -> str:
