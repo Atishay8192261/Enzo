@@ -442,11 +442,11 @@ describe("App", () => {
     expect(await hint()).toBe("Message Enzo, / for playbooks, @ for files");
   });
 
-  it("keeps the reader's scroll position while a reply grows", async () => {
+  it.each([true, false])("keeps the reader’s place during a reply (wide: %s)", async (wide) => {
     vi.stubGlobal(
       "matchMedia",
       vi.fn((media: string) => ({
-        matches: media === "(min-width: 1100px)",
+        matches: wide && media === "(min-width: 1100px)",
         addEventListener: () => {},
         removeEventListener: () => {},
       })),
@@ -463,11 +463,23 @@ describe("App", () => {
       await next;
       yield { type: "text", text: " The next part." };
     };
+    const phoneScroll = document.createElement("div");
+    const originalScroller = Object.getOwnPropertyDescriptor(document, "scrollingElement");
+    if (!wide) {
+      Object.defineProperty(document, "scrollingElement", {
+        value: phoneScroll,
+        configurable: true,
+      });
+      onTestFinished(() => {
+        if (originalScroller) Object.defineProperty(document, "scrollingElement", originalScroller);
+        else Reflect.deleteProperty(document, "scrollingElement");
+      });
+    }
     render(<App client={fakeClient({ send })} />);
     const box = await screen.findByRole("textbox", { name: "Message" });
     await screen.findByRole("option", { name: /claude-opus/ });
     const main = screen.getByRole("main");
-    const stage = main.parentElement;
+    const stage = wide ? main.parentElement : phoneScroll;
     const end = main.querySelector(".end");
     if (!stage || !end) throw new Error("Missing conversation scroll containers");
     const scroll = vi.fn();
@@ -482,7 +494,7 @@ describe("App", () => {
     await screen.findByText("Half the reply.");
     expect(scroll).toHaveBeenCalled();
     scroll.mockClear();
-    fireEvent.scroll(stage);
+    fireEvent.scroll(wide ? stage : window);
     const latest = screen.getByRole("button", { name: "Latest" });
     await act(async () => finish());
     expect(scroll).not.toHaveBeenCalled();
