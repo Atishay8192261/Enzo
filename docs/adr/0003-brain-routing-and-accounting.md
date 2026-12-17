@@ -25,3 +25,7 @@ per-call accounting with honest cost, and a token budget enforced before the bra
 
 - The OpenAI adapter dropped billed cache-write tokens (`input_tokens_details.cache_write_tokens`). Fixed with a regression test that fails on the old code.
 - Prices read on 2026-11-17: OpenAI from developers.openai.com/api/docs/pricing; Claude from the Claude API pricing table; xAI and Moonshot from their official pages via search. Moonshot's cache-write price conflicts between official pages, so it is left unknown.
+
+## Note, 2026-12-17: the fallback is shown
+
+Spec §1.3.4 rule 4 says Enzo never silently passes a weaker brain off as the original, but only the ledger and log said so. A reply (or any step of its turn) answered by a fallback brain now carries `usage.fallback` (`answered`, `failed`, `reason` = the failed call's error kind), derived from the stored brain calls in `usage_of`, so the `done` event and a reopened chat's `/usage` agree. The web and terminal apps show one quiet line, "Answered by B — A was unavailable (rate limit).", and nothing when the first choice answered. Routing is unchanged.

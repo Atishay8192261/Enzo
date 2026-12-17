@@ -869,6 +869,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Log redaction (spec §11.3, ADR 0019): every log line (message, extra fields, error text, traceback) is redacted
   as written: key shapes plus the exact secrets the vault holds (learned on open, get and set; a credential's token
   and key fields, not its email or scopes). Test: store a made-up key, log it, search the file.
+- [x] Fallback shown (spec §1.3.4 rule 4, ADR 0003 note 2026-12-17): a reply a fallback brain answered carries
+  `usage.fallback` (`answered`, `failed`, `reason`, read from the brain-call ledger, so live and reopened chats match), and
+  web and terminal show one quiet line: "Answered by B — A was unavailable (rate limit)." Nothing shows otherwise.
 - [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside
   content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
   time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.
