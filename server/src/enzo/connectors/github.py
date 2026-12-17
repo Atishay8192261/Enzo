@@ -287,14 +287,21 @@ class _Params(BaseModel):
 
 
 class BranchParams(_Params):
-    owner: str = Field(min_length=1, description="Repository owner.")
-    repo: str = Field(min_length=1, description="Repository name.")
+    owner: str = Field(pattern=r"^[A-Za-z0-9-]+$", description="Repository owner.")
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
     branch: str = Field(min_length=1, description="Merged branch to delete (never the default).")
     pull_number: int | None = Field(
         default=None, gt=0, description="Merged PR number, especially after squash or rebase."
     )
     #: Filled in by Enzo before asking: the commit the branch points at.
     expected_sha: str | None = Field(default=None, description="Leave empty; Enzo fills it in.")
+
+    @model_validator(mode="after")
+    def require_branch_path(self) -> Self:
+        if any(part in ("", ".", "..") for part in self.branch.split("/")):
+            msg = "Use a branch name with nonempty path components"
+            raise ValueError(msg)
+        return self
 
 
 class Done(BaseModel):
@@ -404,7 +411,8 @@ def rest_tools(token: TokenProvider, http: httpx2.AsyncClient) -> list[Tool[Any,
         if await _branch_head(http, token, params) != params.expected_sha:
             msg = "the branch moved after you approved, so it was not deleted; ask again"
             raise ConnectorError(msg)
-        path = f"/repos/{params.owner}/{params.repo}/git/refs/heads/{params.branch}"
+        branch = quote(params.branch)
+        path = f"/repos/{params.owner}/{params.repo}/git/refs/heads/{branch}"
         await _json(http, token, "DELETE", path)
         return Done(done=f"deleted branch {params.branch}")
 
@@ -493,7 +501,8 @@ def _release_summary(params: ReleaseParams) -> str:
 
 
 async def _branch_head(http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams) -> str:
-    path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{params.branch}"
+    branch = quote(params.branch)
+    path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{branch}"
     ref = await _json(http, token, "GET", path)
     sha: str = ref["object"]["sha"]
     return sha

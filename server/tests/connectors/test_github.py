@@ -37,6 +37,7 @@ class FakeRest:
     def __init__(self) -> None:
         self.feature_sha = "1111111111111111"
         self.default_branch = "main"
+        self.feature_branch = "feature"
         self.comparison = "behind"
         self.merged_head = self.feature_sha
         self.review_sha = REVIEW_SHA
@@ -50,9 +51,9 @@ class FakeRest:
         path, method = request.url.path, request.method
         if path == "/repos/octo/site" and method == "GET":
             return httpx2.Response(200, json={"default_branch": self.default_branch})
-        if path.endswith("/git/ref/heads/feature") and method == "GET":
+        if path.endswith(f"/git/ref/heads/{self.feature_branch}") and method == "GET":
             return httpx2.Response(200, json={"object": {"sha": self.feature_sha}})
-        if path.endswith("/git/refs/heads/feature") and method == "DELETE":
+        if path.endswith(f"/git/refs/heads/{self.feature_branch}") and method == "DELETE":
             return httpx2.Response(204)
         if path.endswith("/releases") and method == "POST":
             return httpx2.Response(
@@ -181,6 +182,25 @@ async def test_branch_cleanup_rechecks_the_default_branch_after_approval() -> No
         assert result.status == "failed"
         assert "default branch" in result.result.content
     assert all(r.method != "DELETE" for r in fake.requests)
+
+
+async def test_branch_cleanup_addresses_the_exact_branch_name() -> None:
+    fake = FakeRest()
+    fake.feature_branch = "fix/issue#42"
+    registry, http = await rest(fake)
+    async with http:
+        tool = registry.get("github_delete_branch")
+        assert tool is not None
+        assert tool.prepare is not None
+        request = call(
+            "github_delete_branch", owner="octo", repo="site", branch=fake.feature_branch
+        )
+        prepared = await tool.prepare(args_of(registry, request))
+        result = await registry.execute(call(request.name, **prepared.args.model_dump()))
+        assert result.status == "ok"
+    (deleted,) = [r for r in fake.requests if r.method == "DELETE"]
+    assert deleted.url.path == "/repos/octo/site/git/refs/heads/fix/issue#42"
+    assert deleted.url.fragment == ""
 
 
 async def test_the_default_branch_is_never_deleted() -> None:
