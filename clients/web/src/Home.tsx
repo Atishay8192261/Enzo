@@ -80,12 +80,11 @@ export function FrontPage({
     void load("brief", () => client.brief(zone));
     void load("feed", async () => {
       const items = (await client.feed(12)).items;
-      // "Waiting on you" is now, not history: a report that asked is shown there only while
-      // its own chat still has a card open.
       return Promise.all(
-        items.map(async (item) =>
-          item.needs_you ? { ...item, needs_you: await waits(item) } : item,
-        ),
+        items.map(async (item) => ({
+          ...item,
+          needs_you: item.card_open ?? (item.needs_you && (await waits(item))),
+        })),
       );
     });
     void load("coming", async () => (await client.scheduled()).slice(0, 4));

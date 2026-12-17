@@ -2574,6 +2574,25 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     expect(conversation).not.toHaveBeenCalledWith("c-work");
   });
 
+  it("uses the feed’s live approval state without loading conversations", async () => {
+    const conversation = vi.fn(async (id: string) => asking(id));
+    const feed = vi
+      .fn(async () => ({ items: [{ ...needs, card_open: false }], unread: 0, seen_at: null }))
+      .mockResolvedValueOnce({ items: [{ ...needs, card_open: true }], unread: 0, seen_at: null });
+    const home = client({ ...day, feed, conversation });
+    const props = { onOpenChat: vi.fn(), onWrite: vi.fn() };
+    const { rerender } = render(<FrontPage client={home} {...props} />);
+    const waits = await screen.findByRole("region", { name: "Waiting on you" });
+    expect(waits.textContent).toContain("Send the invoices");
+    expect(conversation).not.toHaveBeenCalled();
+
+    rerender(<FrontPage client={home} {...props} fresh={1} />);
+    const history = await screen.findByRole("region", { name: "While you were away" });
+    expect(history.textContent).toContain("Send the invoices");
+    expect(screen.queryByRole("region", { name: "Waiting on you" })).toBeNull();
+    expect(conversation).not.toHaveBeenCalled();
+  });
+
   it("shows the brief's headline once, and says where to connect on the web, not a terminal command", async () => {
     const brief = vi.fn(async () => ({
       headline: "Mon 14 Dec: nothing on record.",
