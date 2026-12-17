@@ -307,6 +307,14 @@ export function ReportCard({ text, onOpen }: { text: string; onOpen: () => void 
   );
 }
 
+/** A report's words without the line its title came from (the reader shows the title on top). */
+export function withoutTitle(text: string): string {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^#{1,6}\s+\S/.test(l));
+  const i = at >= 0 ? at : lines.findIndex((l) => l.trim());
+  return i < 0 ? text : [...lines.slice(0, i), ...lines.slice(i + 1)].join("\n").trim();
+}
+
 /** A full-window layer over the dimmed thread: Escape and the scrim close it. */
 function Layer({
   label,
@@ -403,7 +411,7 @@ export function Reader({
         </header>
         <div className="reader-body">
           <h1 className="reader-title">{reportTitle(text)}</h1>
-          <Markdown text={text} />
+          <Markdown text={withoutTitle(text)} />
         </div>
       </article>
     </Layer>

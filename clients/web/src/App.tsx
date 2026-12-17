@@ -1360,7 +1360,7 @@ export function App({
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={onDrop}
               >
-                <div className="field">
+                <div className="words">
                   <textarea
                     ref={composer}
                     aria-label="Message"

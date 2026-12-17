@@ -469,6 +469,7 @@ fieldset.bubble-menu {
 }
 .thumb {
   padding: 0;
+  line-height: 0;
   border: 1px solid var(--line);
   border-radius: 16px;
   overflow: hidden;
@@ -676,7 +677,7 @@ button.keycap:active:not(:disabled) {
 .composer:focus-within {
   border-color: var(--ink-3);
 }
-.composer .field {
+.composer .words {
   position: relative;
   flex: 1;
   min-width: 0;
@@ -782,4 +783,7 @@ button.keycap:active:not(:disabled) {
   .bubble {
     max-width: 85%;
   }
+}
+.bubble-row:has(+ .bubble-row > .tail) .bubble.table-card {
+  padding-bottom: 20px;
 }
