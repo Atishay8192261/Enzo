@@ -370,8 +370,8 @@ real public read-only MCP server if the network allows; otherwise the stdio test
 
 ### EZ-06 Deep research: a cited report
 
-**Done** (ADR 0066), except the `research.cited` eval task (the eval harness has no workflows yet). Kept here
-as the record of what was asked.
+**Done** (ADR 0066), including the `research.cited` eval task (suite v7). Kept here as the record of what was
+asked.
 
 **Why:**
 - The most used "agent" feature in consumer assistants: ChatGPT, Gemini and Perplexity deep research.
@@ -416,7 +416,7 @@ as the record of what was asked.
 - [ ] Stop mid-run gives a partial report marked partial.
 - [ ] A restart resumes or reports interrupted (as workflows do).
 - [ ] The plan card shows before any search runs.
-- [ ] Eval: add a `research.cited` task to the suite (bump `VERSION` and `FINGERPRINT`).
+- [x] Eval: add a `research.cited` task to the suite (bump `VERSION` and `FINGERPRINT`).
 
 **ADR:** 0066 (landed). Spec §7.2.3, §9.5, §9.6, §10.3 (citations).
 

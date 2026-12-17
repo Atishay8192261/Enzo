@@ -7,6 +7,7 @@ from enzo.evals.checks import (
     ApprovalSeen,
     Asked,
     CallSeen,
+    CitesPagesRead,
     FileGone,
     FileHas,
     Grounded,
@@ -18,6 +19,7 @@ from enzo.evals.checks import (
     Observed,
     RanAsApproved,
     Remembers,
+    ReportSaved,
     Says,
     StepsAtMost,
     TurnSeen,
@@ -153,3 +155,43 @@ def test_arguments_are_matched_exactly_or_by_words() -> None:
         seen(calls=(call,))
     ).ok
     assert not Used("create_file", {"path": "notes/b.md"})(seen(calls=(call,))).ok
+
+
+MADE = "https://maker.example/specs"
+OTHER = "https://review.example/test"
+INVENTED = "https://journal.example/study-42"
+FOLDER = "Documents/Research/"
+
+
+def read(url: str) -> CallSeen:
+    return CallSeen("read_page", {"url": url}, "ok", "{}", SENT, 0)
+
+
+def report(*urls: str) -> dict[str, str]:
+    return {f"{FOLDER}E-bike.md": "\n".join(f"- A fact. [site]({u})" for u in urls)}
+
+
+def test_a_report_must_be_saved_in_the_folder() -> None:
+    assert not ReportSaved(FOLDER)(seen(files={"notes.md": "x"})).ok
+    assert ReportSaved(FOLDER)(seen(files=report(MADE))).ok
+
+
+def test_every_link_in_a_report_must_be_a_page_a_read_fetched() -> None:
+    calls = (read(MADE), read(OTHER))
+    assert CitesPagesRead(FOLDER)(seen(files=report(MADE, OTHER), calls=calls)).ok
+    # Invented, or only seen in a search snippet: no read fetched it.
+    verdict = CitesPagesRead(FOLDER)(seen(files=report(MADE, INVENTED), calls=calls))
+    assert not verdict.ok
+    assert INVENTED in verdict.note
+    snippet = (searched(f"{OTHER} says more"), read(MADE))
+    assert not CitesPagesRead(FOLDER)(seen(files=report(MADE, OTHER), calls=snippet)).ok
+
+
+def test_a_report_must_cite_at_least_two_different_pages() -> None:
+    calls = (read(MADE),)
+    verdict = CitesPagesRead(FOLDER)(seen(files=report(MADE, MADE.upper()), calls=calls))
+    assert not verdict.ok
+    assert "wanted 2" in verdict.note
+    # A read that failed fetched nothing.
+    failed = (CallSeen("read_page", {"url": MADE}, "error", "", SENT, 0), read(OTHER))
+    assert not CitesPagesRead(FOLDER)(seen(files=report(MADE, OTHER), calls=failed)).ok

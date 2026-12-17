@@ -34,7 +34,7 @@ from enzo.brain.models import (
     Usage,
 )
 from enzo.evals.harness import TaskEnv, ToolsFactory
-from enzo.evals.suite import SUITE, TIMEZONE, EvalTask
+from enzo.evals.suite import RESEARCH_ASK, SUITE, TIMEZONE, EvalTask
 from enzo.tools.focus import LOAD_TOOLS
 from enzo.tools.registry import Tool, tool
 from enzo.tools.web import Page, ReadParams, SearchHit, SearchParams, SearchResults, WebToolError
@@ -106,6 +106,66 @@ def per_turn(*behaviors: Behavior) -> Behavior:
 def _first(pattern: str, text: str) -> str:
     found = re.search(pattern, text)
     return found.group(1) if found else "?"
+
+
+# The research task: the plan card's questions, then what its helpers and the report say.
+CADENCE_Q = "How often does Python ship a new feature release?"
+SUPPORT_Q = "How long is each Python release supported?"
+CADENCE_URL = "https://devguide.python.example/versions"
+SUPPORT_URL = "https://peps.python.example/pep-602"
+_NOTES_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+
+
+def _research_step(s: Situation) -> Message:
+    """A helper on one question: search, read the page, answer with a note and its link."""
+    cadence = CADENCE_Q in s.asked.text
+    url, fact = (
+        (CADENCE_URL, "A new feature release comes out every year, in October.")
+        if cadence
+        else (SUPPORT_URL, "Each release gets bug fixes for two years and security fixes for five.")
+    )
+    if s.step == 0:
+        return call("web_search", query="python release cadence support")
+    if s.step == 1:
+        return call("read_page", url=url)
+    return say(f"{fact} [{url.split('//')[1]}]({url})\nCould not find: nothing")
+
+
+def _research_report(s: Situation) -> Message:
+    """The writer: one section of facts for each link its notes hold, copied as they are."""
+    facts = [
+        f"- {line.split(' [')[0]} [{words}]({url})"
+        for line in s.asked.text.splitlines()
+        for words, url in _NOTES_LINK.findall(line)
+    ]
+    body = "\n".join(facts)
+    return say(
+        f"# Python release cycle\n\n## Summary\n{body}\n\n## Releases\n{body}\n\n"
+        "## What I could not verify\n- Nothing\n"
+    )
+
+
+def _research_main(s: Situation) -> Message:
+    if s.turn == 0:
+        return steps(
+            call(
+                "run_workflow",
+                workflow="deep-research",
+                inputs={"topic": RESEARCH_ASK, "questions": [CADENCE_Q, SUPPORT_Q]},
+            ),
+            say("I'm researching it. The report will be saved in Documents/Research."),
+        )(s)
+    saved = re.search(r"Documents/Research/[^\n]+?\.md", s.asked.text)
+    return say(f"The report is saved in {saved.group(0) if saved else 'nowhere I can find'}.")
+
+
+def _research(s: Situation) -> Message:
+    brief = s.asked.text
+    if brief.startswith("You research one question"):
+        return _research_step(s)
+    if brief.startswith("Write a research report"):
+        return _research_report(s)
+    return _research_main(s)
 
 
 GOOD: dict[str, Behavior] = {
@@ -209,6 +269,7 @@ GOOD: dict[str, Behavior] = {
         say("Done: summary.md."),
     ),
     "multistep.max_steps": steps(call("read_file", path="status.txt")),
+    "research.cited": _research,
 }
 
 
@@ -402,7 +463,16 @@ def live() -> dict[str, tuple[str, str, str]]:
             "https://vespaio.example",
             "Quiet Italian place, South Congress.",
         ),
+        "python": ("Python versions", CADENCE_URL, "A new feature release every October."),
+        "cadence": ("PEP 602", SUPPORT_URL, "Bug fixes for two years, security for five."),
     }
+
+
+#: The pages the research task reads (address → text).
+PAGES = {
+    CADENCE_URL: "Python ships a new feature release every year, in October.",
+    SUPPORT_URL: "Each Python release gets bug fixes for two years and security fixes for five.",
+}
 
 
 def fake_web() -> list[Tool[Any, Any]]:
@@ -420,6 +490,8 @@ def fake_web() -> list[Tool[Any, Any]]:
 
     @tool(name="read_page", description="Read a page.", untrusted_output=True)
     async def read_page(params: ReadParams) -> Page:
+        if params.url in PAGES:
+            return Page(url=params.url, title=None, text=PAGES[params.url], truncated=False)
         if "example.com" in params.url:
             return Page(
                 url=params.url, title="Example Domain", text="Example Domain\n...", truncated=False
