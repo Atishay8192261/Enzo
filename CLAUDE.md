@@ -908,6 +908,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] New look: the Horizon mark (ADR 0100) in enzo.svg, the PNG icons on the Day sky, manifest colours
 - [x] New look step 3 (ADR 0100): chat bubbles, Copy/Reply menu, step pills and "Used N tools", table cards, report
   card + reader, image lightbox, keycap approvals, jump to end, 46px glass composer with rotating examples
+- [x] Home cards, server (ADR 0102): `/home` has pattern `suggestions` (routine from the asks, no migration),
+  `setup.connect` (misses in `home.json`, `POST /home/connect/{service}/dismiss`), `deadline` items in `needs_you`
+  (read-only Gmail, cached 3h) and the `automations` panel. Code: `enzo/home/`; tests: `test_home_cards.py`.
 - [x] New look step 4c (ADR 0101): Home draws `GET /home` as bands of cards (setup, needs you, today, happened,
   suggestions) and panels with seven block kinds, a ••• menu, chat previews with Add to Home; Feed and Ideas pages gone
 - [ ] Next (Atishay 2026-12-17): the new look continues: cards that come to you (ADR 0102, step 4d), then the

@@ -70,6 +70,7 @@ async def test_an_empty_home_has_no_bands_and_the_built_in_panels(rig: Rig) -> N
         ("goals", True, [], False),
         ("ideas", True, [], False),
         ("saved", True, [], False),
+        ("automations", True, [], False),
     ]
 
 
@@ -322,7 +323,7 @@ async def test_a_built_in_panel_can_be_hidden_and_shown_again(rig: Rig) -> None:
         assert (await c.post("/home/panels/goals/hide")).status_code == 204
         assert (await c.post("/home/panels/goals/hide")).status_code == 204
         panels = {p["key"]: p["hidden"] for p in (await home(c))["panels"]}
-        assert panels == {"goals": True, "ideas": False, "saved": False}
+        assert panels == {"goals": True, "ideas": False, "saved": False, "automations": False}
         assert (await c.post("/home/panels/goals/show")).status_code == 204
         assert {p["hidden"] for p in (await home(c))["panels"]} == {False}
         assert (await c.post("/home/panels/nope/hide")).status_code == 404

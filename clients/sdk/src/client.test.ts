@@ -136,12 +136,16 @@ describe("GatewayClient", () => {
     expect(await client.home("Europe/Paris")).toEqual(home);
     await client.home();
     await client.dismissHappened("task:c1:1");
+    await client.dismissHappened("deadline:abc123");
+    await client.dismissConnect("google");
     await client.hidePanel("goals");
     await client.showPanel("goals");
     expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "GET http://enzo/home?timezone=Europe%2FParis",
       "GET http://enzo/home",
       "POST http://enzo/home/happened/task%3Ac1%3A1/dismiss",
+      "POST http://enzo/home/happened/deadline%3Aabc123/dismiss",
+      "POST http://enzo/home/connect/google/dismiss",
       "POST http://enzo/home/panels/goals/hide",
       "POST http://enzo/home/panels/goals/show",
     ]);
