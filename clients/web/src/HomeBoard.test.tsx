@@ -1,0 +1,647 @@
+import type { Home, HomeHappened, HomeNeed, Panel, PanelBlock } from "@enzo/sdk";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
+import { PanelPreview, type PreviewClient, readPreview, refreshWords } from "./PanelPreview.tsx";
+import { homeOf, panelOf } from "./places.testing.ts";
+
+afterEach(cleanup);
+
+const happened = (key: string, some: Partial<HomeHappened> = {}): HomeHappened => ({
+  kind: "reminder",
+  outcome: "delivered",
+  task: null,
+  text: "Water the plants",
+  late: false,
+  due: null,
+  at: new Date().toISOString(),
+  conversation_id: "c-home",
+  chat_title: "Home",
+  chat_id: null,
+  needs_you: false,
+  new: false,
+  key,
+  running: false,
+  ...some,
+});
+
+const user = (key: string, title: string, some: Partial<Panel> = {}): Panel =>
+  panelOf(key, title, {
+    builtin: false,
+    icon: "chart",
+    chat_id: `chat-${key}`,
+    refreshed_at: "2026-12-17T09:40:00",
+    every: "daily",
+    ...some,
+  });
+
+function fake(home: Home, more: Partial<HomeBoardClient> = {}): HomeBoardClient {
+  return {
+    home: vi.fn(async () => home),
+    dismissHappened: vi.fn(async () => {}),
+    hidePanel: vi.fn(async () => {}),
+    showPanel: vi.fn(async () => {}),
+    refreshPanel: vi.fn(async () => ({}) as Panel),
+    movePanel: vi.fn(async () => ({}) as Panel),
+    deletePanel: vi.fn(async () => {}),
+    keepInLibrary: vi.fn(),
+    feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
+    ideas: vi.fn(async () => []),
+    addIdea: vi.fn(),
+    closeIdea: vi.fn(),
+    goals: vi.fn(async () => ({ goals: [], file: null })),
+    file: vi.fn(),
+    library: vi.fn(async () => ({ items: [], folder: "~/Enzo", by_meaning: true })),
+    libraryText: vi.fn(),
+    removeFromLibrary: vi.fn(),
+    helpers: vi.fn(async () => []),
+    workflowRuns: vi.fn(async () => []),
+    scheduled: vi.fn(async () => []),
+    stopHelper: vi.fn(),
+    stopWorkflowRun: vi.fn(),
+    cancelScheduled: vi.fn(),
+    sessionApprovals: vi.fn(async () => []),
+    revokeSessionApproval: vi.fn(),
+    ...more,
+  } as unknown as HomeBoardClient;
+}
+
+function board(client: HomeBoardClient, props: Partial<Parameters<typeof HomeBoard>[0]> = {}) {
+  return render(
+    <HomeBoard
+      client={client}
+      chat={null}
+      version={[]}
+      refresh={0}
+      unread={0}
+      seenAfter={0}
+      onSeen={() => {}}
+      onOpenChat={() => {}}
+      onOpenNeed={() => {}}
+      onOpenSettings={() => {}}
+      onWrite={() => {}}
+      onStartIdea={async () => true}
+      onIdeasChange={() => {}}
+      onMakePanel={() => {}}
+      {...props}
+    />,
+  );
+}
+
+const need = (
+  kind: HomeNeed["kind"],
+  text: string,
+  opens: Partial<HomeNeed["opens"]>,
+): HomeNeed => ({
+  kind,
+  text,
+  at: null,
+  opens: {
+    kind: "chat",
+    conversation_id: null,
+    approval_id: null,
+    watch_id: null,
+    url: null,
+    ...opens,
+  },
+});
+
+describe("Home's bands (ADR 0101)", () => {
+  it("draws the bands in order and leaves out each one that is empty", async () => {
+    const full = homeOf({
+      setup: { step: "model", text: "Connect a model account." },
+      needs_you: [
+        need("approval", "Send the email?", { conversation_id: "c1", approval_id: "a1" }),
+      ],
+      today: {
+        headline: "Thu 17 Dec: 2 events.",
+        text: "Thu 17 Dec: 2 events.\n\n- 10:00 Standup",
+      },
+      happened: [happened("a")],
+      suggestions: [
+        {
+          id: 5,
+          text: "Plan the trip",
+          why: "You asked 3 times.",
+          source: "enzo",
+          status: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          closed_at: null,
+          conversation_id: null,
+        },
+      ],
+      panels: [panelOf("goals", "Goals")],
+    });
+    board(fake(full));
+    await screen.findByRole("region", { name: "Set up" });
+    const names = screen.getAllByRole("region", {
+      name: /^(Set up|Needs you|Today|Happened|Suggestions|Panels|New panel)$/,
+    });
+    expect(names.map((r) => r.getAttribute("aria-label"))).toEqual([
+      "Set up",
+      "Needs you",
+      "Today",
+      "Happened",
+      "Suggestions",
+      "Panels",
+      "New panel",
+    ]);
+    cleanup();
+    board(fake(homeOf({ setup: { step: "google", text: "Connect Google." } })));
+    await screen.findByRole("region", { name: "Set up" });
+    for (const gone of ["Needs you", "Today", "Happened", "Suggestions"])
+      expect(screen.queryByRole("region", { name: gone })).toBeNull();
+    expect(screen.getByRole("region", { name: "New panel" })).toBeTruthy();
+  });
+
+  it("opens the setup step in Settings", async () => {
+    const onOpenSettings = vi.fn();
+    board(fake(homeOf({ setup: { step: "google", text: "Connect Google." } })), { onOpenSettings });
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("Connections");
+  });
+
+  it("Needs you: keycap cards open the chat at the approval, and a web address in a new tab", async () => {
+    const onOpenNeed = vi.fn();
+    board(
+      fake(
+        homeOf({
+          needs_you: [
+            need("approval", "Send the email?", { conversation_id: "c1", approval_id: "a1" }),
+            need("drafts", "2 reply drafts Enzo wrote", {
+              kind: "url",
+              url: "https://mail.google.com/mail/#drafts",
+            }),
+          ],
+        }),
+      ),
+      { onOpenNeed },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Review Send the email?" }));
+    expect(onOpenNeed).toHaveBeenCalledWith(expect.objectContaining({ approval_id: "a1" }));
+    const link = screen.getByRole("link", { name: "Review 2 reply drafts Enzo wrote" });
+    expect(link.getAttribute("href")).toBe("https://mail.google.com/mail/#drafts");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("never links a web address that is not http or https", async () => {
+    board(
+      fake(
+        homeOf({
+          needs_you: [need("drafts", "Drafts", { kind: "url", url: "javascript:alert(1)" })],
+        }),
+      ),
+    );
+    await screen.findByText("Drafts");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("Happened: running work first with the shimmer, finished work with a check, × dismisses", async () => {
+    const client = fake(
+      homeOf({
+        happened: [
+          happened("running:helper:c9", {
+            kind: "helper",
+            text: "Helper #3 “Compare kettles” is working.",
+            running: true,
+            conversation_id: "c9",
+          }),
+          happened("reminder:1"),
+        ],
+      }),
+    );
+    const onOpenChat = vi.fn();
+    board(client, { onOpenChat });
+    const band = await screen.findByRole("region", { name: "Happened" });
+    expect(within(band).getByRole("status").className).toContain("shimmer");
+    expect(within(band).queryByRole("button", { name: /^Dismiss: Helper/ })).toBeNull();
+    expect(band.querySelectorAll(".check")).toHaveLength(1);
+    fireEvent.click(within(band).getByText("Reminder: Water the plants"));
+    expect(onOpenChat).toHaveBeenCalledWith("c-home");
+    fireEvent.click(
+      within(band).getByRole("button", { name: "Dismiss: Reminder: Water the plants" }),
+    );
+    await waitFor(() => expect(client.dismissHappened).toHaveBeenCalledWith("reminder:1"));
+    await waitFor(() => expect(screen.queryByText("Reminder: Water the plants")).toBeNull());
+  });
+
+  it("keeps what it showed when the gateway lists it no more, and brings back a card whose dismissal failed", async () => {
+    const reminder = happened("reminder:1", { new: true });
+    let listed = [reminder];
+    const client = fake(homeOf(), {
+      home: vi.fn(async () => homeOf({ happened: listed })),
+      dismissHappened: vi.fn(async () => {
+        throw new Error("HTTP 500: no");
+      }),
+    });
+    const { rerender } = board(client);
+    await screen.findByText("Reminder: Water the plants");
+    await waitFor(() => expect(client.feedSeen).toHaveBeenCalledWith(reminder.at));
+    listed = []; // marked seen: the gateway stops listing it
+    rerender(
+      <HomeBoard
+        client={client}
+        chat={null}
+        version={[]}
+        refresh={1}
+        unread={0}
+        seenAfter={0}
+        onSeen={() => {}}
+        onOpenChat={() => {}}
+        onOpenNeed={() => {}}
+        onOpenSettings={() => {}}
+        onWrite={() => {}}
+        onStartIdea={async () => true}
+        onIdeasChange={() => {}}
+        onMakePanel={() => {}}
+      />,
+    );
+    await waitFor(() => expect(client.home).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(screen.getByText("Reminder: Water the plants")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss: Reminder: Water the plants" }));
+    expect((await screen.findByText(/Couldn't dismiss it: no/)).getAttribute("role")).toBe("alert");
+    expect(screen.getByText("Reminder: Water the plants")).toBeTruthy();
+  });
+
+  it("reads Home at most once a second, however much it hears", async () => {
+    const client = fake(homeOf());
+    const { rerender } = board(client);
+    await waitFor(() => expect(client.home).toHaveBeenCalledTimes(1));
+    for (let n = 1; n <= 5; n++)
+      rerender(
+        <HomeBoard
+          client={client}
+          chat={null}
+          version={[]}
+          refresh={n}
+          unread={0}
+          seenAfter={0}
+          onSeen={() => {}}
+          onOpenChat={() => {}}
+          onOpenNeed={() => {}}
+          onOpenSettings={() => {}}
+          onWrite={() => {}}
+          onStartIdea={async () => true}
+          onIdeasChange={() => {}}
+          onMakePanel={() => {}}
+        />,
+      );
+    await waitFor(() => expect(client.home).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(client.home).toHaveBeenCalledTimes(2);
+  });
+
+  it("Suggestions: Try starts it, Dismiss closes it", async () => {
+    const idea = {
+      id: 5,
+      text: "Plan the trip",
+      why: "You asked 3 times.",
+      source: "enzo" as const,
+      status: "open" as const,
+      created_at: "2026-12-01T00:00:00Z",
+      closed_at: null,
+      conversation_id: null,
+    };
+    const closeIdea = vi.fn(async () => idea);
+    const onStartIdea = vi.fn(async () => true);
+    board(fake(homeOf({ suggestions: [idea] }), { closeIdea }), { onStartIdea });
+    const card = await screen.findByRole("region", { name: "Plan the trip" });
+    expect(card.textContent).toContain("You asked 3 times.");
+    fireEvent.click(within(card).getByRole("button", { name: "Try: Plan the trip" }));
+    await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(5, "started"));
+    expect(onStartIdea).toHaveBeenCalledWith("Plan the trip");
+    fireEvent.click(within(card).getByRole("button", { name: "Dismiss: Plan the trip" }));
+    await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(5, "dismissed"));
+  });
+});
+
+const ALL_BLOCKS: PanelBlock[] = [
+  { type: "summary", text: "Two parcels: **Thursday** and a late one." },
+  {
+    type: "stat",
+    value: "42",
+    label: "Open orders",
+    change: { direction: "up", text: "3 since Monday" },
+  },
+  { type: "stat", value: "7", label: "Late", change: { direction: "down", text: "2 fewer" } },
+  {
+    type: "list",
+    rows: [
+      { title: "Boots", detail: "Royal Mail", value: "Thu" },
+      { title: "Lamp", detail: "", value: "Fri" },
+    ],
+  },
+  {
+    type: "table",
+    columns: ["Item", "Due"],
+    rows: [
+      ["Rent", "1st"],
+      ["Phone", "9th"],
+    ],
+  },
+  { type: "bars", values: [1, 4, 2, 8], first_label: "Mon", last_label: "Thu" },
+  { type: "progress", label: "Passport", value: 3, max: 5 },
+  {
+    type: "tiles",
+    tiles: [
+      { value: "12", label: "Unread" },
+      { value: "3", label: "Today" },
+    ],
+  },
+];
+
+describe("Panels (ADR 0101 #4)", () => {
+  it("draws each of the seven blocks as the design sizes it", async () => {
+    board(fake(homeOf({ panels: [user("7", "Everything", { blocks: ALL_BLOCKS })] })));
+    const card = await screen.findByRole("region", { name: "Everything" });
+    // summary: two tones, the bold part set apart
+    expect(card.querySelector(".pb-summary b")?.textContent).toBe("Thursday");
+    // stat: arrows, no colour words
+    expect(card.textContent).toContain("↑");
+    expect(card.textContent).toContain("↓");
+    expect(card.textContent).toContain("Open orders");
+    // list rows with title, detail and value
+    expect(within(card).getByText("Boots")).toBeTruthy();
+    expect(within(card).getByText("Royal Mail")).toBeTruthy();
+    // table with its header
+    expect(
+      within(card)
+        .getAllByRole("columnheader")
+        .map((c) => c.textContent),
+    ).toEqual(["Item", "Due"]);
+    expect(within(card).getByText("Phone")).toBeTruthy();
+    // bars: one per number, the ends labelled
+    expect(card.querySelectorAll(".pb-bars .bar")).toHaveLength(4);
+    expect(within(card).getByText("Mon")).toBeTruthy();
+    // progress: "3 of 5" on a bar
+    expect(within(card).getByText("3 of 5")).toBeTruthy();
+    expect(
+      within(card).getByRole("progressbar", { name: "Passport" }).getAttribute("aria-valuenow"),
+    ).toBe("3");
+    // tiles
+    expect(card.querySelectorAll(".pb-tiles li")).toHaveLength(2);
+    expect(within(card).getByText("Unread")).toBeTruthy();
+  });
+
+  it("shows words as plain text: only **bold** is markup", async () => {
+    const hostile =
+      "**Bold** _not italic_ [link](https://evil.example) <img src=x onerror=alert(1)> # no heading";
+    board(
+      fake(
+        homeOf({
+          panels: [
+            user("8", "Words", {
+              blocks: [
+                { type: "summary", text: hostile },
+                { type: "list", rows: [{ title: "**x** <b>y</b>", detail: "", value: "" }] },
+              ],
+            }),
+          ],
+        }),
+      ),
+    );
+    const card = await screen.findByRole("region", { name: "Words" });
+    expect(card.querySelectorAll("b")).toHaveLength(1);
+    expect(card.querySelector("a, img, em, h1, script")).toBeNull();
+    expect(card.textContent).toContain(
+      "_not italic_ [link](https://evil.example) <img src=x onerror=alert(1)> # no heading",
+    );
+    expect(card.textContent).toContain("**x** <b>y</b>"); // only a summary reads **bold**
+  });
+
+  it("shows the time it was filled, a shimmer while it refreshes, and why a refresh failed", async () => {
+    board(
+      fake(
+        homeOf({
+          panels: [
+            user("1", "Packages", { blocks: ALL_BLOCKS.slice(0, 1) }),
+            user("2", "Weather", { refreshing: true, refreshed_at: null }),
+            user("3", "Stocks", {
+              state: "failed",
+              reason: "the page did not load",
+              blocks: ALL_BLOCKS.slice(0, 1),
+            }),
+          ],
+        }),
+      ),
+    );
+    const packages = await screen.findByRole("region", { name: "Packages" });
+    expect(packages.querySelector("time")?.textContent).toMatch(/9:40/);
+    const weather = screen.getByRole("region", { name: "Weather" });
+    expect(within(weather).getByRole("status").className).toContain("shimmer");
+    const stocks = screen.getByRole("region", { name: "Stocks" });
+    expect(stocks.textContent).toContain("Could not refresh: the page did not load");
+    expect(stocks.querySelector(".pb-summary")).not.toBeNull(); // the last blocks stay
+  });
+
+  it("the ••• menu calls the gateway: Refresh, Edit, Move, Remove (asks first)", async () => {
+    const onOpenChat = vi.fn();
+    const client = fake(
+      homeOf({
+        panels: [user("1", "Packages", { blocks: ALL_BLOCKS.slice(0, 1) }), user("2", "Weather")],
+      }),
+    );
+    board(client, { onOpenChat });
+    const open = async (title: string) => {
+      const button = await screen.findByRole("button", { name: `More for ${title}` });
+      fireEvent.click(button);
+      return button;
+    };
+    await open("Packages");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
+    await waitFor(() => expect(client.refreshPanel).toHaveBeenCalledWith(1));
+    await open("Packages");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    expect(onOpenChat).toHaveBeenCalledWith("chat-1");
+    // The first panel cannot go up, the last cannot go down.
+    await open("Packages");
+    expect((screen.getByRole("menuitem", { name: "Move up" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move down" }));
+    await waitFor(() => expect(client.movePanel).toHaveBeenCalledWith(1, "down"));
+    await open("Weather");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
+    await waitFor(() => expect(client.movePanel).toHaveBeenCalledWith(2, "up"));
+    // Remove asks inline; keeping it removes nothing.
+    await open("Weather");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(client.deletePanel).not.toHaveBeenCalled();
+    await open("Weather");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(client.deletePanel).toHaveBeenCalledWith(2));
+  });
+
+  it("closes the menu on Escape and gives the focus back to its button", async () => {
+    board(fake(homeOf({ panels: [user("1", "Packages")] })));
+    const button = await screen.findByRole("button", { name: "More for Packages" });
+    fireEvent.click(button);
+    expect(screen.getByRole("menuitem", { name: "Refresh" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByRole("menuitem", { name: "Refresh" })).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("built-in panels are hidden, not removed, and can be shown again", async () => {
+    const client = fake(
+      homeOf({ panels: [panelOf("goals", "Goals"), panelOf("saved", "Saved", { hidden: true })] }),
+    );
+    board(client);
+    fireEvent.click(await screen.findByRole("button", { name: "More for Goals" }));
+    expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide" }));
+    await waitFor(() => expect(client.hidePanel).toHaveBeenCalledWith("goals"));
+    expect(screen.queryByRole("region", { name: "Saved" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show Saved" }));
+    await waitFor(() => expect(client.showPanel).toHaveBeenCalledWith("saved"));
+  });
+
+  it("the Ideas panel keeps the box that adds an idea", async () => {
+    const addIdea = vi.fn(async (text: string) => ({
+      id: 9,
+      text,
+      why: null,
+      source: "user" as const,
+      status: "open" as const,
+      created_at: "2026-12-17T00:00:00Z",
+      closed_at: null,
+      conversation_id: null,
+    }));
+    board(fake(homeOf({ panels: [panelOf("ideas", "Ideas")] }), { addIdea }));
+    const panel = await screen.findByRole("region", { name: "Ideas" });
+    // The ideas list is the panel's own body: no generic empty line above it.
+    expect(within(panel).queryByText("Nothing here yet.")).toBeNull();
+    fireEvent.change(within(panel).getByLabelText("A new idea"), {
+      target: { value: "Learn the cello" },
+    });
+    fireEvent.click(within(panel).getByRole("button", { name: "Keep" }));
+    await waitFor(() => expect(addIdea).toHaveBeenCalledWith("Learn the cello"));
+    expect(await within(panel).findByText("Learn the cello")).toBeTruthy();
+  });
+
+  it("the New panel card sends the words, and its examples fill the box", async () => {
+    const onMakePanel = vi.fn();
+    board(fake(homeOf()), { onMakePanel });
+    const card = await screen.findByRole("region", { name: "Make a new panel" });
+    expect(within(card).getByText("What should this panel show?")).toBeTruthy();
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Make", "Packages", "Weather", "Stocks"]);
+    fireEvent.click(within(card).getByRole("button", { name: "Weather" }));
+    const box = within(card).getByLabelText<HTMLInputElement>("What should this panel show?");
+    expect(box.value).toBe("weather: this week where I live");
+    fireEvent.change(box, { target: { value: "my packages: what is coming and when" } });
+    fireEvent.submit(box.closest("form") as HTMLFormElement);
+    expect(onMakePanel).toHaveBeenCalledWith("my packages: what is coming and when");
+    expect(box.value).toBe("");
+  });
+});
+
+describe("the panel preview in the chat (ADR 0101 #6)", () => {
+  const TOKEN = ["tok", "preview", "test"].join("_");
+  const made = {
+    panel: 12,
+    state: "preview",
+    reason: null,
+    title: "Packages",
+    refreshes: "every day",
+    blocks: [{ type: "summary", text: "**2 parcels** this week." }],
+    token: TOKEN,
+    note: "Show the user the preview card.",
+  };
+  // As the gateway keeps it: outside content, fenced.
+  const fenced = (value: unknown) =>
+    `<untrusted-data source="make_panel" id="0a1b2c3d4e5f6a7b">\n${JSON.stringify(value)}\n</untrusted-data id="0a1b2c3d4e5f6a7b">`;
+  const clientOf = (result: unknown, add = vi.fn(async () => ({}) as Panel)): PreviewClient =>
+    ({
+      messages: vi.fn(async () => [
+        {
+          role: "tool",
+          parts: [
+            { type: "tool_result", call_id: "call-1", name: "make_panel", content: fenced(result) },
+          ],
+        },
+      ]),
+      addPanel: add,
+    }) as unknown as PreviewClient;
+
+  it("draws the panel as it would look, says how often it refreshes, and adds it with the token", async () => {
+    const add = vi.fn(async () => ({}) as Panel);
+    const onAdded = vi.fn();
+    const { container } = render(
+      <PanelPreview
+        client={clientOf(made, add)}
+        chat="c1"
+        callId="call-1"
+        again={0}
+        onAdded={onAdded}
+      />,
+    );
+    const card = await screen.findByRole("region", { name: "Packages" });
+    expect(card.querySelector(".pb-summary b")?.textContent).toBe("2 parcels");
+    expect(within(card).getByText("Refreshes daily")).toBeTruthy();
+    expect(card.querySelector("time")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Add to Home" }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith(12, TOKEN));
+    expect(await within(card).findByText("Added")).toBeTruthy();
+    expect(onAdded).toHaveBeenCalled();
+    expect(within(card).queryByRole("button", { name: "Add to Home" })).toBeNull();
+    // The token is only ever sent, never shown.
+    expect(container.textContent).not.toContain(TOKEN);
+    expect(container.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("says why an add failed, and keeps the button", async () => {
+    const add = vi.fn(async () => {
+      throw new Error("HTTP 409: it was already added");
+    });
+    render(
+      <PanelPreview
+        client={clientOf(made, add)}
+        chat="c1"
+        callId="call-1"
+        again={0}
+        onAdded={() => {}}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add to Home" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't add it: it was already added",
+    );
+    expect(screen.getByRole("button", { name: "Add to Home" })).toBeTruthy();
+  });
+
+  it("shows a failed preview's reason and offers no Add", async () => {
+    render(
+      <PanelPreview
+        client={clientOf({
+          ...made,
+          state: "failed",
+          reason: "the run ended without blocks",
+          blocks: [],
+        })}
+        chat="c1"
+        callId="call-1"
+        again={0}
+        onAdded={() => {}}
+      />,
+    );
+    expect(await screen.findByText(/the run ended without blocks/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add to Home" })).toBeNull();
+  });
+
+  it("reads only a real preview, fenced or not", () => {
+    expect(readPreview(JSON.stringify(made))?.token).toBe(TOKEN);
+    expect(readPreview(fenced(made))?.id).toBe(12);
+    expect(readPreview("not json")).toBeNull();
+    expect(readPreview(JSON.stringify({ ...made, token: 5 }))).toBeNull();
+    expect(refreshWords("every day")).toBe("Refreshes daily");
+    expect(refreshWords("every hour")).toBe("Refreshes hourly");
+  });
+});

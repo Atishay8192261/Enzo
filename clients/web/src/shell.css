@@ -91,7 +91,7 @@
   font-size: 13px;
   font-weight: 500;
 }
-.capsule button:hover:not(:disabled) {
+.capsule button:hover:not(:disabled):not([aria-current="page"]) {
   background: var(--cell);
 }
 .capsule button[aria-current="page"] {

@@ -7,6 +7,7 @@ import { registerInstall } from "./install.ts";
 import "./look.css";
 import "./App.css";
 import "./shell.css";
+import "./home.css";
 import "./chat.css";
 
 apply(load()); // before the first paint: never a flash of the wrong theme

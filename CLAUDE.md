@@ -908,10 +908,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] New look: the Horizon mark (ADR 0100) in enzo.svg, the PNG icons on the Day sky, manifest colours
 - [x] New look step 3 (ADR 0100): chat bubbles, Copy/Reply menu, step pills and "Used N tools", table cards, report
   card + reader, image lightbox, keycap approvals, jump to end, 46px glass composer with rotating examples
-- [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
-  (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
-  release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
-  measured and is not built: with prompt caching it costs more than it saves (ADR 0024 #15).
+- [x] New look step 4c (ADR 0101): Home draws `GET /home` as bands of cards (setup, needs you, today, happened,
+  suggestions) and panels with seven block kinds, a ••• menu, chat previews with Add to Home; Feed and Ideas pages gone
+- [ ] Next (Atishay 2026-12-17): the new look continues: cards that come to you (ADR 0102, step 4d), then the
+  browser lens and search (step 5) and first run (step 6). Atishay's decisions and manual steps live in #230.
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
   test (glows too); web Look panel.
