@@ -68,6 +68,7 @@ from enzo.gateway.helpers import helper_routes
 from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
+from enzo.gateway.logins import login_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.note_folders import note_routes
@@ -96,6 +97,8 @@ from enzo.ideas.tools import idea_tools
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.library import KeepDelivered, Library
+from enzo.logins import FILE as LOGINS_FILE
+from enzo.logins import LoginVault
 from enzo.media.tools import media_tools
 from enzo.memory import Memory
 from enzo.memory.sensitive import KeepOut
@@ -234,6 +237,12 @@ def create_app(
     return app
 
 
+def _logins(app: FastAPI, cfg: Settings) -> LoginVault:
+    """Sign-in details under the user's own passphrase, locked after every start (ADR 0093)."""
+    app.state.logins = vault = LoginVault(cfg.config_dir / LOGINS_FILE)
+    return vault
+
+
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(search_routes(auth))  # before /conversations/{id}
@@ -267,6 +276,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(feed_routes(auth, cfg))
     app.include_router(quiet_routes(auth))
     app.include_router(phone_routes(auth))
+    app.include_router(login_routes(auth))
     app.include_router(draft_routes(auth))
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
@@ -338,7 +348,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
                     kept=Library(store.engine, cfg.workspace_dir).paths,
                 ),
             ),
-            *in_toolbox("browser", browser_tools(browsers, images)),
+            *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg))),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
             # The user's own code projects, each folder granted once (ADR 0041).

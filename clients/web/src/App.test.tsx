@@ -14,6 +14,7 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LoginsClient,
   MediaClient,
   PersonaClient,
   PlaybooksClient,
@@ -112,6 +113,7 @@ type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  LoginsClient &
   PersonaClient &
   MediaClient &
   PlaybooksClient &
@@ -213,6 +215,12 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       subscribe: null,
     })),
     phoneTest: vi.fn(async () => false),
+    logins: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsSetup: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsUnlock: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsLock: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginDelete: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginAdd: vi.fn(async () => ({ id: "x", site: "", username: "" })),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({

@@ -16,6 +16,7 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LoginsClient,
   MediaClient,
   MemoryClient,
   PeopleClient,
@@ -260,6 +261,7 @@ export type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  LoginsClient &
   PersonaClient;
 
 /** The presets the gateway offers (ADR 0081), for fakes. */
@@ -560,6 +562,24 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     phoneOff: mock(async () => PHONE_OFF),
     phoneTest: mock(async () => true),
+    logins: mock(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsSetup: mock(async (_passphrase: string) => ({
+      set_up: true,
+      unlocked: true,
+      logins: [],
+    })),
+    loginsUnlock: mock(async (_passphrase: string) => ({
+      set_up: true,
+      unlocked: true,
+      logins: [],
+    })),
+    loginsLock: mock(async () => ({ set_up: true, unlocked: false, logins: [] })),
+    loginAdd: mock(async (site: string, username: string, _password: string) => ({
+      id: "l1",
+      site,
+      username,
+    })),
+    loginDelete: mock(async (_id: string) => ({ set_up: true, unlocked: false, logins: [] })),
     draftReplies: mock(async () => ({ on: false, words: "Draft replies are off." })),
     setDraftReplies: mock(async (on: boolean) => ({
       on,

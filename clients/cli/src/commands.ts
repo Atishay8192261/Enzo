@@ -27,9 +27,12 @@ import {
   type IdeasClient,
   type ImportClient,
   type LibraryClient,
+  type LoginsClient,
   localZone,
+  loginsWords,
   type MediaClient,
   type MemoryClient,
+  MIN_PASSPHRASE,
   offerWords,
   type PeopleClient,
   type PersonaClient,
@@ -88,6 +91,7 @@ import type {
  * What a command shows, as a card under its own echo: plain text, text marked as an error, or
  * two columns (a wrapped description stays under its own column, #36). `null` shows nothing.
  */
+export type ErrorReply = { text: string; error: true };
 export type Reply = string | { text: string; error: true } | { rows: [string, string][] } | null;
 
 /** The pickers a command can open instead of asking for an argument. */
@@ -147,6 +151,7 @@ export interface CommandContext {
     SpendingClient &
     ContextClient &
     QuietClient &
+    LoginsClient &
     PersonaClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
@@ -164,6 +169,9 @@ export interface CommandContext {
   personaChanged(persona: Persona): void;
   /** Open the hidden key prompt for a provider. */
   startLogin(provider: string): void;
+  /** Read a secret at a hidden prompt (a passphrase, a password) and hand it to `submit` once;
+   * it is never shown, kept in state or put in the chat. `submit`'s words show on the card. */
+  askSecret(what: string, submit: (secret: string) => Promise<string | ErrorReply>): void;
   /** Sign in with ChatGPT in the browser. Shows progress itself; resolves with the outcome. */
   signInWithChatGPT(newAccount: boolean): Promise<Reply>;
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
@@ -843,6 +851,66 @@ export const COMMANDS: Record<string, Command> = {
     async run(ctx, arg) {
       const reply = await quietCommand(ctx.client, arg ?? "");
       return reply.error ? error(reply.text) : reply.text;
+    },
+  },
+  "/logins": {
+    usage: "/logins [unlock | lock | add <site> <username> | delete <n>]",
+    summary: "logins Enzo can fill into a site's sign-in form, after you approve each use",
+    args: 1,
+    optional: true,
+    rest: true,
+    // The passphrase and the password are only ever read at the hidden prompt.
+    async run(ctx, arg) {
+      const [word, site, username, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      const usage =
+        "Usage: /logins, /logins unlock, /logins lock, /logins add <site> <username>, or /logins delete <n>";
+      try {
+        if (!word) return loginsWords(await ctx.client.logins());
+        if (word === "lock" && site === undefined) {
+          await ctx.client.loginsLock();
+          return "The login vault is locked.";
+        }
+        if (word === "unlock" && site === undefined) {
+          const vault = await ctx.client.logins();
+          const first = !vault.set_up;
+          ctx.askSecret(
+            first ? `new vault passphrase (${MIN_PASSPHRASE}+ characters)` : "vault passphrase",
+            async (secret) => {
+              try {
+                await (first ? ctx.client.loginsSetup(secret) : ctx.client.loginsUnlock(secret));
+                return first
+                  ? "The login vault is set up and unlocked. There is no way to recover the passphrase."
+                  : "The login vault is unlocked. It locks again after 15 idle minutes.";
+              } catch (e) {
+                return { text: reasonOf(e), error: true };
+              }
+            },
+          );
+          return first
+            ? "Choose a passphrase for a new login vault. It is never shown or saved."
+            : "Type the vault passphrase below. It is never shown or saved.";
+        }
+        if (word === "add" && site !== undefined && username !== undefined && extra.length === 0) {
+          ctx.askSecret(`password for ${username} on ${site}`, async (secret) => {
+            try {
+              const saved = await ctx.client.loginAdd(site, username, secret);
+              return `Saved the login for ${saved.username} on ${saved.site}. Enzo never sees the password.`;
+            } catch (e) {
+              return { text: reasonOf(e), error: true };
+            }
+          });
+          return `Type the password for ${username} on ${site} below. It is never shown or saved in chats.`;
+        }
+        if (word === "delete" && site !== undefined && username === undefined) {
+          const found = (await ctx.client.logins()).logins[Number(site) - 1];
+          if (!found) return error(`There is no login number ${site}. /logins lists them.`);
+          await ctx.client.loginDelete(found.id);
+          return `Forgot the login for ${found.username} on ${found.site}.`;
+        }
+        return error(usage);
+      } catch (e) {
+        return error(reasonOf(e));
+      }
     },
   },
   "/phone": {

@@ -187,6 +187,34 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ server: "https://ntfy.example.com" });
   });
 
+  it("sets up, unlocks, locks, adds and deletes logins (ADR 0093)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ set_up: true, unlocked: true, logins: [] }), seen),
+    });
+    await client.logins();
+    await client.loginsSetup("a passphrase!");
+    await client.loginsUnlock("a passphrase!");
+    await client.loginAdd("https://example.com", "ada", "pw-secret");
+    await client.loginsLock();
+    await client.loginDelete("a/b");
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/logins",
+      "POST http://enzo/logins/setup",
+      "POST http://enzo/logins/unlock",
+      "POST http://enzo/logins",
+      "POST http://enzo/logins/lock",
+      "DELETE http://enzo/logins/a%2Fb",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ passphrase: "a passphrase!" });
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({
+      site: "https://example.com",
+      username: "ada",
+      password: "pw-secret",
+    });
+  });
+
   it("reads and sets quiet hours, quiet days and Feed-only kinds (ADR 0071, 0095)", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

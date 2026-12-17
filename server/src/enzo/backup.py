@@ -182,10 +182,8 @@ def make(
 
 @contextlib.contextmanager
 def _locked(folder: Path) -> Iterator[None]:
-    """Held while a backup is published and older ones removed: two runs at once (a scheduled one
-    and a manual one) would each keep their own backup and remove the other's. A file, not the
-    folder: some drives refuse a lock on a folder (SMB shares on macOS). It stays, so every run
-    locks the same file."""
+    """Serialize publishing a backup or key and pruning old backups. Every run locks the same
+    file because some filesystems refuse to lock a directory (SMB shares on macOS)."""
     handle = os.open(folder / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -324,22 +322,14 @@ def _key(folders: Folders, *, create: bool = True) -> bytes | None:
                 return found
             msg = f"{shown(path)} is not a backup key (damaged): move it away and try again."
             raise BackupError(msg)
-        # Written whole under another name, then linked into place: a backup running at the same
-        # moment finds no key or the whole key, never a half-written file it would call damaged.
+        # Readers only see the complete key. The lock makes replace atomic among writers even on
+        # filesystems without hard links; the key is prepared before taking the lock.
         handle, temp = tempfile.mkstemp(prefix=f".{KEY_FILE}-", dir=path.parent)
         try:
-            with os.fdopen(handle, "wb") as out:  # mkstemp makes it 0600
+            with os.fdopen(handle, "wb") as out:
                 out.write(secrets.token_bytes(KEY_SIZE))
-            try:
-                os.link(temp, path)
-            except FileExistsError:
-                pass  # another backup made it just now
-            except OSError as e:
-                if e.errno not in _NO_LINKS:
-                    raise
-                # No hard links (a FAT drive): take the name, then move the whole key onto it.
-                with contextlib.suppress(FileExistsError):
-                    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            with _locked(path.parent):
+                if not path.exists():
                     os.replace(temp, path)
         finally:
             with contextlib.suppress(FileNotFoundError):
@@ -387,9 +377,12 @@ def _listing(folders: Folders, target: Path) -> tuple[list[tuple[Path, str]], li
     looks like it holds a key."""
     found: list[tuple[Path, str]] = []
     left_out: list[str] = []
+    config = folders.config.resolve()
     for source, arcname in _sources(folders):
         for path, name in _walk(source, arcname, target):
-            if name == f"{CONFIG}/{KEY_FILE}":  # the backup key never leaves this computer
+            if (path.name in (KEY_FILE, LOCK) or path.name.startswith(f".{KEY_FILE}-")) and (
+                path.parent.resolve() == config
+            ):
                 continue
             if name.startswith(f"{CONFIG}/") and _holds_key(path):
                 left_out.append(name.removeprefix(f"{CONFIG}/"))
