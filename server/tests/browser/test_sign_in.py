@@ -119,6 +119,25 @@ async def test_prepare_refuses_a_password_ref_that_is_not_a_password_field(
     assert await tool.prepare(args(login, None, password))  # a form with the name already filled
 
 
+async def test_prepare_requires_a_masked_password_field(
+    browsers: Browsers, shop: Running, logins: LoginVault
+) -> None:
+    user, password = await on_login_page(browsers, shop)
+    session = browsers.get(uuid.UUID(str(conversation_var.get())))
+    field = session.page.locator("input[name=pw]")
+    login = logins.add(shop.url, USERNAME, PASSWORD)
+    tool = sign_in_tool(browsers, logins)
+    assert tool.prepare is not None
+    await field.evaluate("field => field.setAttribute('type', 'Password')")
+    prepared = (await tool.prepare(args(login, user, password))).args
+    await tool.handler(prepared)
+    assert await session.page.input_value("input[name=pw]") == PASSWORD
+    await field.evaluate(
+        "field => { field.type = 'text'; field.autocomplete = 'current-password'; }"
+    )
+    await refused(tool, args(login, user, password), "with its value hidden")
+
+
 async def test_the_tool_never_takes_or_names_a_password(
     browsers: Browsers, logins: LoginVault
 ) -> None:

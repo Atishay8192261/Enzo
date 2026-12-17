@@ -372,18 +372,23 @@ def _sources(folders: Folders) -> Iterator[tuple[Path, str]]:
         yield folders.config / part, f"{CONFIG}/{part}"
 
 
+def _private_config_file(path: Path, config: Path) -> bool:
+    name = path.name
+    return (
+        name in (KEY_FILE, LOCK, "logins.vault")
+        or name.startswith((f".{KEY_FILE}-", ".logins.vault."))
+    ) and path.parent.resolve() == config
+
+
 def _listing(folders: Folders, target: Path) -> tuple[list[tuple[Path, str]], list[str]]:
     """Every file a backup holds, and the settings left out: any of them (a playbook too) that
     looks like it holds a key."""
     found: list[tuple[Path, str]] = []
     left_out: list[str] = []
     config = folders.config.resolve()
-    private_files = (KEY_FILE, LOCK, "logins.vault")
     for source, arcname in _sources(folders):
         for path, name in _walk(source, arcname, target):
-            if (path.name in private_files or path.name.startswith(f".{KEY_FILE}-")) and (
-                path.parent.resolve() == config
-            ):
+            if _private_config_file(path, config):
                 continue
             if name.startswith(f"{CONFIG}/") and _holds_key(path):
                 left_out.append(name.removeprefix(f"{CONFIG}/"))
@@ -652,12 +657,15 @@ def _destinations(
     """Each file of the backup: its name, the folder it goes back into, and where."""
     files = manifest.get("files")
     assert isinstance(files, dict)  # noqa: S101 - checked in _check_files
+    config = folders.config.resolve()
     for name in sorted(files):
         if name == DUMP:
             continue
         part, _, rest = name.partition("/")
         base = {WORKSPACE: folders.workspace, DATA: folders.data, CONFIG: folders.config}[part]
-        yield name, base, base / rest
+        dest = base / rest
+        if not _private_config_file(dest, config):
+            yield name, base, dest
 
 
 def _check_places(folders: Folders, manifest: dict[str, object]) -> None:

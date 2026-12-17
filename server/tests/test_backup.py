@@ -1078,6 +1078,7 @@ def test_backup_omits_key_material_if_config_is_inside_workspace(
     key_during_publish = config / f".{backup.KEY_FILE}-temporary"
     key_during_publish.write_bytes(secrets.token_bytes(backup.KEY_SIZE))
     (config / "logins.vault").write_text('{"format": 1, "logins": []}', encoding="utf-8")
+    (config / ".logins.vault.staging").write_text("staged", encoding="utf-8")
     other_file = config / "notes.md"
     other_file.write_text("Keep these notes", encoding="utf-8")
 
@@ -1090,8 +1091,32 @@ def test_backup_omits_key_material_if_config_is_inside_workspace(
         f"workspace/settings/{backup.KEY_FILE}",
         f"workspace/settings/{backup.LOCK}",
         "workspace/settings/logins.vault",
+        "workspace/settings/.logins.vault.staging",
         f"workspace/settings/{key_during_publish.name}",
     } & names(made.path)
+
+
+def test_legacy_backup_does_not_replace_live_vault_under_workspace(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = folders.workspace / "settings"
+    config.mkdir(parents=True)
+    nested = backup.Folders(folders.workspace, folders.data, config)
+    vault = config / "logins.vault"
+    vault.write_bytes(b"old vault")
+    private = backup._private_config_file
+    with monkeypatch.context() as old:
+        old.setattr(
+            backup,
+            "_private_config_file",
+            lambda path, where: path != vault and private(path, where),
+        )
+        archive = backup.make(database, nested, to=tmp_path / "backup").path
+    assert "workspace/settings/logins.vault" in names(archive)
+    vault.write_bytes(b"current vault")
+
+    backup.restore(archive, database, nested, ports=[], replace=True)
+    assert vault.read_bytes() == b"current vault"
 
 
 def test_a_key_file_in_a_backup_is_refused(
