@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import markdown_it
+import pytest
 
 from enzo.agent import export
 from enzo.agent.delivery import FileOut
@@ -13,6 +14,7 @@ from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import ImagePart, TextPart, ToolResult
 from enzo.library import Library
+from enzo.memory.guard import hide_secrets, secret_reason
 from enzo.store.repository import Store
 from enzo.tools.cards import Card, CardItem
 from tests.gateway.test_api import client, events, new_conversation
@@ -393,3 +395,71 @@ async def test_an_export_never_takes_the_place_of_a_kept_file_that_moved(
         again = (await c.post(f"/conversations/{second}/export", json={})).json()
     assert again["path"] != out["path"]
     assert (folder / again["path"]).stat().st_mode & 0o077 == 0  # only the user can read it
+
+
+# --- Labelled secrets (ADR 0087) ---------------------------------------------------------------
+
+
+def _said(words: str) -> str:
+    return _one([Message.user(words), Message.assistant(words)])
+
+
+@pytest.mark.parametrize(
+    ("typed", "shown", "secret"),
+    [
+        ("password: hunter2", "password: [hidden]", "hunter2"),
+        ("my PIN = 1234", "my PIN = [hidden]", "1234"),
+        ("the otp is 482913", "the otp is [hidden]", "482913"),
+        ("my api key is abc123def", "my api key is [hidden]", "abc123def"),
+        ("Password - Tr0ub4dor", "Password - [hidden]", "Tr0ub4dor"),
+        ("**PIN**: 4821 ok", "**PIN**: [hidden] ok", "4821"),
+        ("**password: hunter2**", "**password: [hidden]**", "hunter2"),
+        ("use `password = hunter2` here", "use `password = [hidden]` here", "hunter2"),
+        ("`otp`: 482913", "`otp`: [hidden]", "482913"),
+        ("password: `hunter2`", "password: `[hidden]`", "hunter2"),
+    ],
+)
+def test_a_labelled_secret_is_hidden_and_its_label_kept(
+    typed: str, shown: str, secret: str
+) -> None:
+    text = _said(typed)
+    assert secret not in text
+    assert text.count(shown) == 2  # the user's words (quoted) and Enzo's reply
+
+
+def test_a_secret_in_a_code_block_is_hidden() -> None:
+    reply = "Here:\n\n```ini\n[db]\nuser = me\npassword = s3cretpass\n```\n"
+    text = _one([Message.user("show config"), Message.assistant(reply)])
+    assert "s3cretpass" not in text
+    assert "password = [hidden]" in text
+    assert "user = me" in text
+
+
+def test_the_word_password_without_a_value_is_left_alone() -> None:
+    for words in (
+        "I changed my password yesterday",
+        "Use a password manager, and turn on 2FA.",
+        "Reset your PIN at the bank.",
+    ):
+        assert words in _said(words)
+
+
+def test_key_shapes_and_card_numbers_are_hidden_too() -> None:
+    card = "4242 4242 4242 4242"
+    text = _said(f"key {KEY} card {card} id 123-45-6789 at 2026")
+    for never in (KEY, card, "123-45-6789"):
+        assert never not in text
+    assert "at 2026" in text
+
+
+def test_a_secret_in_a_title_does_not_name_the_file() -> None:
+    assert "hunter2" not in export.file_name("password: hunter2", AT)
+
+
+def test_hide_secrets_covers_every_shape_memory_refuses() -> None:
+    token = "a1" * 20  # a long mixed run, no spaces
+    for secret in (KEY, token, "123-45-6789", "4242 4242 4242 4242"):
+        assert secret_reason(f"x {secret} y")
+        assert hide_secrets(f"x {secret} y") == "x [hidden] y"
+    # A number that is not a card (fails the Luhn check) stays.
+    assert hide_secrets("order 4242 4242 4242 4243") == "order 4242 4242 4242 4243"
