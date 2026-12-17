@@ -600,8 +600,8 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
             raise BrowserToolError(msg)
         password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
         on_site(s, login)
-        if password.field is None or secret_kind(password.field) != "password":
-            msg = f"{args.password_ref} is not a password field"
+        if password.field is None or password.type != "password":
+            msg = f"{args.password_ref} is not a password field with its value hidden"
             raise BrowserToolError(msg)
         seen_user = None
         if args.username_ref is not None:
@@ -696,7 +696,7 @@ async def _fill_saved_password(
             target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
             if (
                 target.field is None
-                or target.field.type != "password"
+                or target.type != "password"
                 or origin_of(target.page_url) != login.site
                 or s.pin(target, form=False) != args.seen
             ):
