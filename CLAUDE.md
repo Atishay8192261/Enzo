@@ -921,8 +921,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] New look step 4c (ADR 0101): Home draws `GET /home` as bands of cards (setup, needs you, today, happened,
   suggestions) and panels with seven block kinds, a ••• menu, chat previews with Add to Home; Feed and Ideas pages gone
 - [x] New look step 4d (ADR 0102): Home pattern, connection and deadline cards, working/Done, Automations, Reply.
-- [ ] Next (Atishay 2026-12-17): the new look continues: the browser lens and search (step 5), then first run
-  (step 6). Atishay's decisions and manual steps live in #230.
+- [x] New look step 5 (ADR 0099/0100): the browser lens (live frame, 46px lens, large view) and the search overlay.
+- [ ] Next (Atishay 2026-12-17): the new look continues with first run (step 6). Atishay's decisions and manual
+  steps live in #230.
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
   test (glows too); web Look panel.

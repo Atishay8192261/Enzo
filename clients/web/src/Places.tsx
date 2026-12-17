@@ -1,5 +1,5 @@
 import type { ChatSearch, ChatSummary } from "@enzo/sdk";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Icon } from "./Shell.tsx";
 import { type ChatActions, ChatRow, SEARCH_MOST, since, useChatSearch } from "./Workbench.tsx";
 
@@ -31,7 +31,6 @@ export function ProjectsPage({
   onTemporary,
   actions,
   search,
-  searchFocus,
 }: {
   chats: ChatSummary[];
   here: string;
@@ -48,21 +47,14 @@ export function ProjectsPage({
   actions: ChatActions;
   /** Finds chats by words and meaning. */
   search: (q: string) => Promise<ChatSearch>;
-  /** Counts up when the search button is pressed: the box takes the focus. */
-  searchFocus: number;
 }) {
   const [q, setQ] = useState("");
   const found = useChatSearch(search, q);
-  const box = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (searchFocus > 0) box.current?.focus();
-  }, [searchFocus]);
   const projects = chats.filter((c) => !c.pinned);
   return (
     <section className="projects-page" aria-label="Projects">
       <div className="projects-head">
         <input
-          ref={box}
           type="search"
           className="field"
           placeholder="Search chats"

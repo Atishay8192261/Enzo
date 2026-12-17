@@ -9,6 +9,7 @@ import "./App.css";
 import "./shell.css";
 import "./home.css";
 import "./chat.css";
+import "./lens.css";
 
 apply(load()); // before the first paint: never a flash of the wrong theme
 
