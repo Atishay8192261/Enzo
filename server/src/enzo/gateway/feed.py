@@ -51,8 +51,12 @@ class FeedItemOut(BaseModel):
     chat_title: str | None
     #: A task's, watch's or helper's own chat, where the whole run can be read.
     chat_id: uuid.UUID | None
-    #: Something waits for the user's approval.
+    #: The item asked for the user's approval when it arrived (history: it stays true).
     needs_you: bool
+    #: Its card is still open now: the chat it waits in (``chat_id``, else
+    #: ``conversation_id``) has an approval waiting, as the conversation endpoint counts them.
+    #: Always false when ``needs_you`` is false.
+    card_open: bool = False
     #: Newer than the seen mark.
     new: bool
 
@@ -193,6 +197,15 @@ def _item(  # noqa: PLR0913 - one item's fields
     )
 
 
+def _waits_in(item: FeedItemOut) -> uuid.UUID | None:
+    """The chat holding an item's card: its own chat (a task's, a watch's or a step's), else
+    the chat it arrived in. None for a workflow line with no step chat: an older line, or a
+    step no longer waiting, whose card is not in the chat the run reports to."""
+    if item.kind == "workflow" and item.chat_id is None:
+        return None
+    return item.chat_id or item.conversation_id
+
+
 def feed_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
     router = APIRouter(prefix="/feed", dependencies=[auth])
 
@@ -206,6 +219,14 @@ def feed_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
             i.model_copy(update={"chat_title": titles[i.conversation_id], "new": i.at > mark})
             for i in found
             if i.conversation_id in titles  # a chat in the trash takes its items with it
+        ]
+        asked = {chat for i in items if i.needs_you and (chat := _waits_in(i)) is not None}
+        waiting = {chat for chat in asked if await s.pending_approvals(chat)}
+        items = [
+            i.model_copy(update={"card_open": True})
+            if i.needs_you and _waits_in(i) in waiting
+            else i
+            for i in items
         ]
         return FeedOut(items=items, unread=sum(i.new for i in items), seen_at=mark)
 

@@ -909,8 +909,13 @@ export interface FeedItem {
   chat_title: string | null;
   /** A task's, watch's or helper's own chat, where the whole run can be read. */
   chat_id: string | null;
-  /** Something waits for the user's approval. */
+  /** It asked for the user's approval when it arrived (history: it stays true). */
   needs_you: boolean;
+  /**
+   * Its card is still open now, in `chat_id ?? conversation_id`. Missing from gateways
+   * before 0.3.0: look the chat up there instead.
+   */
+  card_open?: boolean;
   /** It arrived after the user last looked at the feed. */
   new: boolean;
 }
