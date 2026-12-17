@@ -150,9 +150,12 @@ class Sources:
         tools: Callable[[str], Tool[Any, Any] | None],
         own_port: int | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        on_missing: Callable[[str], None] = lambda _service: None,
     ) -> None:
         self._http = http
         self._tools = tools
+        #: Told the service (``"Gmail"``) when a read found no connected tool for it (ADR 0102).
+        self._on_missing = on_missing
         self._own_port = own_port
         self._clock = clock
 
@@ -227,6 +230,7 @@ class Sources:
         tool = self._tools(name)
         login = "/login github" if service == "GitHub" else "/login google"
         if tool is None:
+            self._on_missing(service)
             msg = f"{service} is not connected (or this access was not granted): {login}"
             raise PollError(msg, stop="auth")
         if tool.requires_approval:  # a watch only ever reads
