@@ -77,7 +77,7 @@ tool call missing from the trace, an eval task that cannot run, a wrong total) a
   that flag nothing private).
 - **observability:** one task's trace lists each model call with provider, model, tokens and
   latency, and every tool call in the ledger with its arguments, result, time and approval.
-- **evals:** the 20-task suite runs on the brain with pass rate, latency and cost recorded (an
+- **evals:** the current [21-task suite](evals.md) runs on the brain with pass rate, latency and cost recorded (an
   eval task that fails is listed in the evidence; one that cannot run fails the check).
 - **demo:** a month's expenses from a CSV are added up (412.75), written to a file and remembered;
   the transcript and the trace with its three tool calls are saved.
@@ -88,4 +88,6 @@ tool call missing from the trace, an eval task that cannot run, a wrong total) a
   (GitHub, Google), the browser and the desktop are not offered to the brain during a run.
 - Reply checks are fixed patterns: a real model that words an answer differently can fail one.
   Read the evidence before calling it a bug.
-- Cost: about 110 model calls per brain for a full run (the 20 eval tasks are about 40).
+- Cost depends on the model and tool use. The original 20-task suite accounted for about 40 of
+  the roughly 110 model calls per brain. The current suite adds a research workflow that can
+  call helpers.

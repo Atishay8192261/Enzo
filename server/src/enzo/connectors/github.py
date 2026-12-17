@@ -17,6 +17,7 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Self
+from urllib.parse import quote
 
 import httpx2
 import mcp_types
@@ -286,11 +287,21 @@ class _Params(BaseModel):
 
 
 class BranchParams(_Params):
-    owner: str = Field(min_length=1, description="Repository owner.")
-    repo: str = Field(min_length=1, description="Repository name.")
-    branch: str = Field(min_length=1, description="Branch to delete (never the default branch).")
+    owner: str = Field(pattern=r"^[A-Za-z0-9-]+$", description="Repository owner.")
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    branch: str = Field(min_length=1, description="Merged branch to delete (never the default).")
+    pull_number: int | None = Field(
+        default=None, gt=0, description="Merged PR number, especially after squash or rebase."
+    )
     #: Filled in by Enzo before asking: the commit the branch points at.
     expected_sha: str | None = Field(default=None, description="Leave empty; Enzo fills it in.")
+
+    @model_validator(mode="after")
+    def require_branch_path(self) -> Self:
+        if any(part in ("", ".", "..") for part in self.branch.split("/")):
+            msg = "Use a branch name with nonempty path components"
+            raise ValueError(msg)
+        return self
 
 
 class Done(BaseModel):
@@ -378,21 +389,14 @@ def rest_tools(token: TokenProvider, http: httpx2.AsyncClient) -> list[Tool[Any,
         return Done(done="submitted pull request review", url=review.get("html_url"))
 
     async def pin_branch(params: BranchParams) -> Prepared[BranchParams]:
-        where = f"{params.owner}/{params.repo}"
-        repo = await _json(http, token, "GET", f"/repos/{where}")
-        if repo.get("default_branch") == params.branch:
-            msg = f"{params.branch} is the default branch of {where}; Enzo never deletes it"
-            raise ConnectorError(msg)
-        sha = await _branch_head(http, token, params)
-        if params.expected_sha and params.expected_sha != sha:
-            msg = f"the branch moved (now at {sha[:12]})"
-            raise ConnectorError(msg)
-        detail = f"Deletes branch {params.branch} of {where}, now at commit {sha[:12]}."
-        return Prepared(params.model_copy(update={"expected_sha": sha}), detail)
+        return await _pin_branch(http, token, params)
 
     @tool(
         name="github_delete_branch",
-        description="GitHub: delete a branch, e.g. after its pull request merged. Needs approval.",
+        description=(
+            "GitHub: delete a merged branch. Give its merged pull request number after a squash "
+            "or rebase. Needs approval."
+        ),
         requires_approval=True,
         always_asks="deletes",
         untrusted_output=True,
@@ -400,10 +404,15 @@ def rest_tools(token: TokenProvider, http: httpx2.AsyncClient) -> list[Tool[Any,
         prepare=pin_branch,
     )
     async def delete_branch(params: BranchParams) -> Done:
+        if params.expected_sha is None:
+            msg = "no approved branch commit was recorded; ask again"
+            raise ConnectorError(msg)
+        await pin_branch(params)
         if await _branch_head(http, token, params) != params.expected_sha:
             msg = "the branch moved after you approved, so it was not deleted; ask again"
             raise ConnectorError(msg)
-        path = f"/repos/{params.owner}/{params.repo}/git/refs/heads/{params.branch}"
+        branch = quote(params.branch)
+        path = f"/repos/{params.owner}/{params.repo}/git/refs/heads/{branch}"
         await _json(http, token, "DELETE", path)
         return Done(done=f"deleted branch {params.branch}")
 
@@ -432,6 +441,57 @@ def rest_tools(token: TokenProvider, http: httpx2.AsyncClient) -> list[Tool[Any,
     return [delete_branch, create_release, submit_review]
 
 
+async def _branch_merge_evidence(
+    http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams, sha: str, default: str
+) -> str:
+    where = f"{params.owner}/{params.repo}"
+    if params.pull_number is None:
+        base = quote(default, safe="")
+        comparison = await _json(
+            http, token, "GET", f"/repos/{where}/compare/{base}...{sha}?per_page=1"
+        )
+        if comparison.get("status") in ("behind", "identical"):
+            return f"This commit is already in {default}."
+        msg = "could not verify that the branch is merged; give its merged pull request number"
+        raise ConnectorError(msg)
+
+    pr = await _json(http, token, "GET", f"/repos/{where}/pulls/{params.pull_number}")
+    head = pr.get("head")
+    head_repo = head.get("repo") if isinstance(head, dict) else None
+    if (
+        pr.get("merged") is True
+        and isinstance(head, dict)
+        and head.get("sha") == sha
+        and head.get("ref") == params.branch
+        and isinstance(head_repo, dict)
+        and str(head_repo.get("full_name", "")).casefold() == where.casefold()
+    ):
+        return f"GitHub reports this commit was merged in pull request #{params.pull_number}."
+    msg = "the pull request does not show a merge of this exact branch and commit"
+    raise ConnectorError(msg)
+
+
+async def _pin_branch(
+    http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams
+) -> Prepared[BranchParams]:
+    where = f"{params.owner}/{params.repo}"
+    repo = await _json(http, token, "GET", f"/repos/{where}")
+    default = repo.get("default_branch")
+    if not isinstance(default, str) or not default:
+        msg = "could not verify the repository's default branch"
+        raise ConnectorError(msg)
+    if default == params.branch:
+        msg = f"{params.branch} is the default branch of {where}; Enzo never deletes it"
+        raise ConnectorError(msg)
+    sha = await _branch_head(http, token, params)
+    if params.expected_sha and params.expected_sha != sha:
+        msg = "the branch moved after you approved, so it was not deleted; ask again"
+        raise ConnectorError(msg)
+    evidence = await _branch_merge_evidence(http, token, params, sha, default)
+    detail = f"Deletes branch {params.branch} of {where}, now at commit {sha[:12]}. {evidence}"
+    return Prepared(params.model_copy(update={"expected_sha": sha}), detail)
+
+
 def _delete_summary(params: BranchParams) -> str:
     return f"GitHub: delete branch {params.branch} ({params.owner}/{params.repo})"
 
@@ -441,7 +501,8 @@ def _release_summary(params: ReleaseParams) -> str:
 
 
 async def _branch_head(http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams) -> str:
-    path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{params.branch}"
+    branch = quote(params.branch)
+    path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{branch}"
     ref = await _json(http, token, "GET", path)
     sha: str = ref["object"]["sha"]
     return sha

@@ -130,7 +130,7 @@ describe("images in the transcript", () => {
 
   it("never draws an image in a terminal that does not support them, and says where it is", async () => {
     const client = fakeClient({ send: sender(() => events(done({ text: "A dot." }))) });
-    await using s = await screen(client, { images: "off" });
+    await using s = await screen(client, { images: "off", width: Math.max(90, shot.length + 24) });
     await attach(s);
     const frame = await until(s, "A dot.");
     expect(imageNodes(s)).toHaveLength(0);
@@ -142,7 +142,10 @@ describe("images in the transcript", () => {
     const broken = join(dir, "broken.png");
     writeFileSync(broken, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
     const client = fakeClient({ send: sender(() => events(done({ text: "A dot." }))) });
-    await using s = await screen(client, { images: "kitty" });
+    await using s = await screen(client, {
+      images: "kitty",
+      width: Math.max(90, broken.length + 24),
+    });
     await paste(s, broken);
     await until(s, "▣ [Image 1]");
     await press(s, "RETURN");

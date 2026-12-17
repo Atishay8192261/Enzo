@@ -16,6 +16,7 @@ from enzo.brain.config import load_config
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.toolcall import ValidatedCall
 from enzo.connectors.github import API_VERSION, check_github_token, github_tools, rest_tools
+from enzo.connectors.mcp import ConnectorError
 from enzo.gateway.app import Connectors
 from enzo.gateway.connections import SERVICES
 from enzo.tools import ToolRegistry
@@ -35,6 +36,10 @@ class FakeRest:
 
     def __init__(self) -> None:
         self.feature_sha = "1111111111111111"
+        self.default_branch = "main"
+        self.feature_branch = "feature"
+        self.comparison = "behind"
+        self.merged_head = self.feature_sha
         self.review_sha = REVIEW_SHA
         self.requests: list[httpx2.Request] = []
         self.status: int | None = None
@@ -45,18 +50,32 @@ class FakeRest:
             return httpx2.Response(self.status, json={"message": "nope"})
         path, method = request.url.path, request.method
         if path == "/repos/octo/site" and method == "GET":
-            return httpx2.Response(200, json={"default_branch": "main"})
-        if path.endswith("/git/ref/heads/feature") and method == "GET":
+            return httpx2.Response(200, json={"default_branch": self.default_branch})
+        if path.endswith(f"/git/ref/heads/{self.feature_branch}") and method == "GET":
             return httpx2.Response(200, json={"object": {"sha": self.feature_sha}})
-        if path.endswith("/git/refs/heads/feature") and method == "DELETE":
+        if path.endswith(f"/git/refs/heads/{self.feature_branch}") and method == "DELETE":
             return httpx2.Response(204)
         if path.endswith("/releases") and method == "POST":
             return httpx2.Response(
                 201, json={"html_url": "https://github.com/octo/site/releases/v1"}
             )
-        return self.review_response(path, method)
+        return self.pr_response(path, method)
 
-    def review_response(self, path: str, method: str) -> httpx2.Response:
+    def pr_response(self, path: str, method: str) -> httpx2.Response:
+        if path.startswith("/repos/octo/site/compare/") and method == "GET":
+            return httpx2.Response(200, json={"status": self.comparison})
+        if path == "/repos/octo/site/pulls/5" and method == "GET":
+            return httpx2.Response(
+                200,
+                json={
+                    "merged": True,
+                    "head": {
+                        "sha": self.merged_head,
+                        "ref": "feature",
+                        "repo": {"full_name": "octo/site"},
+                    },
+                },
+            )
         if path == "/repos/octo/site/pulls/7" and method == "GET":
             return httpx2.Response(200, json={"state": "open", "head": {"sha": self.review_sha}})
         if path == "/repos/octo/site/pulls/7/reviews" and method == "POST":
@@ -92,7 +111,10 @@ async def test_deleting_a_branch_is_pinned_and_rechecked() -> None:
         )
         prepared = await t.prepare(args)
         assert prepared.args.model_dump()["expected_sha"] == fake.feature_sha
-        assert prepared.detail == "Deletes branch feature of octo/site, now at commit 111111111111."
+        assert prepared.detail == (
+            "Deletes branch feature of octo/site, now at commit 111111111111. "
+            "This commit is already in main."
+        )
         pinned = call("github_delete_branch", **prepared.args.model_dump())
         assert (await registry.execute(pinned)).status == "ok"
         assert fake.requests[-1].method == "DELETE"
@@ -105,6 +127,80 @@ async def test_deleting_a_branch_is_pinned_and_rechecked() -> None:
         moved = await registry.execute(pinned)
         assert moved.status == "failed"
         assert "moved after you approved" in moved.result.content
+
+
+async def test_branch_cleanup_refuses_unmerged_work_before_approval() -> None:
+    fake = FakeRest()
+    fake.comparison = "ahead"
+    registry, http = await rest(fake)
+    async with http:
+        tool = registry.get("github_delete_branch")
+        assert tool is not None
+        assert tool.prepare is not None
+        request = call("github_delete_branch", owner="octo", repo="site", branch="feature")
+        with pytest.raises(ConnectorError, match="could not verify that the branch is merged"):
+            await tool.prepare(args_of(registry, request))
+    assert all(r.method != "DELETE" for r in fake.requests)
+
+
+async def test_a_squash_merged_pr_must_match_the_branch_head() -> None:
+    fake = FakeRest()
+    fake.comparison = "diverged"
+    registry, http = await rest(fake)
+    async with http:
+        tool = registry.get("github_delete_branch")
+        assert tool is not None
+        assert tool.prepare is not None
+        request = call(
+            "github_delete_branch", owner="octo", repo="site", branch="feature", pull_number=5
+        )
+        args = args_of(registry, request)
+        fake.merged_head = "previous-head"
+        with pytest.raises(ConnectorError, match="exact branch and commit"):
+            await tool.prepare(args)
+        assert all(r.method != "DELETE" for r in fake.requests)
+        fake.merged_head = fake.feature_sha
+        prepared = await tool.prepare(args)
+        assert prepared.detail
+        assert "pull request #5" in prepared.detail
+        assert (
+            await registry.execute(call(request.name, **prepared.args.model_dump()))
+        ).status == "ok"
+
+
+async def test_branch_cleanup_rechecks_the_default_branch_after_approval() -> None:
+    fake = FakeRest()
+    registry, http = await rest(fake)
+    async with http:
+        tool = registry.get("github_delete_branch")
+        assert tool is not None
+        assert tool.prepare is not None
+        request = call("github_delete_branch", owner="octo", repo="site", branch="feature")
+        prepared = await tool.prepare(args_of(registry, request))
+        fake.default_branch = "feature"
+        result = await registry.execute(call(request.name, **prepared.args.model_dump()))
+        assert result.status == "failed"
+        assert "default branch" in result.result.content
+    assert all(r.method != "DELETE" for r in fake.requests)
+
+
+async def test_branch_cleanup_addresses_the_exact_branch_name() -> None:
+    fake = FakeRest()
+    fake.feature_branch = "fix/issue#42"
+    registry, http = await rest(fake)
+    async with http:
+        tool = registry.get("github_delete_branch")
+        assert tool is not None
+        assert tool.prepare is not None
+        request = call(
+            "github_delete_branch", owner="octo", repo="site", branch=fake.feature_branch
+        )
+        prepared = await tool.prepare(args_of(registry, request))
+        result = await registry.execute(call(request.name, **prepared.args.model_dump()))
+        assert result.status == "ok"
+    (deleted,) = [r for r in fake.requests if r.method == "DELETE"]
+    assert deleted.url.path == "/repos/octo/site/git/refs/heads/fix/issue#42"
+    assert deleted.url.fragment == ""
 
 
 async def test_the_default_branch_is_never_deleted() -> None:
