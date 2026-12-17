@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -1007,6 +1008,30 @@ def test_the_backup_key_is_private_stable_and_never_in_a_backup(
                 assert handle is None or key not in handle.read(), member.name
         assert key not in archive.read_bytes()  # nor sitting in the raw (stored) bytes
         assert key.hex().encode() not in archive.read_bytes()
+
+
+def test_a_backup_never_reads_a_key_another_backup_is_still_writing(
+    folders: backup.Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two backups at once (seen in CI): the second must never find a half-written key file and
+    call it damaged. Here the second asks for the key while the first is still making its bytes."""
+    made = secrets.token_bytes
+    seen: list[bytes | None] = []
+
+    def making(n: int) -> bytes:
+        if not seen:
+            seen.append(None)
+            seen.append(backup._key(folders))  # the other backup, at the worst moment
+        return made(n)
+
+    monkeypatch.setattr(secrets, "token_bytes", making)
+    key = backup._key(folders)
+    assert key is not None
+    assert len(key) == backup.KEY_SIZE
+    assert seen[1] == key  # both use the one key that was kept
+    assert (folders.config / backup.KEY_FILE).read_bytes() == key
+    assert [p.name for p in folders.config.iterdir() if p.name != backup.KEY_FILE] == []
+    assert (folders.config / backup.KEY_FILE).stat().st_mode & 0o777 == 0o600
 
 
 def test_a_key_file_in_a_backup_is_refused(

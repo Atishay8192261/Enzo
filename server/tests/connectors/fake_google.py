@@ -131,6 +131,8 @@ class FakeGoogle:
     revoke_answers: int = 200
     #: What a Gmail search finds, when a test sets it (newest first).
     threads: list[dict[str, Any]] | None = None
+    #: Whole threads for ``get_thread``, by id, when a test sets them (else the inbox's one email).
+    whole: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: Emails a test adds to the inbox, by id (read before ``INBOX``).
     mail: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Tools Google asks the user to confirm first, each with the Markdown it shows them.
@@ -484,10 +486,21 @@ class FakeGoogle:
 
     def _search_threads(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.threads is not None:  # a watch test sets the inbox it searches
-            return {"threads": self.threads}
+            found = self.threads
+            query = str(args.get("query") or "")
+            if query.startswith("label:"):  # a thread has its label names under "labels"
+                found = [t for t in found if query.removeprefix("label:") in t.get("labels", [])]
+            start = int(args.get("pageToken") or 0)
+            page = found[start : start + int(args.get("pageSize") or 20)]
+            more = (
+                {"nextPageToken": str(start + len(page))} if start + len(page) < len(found) else {}
+            )
+            return {"threads": page, **more}
         return {"threads": [{"id": "t1", "messages": [self.INBOX["m1"]]}]}
 
     def _get_thread(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args["threadId"] in self.whole:
+            return {"id": args["threadId"], "messages": self.whole[args["threadId"]]}
         return {"id": args["threadId"], "messages": [self.INBOX["m1"]]}
 
     def _get_message(self, args: dict[str, Any]) -> dict[str, Any]:

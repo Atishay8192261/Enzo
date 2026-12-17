@@ -842,6 +842,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Running now (R2-06, ADR 0091): `/running` and a web "Running now" panel (rail and drawer, so narrow windows
   too) list helpers and workflow runs at work and the next 5 scheduled items, each with Stop or Cancel (cancel asks
   first). Shared `runningNow` in `@enzo/chat`; built on the existing endpoints, no new store.
+- [x] Email Enzo (R2-05, Atishay 2026-12-16, ADR 0090): a Gmail thread the user labels "Enzo" starts a new chat (every
+  10 minutes, at most 3 a poll, once per thread: `mail_pickups`, migration 0037). Only the user's own sent messages
+  (From = the signed-in address and Gmail's SENT label) instruct; the whole thread is fenced data. The label is left
+  alone (read-only scope); every action still asks. Origin `watch`, title "✉️ <subject>".
 - [x] Images in the terminal (R2-07, ADR 0092): pictures the user attached or Enzo made show inline through opentui's
   own `<image>` node (Kitty protocol in Kitty, Ghostty and WezTerm; sixel in iTerm2; off in tmux/screen and elsewhere;
   `ENZO_IMAGES=off|kitty|sixel` overrides). Otherwise a dim `[image: <path>]` line. Environment only, no terminal query.
