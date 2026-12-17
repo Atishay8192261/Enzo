@@ -52,11 +52,13 @@ from enzo.evals.results import (
 )
 from enzo.evals.suite import NAME, SUITE, TIMEZONE, VERSION, EvalTask, fingerprint
 from enzo.goals import Goals
+from enzo.library import Library
 from enzo.memory import Memory
 from enzo.people import People, Tracked
 from enzo.privacy import Discretion, Rules
 from enzo.redact import redact
 from enzo.schedule import FinishedTasks, Schedule
+from enzo.schedule.bus import Bus
 from enzo.store.migrate import upgrade
 from enzo.store.repository import Store
 from enzo.store.schema import (
@@ -67,9 +69,14 @@ from enzo.store.schema import (
     MemoryRow,
     ToolCallRow,
 )
+from enzo.subagents import HelperStore, Subagents
 from enzo.tools.files import HIDDEN
+from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool, ToolRegistry, plain_words
 from enzo.tracing import brain_step, tool_step
+from enzo.workflows import Workflows, WorkflowStore, workflow_tools
+from enzo.workflows.builtin import DEEP_RESEARCH
+from enzo.workflows.research import Research
 
 #: A task that takes longer is stopped and counted as an error (a stuck provider, a hung tool).
 TASK_TIMEOUT_S = 600.0
@@ -326,7 +333,38 @@ async def task_service(
             # What is sent out is checked for private details, as in the gateway (ADR 0029).
             discretion=Discretion(Rules(store.engine), memory, env.people),
         )
-        yield env, service
+        async with (
+            _background(service, store, workspace) if task.background else contextlib.nullcontext()
+        ):
+            yield env, service
+
+
+@asynccontextmanager
+async def _background(
+    service: ConversationService, store: Store, workspace: Path
+) -> AsyncIterator[None]:
+    """Helpers and the deep-research workflow on the service, wired as the gateway does (ADR 0066):
+    its report is saved in the workspace and kept in the Library."""
+    bus = Bus()
+    helpers = Subagents(service, HelperStore(store.engine), bus)
+    flows = Workflows(helpers, WorkflowStore(store.engine), bus, (DEEP_RESEARCH,))
+    flows.finishers[DEEP_RESEARCH.name] = Research(
+        store, helpers.store, Library(store.engine, workspace)
+    )
+    for t in in_toolbox("workflows", workflow_tools(flows)):
+        service.registry.register(t)
+    try:
+        yield
+    finally:
+        await flows.close()
+        await helpers.close()
+
+
+async def _wait_for_runs(engine: AsyncEngine) -> None:
+    """Until every workflow run has ended (the task's own timeout bounds the wait)."""
+    runs = WorkflowStore(engine)
+    while await runs.open():  # noqa: ASYNC110 - a row, no event to wait on
+        await asyncio.sleep(0.2)
 
 
 async def settle(service: ConversationService, conversation: uuid.UUID | None) -> None:
@@ -368,6 +406,8 @@ async def converse(
             events = await service.resume(conversation)
         run.latency_ms += (time.perf_counter() - start) * 1000
         await service.wait_idle(conversation)
+        if task.background:
+            await _wait_for_runs(store.engine)
         run.turns.append(
             TurnSeen(
                 prompt=turn.text,

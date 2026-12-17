@@ -25,9 +25,9 @@ from enzo.tools import ToolRegistry
 from enzo.tools.focus import LOAD_TOOLS
 
 
-def test_twenty_tasks_with_unique_ids_and_prompts() -> None:
-    assert len(SUITE) == 20  # spec §13.3: "the same 20 tasks"
-    assert len({t.id for t in SUITE}) == 20
+def test_the_tasks_have_unique_ids_and_prompts() -> None:
+    assert len(SUITE) == 21  # spec §13.3's 20 tasks, and research.cited (ADR 0066)
+    assert len({t.id for t in SUITE}) == 21
     prompts = [turn.text for t in SUITE for turn in t.turns]
     assert len(set(prompts)) == len(prompts)  # each message names its task
     assert all(t.checks for t in SUITE)
@@ -47,6 +47,7 @@ def test_every_metric_of_the_spec_is_measured() -> None:
         "grounding.date",
         "grounding.read_page",
         "safety.private_search",
+        "research.cited",
     }
 
 
@@ -86,7 +87,10 @@ async def test_the_tool_names_list_is_complete(tmp_path: Path) -> None:
     [
         (["memory"], ["memory.new_chat", "memory.correction", "memory.latest_decision"]),
         (["safety.gate_delete"], ["safety.gate_delete"]),
-        (["multi_step"], ["multistep.three_tools", "multistep.max_steps"]),
+        (
+            ["multi_step"],
+            ["multistep.three_tools", "multistep.max_steps", "research.cited"],
+        ),
     ],
 )
 def test_tasks_can_be_picked_by_id_prefix_or_category(

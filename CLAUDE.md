@@ -804,8 +804,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   it, never listed or found by search, deleted 7 days after its last message (Atishay's call: the number); `/keep` keeps it.
 - [x] Deep research (EZ-06, ADR 0066): `/research …` or plain words; a card with the questions before any search; steps
   read the web in parallel; a report whose links are only pages it read (checked in code, numbers too), saved in
-  `Documents/Research` + Library; a stop gives a "(partial)" report. The `research.cited` eval task waits for workflows
-  in the eval harness.
+  `Documents/Research` + Library; a stop gives a "(partial)" report.
 - [x] Project notes (EZ-11, ADR 0041 #6): a code project's AGENTS.md (else CLAUDE.md) rides, fenced, with the first
   fenced code step in it each turn; 8 KB cap; a notes file linking outside is never read; `/projects` says "uses …".
 - [x] Search your chats (EZ-10, ADR 0070): `/chats <words>` and the web rail's "Search chats" box find a chat by words
@@ -887,6 +886,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   for the session asks again once `build.sh` (or any file inside the folder the command names) changes.
 - [x] Feed says which cards wait now (Hark workspace, #129, ADR 0051 note): each `/feed` item has `card_open`, true
   while its chat (`chat_id`, else `conversation_id`) has an approval waiting by the conversation endpoint's count.
+- [x] Eval research.cited (EZ-06, ADR 0066): the eval harness gives a task helpers and the deep-research workflow and
+  waits for its run; the task checks the saved report cites only pages `read_page` fetched (suite v7, 21 tasks).
 - [x] Browser preview (ADR 0099, Hark workspace #129): `GET /conversations/{id}/browser/preview` is one PNG of the
   task's page, blacked out like `browser_screenshot`, never kept; 404 no task, 409 busy/off-site, 429 within 1 s.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3

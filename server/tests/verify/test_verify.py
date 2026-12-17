@@ -386,7 +386,7 @@ def test_evals_fails_when_a_task_cannot_run(database_url: str, tmp_path: Path) -
     )
     assert status(report, "evals") == "failed"
     assert "files.edit did not run" in reason(report, "evals")
-    assert "19/20 passed" in evidence(report, "evals")
+    assert "20/21 passed" in evidence(report, "evals")
 
 
 def test_demo_fails_on_a_wrong_total(database_url: str, tmp_path: Path) -> None:

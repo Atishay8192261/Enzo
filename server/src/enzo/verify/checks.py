@@ -835,7 +835,7 @@ async def evals(ctx: Ctx) -> Finding:
         plan=s.plan,
     )
     status, reason = verdict(
-        not failed, f"20 tasks ran: pass rate {rate}, latency and cost recorded", failed
+        not failed, f"{len(SUITE)} tasks ran: pass rate {rate}, latency and cost recorded", failed
     )
     folder = ctx.folder.name
     files = {
