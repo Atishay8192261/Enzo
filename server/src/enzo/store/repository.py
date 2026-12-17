@@ -34,12 +34,21 @@ from enzo.store.schema import (
     HookRow,
     JobRow,
     MessageRow,
+    ReplyRecallRow,
     ToolCallRow,
 )
 from enzo.tools.registry import ToolOutcome
 from enzo.tools.stored import IDS
 
 type ConversationKind = Literal["main", "side", "external"]
+
+
+@dataclass(frozen=True, slots=True)
+class Recalled:
+    """What recall put in a prompt, by id (ADR 0084): memory numbers and earlier chats."""
+
+    memories: tuple[int, ...] = ()
+    chats: tuple[uuid.UUID, ...] = ()
 
 
 class ApprovalError(Exception):
@@ -480,6 +489,27 @@ class Store:
             )
             return {i: origin for i, origin in enumerate(origins) if origin != "user"}
 
+    async def recalls(self, conversation_id: uuid.UUID) -> dict[int, Recalled]:
+        """What recall put in the prompt of each message (by its place in the chat), in the
+        order it was recalled. Chats deleted since are gone from it."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(ReplyRecallRow.message_seq, ReplyRecallRow.memory_id, ReplyRecallRow.chat_id)
+                .where(ReplyRecallRow.conversation_id == conversation_id)
+                .order_by(ReplyRecallRow.id)
+            )
+            memories: dict[int, list[int]] = {}
+            chats: dict[int, list[uuid.UUID]] = {}
+            for seq, memory, chat in rows:
+                if memory is not None:
+                    memories.setdefault(seq, []).append(memory)
+                if chat is not None:
+                    chats.setdefault(seq, []).append(chat)
+            return {
+                seq: Recalled(tuple(memories.get(seq, ())), tuple(chats.get(seq, ())))
+                for seq in sorted(memories.keys() | chats.keys())
+            }
+
     async def last_typed(self, limit: int) -> list[Message]:
         """The messages the user typed most recently saved, in any chat, newest saved first
         (quiet hours read the zone of the one sent last)."""
@@ -513,12 +543,14 @@ class Store:
         marked: tuple[int, str] | None = None,
         compactions: Sequence[Compaction] = (),
         origin: str = "schedule",
+        recalled: tuple[int, Recalled] | None = None,
     ) -> None:
         """Persist one turn atomically: all of it or none of it (its summaries included).
 
         ``marked``: the position (in ``messages``) of a message the user did not type, and who
         wrote it ("schedule", "watch", "brief", "handoff"). A long turn may be saved in several
-        parts.
+        parts. ``recalled``: the position of the user's message in ``messages`` and what recall
+        put in its prompt.
         """
         async with self._sessions.begin() as session:
             # Lock the conversation so two turns cannot interleave their message numbers.
@@ -551,6 +583,17 @@ class Store:
                 )
                 for i, m in enumerate(messages)
             )
+            if recalled is not None:
+                at, used = recalled
+                seq = start + at
+                session.add_all(
+                    ReplyRecallRow(conversation_id=conversation_id, message_seq=seq, memory_id=m)
+                    for m in used.memories
+                )
+                session.add_all(
+                    ReplyRecallRow(conversation_id=conversation_id, message_seq=seq, chat_id=c)
+                    for c in used.chats
+                )
             session.add_all(_brain_call_row(conversation_id, c, turn_id) for c in brain_calls)
             session.add_all(
                 CompactionRow(

@@ -183,6 +183,28 @@ describe("cards and citations in the terminal (spec §10.3)", () => {
     expect(rows[at + 2]).toContain("https://maps.google.com/?cid=1");
   });
 
+  it("says what Enzo used under the reply, and lists it with details on (ADR 0084)", async () => {
+    const used = { memories: ["Likes oolong tea", null], chats: ["Trip to Lisbon"] };
+    const send = sender(() => events(done({ text: "Oolong it is.", used })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "tea?");
+    const frame = await until(s, "Used 2 memories, 1 past chat");
+    const rows = frame.split("\n");
+    const at = rows.findIndex((r) => r.includes("Used 2 memories, 1 past chat"));
+    expect(rows[at - 1]).toContain("Oolong it is.");
+    expect(rows[at + 1]).toContain("Likes oolong tea");
+    expect(rows[at + 2]).toContain("a memory you have since forgotten or changed");
+    expect(rows[at + 3]).toContain("Trip to Lisbon");
+  });
+
+  it("says nothing about it when nothing was recalled", async () => {
+    const send = sender(() => events(done({ text: "Lima.", used: null })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "capital of Peru?");
+    const frame = await until(s, "Lima.");
+    expect(frame).not.toContain("Used ");
+  });
+
   it("keeps punctuation before a citation", async () => {
     const text = "Kettles start at £30 [argos.co.uk/k](https://www.argos.co.uk/k).";
     const send = sender(() => events(done({ text })));

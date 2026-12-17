@@ -60,6 +60,8 @@ export type AgentEvent =
       unchecked?: string[];
       /** Where results Enzo never keeps came from, shown right under the reply (ADR 0080). */
       sources?: Source[];
+      /** The memories and past chats this reply was written with (ADR 0084); null when none. */
+      used?: Used | null;
       /** How full the chat now is (EZ-12); null when no model account is connected. */
       context?: ContextUse | null;
     }
@@ -95,6 +97,15 @@ export interface Source {
   title: string;
   /** Always https (the gateway drops anything else). */
   url: string;
+}
+
+/**
+ * What recall put in a reply's prompt (ADR 0084): a memory's words (null: forgotten since) and
+ * a past chat's title (null: it has none).
+ */
+export interface Used {
+  memories: (string | null)[];
+  chats: (string | null)[];
 }
 
 /** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda or products. */
@@ -247,6 +258,9 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
   if (type === "done" && body.sources !== undefined && !isSources(body.sources)) {
     throw new MalformedEventError(event, data);
   }
+  if (type === "done" && body.used != null && !isUsed(body.used)) {
+    throw new MalformedEventError(event, data);
+  }
   if (type === "done" && body.context != null && !matches(body.context, CONTEXT_SHAPE)) {
     throw new MalformedEventError(event, data);
   }
@@ -273,6 +287,13 @@ function isSources(v: unknown): v is Source[] {
     Array.isArray(v) &&
     v.every((s) => matches(s, SOURCE_SHAPE) && (s.url as string).startsWith("https://"))
   );
+}
+
+function isUsed(v: unknown): v is Used {
+  const names = (l: unknown) =>
+    Array.isArray(l) && l.every((s) => s === null || typeof s === "string");
+  const o = v as Record<string, unknown>;
+  return typeof v === "object" && v !== null && names(o.memories) && names(o.chats);
 }
 
 const CONTEXT_SHAPE: Shape = {

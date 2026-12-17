@@ -37,7 +37,7 @@ import type {
   Project,
   StoredMessage,
 } from "@enzo/sdk";
-import { GatewayError } from "@enzo/sdk";
+import { GatewayError, type Used } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -410,6 +410,38 @@ describe("sources of unkept results (ADR 0080)", () => {
     const link = within(reply).getByRole("link", { name: "Blue Bottle" });
     expect(link.getAttribute("href")).toBe("https://maps.google.com/?cid=1");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+});
+
+describe("what Enzo used (ADR 0084)", () => {
+  async function replyWith(used: Used | null, text: string) {
+    const c = client({ send: () => events({ ...DONE, text, used }) });
+    render(<App client={c} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "tea?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    return (await screen.findByText(text)).closest("li") as HTMLElement;
+  }
+
+  it("is a small line under the reply that opens to the memories and past chats", async () => {
+    const reply = await replyWith(
+      { memories: ["Likes oolong tea", null], chats: ["Trip to Lisbon"] },
+      "Oolong it is.",
+    );
+    const line = within(reply).getByText("Used 2 memories, 1 past chat");
+    expect(line.closest("details")?.hasAttribute("open")).toBe(false);
+    const items = within(reply)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(items).toEqual([
+      "Likes oolong tea",
+      "a memory you have since forgotten or changed",
+      "Trip to Lisbon",
+    ]);
+  });
+
+  it("shows nothing when nothing was recalled", async () => {
+    const reply = await replyWith(null, "Lima.");
+    expect(within(reply).queryByText(/^Used /)).toBeNull();
   });
 });
 

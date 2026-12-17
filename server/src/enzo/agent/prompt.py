@@ -1,5 +1,6 @@
 """Compose the layered prompt in the order spec §3 step 3 fixes."""
 
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -106,6 +107,8 @@ class PastExcerpt:
     text: str
     #: "chat “Trip to Lisbon”, 12 Nov 2026".
     where: str
+    #: The chat it came from (shown as one of the chats Enzo used, ADR 0084).
+    conversation_id: uuid.UUID | None = None
 
 
 #: How recalled excerpts of earlier chats start: Enzo's own words among them, so they never
