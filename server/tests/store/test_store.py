@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from enzo.agent.approvals import approval_request
 from enzo.brain import Message, NativePart, TextPart, ToolCall, ToolResult
 from enzo.brain.router import CallRecord
-from enzo.store.repository import ApprovalError, Store
+from enzo.store.repository import ApprovalError, Recalled, Store
 from enzo.tools.registry import ToolOutcome
 from tests.agent.tools import Args
 
@@ -135,3 +135,16 @@ async def test_saving_to_a_missing_conversation_fails_loudly(store: Store) -> No
 async def test_the_database_enforces_conversation_kinds(store: Store) -> None:
     with pytest.raises(IntegrityError):
         await store.create_conversation("secret")  # type: ignore[arg-type]
+
+
+async def test_what_recall_put_in_a_prompt_is_kept_with_the_users_message(store: Store) -> None:
+    chat = await store.create_conversation()
+    other = await store.create_conversation()
+    await store.save_turn(chat, messages=[Message.user("one"), Message.assistant("1")])
+    # A message saved after another that closes an open call: the user's is the second.
+    await store.save_turn(
+        chat,
+        messages=[Message.assistant("closing"), Message.user("two"), Message.assistant("2")],
+        recalled=(1, Recalled(memories=(7, 3), chats=(other,))),
+    )
+    assert await store.recalls(chat) == {3: Recalled((7, 3), (other,))}

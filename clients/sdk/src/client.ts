@@ -6,6 +6,7 @@ import {
   type Source,
   toAgentEvent,
   type Usage,
+  type Used,
 } from "./events.ts";
 import { parseSse } from "./sse.ts";
 
@@ -859,6 +860,8 @@ export interface StoredMessage {
   unchecked?: string[];
   /** Where results Enzo never keeps came from, on its reply (ADR 0080). */
   sources?: Source[];
+  /** The memories and past chats its prompt held, on its reply (ADR 0084). */
+  used?: Used;
 }
 
 /** One thing Enzo did on its own, in the chat it arrived in (spec §10.1). */

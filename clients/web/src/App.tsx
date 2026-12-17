@@ -84,6 +84,7 @@ import { Settings, type SettingsTab } from "./Settings.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
 import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
+import { Used } from "./Used.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 import {
   Board,
@@ -948,6 +949,7 @@ export function App({
                   )}
                   {item.unsent && <small className="unsent"> Not sent</small>}
                   {item.sources && item.sources.length > 0 && <Sources sources={item.sources} />}
+                  {item.used && <Used used={item.used} />}
                   {item.offer === "stop" && (
                     <>
                       {" "}

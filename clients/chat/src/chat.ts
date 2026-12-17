@@ -13,8 +13,10 @@ import type {
   StoredMessage,
   StoredPart,
   Usage,
+  Used,
   WorkflowNotice,
 } from "@enzo/sdk";
+import { usedWords } from "./used.ts";
 
 /** What the chat UI needs from the gateway. A narrow interface keeps the UI testable. */
 export type ChatClient = Pick<
@@ -236,6 +238,8 @@ export interface ChatItem {
   unchecked?: string[];
   /** For a reply: where results Enzo never keeps came from, shown right under it (ADR 0080). */
   sources?: Source[];
+  /** For a reply: the memories and past chats it was written with (ADR 0084). */
+  used?: Used;
 }
 
 /** A file's size in plain words: "812 bytes", "4.2 KB", "1.3 MB". */
@@ -786,6 +790,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         ...(event.unchecked?.length ? { unchecked: event.unchecked } : {}),
         // And where results Enzo never keeps came from (ADR 0080).
         ...(event.sources?.length ? { sources: event.sources } : {}),
+        // And the memories and past chats it was written with (ADR 0084).
+        ...(usedWords(event.used ?? undefined) ? { used: event.used as Used } : {}),
       };
       if (last && last.role !== "user")
         items[items.length - 1] = { ...last, stats: statsOf(state, event, at), ...files };
@@ -1024,6 +1030,7 @@ export function toItems(
       ...(m.cards?.length ? { cards: m.cards } : {}),
       ...(m.unchecked?.length ? { unchecked: m.unchecked } : {}),
       ...(m.sources?.length ? { sources: m.sources } : {}),
+      ...(usedWords(m.used) && m.used ? { used: m.used } : {}),
     };
     if (text || m.files?.length || m.cards?.length)
       items.push({ role: "assistant", text, ...files });

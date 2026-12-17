@@ -11,9 +11,11 @@ import {
   sourcesByService,
   stepNote,
   uncheckedWords,
+  usedLines,
+  usedWords,
   userText,
 } from "@enzo/chat";
-import type { DeliveredFile, Card as ReplyCard, Source } from "@enzo/sdk";
+import type { DeliveredFile, Card as ReplyCard, Source, Used } from "@enzo/sdk";
 import type { SyntaxStyle } from "@opentui/core";
 import { useEffect, useState } from "react";
 import type { Reply } from "./commands.ts";
@@ -126,6 +128,7 @@ export function ReplyBlock({
         inlineHookFilter={URL_SCHEMES}
       />
       {item.sources?.length ? <SourceLines sources={item.sources} /> : null}
+      {item.used ? <UsedLines used={item.used} listed={details} /> : null}
       {item.cards?.length ? <CardBlocks cards={item.cards} /> : null}
       {item.unchecked?.length ? (
         <text fg={COLOR.warn}>{`! ${uncheckedWords(item.unchecked)}`}</text>
@@ -198,6 +201,22 @@ function SourceLines({ sources }: { sources: Source[] }) {
           ))}
         </box>
       ))}
+    </box>
+  );
+}
+
+/** What Enzo used (ADR 0084): the line always; with details on, each memory and past chat. */
+function UsedLines({ used, listed }: { used: Used; listed: boolean }) {
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      <text fg={COLOR.dim}>{usedWords(used)}</text>
+      {listed ? (
+        <text fg={COLOR.dim}>
+          {usedLines(used)
+            .map((line) => `  ${line}`)
+            .join("\n")}
+        </text>
+      ) : null}
     </box>
   );
 }

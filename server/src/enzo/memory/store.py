@@ -186,6 +186,10 @@ class Memory:
         await self.read_edits()
         return await self._facts()
 
+    async def current(self, ids: Sequence[int]) -> dict[int, Fact]:
+        """Those of these memories that still stand: forgotten or replaced ones are left out."""
+        return {f.id: f for f in await self._facts(MemoryRow.id.in_(list(ids)))}
+
     async def search(
         self, query: str, limit: int = RECALL, *, mode: Literal["recall", "search"] = "search"
     ) -> list[Fact]:

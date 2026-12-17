@@ -12,7 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, params
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message, per_reply
+from enzo.agent.delivery import (
+    Delivery,
+    cards_of_turn,
+    cards_per_message,
+    per_reply,
+    reply_of_message,
+)
 from enzo.agent.grounding import Outside, outside_of, unchecked_of_turn, unchecked_per_message
 from enzo.agent.loop import (
     ApprovalNeeded,
@@ -30,6 +36,7 @@ from enzo.agent.service import (
     TurnInProgressError,
     TurnMeta,
 )
+from enzo.agent.used import Used
 from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
 from enzo.brain.router import CantSeeImagesError
@@ -301,7 +308,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             # A scheduled run, a watch, a helper's brief or helpers' reports: not the user typing.
             shown[i]["origin"] = origin
         _mark_summaries(shown, history, await s.store.compactions(conversation_id))
-        return _attach_files(shown, history, s.delivery, outside_of(s.registry))
+        shown = _attach_files(shown, history, s.delivery, outside_of(s.registry))
+        return _attach_used(shown, history, await s.used(conversation_id))
 
     @router.get("/{conversation_id}/usage")
     async def usage(conversation_id: uuid.UUID, s: ServiceDep) -> ConversationUsageOut:
@@ -338,6 +346,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 await _context_after(s, conversation_id, event),
                 outside_of(s.registry),
                 s.unstored(),
+                await _used_after(s, conversation_id, event),
             )
 
     @router.post(
@@ -356,6 +365,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 await _context_after(s, conversation_id, event),
                 outside_of(s.registry),
                 s.unstored(),
+                await _used_after(s, conversation_id, event),
             )
 
     return router
@@ -488,6 +498,17 @@ def _attach_files(
     return shown
 
 
+def _attach_used(
+    shown: list[dict[str, Any]], history: list[Message], used: dict[int, Used]
+) -> list[dict[str, Any]]:
+    """What recall put in a message's prompt goes with its reply (ADR 0084)."""
+    replies = reply_of_message(history)
+    for at, found in used.items():
+        if at in replies:
+            shown[replies[at]]["used"] = found.model_dump(mode="json")
+    return shown
+
+
 #: What the chat says where older messages were summarized, and when that failed (§10.3).
 SUMMARIZED = (
     "Older messages were summarized to keep this chat fast. Nothing is deleted: the whole chat "
@@ -530,12 +551,26 @@ async def _context_after(
     return ContextOut.of(use) if use else None
 
 
+async def _used_after(
+    s: ConversationService, conversation_id: uuid.UUID, event: ServiceEvent
+) -> Used | None:
+    """With a reply's end, what Enzo used for it (ADR 0084): a turn waiting for a yes shows
+    it with the reply that ends it."""
+    if not isinstance(event, TurnDone) or event.outcome.stop == "approval_pending":
+        return None
+    try:
+        return await s.used_last(conversation_id)
+    except ConversationNotFoundError:  # deleted while it ran (a temporary chat's clean-up)
+        return None
+
+
 def _sse(  # noqa: PLR0911 - one return per event kind
     event: ServiceEvent,
     delivery: Delivery | None = None,
     context: ContextOut | None = None,
     outside: Outside = lambda _name: True,
     unstored: Mapping[str, str] = MappingProxyType({}),
+    used: Used | None = None,
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
@@ -618,6 +653,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 else [],
                 # How full the chat now is, for the apps' meter (EZ-12).
                 "context": context.model_dump(mode="json") if context else None,
+                # The memories and past chats this reply was written with (ADR 0084).
+                "used": used.model_dump(mode="json") if used else None,
             }
             return ServerSentEvent(event="done", data=data)
         case Compacted(turns=turns, failed=failed):

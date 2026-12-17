@@ -822,10 +822,14 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Loose ends in the brief (R2-02, ADR 0085): a "Loose ends" part, at most 5 lines: open goals with no progress for
   14 days, tracked items past their date, and unread inbox mail 3 to 14 days old that "Unread email" did not already
   list (read-only, only when Gmail could be read). Free and deterministic, like the rest of the brief.
+- [x] What Enzo used (R2-01, ADR 0084): under a reply, "Used 3 memories, 1 past chat"; opening it lists each memory's
+  words and each chat's title, read back when shown (a memory forgotten or corrected since never shows its old words).
+  Only what survived the recall budget is recorded (`reply_recalls`, migration 0035); web disclosure, terminal lines.
 - [x] Exports hide labelled secrets (R2-10, Atishay 2026-12-16, ADR 0087): chat Markdown export runs `hide_secrets`
   (`memory/guard.py`, the same patterns memory refuses): "password: [hidden]", PIN, codes, keys, card and ID numbers,
   in markup and code blocks too; the label stays.
-- [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-07). Claude context
+- [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order R2-09,
+  R2-03…R2-07, R2-08). Claude context
   editing (#92) was measured and is not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by

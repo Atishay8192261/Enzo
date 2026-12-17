@@ -1415,6 +1415,22 @@ button.google:hover:not(:disabled) {
   white-space: nowrap;
 }
 
+/* What Enzo used for a reply (ADR 0084): a small line that opens to the list. */
+.used {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.used summary {
+  cursor: pointer;
+}
+
+.used ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 /* ---------- header labels: words on wide screens, a mark on phones ---------- */
 .narrow {
   display: none;
