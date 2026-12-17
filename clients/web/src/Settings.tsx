@@ -1,4 +1,5 @@
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import { useMedia } from "./Workbench.tsx";
 
 /** The sections of Settings, in the order the tabs show them. */
 export const SETTINGS_TABS = [
@@ -17,9 +18,8 @@ export const SETTINGS_TABS = [
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 /**
- * Settings, one section at a time (ADR 0074): a row of tabs over the chosen section. Only that
- * section is drawn, so the others neither load nor make the panel a page-long scroll.
- * Arrow keys, Home and End move between tabs, as in every tab row.
+ * Settings, one section at a time (ADR 0074). Only the selected section loads.
+ * The tabs sit beside the content on wide screens and above it on narrow screens.
  */
 export function Settings({
   tab,
@@ -31,6 +31,13 @@ export function Settings({
   section: (tab: SettingsTab) => ReactNode;
 }) {
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const vertical = useMedia("(min-width: 760px)");
+  useEffect(() => {
+    tabs.current[SETTINGS_TABS.indexOf(tab)]?.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [tab]);
   const go = (to: number) => {
     const next = SETTINGS_TABS[(to + SETTINGS_TABS.length) % SETTINGS_TABS.length] as SettingsTab;
     onTab(next);
@@ -38,10 +45,12 @@ export function Settings({
   };
   const onKeyDown = (e: KeyboardEvent) => {
     const at = SETTINGS_TABS.indexOf(tab);
+    const forward = vertical ? "ArrowDown" : "ArrowRight";
+    const back = vertical ? "ArrowUp" : "ArrowLeft";
     const to =
-      e.key === "ArrowRight"
+      e.key === forward
         ? at + 1
-        : e.key === "ArrowLeft"
+        : e.key === back
           ? at - 1
           : e.key === "Home"
             ? 0
@@ -56,7 +65,12 @@ export function Settings({
   return (
     <div className="settings-page">
       <h2 className="settings-title">Settings</h2>
-      <div className="tabs settings-tabs" role="tablist" aria-label="Settings sections">
+      <div
+        className="tabs settings-tabs"
+        role="tablist"
+        aria-label="Settings sections"
+        aria-orientation={vertical ? "vertical" : "horizontal"}
+      >
         {SETTINGS_TABS.map((t, i) => (
           <button
             key={t}
