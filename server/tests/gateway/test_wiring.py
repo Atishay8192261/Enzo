@@ -26,6 +26,7 @@ from enzo.gateway.app import create_app
 from enzo.gateway.connections import SERVICES
 from enzo.library import KeepDelivered
 from enzo.schedule.notify import WAITING_TITLE
+from enzo.signin import SignInResume
 from enzo.tools.focus import focused
 from enzo.workflows.research import Research
 from tests.accounts.vaults import file_store
@@ -41,6 +42,15 @@ def anthropic_key(router: Router) -> str | None:
     brain = router.brain("claude-opus")
     assert isinstance(brain, AnthropicBrain)
     return brain._client.api_key
+
+
+async def test_a_sign_in_picks_up_the_request_that_waited(database_url: str) -> None:
+    """The gateway listens for turns that end on a sign-in hint and for the sign-in itself."""
+    app = create_app(Settings(env="test", database_url=database_url))
+    async with app.router.lifespan_context(app):
+        service = app.state.service
+        (resume,) = [h for h in service._hooks if isinstance(h, SignInResume)]
+        assert resume.record in service._finished
 
 
 async def test_brains_follow_the_connected_account(
@@ -312,7 +322,7 @@ async def test_the_app_registers_the_core_tools(
         assert index.embedder.state == "off"  # tests never download the model
         assert app.state.background.runner is not None  # reminders are delivered
         # The browser lives as long as a turn: the service tells it when turns end (ADR 0027).
-        (browsers, desktops, keep, helpers) = app.state.service._hooks
+        (browsers, desktops, keep, helpers, *_) = app.state.service._hooks
         # What a reply delivers joins the Library when its turn ends (ADR 0042).
         assert isinstance(keep, KeepDelivered)
         assert keep._library is app.state.service.library is not None

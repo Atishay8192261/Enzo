@@ -88,7 +88,7 @@ class MessageRow(Base):
     __table_args__ = (
         UniqueConstraint("conversation_id", "seq"),
         CheckConstraint(
-            "origin IN ('user', 'schedule', 'brief', 'handoff', 'watch')", name="origin"
+            "origin IN ('user', 'schedule', 'brief', 'handoff', 'watch', 'signin')", name="origin"
         ),
     )
 

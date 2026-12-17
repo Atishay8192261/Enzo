@@ -33,6 +33,7 @@ WHO = {
     "watch": "a watch",
     "brief": "a helper's brief",
     "handoff": "helpers' reports",
+    "signin": "the user's message, run again after they signed in",
 }
 
 
