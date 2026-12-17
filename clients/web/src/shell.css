@@ -613,3 +613,18 @@ button.row .icon:last-child {
   overflow-y: auto;
   scrollbar-width: none;
 }
+
+/* Narrow: the page scrolls under the floating controls. A soft band of blurred sky behind them keeps
+   bubbles from running into the capsule, fading out so no hard edge shows (design section 5). */
+.shell:not(.is-wide)::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 120px;
+  z-index: 14;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
