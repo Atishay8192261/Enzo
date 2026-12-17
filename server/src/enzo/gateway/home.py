@@ -10,16 +10,15 @@ The user's choices about Home (items dismissed, built-in panels hidden) are kept
 """
 
 import asyncio
-import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request, params, status
 from fastapi import Path as PathParam
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from enzo.agent.service import ConversationService
 from enzo.brief.drafts import DraftReplies
@@ -29,22 +28,24 @@ from enzo.gateway.feed import FeedItemOut, feed_out
 from enzo.gateway.firstrun import finished_at
 from enzo.gateway.ideas import IdeaOut, idea_out
 from enzo.gateway.scheduled import BriefOut
+from enzo.home import connect, patterns
+from enzo.home.deadlines import Deadlines
+from enzo.home.state import dismiss, read_choices, set_hidden
+from enzo.ideas import Idea
 from enzo.panels.blocks import MAX_BLOCKS, MAX_LIST_ROWS, Block, ListBlock, Progress, Row
 from enzo.panels.runner import PanelRunner
 from enzo.panels.store import Panel, PanelRefusedError
-from enzo.paths import private_dir
-from enzo.schedule import Background
+from enzo.schedule import Background, Job
 from enzo.schedule.recurrence import zone
+from enzo.skills import learn
+from enzo.tools.registry import plain_words
 
 log = logging.getLogger("enzo.gateway.home")
 
-#: In Enzo's settings folder, next to feed.json. Holds no secret.
-HOME_FILE = "home.json"
 #: The panels Enzo draws from its own records, in this order.
-BUILT_IN = {"goals": "Goals", "ideas": "Ideas", "saved": "Saved"}
-#: How many items the happened band reads from the feed, and how many dismissals are kept.
+BUILT_IN = {"goals": "Goals", "ideas": "Ideas", "saved": "Saved", "automations": "Automations"}
+#: How many items the happened band reads from the feed.
 HAPPENED_READ = 50
-MAX_DISMISSED = 500
 #: The brief reads Google: Home waits this long for it, then goes on without it.
 BRIEF_WAIT_S = 8.0
 #: Drafts Enzo wrote in the last day are waiting for the user's review.
@@ -54,14 +55,34 @@ APPROVALS_READ = 50
 SAVED_SHOWN = 5
 #: A preview nobody added within this long no longer asks.
 PREVIEW_FOR = timedelta(days=3)
+#: Automations listed, and the longest line of each.
+MAX_AUTOMATIONS = 30
+LINE = 80
 
 Key = Annotated[str, PathParam(min_length=1, max_length=200)]
 
 
-class SetupOut(BaseModel):
-    #: The next thing to connect: a model account first, then Google.
-    step: Literal["model", "google"]
+class ConnectOut(BaseModel):
+    """A service Enzo could not use because it is not connected (ADR 0102 #2)."""
+
+    service: Literal["google", "github", "model"]
+    #: "Google": the part the app draws in bold.
+    label: str
+    #: What Enzo would have done, in the user's words: "read your email".
+    reason: str
+    #: The whole sentence, plain: "Connect Google so Enzo can read your email."
     text: str
+    #: Where the Connect keycap goes in Settings: "connections" or "accounts".
+    settings_section: str
+
+
+class SetupOut(BaseModel):
+    #: The next thing to connect: a model account first, then Google. None when only
+    #: ``connect`` has cards.
+    step: Literal["model", "google"] | None = None
+    text: str | None = None
+    #: One per service that was needed and is not connected, and not dismissed for 30 days.
+    connect: list[ConnectOut] = Field(default_factory=list)
 
 
 class OpensOut(BaseModel):
@@ -74,10 +95,26 @@ class OpensOut(BaseModel):
     url: str | None = None
 
 
+class DeadlineOut(BaseModel):
+    """An email from the last week that usually carries a date to act on (ADR 0102 #3)."""
+
+    #: Names the card for ``POST /home/happened/{key}/dismiss``.
+    key: str
+    #: bill, renewal, travel, invite or delivery.
+    kind: str
+    #: Outside words, cleaned: show as text.
+    sender: str
+    subject: str
+    at: datetime | None
+    gmail_url: str
+
+
 class NeedsOut(BaseModel):
     #: approval: a card waits in a chat. drafts: reply drafts to review. watch: a watch waits
     #: for its yes. panel: a panel preview waits for its yes (its chat shows the preview).
-    kind: Literal["approval", "drafts", "watch", "panel"]
+    #: deadline: an email with a date to act on (``deadline`` has it; it opens in Gmail).
+    kind: Literal["approval", "drafts", "watch", "panel", "deadline"]
+    deadline: DeadlineOut | None = None
     #: One plain line: "Send the email to Sam?".
     text: str
     at: datetime | None
@@ -89,6 +126,43 @@ class HappenedOut(FeedItemOut):
     key: str
     #: Work still going (a helper, a workflow run, a task run): it has no end yet.
     running: bool = False
+
+
+class PartOut(BaseModel):
+    text: str
+    #: The part the app draws in the strong tone.
+    strong: bool
+
+
+class RoutineOut(BaseModel):
+    weekday: str | None = None
+    time: str | None = None
+
+
+class SuggestionOut(IdeaOut):
+    """An open Enzo idea. A repeated ask the coach noticed is kind ``pattern`` (ADR 0102 #1)."""
+
+    kind: Literal["idea", "pattern"] = "idea"
+    #: pattern: what the user keeps asking, in their words.
+    ask: str | None = None
+    #: pattern: the rhythm of those asks; None when they have none.
+    routine: RoutineOut | None = None
+    #: pattern: "You ask for **the sales numbers** on **Mondays**", as parts.
+    parts: list[PartOut] = Field(default_factory=list)
+    #: pattern with a routine: the words that set it up, typed into a chat by the app.
+    schedule_text: str | None = None
+
+
+class AutomationOut(BaseModel):
+    """One thing that runs on its own; cancel it with the endpoint for its kind."""
+
+    #: task or reminder (``DELETE /scheduled/{id}``), watch (``DELETE /watches/{id}``) or
+    #: panel (``DELETE /panels/{id}``).
+    kind: Literal["task", "reminder", "watch", "panel"]
+    id: int
+    text: str
+    #: When it runs next, in the user's words; None when it has none (a watch waiting for its yes).
+    next: str | None = None
 
 
 class PanelOut(BaseModel):
@@ -112,6 +186,8 @@ class PanelOut(BaseModel):
     #: A run is filling it now.
     refreshing: bool = False
     hidden: bool = False
+    #: The automations panel: the same rows as its list block, with what is needed to cancel each.
+    items: list[AutomationOut] | None = None
 
 
 class HomeOut(BaseModel):
@@ -119,7 +195,7 @@ class HomeOut(BaseModel):
     needs_you: list[NeedsOut]
     today: BriefOut | None
     happened: list[HappenedOut]
-    suggestions: list[IdeaOut]
+    suggestions: list[SuggestionOut]
     panels: list[PanelOut]
 
 
@@ -141,54 +217,43 @@ def panel_out(p: Panel, *, refreshing: bool) -> PanelOut:
     )
 
 
-# What the user chose, in home.json.
-
-
-def read_choices(config_dir: Path) -> tuple[list[str], list[str]]:
-    """The happened keys the user dismissed, and the built-in panels they hid."""
-    try:
-        raw = json.loads((config_dir / HOME_FILE).read_text(encoding="utf-8"))
-        dismissed, hidden = raw["dismissed"], raw["hidden"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return [], []
-    if not all(isinstance(x, str) for x in (*dismissed, *hidden)):
-        return [], []
-    return dismissed, hidden
-
-
-def _write_choices(config_dir: Path, dismissed: list[str], hidden: list[str]) -> None:
-    path = private_dir(config_dir) / HOME_FILE
-    temp = path.with_suffix(".tmp")
-    record = {"dismissed": dismissed[-MAX_DISMISSED:], "hidden": hidden}
-    temp.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    temp.replace(path)
-
-
-def dismiss(config_dir: Path, key: str) -> None:
-    dismissed, hidden = read_choices(config_dir)
-    if key not in dismissed:
-        _write_choices(config_dir, [*dismissed, key], hidden)
-
-
-def set_hidden(config_dir: Path, key: str, *, hide: bool) -> None:
-    dismissed, hidden = read_choices(config_dir)
-    wanted = [k for k in hidden if k != key] + ([key] if hide else [])
-    _write_choices(config_dir, dismissed, wanted)
-
-
 # The bands.
 
 
 async def _setup(request: Request, s: ConversationService, cfg: Settings) -> SetupOut | None:
-    if not any(s.router.available(name) for name in s.router.config.brains):
-        return SetupOut(step="model", text="Connect a model account so Enzo can answer.")
     accounts = getattr(request.app.state, "accounts", None)
-    done = await asyncio.to_thread(finished_at, cfg.config_dir)
-    if accounts is not None and not accounts.connected("google") and done is None:
-        return SetupOut(
+    models = any(s.router.available(name) for name in s.router.config.brains)
+    step: SetupOut | None = None
+    if not models:
+        step = SetupOut(step="model", text="Connect a model account so Enzo can answer.")
+    elif (
+        accounts is not None
+        and not accounts.connected("google")
+        and await asyncio.to_thread(finished_at, cfg.config_dir) is None
+    ):
+        step = SetupOut(
             step="google", text="Connect Google so Enzo can see your mail and calendar."
         )
-    return None
+    asked = await asyncio.to_thread(connect.pending, cfg.config_dir)
+    cards = [
+        ConnectOut(
+            service=service,
+            label=connect.SERVICES[service][0],
+            reason=reason,
+            text=connect.words(service, reason),
+            settings_section=connect.SERVICES[service][1],
+        )
+        for service, reason in asked
+        if (
+            not models
+            if service == "model"
+            else accounts is not None and not accounts.connected(service)
+        )
+        and (step is None or step.step != service)  # the first-run step already says it
+    ]
+    if cards:
+        step = (step or SetupOut()).model_copy(update={"connect": cards})
+    return step
 
 
 async def _needs_you(request: Request, s: ConversationService) -> list[NeedsOut]:
@@ -244,6 +309,112 @@ async def _needs_you(request: Request, s: ConversationService) -> list[NeedsOut]
             for p in await runner.panels.previews(datetime.now(UTC) - PREVIEW_FOR)
         ]
     return found
+
+
+async def _deadlines(request: Request, cfg: Settings) -> list[NeedsOut]:
+    """Email with a date to act on, from the cache; a background read fills it."""
+    found: Deadlines | None = getattr(request.app.state, "deadlines", None)
+    if found is None:
+        return []
+    gone = set(read_choices(cfg.config_dir)[0])
+    return [
+        NeedsOut(
+            kind="deadline",
+            text=f"“{d.subject}” from {d.sender}",
+            at=d.at,
+            opens=OpensOut(kind="url", url=d.gmail_url),
+            deadline=DeadlineOut(
+                key=d.key,
+                kind=d.kind,
+                sender=d.sender,
+                subject=d.subject,
+                at=d.at,
+                gmail_url=d.gmail_url,
+            ),
+        )
+        for d in await found.current(BRIEF_WAIT_S)
+        if d.key not in gone
+    ]
+
+
+def _clip(text: str, n: int = 60) -> str:
+    one = " ".join(text.split())
+    return one if len(one) <= n else one[: n - 1] + "…"
+
+
+def _pattern(idea: Idea, asked: list[tuple[datetime, str]], tz: ZoneInfo) -> SuggestionOut:
+    """A coach idea as a pattern card: the asks like this one say when the user keeps asking."""
+    ask = idea.ask or ""
+    mine = learn.words(ask)
+    found = patterns.routine(
+        [at for at, said in asked if learn.similar(mine, learn.words(said))], tz
+    )
+    parts = [PartOut(text="You ask for ", strong=False), PartOut(text=_clip(ask), strong=True)]
+    if found is not None:
+        joined, when = (
+            (" on ", f"{found['weekday']}s") if "weekday" in found else (" around ", found["time"])
+        )
+        parts += [PartOut(text=joined, strong=False), PartOut(text=when, strong=True)]
+    return SuggestionOut(
+        **idea_out(idea).model_dump(),
+        kind="pattern",
+        ask=ask,
+        routine=RoutineOut(**found) if found else None,
+        parts=parts,
+        schedule_text=patterns.schedule_text(ask, found),
+    )
+
+
+async def _suggestions(s: ConversationService, timezone: str | None) -> list[SuggestionOut]:
+    """Enzo's open ideas; ones the coach made from a repeated ask are pattern cards."""
+    ideas = [i for i in await s.ideas.open() if i.source == "enzo"] if s.ideas is not None else []
+    asked: list[tuple[datetime, str]] = []
+    if any(i.ask for i in ideas):
+        asked = await s.store.user_asks(datetime.now(UTC) - learn.WINDOW, learn.PAST_ASKS)
+    tz = zone(timezone)
+    return [
+        _pattern(i, asked, tz) if i.ask else SuggestionOut(**idea_out(i).model_dump())
+        for i in ideas
+    ]
+
+
+async def _automations(request: Request) -> list[AutomationOut]:
+    """What runs on its own: tasks, repeating reminders, watches and panels (ADR 0102 #5)."""
+    found: list[AutomationOut] = []
+    bg: Background | None = getattr(request.app.state, "background", None)
+    if bg is not None:
+        for j in await bg.schedule.active():
+            if j.kind == "task" or (j.kind == "reminder" and j.repeat != "once"):
+                found.append(_job_row(j))
+        if bg.watcher is not None:
+            found += [
+                AutomationOut(
+                    kind="watch",
+                    id=h.id,
+                    text=plain_words(f"Watch: {h.what}", LINE),
+                    next=h.local(h.next_poll_at) if h.status == "on" else None,
+                )
+                for h in await bg.watcher.hooks.listed()
+            ]
+    runner: PanelRunner | None = getattr(request.app.state, "panels", None)
+    if runner is not None:
+        found += [
+            AutomationOut(
+                kind="panel", id=p.id, text=plain_words(f"Panel: {p.title}", LINE), next=p.every
+            )
+            for p in await runner.panels.listed()
+        ]
+    return found[:MAX_AUTOMATIONS]
+
+
+def _job_row(j: Job) -> AutomationOut:
+    words = f"{j.schedule[:1].upper()}{j.schedule[1:]} · {j.text}"
+    return AutomationOut(
+        kind=j.kind,
+        id=j.id,
+        text=plain_words(words, LINE),
+        next=j.next_words,
+    )
 
 
 async def _today(request: Request, timezone: str | None) -> BriefOut | None:
@@ -362,17 +533,27 @@ async def _built_in(s: ConversationService, key: str) -> list[Block]:
 async def _panels(request: Request, s: ConversationService, cfg: Settings) -> list[PanelOut]:
     hidden = set(read_choices(cfg.config_dir)[1])
     runner: PanelRunner | None = getattr(request.app.state, "panels", None)
-    built_in = [
-        PanelOut(
-            key=key,
-            builtin=True,
-            title=title,
-            icon=key,
-            blocks=[] if key in hidden else await _built_in(s, key),
-            hidden=key in hidden,
+    built_in = []
+    for key, title in BUILT_IN.items():
+        items = await _automations(request) if key == "automations" and key not in hidden else None
+        rows = [Row(title=i.text, detail=i.kind, value=i.next or "") for i in items or []]
+        built_in.append(
+            PanelOut(
+                key=key,
+                builtin=True,
+                title=title,
+                icon=key,
+                blocks=(
+                    []
+                    if key in hidden
+                    else [ListBlock(type="list", rows=rows[:MAX_LIST_ROWS])]
+                    if rows
+                    else await _built_in(s, key)
+                ),
+                hidden=key in hidden,
+                items=items,
+            )
         )
-        for key, title in BUILT_IN.items()
-    ]
     if runner is None:
         return built_in
     own = [panel_out(p, refreshing=runner.running(p.id)) for p in await runner.panels.listed()]
@@ -385,22 +566,30 @@ def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
     @router.get("")
     async def home(request: Request, s: ServiceDep, timezone: str | None = None) -> HomeOut:
         today = asyncio.create_task(_today(request, timezone))
+        deadlines = asyncio.create_task(_deadlines(request, cfg))  # waits like the brief, no more
         try:
-            ideas = await s.ideas.open() if s.ideas is not None else []
             return HomeOut(
                 setup=await _setup(request, s, cfg),
-                needs_you=await _needs_you(request, s),
+                needs_you=[*await _needs_you(request, s), *await deadlines],
                 today=await today,
                 happened=await _happened(request, s, cfg),
-                suggestions=[idea_out(i) for i in ideas if i.source == "enzo"],
+                suggestions=await _suggestions(s, timezone),
                 panels=await _panels(request, s, cfg),
             )
         finally:
             today.cancel()
+            deadlines.cancel()
 
     @router.post("/happened/{key}/dismiss", status_code=status.HTTP_204_NO_CONTENT)
     async def dismiss_happened(key: Key) -> None:
         await asyncio.to_thread(dismiss, cfg.config_dir, key)
+
+    @router.post("/connect/{service}/dismiss", status_code=status.HTTP_204_NO_CONTENT)
+    async def dismiss_connect(service: str) -> None:
+        """Take a connection card off Home for 30 days."""
+        if service not in connect.SERVICES:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no service {service}")
+        await asyncio.to_thread(connect.dismiss, cfg.config_dir, service)
 
     @router.post("/panels/{key}/hide", status_code=status.HTTP_204_NO_CONTENT)
     async def hide(request: Request, key: Key) -> None:

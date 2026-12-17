@@ -95,6 +95,9 @@ from enzo.gateway.watches import watch_routes
 from enzo.gateway.web_sign_in import web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
+from enzo.home import connect
+from enzo.home.connect import ConnectNotes
+from enzo.home.deadlines import Deadlines
 from enzo.hooks.mailbox import Mailbox
 from enzo.hooks.sources import Sources
 from enzo.hooks.store import Hooks
@@ -398,6 +401,9 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         tracked=tracked,
         stored=outputs.root,
     )
+    app.state.deadlines = deadlines = Deadlines(watcher.sources)
+    if (briefs := app.state.background.briefs) is not None:
+        briefs.then(lambda _job: _refresh(deadlines))  # the cards are read again with each brief
     app.state.service = service = ConversationService(
         store,
         router,
@@ -426,6 +432,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
+    service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
@@ -708,7 +715,12 @@ def _watcher(
 ) -> Watcher:
     """Watches check on the runner's clock with no model call; a change wakes a turn (ADR 0031).
     Their checks read through the connected accounts' tools, found by name when they run."""
-    sources = Sources(http=http, tools=tools.get, own_port=cfg.port)
+    sources = Sources(
+        http=http,
+        tools=tools.get,
+        own_port=cfg.port,
+        on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
+    )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
     for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
         tools.register(t)
@@ -732,6 +744,10 @@ def _mailbox(
     mailbox = Mailbox(watcher.sources, store.engine, me=me, notify=notify)
     mailbox.connect(service)
     return mailbox
+
+
+async def _refresh(deadlines: Deadlines) -> None:
+    await deadlines.refresh()
 
 
 def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner's clock

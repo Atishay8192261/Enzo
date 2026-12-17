@@ -973,12 +973,70 @@ export interface Panel {
   /** A run is filling it now. */
   refreshing: boolean;
   hidden: boolean;
+  /** The Automations panel: one entry per thing that runs on its own, with what cancels it
+   * (`task`/`reminder`: `cancelScheduled`, `watch`: `cancelWatch`, `panel`: `deletePanel`);
+   * null for the other panels (ADR 0102 #5). */
+  items?: Automation[] | null;
 }
 
-/** The next thing to connect (ADR 0101 #2.1). */
-export interface HomeSetup {
-  step: "model" | "google";
+/** One thing that runs on its own (ADR 0102 #5). */
+export interface Automation {
+  kind: "task" | "reminder" | "watch" | "panel";
+  id: number;
   text: string;
+  /** When it runs next, in the user's words; null when it has none. */
+  next: string | null;
+}
+
+/** A service Enzo needed and could not use because it is not connected (ADR 0102 #2). */
+export interface HomeConnect {
+  service: "google" | "github" | "model";
+  /** "Google": draw it strong. */
+  label: string;
+  /** What Enzo would have done, in the user's words: "read your email". */
+  reason: string;
+  /** The whole sentence: "Connect Google so Enzo can read your email." */
+  text: string;
+  /** Where Connect goes in Settings: "connections" or "accounts". */
+  settings_section: string;
+}
+
+/** The next thing to connect (ADR 0101 #2.1), and the connection cards (ADR 0102 #2).
+ * `step` and `text` are null when only `connect` has cards. */
+export interface HomeSetup {
+  step: "model" | "google" | null;
+  text: string | null;
+  connect: HomeConnect[];
+}
+
+/** A repeated ask's rhythm (ADR 0102 #1): the weekday, or the time of day (24-hour "09:00"). */
+export interface HomeRoutine {
+  weekday: string | null;
+  time: string | null;
+}
+
+/** Enzo's open idea on Home. A repeated ask the coach noticed is `kind: "pattern"`. */
+export interface HomeSuggestion extends Idea {
+  kind: "idea" | "pattern";
+  /** pattern: what the user keeps asking, in their words. */
+  ask: string | null;
+  routine: HomeRoutine | null;
+  /** pattern: "You ask for **the sales numbers** on **Mondays**", in parts. */
+  parts: { text: string; strong: boolean }[];
+  /** pattern with a routine: "Every Monday at 09:00: <ask>", typed into a chat for the user. */
+  schedule_text: string | null;
+}
+
+/** An email from the last week that usually carries a date to act on (ADR 0102 #3). */
+export interface HomeDeadline {
+  /** Names the card for `dismissHappened`. */
+  key: string;
+  kind: "bill" | "renewal" | "travel" | "invite" | "delivery";
+  /** Outside words, cleaned: draw as text. */
+  sender: string;
+  subject: string;
+  at: string | null;
+  gmail_url: string;
 }
 
 /** What opening a card opens: a chat (at its approval), a watch, or a web address. */
@@ -993,10 +1051,12 @@ export interface HomeOpens {
 /** Something that needs the user: an open approval, reply drafts to review, a watch waiting
  * for its yes. */
 export interface HomeNeed {
-  kind: "approval" | "drafts" | "watch" | "panel";
+  kind: "approval" | "drafts" | "watch" | "panel" | "deadline";
   text: string;
   at: string | null;
   opens: HomeOpens;
+  /** A deadline card (it opens in Gmail). */
+  deadline?: HomeDeadline | null;
 }
 
 /** A feed item on Home, or work still going (`running`). */
@@ -1013,8 +1073,8 @@ export interface Home {
   today: BriefNow | null;
   /** Work still going first, then what arrived since the user last looked. */
   happened: HomeHappened[];
-  /** Enzo's open ideas. */
-  suggestions: Idea[];
+  /** Enzo's open ideas; repeated asks are pattern cards. */
+  suggestions: HomeSuggestion[];
   /** Built-in panels first, then the user's in their order. */
   panels: Panel[];
 }
@@ -2043,7 +2103,12 @@ export class GatewayClient {
     await this.#json("POST", `/home/happened/${enc(key)}/dismiss`);
   }
 
-  /** Hide a panel from Home: a built-in one (goals, ideas, saved) or one the user made (its number). */
+  /** Take a connection card off Home for 30 days (`service`: google, github or model). */
+  async dismissConnect(service: string): Promise<void> {
+    await this.#json("POST", `/home/connect/${enc(service)}/dismiss`);
+  }
+
+  /** Hide a panel from Home: a built-in one (goals, ideas, saved, automations) or one the user made (its number). */
   async hidePanel(key: string): Promise<void> {
     await this.#json("POST", `/home/panels/${enc(key)}/hide`);
   }
