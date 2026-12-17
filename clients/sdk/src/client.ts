@@ -772,6 +772,24 @@ export interface ConnectorSpec {
   header?: string;
   /** A command's environment variable for the key. */
   env?: string;
+  /** A URL: sign in to the server (OAuth) instead of pasting a key (ADR 0098). */
+  sign_in?: boolean;
+  /** Only when adding a signed-in server: the finished sign-in attempt that gave its tokens. */
+  login_id?: string;
+}
+
+/** A sign-in to an MCP server (ADR 0098): open `url` in the browser, then poll by `login_id`. */
+export interface ConnectorSignInStart {
+  login_id: string;
+  /** A local address on the gateway that forwards to the server's sign-in page. */
+  url: string;
+}
+
+export interface ConnectorSignInStatus {
+  status: "pending" | "connected" | "failed";
+  message: string | null;
+  /** Once connected (a new server): its tools, for the user to confirm the reads. */
+  preview: ConnectorPreview | null;
 }
 
 /** One of a server's tools, as the user is shown it. */
@@ -797,6 +815,8 @@ export interface Connector {
   /** The URL or the command line (never a key). */
   where: string;
   has_key: boolean;
+  /** Signed in to rather than given a key (ADR 0098). */
+  sign_in: boolean;
   state: "working" | "stopped" | "failed" | "checking";
   /** Why it is stopped or failed. */
   detail: string | null;
@@ -1739,6 +1759,23 @@ export class GatewayClient {
   /** Connect a saved server again (ends a stop for a rejected key or a rate limit). */
   recheckConnector(name: string): Promise<Connector> {
     return this.#json("POST", `/connectors/${enc(name)}/check`) as Promise<Connector>;
+  }
+
+  /** Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. */
+  startConnectorSignIn(spec: ConnectorSpec): Promise<ConnectorSignInStart> {
+    return this.#json("POST", "/connectors/sign-in", spec) as Promise<ConnectorSignInStart>;
+  }
+
+  /** Sign in again to a saved server whose sign-in ran out (what `/connectors check` does). */
+  signInAgainConnector(name: string): Promise<ConnectorSignInStart> {
+    return this.#json("POST", `/connectors/${enc(name)}/sign-in`) as Promise<ConnectorSignInStart>;
+  }
+
+  connectorSignIn(loginId: string): Promise<ConnectorSignInStatus> {
+    return this.#json(
+      "GET",
+      `/connectors/sign-in/${enc(loginId)}`,
+    ) as Promise<ConnectorSignInStatus>;
   }
 
   /** Remove a server, its key and its tools. */

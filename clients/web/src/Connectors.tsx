@@ -4,6 +4,7 @@ import {
   offerWords,
   readsOf,
   reasonOf,
+  signInToConnector,
   toolsWord,
 } from "@enzo/chat";
 import type { Connector, ConnectorPreview, ConnectorSpec } from "@enzo/sdk";
@@ -47,6 +48,11 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
   const [where, setWhere] = useState("");
   const [key, setKey] = useState("");
   const [keyGoes, setKeyGoes] = useState("");
+  /** Sign in to the server (ADR 0098) instead of pasting a key. */
+  const [signIn, setSignIn] = useState(false);
+  /** The sign-in's link while the user finishes it in a browser, and the finished attempt. */
+  const [link, setLink] = useState<string | null>(null);
+  const [loginId, setLoginId] = useState<string | null>(null);
   const [preview, setPreview] = useState<ConnectorPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,10 +80,26 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     }
   };
 
-  const spec = () => specOf(name, where, keyGoes);
+  const spec = () =>
+    signIn ? { ...specOf(name, where, ""), sign_in: true } : specOf(name, where, keyGoes);
+  /** Wait for a sign-in the user finishes in their own browser: the link is shown to copy. */
+  const waitForSignIn = async (
+    start: () => ReturnType<ConnectorsClient["startConnectorSignIn"]>,
+  ) => {
+    const result = await signInToConnector(client, start, { waiting: setLink });
+    setLink(null);
+    if (!result.ok) throw new Error(result.text);
+    return result;
+  };
   const check = (e: FormEvent) => {
     e.preventDefault();
     void act(async () => {
+      if (signIn) {
+        const signed = await waitForSignIn(() => client.startConnectorSignIn(spec()));
+        setLoginId(signed.loginId);
+        setPreview(signed.preview);
+        return null;
+      }
       setPreview(await client.checkConnector(spec(), key.trim() || null));
       return null;
     });
@@ -85,8 +107,10 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
   const add = () =>
     act(async () => {
       if (!preview) return null;
-      const added = await client.addConnector(spec(), key.trim() || null, readsOf(preview));
+      const given = signIn && loginId ? { ...spec(), login_id: loginId } : spec();
+      const added = await client.addConnector(given, key.trim() || null, readsOf(preview));
       setPreview(null);
+      setLoginId(null);
       setKey(""); // out of the page as soon as it is saved
       setName("");
       setWhere("");
@@ -96,6 +120,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     });
   const cancel = () => {
     setPreview(null);
+    setLoginId(null);
     setKey("");
     setDone("Not added. Nothing was saved.");
   };
@@ -110,6 +135,14 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
       </p>
       {error && <p role="alert">{error}</p>}
       {done && <p role="status">{done}</p>}
+      {link && (
+        <p role="status">
+          Copy this link into a regular browser on the computer running Enzo and finish signing in
+          there; this page goes on by itself:
+          <br />
+          <code>{link}</code>
+        </p>
+      )}
       {all?.length ? (
         <ul className="connector-list">
           {all.map((c) => (
@@ -122,7 +155,9 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
               {c.detail && <div role="note">{c.detail}</div>}
               {removing === c.name ? (
                 <fieldset className="buttons confirm" aria-label={`Remove ${c.name}?`}>
-                  <span>{c.has_key ? "Remove it and delete its key?" : "Remove it?"}</span>
+                  <span>
+                    {c.has_key || c.sign_in ? "Remove it and delete its key?" : "Remove it?"}
+                  </span>
                   <button
                     type="button"
                     className="danger"
@@ -150,6 +185,9 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
                     disabled={busy}
                     onClick={() =>
                       act(async () => {
+                        // A signed-in server checks by signing in again (ADR 0098).
+                        if (c.sign_in)
+                          await waitForSignIn(() => client.signInAgainConnector(c.name));
                         const again = await client.recheckConnector(c.name);
                         load();
                         return again.state === "working" ? `${c.name} works.` : null;
@@ -207,25 +245,38 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
             onChange={(e) => setWhere(e.target.value)}
             disabled={busy}
           />
-          <input
-            type="password"
-            aria-label="Key (optional)"
-            placeholder="key, if it needs one (optional)"
-            autoComplete="off"
-            spellCheck={false}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            disabled={busy}
-          />
-          <input
-            aria-label="Where the key goes (optional)"
-            placeholder="header or variable for the key (optional)"
-            value={keyGoes}
-            onChange={(e) => setKeyGoes(e.target.value)}
-            disabled={busy}
-          />
+          <label>
+            <input
+              type="checkbox"
+              checked={signIn}
+              onChange={(e) => setSignIn(e.target.checked)}
+              disabled={busy || !/^https?:\/\//.test(where.trim())}
+            />{" "}
+            Sign in to it instead of using a key
+          </label>
+          {!signIn && (
+            <>
+              <input
+                type="password"
+                aria-label="Key (optional)"
+                placeholder="key, if it needs one (optional)"
+                autoComplete="off"
+                spellCheck={false}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                disabled={busy}
+              />
+              <input
+                aria-label="Where the key goes (optional)"
+                placeholder="header or variable for the key (optional)"
+                value={keyGoes}
+                onChange={(e) => setKeyGoes(e.target.value)}
+                disabled={busy}
+              />
+            </>
+          )}
           <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
-            Check
+            {signIn ? "Sign in" : "Check"}
           </button>
         </form>
       )}

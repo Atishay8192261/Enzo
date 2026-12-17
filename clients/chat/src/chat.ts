@@ -2,6 +2,8 @@ import type {
   AgentEvent,
   Brain,
   Card,
+  ConnectorPreview,
+  ConnectorSignInStart,
   ContextUse,
   ConversationUsage,
   DeliveredFile,
@@ -111,11 +113,69 @@ export function commandWords(line: string, addressAt = 0): string[] | null {
   return words;
 }
 
-/** The user's own MCP servers (ADR 0062). */
+/** The user's own MCP servers (ADR 0062, signing in to them: ADR 0098). */
 export type ConnectorsClient = Pick<
   GatewayClient,
-  "connectors" | "checkConnector" | "addConnector" | "recheckConnector" | "removeConnector"
+  | "connectors"
+  | "checkConnector"
+  | "addConnector"
+  | "recheckConnector"
+  | "removeConnector"
+  | "startConnectorSignIn"
+  | "signInAgainConnector"
+  | "connectorSignIn"
 >;
+
+export interface ConnectorSignInOptions {
+  /** Open the sign-in page in the user's browser (optional: the link is shown as well). */
+  open?(url: string): void | Promise<void>;
+  /** Show the link while waiting. */
+  waiting?(url: string): void;
+  signal?: AbortSignal;
+  pollMs?: number;
+  timeoutMs?: number;
+  sleep?(ms: number): Promise<void>;
+}
+
+export type ConnectorSignInResult =
+  | { ok: true; loginId: string; preview: ConnectorPreview | null }
+  | { ok: false; text: string };
+
+/**
+ * Sign in to an MCP server (ADR 0098) from any surface: start, open the browser, then poll until
+ * the gateway has the tokens and the server's tools. Never throws: the result says what happened.
+ */
+export async function signInToConnector(
+  client: Pick<ConnectorsClient, "connectorSignIn">,
+  start: () => Promise<ConnectorSignInStart>,
+  options: ConnectorSignInOptions = {},
+): Promise<ConnectorSignInResult> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+  try {
+    const { login_id, url } = await start();
+    try {
+      await options.open?.(url);
+    } catch {
+      // No browser could be opened: the link shown below still works.
+    }
+    options.waiting?.(url);
+    while (Date.now() < deadline) {
+      if (options.signal?.aborted) return { ok: false, text: "The sign-in was cancelled." };
+      const attempt = await client.connectorSignIn(login_id);
+      if (attempt.status === "connected") {
+        return { ok: true, loginId: login_id, preview: attempt.preview };
+      }
+      if (attempt.status === "failed") {
+        return { ok: false, text: attempt.message ?? "The sign-in failed." };
+      }
+      await sleep(options.pollMs ?? 1000);
+    }
+    return { ok: false, text: "The sign-in timed out. Start again." };
+  } catch (e: unknown) {
+    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+  }
+}
 
 /** What the user approved for this session in a chat, and revoking it (ADR 0049). */
 export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSessionApproval">;
