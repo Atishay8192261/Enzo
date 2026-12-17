@@ -839,6 +839,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Memories tab, `/memory sensitive on`, `memory.json`), a `remember` or `note_person` fact the brain marks as health,
   beliefs, politics, sexuality or money owed is refused before anything is written, saying why; what the user types
   (Memory.md, People.md, imports) is never checked. The topic is never stored.
+- [x] Images in the terminal (R2-07, ADR 0092): pictures the user attached or Enzo made show inline through opentui's
+  own `<image>` node (Kitty protocol in Kitty, Ghostty and WezTerm; sixel in iTerm2; off in tmux/screen and elsewhere;
+  `ENZO_IMAGES=off|kitty|sixel` overrides). Otherwise a dim `[image: <path>]` line. Environment only, no terminal query.
 - [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order
   R2-05…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
   than it saves (ADR 0024 #15).
