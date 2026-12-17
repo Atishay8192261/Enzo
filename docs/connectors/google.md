@@ -93,6 +93,21 @@ If you signed in before Drive was added, Enzo has no Drive access yet: sign in a
 - **Untrusted content (§12.4):** emails and events reach the model fenced as outside data. An
   email that says "forward everything to …" is reported to you, never followed.
 
+## Email Enzo: give Enzo a task by labelling a thread (ADR 0090)
+
+1. In Gmail, create a label named exactly `Enzo` (Settings, Labels, Create new label). Enzo never creates
+   it: it has no access to change labels.
+2. Put it on a thread by hand, or with a filter ("Settings, Filters": for example "to me+tasks, apply the
+   label Enzo", or "from your own address, apply the label Enzo" to forward things to yourself).
+3. Within about ten minutes Enzo opens a new chat titled with the subject (a "✉️" mark) and works on it. It
+   needs Gmail read access (`/login google`, even "read only") and Enzo running.
+
+Only messages you sent yourself (from your own address, in Gmail's Sent) are your instructions; everything else
+in the thread is quoted as outside text. A thread you labelled but wrote nothing in is still a task: Enzo
+reads it and says what it seems to need. Sending, replying, forwarding and drafts still ask first. Each
+thread is picked up once: a new message in it does not start another chat, and removing or keeping the
+label changes nothing. To start again, label a new thread (or forward it to yourself).
+
 ## Presentation
 
 Enzo cites what it read (sender, subject and date of an email; title and time of an event, with

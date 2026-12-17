@@ -9,6 +9,7 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 - **Write, each one after your approval:**
   - create a repository or a branch; commit files (create or update, or push several);
   - open, edit or comment on issues and pull requests; reply to review comments;
+  - submit a top-level pull request review: comment, approve, or request changes;
   - merge a pull request;
   - delete a merged branch; publish a release.
 - **Never:** delete repositories or files, fork, or change settings. Those tools are not exposed.
@@ -40,10 +41,13 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
     then narrowed by Enzo's allowlist (`enzo.connectors.github.ALLOWED`).
   - **Lockdown mode** is on: GitHub hides public issue text written by people without push access.
     It is a best-effort filter, not a security boundary.
-- **Deleting a branch** and **creating a release** are not in the MCP server. They are two direct
-  REST calls (`api.github.com`, API version `2022-11-28`) with the same token.
-- **Approvals (§12.3):** any tool GitHub does not mark read-only waits for your approval of the
-  exact arguments.
+- **Deleting a branch**, **creating a release**, and **submitting a review** use direct REST calls
+  (`api.github.com`, API version `2022-11-28`) with the same token.
+- **Approvals (§12.3):** any write waits for your approval of the exact arguments.
+  - **Reviews** show the pull request, verdict, reviewed commit, and exact text. Nothing is posted
+    if you decline or if the reviewed commit is no longer at the head. Enzo checks the head again
+    before posting and tells GitHub which commit was reviewed. Reviews need **Pull requests: read
+    and write**. Inline review comments are not part of this action.
   - **Merges** are pinned to the pull request's current head commit, and the card shows the diff.
     If the PR changes before you approve, Enzo asks again; if it changes after, GitHub refuses the
     merge.

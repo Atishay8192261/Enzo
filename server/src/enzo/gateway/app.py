@@ -86,6 +86,7 @@ from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
+from enzo.hooks.mailbox import Mailbox
 from enzo.hooks.sources import Sources
 from enzo.hooks.store import Hooks
 from enzo.hooks.tools import watch_tools
@@ -281,7 +282,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
 
 
 @asynccontextmanager
-async def _running(
+async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and stopped in reverse
     app: FastAPI,
     cfg: Settings,
     accounts: AccountsService | None,
@@ -400,6 +401,7 @@ async def _running(
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
+    runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
@@ -413,6 +415,7 @@ async def _running(
         await index.close()
         await runner.stop()
         await tasks.stop()
+        await mailbox.stop()
         await app.state.background.close()  # watches and briefs
         await _close_apps(browsers, desktops)
         await connectors.close()
@@ -669,6 +672,24 @@ def _watcher(
         tools.register(t)
     runner.add(watcher)
     return watcher
+
+
+def _mailbox(
+    store: Store,
+    watcher: Watcher,
+    service: ConversationService,
+    acct: AccountsService,
+    notify: Notify,
+) -> Mailbox:
+    """Email Enzo (ADR 0090): picks up Gmail threads the user labels "Enzo", on the runner."""
+
+    def me() -> str | None:
+        credential = acct.google.credential() if acct.google else None
+        return credential.email if credential else None
+
+    mailbox = Mailbox(watcher.sources, store.engine, me=me, notify=notify)
+    mailbox.connect(service)
+    return mailbox
 
 
 def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner's clock

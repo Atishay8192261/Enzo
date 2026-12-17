@@ -324,12 +324,26 @@ def _key(folders: Folders, *, create: bool = True) -> bytes | None:
                 return found
             msg = f"{shown(path)} is not a backup key (damaged): move it away and try again."
             raise BackupError(msg)
+        # Written whole under another name, then linked into place: a backup running at the same
+        # moment finds no key or the whole key, never a half-written file it would call damaged.
+        handle, temp = tempfile.mkstemp(prefix=f".{KEY_FILE}-", dir=path.parent)
         try:
-            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            continue  # another backup made it just now
-        with os.fdopen(handle, "wb") as out:
-            out.write(secrets.token_bytes(KEY_SIZE))
+            with os.fdopen(handle, "wb") as out:  # mkstemp makes it 0600
+                out.write(secrets.token_bytes(KEY_SIZE))
+            try:
+                os.link(temp, path)
+            except FileExistsError:
+                pass  # another backup made it just now
+            except OSError as e:
+                if e.errno not in _NO_LINKS:
+                    raise
+                # No hard links (a FAT drive): take the name, then move the whole key onto it.
+                with contextlib.suppress(FileExistsError):
+                    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                    os.replace(temp, path)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temp)
 
 
 def _mark(key: bytes | None, manifest: dict[str, object]) -> str:

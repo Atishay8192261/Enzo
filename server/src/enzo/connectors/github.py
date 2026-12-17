@@ -1,4 +1,4 @@
-"""GitHub connector (issue #2, spec §8): GitHub's hosted MCP server, plus two small REST tools.
+"""GitHub connector (issue #2, spec §8): GitHub's hosted MCP server plus direct REST tools.
 
 Setup and operations: docs/connectors/github.md. Auth: a fine-grained personal access token the
 user connects with ``/login github``; it is checked against ``GET /user`` and kept in the vault.
@@ -9,18 +9,18 @@ user connects with ``/login github``; it is checked against ``GET /user`` and ke
 - Merging is made exact before the user is asked: Enzo reads the pull request, pins the merge to
   its current head commit (``expectedHeadSha``) and shows the diff. If the PR changes before the
   approval, Enzo asks again; if it changes after, GitHub refuses the merge.
-- Deleting a branch and creating a release are not in the MCP server, so they are two direct
-  REST calls with the same token. Both need approval; the default branch is never deleted.
+- Branch deletion, release creation and one-step PR review submission use the REST API with the
+  same token. All need approval; the default branch is never deleted.
 """
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal, Self
 
 import httpx2
 import mcp_types
 from mcp import Client
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from enzo import __version__
 from enzo.brain.errors import (
@@ -38,7 +38,7 @@ from enzo.connectors.mcp import (
     McpServer,
     http_transport,
 )
-from enzo.tools.registry import Prepared, Tool, tool
+from enzo.tools.registry import Outgoing, Prepared, Tool, tool
 
 MCP_URL = "https://api.githubcopilot.com/mcp/"
 REST = "https://api.github.com"
@@ -241,7 +241,7 @@ class Done(BaseModel):
 class ReleaseParams(_Params):
     owner: str = Field(min_length=1, description="Repository owner.")
     repo: str = Field(min_length=1, description="Repository name.")
-    tag: str = Field(min_length=1, description="Tag to create, e.g. v1.2.0.")
+    tag: str = Field(min_length=1, description="Tag to create, e.g. v1.2.3.")
     target: str | None = Field(
         default=None, description="Branch or commit (default branch if empty)."
     )
@@ -251,8 +251,71 @@ class ReleaseParams(_Params):
     prerelease: bool = Field(default=False, description="Mark as a pre-release.")
 
 
+class ReviewParams(_Params):
+    owner: str = Field(pattern=r"^[A-Za-z0-9-]+$", description="Repository owner.")
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    pull_number: int = Field(gt=0, description="Pull request number.")
+    commit_sha: str = Field(
+        pattern=r"^[0-9a-f]{40}$", description="Full head commit SHA of the PR you reviewed."
+    )
+    event: Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"]
+    body: str = Field(default="", max_length=10_000, description="Exact review text (Markdown).")
+
+    @model_validator(mode="after")
+    def require_review_text(self) -> Self:
+        if self.event != "APPROVE" and not self.body.strip():
+            msg = "A comment or request for changes needs review text"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def path(self) -> str:
+        return f"/repos/{self.owner}/{self.repo}/pulls/{self.pull_number}"
+
+
+_REVIEW_LABEL = {"COMMENT": "Comment", "APPROVE": "Approve", "REQUEST_CHANGES": "Request changes"}
+
+
 def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
-    """The two GitHub actions the MCP server lacks, as direct REST calls (issue #2)."""
+    """GitHub actions implemented as direct REST calls."""
+
+    async def check_review_head(params: ReviewParams) -> None:
+        pr = await _json(http, token, "GET", params.path)
+        if pr.get("state") != "open":
+            msg = "the pull request is not open, so no review was submitted"
+            raise ConnectorError(msg)
+        head = pr.get("head")
+        if not isinstance(head, dict) or head.get("sha") != params.commit_sha:
+            msg = "the pull request head could not be verified or has changed; review it again"
+            raise ConnectorError(msg)
+
+    async def preview_review(params: ReviewParams) -> Prepared[ReviewParams]:
+        await check_review_head(params)
+        summary = (
+            f"GitHub: {_REVIEW_LABEL[params.event]} in a review on "
+            f"{params.owner}/{params.repo}#{params.pull_number}"
+        )
+        detail = f"Reviewed commit: {params.commit_sha}\n\n{params.body or '(no review text)'}"
+        return Prepared(params, detail=detail, summary=summary)
+
+    @tool(
+        name="github_submit_pull_request_review",
+        description=(
+            "GitHub: submit a top-level PR review (comment, approve, or request changes). "
+            "Read the PR and its diff first. Use the full head SHA you reviewed and the exact "
+            "review text. This posts to GitHub only after approval."
+        ),
+        requires_approval=True,
+        always_asks="it submits a review to GitHub",
+        untrusted_output=True,
+        prepare=preview_review,
+        outbound=lambda params: [Outgoing(params.body, "message")] if params.body else [],
+    )
+    async def submit_review(params: ReviewParams) -> Done:
+        await check_review_head(params)
+        payload = {"commit_id": params.commit_sha, "event": params.event, "body": params.body}
+        review = await _json(http, token, "POST", f"{params.path}/reviews", payload)
+        return Done(done="submitted pull request review", url=review.get("html_url"))
 
     async def pin_branch(params: BranchParams) -> Prepared[BranchParams]:
         where = f"{params.owner}/{params.repo}"
@@ -306,7 +369,7 @@ def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> lis
         made = await _json(http, token, "POST", path, body)
         return Done(done=f"created release {params.tag}", url=made.get("html_url"))
 
-    return [delete_branch, create_release]
+    return [delete_branch, create_release, submit_review]
 
 
 def _delete_summary(params: BranchParams) -> str:
