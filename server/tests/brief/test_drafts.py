@@ -139,6 +139,32 @@ async def test_a_draft_goes_to_the_sender_in_its_thread_and_nothing_is_sent(
     assert all(a == {"messageId": "m5", "messageFormat": "MINIMAL"} for a in reads)
 
 
+@pytest.mark.parametrize("disable_during", ["gmail_get_message", "gmail_create_draft"])
+async def test_turning_drafts_off_during_a_save_stays_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disable_during: str
+) -> None:
+    drafts, fake, _ = await drafting(tmp_path, email(1))
+    drafts.set(True)
+    original = drafts._call
+
+    async def call_and_disable(name: str, **args: object) -> dict[str, Any]:
+        response = await original(name, **args)
+        if name == disable_during:
+            drafts.set(False)
+        return response
+
+    monkeypatch.setattr(drafts, "_call", call_and_disable)
+    if disable_during == "gmail_get_message":
+        with pytest.raises(DraftRefusedError, match="turned off"):
+            await drafts.save("m1", "Yes.")
+        assert fake.drafts == []
+    else:
+        await drafts.save("m1", "Yes.")
+        assert len(fake.drafts) == 1
+        assert len(drafts.drafted(datetime.now(UTC) - timedelta(minutes=1))) == 1
+    assert not drafts.on()
+
+
 async def test_a_reply_subject_is_not_re_re(tmp_path: Path) -> None:
     drafts, fake, _ = await drafting(tmp_path, email(1, subject="RE: Lunch"), email(2, subject=""))
     await drafts.save("m1", "Yes.")
