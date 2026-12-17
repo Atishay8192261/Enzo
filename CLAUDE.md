@@ -839,6 +839,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Memories tab, `/memory sensitive on`, `memory.json`), a `remember` or `note_person` fact the brain marks as health,
   beliefs, politics, sexuality or money owed is refused before anything is written, saying why; what the user types
   (Memory.md, People.md, imports) is never checked. The topic is never stored.
+- [x] Email Enzo (R2-05, Atishay 2026-12-16, ADR 0090): a Gmail thread the user labels "Enzo" starts a new chat (every
+  10 minutes, at most 3 a poll, once per thread: `mail_pickups`, migration 0037). Only the user's own sent messages
+  (From = the signed-in address and Gmail's SENT label) instruct; the whole thread is fenced data. The label is left
+  alone (read-only scope); every action still asks. Origin `watch`, title "✉️ <subject>".
 - [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order
   R2-05…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
   than it saves (ADR 0024 #15).
