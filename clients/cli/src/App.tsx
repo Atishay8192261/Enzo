@@ -122,6 +122,7 @@ import { type Choice, Picker } from "./Picker.tsx";
 import { Prompt } from "./Prompt.tsx";
 import { Setup } from "./Setup.tsx";
 import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "./Transcript.tsx";
+import { type ImageProtocol, ImagesContext, type KnownImage } from "./terminalImages.ts";
 import { COLOR, markdownStyle } from "./theme.ts";
 import { RESTART_CODE, restartNeeded, type UpdateClient, updateLine } from "./update.ts";
 
@@ -322,6 +323,7 @@ export function App({
   healthEveryMs,
   start = "fresh",
   readClipboard = readClipboardImage,
+  showImages = "off",
   downloads = downloadsDir,
   setup = "auto",
   bell = ringBell,
@@ -372,6 +374,8 @@ export function App({
   start?: Start;
   /** Reads an image from the system clipboard (Ctrl+V); tests pass a fake. */
   readClipboard?: () => Promise<ClipboardImage | null>;
+  /** How the terminal shows images in the transcript (R2-07); `off` shows where the file is. */
+  showImages?: ImageProtocol;
   /** Where "Save a copy" puts Library files; tests pass a folder of their own. */
   downloads?: () => string;
   /** The guided setup (ADR 0048): `auto` until it was finished once, `now` (`enzo setup`). */
@@ -1249,13 +1253,31 @@ export function App({
     })();
   };
 
+  // What the transcript can show of the images attached in this run, by their gateway id.
+  const known = useRef(new Map<string, KnownImage>()).current;
+  const imageSupport = useMemo(
+    () => ({
+      protocol: showImages,
+      known,
+      load: async (path: string) => new Uint8Array(await (await client.file(path)).arrayBuffer()),
+    }),
+    [showImages, known, client],
+  );
+
   // Dragged files and clipboard images are kept by the gateway first, then go by id (#53).
   const images = useMemo<ImageAttacher>(
     () => ({
-      file: (path) => uploadFile((data, options) => client.uploadImage(data, options), path),
+      file: async (path) => {
+        const kept = await uploadFile((data, options) => client.uploadImage(data, options), path);
+        known.set(kept.id, { path });
+        return kept;
+      },
       clipboard: async () => {
         const got = await readClipboard();
-        return got ? client.uploadImage(got.bytes, { source: "pasted", type: got.type }) : null;
+        if (!got) return null;
+        const kept = await client.uploadImage(got.bytes, { source: "pasted", type: got.type });
+        known.set(kept.id, { bytes: got.bytes });
+        return kept;
       },
       // In a temporary chat (ADR 0065) the file is saved but never kept in the Library.
       document: (path) =>
@@ -1265,7 +1287,7 @@ export function App({
           path,
         ),
     }),
-    [client, readClipboard, state.temporary],
+    [client, readClipboard, state.temporary, known],
   );
 
   const submit = (raw: string, attached: string[] = []): boolean => {
@@ -1695,7 +1717,7 @@ export function App({
   const upLine = updateLine(update, version, laterFor);
 
   return (
-    <>
+    <ImagesContext.Provider value={imageSupport}>
       {setupOpen ? (
         <box flexDirection="column" width="100%" height="100%">
           <Setup
@@ -1822,6 +1844,6 @@ export function App({
           />
         ) : null}
       </box>
-    </>
+    </ImagesContext.Provider>
   );
 }
