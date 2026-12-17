@@ -402,7 +402,9 @@ export function PanelCard({
             // biome-ignore lint/suspicious/noArrayIndexKey: a panel's blocks are one fixed list
             <Block key={i} block={block} />
           ))
-        : (empty ?? (panel.refreshing ? null : <p className="pb pb-empty">Nothing here yet.</p>))}
+        : empty !== undefined
+          ? empty
+          : !panel.refreshing && <p className="pb pb-empty">Nothing here yet.</p>}
       {panel.state === "failed" && (
         <p className="pb pb-failed" role="status">
           Could not refresh: {panel.reason ?? "no reason given"}

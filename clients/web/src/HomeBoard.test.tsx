@@ -513,6 +513,8 @@ describe("Panels (ADR 0101 #4)", () => {
     }));
     board(fake(homeOf({ panels: [panelOf("ideas", "Ideas")] }), { addIdea }));
     const panel = await screen.findByRole("region", { name: "Ideas" });
+    // The ideas list is the panel's own body: no generic empty line above it.
+    expect(within(panel).queryByText("Nothing here yet.")).toBeNull();
     fireEvent.change(within(panel).getByLabelText("A new idea"), {
       target: { value: "Learn the cello" },
     });
