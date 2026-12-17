@@ -70,6 +70,7 @@ from enzo.gateway.github import github_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
+from enzo.gateway.home import home_routes
 from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
@@ -78,6 +79,7 @@ from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.note_folders import note_routes
 from enzo.gateway.origin import SameSiteOnly
+from enzo.gateway.panels import panel_routes
 from enzo.gateway.people import people_routes
 from enzo.gateway.persona import persona_routes
 from enzo.gateway.phone import phone_routes
@@ -110,6 +112,9 @@ from enzo.memory import Memory
 from enzo.memory.sensitive import KeepOut
 from enzo.notes.store import Notes
 from enzo.notes.tools import notes_tools
+from enzo.panels.runner import PanelRunner
+from enzo.panels.store import Panels
+from enzo.panels.tools import panel_tools
 from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
 from enzo.persona import Persona
@@ -290,6 +295,8 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(github_routes(auth))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
+    app.include_router(home_routes(auth, cfg))
+    app.include_router(panel_routes(auth))
     app.include_router(quiet_routes(auth))
     app.include_router(phone_routes(auth))
     app.include_router(login_routes(auth))
@@ -414,6 +421,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
     app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, reports)
     app.state.drafts = _drafts(cfg, tools, schedule, flows, app.state.background.briefs)
+    app.state.panels = panels = _panels(store, service, runner)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
@@ -433,6 +441,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         await index.close()
         await runner.stop()
         await tasks.stop()
+        await panels.stop()
         await mailbox.stop()
         await app.state.background.close()  # watches and briefs
         await _close_apps(browsers, desktops)
@@ -602,6 +611,17 @@ def _workflows(
     for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows
+
+
+def _panels(store: Store, service: ConversationService, runner: Runner) -> PanelRunner:
+    """Panels on Home (ADR 0101): their runs on the runner's clock, and the brain's tools."""
+    panels = PanelRunner(
+        Panels(store.engine), runner.schedule, service, runner.bus, on_set=runner.poke
+    )
+    for t in in_toolbox("panels", panel_tools(panels)):
+        service.registry.register(t)
+    runner.add(panels)
+    return panels
 
 
 def _drafts(

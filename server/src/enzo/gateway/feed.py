@@ -16,6 +16,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request, params
 from pydantic import AwareDatetime, BaseModel
 
+from enzo.agent.service import ConversationService
 from enzo.config import Settings
 from enzo.gateway.conversations import ServiceDep
 from enzo.paths import private_dir
@@ -206,35 +207,38 @@ def _waits_in(item: FeedItemOut) -> uuid.UUID | None:
     return item.chat_id or item.conversation_id
 
 
+async def feed_out(
+    request: Request, s: ConversationService, config_dir: Path, limit: int
+) -> FeedOut:
+    """The latest items, each with its chat's title, whether it is new, and whether its card is
+    still open (Home reads this too)."""
+    found = await gather(request, limit)
+    titles = await s.store.titles(i.conversation_id for i in found)
+    mark = await asyncio.to_thread(seen_at, config_dir)
+    if mark is None:  # the first look: what came before the feed existed is not new
+        mark = await asyncio.to_thread(mark_seen, config_dir, datetime.now(UTC))
+    items = [
+        i.model_copy(update={"chat_title": titles[i.conversation_id], "new": i.at > mark})
+        for i in found
+        if i.conversation_id in titles  # a chat in the trash takes its items with it
+    ]
+    asked = {chat for i in items if i.needs_you and (chat := _waits_in(i)) is not None}
+    waiting = {chat for chat in asked if await s.pending_approvals(chat)}
+    items = [
+        i.model_copy(update={"card_open": True}) if i.needs_you and _waits_in(i) in waiting else i
+        for i in items
+    ]
+    return FeedOut(items=items, unread=sum(i.new for i in items), seen_at=mark)
+
+
 def feed_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
     router = APIRouter(prefix="/feed", dependencies=[auth])
-
-    async def feed(request: Request, s: ServiceDep, limit: int) -> FeedOut:
-        found = await gather(request, limit)
-        titles = await s.store.titles(i.conversation_id for i in found)
-        mark = await asyncio.to_thread(seen_at, cfg.config_dir)
-        if mark is None:  # the first look: what came before the feed existed is not new
-            mark = await asyncio.to_thread(mark_seen, cfg.config_dir, datetime.now(UTC))
-        items = [
-            i.model_copy(update={"chat_title": titles[i.conversation_id], "new": i.at > mark})
-            for i in found
-            if i.conversation_id in titles  # a chat in the trash takes its items with it
-        ]
-        asked = {chat for i in items if i.needs_you and (chat := _waits_in(i)) is not None}
-        waiting = {chat for chat in asked if await s.pending_approvals(chat)}
-        items = [
-            i.model_copy(update={"card_open": True})
-            if i.needs_you and _waits_in(i) in waiting
-            else i
-            for i in items
-        ]
-        return FeedOut(items=items, unread=sum(i.new for i in items), seen_at=mark)
 
     @router.get("")
     async def get_feed(
         request: Request, s: ServiceDep, limit: Annotated[int, Query(ge=1, le=200)] = 50
     ) -> FeedOut:
-        return await feed(request, s, limit)
+        return await feed_out(request, s, cfg.config_dir, limit)
 
     @router.post("/seen")
     async def seen(
@@ -244,6 +248,6 @@ def feed_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> FeedOut:
         await asyncio.to_thread(mark_seen, cfg.config_dir, body.until)
-        return await feed(request, s, limit)
+        return await feed_out(request, s, cfg.config_dir, limit)
 
     return router
