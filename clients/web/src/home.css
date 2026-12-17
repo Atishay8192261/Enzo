@@ -168,13 +168,13 @@ button.wide-cell {
 }
 
 /* Panels */
-.hcard.panel > header {
+.hcard.bpanel > header {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
 }
-.hcard.panel > header h3 {
+.hcard.bpanel > header h3 {
   flex: 1;
   min-width: 0;
   margin: 0;
@@ -189,7 +189,7 @@ button.wide-cell {
   flex: none;
   color: var(--ink-2);
 }
-.hcard.panel .stamp {
+.hcard.bpanel .stamp {
   flex: none;
   color: var(--ink-3);
   font-size: 12px;
@@ -396,7 +396,7 @@ button.wide-cell {
   font-size: 13px;
   color: var(--ink-3);
 }
-.hcard.panel .pb-failed {
+.hcard.bpanel .pb-failed {
   margin-top: 12px;
 }
 .hcard .more-below {

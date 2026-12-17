@@ -382,7 +382,7 @@ export function PanelCard({
   const blocks = Array.isArray(panel.blocks) ? panel.blocks : [];
   return (
     <section
-      className={preview ? "hcard panel panel-preview" : "hcard panel"}
+      className={preview ? "hcard bpanel panel-preview" : "hcard bpanel"}
       aria-label={panel.title}
     >
       <header>
