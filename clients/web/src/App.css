@@ -2935,3 +2935,18 @@ button.danger,
     font-size: 0.75rem;
   }
 }
+
+.jump-latest {
+  position: absolute;
+  inset-inline-end: max(1rem, calc((100% - 46rem) / 2));
+  bottom: calc(100% + 0.25rem);
+  padding: 0.35rem 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+.jump-latest:hover {
+  border-color: var(--accent);
+}
