@@ -669,11 +669,56 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
             if args.username_ref is not None:
                 user = s.page.locator(f"aria-ref={args.username_ref}")
                 await _fill(s, user, login.username, "could not fill in the username", password)
-            field = s.page.locator(f"aria-ref={args.password_ref}")
-            await _fill(s, field, password, "could not fill in the password", password)
-            return await s.view()
+            on_site(s, login)
+            await s.check_pin(args.password_ref, args.seen, lambda e: s.pin(e, form=False))
+
+            await _fill_saved_password(s, logins, args.password_ref, login, password)
+            view = await s.view()
+            return view.model_copy(
+                update={
+                    "page": view.page.replace(password, "(password)"),
+                    "title": view.title.replace(password, "(password)"),
+                    "url": view.url.replace(password, "(password)"),
+                    "notes": [note.replace(password, "(password)") for note in view.notes],
+                }
+            )
 
     return [browser_logins, browser_sign_in]
+
+
+async def _fill_saved_password(
+    s: Session, logins: LoginVault, ref: str, login: Login, password: str
+) -> None:
+    async def fill_password() -> None:
+        locator = s.page.locator(f"aria-ref={ref}")
+        handle = await locator.element_handle(timeout=5000)
+        try:
+            approved_field = await handle.evaluate(
+                "(field, site) => field.isConnected && field.tagName === 'INPUT'"
+                " && field.type === 'password'"
+                " && field.ownerDocument.location.origin === site",
+                login.site,
+            )
+            if not approved_field:
+                msg = "the approved password field changed, so it was not filled"
+                raise BrowserToolError(msg)
+            try:
+                current_login, current_password = logins.reveal(login.id)
+            except LoginsError as exc:
+                raise BrowserToolError(str(exc)) from exc
+            if current_login != login or current_password != password:
+                msg = "the saved login changed after approval, so it was not filled"
+                raise BrowserToolError(msg)
+            # The handle cannot retarget a field in a replacement document.
+            await handle.fill(current_password, timeout=5000)
+        finally:
+            await handle.dispose()
+
+    try:
+        await s.act(fill_password, "could not fill in the password")
+    except BrowserToolError:
+        msg = "the saved password could not be filled safely; check the page and try again"
+        raise BrowserToolError(msg) from None
 
 
 async def _fill(s: Session, locator: Locator, text: str, what: str, password: str) -> None:

@@ -378,9 +378,10 @@ def _listing(folders: Folders, target: Path) -> tuple[list[tuple[Path, str]], li
     found: list[tuple[Path, str]] = []
     left_out: list[str] = []
     config = folders.config.resolve()
+    private_files = (KEY_FILE, LOCK, "logins.vault")
     for source, arcname in _sources(folders):
         for path, name in _walk(source, arcname, target):
-            if (path.name in (KEY_FILE, LOCK) or path.name.startswith(f".{KEY_FILE}-")) and (
+            if (path.name in private_files or path.name.startswith(f".{KEY_FILE}-")) and (
                 path.parent.resolve() == config
             ):
                 continue

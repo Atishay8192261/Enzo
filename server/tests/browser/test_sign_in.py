@@ -234,6 +234,25 @@ async def test_a_page_that_changed_after_the_card_is_not_filled(
     assert await session.page.input_value("input[name=email]") == ""
 
 
+async def test_the_password_field_is_checked_again_after_the_username_is_filled(
+    browsers: Browsers, shop: Running, logins: LoginVault
+) -> None:
+    user, password = await on_login_page(browsers, shop)
+    login = logins.add(shop.url, USERNAME, PASSWORD)
+    tool = sign_in_tool(browsers, logins)
+    assert tool.prepare is not None
+    prepared = (await tool.prepare(args(login, user, password))).args
+    session = browsers.get(uuid.UUID(str(conversation_var.get())))
+    await session.page.locator("input[name=email]").evaluate(
+        """field => field.addEventListener('input', () => {
+            document.querySelector('input[name=pw]').type = 'text';
+        }, { once: true })"""
+    )
+    with pytest.raises(BrowserToolError, match="changed since"):
+        await tool.handler(prepared)
+    assert await session.page.input_value("input[name=pw]") == ""
+
+
 async def test_a_locked_vault_or_a_moved_page_at_run_time_fills_nothing(
     browsers: Browsers, shop: Running, logins: LoginVault
 ) -> None:
