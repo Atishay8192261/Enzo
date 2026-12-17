@@ -883,6 +883,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
   time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.
   A no writes and deletes nothing. Hand edits in Memory.md, gateway `DELETE /memory/{id}` and imports are unchanged.
+- [x] Session approvals pin the files a command names (spec audit, ADR 0049 note 2026-12-17): `sh build.sh` approved
+  for the session asks again once `build.sh` (or any file inside the folder the command names) changes.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
