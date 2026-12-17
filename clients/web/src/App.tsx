@@ -734,6 +734,57 @@ export function App({
     );
   }
 
+  const renderItem = (item: ChatItem, i: number) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
+    <li key={i} className={item.role}>
+      {item.role === "assistant" && <img className="avatar" src="/enzo.svg" alt="" />}
+      <div className="body">
+        {item.role === "step" ? (
+          <>
+            <span className={`mark ${item.status ?? "ok"}`} aria-hidden="true">
+              {STEP_MARK[item.status ?? "ok"]}
+            </span>{" "}
+            {stepLine(item)}
+          </>
+        ) : item.failure === "not_connected" ? (
+          <>
+            No model account is connected yet.{" "}
+            <button type="button" className="link" onClick={() => openSettings("Accounts")}>
+              Open Settings
+            </button>{" "}
+            to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
+          </>
+        ) : item.role === "user" ? (
+          userText(item)
+        ) : item.role === "assistant" ? (
+          <Markdown text={item.text} />
+        ) : (
+          item.text
+        )}
+        {item.unsent && <small className="unsent"> Not sent</small>}
+        {item.sources && item.sources.length > 0 && <Sources sources={item.sources} />}
+        {item.used && <Used used={item.used} />}
+        {fallbackWords(item.stats?.usage) && (
+          <small className="by">{fallbackWords(item.stats?.usage)}</small>
+        )}
+        {item.offer === "stop" && (
+          <>
+            {" "}
+            <button type="button" className="link" onClick={() => void stop()}>
+              Stop it
+            </button>
+          </>
+        )}
+        {item.cards && item.cards.length > 0 && <Cards cards={item.cards} onChoose={suggest} />}
+        {item.unchecked && item.unchecked.length > 0 && (
+          <p className="unchecked">{uncheckedWords(item.unchecked)}</p>
+        )}
+        {item.files && item.files.length > 0 && <Files files={item.files} client={client} />}
+        {answeredBy(item) && <small className="by">{answeredBy(item)}</small>}
+      </div>
+    </li>
+  );
+
   return (
     // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
     <div className={wide ? "app workspace workbench" : "app workspace"} inert={panel !== null}>
@@ -1027,64 +1078,18 @@ export function App({
           )}
 
           <ol className="items" aria-label="Conversation">
-            {state.items.map((item, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
-              <li key={i} className={item.role}>
-                {item.role === "assistant" && <img className="avatar" src="/enzo.svg" alt="" />}
-                <div className="body">
-                  {item.role === "step" ? (
-                    <>
-                      <span className={`mark ${item.status ?? "ok"}`} aria-hidden="true">
-                        {STEP_MARK[item.status ?? "ok"]}
-                      </span>{" "}
-                      {stepLine(item)}
-                    </>
-                  ) : item.failure === "not_connected" ? (
-                    <>
-                      No model account is connected yet.{" "}
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() => openSettings("Accounts")}
-                      >
-                        Open Settings
-                      </button>{" "}
-                      to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
-                    </>
-                  ) : item.role === "user" ? (
-                    userText(item)
-                  ) : item.role === "assistant" ? (
-                    <Markdown text={item.text} />
-                  ) : (
-                    item.text
-                  )}
-                  {item.unsent && <small className="unsent"> Not sent</small>}
-                  {item.sources && item.sources.length > 0 && <Sources sources={item.sources} />}
-                  {item.used && <Used used={item.used} />}
-                  {fallbackWords(item.stats?.usage) && (
-                    <small className="by">{fallbackWords(item.stats?.usage)}</small>
-                  )}
-                  {item.offer === "stop" && (
-                    <>
-                      {" "}
-                      <button type="button" className="link" onClick={() => void stop()}>
-                        Stop it
-                      </button>
-                    </>
-                  )}
-                  {item.cards && item.cards.length > 0 && (
-                    <Cards cards={item.cards} onChoose={suggest} />
-                  )}
-                  {item.unchecked && item.unchecked.length > 0 && (
-                    <p className="unchecked">{uncheckedWords(item.unchecked)}</p>
-                  )}
-                  {item.files && item.files.length > 0 && (
-                    <Files files={item.files} client={client} />
-                  )}
-                  {answeredBy(item) && <small className="by">{answeredBy(item)}</small>}
-                </div>
-              </li>
-            ))}
+            {chatRows(state.items).map((row) =>
+              "item" in row ? (
+                renderItem(row.item, row.at)
+              ) : (
+                <li className="activity-run" key={`${here}-activity-${row.at}`}>
+                  <details>
+                    <summary>{row.steps.length} completed steps</summary>
+                    <ol>{row.steps.map(({ item, at }) => renderItem(item, at))}</ol>
+                  </details>
+                </li>
+              ),
+            )}
             {state.draft && (
               <li className="assistant draft">
                 <img className="avatar" src="/enzo.svg" alt="" />
@@ -1364,6 +1369,28 @@ export function App({
 }
 
 /** The model that gave a reply, live or reopened, as the terminal names it. */
+type ChatRow = { at: number; item: ChatItem };
+
+function chatRows(items: readonly ChatItem[]): (ChatRow | { at: number; steps: ChatRow[] })[] {
+  const rows: (ChatRow | { at: number; steps: ChatRow[] })[] = [];
+  let steps: ChatRow[] = [];
+  for (const [at, item] of items.entries()) {
+    if (item.role === "step" && item.status === "ok") {
+      steps.push({ at, item });
+      continue;
+    }
+    const first = steps[0];
+    if (first && steps.length >= 4 && item.role === "assistant") {
+      rows.push({ at: first.at, steps });
+    } else {
+      rows.push(...steps);
+    }
+    steps = [];
+    rows.push({ at, item });
+  }
+  return [...rows, ...steps];
+}
+
 function answeredBy(item: ChatItem): string | undefined {
   return item.stats?.usage.models.at(-1) ?? item.by;
 }

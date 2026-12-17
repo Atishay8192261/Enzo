@@ -2974,3 +2974,35 @@ button.danger,
     font-size: 0.75rem;
   }
 }
+
+.activity-run {
+  margin-inline-start: 40px;
+  color: var(--muted);
+}
+
+.activity-run details {
+  padding: 0.45rem 0.75rem;
+  border-inline-start: 2px solid var(--line);
+}
+
+.activity-run summary {
+  width: fit-content;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.activity-run ol {
+  list-style: none;
+  padding: 0.5rem 0 0;
+  margin: 0;
+}
+
+.items .activity-run .step {
+  padding-inline-start: 0;
+}
+
+@media (max-width: 560px) {
+  .activity-run {
+    margin-inline-start: 0;
+  }
+}
