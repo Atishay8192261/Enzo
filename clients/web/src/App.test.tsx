@@ -1110,6 +1110,22 @@ describe("App", () => {
     expect(details?.open).toBe(true);
   });
 
+  it("leaves a short run of successful tool steps inline", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Check my note" }] },
+      {
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "read", label: "Reading the note" }],
+      },
+      { role: "tool", parts: [{ type: "tool_result", call_id: "read" }] },
+      { role: "assistant", parts: [{ type: "text", text: "The note is ready." }] },
+    ];
+    render(<App client={fakeClient({ messages: async () => messages })} />);
+    const step = await screen.findByText(/Reading the note/);
+    expect(step.closest("details")).toBeNull();
+  });
+
   it("opens project settings from Home without submitting a message", async () => {
     const send = vi.fn(() => events());
     const client = fakeClient({ send });
