@@ -11,7 +11,7 @@ enzo trace     one task step by step: models, tokens, tools and approvals (last,
 enzo eval      measure Enzo on 20 fixed tasks with your models; --compare two runs
 enzo verify    run the build checklist (spec §17) end to end and write the evidence report
 enzo backup    copy chats, memories, files and settings into one file (never keys or sign-ins)
-enzo restore   put a backup back (--replace over an Enzo that already has chats)
+enzo restore   put a backup back (--replace over an Enzo with chats; --trust for one made elsewhere)
 enzo update    update to the latest release
 enzo stop      stop Enzo running in the background for reminders
 enzo serve     run the gateway in the foreground
@@ -206,6 +206,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         action="store_true",
         help="replace what this Enzo has now (it is backed up first)",
     )
+    restore_parser.add_argument(
+        "--trust",
+        action="store_true",
+        help="restore a backup this Enzo did not make (a new computer's first restore)",
+    )
     commands.add_parser("update", help="update Enzo to the latest release")
     commands.add_parser("stop", help="stop Enzo running in the background (for reminders)")
     serve = commands.add_parser("serve", help="run the gateway in the foreground")
@@ -255,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         ),
         "verify": lambda: verify(brains=args.brain, checks=args.check, offline=args.offline),
         "backup": lambda: backup(to=args.to, keep=args.keep),
-        "restore": lambda: restore(args.file, replace=args.replace),
+        "restore": lambda: restore(args.file, replace=args.replace, trust=args.trust),
         "update": update,
         "stop": stop,
         "serve": lambda: serve_gateway(managed=args.managed, service=args.service),
@@ -630,7 +635,7 @@ def backup(*, to: Path | None = None, keep: int | None = None) -> int:
     return 0
 
 
-def restore(file: Path, *, replace: bool = False) -> int:
+def restore(file: Path, *, replace: bool = False, trust: bool = False) -> int:
     """`enzo restore FILE`: checked whole before anything changes."""
     from enzo import backup as backups  # noqa: PLC0415
     from enzo.deploy import move  # noqa: PLC0415
@@ -638,7 +643,9 @@ def restore(file: Path, *, replace: bool = False) -> int:
     try:
         url = move.database_url(create=True)
         assert url is not None  # noqa: S101 - create=True always gives one
-        done = backups.restore(file.expanduser(), url, _backup_folders(), replace=replace)
+        done = backups.restore(
+            file.expanduser(), url, _backup_folders(), replace=replace, trust=trust
+        )
     except backups.BackupError as e:
         print(f"{BAD} {e}", file=sys.stderr)
         return 1

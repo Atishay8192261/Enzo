@@ -75,7 +75,7 @@ there was no file the user could keep.
 
 - **Archives from someone else.** A restore loads the archive's database script as Enzo's own database role (on the
   bundled Postgres, a superuser), and its hashes only prove the archive is whole, not who made it. Restore only
-  backups you made. Signing backups would not help the main case (a new machine has no key yet); open for Atishay.
+  backups you made. Done in ADR 0086: a backup carries a mark only this computer's Enzo can make, and anything else needs `--trust`.
 
 - Encrypted backups (a passphrase): the archive holds chats and memories in the clear, so the user keeps it somewhere
   private. The folder and file modes are owner-only.

@@ -14,10 +14,12 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tarfile
@@ -68,6 +70,9 @@ PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
 LOCK = ".enzo-backup.lock"
 #: Tries when files change while a backup is made (the dump and the files must agree).
 TRIES = 3
+KEY_SIZE = 32
+#: This Enzo's secret for marking its own backups (ADR 0086): in the settings folder, never in one.
+KEY_FILE = "backup.key"
 ACCOUNTS_NOTE = "Accounts are not in the backup: sign in again after a restore."
 
 
@@ -208,13 +213,14 @@ def _pack(
                 _add(tar, dump, DUMP, files)
                 for path, arcname in found:
                     _add(tar, path, arcname, files)
-                manifest = {
+                manifest: dict[str, object] = {
                     "format": FORMAT,
                     "enzo": __version__,
                     "migration": migration,
                     "made_at": datetime.now(UTC).isoformat(),
                     "files": files,
                 }
+                manifest["mark"] = _mark(_key(folders), manifest)
                 _add_bytes(tar, MANIFEST, json.dumps(manifest, indent=2).encode())
         if _stamps(_listing(folders, target)[0]) != before:
             partial.unlink()
@@ -261,10 +267,12 @@ def restore(
     replace: bool = False,
     safety_to: Path | None = None,
     ports: list[int] | None = None,
+    trust: bool = False,
 ) -> Restored:
     """Put a backup back. The archive is checked whole first; over an Enzo that holds anything,
     only with ``replace``, after a backup of what is there now. Never under a running gateway
-    (``ports``: where one would answer; this machine's by default)."""
+    (``ports``: where one would answer; this machine's by default). A backup this Enzo did not
+    make (no mark, a wrong one, another computer's) is refused unless ``trust`` (ADR 0086)."""
     from enzo.store.migrate import upgrade  # noqa: PLC0415 - pulls in the store
 
     for port in _gateway_ports() if ports is None else ports:
@@ -274,6 +282,8 @@ def restore(
     with tempfile.TemporaryDirectory(prefix="enzo-restore-") as tmp:
         root = Path(tmp)
         manifest = _unpack(archive, root)
+        if not trust and not _is_ours(folders, manifest):
+            raise BackupError(_NOT_OURS.format(file=shown(archive)))
         _check_places(folders, manifest)
         upgrade(url)  # a fresh database gets its tables first, so it can be counted
         held = _held(url, folders, manifest)
@@ -290,6 +300,51 @@ def restore(
         upgrade(url)
         files = _put_back(root, folders, manifest)
         return Restored(counts=counts(url), files=files, safety=safety)
+
+
+_NOT_OURS = (
+    "This backup was not made by Enzo on this computer, so Enzo cannot tell what is in it. "
+    "Restore it only if you made it yourself and trust it: enzo restore {file} --trust "
+    "(nothing was changed)."
+)
+
+
+def _key(folders: Folders, *, create: bool = True) -> bytes | None:
+    """This Enzo's backup key: 32 random bytes in a private file, made on the first backup."""
+    path = private_dir(folders.config) / KEY_FILE if create else folders.config / KEY_FILE
+    while True:
+        try:
+            found = path.read_bytes()
+        except FileNotFoundError:
+            if not create:
+                return None
+        else:
+            if len(found) == KEY_SIZE:
+                return found
+            msg = f"{shown(path)} is not a backup key (damaged): move it away and try again."
+            raise BackupError(msg)
+        try:
+            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            continue  # another backup made it just now
+        with os.fdopen(handle, "wb") as out:
+            out.write(secrets.token_bytes(KEY_SIZE))
+
+
+def _mark(key: bytes | None, manifest: dict[str, object]) -> str:
+    """HMAC-SHA256 over the manifest without its mark. The manifest pins every file's SHA-256, so
+    the mark covers the whole content."""
+    assert key is not None  # noqa: S101 - callers pass the made key
+    body = {k: v for k, v in manifest.items() if k != "mark"}
+    return hmac.new(key, json.dumps(body, sort_keys=True).encode(), hashlib.sha256).hexdigest()
+
+
+def _is_ours(folders: Folders, manifest: dict[str, object]) -> bool:
+    key = _key(folders, create=False)
+    given = manifest.get("mark")
+    if key is None or not isinstance(given, str):
+        return False
+    return hmac.compare_digest(given, _mark(key, manifest))
 
 
 def _gateway_ports() -> list[int]:
@@ -319,6 +374,8 @@ def _listing(folders: Folders, target: Path) -> tuple[list[tuple[Path, str]], li
     left_out: list[str] = []
     for source, arcname in _sources(folders):
         for path, name in _walk(source, arcname, target):
+            if name == f"{CONFIG}/{KEY_FILE}":  # the backup key never leaves this computer
+                continue
             if name.startswith(f"{CONFIG}/") and _holds_key(path):
                 left_out.append(name.removeprefix(f"{CONFIG}/"))
                 continue

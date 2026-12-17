@@ -37,7 +37,11 @@ enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
 - Quit the apps and run `enzo stop` first: restore refuses while Enzo runs.
 - The whole file is checked before anything changes: every file against its fingerprint, no file outside Enzo's
   folders, no file added. A changed or damaged backup is refused and nothing changes.
-- Restore only backups you made: the database in a backup is loaded as it is.
+- Enzo marks each backup it makes, with a secret kept in your settings folder (`backup.key`, never in a backup). A
+  backup without Enzo's mark on this computer (made before this was added, made on another computer, or changed) is
+  refused before anything changes, with a warning and a non-zero exit. If you made it yourself and trust it, add
+  `--trust`: `enzo restore FILE --trust`. Everything else is checked as usual. The database in a backup is loaded as
+  it is, so only trust your own.
 - On an Enzo that already holds anything (a chat, an idea, a file the backup would replace), it refuses unless you add
   `--replace`. Then it first backs up what is
   there and says where.
@@ -48,7 +52,9 @@ enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
 ## Moving to a new computer
 
 1. On the old one: `enzo backup --to /path/to/usb`.
-2. On the new one: install Enzo (one line, see the README), then `enzo restore /path/to/usb/enzo-….tar.gz`.
+2. On the new one: install Enzo (one line, see the README), then `enzo restore /path/to/usb/enzo-….tar.gz --trust`.
+   A new computer has no key of Enzo's yet, so this first restore needs `--trust`. Backups made there after that
+   restore without it.
 3. Start `enzo`: the guided setup signs you in again.
 
 To keep Enzo on an always-on machine instead, see `docs/ops/deploy.md` (`enzo deploy` copies your data over ssh).
