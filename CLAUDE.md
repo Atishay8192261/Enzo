@@ -869,6 +869,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Log redaction (spec §11.3, ADR 0019): every log line (message, extra fields, error text, traceback) is redacted
   as written: key shapes plus the exact secrets the vault holds (learned on open, get and set; a credential's token
   and key fields, not its email or scopes). Test: store a made-up key, log it, search the file.
+- [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside
+  content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
+  time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.
+  A no writes and deletes nothing. Hand edits in Memory.md, gateway `DELETE /memory/{id}` and imports are unchanged.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
