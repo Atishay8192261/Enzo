@@ -58,6 +58,14 @@ class RememberParams(_Params):
         "being used.",
     )
 
+    quiet: bool = Field(
+        default=False,
+        description=(
+            "True when the user asks you to remember it but not bring it up. Only the user "
+            "changes it for a saved memory."
+        ),
+    )
+
 
 class Remembered(BaseModel):
     id: int
@@ -94,6 +102,8 @@ class MemoryOut(BaseModel):
     #: A memory found with it about the same thing that holds over it (``Memory.outranked``,
     #: spec §6.2): left out when none.
     outranked_by: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: The user asked Enzo not to bring it up (ADR 0094): left out when not.
+    quiet: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class Found(BaseModel):
@@ -109,6 +119,7 @@ def memory_out(fact: Fact, outranked_by: int | None = None) -> MemoryOut:
         source=provenance(fact),
         happened_on=fact.happened_on,
         outranked_by=outranked_by,
+        quiet=fact.quiet,
     )
 
 
@@ -141,6 +152,7 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
                 happened_on=p.happened_on,
                 replaces=p.replaces,
                 topic=p.topic,
+                quiet=p.quiet,
             )
         except MemoryRefusedError as exc:
             raise ValueError(str(exc)) from None
@@ -171,7 +183,9 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
         description=(
             "Search your memory of the user. Try two or three phrasings when the first finds "
             "nothing; leave the query out to list the newest memories (for 'what do you "
-            "remember about me?'). Each memory has a number, a source and a date. `outranked_by`: "
+            "remember about me?'). Each memory has a number, a source and a date. `quiet: true`: "
+            "a quiet memory is one the user asked Enzo not to bring up; use it only to answer "
+            "what the user asked about, and do not mention it otherwise. `outranked_by`: "
             "another about the same thing that holds over it; when they disagree, trust that one. "
             + OUTRANKS
             + " "

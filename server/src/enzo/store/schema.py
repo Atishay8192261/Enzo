@@ -287,6 +287,8 @@ class MemoryRow(Base):
     turn_id: Mapped[str | None] = mapped_column(Text)
     #: The assistant it was imported from ("ChatGPT"), when the user brought it over (ADR 0064).
     imported_from: Mapped[str | None] = mapped_column(Text)
+    #: Kept and found by search, but never brought up unasked (ADR 0094).
+    quiet: Mapped[bool] = mapped_column(server_default="false")
     created_at: Mapped[datetime] = _created_at()
     search: Mapped[Any] = mapped_column(
         TSVECTOR,

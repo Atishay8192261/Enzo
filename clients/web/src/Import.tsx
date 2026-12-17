@@ -1,5 +1,5 @@
-import { type ImportClient, importedWords, reasonOf } from "@enzo/chat";
-import type { ImportRow } from "@enzo/sdk";
+import { type ImportClient, importedWords, type MemoryClient, reasonOf } from "@enzo/chat";
+import type { ImportRow, Remembered } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 
 const SOURCES = ["ChatGPT", "Claude", "Gemini", "Another assistant"];
@@ -42,6 +42,57 @@ export function SensitiveTopics({ client }: { client: ImportClient }) {
         Health, religion or beliefs, politics, sexuality and money owed. Enzo won't remember them
         while this is on. Anything you write in Memory.md yourself is still kept.
       </p>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+/**
+ * What Enzo remembers, each with a button to keep it but not bring it up unasked (ADR 0094). A
+ * quiet memory is marked; Enzo still finds it when the user asks about it.
+ */
+export function RememberedList({
+  client,
+}: {
+  client: Pick<MemoryClient, "memories" | "setMemoryQuiet">;
+}) {
+  const [items, setItems] = useState<Remembered[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    client.memories().then(
+      (list) => setItems(list.memories),
+      (e: unknown) => setError(`Couldn't load your memories: ${reasonOf(e)}`),
+    );
+  }, [client]);
+
+  const change = (m: Remembered) => {
+    setError(null);
+    client.setMemoryQuiet(m.id, !m.quiet).then(
+      (saved) => setItems((all) => all?.map((x) => (x.id === saved.id ? saved : x)) ?? null),
+      (e: unknown) => setError(reasonOf(e)),
+    );
+  };
+
+  return (
+    <section className="settings remembered" aria-label="What Enzo remembers">
+      <h2>What Enzo remembers</h2>
+      <p className="muted">
+        “Don't bring up” keeps a memory but stops Enzo mentioning it unasked. It still answers when
+        you ask about it.
+      </p>
+      {items?.length === 0 && <p className="muted">Nothing yet.</p>}
+      <ul>
+        {items?.map((m) => (
+          <li key={m.id}>
+            {m.about ? `${m.about}: ${m.text}` : m.text}{" "}
+            {m.quiet && <span className="muted">quiet</span>}{" "}
+            <button type="button" onClick={() => change(m)}>
+              {m.quiet ? "May bring up" : "Don't bring up"}
+            </button>
+          </li>
+        ))}
+      </ul>
       {error && <p role="alert">{error}</p>}
     </section>
   );

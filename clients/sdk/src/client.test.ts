@@ -247,6 +247,18 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
   });
 
+  it("turns a memory quiet or loud with a PUT (ADR 0094)", async () => {
+    const seen: Seen[] = [];
+    const memory = { id: 7, text: "Saw Dr. Lee about my knee.", quiet: true };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(memory), seen),
+    });
+    expect(await client.setMemoryQuiet(7, true)).toEqual(memory);
+    expect(`${seen[0]?.init.method} ${seen[0]?.url}`).toBe("PUT http://enzo/memory/7/quiet");
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ quiet: true });
+  });
+
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

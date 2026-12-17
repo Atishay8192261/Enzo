@@ -854,6 +854,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Images in the terminal (R2-07, ADR 0092): pictures the user attached or Enzo made show inline through opentui's
   own `<image>` node (Kitty protocol in Kitty, Ghostty and WezTerm; sixel in iTerm2; off in tmux/screen and elsewhere;
   `ENZO_IMAGES=off|kitty|sixel` overrides). Otherwise a dim `[image: <path>]` line. Environment only, no terminal query.
+- [x] Quiet memories (R3-01, Atishay 2026-12-17, ADR 0094): a memory can be kept but never brought up unasked: left out
+  of the memories recalled with each message; `search_memory` still finds it, labelled `quiet`. Set by the user only
+  (web Memories tab "Don't bring up" / "May bring up", `/memory quiet <n>` and `/memory unquiet <n>`,
+  `PUT /memory/{id}/quiet`, or the word `quiet` in a Memory.md tag); `remember` can save one quiet. Column
+  `memories.quiet` (migration 0038); changing it is in place, and a correction keeps it.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094), nudge controls (R3-02, ADR 0095), then release 0.3.0
   (Atishay pushes the tag). Claude context editing (#92) was measured and is not built: with prompt caching it costs more

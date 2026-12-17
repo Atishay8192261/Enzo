@@ -39,7 +39,10 @@ sign-ins are kept in your system keychain, never in files or chats.
 Enzo remembers what you tell it about yourself across chats (preferences, people, decisions).
 `/memory` shows what it remembers and where each fact came from, `/forget` removes one, and
 `~/Enzo/Memory.md` is a readable copy. To change a memory, just tell Enzo. It never keeps
-passwords, keys, codes or card numbers.
+passwords, keys, codes or card numbers. To keep a memory but never have Enzo bring it up unasked,
+make it quiet: `/memory quiet <number>` (`/memory unquiet <number>` undoes it), the "Don't bring
+up" button on the web Memories tab, or add the word `quiet` to its tag in Memory.md
+(`_(you said, 20 Nov 2026; quiet; #12)_`). Enzo still finds it when you ask about it.
 
 Ask Enzo to remind you ("remind me Friday at 9 to call mom", "every weekday at 9 to check
 email"): it arrives in the chat and as a desktop notification. Ask it to do something on its own
