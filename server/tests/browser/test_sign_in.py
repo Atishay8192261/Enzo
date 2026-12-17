@@ -132,6 +132,8 @@ async def test_prepare_requires_a_masked_password_field(
     prepared = (await tool.prepare(args(login, user, password))).args
     await tool.handler(prepared)
     assert await session.page.input_value("input[name=pw]") == PASSWORD
+    await field.evaluate("field => field.setAttribute('type', ' password ')")
+    await refused(tool, args(login, user, password), "with its value hidden")
     await field.evaluate(
         "field => { field.type = 'text'; field.autocomplete = 'current-password'; }"
     )
