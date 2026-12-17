@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { atWord, chooseFile, referenced, withReferences } from "./refs.ts";
+import {
+  atWord,
+  chooseFile,
+  editReferences,
+  pickedPaths,
+  referenced,
+  withReferences,
+} from "./refs.ts";
 
 describe("@ file references (ADR 0076)", () => {
   it("reads only an @ that starts the last word", () => {
@@ -55,5 +62,16 @@ describe("@ file references (ADR 0076)", () => {
     expect(
       referenced("compare @Documents/plan.md review.md and @Documents/plan.md", chosen),
     ).toEqual(["Documents/plan.md", "Documents/plan.md review.md"]);
+  });
+
+  it("uses the edit caret to distinguish two identical mentions", () => {
+    const path = "notes/a.md";
+    const mention = `@${path}`;
+    const before = `${mention}\n\n${mention}`;
+    const chosen = [{ at: 0, path }];
+    expect(pickedPaths(mention, editReferences(before, mention, chosen, 0))).toEqual([]);
+    expect(pickedPaths(mention, editReferences(before, mention, chosen, mention.length))).toEqual([
+      path,
+    ]);
   });
 });

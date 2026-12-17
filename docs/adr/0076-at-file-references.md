@@ -37,8 +37,8 @@ granted project, and `read_document` asks first outside the Enzo folder.
    not `@plan.md`, while `@plan.md, please` still names it. The web app keeps the chosen paths in
    each chat's draft. The terminal keeps them beside its one input. Both check them on send
    (`@enzo/chat` `atWord`, `chooseFile`, `referenced`, `withReferences`).
-   While a message waits (ADR 0060), chosen paths are kept separately from the text. Taking it
-   back restores those selections. On send, Enzo adds an `Attached:` line only for references
+   While a message waits (ADR 0060), each picked occurrence is kept separately from the text.
+   Taking the message back restores those occurrences. On send, Enzo adds an `Attached:` line only for references
    still in the edited message and for documents the user dropped into the web app.
 6. **Typing stays live.** The list is fetched 120 ms after the typed words stop changing. A result
    for older words is ignored, so a stale list never shows. Before a list arrives, Enter sends the

@@ -7,6 +7,7 @@ import {
   enter,
   fakeClient,
   gone,
+  paste,
   press,
   screen,
   sender,
@@ -77,6 +78,32 @@ describe("a message sent while Enzo works (ADR 0060)", () => {
     expect(send.mock.calls[1]?.[1]).toBe("read");
   });
 
+  it("does not attach an identical hand-typed mention when the picked occurrence is removed", async () => {
+    const { send, finish } = held();
+    const path = "notes/plan.md";
+    const findFiles = mock(async (query: string) =>
+      query === "pl" ? [{ path, where: "Enzo folder" }] : [],
+    );
+    await using s = await screen(fakeClient({ send, findFiles }), { height: 40 });
+    await enter(s, "first");
+    await until(s, "Working on it");
+    await enter(s, `manual @${path}`);
+    await type(s, "picked @pl");
+    await until(s, `@${path}  Enzo folder`);
+    await press(s, "TAB");
+    await press(s, "RETURN");
+    await until(s, "Waiting to send");
+    await arrow(s, "up");
+    await gone(s, "Waiting to send");
+    await act(async () => {
+      for (let i = 0; i < `\n\npicked @${path}`.length; i++) s.mockInput.pressBackspace();
+      s.mockInput.pressEnter();
+    });
+    finish(done({ text: "First done." }));
+    await until(s, "Next one done.");
+    expect(send.mock.calls[1]?.[1]).toBe(`manual @${path}`);
+  });
+
   it("takes back images from several waiting messages and gives their tags distinct numbers", async () => {
     const { send, finish } = held();
     let count = 0;
@@ -102,7 +129,9 @@ describe("a message sent while Enzo works (ADR 0060)", () => {
     await enter(s, "compare");
     await press(s, "v", { ctrl: true });
     await until(s, "▣ [Image 1] shot2.png");
-    await enter(s, "with this");
+    const literal = "with this: [Image 1]\nline two\nline three";
+    await paste(s, literal);
+    await press(s, "RETURN");
     await arrow(s, "up");
     const restored = await gone(s, "Waiting to send");
     expect(restored).toContain("[Image 1] shot1.png");
@@ -110,7 +139,7 @@ describe("a message sent while Enzo works (ADR 0060)", () => {
     await enter(s, " too");
     finish(done({ text: "First done." }));
     await until(s, "Next one done.");
-    expect(send.mock.calls[1]?.[1]).toBe("[Image 1] compare\n\n[Image 2] with this too");
+    expect(send.mock.calls[1]?.[1]).toBe(`[Image 1] compare\n\n[Image 2] ${literal} too`);
     expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_1", "img_2"] });
     expect(uploadImage).toHaveBeenCalledTimes(2);
   });

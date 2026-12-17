@@ -1,4 +1,4 @@
-import { atWord, chooseFile, type MessageDraft, type Queued, referenced } from "@enzo/chat";
+import { atWord, chooseFile, draftText, type MessageDraft, type Queued } from "@enzo/chat";
 import type { DeliveredFile, FoundFile } from "@enzo/sdk";
 import {
   decodePasteBytes,
@@ -12,14 +12,14 @@ import { COMMAND_LIST } from "./commands.ts";
 import { type Sources, type Suggestion, suggest } from "./complete.ts";
 import {
   type Attachment,
-  attachedIn,
   chipText,
   documentPaths,
   type ImageAttacher,
   imagePaths,
   nextTag,
 } from "./images.ts";
-import { expand, normalize, type Paste, shouldCollapse, tagFor } from "./paste.ts";
+import { normalize, shouldCollapse, tagFor } from "./paste.ts";
+import { insertMark, readDraft, restoreDraft } from "./promptDraft.ts";
 import { bg, COLOR } from "./theme.ts";
 
 /**
@@ -115,15 +115,11 @@ export function Prompt({
   const renderer = useRenderer();
   const kitty = useKittyKeyboard(renderer);
   const area = useRef<TextareaRenderable | null>(null);
-  const pastes = useRef<Paste[]>([]);
-  const attachments = useRef<Attachment[]>([]);
   const [text, setText] = useState("");
   // Up/Down through earlier messages: where we are, and what was typed before.
   const recall = useRef<{ at: number; draft: string } | null>(null);
   const [selected, setSelected] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
-  // Files chosen after "@": the ones the message still names are attached when it is sent.
-  const chosen = useRef<string[]>([]);
   const [found, setFound] = useState<Found>({ q: "", files: [] });
   const at = findFiles ? atWord(text) : null;
   useEffect(() => {
@@ -163,7 +159,7 @@ export function Prompt({
 
   useEffect(() => {
     if (!typed) return;
-    const read = () => expand(area.current?.plainText ?? "", pastes.current);
+    const read = () => draftText(readDraft(area.current, undefined, false));
     typed.current = read;
     return () => {
       if (typed.current === read) typed.current = null;
@@ -180,37 +176,9 @@ export function Prompt({
   }, [restore]);
 
   const send = (raw: string) => {
-    const text = expand(raw, pastes.current);
-    if (
-      !onSubmit({
-        text,
-        chosen: referenced(text, chosen.current),
-        images: attachedIn(raw, attachments.current),
-      })
-    ) {
-      return;
-    }
-    chosen.current = [];
-    pastes.current = [];
-    attachments.current = [];
+    if (!onSubmit(readDraft(area.current, raw))) return;
     recall.current = null;
     replace("");
-  };
-
-  const restoreWaiting = (waiting: Queued) => {
-    chosen.current = waiting.flatMap((part) => part.chosen);
-    attachments.current = [];
-    const text = waiting.map((part) => {
-      const tags = new Map<string, string>();
-      for (const { tag, image } of part.images) {
-        if (!tag) continue;
-        const fresh = nextTag(attachments.current);
-        tags.set(tag, fresh);
-        attachments.current.push({ tag: fresh, image });
-      }
-      return part.text.replace(/\[Image \d+\]/g, (tag) => tags.get(tag) ?? tag);
-    });
-    replace(text.filter(Boolean).join("\n\n"));
   };
 
   /** An image becomes a tag at the cursor once the gateway has kept it. */
@@ -218,11 +186,10 @@ export function Prompt({
     try {
       const image = await keep();
       if (!image) return onNotice?.("The clipboard has no image to paste.");
-      const tag = nextTag(attachments.current);
-      attachments.current.push({ tag, image });
       const input = area.current;
       if (!input) return;
-      input.insertText(`${tag} `);
+      const tag = nextTag(imageChips(input));
+      insertMark(input, { kind: "image", tag, image }, " ");
       setText(input.plainText);
     } catch (e: unknown) {
       const why = e instanceof Error ? e.message.replace(/^.*?HTTP \d+: /, "") : String(e);
@@ -246,8 +213,16 @@ export function Prompt({
 
   const choose = (s: Suggestion) => {
     if (s.complete) return send(s.value);
-    if (s.file) chosen.current.push(s.file);
-    replace(s.value);
+    const input = area.current;
+    if (s.file && input) {
+      const at = s.value.length - s.file.length - 2;
+      input.setSelection(
+        input.editBuffer.stringIndexToCellOffset(at),
+        input.editBuffer.stringIndexToCellOffset(input.plainText.length),
+      );
+      insertMark(input, { kind: "file", path: s.file }, " ");
+      setText(input.plainText);
+    } else replace(s.value);
     setSelected(0);
   };
 
@@ -270,9 +245,6 @@ export function Prompt({
     if (key.ctrl && key.name === "c" && typed) {
       // Ctrl+C clears what was typed; on an empty input it quits (the app handles that).
       key.preventDefault();
-      pastes.current = [];
-      attachments.current = [];
-      chosen.current = [];
       recall.current = null;
       return replace("");
     }
@@ -317,7 +289,11 @@ export function Prompt({
     key.preventDefault();
     if (key.name === "up" && back === null) {
       const waiting = takeBack?.();
-      if (waiting) return restoreWaiting(waiting);
+      const input = area.current;
+      if (waiting && input) {
+        restoreDraft(input, waiting);
+        return setText(input.plainText);
+      }
     }
     if (key.name === "up") {
       const at = back === null ? history.length - 1 : back.at - 1;
@@ -360,16 +336,15 @@ export function Prompt({
       return;
     }
     if (shouldCollapse(pasted)) {
-      const tag = tagFor(pasted, pastes.current);
-      pastes.current.push({ tag, text: pasted });
-      area.current.insertText(tag);
+      const tag = tagFor(pasted, readDraft(area.current).pastes);
+      insertMark(area.current, { kind: "paste", tag, text: pasted });
     } else {
       area.current.insertText(pasted);
     }
     setText(area.current.plainText);
   });
 
-  const chips = attachedIn(text, attachments.current);
+  const chips = imageChips(area.current);
   return (
     <box flexDirection="column" flexShrink={0}>
       {popup ? (
@@ -415,6 +390,12 @@ export function Prompt({
         </text>
       </box>
     </box>
+  );
+}
+
+function imageChips(input: TextareaRenderable | null): Attachment[] {
+  return readDraft(input).images.flatMap(({ image, placeholder }) =>
+    placeholder ? [{ image, tag: placeholder.tag }] : [],
   );
 }
 

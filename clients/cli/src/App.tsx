@@ -11,6 +11,7 @@ import {
   canSeeImages,
   computerSign,
   DEFAULT_NAME,
+  draftText,
   type FeedClient,
   feedPlace,
   feedText,
@@ -1263,7 +1264,7 @@ export function App({
   );
 
   const submit = (draft: MessageDraft): boolean => {
-    const line = draft.text.trim();
+    const line = draftText(draft).trim();
     if (!line && draft.images.length === 0) return true;
     if (QUIT_WORDS.has(line.toLowerCase())) {
       onQuit();
@@ -1293,7 +1294,7 @@ export function App({
       }
     }
     if (state.status !== "streaming") scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
-    sendOrQueue({ ...draft, text: line });
+    sendOrQueue(draft);
     return true;
   };
 

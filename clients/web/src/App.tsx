@@ -16,7 +16,9 @@ import {
   computerSign,
   DEFAULT_NAME,
   DOCUMENT_EXTENSIONS,
+  editReferences,
   type FeedClient,
+  type FileReference,
   type FilesClient,
   formatCost,
   type GoalsClient,
@@ -33,7 +35,6 @@ import {
   type QuietClient,
   queuedText,
   reasonOf,
-  referenced,
   type SpendingClient,
   STEP_MARK,
   stepLine,
@@ -164,7 +165,7 @@ interface Draft {
   attached: Attached[];
   docs: Dropped[];
   /** Files picked after "@" (ADR 0076): attached on send if the text still names them. */
-  chosen: string[];
+  chosen: FileReference[];
 }
 const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
 type Change<T> = T | ((before: T) => T);
@@ -287,10 +288,17 @@ export function App({
           : change;
       return { ...all, [here]: { ...draft, [field]: value } };
     });
-  const setText = (change: Change<string>) => edit("text", change);
+  const setText = (change: Change<string>, caret?: number) =>
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      const text = typeof change === "string" ? change : change(draft.text);
+      return {
+        ...all,
+        [here]: { ...draft, text, chosen: editReferences(draft.text, text, draft.chosen, caret) },
+      };
+    });
   const setAttached = (change: Change<Attached[]>) => edit("attached", change);
   const setDocs = (change: Change<Dropped[]>) => edit("docs", change);
-  const setChosen = (change: Change<string[]>) => edit("chosen", change);
   // What was written before the first chat opened (the gateway was away) belongs to it. Moved
   // during render, so no frame ever shows an empty box.
   const [opened, setOpened] = useState(here);
@@ -496,11 +504,16 @@ export function App({
     if ((!value && images.length === 0 && files.length === 0) || (busy && !waits) || uploading)
       return;
     setText("");
-    setChosen([]);
     for (const a of attached) if (a.preview) URL.revokeObjectURL(a.preview);
     setAttached([]);
     setDocs([]);
-    sendOrQueue({ text: value, chosen: referenced(value, chosen), documents: files, images });
+    const leading = text.length - text.trimStart().length;
+    sendOrQueue({
+      text: value,
+      chosen: chosen.map((reference) => ({ ...reference, at: reference.at - leading })),
+      documents: files,
+      images,
+    });
   };
 
   const editWaiting = () => {
@@ -519,13 +532,21 @@ export function App({
     );
     setDrafts((all) => {
       const draft = all[here] ?? BLANK;
+      let text = "";
+      const chosen: FileReference[] = [];
+      for (const part of [...back, draft]) {
+        if (!part.text) continue;
+        if (text) text += "\n\n";
+        chosen.push(...part.chosen.map((picked) => ({ ...picked, at: picked.at + text.length })));
+        text += part.text;
+      }
       return {
         ...all,
         [here]: {
-          text: [...back.map((part) => part.text), draft.text].filter(Boolean).join("\n\n"),
+          text,
           attached: [...images, ...draft.attached],
           docs: [...files, ...draft.docs],
-          chosen: [...back.flatMap((part) => part.chosen), ...draft.chosen],
+          chosen,
         },
       };
     });
@@ -572,8 +593,14 @@ export function App({
   const [highlight, setHighlight] = useState({ q: "", i: 0 });
   const fileIndex = highlight.q === at ? Math.min(highlight.i, matches.length - 1) : 0;
   const pickFile = (path: string) => {
-    setChosen((all) => [...all, path]);
-    setText((before) => chooseFile(before, path));
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      if (atWord(draft.text) === null) return all;
+      const text = chooseFile(draft.text, path);
+      const at = text.length - path.length - 2;
+      const chosen = editReferences(draft.text, text, draft.chosen);
+      return { ...all, [here]: { ...draft, text, chosen: [...chosen, { at, path }] } };
+    });
     composer.current?.focus();
   };
 
@@ -1220,7 +1247,7 @@ export function App({
                       ? "Message Enzo, / for playbooks, @ for files"
                       : "Message Enzo"
               }
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => setText(e.target.value, e.target.selectionStart)}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               disabled={state.status === "offline"}

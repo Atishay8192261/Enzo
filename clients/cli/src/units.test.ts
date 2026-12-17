@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { draftText } from "@enzo/chat";
 import { lastCodeBlock } from "./clipboard.ts";
 import { COMMAND_LIST, echoOf } from "./commands.ts";
 import { accountName, suggest } from "./complete.ts";
 import { linksOutOfTables, urlsOnTheirOwnLines } from "./links.ts";
-import { expand, normalize, shouldCollapse, tagFor } from "./paste.ts";
+import { normalize, shouldCollapse, tagFor } from "./paste.ts";
 import { BRAINS, CONNECTIONS } from "./testing.tsx";
 
 const sources = { connections: CONNECTIONS, brains: BRAINS };
@@ -59,16 +60,29 @@ describe("pastes (#35)", () => {
     const first = { tag: tagFor("a\nb\nc", []), text: "a\nb\nc" };
     const second = { tag: tagFor("x".repeat(900), [first]), text: "x".repeat(900) };
     expect([first.tag, second.tag]).toEqual(["[Pasted 3 lines]", "[Pasted 900 characters #2]"]);
-    expect(expand(`see ${first.tag} and ${second.tag}`, [first, second])).toBe(
-      `see a\nb\nc and ${"x".repeat(900)}`,
-    );
+    expect(
+      draftText({
+        text: `see ${first.tag} and ${second.tag}`,
+        chosen: [],
+        images: [],
+        pastes: [
+          { ...first, at: 4 },
+          { ...second, at: 9 + first.tag.length },
+        ],
+      }),
+    ).toBe(`see a\nb\nc and ${"x".repeat(900)}`);
   });
 
   it("a pasted text that contains a tag is never expanded again", () => {
     const tricky = { tag: "[Pasted 3 lines]", text: "[Pasted 3 lines #2]\nb\nc" };
-    const other = { tag: "[Pasted 3 lines #2]", text: "SECOND" };
-    expect(expand("[Pasted 3 lines]", [tricky, other])).toBe("[Pasted 3 lines #2]\nb\nc");
-    expect(expand("no tags", [])).toBe("no tags");
+    expect(
+      draftText({
+        text: `${tricky.tag} and a literal ${tricky.tag}`,
+        chosen: [],
+        images: [],
+        pastes: [{ ...tricky, at: 0 }],
+      }),
+    ).toBe("[Pasted 3 lines #2]\nb\nc and a literal [Pasted 3 lines]");
   });
 
   it("terminal line breaks become plain ones", () => {
