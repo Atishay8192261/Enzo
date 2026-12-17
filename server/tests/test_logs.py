@@ -367,3 +367,13 @@ def test_a_credential_hides_its_tokens_but_not_its_email_or_scopes(
     assert access not in text
     assert refresh not in text
     assert "ada-lovelace" in text
+
+
+def test_a_sign_in_entry_hides_its_nested_tokens(tmp_path: Path, real_log: Path) -> None:
+    access, refresh = _fake_key(), _fake_key()[::-1]
+    entry = {"tokens": {"access_token": access, "refresh_token": refresh, "token_type": "Bearer"}}
+    vault.open_vault(tmp_path, vault.generate_key()).set("connector:notes", json.dumps(entry))
+    logging.getLogger("enzo.test").warning("%s then %s with Bearer", access, refresh)
+    text = _written(real_log)
+    assert access not in text
+    assert refresh not in text

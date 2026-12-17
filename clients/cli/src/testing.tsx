@@ -684,6 +684,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
         transport: spec.url ? ("http" as const) : ("stdio" as const),
         where: spec.url ?? spec.command ?? "",
         has_key: false,
+        sign_in: spec.sign_in ?? false,
         state: "working" as const,
         detail: null,
         tools: [],
@@ -693,6 +694,19 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       throw new Error("no connector");
     }),
     removeConnector: mock(async () => {}),
+    startConnectorSignIn: mock(async () => ({
+      login_id: "login-1",
+      url: "http://127.0.0.1:8787/auth/mcp/login-1",
+    })),
+    signInAgainConnector: mock(async () => ({
+      login_id: "login-2",
+      url: "http://127.0.0.1:8787/auth/mcp/login-2",
+    })),
+    connectorSignIn: mock(async () => ({
+      status: "connected" as const,
+      message: null,
+      preview: null,
+    })),
     importPrompt: mock(async () => "List everything you remember about me"),
     sensitiveTopics: mock(async () => ({ on: false, words: "Enzo remembers sensitive topics." })),
     setSensitiveTopics: mock(async (on: boolean) => ({

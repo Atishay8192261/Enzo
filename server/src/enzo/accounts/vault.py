@@ -33,14 +33,22 @@ _SECRET_FIELDS = ("key", "secret", "token")
 
 def _learn(value: str) -> None:
     """Remember a stored secret for the log's redaction: the exact value, so a key with no known
-    shape is removed too. For a JSON entry, its secret fields' values instead."""
+    shape is removed too. For a JSON entry, its secret fields' values instead, at any depth (an
+    MCP server's sign-in keeps its tokens under ``tokens``, ADR 0098)."""
     found = [value]
     try:
         parsed = json.loads(value)
     except ValueError:
         parsed = None
     if isinstance(parsed, dict):
-        found = [v for k, v in parsed.items() if isinstance(v, str) and k.endswith(_SECRET_FIELDS)]
+        found = []
+        stack = [parsed]
+        while stack:
+            for k, v in stack.pop().items():
+                if isinstance(v, dict):
+                    stack.append(v)
+                elif isinstance(v, str) and k.endswith(_SECRET_FIELDS):
+                    found.append(v)
     with _known_lock:
         _known.update(found)
 

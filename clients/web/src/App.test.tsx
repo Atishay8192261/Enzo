@@ -251,6 +251,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     addConnector: vi.fn(),
     recheckConnector: vi.fn(),
     removeConnector: vi.fn(async () => {}),
+    startConnectorSignIn: vi.fn(),
+    signInAgainConnector: vi.fn(),
+    connectorSignIn: vi.fn(),
     importPrompt: vi.fn(async () => "List everything you remember about me"),
     sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
     setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
@@ -1870,6 +1873,104 @@ describe("About you (ADR 0061)", () => {
   });
 });
 
+describe("Connectors: signing in (ADR 0098)", () => {
+  const tools = [
+    { name: "search_notes", title: "Find notes.", changes: false },
+    { name: "add_note", title: "Add a note.", changes: true },
+  ];
+  const saved = {
+    name: "notes",
+    label: "Notes",
+    transport: "http" as const,
+    where: "https://n.example/mcp",
+    has_key: false,
+    sign_in: true,
+    state: "working" as const,
+    detail: null,
+    tools,
+  };
+
+  it("offers Sign in instead of a key, shows the tools after it, and adds with the attempt", async () => {
+    const startConnectorSignIn = vi.fn(async () => ({
+      login_id: "l1",
+      url: "http://127.0.0.1:8787/auth/mcp/l1",
+    }));
+    const connectorSignIn = vi.fn(async () => ({
+      status: "connected" as const,
+      message: null,
+      preview: { name: "notes", label: "Notes", tools },
+    }));
+    const checkConnector = vi.fn();
+    const addConnector = vi.fn(async () => saved);
+    render(
+      <App
+        client={fakeClient({ startConnectorSignIn, connectorSignIn, checkConnector, addConnector })}
+      />,
+    );
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+      target: { value: "notes" },
+    });
+    fireEvent.change(within(panel).getByLabelText("Address or command"), {
+      target: { value: "https://n.example/mcp" },
+    });
+    fireEvent.click(within(panel).getByLabelText(/Sign in to it instead of using a key/));
+    expect(within(panel).queryByLabelText("Key (optional)")).toBeNull(); // no key to paste
+    fireEvent.click(within(panel).getByRole("button", { name: "Sign in" }));
+    const shown = await within(panel).findByRole("region", { name: "New connector" });
+    expect(startConnectorSignIn).toHaveBeenCalledWith({
+      name: "notes",
+      url: "https://n.example/mcp",
+      sign_in: true,
+    });
+    expect(checkConnector).not.toHaveBeenCalled();
+    expect(addConnector).not.toHaveBeenCalled(); // nothing is added by signing in
+    fireEvent.click(within(shown).getByRole("button", { name: "Add Notes" }));
+    await within(panel).findByText(/Added Notes: 2 tools/);
+    expect(addConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://n.example/mcp", sign_in: true, login_id: "l1" },
+      null,
+      ["search_notes"],
+    );
+  });
+
+  it("shows the link to copy while the user signs in, and checks by signing in again", async () => {
+    let finish: (() => void) | undefined;
+    const signInAgainConnector = vi.fn(async () => ({
+      login_id: "l2",
+      url: "http://127.0.0.1:8787/auth/mcp/l2",
+    }));
+    const connectorSignIn = vi.fn(
+      () =>
+        new Promise<{ status: "connected"; message: null; preview: null }>((done) => {
+          finish = () => done({ status: "connected", message: null, preview: null });
+        }),
+    );
+    const recheckConnector = vi.fn(async () => saved);
+    render(
+      <App
+        client={fakeClient({
+          connectors: vi.fn(async () => [saved]),
+          signInAgainConnector,
+          connectorSignIn,
+          recheckConnector,
+        })}
+      />,
+    );
+    fireEvent.click(await place("Settings"));
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Check notes again" }));
+    await within(panel).findByText("http://127.0.0.1:8787/auth/mcp/l2");
+    expect(signInAgainConnector).toHaveBeenCalledWith("notes");
+    finish?.();
+    await within(panel).findByText("notes works.");
+    expect(recheckConnector).toHaveBeenCalledWith("notes");
+  });
+});
+
 describe("Connectors (ADR 0062)", () => {
   it("reads an address or a command line, and where the key goes", () => {
     expect(specOf(" notes ", "https://n.example/mcp", "X-Api-Key")).toEqual({
@@ -1911,6 +2012,7 @@ describe("Connectors (ADR 0062)", () => {
       transport: "http" as const,
       where: "https://n.example/mcp",
       has_key: true,
+      sign_in: false,
       state: "working" as const,
       detail: null,
       tools,

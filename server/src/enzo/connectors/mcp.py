@@ -90,8 +90,10 @@ type Stop = Literal["rate_limited", "auth"]
 class ConnectorError(Exception):
     """A plain-language failure the brain can relay (§8.3)."""
 
-    def __init__(self, message: str, *, stop: Stop | None = None) -> None:
+    def __init__(self, message: str, *, stop: Stop | None = None, sign_in: bool = False) -> None:
         super().__init__(message)
+        #: The server answered 401 and offers OAuth sign-in (ADR 0098).
+        self.sign_in = sign_in
         #: The connector stopped over this: rate limited, or its sign-in was rejected. A watch
         #: that polls through it stops too, and says so (§8.3, ADR 0031).
         self.stop = stop
@@ -183,6 +185,8 @@ class McpServer:
     strict: bool = False
     #: The command that reconnects this server's account, e.g. "/login google".
     login: str | None = None
+    #: What to do with ``login`` when the sign-in is rejected ("sign in again with", ADR 0098).
+    reconnect: str = "reconnect with"
     #: Phrases in this server's errors that mean "rate limited", besides the usual ones.
     rate_limit_phrases: tuple[str, ...] = ()
     #: Per server-side tool: the arguments that carry text to the receiver, each with what it
@@ -221,6 +225,8 @@ class HttpFailure:
 
     status: int
     text: str
+    #: A 401 that names OAuth metadata: the server wants a sign-in (ADR 0098).
+    challenged: bool = False
 
 
 #: The HTTP failures of the call running in this task (each call sets its own list).
@@ -232,7 +238,8 @@ async def _note_http_failure(response: httpx2.Response) -> None:
     if seen is None or response.status_code < httpx2.codes.BAD_REQUEST:
         return
     await response.aread()  # an error body is small; the SDK reads the cached copy after us
-    seen.append(HttpFailure(response.status_code, _error_words(response)))
+    challenged = "resource_metadata" in response.headers.get("www-authenticate", "")
+    seen.append(HttpFailure(response.status_code, _error_words(response), challenged))
 
 
 def _error_words(response: httpx2.Response) -> str:
@@ -330,7 +337,9 @@ class McpConnector:
                 raise
             last = seen[-1]
             msg = f"{self.server.label} refused the connection (HTTP {last.status}): {last.text}"
-            raise ConnectorError(msg) from exc
+            raise ConnectorError(
+                msg, sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged
+            ) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
         wanted = [t for t in listed if self.server.allow is None or t.name in self.server.allow]
@@ -501,7 +510,7 @@ class McpConnector:
         ):
             self._stop(
                 float("inf"),
-                f"{label} rejected the sign-in or token: reconnect with {login}. "
+                f"{label} rejected the sign-in or token: {self.server.reconnect} {login}. "
                 f"{label} actions are paused until then.",
                 "auth",
             )
