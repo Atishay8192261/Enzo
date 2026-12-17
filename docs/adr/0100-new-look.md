@@ -10,20 +10,20 @@
 ## Context
 
 The web app grew one place at a time: a chat list, eight links, a header of buttons, 14 color themes and 5 type
-styles. Atishay does not like the result and asked for a full revamp in the spirit of the Hark workspace Atishay shared:
-calm, one thread, a sky behind glass, very few controls. Codex's first pass kept Enzo's old layout and changed the
-details, so the app still did not look or feel like what Atishay wanted.
+styles. Atishay does not like the result and asked for a full revamp in the spirit of the Hark workspace (two
+reference documents and 54 screenshots): calm, one thread, a sky behind glass, very few controls. Codex's first pass
+kept Enzo's old layout and changed the details, so the app still did not look or feel like what Atishay wanted.
 
 ## Decision
 
 1. **Three modes and a settings page.** A centered capsule switches between Home, Chat (the main chat) and Projects
-   (every other chat). There is no chat list. Settings is a full page from the avatar menu. Every feature keeps a
-   place (the table in the design's section 1).
+   (every other chat). There is no chat list. The avatar opens Settings, a narrow page of grouped rows. Every
+   feature keeps a place (the table in the design's section 1).
 2. **One theme system:** Light, Dark and Auto, over a CSS sky that follows the hour. The 14 themes and 5 type styles
    are removed. A saved old choice becomes Auto.
 3. **One font set,** bundled (no network): Newsreader for display, Inter for the interface, JetBrains Mono for code.
-4. **A new mark, Horizon** (a sun on the horizon), replaces the current logo and the mood face in the header. The persona's name and personality
-   stay (Settings → Enzo); only the face picture goes.
+4. **A new mark, Horizon** (a sun on the horizon), replaces the current logo and the mood face in the header. The
+   persona's name and personality stay (Settings → Enzo); only the face picture goes.
 5. **Inspiration, not copying.** We take Hark's ideas. We do not use its name, logo, fonts, code or image files.
 6. **Built in six steps** (design section 10), each a PR that keeps the tests green and is checked by screenshots at
    1440, 768 and 390 pixels wide, in light and dark.

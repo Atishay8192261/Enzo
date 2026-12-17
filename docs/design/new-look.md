@@ -2,11 +2,12 @@
 
 Status: draft for Atishay's OK (2026-12-17). Decision record: ADR 0100.
 
-This is the design for the web app (`clients/web`). It replaces the current look completely: the layout, the
-colors, the type, the themes and the logo. It takes its inspiration from the Hark workspace that Atishay shared
-(two reference documents, kept outside the repo). We take Hark's ideas: the calm single-thread layout, the sky behind
-everything, the frosted glass, the three-mode capsule and the very small number of controls. We do not take Hark's
-name, logo, paid fonts, code or image files. Everything here is Enzo's own, built from scratch.
+This is the design for the web app (`clients/web`). It replaces the current look completely: the layout, the colors,
+the type, the themes and the logo. Its inspiration is the Hark workspace that Atishay shared: two written reference
+documents and 54 screenshots, kept outside the repo. Sizes marked *measured* below were taken from those screenshots
+at 1440×900. We take Hark's ideas: the calm single-thread layout, the sky behind everything, the frosted glass, the
+capsule, the solid action pills and the very small number of controls. We do not take Hark's name, logo, paid fonts,
+code or image files. Everything here is Enzo's own, built from scratch.
 
 The first rule of this design is **simple**. When a choice comes up, the answer with fewer controls, fewer options
 and fewer screens wins. The current app grew too many places (a chat list, eight links, 14 color themes, 5 type
@@ -14,51 +15,63 @@ styles, a header full of buttons). The new app has three places and a settings p
 
 ## 1. The shape of the app
 
+Wide screen, Home open:
+
 ```
- ┌───────────────────────────────────────────────────────────────┐
- │ (⌕)            [ Home | Chat | Projects ]                 (AJ) │  top bar, floats on the sky
- │                                                               │
- │   Home column (when open)      Chat                           │
- │   ┌──────────────┐             ┌───────────────────────────┐  │
- │   │ Today        │             │ Enzo bubble               │  │
- │   │ Needs you    │             │                 You bubble│  │
- │   │ Running now  │             │                    ✓ Read │  │
- │   │ …            │             │                           │  │
- │   └──────────────┘             │ ( ◉ )( Message Enzo   + 🎤)│  │
- │                                └───────────────────────────┘  │
- └───────────────────────────────────────────────────────────────┘
-                     the sky fills the whole window
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │ (⌂)                              [ Chat | Projects ]             (⌕)(AJ) │
+ │ ┌──────────────┐                ┌────────────────────┐                   │
+ │ │ Home card    │                │ Enzo bubble        │                   │
+ │ ├──────────────┤                │        You bubble  │                   │
+ │ │ Home card    │                │ (● Needs you)      │                   │
+ │ ├──────────────┤                │ (✓ Found the page) │                   │
+ │ │ Home card    │             (◉)( Message Enzo  + 🎙)│                   │
+ │ └──────────────┘                └────────────────────┘                   │
+ └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **No chat list.** There is no sidebar of old chats. The **Chat** tab is Enzo's main chat: one thread that keeps
-  going. Everything Enzo does in the background reports there or on Home.
-- **Three modes** in one centered capsule: **Home**, **Chat**, **Projects**.
-  - **Home**: what Enzo wants you to see now, as cards.
+Wide screen, Home closed: the same, but the left side shows a large clock instead of the Home column:
+
+```
+ (⌂)                               [ Chat | Projects ]              (⌕)(AJ)
+
+  Thu                               Enzo bubble
+  17 Dec                                      You bubble
+  21:51
+                                   ( Message Enzo        + 🎙)
+```
+
+Narrow screen (under 1024px): no column, no clock. The capsule has all three: `[ Home | Chat | Projects ]`, with
+search on the left of it and the avatar on its right.
+
+- **No chat list.** There is no sidebar of old chats. **Chat** is Enzo's main chat: one thread that keeps going.
+  Everything Enzo does in the background reports there or on Home.
+- **Three places:**
+  - **Home**: what Enzo wants you to see now, as cards. On wide screens, a column the `⌂` button opens and closes
+    (the button is filled while the column is open). On narrow screens, a tab in the capsule.
   - **Chat**: the main chat.
   - **Projects**: every other chat. Each one is a project with its own thread.
-- **Top left:** a search button. On wide screens, there is also a button that opens and closes the Home column next
-  to the chat.
-- **Top right:** a round avatar with the user's initials. It opens a small menu: Settings, Appearance (Light, Dark,
-  Auto), What's new (shown only when an update is out) and Usage.
-- **Settings** is one full page over the sky, with a section list on the left and the section on the right. It is not
-  a side panel.
+- **Top right:** a search button and a round avatar with the user's initials. The avatar opens **Settings**
+  directly; there is no avatar menu. A small dot on the avatar means an Enzo update is out.
+- **Settings** is a narrow page over the sky (section 6), closed with a round `×` at the top right of the window.
 
 ### Where everything goes
 
 | Today | New place |
 | --- | --- |
-| Chat list in the left rail, "New chat", search chats | **Projects** (list, "New project", search) |
+| Chat list in the left rail, "New chat", search chats | **Projects** (its list, `+` for a new project) and the search button |
 | Main chat | **Chat** |
-| Temporary chat | **Projects** → "Temporary" (a project that is not kept) |
-| Feed | **Home** cards (each item a card; unread count on the Home tab as a dot) |
+| Temporary chat | **Projects** → "Temporary chat" row at the bottom of the list |
+| Feed | **Home** cards; a dot on Home (the `⌂` button or the tab) when something new arrives |
 | Ideas, Goals, Running now | **Home** cards |
 | Daily brief (front page) | **Home**, first card |
-| Library | **Projects** → "Saved" section below the project list |
-| Look (themes, type, persona) | Avatar menu → Appearance (Light, Dark, Auto). Name and personality → Settings → **Enzo** |
-| Settings tabs | Settings page sections (same sections, same order, Connectors and Logins joined as **Connections**) |
-| Model picker, context meter, Fork, Export, Back | The chat's **•••** menu, top right of the thread |
-| Update banner | A dot on the avatar and "What's new" in its menu |
-| Face (mood) | Dropped from the header. The new mark (section 7) is the only Enzo picture. Decision 4 in ADR 0100 |
+| Library | **Projects** → "Saved" below the project list |
+| Look panel (themes, type) | Settings → **Appearance** (Light, Dark, Auto) |
+| Persona (name, personality) | Settings → **Enzo** |
+| Settings tabs | Settings rows (same sections; Connectors and Logins joined as **Connections**) |
+| Model picker, context meter, Fork, Export, Back | A round **•••** button at the top right of the thread opens them |
+| Update banner | A dot on the avatar and a "New version" card at the top of Settings |
+| Face (mood) in the header | Removed. The Horizon mark (section 7) is the only Enzo picture |
 
 Nothing the user can do today goes away. Only where it lives changes.
 
@@ -75,34 +88,37 @@ Tokens live in one file, `clients/web/src/look.css`, as CSS custom properties on
 | `--ink` | `#f5f5f7` | `#1d1d1f` | main text |
 | `--ink-2` | `rgb(245 245 247 / .55)` | `rgb(29 29 31 / .55)` | secondary text, muted words |
 | `--ink-3` | `rgb(245 245 247 / .32)` | `rgb(29 29 31 / .32)` | hints, placeholders, times |
-| `--solid` | `#f5f5f7` | `#1d1d1f` | filled pills (the selected tab, main buttons) |
+| `--solid` | `#f5f5f7` | `#1d1d1f` | solid pills: the selected tab, action pills, main buttons |
 | `--on-solid` | `#1d1d1f` | `#f9f9fa` | text on `--solid` |
 | `--line` | `rgb(245 245 247 / .14)` | `rgb(29 29 31 / .12)` | hairlines around glass |
 | `--line-2` | `rgb(245 245 247 / .07)` | `rgb(29 29 31 / .06)` | separators inside a card |
-| `--glass` | `rgb(29 29 31 / .62)` | `rgb(255 255 255 / .62)` | top bar capsule, composer, cards |
-| `--glass-strong` | `rgb(29 29 31 / .88)` | `rgb(255 255 255 / .96)` | Enzo's bubbles, menus, settings page |
-| `--glass-soft` | `rgb(29 29 31 / .30)` | `rgb(255 255 255 / .32)` | the user's bubbles |
-| `--cell` | `rgb(255 255 255 / .06)` | `rgb(255 255 255 / .6)` | tiles inside a card |
+| `--glass` | `rgb(29 29 31 / .62)` | `rgb(255 255 255 / .62)` | capsule, composer, cards, settings groups |
+| `--glass-strong` | `rgb(44 44 48 / .82)` | `rgb(255 255 255 / .96)` | Enzo's bubbles, menus, the summary reader |
+| `--glass-soft` | `rgb(44 44 48 / .55)` | `rgb(255 255 255 / .38)` | the user's bubbles |
+| `--cell` | `rgb(255 255 255 / .06)` | `rgb(255 255 255 / .6)` | tiles and inputs inside a card |
 | `--scrim` | `rgb(0 0 0 / .32)` | `rgb(29 29 31 / .18)` | behind menus and dialogs |
-| `--attention` | `#ff5a1f` | `#e84a0c` | "needs you": the lens ring, the dictation button while recording |
-| `--good` | `#8fe3a8` | `#0f8a4c` | done, connected |
+| `--attention` | `#ff5a1f` | `#e84a0c` | "needs you": the lens, the microphone while recording |
+| `--good` | `#8fe3a8` | `#0f8a4c` | the check in a done pill |
 | `--bad` | `#ff7a7a` | `#c93a3a` | failed, errors |
 
 Rules:
 
 - Glass is `background: var(--glass…)` plus `backdrop-filter: blur(40px) saturate(1.4)` and a 1px `--line` border.
-  Where `backdrop-filter` is not supported, the same color at full opacity of the `-strong` variant is used.
-- **Cards do not use color.** No green or red badges, no colored icons. Up and down are arrows, done is a check, a
-  problem is words. The only colors in the app are the sky, `--attention` (something needs you) and `--bad` (it
-  failed).
+  Where `backdrop-filter` is not supported, the `-strong` color is used instead.
+- **Cards do not use color.** No green or red badges, no colored icons. Up and down are arrows, a problem is words.
+  The only colors in the app are the sky, `--attention` (something needs you), `--good` (the small check in a done
+  pill) and `--bad` (it failed).
+- **Light mode flips the bubbles:** Enzo's bubbles become near-solid white with dark ink, the user's become pale
+  frosted glass, and solid pills become black with white text. In dark mode, both bubbles are dark glass and solid
+  pills are white with dark ink.
 - Shadows: one only, `--lift: 0 8px 40px rgb(29 29 31 / .12)`, for things that float (menus, the lens, dialogs).
 
 ## 3. The sky
 
 Behind every screen sits the sky: a fixed full-window layer (`<div class="sky">`, `z-index: -1`).
 
-- Version 1 is a **CSS gradient**, no WebGL. It has four looks, picked by the local hour, and cross-fades over 2
-  seconds when it changes:
+- Version 1 is **CSS**, no WebGL: a vertical gradient plus a cloud layer. It has four looks, picked by the local hour,
+  and cross-fades over 2 seconds when it changes:
 
   | Look | Hours | Top → bottom | Theme it pairs with |
   | --- | --- | --- | --- |
@@ -111,11 +127,13 @@ Behind every screen sits the sky: a fixed full-window layer (`<div class="sky">`
   | Sunset | 17–20 | `#4d5a8b → #7c8bb8 → #e8a8a8 → #f1a094` | light |
   | Night | 20–5 | `#141a35 → #1b2447 → #29355c → #374369` | dark |
 
+- **Clouds matter.** The references' light sky is mostly soft, large, white-grey cloud shapes over pale blue, not a
+  clean gradient. The cloud layer is four to six large blurred radial gradients (white at 35–60% in the day looks,
+  a pale lavender haze at 10–15% at night, brighter near the bottom), drifting very slowly (one loop every 120
+  seconds). It stops under reduced motion.
 - With Auto, the theme follows the look (Night is dark, the rest are light). With Light or Dark picked, the sky is
   fixed at Day or Night.
-- A soft, slow cloud veil (two blurred radial gradients drifting over 120 seconds) is added on top. It stops when the
-  user asks for reduced motion.
-- A WebGL sky with weather is **not** part of this work. It can come later if the CSS sky feels flat.
+- A WebGL sky with live weather is **not** part of this work.
 
 ## 4. Type
 
@@ -124,21 +142,20 @@ internet:
 
 | Token | Font | Weights | Used for |
 | --- | --- | --- | --- |
-| `--font-display` | Newsreader | 500, 300 italic | Home's greeting, card titles, project names, Settings section titles, the onboarding lines |
-| `--font-ui` | Inter (variable) | 400, 500, 600; `font-variant-numeric: tabular-nums` | everything else |
-| `--font-mono` | JetBrains Mono | 400, 500 | code, file paths, numbers in tables |
+| `--font-display` | Newsreader | 500, 300 italic | Home card titles ("Enzo can do more"), the summary reader's title, project names, the Projects explainer's first word |
+| `--font-ui` | Inter (variable) | 400, 500, 600; `font-variant-numeric: tabular-nums` | everything else, including Settings titles and the clock |
+| `--font-mono` | JetBrains Mono | 400, 500 | code, file paths |
 
-Scale (line height is 1.3 times the size, rounded):
+Scale (line height 1.3 times the size unless given):
 
 | Name | Size | Font |
 | --- | --- | --- |
-| `display` | 40px (28px under 600px wide) | display 500 |
-| `title` | 24px | display 500 |
-| `subtitle` | 20px | ui 500 |
-| `body` | 15px, line height 20px in bubbles | ui 400 |
-| `small` | 13px | ui 400 |
-| `caption` | 12px | ui 400, `--ink-2` |
-| `mono` | 13px | mono 400 |
+| `clock` | 44px / 1.1, weight 400 | ui |
+| `display` | 32px (24px under 600px wide) | display 500 |
+| `title` | 24px | ui 500 for Settings page titles, display 500 for card and reader titles |
+| `body` | 15px / 20px | ui 400 — bubbles, card text, rows |
+| `small` | 13px | ui 400 or 500 — pills, labels, the capsule |
+| `caption` | 12px | ui 400, `--ink-2` — times, "Read", field labels |
 
 **Two-tone sentences.** A card's summary line shows the key words in `--ink` and the filler words in `--ink-2`, for
 example "**3 things** need you today, **the dentist** moved to **4:30**." This is how Home stays readable without
@@ -147,121 +164,152 @@ color or bold.
 ## 5. Space, shape and motion
 
 - Spacing steps: 4, 8, 12, 16, 20, 24, 32, 48, 64px. Nothing else.
-- Radius: 12px (tiles, inputs), 20px (cards), 24px (bubbles, composer), 9999px (pills, capsule, avatar, lens).
-  Plain `border-radius`, no SVG squircles.
-- Edges fade instead of cutting: the chat thread and the Home column use a `mask-image` linear gradient of 48px at the
-  top and bottom, so text fades under the top bar and the composer.
+- Radius: 12px (tiles, inside cards), 20px (bubbles), 24px (cards, the settings groups, the browser frame), 9999px
+  (pills, capsule, inputs, avatar, lens, round buttons). Plain `border-radius`, no SVG squircles.
+- Edges fade instead of cutting: the thread and the Home column use a `mask-image` gradient of 48px at the top and
+  bottom, so text fades under the top bar and above the composer.
 - Motion has one easing, `--ease: cubic-bezier(.3, .7, .35, 1)`, and three durations: 120ms (press), 240ms (enter,
   exit, hover), 800ms (theme and sky changes). Pressed buttons scale to .97. New bubbles and cards come in from 8px
   below with a 4px blur that clears. Everything is turned off under `prefers-reduced-motion: reduce`.
-- Working states use a **shimmer pill**: a pill with the step's words ("Reading a page") and a soft light sweeping
-  across every 1.6 seconds. No spinners in the thread.
 
 ## 6. The pieces
 
 ### Top bar
-- Height 64px, transparent, floating over the sky. Three slots: left icon buttons (40px circles, glass), the
-  capsule in the middle, the avatar on the right (40px circle, `--solid` with `--on-solid` initials).
-- **Capsule**: glass, 44px high, 2px padding. Each tab is text, 0 20px padding. The selected tab is a `--solid` pill.
-  A tab with something new shows a 6px dot after its label (Home: unread feed items; Projects: a project finished in
-  the background).
+- No bar: the controls float on the sky, 16px from the window's edges. Round buttons (`⌂`, search, `•••`, `×`) are
+  44px glass circles with a 16px line icon; `⌂` is `--solid` while the Home column is open. The avatar is a 40px
+  circle.
+- **Capsule** (*measured*): glass, 44px high, 4px padding; tabs are 13px/500 text with 0 16px padding, 36px high.
+  The selected tab is a `--solid` pill. It is centered **over the chat column**, not the window. A tab with news
+  shows a 6px dot after its label.
 
-### Chat thread
-- Column max width 680px, centered in the chat area.
-- **Enzo's bubble**: `--glass-strong`, radius 24px, padding 14px 16px, max width `min(85%, 560px)`, left.
-  Markdown inside keeps its current rules (tables, code, links), restyled with the tokens.
-- **The user's bubble**: `--glass-soft`, same shape, right.
-- **Read**: under the user's latest bubble, right-aligned caption "Read" once Enzo has started on it.
-- **Time on hover**: hovering a bubble shows its time (caption, `--ink-3`) beside it. No hover toolbar.
-- **Copy and Reply**: right-click or long-press on a bubble blurs the thread (`--scrim` + blur) and shows two stacked
-  pills, **Copy** and **Reply**. Clicking outside closes it. Reply quotes the bubble in the composer.
-- **Steps** (tool calls): the running step is a shimmer pill. Done steps fold into one quiet line, "Used 4 tools",
-  which opens to the list.
-- **Cards and tables** keep their content and get the glass card style. A table is its own card. A short comment that
-  belongs to it sits on its bottom-left corner, overlapping it by 16px.
-- **Long reports** (more than about 400 words) show as a summary card: title in display font, the first lines, a fade
-  at the bottom and **Open**. Open shows the full report in a reader over the sky with Copy, Download and Close.
-- **Approvals** (ADR 0022 cards) are a card with the question in two-tone text and two keycap buttons, **Allow** and
-  **Deny** (keycap: 8px radius, `--cell` fill, `--line` border, 500 weight). When a project waits on an approval, the
-  Projects tab shows the attention dot.
-- **Jump to the end**: scrolling up shows a round `⌄` button above the composer.
+### Chat
+- **Column** (*measured*): 512px wide, centered in the space right of the Home column (or in the window when it is
+  closed). On narrow screens, the full width minus 16px each side.
+- **Bubbles** (*measured*): 15px/20px text, padding 12px 16px, radius 20px, max width 420px. Enzo's are on the left
+  (`--glass-strong`), the user's on the right (`--glass-soft`). 8px between bubbles from the same side, 16px when the
+  side changes. Markdown inside keeps its rules (lists, tables, code, links), restyled with the tokens; links are
+  `--ink` with an underline.
+- **Read**: under the user's latest bubble, a right-aligned caption "Read" once Enzo has started on it.
+- **Time on hover**: hovering a bubble shows its time (caption, `--ink-3`) beside it, outside the bubble.
+- **Copy and Reply**: right-click or long-press on a bubble dims and blurs the thread (`--scrim`) and shows a small
+  menu beside the bubble with **Copy** and **Reply**. Clicking outside closes it. Reply puts a quote of the bubble
+  above the composer; the sent message then shows a small `⌐` mark at its top-left corner, tied to the quoted bubble.
+- **Pills in the thread** (solid, 40px high, 13px/500, radius 9999px, an icon or dot at the left):
+  - **Needs you**: `● Needs you` when an approval card waits; it scrolls to the card.
+  - **Done step**: `✓ Found the forecast` (the check in `--good`) for each finished tool step that matters to the
+    user. Steps that are only plumbing fold into one quiet caption, "Used 4 tools", which opens to the list.
+  - **Connect**: `Sign in to Google` and the like, when Enzo needs an account.
+- **Running step**: an outlined pill (no fill, `--line` border, `--ink-3` text) with the step's words, "Reading a
+  page", and a soft light sweeping across the text every 1.6 seconds. No spinners in the thread.
+- **Tables** are their own glass card (radius 24px, 13px text, header row in `--ink-2`). A short comment that belongs
+  to a table sits on its bottom-left corner, overlapping it by 16px.
+- **Long reports** (more than about 400 words) show as a card: the title in display font, the first lines, a fade at
+  the bottom. Clicking it opens the **reader**: a centered `--glass-strong` page (640px wide) over the dimmed thread,
+  "Summary" at the top center, a collapse button at the top left and `•••` at the top right with Reply, Copy and
+  Download.
+- **Images** show as a 288×160 rounded thumbnail. Clicking opens a **lightbox**: the image large and centered, `×`
+  at the top left, the file name at the top center, a white **Download** pill at the top right.
+- **Approvals** (ADR 0022) are a card in the thread: the question in two-tone text and two keycap buttons, **Allow**
+  and **Deny** (keycap: 8px radius, `--cell` fill, `--line` border, 13px/500).
+- **Jump to the end**: scrolling up shows a 32px round `⌄` button centered above the composer.
 
-### Composer
-- One glass pill, min height 48px, radius 24px, grows with the text (height animates with `--ease`).
+### Composer (*measured*)
+- One glass pill the width of the column, 46px high, radius 9999px, growing with the text (height animates with
+  `--ease`; the radius becomes 24px once it has more than one line).
 - Placeholder "Message Enzo". When the chat is empty, the placeholder rotates through three examples every 4 seconds,
-  with a small ↺ button to show the next one.
-- Inside on the right: **+** (attach a file, image or photo) and the **microphone**. While recording, the microphone
-  becomes an `--attention` circle. Send is Enter; a round `--solid` send button appears only when there is text.
+  and a 44px round `↻` button to the left of the pill shows the next one.
+- Inside on the right: **+** (attach a file or image) and the **microphone**. While recording, the microphone is an
+  `--attention` circle. Enter sends; a round `--solid` send arrow replaces the microphone when there is text.
 - `/` playbooks and `@` files keep working: their lists open above the composer as a glass menu.
 
 ### The browser lens (live browser preview, ADR 0099)
-- While a browser step runs, a 4:3 preview frame (max 512px wide, radius 20px, glass border) shows in the thread,
-  refreshed from `GET /conversations/{id}/browser/preview` every 2 seconds. Under it: the site name, **Minimize** and
-  **Stop**.
-- Minimized, it becomes a **46px round lens** to the left of the composer, showing the page small. When the task
-  waits for the user (an approval card is open, `card_open` from ADR 0051), the lens gets an `--attention` ring and a
-  soft glow. Clicking the lens opens the frame again, larger (up to `min(90vw, 1080px)`).
+- While a browser step runs, a 4:3 frame (the column's width, radius 24px, a 1px glass border with a soft inner glow)
+  shows in the thread, refreshed from `GET /conversations/{id}/browser/preview` every 2 seconds. Two 32px round
+  buttons sit inside its bottom-right corner: **Minimize** and **Stop**. The running-step pill sits under it.
+- Minimized, it becomes a **46px round lens** to the left of the composer, showing the page small. When the task waits
+  for the user (`card_open`, ADR 0051), the lens fills with `--attention` and shows a small white `△`. Clicking the
+  lens opens the frame large over the dimmed app (up to `min(90vw, 1080px)`), with `×` at the top left and the step
+  pill at the bottom right.
 - The preview is look-only. Nothing typed or clicked goes to the page.
 
-### Home
-- A column of cards, newest and most urgent first, in this order:
-  1. **Today**: the greeting in display font ("Good morning, Atishay"), the date, and the daily brief as a two-tone
-     summary with its lines below.
-  2. **Needs you**: approvals and questions waiting, each a card with keycap buttons.
-  3. **Running now**: background work, each a line with a shimmer while working and a check when done.
-  4. **Feed**: what arrived (emails Enzo handled, reminders, finished playbooks), one card each.
+### Home (*measured*)
+- A column of cards, 388px wide, 16px from the left edge, starting under the `⌂` button. Cards are `--glass`, radius
+  24px, padding 16px, 12px apart. Card text is 13–15px; a card's header is a 16px icon and its name.
+- Order:
+  1. **Today**: the daily brief: its two-tone summary and its lines.
+  2. **Needs you**: approvals and questions waiting, each with keycap buttons.
+  3. **Running now**: background work; a running line has the shimmer, a finished one a check.
+  4. **Feed**: what arrived (emails Enzo handled, reminders, finished playbooks).
   5. **Ideas** and **Goals**: one card each, the list inside.
-  6. **Set up** (only until done): connect a model account, connect Google, set the phone. Each a keycap action card.
-- On wide screens, Home is a 380px column on the left of the chat, opened and closed by the top-left button. On
-  narrow screens, Home is a full page.
-- Clicking a card opens what it is about (the chat, the project, the setting).
+  6. **Set up** (only until done): a card titled in the display font, "Enzo can do more", with one wide `--cell`
+     button for the next thing to connect (a model account first, then Google).
+- **Keycap action cards**: one line, a verb in a small keycap at the start ("`Review` 2 drafts Enzo wrote"). Clicking
+  does the verb.
+- Clicking any card opens what it is about (the chat, the project, the setting).
+- On narrow screens, Home is the whole page under the top controls, and the composer stays at the bottom.
 
 ### Projects
-- A list of projects: name in display font, the last line in `--ink-2`, the time on the right, and a dot when it has
-  news. **New project** at the top, search above it. "Temporary" at the bottom.
-- Opening a project shows its thread in the chat style with a back arrow and its name in the top bar's middle. The
-  capsule stays.
-- Below the list, **Saved**: the library (files and reports Enzo saved).
+- A plain list over the sky, in the chat column: the project name (15px), a dot before it when it has news, and `+`
+  at the top to start a new one. "Temporary chat" and "Saved" sit at the bottom.
+- Opening a project shows its thread in the chat style. A round `≡` button at the top left (where `⌂` is in Chat)
+  goes back to the list.
+- **First visit**: before the first project, the page shows only a centered line in 32px type, its first word in the
+  display font: "**projects,** are a space for longer work: a trip, a move, a job hunt. Click + to start one."
 
-### Settings
-- Full page, glass, max width 960px, centered, over the sky. Left: section list. Right: the section. Under 768px the
-  list is its own page and a section opens on top with a back arrow.
-- Sections, in order: Accounts, Connections, Enzo (name and personality), About you, Memories, Phone, Quiet hours,
-  Spending, Images and videos, Code projects, Playbooks, Appearance, About Enzo.
-- Each row is a 56px line: label on the left, value or switch on the right, hairline between. Switches are
-  `--solid` when on. Selects use `appearance: none` and one chevron.
+### Search
+- A centered overlay, 512px wide, over the dimmed app. A search pill at the top with a clear button.
+- Results in two groups, **Top hit** (one) and **Messages**, each a row that keeps the message's side (Enzo's left,
+  the user's right) with the match in bold, and the day and a `›` at the right. Clicking opens the chat at that
+  message. If the gateway's search finds chats rather than messages, each row is a chat instead (its name and the
+  matching line), until message search exists.
+
+### Settings (*measured*)
+- A centered column, 540px wide, over the sky. `×` at the top right of the window closes it.
+- The first page:
+  1. The user's name (24px/500) and Enzo's version (caption), with a round search button on the right.
+  2. A "New version" card when an update is out, with an **Update** pill.
+  3. Groups of rows. A group is one `--glass` block, radius 24px; rows are 48px high with a 16px line icon, the label
+     (13px/500), and `›` at the right; hairlines between rows. The groups:
+     - Accounts, Connections, Phone
+     - Enzo, About you, Memories
+     - Quiet hours, Spending, Images and videos
+     - Code projects, Playbooks
+     - Appearance, About Enzo
+- **A section page**: a round `‹` back button and the title (24px/500) on one line, a one-line description in
+  `--ink-2`, then its content in the same glass groups. Two-way choices are a segmented control (like the capsule,
+  full width). Lists have the action as a small solid pill at the right of each row ("Connect"). Inputs are
+  `--cell` pills, 40px high, with the label above in caption size. Switches are `--solid` when on. Selects use
+  `appearance: none` and one chevron. Destructive actions are words in `--bad`.
+- Under 768px, the column is the full width minus 16px each side; nothing else changes.
 
 ### First run
-- No form wall. The app opens on Chat over the sky with three short Enzo bubbles: hello and its name, what it can do,
-  and what it needs first. Under them, one keycap card, **Connect a model account**, which opens Settings → Accounts.
-  Once connected, a second card offers **Connect Google**.
-- The first time the user opens Projects, a short page in the display font explains what a project is, with one
-  **New project** button.
+- No form wall. The app opens on Chat over the sky with three short Enzo bubbles: hello and its name, what it can
+  do, and what it needs first. Under them, one solid pill, **Connect a model account**, which opens Settings →
+  Accounts. Once connected, the next bubble offers **Sign in to Google**.
 
 ## 7. The logo
 
-A new mark replaces `enzo.svg`, the app icons and the favicon. The mark has to work at 16px, look calm next to the
-sky, and not look like any other product's mark. Atishay picked **Horizon** (2026-12-17) from three drafts
-(`docs/design/assets/marks.png`): a ring with the lower part filled by one soft curve, like a sun on the horizon.
-
-The mark is one color (`--ink` on the sky, white on the icon's tile). The app icon is the mark on a square tile filled
-with the Day sky gradient.
+A new mark replaces `enzo.svg`, the app icons and the favicon. Atishay picked **Horizon** (2026-12-17) from three
+drafts (`docs/design/assets/marks.png`): a ring with the lower part filled by one soft curve, like a sun on the
+horizon. The mark is one color (`--ink` on the sky, white on the icon's tile). The app icon is the mark on a square
+tile filled with the Day sky gradient (the Night one for a dark icon where the platform offers it).
 
 ## 8. Screen sizes
 
 | Width | Layout |
 | --- | --- |
-| 1024px and up | Top bar; Home column (380px) can sit beside the chat; Settings has its list beside the section |
-| 768px to 1023px | Home and Chat split 50/50 when Home is open; otherwise chat only |
-| under 768px | One thing at a time: Home, Chat or Projects is the whole page. The capsule stays in the top bar. The lens and composer stay at the bottom, above the keyboard |
+| 1024px and up | `⌂` toggles the 388px Home column; the clock shows when it is closed; capsule `[ Chat \| Projects ]` over the chat column |
+| 768px to 1023px | Home column and chat split 50/50 when `⌂` is on; otherwise chat only; no clock |
+| under 768px | Capsule `[ Home \| Chat \| Projects ]`, search left of it, avatar right; one place at a time; composer and lens at the bottom, above the keyboard |
 
 Every screen is checked at 1440×900, 768×1024 and 390×844, in light and dark.
 
 ## 9. What is deliberately left out
 
-These are in the Hark documents and are **not** part of this design, to keep it simple: the WebGL weather sky, SVG
-squircle corners, generated widget panels (code the agent writes and the app runs), iMessage and SMS threads, a
-payment card, site hosting, font presets, 30 languages and the shared worker connection model.
+These are in the Hark references and are **not** part of this design, to keep it simple: the WebGL weather sky, SVG
+squircle corners, generated widget panels (code the agent writes and the app runs), a sign-in page and age gate
+(Enzo runs on the user's own computer), iMessage and SMS threads, a payment card and wallet, site hosting, font
+presets, 30 languages and the shared worker connection model.
 
 ## 10. Build order
 
@@ -270,11 +318,12 @@ the three sizes in both themes before it merges.
 
 1. **Foundation**: `look.css` tokens, the sky, the fonts. Remove the 14 themes, 5 type styles and the 7 old font
    packages. The current layout stays, restyled with the new tokens. Appearance becomes Light, Dark, Auto.
-2. **Shell**: top bar with capsule, search and avatar menu. Remove the rail. Home, Chat and Projects as three modes
-   (kept in the URL hash: `#home`, `#chat`, `#projects/<id>`). Settings as a full page.
-3. **Chat**: bubbles, composer, Read, time on hover, Copy and Reply, steps as shimmer pill and folded line, summary
-   card and reader, the ••• menu.
-4. **Home**: the card column and its order, two-tone summaries, keycap cards, the Home dot.
-5. **Lens**: the browser preview frame and the 46px lens with the attention ring.
-6. **First run, logo and icons**: the welcome bubbles, the Projects explainer, the new mark, favicon, app icons and the
-   web app manifest colors.
+2. **Shell**: the floating controls, capsule, `⌂` Home column and clock, search button and avatar. Remove the rail.
+   Home, Chat and Projects as places (kept in the URL hash: `#home`, `#chat`, `#projects`, `#projects/<id>`).
+   Settings as the narrow page with groups and section pages.
+3. **Chat**: bubbles, composer, Read, time on hover, Copy and Reply, the pills, the running-step pill, tables,
+   the report card and reader, the image lightbox, the `•••` menu.
+4. **Home**: the card column, its order, two-tone summaries, keycap cards, the Home dot.
+5. **Lens and search**: the browser frame and the 46px lens; the search overlay.
+6. **First run, logo and icons**: the welcome bubbles, the Projects first visit, the Horizon mark, favicon, app icons
+   and the web app manifest colors.
