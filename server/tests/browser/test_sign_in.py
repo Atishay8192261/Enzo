@@ -11,7 +11,7 @@ import pytest
 
 from enzo.agent.loop import ApprovalNeeded
 from enzo.brain import Message
-from enzo.browser.session import Browsers, BrowserToolError
+from enzo.browser.session import Browsers, BrowserToolError, PageView
 from enzo.browser.tools import SignInParams, browser_tools
 from enzo.context import conversation_var
 from enzo.logins import FILE, KdfParams, Login, LoginVault
@@ -35,7 +35,7 @@ def logins(tmp_path: Path) -> LoginVault:
     return v
 
 
-def sign_in_tool(browsers: Browsers, logins: LoginVault) -> Tool[SignInParams, object]:
+def sign_in_tool(browsers: Browsers, logins: LoginVault) -> Tool[SignInParams, PageView]:
     (found,) = [t for t in browser_tools(browsers, None, logins) if t.name == "browser_sign_in"]
     return found
 
@@ -53,7 +53,7 @@ def args(login: Login, user: str | None, password: str, **more: str) -> SignInPa
     return SignInParams(login=login.id, username_ref=user, password_ref=password, **more)
 
 
-async def refused(tool: Tool[SignInParams, object], given: SignInParams, match: str) -> None:
+async def refused(tool: Tool[SignInParams, PageView], given: SignInParams, match: str) -> None:
     assert tool.prepare is not None
     with pytest.raises(BrowserToolError, match=match):
         await tool.prepare(given)

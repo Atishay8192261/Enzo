@@ -235,6 +235,12 @@ def create_app(
     return app
 
 
+def _logins(app: FastAPI, cfg: Settings) -> LoginVault:
+    """Sign-in details under the user's own passphrase, locked after every start (ADR 0093)."""
+    app.state.logins = vault = LoginVault(cfg.config_dir / LOGINS_FILE)
+    return vault
+
+
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(search_routes(auth))  # before /conversations/{id}
@@ -305,8 +311,6 @@ async def _running(
     # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
     # a browser or desktop task is a notification on this computer only (#87).
     browsers = _browsers(cfg, here)
-    # Sign-in details under the user's own passphrase, locked after every start (ADR 0093).
-    app.state.logins = LoginVault(cfg.config_dir / LOGINS_FILE)
     # The user's own desktop apps, one approved task at a time (ADR 0035).
     desktops = _desktops(cfg, config, notify, here)
     tools = ToolRegistry(
@@ -341,7 +345,7 @@ async def _running(
                     kept=Library(store.engine, cfg.workspace_dir).paths,
                 ),
             ),
-            *in_toolbox("browser", browser_tools(browsers, images, app.state.logins)),
+            *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg))),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
             # The user's own code projects, each folder granted once (ADR 0041).
