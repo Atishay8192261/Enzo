@@ -1576,6 +1576,7 @@ a.cite:hover {
 /* Every side panel's title is the same size. */
 .library h2,
 .goals h2,
+.running h2,
 .feed > h2,
 .ideas > h2,
 .appearance > h2 {
@@ -1595,7 +1596,8 @@ a.cite:hover {
   font-size: 14px;
 }
 .library [role="alert"],
-.goals [role="alert"] {
+.goals [role="alert"],
+.running [role="alert"] {
   color: var(--error);
 }
 .library-search {
@@ -2719,4 +2721,25 @@ button.danger,
 .persona .preset-blurb {
   grid-column: 2;
   color: var(--muted);
+}
+
+/* ---------- Running now: one line per helper, run or scheduled item ---------- */
+.running-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.running-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 0;
+}
+.running-title {
+  flex: 1 1 12em;
+}
+.running-detail {
+  flex: 1 1 100%;
+  order: 3;
 }

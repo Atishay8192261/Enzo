@@ -1,4 +1,4 @@
-import type { ApprovalsClient, ChatsClient } from "@enzo/chat";
+import type { ApprovalsClient, ChatsClient, RunningClient } from "@enzo/chat";
 import type {
   ChatSearch,
   ChatSummary,
@@ -498,8 +498,7 @@ export function Rail({
   );
 }
 
-export type BoardClient = ApprovalsClient &
-  Pick<GatewayClient, "helpers" | "watches" | "scheduled" | "file">;
+export type BoardClient = ApprovalsClient & RunningClient & Pick<GatewayClient, "watches" | "file">;
 
 interface Running {
   helpers: Helper[];
