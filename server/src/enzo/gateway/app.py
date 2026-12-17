@@ -70,6 +70,7 @@ from enzo.gateway.github import github_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
+from enzo.gateway.home import home_routes
 from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
@@ -290,6 +291,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(github_routes(auth))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
+    app.include_router(home_routes(auth, cfg))
     app.include_router(quiet_routes(auth))
     app.include_router(phone_routes(auth))
     app.include_router(login_routes(auth))

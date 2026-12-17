@@ -928,6 +928,91 @@ export interface Feed {
   seen_at: string | null;
 }
 
+/** One block of a panel: data the apps draw, never code (ADR 0101 #4). Every string is plain
+ * text; only `**bold**` is markup. */
+export type PanelBlock =
+  | { type: "summary"; text: string }
+  | {
+      type: "stat";
+      value: string;
+      label: string;
+      /** An arrow only: no red or green. */
+      change: { direction: "up" | "down"; text: string } | null;
+    }
+  | { type: "list"; rows: { title: string; detail: string; value: string }[] }
+  | { type: "table"; columns: string[]; rows: string[][] }
+  | { type: "bars"; values: number[]; first_label: string; last_label: string }
+  | { type: "progress"; label: string; value: number; max: number }
+  | { type: "tiles"; tiles: { value: string; label: string }[] };
+
+/** A panel on Home: Enzo's own (goals, ideas, saved) or one the user asked for (ADR 0101). */
+export interface Panel {
+  /** "goals", "ideas" or "saved"; a panel the user asked for has its number. */
+  key: string;
+  builtin: boolean;
+  title: string;
+  /** A short word to draw as a 16px icon. */
+  icon: string;
+  blocks: PanelBlock[];
+  /** When it was last filled. */
+  refreshed_at: string | null;
+  /** preview: shown in a chat, waiting for its yes. on: refreshes on its schedule. failed: the
+   * last refresh did not work (the blocks are the last good ones; `reason` says why). */
+  state: "preview" | "on" | "failed";
+  reason: string | null;
+  /** hourly, daily, weekdays or weekly. */
+  every: string | null;
+  /** A panel the user asked for: its own chat, where its prompt and runs are. */
+  chat_id: string | null;
+  /** A run is filling it now. */
+  refreshing: boolean;
+  hidden: boolean;
+}
+
+/** The next thing to connect (ADR 0101 #2.1). */
+export interface HomeSetup {
+  step: "model" | "google";
+  text: string;
+}
+
+/** What opening a card opens: a chat (at its approval), a watch, or a web address. */
+export interface HomeOpens {
+  kind: "chat" | "watch" | "url";
+  conversation_id: string | null;
+  approval_id: string | null;
+  watch_id: number | null;
+  url: string | null;
+}
+
+/** Something that needs the user: an open approval, reply drafts to review, a watch waiting
+ * for its yes. */
+export interface HomeNeed {
+  kind: "approval" | "drafts" | "watch";
+  text: string;
+  at: string | null;
+  opens: HomeOpens;
+}
+
+/** A feed item on Home, or work still going (`running`). */
+export interface HomeHappened extends FeedItem {
+  /** Names the card for `dismissHappened`. */
+  key: string;
+  running: boolean;
+}
+
+/** Everything Home draws, in one response (ADR 0101 #3): an empty band is `[]` or null. */
+export interface Home {
+  setup: HomeSetup | null;
+  needs_you: HomeNeed[];
+  today: BriefNow | null;
+  /** Work still going first, then what arrived since the user last looked. */
+  happened: HomeHappened[];
+  /** Enzo's open ideas. */
+  suggestions: Idea[];
+  /** Built-in panels first, then the user's in their order. */
+  panels: Panel[];
+}
+
 /** Whether voice notes work here, with whose account and at what price (ADR 0052). */
 export interface VoiceStatus {
   available: boolean;
@@ -1935,6 +2020,27 @@ export class GatewayClient {
   /** What Enzo did on its own in every chat, newest first, with what is new (spec §10.1). */
   feed(limit?: number): Promise<Feed> {
     return this.#json("GET", `/feed${limit ? `?limit=${limit}` : ""}`) as Promise<Feed>;
+  }
+
+  /** Everything Home draws, in one request (ADR 0101). `timezone`: the app's zone, for the brief. */
+  home(timezone?: string): Promise<Home> {
+    const query = timezone ? `?timezone=${enc(timezone)}` : "";
+    return this.#json("GET", `/home${query}`) as Promise<Home>;
+  }
+
+  /** Take a card off Home's "Happened" band, for good. */
+  async dismissHappened(key: string): Promise<void> {
+    await this.#json("POST", `/home/happened/${enc(key)}/dismiss`);
+  }
+
+  /** Hide a panel from Home (a built-in one: goals, ideas or saved). */
+  async hidePanel(key: string): Promise<void> {
+    await this.#json("POST", `/home/panels/${enc(key)}/hide`);
+  }
+
+  /** Show a hidden panel again. */
+  async showPanel(key: string): Promise<void> {
+    await this.#json("POST", `/home/panels/${enc(key)}/show`);
   }
 
   /** What Enzo spent on models across every chat over `days` days (spec §13); days end at

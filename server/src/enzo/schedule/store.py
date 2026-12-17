@@ -306,6 +306,16 @@ class Schedule:
             )
             return [_job(r) for r in rows]
 
+    async def running(self) -> list[Job]:
+        """Tasks with a run going now, oldest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(JobRow)
+                .where(JobRow.kind == "task", JobRow.running_since.is_not(None))
+                .order_by(JobRow.running_since, JobRow.id)
+            )
+            return [_job(r) for r in rows]
+
     async def for_goals(self, goal_ids: list[int]) -> dict[int, list[Job]]:
         """Reminders and tasks still to come that check in on these goals, soonest first."""
         async with self._sessions() as session:

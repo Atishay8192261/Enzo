@@ -752,6 +752,18 @@ class Store:
             )
             return list(rows)
 
+    async def waiting_approvals(self, limit: int) -> list[ApprovalRow]:
+        """Approvals still waiting for the user in any chat outside the trash, newest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(ApprovalRow)
+                .join(Conversation, Conversation.id == ApprovalRow.conversation_id)
+                .where(ApprovalRow.approved.is_(None), Conversation.archived_at.is_(None))
+                .order_by(ApprovalRow.requested_at.desc())
+                .limit(limit)
+            )
+            return list(rows)
+
     async def drop_pending(self, conversation_id: uuid.UUID) -> int:
         """Forget approvals nobody answered: the user moved on, so they are no longer asked.
         Decided ones stay: they are the record of consent (§12.2)."""

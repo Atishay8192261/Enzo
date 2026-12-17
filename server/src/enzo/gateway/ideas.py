@@ -45,20 +45,20 @@ def idea_routes(auth: params.Depends) -> APIRouter:
     @router.get("")
     async def list_ideas(s: ServiceDep, which: Literal["open", "closed"] = "open") -> list[IdeaOut]:
         ideas = _ideas(s.ideas)
-        return [_out(i) for i in await (ideas.open() if which == "open" else ideas.closed())]
+        return [idea_out(i) for i in await (ideas.open() if which == "open" else ideas.closed())]
 
     @router.post("", status_code=201)
     async def keep(body: NewIdea, s: ServiceDep) -> IdeaOut:
         """The user's own idea, typed into the view."""
         try:
-            return _out(await _ideas(s.ideas).add(body.text, "user"))
+            return idea_out(await _ideas(s.ideas).add(body.text, "user"))
         except IdeaRefusedError as exc:
             raise HTTPException(422, str(exc)) from exc
 
     @router.patch("/{idea}")
     async def close(idea: int, body: CloseIdea, s: ServiceDep) -> IdeaOut:
         try:
-            return _out(await _ideas(s.ideas).close(idea, body.status))
+            return idea_out(await _ideas(s.ideas).close(idea, body.status))
         except IdeaRefusedError as exc:
             raise HTTPException(404, str(exc)) from exc
 
@@ -71,7 +71,7 @@ def _ideas(ideas: Ideas | None) -> Ideas:
     return ideas
 
 
-def _out(i: Idea) -> IdeaOut:
+def idea_out(i: Idea) -> IdeaOut:
     return IdeaOut(
         id=i.id,
         text=i.text,
