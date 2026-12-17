@@ -1,0 +1,96 @@
+/* Enzo's look: colours, type, space, shape and motion as tokens. Dark values are the default
+ * (:root); the light ones sit on [data-theme="light"] (appearance.ts sets it on <html>).
+ * Names say the job, not the colour. App.css reads them; nothing else defines colours. */
+
+@import "@fontsource/newsreader/500.css";
+@import "@fontsource/newsreader/300-italic.css";
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+
+:root {
+  --ink: #f5f5f7;
+  --ink-2: rgb(245 245 247 / 0.55);
+  --ink-3: rgb(245 245 247 / 0.32);
+  --solid: #f5f5f7;
+  --on-solid: #1d1d1f;
+  --line: rgb(245 245 247 / 0.14);
+  --line-2: rgb(245 245 247 / 0.07);
+  --glass: rgb(29 29 31 / 0.62);
+  --glass-strong: rgb(44 44 48 / 0.82);
+  --glass-soft: rgb(44 44 48 / 0.55);
+  --cell: rgb(255 255 255 / 0.06);
+  --scrim: rgb(0 0 0 / 0.32);
+  --attention: #ff5a1f;
+  --good: #8fe3a8;
+  --bad: #ff7a7a;
+  --lift: 0 8px 40px rgb(29 29 31 / 0.12);
+
+  --font-display: "Newsreader", Georgia, serif;
+  --font-ui: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+  --space-9: 64px;
+  --r-tile: 12px;
+  --r-card: 24px;
+  --r-bubble: 20px;
+  --r-pill: 9999px;
+
+  --ease: cubic-bezier(0.3, 0.7, 0.35, 1);
+  --t-press: 120ms;
+  --t-move: 240ms;
+
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --ink: #1d1d1f;
+  --ink-2: rgb(29 29 31 / 0.55);
+  --ink-3: rgb(29 29 31 / 0.32);
+  --solid: #1d1d1f;
+  --on-solid: #f9f9fa;
+  --line: rgb(29 29 31 / 0.12);
+  --line-2: rgb(29 29 31 / 0.06);
+  --glass: rgb(255 255 255 / 0.62);
+  --glass-strong: rgb(255 255 255 / 0.96);
+  --glass-soft: rgb(255 255 255 / 0.38);
+  --cell: rgb(255 255 255 / 0.6);
+  --scrim: rgb(29 29 31 / 0.18);
+  --attention: #e84a0c;
+  --good: #0f8a4c;
+  --bad: #c93a3a;
+
+  color-scheme: light;
+}
+
+body {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every rule */
+    animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every rule */
+    transition: none !important;
+  }
+}
+
+/* No frosted glass in this browser: the strong tint stands in, so text stays readable. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  [data-theme="light"] {
+    --glass: var(--glass-strong);
+    --glass-soft: var(--glass-strong);
+  }
+}

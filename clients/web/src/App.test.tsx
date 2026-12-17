@@ -1200,44 +1200,31 @@ describe("App", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
+  it("changes how it looks from Look, and keeps it on this device (ADR 0100)", async () => {
     const root = document.documentElement;
     render(<App client={fakeClient({})} />);
     fireEvent.click(await place("Look"));
     const panel = screen.getByRole("dialog", { name: "Appearance" });
-    // Every theme is a preview in its own colours.
-    const themes = within(panel).getByRole("group", { name: "Theme" });
-    expect(within(themes).getByRole("button", { name: /^Linen:/ })).toBeDefined();
-    expect(within(themes).getByRole("button", { name: /^Graphite:/ })).toBeDefined();
-    fireEvent.click(within(themes).getByRole("button", { name: /^Mint:/ }));
-    expect(root.dataset.theme).toBe("mint");
-    expect(
-      within(themes)
-        .getByRole("button", { name: /^Mint:/ })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-    const orbit = within(panel).getByRole("button", { name: /Orbit/ });
-    orbit.focus();
-    fireEvent.click(orbit);
+    const modes = within(panel).getByRole("group", { name: "Mode" });
+    expect(within(modes).getByRole("button", { name: "Auto" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    const dark = within(modes).getByRole("button", { name: "Dark" });
+    dark.focus();
+    fireEvent.click(dark);
     // A choice never sends the keyboard back to Close: the next one is a Tab away.
-    expect(document.activeElement).toBe(orbit);
-    expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
-      "mint",
-      "orbit",
-      "light",
-    ]);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Aurora:/ }));
-    expect(root.style.colorScheme).toBe("dark");
-    expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
-      theme: "aurora",
-      type: "orbit",
-    });
-    // Another open tab picks Abyss: this one follows, and keeps its typeface.
-    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "abyss", type: "orbit" }));
+    expect(document.activeElement).toBe(dark);
+    expect([root.dataset.theme, root.style.colorScheme]).toEqual(["dark", "dark"]);
+    expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({ mode: "dark" });
+    expect(document.querySelector(".sky-look.night")?.getAttribute("data-on")).toBe("true");
+    fireEvent.click(within(modes).getByRole("button", { name: "Light" }));
+    expect([root.dataset.theme, root.style.colorScheme]).toEqual(["light", "light"]);
+    // Another open tab picks Dark: this one follows.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ mode: "dark" }));
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
     });
-    expect(root.dataset.theme).toBe("abyss");
+    expect(root.dataset.theme).toBe("dark");
   });
 
   it("tells web users to open Settings, not to type /login (#25)", async () => {
