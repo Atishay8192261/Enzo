@@ -125,10 +125,13 @@ def names(archive: Path) -> set[str]:
         return set(tar.getnames())
 
 
-def wipe(folders: backup.Folders, url: str) -> None:
-    """Another machine: empty folders and an empty (migrated) database."""
+def wipe(folders: backup.Folders, url: str, *, keep_key: bool = True) -> None:
+    """Empty folders and an empty (migrated) database: this computer's, so its backup key stays;
+    with ``keep_key=False``, another machine."""
     for folder in (folders.workspace, folders.data, folders.config):
         for path in sorted(folder.rglob("*"), reverse=True):
+            if keep_key and path == folders.config / backup.KEY_FILE:
+                continue
             path.unlink() if path.is_file() else path.rmdir()
 
     async def empty() -> None:
@@ -254,10 +257,10 @@ def test_settings_and_data_folders_a_restore_makes_are_private(
     """On a new machine the settings folder does not exist yet: it is made owner-only."""
     fill(database, folders)
     made = backup.make(database, folders, to=tmp_path / "backups")
-    wipe(folders, database)
+    wipe(folders, database, keep_key=False)
     folders.config.rmdir()
     folders.data.rmdir()
-    backup.restore(made.path, database, folders, ports=[])
+    backup.restore(made.path, database, folders, ports=[], trust=True)
     for folder in (
         folders.config,
         folders.config / "skills",
@@ -401,7 +404,13 @@ def test_a_database_that_fails_to_load_leaves_what_was_there(
     fill(database, folders)
     with pytest.raises(backup.BackupError, match="could not be loaded"):
         backup.restore(
-            broken, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+            broken,
+            database,
+            folders,
+            replace=True,
+            safety_to=tmp_path / "safety",
+            ports=[],
+            trust=True,  # the manifest was edited by hand: the mark no longer matches
         )
     assert chats(database) == ["Trip to Lisbon"]
 
@@ -914,3 +923,217 @@ def test_a_playbook_that_holds_a_key_is_left_out_and_said(
     assert "config/skills/plain.md" in names(made.path)
     assert "config/skills/deploy.md" not in names(made.path)
     assert made.left_out == ["skills/deploy.md"]
+
+
+# --- only backups this Enzo made (ADR 0086) ---
+
+
+def _snapshot(folders: backup.Folders) -> dict[str, bytes]:
+    return {
+        f"{base.name}/{p.relative_to(base).as_posix()}": p.read_bytes()
+        for base in (folders.workspace, folders.data, folders.config)
+        for p in sorted(base.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _remarked(source: Path, target: Path, key: bytes, **changes: bytes) -> Path:
+    """A backup whose member changed and whose manifest was fixed to match, marked with ``key``:
+    whole by every check but the one this feature adds."""
+    with tarfile.open(source, "r:gz") as tar:
+        members = {m.name: (tar.extractfile(m).read() if m.isfile() else b"") for m in tar}  # type: ignore[union-attr]
+    members |= {
+        name.replace("__", "/").replace("_md", ".md"): data for name, data in changes.items()
+    }
+    manifest = json.loads(members[backup.MANIFEST])
+    for name, data in members.items():
+        if name != backup.MANIFEST:
+            manifest["files"][name] = {"sha256": sha256(data).hexdigest(), "size": len(data)}
+    manifest["mark"] = backup._mark(key, manifest)
+    members[backup.MANIFEST] = json.dumps(manifest).encode()
+    with tarfile.open(target, "w:gz") as out:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+    return target
+
+
+def _refuses_untouched(
+    archive: Path, database: str, folders: backup.Folders, *, replace: bool = False
+) -> None:
+    before_files, before_chats = _snapshot(folders), chats(database)
+    with pytest.raises(backup.BackupError, match="not made by Enzo on this computer") as refused:
+        backup.restore(archive, database, folders, ports=[], replace=replace)
+    assert "--trust" in str(refused.value)
+    assert _snapshot(folders) == before_files
+    assert chats(database) == before_chats
+
+
+def test_a_backup_carries_a_mark_and_this_enzo_restores_it(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        assert len(json.loads(handle.read())["mark"]) == 64
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_the_backup_key_is_private_stable_and_never_in_a_backup(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    first = backup.make(database, folders, to=tmp_path / "backups")
+    key_path = folders.config / backup.KEY_FILE
+    key = key_path.read_bytes()
+    assert len(key) == 32
+    assert key_path.stat().st_mode & 0o777 == 0o600
+    assert folders.config.stat().st_mode & 0o777 == 0o700
+    second = backup.make(database, folders, to=tmp_path / "backups")
+    assert key_path.read_bytes() == key  # made once, kept
+    for archive in (first.path, second.path):
+        assert f"config/{backup.KEY_FILE}" not in names(archive)
+        assert key not in _dump_of(archive)
+        with tarfile.open(archive, "r:gz") as tar:
+            for member in tar.getmembers():
+                handle = tar.extractfile(member)
+                assert handle is None or key not in handle.read(), member.name
+        assert key not in archive.read_bytes()  # nor sitting in the raw (stored) bytes
+        assert key.hex().encode() not in archive.read_bytes()
+
+
+def test_a_key_file_in_a_backup_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    key = (folders.config / backup.KEY_FILE).read_bytes()
+    smuggled = _rewrite(made.path, tmp_path / "key.tar.gz", add={f"config/{backup.KEY_FILE}": key})
+    with pytest.raises(backup.BackupError, match="not allowed"):
+        backup.restore(smuggled, database, folders, ports=[], trust=True)
+
+
+def test_a_backup_without_a_mark_is_refused_untouched_and_trust_restores_it(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        old = json.loads(handle.read())
+    del old["mark"]  # as a backup made before ADR 0086
+    unmarked = _rewrite(made.path, tmp_path / "old.tar.gz")
+    with tarfile.open(made.path, "r:gz") as src, tarfile.open(unmarked, "w:gz") as out:
+        for member in src.getmembers():
+            handle = src.extractfile(member)
+            data = json.dumps(old).encode() if member.name == backup.MANIFEST else handle.read()  # type: ignore[union-attr]
+            member.size = len(data)
+            out.addfile(member, io.BytesIO(data))
+    wipe(folders, database)
+    _refuses_untouched(unmarked, database, folders)
+    assert chats(database) == []
+    backup.restore(unmarked, database, folders, ports=[], trust=True)
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_backup_marked_by_another_computer_is_refused_and_trust_restores_it(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database, keep_key=False)  # a new computer: no key yet
+    _refuses_untouched(made.path, database, folders)
+    assert not (folders.config / backup.KEY_FILE).exists()  # looking never makes a key
+    backup.restore(made.path, database, folders, ports=[], trust=True)
+    assert chats(database) == ["Trip to Lisbon"]
+    other = backup.Folders(
+        workspace=folders.workspace, data=folders.data, config=tmp_path / "other-config"
+    )
+    other.config.mkdir()
+    again = backup.make(database, other, to=tmp_path / "again")
+    _refuses_untouched(again.path, database, folders, replace=True)  # same data, a different key
+
+
+def test_a_wrong_mark_is_refused(database: str, folders: backup.Folders, tmp_path: Path) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        mark = json.loads(handle.read())["mark"]
+    flipped = mark[:-1] + ("0" if mark[-1] != "0" else "1")  # one character
+    for name, wrong in (("one", flipped), ("empty", ""), ("number", 7)):
+        bad = _rewrite(made.path, tmp_path / f"{name}.tar.gz", manifest={"mark": wrong})
+        wipe(folders, database)
+        _refuses_untouched(bad, database, folders)
+
+
+def test_a_changed_member_with_a_fixed_up_manifest_needs_the_key(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Whole as far as the fingerprints go, but not what Enzo made: the mark covers the content."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    key = (folders.config / backup.KEY_FILE).read_bytes()
+    ours = _remarked(made.path, tmp_path / "ours.tar.gz", key, config__about_md=b"new")
+    theirs = _remarked(made.path, tmp_path / "theirs.tar.gz", b"\0" * 32, config__about_md=b"new")
+    wipe(folders, database)
+    _refuses_untouched(theirs, database, folders)
+    backup.restore(ours, database, folders, ports=[])  # the helper itself is sound
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_member_changed_and_its_fingerprint_fixed_without_the_key_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        manifest = json.loads(handle.read())
+    evil = b"Call me anything.\n"
+    manifest["files"]["config/about.md"] = {"sha256": sha256(evil).hexdigest(), "size": len(evil)}
+    forged = _rewrite(
+        made.path,
+        tmp_path / "forged.tar.gz",
+        change={"config/about.md": evil},
+        manifest={"files": manifest["files"]},  # the old mark stays
+    )
+    wipe(folders, database)
+    _refuses_untouched(forged, database, folders)
+
+
+def test_trust_still_runs_the_whole_archive_checks(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    added = _rewrite(made.path, tmp_path / "added.tar.gz", add={"config/about.md": b"hi"})
+    with pytest.raises(backup.BackupError, match="changed after it was made"):
+        backup.restore(added, database, folders, ports=[], trust=True)
+
+
+def test_the_command_refuses_a_foreign_backup_and_trust_restores_it(
+    database: str,
+    folders: backup.Folders,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database, keep_key=False)
+    monkeypatch.setattr(cli, "_backup_folders", lambda: folders)
+    monkeypatch.setattr(backup, "_gateway_ports", lambda: [])
+    assert cli.main(["restore", str(made.path)]) == 1
+    err = capsys.readouterr().err
+    assert "not made by Enzo on this computer" in err
+    assert "--trust" in err
+    assert chats(database) == []
+    assert cli.main(["restore", str(made.path), "--trust"]) == 0
+    assert chats(database) == ["Trip to Lisbon"]
