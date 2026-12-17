@@ -55,8 +55,10 @@ async def database(url: str) -> dict[str, object]:
 def memory_line() -> str:
     """What /memory says about search by meaning, once the index has looked at the database."""
     line = ""
+    headers = launcher.auth_headers(state_dir(), PORT)  # the gateway asks for its token (ADR 0097)
     for _ in range(40):
-        line = httpx2.get(f"{launcher.url_for(PORT)}/memory", timeout=5).json()["search"] or ""
+        reply = httpx2.get(f"{launcher.url_for(PORT)}/memory", headers=headers, timeout=5)
+        line = reply.raise_for_status().json()["search"] or ""
         if "getting ready" not in line:
             break
         time.sleep(0.5)

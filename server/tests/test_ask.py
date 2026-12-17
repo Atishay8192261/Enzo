@@ -316,7 +316,7 @@ def test_token_is_kept_local_when_listener_is_unverified(
 ) -> None:
     @contextlib.contextmanager
     def here(_dep: object = None) -> Iterator[launcher.Gateway]:
-        yield launcher.Gateway("http://127.0.0.1:60432", started=False)
+        yield launcher.Gateway("http://127.0.0.1:60432", started=False, token="t")
 
     checked: list[int] = []
 
@@ -355,7 +355,7 @@ async def test_the_command_prints_and_exits_as_scripts_expect(
         @contextlib.contextmanager
         def here(_dep: object = None) -> Iterator[launcher.Gateway]:
             print("Starting Enzo…")
-            yield launcher.Gateway(url, started=False)
+            yield launcher.Gateway(url, started=False, token=token)
 
         monkeypatch.setattr(cli, "_gateway", here)
         monkeypatch.setattr("sys.stdin", Piped(b"buy milk\n"))

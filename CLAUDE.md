@@ -875,6 +875,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Sign in to MCP servers (ADR 0098, Atishay 2026-12-17): `/connectors add <name> <url> --sign-in` (web "Sign in"):
   the SDK's OAuth provider, attempt like Google's (`/connectors/sign-in`, `/auth/mcp/`), tokens only in the vault entry
   `connector:<name>`; a refused refresh stops it with "sign in again", and `/connectors check` signs in again.
+- [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
+  (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
+  (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server`, tests: no token.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was

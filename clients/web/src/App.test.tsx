@@ -1280,6 +1280,14 @@ describe("App", () => {
     expect(stop).toHaveBeenCalledWith("c1");
   });
 
+  it("tells a browser that is not signed in to open Enzo with `enzo web` (ADR 0097)", async () => {
+    const refused = new GatewayError("/brains failed: HTTP 401: missing or wrong token", 401);
+    render(<App client={fakeClient({ brains: () => Promise.reject(refused) })} />);
+    expect(await screen.findByText(/Open Enzo from your terminal/)).toBeDefined();
+    expect(screen.getByText("enzo web")).toBeDefined();
+    expect(screen.queryByLabelText("Message")).toBeNull();
+  });
+
   it("says plainly when the gateway is down", async () => {
     render(
       <App client={fakeClient({ health: () => Promise.reject(new Error("ECONNREFUSED")) })} />,
