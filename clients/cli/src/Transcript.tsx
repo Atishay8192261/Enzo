@@ -17,9 +17,18 @@ import {
 } from "@enzo/chat";
 import type { DeliveredFile, Card as ReplyCard, Source, Used } from "@enzo/sdk";
 import type { SyntaxStyle } from "@opentui/core";
-import { useEffect, useState } from "react";
+import { useTerminalDimensions } from "@opentui/react";
+import { useContext, useEffect, useState } from "react";
 import type { Reply } from "./commands.ts";
 import { linksOutOfTables, urlsOnTheirOwnLines } from "./links.ts";
+import {
+  drawable,
+  type ImageProtocol,
+  ImagesContext,
+  imageRows,
+  imageSized,
+  placeholder,
+} from "./terminalImages.ts";
 import { COLOR, fg } from "./theme.ts";
 
 /** A command's output, kept in the chat under the command that made it (#36). */
@@ -97,8 +106,82 @@ function UserMessage({ item, details }: { item: ChatItem; details: boolean }) {
       flexShrink={0}
     >
       <text>{userText(item)}</text>
+      {item.images?.length ? <AttachedImages ids={item.images} /> : null}
     </box>
   );
+}
+
+/** The images a user message carries that this app attached: drawn where the terminal can, else
+ * a line naming the file. Images from an older chat are only the "[image]" in the words. */
+function AttachedImages({ ids }: { ids: string[] }) {
+  const { protocol, known } = useContext(ImagesContext);
+  return (
+    <>
+      {ids.map((id) => {
+        const image = known.get(id);
+        if (!image) return null;
+        const source = image.bytes ?? image.path;
+        if (protocol !== "off" && source) {
+          return <InlineImage key={id} source={source} protocol={protocol} label={image.path} />;
+        }
+        return image.path ? (
+          <text key={id} fg={COLOR.dim}>
+            {placeholder(image.path)}
+          </text>
+        ) : null;
+      })}
+    </>
+  );
+}
+
+/** An image the renderer draws in the transcript's own grid, as wide as fits and no taller than
+ * a screen's half. A file that cannot be read or decoded falls back to its placeholder. */
+function InlineImage({
+  source,
+  protocol,
+  label,
+}: {
+  source: string | Uint8Array;
+  protocol: Exclude<ImageProtocol, "off">;
+  label: string | undefined;
+}) {
+  const { width, height } = useTerminalDimensions();
+  const [rows, setRows] = useState(1);
+  const [failed, setFailed] = useState(false);
+  if (failed) return <text fg={COLOR.dim}>{placeholder(label)}</text>;
+  const columns = Math.max(4, Math.min(60, width - 10));
+  const cap = Math.max(1, Math.min(20, Math.floor(height / 2)));
+  return (
+    <box width={columns} height={rows} flexShrink={0}>
+      <image
+        source={source}
+        protocol={protocol}
+        fit="fit"
+        width={columns}
+        height={rows}
+        onLoad={(img) => setRows(imageRows(columns, img.width, img.height, cap))}
+        onError={() => setFailed(true)}
+      />
+    </box>
+  );
+}
+
+/** An image Enzo made, fetched from the Enzo folder when the terminal can draw it. */
+function MadeImage({ file }: { file: DeliveredFile }) {
+  const { protocol, load } = useContext(ImagesContext);
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  useEffect(() => {
+    let live = true;
+    load(file.path).then(
+      (b) => live && setBytes(b),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [load, file.path]);
+  if (protocol === "off" || !bytes) return null;
+  return <InlineImage source={bytes} protocol={protocol} label={file.location} />;
 }
 
 /** Enzo's words as formatted Markdown, then the facts behind them on one dim line (#36, #49). */
@@ -222,6 +305,7 @@ function UsedLines({ used, listed }: { used: Used; listed: boolean }) {
 }
 
 function FileLines({ files }: { files: DeliveredFile[] }) {
+  const { protocol } = useContext(ImagesContext);
   return (
     <box flexDirection="column" flexShrink={0} marginTop={1}>
       {files.map((f) => (
@@ -232,6 +316,9 @@ function FileLines({ files }: { files: DeliveredFile[] }) {
             <span fg={COLOR.dim}> · {fileSize(f.bytes)}</span>
           </text>
           <text fg={COLOR.dim}>{`  ${f.location}`}</text>
+          {protocol !== "off" && drawable(f.media_type) && imageSized(f.bytes) ? (
+            <MadeImage file={f} />
+          ) : null}
         </box>
       ))}
     </box>
