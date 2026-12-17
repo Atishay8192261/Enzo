@@ -1,4 +1,4 @@
-import type { FeedItem, Home, HomeHappened, Idea, Panel } from "@enzo/sdk";
+import type { FeedItem, Home, HomeHappened, HomeSuggestion, Idea, Panel } from "@enzo/sdk";
 import { fireEvent, screen, within } from "@testing-library/react";
 
 /** `GET /home` with nothing to show: every band is empty, so none is drawn. */
@@ -110,7 +110,21 @@ export const panelOf = (key: string, title: string, some: Partial<Panel> = {}): 
 
 /** Home with the Ideas panel, and Enzo's suggestions above it. */
 export const ideasHome = (suggestions: Idea[] = []): Home =>
-  homeOf({ panels: [panelOf("ideas", "Ideas")], suggestions });
+  homeOf({
+    panels: [panelOf("ideas", "Ideas")],
+    suggestions: suggestions.map((i) => suggestionOf(i)),
+  });
+
+/** An idea as Home sends it: a plain one, with no pattern. */
+export const suggestionOf = (idea: Idea, some: Partial<HomeSuggestion> = {}): HomeSuggestion => ({
+  ...idea,
+  kind: "idea",
+  ask: null,
+  routine: null,
+  parts: [],
+  schedule_text: null,
+  ...some,
+});
 
 /** A feed item as Home's Happened band holds it. */
 export const happened = (item: FeedItem, n = 0): HomeHappened => ({

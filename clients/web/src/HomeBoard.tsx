@@ -10,15 +10,27 @@ import {
   type RunningClient,
 } from "@enzo/chat";
 import type {
+  Automation,
   GatewayClient,
   Home,
+  HomeConnect,
+  HomeDeadline,
   HomeHappened,
   HomeNeed,
   HomeOpens,
+  HomeSuggestion,
   Idea,
   Panel,
 } from "@enzo/sdk";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type HTMLAttributes,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { SessionApprovals } from "./Approval.tsx";
 import { ago } from "./Feed.tsx";
 import { Goals } from "./Goals.tsx";
@@ -27,11 +39,14 @@ import { Library } from "./Library.tsx";
 import { Markdown, safeUrl } from "./Markdown.tsx";
 import { type PanelActions, PanelCard } from "./Panel.tsx";
 import { RunningNow } from "./Running.tsx";
+import { LONG_PRESS_MS, type MenuTarget } from "./Thread.tsx";
 
 export type HomeBoardClient = Pick<
   GatewayClient,
   | "home"
   | "dismissHappened"
+  | "dismissConnect"
+  | "cancelWatch"
   | "hidePanel"
   | "showPanel"
   | "refreshPanel"
@@ -51,6 +66,8 @@ export type HomeBoardClient = Pick<
 export const HOME_EVERY_MS = 1000;
 /** How long Home stays on screen before what it shows counts as seen. */
 export const SEEN_AFTER_MS = 500;
+/** How long a card shows Done after the turn it started has ended (ADR 0102 #4). */
+export const DONE_MS = 30_000;
 
 /** The example panels on the New panel card: the keycap word, and what it asks for. */
 const EXAMPLES = [
@@ -77,7 +94,41 @@ const VERB: Record<HomeNeed["kind"], string> = {
   drafts: "Review",
   watch: "Open",
   panel: "Preview",
+  deadline: "Open",
 };
+
+/** The words on a deadline card for each kind of mail. */
+const KIND_WORD: Record<HomeDeadline["kind"], string> = {
+  bill: "Bill",
+  renewal: "Renewal",
+  travel: "Travel",
+  invite: "Invitation",
+  delivery: "Delivery",
+};
+
+/** Only a Gmail address opens from a card: the address came from outside. */
+const gmailUrl = (url: string): string => {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.origin === "https://mail.google.com" ? u.href : "";
+  } catch {
+    return "";
+  }
+};
+
+/** A card's state while a chat turn it started runs, then for a while after (ADR 0102 #4). */
+type CardState = { phase: "working" | "done"; ran: boolean };
+
+/** What a card needs to open the Copy/Reply menu on right-click or long press. */
+type CardMenu = Pick<
+  HTMLAttributes<HTMLElement>,
+  | "onContextMenu"
+  | "onKeyDown"
+  | "onPointerDown"
+  | "onPointerUp"
+  | "onPointerMove"
+  | "onPointerCancel"
+>;
 
 /**
  * Home (ADR 0101): one request, `GET /home`, drawn as bands of cards. It reads again on what
@@ -99,6 +150,9 @@ export function HomeBoard({
   onStartIdea,
   onIdeasChange,
   onMakePanel,
+  busy,
+  onSend,
+  onMenu,
 }: {
   client: HomeBoardClient;
   /** The open chat, whose "approved for this session" list Home keeps (see `SessionApprovals`). */
@@ -120,6 +174,12 @@ export function HomeBoard({
   onIdeasChange: () => void;
   /** Sends "Make a panel: …" to Chat. */
   onMakePanel: (words: string) => void;
+  /** A turn is running in the chat (the app's busy flag). */
+  busy: boolean;
+  /** Sends words to the main chat as a message. */
+  onSend: (text: string) => void;
+  /** Opens Copy and Reply on a card. */
+  onMenu: (target: MenuTarget) => void;
 }) {
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +191,20 @@ export function HomeBoard({
   // the gateway stop listing it, and a card must not vanish under the user's eyes.
   const shown = useRef(new Map<string, HomeHappened>());
   const gone = useRef(new Set<string>());
+  // Cards whose action started a chat turn: working while it runs, Done for 30 seconds after.
+  const [states, setStates] = useState<Record<string, CardState>>({});
+  const live = useRef<Record<string, CardState>>({});
+  const after = useRef(new Map<string, () => void>());
+  const clocks = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const [away, setAway] = useState<ReadonlySet<string>>(new Set());
+  const press = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const put = useCallback((key: string, state: CardState | null) => {
+    const next = { ...live.current };
+    if (state) next[key] = state;
+    else delete next[key];
+    live.current = next;
+    setStates(next);
+  }, []);
 
   const read = useCallback(() => {
     last.current = Date.now();
@@ -168,8 +242,30 @@ export function HomeBoard({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the redraw signal
   useEffect(request, [request, refresh]);
+  // A turn began and ended: the cards that started it are Done, then go after a while.
+  useEffect(() => {
+    for (const [key, card] of Object.entries(live.current)) {
+      if (card.phase !== "working") continue;
+      if (busy) {
+        if (!card.ran) put(key, { ...card, ran: true });
+      } else if (card.ran) {
+        put(key, { phase: "done", ran: true });
+        after.current.get(key)?.();
+        after.current.delete(key);
+        const clock = setTimeout(() => {
+          clocks.current.delete(clock);
+          put(key, null);
+          setAway((all) => new Set(all).add(key));
+          request();
+        }, DONE_MS);
+        clocks.current.add(clock);
+      }
+    }
+  }, [busy, put, request]);
   useEffect(
     () => () => {
+      for (const clock of clocks.current) clearTimeout(clock);
+      if (press.current) clearTimeout(press.current);
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       reading.current++;
@@ -244,7 +340,80 @@ export function HomeBoard({
     }
   };
 
+  /** Sends a card's words to the chat; the card works until that turn ends. */
+  const start = (key: string, text: string, then?: () => void) => {
+    put(key, { phase: "working", ran: busy });
+    if (then) after.current.set(key, then);
+    onSend(text);
+  };
+
+  const dismissDeadline = async (d: HomeDeadline) => {
+    const before = home;
+    setHome({ ...home, needs_you: home.needs_you.filter((n) => n.deadline?.key !== d.key) });
+    try {
+      await client.dismissHappened(d.key);
+      setNote(null);
+    } catch (e: unknown) {
+      setHome(before);
+      setNote(`Couldn't dismiss it: ${why(e)}`);
+    }
+  };
+
+  const dismissConnect = async (c: HomeConnect) => {
+    const before = home;
+    if (home.setup)
+      setHome({
+        ...home,
+        setup: {
+          ...home.setup,
+          connect: home.setup.connect.filter((x) => x.service !== c.service),
+        },
+      });
+    try {
+      await client.dismissConnect(c.service);
+      setNote(null);
+    } catch (e: unknown) {
+      setHome(before);
+      setNote(`Couldn't dismiss it: ${why(e)}`);
+    }
+  };
+
+  const openMenu = (el: HTMLElement, text: string) => {
+    const r = el.getBoundingClientRect();
+    if (!text.trim()) return;
+    onMenu({
+      text,
+      side: "left",
+      node: <p className="card-quote">{text}</p>,
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+    });
+  };
+  /** Right-click, long press or the menu key on a card: Copy and Reply with its words. */
+  const menu = (text?: string): CardMenu => ({
+    onContextMenu: (e) => {
+      if ((e.target as HTMLElement).closest("input, textarea")) return;
+      e.preventDefault();
+      openMenu(e.currentTarget, text ?? e.currentTarget.textContent ?? "");
+    },
+    onKeyDown: (e) => {
+      if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+      e.preventDefault();
+      openMenu(e.currentTarget, text ?? e.currentTarget.textContent ?? "");
+    },
+    onPointerDown: (e) => {
+      if (e.pointerType !== "touch") return;
+      const el = e.currentTarget;
+      if (press.current) clearTimeout(press.current);
+      press.current = setTimeout(() => openMenu(el, text ?? el.textContent ?? ""), LONG_PRESS_MS);
+    },
+    onPointerUp: () => press.current && clearTimeout(press.current),
+    onPointerMove: () => press.current && clearTimeout(press.current),
+    onPointerCancel: () => press.current && clearTimeout(press.current),
+  });
+
   const setup = home.setup;
+  const first = setup?.step && setup.text ? setup : null;
+  const connect = setup?.connect ?? [];
   return (
     <>
       {error && (
@@ -257,39 +426,72 @@ export function HomeBoard({
           {note}
         </p>
       )}
-      {setup && (
+      {(first || connect.length > 0) && (
         <Band label="Set up">
-          <section className="hcard setup" aria-label="Enzo can do more">
-            <h2 className="display">Enzo can do more</h2>
-            <p>{setup.text}</p>
-            <button
-              type="button"
-              className="wide-cell"
-              onClick={() => onOpenSettings(setup.step === "model" ? "Accounts" : "Connections")}
-            >
-              {setup.step === "model" ? "Connect a model account" : "Connect Google"}
-            </button>
-          </section>
+          {first && (
+            <section className="hcard setup" aria-label="Enzo can do more" {...menu()}>
+              <h2 className="display">Enzo can do more</h2>
+              <p>{first.text}</p>
+              <button
+                type="button"
+                className="wide-cell"
+                onClick={() => onOpenSettings(first.step === "model" ? "Accounts" : "Connections")}
+              >
+                {first.step === "model" ? "Connect a model account" : "Connect Google"}
+              </button>
+            </section>
+          )}
+          {connect.map((c) => (
+            <ConnectCard
+              key={c.service}
+              connect={c}
+              menu={menu(c.text)}
+              onConnect={() =>
+                onOpenSettings(c.settings_section === "accounts" ? "Accounts" : "Connections")
+              }
+              onDismiss={() => void dismissConnect(c)}
+            />
+          ))}
         </Band>
       )}
       <SessionApprovals client={client} chat={chat} version={version} />
       {home.needs_you.length > 0 && (
         <Band label="Needs you">
-          {home.needs_you.map((need, i) => (
-            <NeedCard
-              // biome-ignore lint/suspicious/noArrayIndexKey: a card has no id; the band is read whole
-              key={i}
-              need={need}
-              onOpen={() =>
-                need.opens.kind === "watch" ? onWrite(need.text) : onOpenNeed(need.opens)
-              }
-            />
-          ))}
+          {home.needs_you.map((need, i) =>
+            need.kind === "deadline" && need.deadline ? (
+              !away.has(`deadline:${need.deadline.key}`) && (
+                <DeadlineCard
+                  key={need.deadline.key}
+                  deadline={need.deadline}
+                  state={states[`deadline:${need.deadline.key}`]}
+                  menu={menu(`${need.deadline.subject}, from ${need.deadline.sender}`)}
+                  onRemind={(d) =>
+                    start(`deadline:${d.key}`, `Remind me about ${d.subject} from ${d.sender}`)
+                  }
+                  onDismiss={(d) => void dismissDeadline(d)}
+                />
+              )
+            ) : (
+              <NeedCard
+                // biome-ignore lint/suspicious/noArrayIndexKey: a card has no id; the band is read whole
+                key={i}
+                need={need}
+                menu={menu(need.text)}
+                onOpen={() =>
+                  need.opens.kind === "watch" ? onWrite(need.text) : onOpenNeed(need.opens)
+                }
+              />
+            ),
+          )}
         </Band>
       )}
       {home.today && (
         <Band label="Today">
-          <section className="hcard today" aria-label="Your brief">
+          <section
+            className="hcard today"
+            aria-label="Your brief"
+            {...menu(`${home.today.headline}\n\n${briefBody(home.today)}`)}
+          >
             <h3 className="lead">
               <TodayLine text={home.today.headline} />
             </h3>
@@ -303,6 +505,7 @@ export function HomeBoard({
             <HappenedCard
               key={item.key}
               item={item}
+              menu={menu(feedText(item))}
               onOpen={() =>
                 onOpenChat(
                   item.needs_you ? (item.chat_id ?? item.conversation_id) : item.conversation_id,
@@ -315,28 +518,47 @@ export function HomeBoard({
       )}
       {home.suggestions.length > 0 && (
         <Band label="Suggestions">
-          {home.suggestions.map((idea) => (
-            <SuggestionCard
-              key={idea.id}
-              idea={idea}
-              client={client}
-              onStart={onStartIdea}
-              onChange={() => {
-                onIdeasChange();
-                request();
-              }}
-            />
-          ))}
+          {home.suggestions
+            .filter((idea) => !away.has(`idea:${idea.id}`))
+            .map((idea) => (
+              <SuggestionCard
+                key={idea.id}
+                idea={idea}
+                client={client}
+                state={states[`idea:${idea.id}`]}
+                menu={menu(
+                  idea.kind === "pattern" ? idea.parts.map((p) => p.text).join("") : idea.text,
+                )}
+                onSend={(text) =>
+                  start(`idea:${idea.id}`, text, () => {
+                    client.closeIdea(idea.id, "started").then(onIdeasChange, () => {});
+                  })
+                }
+                onStart={onStartIdea}
+                onChange={() => {
+                  onIdeasChange();
+                  request();
+                }}
+              />
+            ))}
         </Band>
       )}
       <Band label="Panels">
         {builtIns.map((panel) => (
           <PanelCard
             key={panel.key}
-            panel={panel}
+            panel={
+              panel.key === "automations" && panel.items?.length ? { ...panel, blocks: [] } : panel
+            }
             actions={panelActions(panel)}
-            empty={BUILT_IN_EMPTY[panel.key]}
+            empty={
+              panel.key === "automations" && panel.items?.length ? null : BUILT_IN_EMPTY[panel.key]
+            }
+            menu={menu()}
           >
+            {panel.key === "automations" && (
+              <AutomationRows client={client} items={panel.items ?? []} onChange={request} />
+            )}
             {panel.key === "goals" && <GoalsMore client={client} />}
             {panel.key === "ideas" && (
               <OwnIdeas
@@ -358,6 +580,7 @@ export function HomeBoard({
             panel={panel}
             actions={panelActions(panel)}
             empty={panel.refreshing ? <p className="pb shimmer">Filling it in…</p> : undefined}
+            menu={menu()}
           />
         ))}
         {hidden.length > 0 && (
@@ -395,6 +618,11 @@ const BUILT_IN_EMPTY: Record<string, ReactNode> = {
   ),
   saved: <p className="pb pb-empty">Nothing saved yet. Files Enzo makes for you land here.</p>,
   ideas: null,
+  automations: (
+    <p className="pb pb-empty">
+      Nothing runs on its own yet. Ask for one, like “every Friday, remind me to file hours”.
+    </p>
+  ),
 };
 
 /** The brief's headline in two tones: the day in bright words, the counts dimmer. */
@@ -408,7 +636,7 @@ function TodayLine({ text }: { text: string }) {
   );
 }
 
-function NeedCard({ need, onOpen }: { need: HomeNeed; onOpen: () => void }) {
+function NeedCard({ need, menu, onOpen }: { need: HomeNeed; menu: CardMenu; onOpen: () => void }) {
   const inside = (
     <>
       <span className="keycap">{VERB[need.kind]}</span> <span className="text">{need.text}</span>
@@ -416,7 +644,7 @@ function NeedCard({ need, onOpen }: { need: HomeNeed; onOpen: () => void }) {
   );
   const url = need.opens.kind === "url" && need.opens.url ? safeUrl(need.opens.url) : "";
   return (
-    <section className="hcard action">
+    <section className="hcard action" {...menu}>
       {need.opens.kind === "url" ? (
         url ? (
           <a className="action-card" href={url} target="_blank" rel="noopener noreferrer">
@@ -436,16 +664,18 @@ function NeedCard({ need, onOpen }: { need: HomeNeed; onOpen: () => void }) {
 
 function HappenedCard({
   item,
+  menu,
   onOpen,
   onDismiss,
 }: {
   item: HomeHappened;
+  menu: CardMenu;
   onOpen: () => void;
   onDismiss: () => void;
 }) {
   const said = feedText(item);
   return (
-    <section className="hcard happened">
+    <section className="hcard happened" {...menu}>
       <button type="button" className="open" onClick={onOpen}>
         {item.running ? (
           <span className="state shimmer" role="status">
@@ -476,14 +706,35 @@ function HappenedCard({
   );
 }
 
+/** The last part of a card: Done with a check, or the shimmer line while its turn runs. */
+function Doing({ state }: { state: CardState | undefined }) {
+  if (state?.phase === "done")
+    return (
+      <p className="done" role="status">
+        <span className="check" aria-hidden="true">
+          ✓
+        </span>{" "}
+        Done
+      </p>
+    );
+  return null;
+}
+
 function SuggestionCard({
   idea,
   client,
+  state,
+  menu,
+  onSend,
   onStart,
   onChange,
 }: {
-  idea: Idea;
+  idea: HomeSuggestion;
   client: IdeasClient;
+  state: CardState | undefined;
+  menu: CardMenu;
+  /** Sends words to the chat; this card works until that turn ends. */
+  onSend: (text: string) => void;
   onStart: (text: string) => Promise<boolean>;
   onChange: () => void;
 }) {
@@ -501,30 +752,250 @@ function SuggestionCard({
       setError(`Couldn't change it: ${why(e)}`);
     }
   };
+  const pattern = idea.kind === "pattern";
+  const working = state?.phase === "working";
+  const every = idea.routine?.weekday ? `Every ${idea.routine.weekday}` : "Every day";
   return (
-    <section className="hcard suggestion" aria-label={idea.text}>
-      <p className="idea-text">{idea.text}</p>
-      {idea.why && <p className="muted">{idea.why}</p>}
+    <section className="hcard suggestion" aria-label={idea.text} {...menu}>
+      {pattern ? (
+        <p className={working ? "idea-text shimmer" : "idea-text"}>
+          {idea.parts.map((part, i) =>
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
+            part.strong ? <b key={i}>{part.text}</b> : <span key={i}>{part.text}</span>,
+          )}
+        </p>
+      ) : (
+        <>
+          <p className="idea-text">{idea.text}</p>
+          {idea.why && <p className="muted">{idea.why}</p>}
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
-      <div className="buttons">
-        <button
-          type="button"
-          className="keycap"
-          aria-label={`Try: ${idea.text}`}
-          onClick={() => void close("started")}
-        >
-          Try
-        </button>
-        <button
-          type="button"
-          className="ghost"
-          aria-label={`Dismiss: ${idea.text}`}
-          onClick={() => void close("dismissed")}
-        >
-          Dismiss
-        </button>
-      </div>
+      {state?.phase === "done" ? (
+        <Doing state={state} />
+      ) : (
+        <div className="buttons">
+          {pattern && idea.routine ? (
+            <>
+              {idea.schedule_text && (
+                <button
+                  type="button"
+                  className="keycap"
+                  disabled={working}
+                  onClick={() => onSend(idea.schedule_text as string)}
+                >
+                  {every}
+                </button>
+              )}
+              <button
+                type="button"
+                className="keycap"
+                disabled={working}
+                onClick={() => onSend(idea.text)}
+              >
+                Playbook
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="keycap"
+              aria-label={`Try: ${idea.text}`}
+              onClick={() => void close("started")}
+            >
+              Try
+            </button>
+          )}
+          <button
+            type="button"
+            className="ghost"
+            aria-label={`Dismiss: ${idea.text}`}
+            disabled={working}
+            onClick={() => void close("dismissed")}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </section>
+  );
+}
+
+/** Words with the given pieces drawn bright and the rest dimmer. */
+function Emphasis({ text, words }: { text: string; words: string[] }) {
+  const found = words.filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (found.length === 0) return <>{text}</>;
+  return (
+    <>
+      {text.split(new RegExp(`(${found.join("|")})`)).map((part, i) =>
+        // Odd places are what matched.
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+        i % 2 === 1 ? <b key={i}>{part}</b> : <span key={i}>{part}</span>,
+      )}
+    </>
+  );
+}
+
+function ConnectCard({
+  connect,
+  menu,
+  onConnect,
+  onDismiss,
+}: {
+  connect: HomeConnect;
+  menu: CardMenu;
+  onConnect: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <section className="hcard connect" aria-label={`Connect ${connect.label}`} {...menu}>
+      <p className="text">
+        <Emphasis text={connect.text} words={[connect.label, connect.reason]} />
+      </p>
+      <button type="button" className="keycap" onClick={onConnect}>
+        Connect
+      </button>
+      <button
+        type="button"
+        className="x"
+        aria-label={`Dismiss: connect ${connect.label}`}
+        onClick={onDismiss}
+      >
+        ×
+      </button>
+    </section>
+  );
+}
+
+/** Mail with a date to act on. Its sender and subject are outside text: drawn as text only. */
+function DeadlineCard({
+  deadline,
+  state,
+  menu,
+  onRemind,
+  onDismiss,
+}: {
+  deadline: HomeDeadline;
+  state: CardState | undefined;
+  menu: CardMenu;
+  onRemind: (d: HomeDeadline) => void;
+  onDismiss: (d: HomeDeadline) => void;
+}) {
+  const url = gmailUrl(deadline.gmail_url);
+  const working = state?.phase === "working";
+  return (
+    <section
+      className="hcard deadline"
+      aria-label={`${KIND_WORD[deadline.kind]}: ${deadline.subject}`}
+      {...menu}
+    >
+      <p className={working ? "subject shimmer" : "subject"}>{deadline.subject}</p>
+      <small className="from">
+        <span className="kind">{KIND_WORD[deadline.kind]}</span> · {deadline.sender}
+        {deadline.at && ` · ${ago(deadline.at)}`}
+      </small>
+      {state?.phase === "done" ? (
+        <Doing state={state} />
+      ) : (
+        <div className="buttons">
+          <button
+            type="button"
+            className="keycap"
+            disabled={working}
+            onClick={() => onRemind(deadline)}
+          >
+            Remind me
+          </button>
+          {url ? (
+            <a className="keycap" href={url} target="_blank" rel="noopener noreferrer">
+              Open
+            </a>
+          ) : (
+            <span className="keycap" aria-disabled="true">
+              Open
+            </span>
+          )}
+          <button
+            type="button"
+            className="x"
+            aria-label={`Dismiss: ${deadline.subject}`}
+            disabled={working}
+            onClick={() => onDismiss(deadline)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The Automations panel: what runs on its own, each with when it runs next and Cancel (asks first). */
+function AutomationRows({
+  client,
+  items,
+  onChange,
+}: {
+  client: Pick<GatewayClient, "cancelScheduled" | "cancelWatch" | "deletePanel">;
+  items: Automation[];
+  onChange: () => void;
+}) {
+  const [asking, setAsking] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState<ReadonlySet<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  const idOf = (a: Automation) => `${a.kind}:${a.id}`;
+  const cancel = async (a: Automation) => {
+    setAsking(null);
+    try {
+      if (a.kind === "watch") await client.cancelWatch(a.id);
+      else if (a.kind === "panel") await client.deletePanel(a.id);
+      else await client.cancelScheduled(a.id);
+      setError(null);
+      setCancelled((all) => new Set(all).add(idOf(a)));
+      onChange();
+    } catch (e: unknown) {
+      setError(`Couldn't cancel it: ${why(e)}`);
+    }
+  };
+  const rows = items.filter((a) => !cancelled.has(idOf(a)));
+  return (
+    <>
+      {rows.length > 0 && (
+        <ul className="pb pb-list autos">
+          {rows.map((a) => (
+            <li key={idOf(a)}>
+              <span className="text">
+                <span className="title">{a.text}</span>
+                {a.next && <span className="detail">{a.next}</span>}
+              </span>
+              {asking === idOf(a) ? (
+                <span className="row-actions" role="alertdialog" aria-label="Cancel this?">
+                  <span>Cancel this?</span>
+                  <button type="button" className="link" onClick={() => void cancel(a)}>
+                    Yes
+                  </button>
+                  <button type="button" className="link" onClick={() => setAsking(null)}>
+                    No
+                  </button>
+                </span>
+              ) : (
+                <span className="row-actions">
+                  <button
+                    type="button"
+                    className="link"
+                    aria-label={`Cancel: ${a.text}`}
+                    onClick={() => setAsking(idOf(a))}
+                  >
+                    Cancel
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 

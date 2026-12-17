@@ -1,5 +1,5 @@
 import type { Panel, PanelBlock } from "@enzo/sdk";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type HTMLAttributes, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 /**
  * Panels (ADR 0101): cards drawn from data, never code. Every string is text (React escapes it);
@@ -368,6 +368,7 @@ export function PanelCard({
   actions,
   preview = false,
   empty,
+  menu,
   children,
 }: {
   panel: Panel;
@@ -375,6 +376,8 @@ export function PanelCard({
   preview?: boolean;
   /** Said when there is nothing to draw yet. */
   empty?: ReactNode;
+  /** Right-click and long-press handlers: Copy and Reply. */
+  menu?: HTMLAttributes<HTMLElement>;
   /** Under the blocks: what only one panel has (the idea box, Add). */
   children?: ReactNode;
 }) {
@@ -384,6 +387,7 @@ export function PanelCard({
     <section
       className={preview ? "hcard bpanel panel-preview" : "hcard bpanel"}
       aria-label={panel.title}
+      {...menu}
     >
       <header>
         <PanelIcon name={panel.icon} />

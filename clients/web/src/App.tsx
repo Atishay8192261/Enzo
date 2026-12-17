@@ -835,6 +835,7 @@ export function App({
   }, [text, inChat, onHomePage, roomy]);
   const reply = replyTo?.chat === here ? replyTo.text : null;
   const replyWith = (words: string) => {
+    if (onHomePage) go(placeOf(here)); // a card on Home: the chat shows, with the quote
     setReplyTo({ chat: here, text: words });
     setMenu(null);
     setReader(null);
@@ -968,6 +969,9 @@ export function App({
       }}
       onIdeasChange={() => setDeskRead((n) => n + 1)}
       onMakePanel={(words) => setMaking(`Make a panel: ${words}`)}
+      busy={busy}
+      onSend={setMaking}
+      onMenu={setMenu}
     />
   );
   /** What each part of Settings holds, one glass group per part. */

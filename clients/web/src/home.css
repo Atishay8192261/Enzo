@@ -502,3 +502,92 @@ button.wide-cell {
 .preview-foot .added {
   color: var(--good);
 }
+
+/* ADR 0102: pattern, connection and deadline cards; automations; the menu's lifted card */
+.hcard.connect b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.hcard.suggestion .idea-text:not(.shimmer) span {
+  color: var(--ink-3);
+}
+.hcard.suggestion .idea-text b {
+  font-weight: 500;
+}
+.hcard.suggestion .idea-text:not(.shimmer) b {
+  color: var(--ink);
+}
+.hcard.connect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hcard.connect .text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-3);
+}
+.hcard.connect .x,
+.hcard.deadline .x {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 1;
+}
+.hcard.connect .x:hover,
+.hcard.deadline .x:hover:not(:disabled) {
+  background: var(--cell);
+  color: var(--ink);
+}
+.hcard.deadline .subject {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.hcard.deadline .from {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.hcard.deadline .from .kind {
+  color: var(--ink-2);
+}
+.hcard.deadline .buttons a.keycap,
+.hcard.deadline .buttons span.keycap {
+  text-decoration: none;
+}
+.hcard.deadline .buttons span.keycap {
+  opacity: 0.5;
+}
+.hcard .done {
+  margin-top: 12px;
+  color: var(--ink-2);
+}
+.hcard .done .check {
+  color: var(--good);
+}
+.hcard button:disabled {
+  opacity: 0.5;
+}
+.autos .row-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.card-quote {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}

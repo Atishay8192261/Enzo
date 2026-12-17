@@ -1,9 +1,18 @@
-import type { Home, HomeHappened, HomeNeed, Panel, PanelBlock } from "@enzo/sdk";
+import type {
+  Automation,
+  Home,
+  HomeDeadline,
+  HomeHappened,
+  HomeNeed,
+  HomeSuggestion,
+  Panel,
+  PanelBlock,
+} from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
+import { DONE_MS, HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
 import { PanelPreview, type PreviewClient, readPreview, refreshWords } from "./PanelPreview.tsx";
-import { homeOf, panelOf } from "./places.testing.ts";
+import { homeOf, panelOf, suggestionOf } from "./places.testing.ts";
 
 afterEach(cleanup);
 
@@ -39,6 +48,8 @@ function fake(home: Home, more: Partial<HomeBoardClient> = {}): HomeBoardClient 
   return {
     home: vi.fn(async () => home),
     dismissHappened: vi.fn(async () => {}),
+    dismissConnect: vi.fn(async () => {}),
+    cancelWatch: vi.fn(async () => {}),
     hidePanel: vi.fn(async () => {}),
     showPanel: vi.fn(async () => {}),
     refreshPanel: vi.fn(async () => ({}) as Panel),
@@ -84,6 +95,9 @@ function board(client: HomeBoardClient, props: Partial<Parameters<typeof HomeBoa
       onStartIdea={async () => true}
       onIdeasChange={() => {}}
       onMakePanel={() => {}}
+      busy={false}
+      onSend={() => {}}
+      onMenu={() => {}}
       {...props}
     />,
   );
@@ -110,7 +124,7 @@ const need = (
 describe("Home's bands (ADR 0101)", () => {
   it("draws the bands in order and leaves out each one that is empty", async () => {
     const full = homeOf({
-      setup: { step: "model", text: "Connect a model account." },
+      setup: { step: "model", text: "Connect a model account.", connect: [] },
       needs_you: [
         need("approval", "Send the email?", { conversation_id: "c1", approval_id: "a1" }),
       ],
@@ -120,7 +134,7 @@ describe("Home's bands (ADR 0101)", () => {
       },
       happened: [happened("a")],
       suggestions: [
-        {
+        suggestionOf({
           id: 5,
           text: "Plan the trip",
           why: "You asked 3 times.",
@@ -129,7 +143,7 @@ describe("Home's bands (ADR 0101)", () => {
           created_at: "2026-12-01T00:00:00Z",
           closed_at: null,
           conversation_id: null,
-        },
+        }),
       ],
       panels: [panelOf("goals", "Goals")],
     });
@@ -148,7 +162,7 @@ describe("Home's bands (ADR 0101)", () => {
       "New panel",
     ]);
     cleanup();
-    board(fake(homeOf({ setup: { step: "google", text: "Connect Google." } })));
+    board(fake(homeOf({ setup: { step: "google", text: "Connect Google.", connect: [] } })));
     await screen.findByRole("region", { name: "Set up" });
     for (const gone of ["Needs you", "Today", "Happened", "Suggestions"])
       expect(screen.queryByRole("region", { name: gone })).toBeNull();
@@ -157,7 +171,9 @@ describe("Home's bands (ADR 0101)", () => {
 
   it("opens the setup step in Settings", async () => {
     const onOpenSettings = vi.fn();
-    board(fake(homeOf({ setup: { step: "google", text: "Connect Google." } })), { onOpenSettings });
+    board(fake(homeOf({ setup: { step: "google", text: "Connect Google.", connect: [] } })), {
+      onOpenSettings,
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
     expect(onOpenSettings).toHaveBeenCalledWith("Connections");
   });
@@ -256,6 +272,9 @@ describe("Home's bands (ADR 0101)", () => {
         onStartIdea={async () => true}
         onIdeasChange={() => {}}
         onMakePanel={() => {}}
+        busy={false}
+        onSend={() => {}}
+        onMenu={() => {}}
       />,
     );
     await waitFor(() => expect(client.home).toHaveBeenCalledTimes(2), { timeout: 3000 });
@@ -286,6 +305,9 @@ describe("Home's bands (ADR 0101)", () => {
           onStartIdea={async () => true}
           onIdeasChange={() => {}}
           onMakePanel={() => {}}
+          busy={false}
+          onSend={() => {}}
+          onMenu={() => {}}
         />,
       );
     await waitFor(() => expect(client.home).toHaveBeenCalledTimes(2), { timeout: 3000 });
@@ -306,7 +328,7 @@ describe("Home's bands (ADR 0101)", () => {
     };
     const closeIdea = vi.fn(async () => idea);
     const onStartIdea = vi.fn(async () => true);
-    board(fake(homeOf({ suggestions: [idea] }), { closeIdea }), { onStartIdea });
+    board(fake(homeOf({ suggestions: [suggestionOf(idea)] }), { closeIdea }), { onStartIdea });
     const card = await screen.findByRole("region", { name: "Plan the trip" });
     expect(card.textContent).toContain("You asked 3 times.");
     fireEvent.click(within(card).getByRole("button", { name: "Try: Plan the trip" }));
@@ -314,6 +336,240 @@ describe("Home's bands (ADR 0101)", () => {
     expect(onStartIdea).toHaveBeenCalledWith("Plan the trip");
     fireEvent.click(within(card).getByRole("button", { name: "Dismiss: Plan the trip" }));
     await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(5, "dismissed"));
+  });
+});
+
+const pattern = (some: Partial<HomeSuggestion> = {}): HomeSuggestion =>
+  suggestionOf(
+    {
+      id: 8,
+      text: "Make a playbook for “the weekly sales numbers”",
+      why: null,
+      source: "enzo",
+      status: "open",
+      created_at: "2026-12-01T00:00:00Z",
+      closed_at: null,
+      conversation_id: null,
+    },
+    {
+      kind: "pattern",
+      ask: "the weekly sales numbers",
+      routine: { weekday: "Monday", time: null },
+      parts: [
+        { text: "You ask for ", strong: false },
+        { text: "the weekly sales numbers", strong: true },
+        { text: " on ", strong: false },
+        { text: "Mondays", strong: true },
+      ],
+      schedule_text: "Every Monday at 09:00: the weekly sales numbers",
+      ...some,
+    },
+  );
+
+const deadline = (some: Partial<HomeDeadline> = {}): HomeNeed => {
+  const d: HomeDeadline = {
+    key: "deadline:t1",
+    kind: "bill",
+    sender: "Power Co",
+    subject: "Your invoice is due Jan 5",
+    at: new Date().toISOString(),
+    gmail_url: "https://mail.google.com/mail/u/0/#inbox/abc",
+    ...some,
+  };
+  return {
+    ...need("deadline", d.subject, { kind: "url", url: d.gmail_url }),
+    kind: "deadline",
+    deadline: d,
+  };
+};
+
+describe("Home cards that come to you (ADR 0102)", () => {
+  it("draws a pattern in two tones and sends its schedule words", async () => {
+    const onSend = vi.fn();
+    board(fake(homeOf({ suggestions: [pattern()] })), { onSend });
+    const card = await screen.findByRole("region", { name: /weekly sales/ });
+    expect(within(card).getByText("Mondays").tagName).toBe("B");
+    expect(within(card).getByText("You ask for").tagName).toBe("SPAN");
+    fireEvent.click(within(card).getByRole("button", { name: "Every Monday" }));
+    expect(onSend).toHaveBeenCalledWith("Every Monday at 09:00: the weekly sales numbers");
+    expect(within(card).getByRole("button", { name: "Playbook" })).toHaveProperty("disabled", true);
+  });
+
+  it("offers Playbook with the idea's own words, and Try when there is no routine", async () => {
+    const onSend = vi.fn();
+    board(
+      fake(
+        homeOf({
+          suggestions: [
+            pattern(),
+            pattern({ id: 9, ask: "x", routine: null, schedule_text: null, text: "Plain" }),
+          ],
+        }),
+      ),
+      { onSend },
+    );
+    const [card] = await screen.findAllByRole("region", { name: /playbook/ });
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Playbook" }));
+    expect(onSend).toHaveBeenCalledWith("Make a playbook for “the weekly sales numbers”");
+    const plain = await screen.findByRole("region", { name: "Plain" });
+    expect(within(plain).getByRole("button", { name: "Try: Plain" })).toBeTruthy();
+    expect(within(plain).queryByRole("button", { name: "Playbook" })).toBeNull();
+  });
+
+  it("opens Settings from a connection card, and × dismisses it at once", async () => {
+    const client = fake(
+      homeOf({
+        setup: {
+          step: null,
+          text: null,
+          connect: [
+            {
+              service: "google",
+              label: "Google",
+              reason: "read your calendar",
+              text: "Connect Google so Enzo can read your calendar.",
+              settings_section: "connections",
+            },
+            {
+              service: "model",
+              label: "a model",
+              reason: "answer",
+              text: "Connect a model so Enzo can answer.",
+              settings_section: "accounts",
+            },
+          ],
+        },
+      }),
+    );
+    const onOpenSettings = vi.fn();
+    board(client, { onOpenSettings });
+    const card = await screen.findByRole("region", { name: "Connect Google" });
+    expect(screen.queryByRole("region", { name: "Enzo can do more" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Connect" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("Connections");
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Connect a model" })).getByRole("button", {
+        name: "Connect",
+      }),
+    );
+    expect(onOpenSettings).toHaveBeenCalledWith("Accounts");
+    fireEvent.click(within(card).getByRole("button", { name: /^Dismiss/ }));
+    expect(screen.queryByRole("region", { name: "Connect Google" })).toBeNull();
+    await waitFor(() => expect(client.dismissConnect).toHaveBeenCalledWith("google"));
+  });
+
+  it("links a deadline card to Gmail only, as plain text", async () => {
+    const client = fake(
+      homeOf({
+        needs_you: [
+          deadline(),
+          deadline({
+            key: "deadline:t2",
+            kind: "invite",
+            subject: "<b>Win</b> a prize",
+            gmail_url: "https://evil.example/mail.google.com/",
+          }),
+        ],
+      }),
+    );
+    board(client);
+    const bill = await screen.findByRole("region", { name: "Bill: Your invoice is due Jan 5" });
+    const open = within(bill).getByRole("link", { name: "Open" });
+    expect(open.getAttribute("href")).toBe("https://mail.google.com/mail/u/0/#inbox/abc");
+    expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(open.getAttribute("target")).toBe("_blank");
+    const bad = screen.getByRole("region", { name: "Invitation: <b>Win</b> a prize" });
+    expect(within(bad).queryByRole("link")).toBeNull();
+    expect(bad.querySelector("b")).toBeNull();
+    fireEvent.click(within(bill).getByRole("button", { name: /^Dismiss/ }));
+    await waitFor(() => expect(client.dismissHappened).toHaveBeenCalledWith("deadline:t1"));
+  });
+
+  it("sends Remind me, shows the shimmer while the turn runs, then Done, then goes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onSend = vi.fn();
+      const client = fake(homeOf({ needs_you: [deadline()] }));
+      const props = { client, onSend };
+      const { rerender } = board(client, props);
+      const card = await screen.findByRole("region", { name: /^Bill/ });
+      fireEvent.click(within(card).getByRole("button", { name: "Remind me" }));
+      expect(onSend).toHaveBeenCalledWith(
+        "Remind me about Your invoice is due Jan 5 from Power Co",
+      );
+      expect(card.querySelector(".shimmer")).toBeTruthy();
+      expect(within(card).getByRole("button", { name: "Remind me" })).toHaveProperty(
+        "disabled",
+        true,
+      );
+      const again = (busy: boolean) =>
+        rerender(
+          <HomeBoard
+            client={client}
+            chat={null}
+            version={[]}
+            refresh={0}
+            unread={0}
+            seenAfter={0}
+            onSeen={() => {}}
+            onOpenChat={() => {}}
+            onOpenNeed={() => {}}
+            onOpenSettings={() => {}}
+            onWrite={() => {}}
+            onStartIdea={async () => true}
+            onIdeasChange={() => {}}
+            onMakePanel={() => {}}
+            busy={busy}
+            onSend={onSend}
+            onMenu={() => {}}
+          />,
+        );
+      again(true);
+      expect(card.querySelector(".shimmer")).toBeTruthy();
+      again(false);
+      expect(within(card).getByText("Done")).toBeTruthy();
+      expect(card.querySelector(".shimmer")).toBeNull();
+      await vi.advanceTimersByTimeAsync(DONE_MS + 10);
+      expect(screen.queryByRole("region", { name: /^Bill/ })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels an automation only after asking", async () => {
+    const items: Automation[] = [
+      { kind: "task", id: 1, text: "Every Friday 17:00 · file hours", next: "Fri 17:00" },
+      { kind: "watch", id: 2, text: "Watch: the flight price", next: "in 3 h" },
+      { kind: "panel", id: 3, text: "Panel: Weather", next: "daily" },
+    ];
+    const client = fake(homeOf({ panels: [panelOf("automations", "Automations", { items })] }));
+    board(client);
+    const card = await screen.findByRole("region", { name: "Automations" });
+    expect(within(card).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(card).getByText("Fri 17:00")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: /^Cancel: Watch/ }));
+    expect(client.cancelWatch).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: "No" }));
+    expect(client.cancelWatch).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: /^Cancel: Watch/ }));
+    fireEvent.click(within(card).getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(client.cancelWatch).toHaveBeenCalledWith(2));
+    expect(within(card).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.click(within(card).getByRole("button", { name: /^Cancel: Every Friday/ }));
+    fireEvent.click(within(card).getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(client.cancelScheduled).toHaveBeenCalledWith(1));
+    fireEvent.click(within(card).getByRole("button", { name: /^Cancel: Panel/ }));
+    fireEvent.click(within(card).getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(client.deletePanel).toHaveBeenCalledWith(3));
+  });
+
+  it("opens the Copy and Reply menu on a right-click with the card's words", async () => {
+    const onMenu = vi.fn();
+    board(fake(homeOf({ happened: [happened("a")] })), { onMenu });
+    const target = (await screen.findByText("Reminder: Water the plants")).closest("section");
+    fireEvent.contextMenu(target as HTMLElement);
+    expect(onMenu).toHaveBeenCalledOnce();
+    expect(onMenu.mock.calls[0]?.[0].text).toBe("Reminder: Water the plants");
   });
 });
 

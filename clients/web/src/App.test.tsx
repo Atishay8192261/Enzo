@@ -350,6 +350,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     goals: vi.fn(async () => ({ goals: [], file: null })),
     home: vi.fn(async () => walk.EMPTY_HOME),
     dismissHappened: vi.fn(async () => {}),
+    dismissConnect: vi.fn(async () => {}),
+    cancelWatch: vi.fn(async () => {}),
     hidePanel: vi.fn(async () => {}),
     showPanel: vi.fn(async () => {}),
     addPanel: vi.fn(),
@@ -2583,6 +2585,37 @@ describe("the chat's new look (step 3)", () => {
     const quoted = document.querySelector(".quoted");
     expect(quoted?.textContent).toBe("Here is a plan.");
     expect(screen.getByText("Shorter please")).toBeDefined();
+  });
+
+  it("Reply on a Home card quotes the card above the box", async () => {
+    const send = vi.fn(() => events());
+    const happened = {
+      kind: "reminder",
+      outcome: "delivered",
+      task: null,
+      text: "Water the plants",
+      late: false,
+      due: null,
+      at: new Date().toISOString(),
+      conversation_id: "c-home",
+      chat_title: "Home",
+      chat_id: null,
+      needs_you: false,
+      new: false,
+      key: "reminder:c-home:0",
+      running: false,
+    } as const;
+    const client = chatWith(said("Hi."), {
+      send,
+      home: vi.fn(async () => walk.homeOf({ happened: [happened] })),
+    });
+    render(<App client={client} />);
+    const home = await walk.homeCard("Happened");
+    fireEvent.contextMenu(within(home).getByText("Reminder: Water the plants"));
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    expect(
+      (await screen.findByRole("button", { name: "Cancel the reply" })).parentElement?.textContent,
+    ).toContain("Reminder: Water the plants");
   });
 
   it("a long reply is a report card: opening shows the reader, and Escape closes it", async () => {
