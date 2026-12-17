@@ -377,6 +377,9 @@ describe("Accounts", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    const confirm = screen.getByRole("group", { name: "Sign out of GitHub?" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Sign out" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
       "Signed out of GitHub (octocat) on this computer, but GitHub did not confirm the sign-in ended",

@@ -396,6 +396,7 @@ const leaveVerb = (c: ProviderConnection) =>
 function leaveQuestion(c: ProviderConnection): string {
   if (c.method === "chatgpt") return "Sign out of ChatGPT?";
   if (c.method === "google") return "Sign out of Google?";
+  if (c.method === "github") return "Sign out of GitHub?";
   return `Disconnect ${named(c.provider)}?`;
 }
 
