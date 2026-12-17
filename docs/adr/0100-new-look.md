@@ -22,7 +22,7 @@ details, so the app still did not look or feel like what Atishay wanted.
 2. **One theme system:** Light, Dark and Auto, over a CSS sky that follows the hour. The 14 themes and 5 type styles
    are removed. A saved old choice becomes Auto.
 3. **One font set,** bundled (no network): Newsreader for display, Inter for the interface, JetBrains Mono for code.
-4. **A new mark** replaces the current logo and the mood face in the header. The persona's name and personality
+4. **A new mark, Horizon** (a sun on the horizon), replaces the current logo and the mood face in the header. The persona's name and personality
    stay (Settings → Enzo); only the face picture goes.
 5. **Inspiration, not copying.** We take Hark's ideas. We do not use its name, logo, fonts, code or image files.
 6. **Built in six steps** (design section 10), each a PR that keeps the tests green and is checked by screenshots at

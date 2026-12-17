@@ -241,11 +241,8 @@ color or bold.
 ## 7. The logo
 
 A new mark replaces `enzo.svg`, the app icons and the favicon. The mark has to work at 16px, look calm next to the
-sky, and not look like any other product's mark. Three directions, to pick from in the PR:
-
-1. **Horizon**: a circle cut by one soft curved line, like a sun on the horizon. Fits the sky.
-2. **Lowercase e**: a single lowercase "e" in Newsreader italic, inside a round pill.
-3. **Orbit**: a small filled dot with one thin ring around it, slightly tilted.
+sky, and not look like any other product's mark. Atishay picked **Horizon** (2026-12-17) from three drafts
+(`docs/design/assets/marks.png`): a ring with the lower part filled by one soft curve, like a sun on the horizon.
 
 The mark is one color (`--ink` on the sky, white on the icon's tile). The app icon is the mark on a square tile filled
 with the Day sky gradient.
