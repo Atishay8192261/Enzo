@@ -442,41 +442,6 @@ describe("App", () => {
     expect(await hint()).toBe("Message Enzo, / for playbooks, @ for files");
   });
 
-  it("groups a long run of successful tool steps and leaves failures visible", async () => {
-    localStorage.setItem("enzo.conversation", "c1");
-    const messages: StoredMessage[] = [
-      { role: "user", parts: [{ type: "text", text: "Check the plan" }] },
-      {
-        role: "assistant",
-        parts: [
-          { type: "tool_call", id: "failed", label: "Opening unavailable plan" },
-          ...[1, 2, 3, 4].map((n) => ({
-            type: "tool_call",
-            id: `step-${n}`,
-            label: `Reading note ${n}`,
-          })),
-        ],
-      },
-      {
-        role: "tool",
-        parts: [
-          { type: "tool_result", call_id: "failed", is_error: true },
-          ...[1, 2, 3, 4].map((n) => ({ type: "tool_result", call_id: `step-${n}` })),
-        ],
-      },
-      { role: "assistant", parts: [{ type: "text", text: "The notes are ready." }] },
-    ];
-    render(<App client={fakeClient({ messages: async () => messages })} />);
-    const summary = await screen.findByText("4 completed steps");
-    const details = summary.closest("details");
-    expect(details?.open).toBe(false);
-    expect(screen.getByText(/Opening unavailable plan/).closest("details")).toBeNull();
-    expect(screen.getByText(/Reading note 1/).closest("details")).toBe(details);
-    expect(screen.getByText("The notes are ready.").closest("details")).toBeNull();
-    fireEvent.click(summary);
-    expect(details?.open).toBe(true);
-  });
-
   it("connects, lists brains and streams a reply", async () => {
     const client = fakeClient({
       send: () =>
@@ -1108,6 +1073,41 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await screen.findByText("Connected xAI.");
     await waitFor(() => expect(brains).toHaveBeenCalledTimes(2)); // startup + after connecting
+  });
+
+  it("groups a long run of successful tool steps and leaves failures visible", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Check the plan" }] },
+      {
+        role: "assistant",
+        parts: [
+          { type: "tool_call", id: "failed", label: "Opening unavailable plan" },
+          ...[1, 2, 3, 4].map((n) => ({
+            type: "tool_call",
+            id: `step-${n}`,
+            label: `Reading note ${n}`,
+          })),
+        ],
+      },
+      {
+        role: "tool",
+        parts: [
+          { type: "tool_result", call_id: "failed", is_error: true },
+          ...[1, 2, 3, 4].map((n) => ({ type: "tool_result", call_id: `step-${n}` })),
+        ],
+      },
+      { role: "assistant", parts: [{ type: "text", text: "The notes are ready." }] },
+    ];
+    render(<App client={fakeClient({ messages: async () => messages })} />);
+    const summary = await screen.findByText("4 completed steps");
+    const details = summary.closest("details");
+    expect(details?.open).toBe(false);
+    expect(screen.getByText(/Opening unavailable plan/).closest("details")).toBeNull();
+    expect(screen.getByText(/Reading note 1/).closest("details")).toBe(details);
+    expect(screen.getByText("The notes are ready.").closest("details")).toBeNull();
+    fireEvent.click(summary);
+    expect(details?.open).toBe(true);
   });
 
   it("opens project settings from Home without submitting a message", async () => {
