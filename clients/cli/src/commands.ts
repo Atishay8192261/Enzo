@@ -105,6 +105,7 @@ export type PickerKind =
   | "lift"
   | "helpers"
   | "stophelper"
+  | "running"
   | "watches"
   | "enable"
   | "runs"
@@ -213,6 +214,8 @@ export interface CommandContext {
   keepRule(): void;
   /** The helpers to open (all) or stop (those at work), or why there is none. */
   pickHelper(stop: boolean): Promise<Reply>;
+  /** Helpers and runs at work and the next scheduled items, to stop or cancel one. */
+  pickRunning(): Promise<Reply>;
   /** Ask before cancelling this watch. */
   askCancelWatch(id: number): Promise<Reply>;
   /** The watches that are off or stopped, to turn one on, or why there is none. */
@@ -982,6 +985,13 @@ export const COMMANDS: Record<string, Command> = {
     args: 0,
     also: ["stop"],
     run: (ctx, arg) => ctx.pickHelper(arg === "stop"),
+  },
+  "/running": {
+    usage: "/running",
+    summary:
+      "everything running now: helpers, workflow runs, what is scheduled next; pick one to stop",
+    args: 0,
+    run: (ctx) => ctx.pickRunning(),
   },
   "/update": {
     usage: "/update [later]",
