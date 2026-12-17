@@ -2,7 +2,7 @@ import type { UpdateStatus } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
+import { type Handoff, takeHandoff, UpdateCard, type UpdateClient, useUpdate } from "./Update.tsx";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -28,7 +28,21 @@ function fake(found: UpdateStatus, more: Partial<UpdateClient> = {}): UpdateClie
   };
 }
 
-describe("UpdateBanner", () => {
+/** The card as Settings draws it: the app's one update state, shown. */
+function UpdateBanner({
+  client,
+  reload,
+  leaving,
+}: {
+  client: UpdateClient;
+  reload?: () => void;
+  leaving?: () => Handoff;
+}) {
+  const update = useUpdate(client, { ...(reload && { reload }), ...(leaving && { leaving }) });
+  return <UpdateCard update={update} />;
+}
+
+describe("the update card", () => {
   it("offers a newer Enzo, installs the version shown, then reloads once it is running", async () => {
     let version = "0.2.3";
     const client = fake(OUT, {

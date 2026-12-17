@@ -24,18 +24,28 @@ type Step =
   | { kind: "restarting"; version: string }
   | { kind: "failed"; reason: string };
 
-/** "Enzo 0.3.0 is out": a banner across the top, one click installs it and reloads (ADR 0054).
- * "Later" hides it until a newer release than the one dismissed comes out. */
-export function UpdateBanner({
-  client,
-  reload = () => window.location.reload(),
-  leaving,
-}: {
-  client: UpdateClient;
-  reload?: () => void;
-  /** What to keep across the reload (this tab's chat and unsent words). */
-  leaving?: () => Handoff;
-}) {
+/** What the app knows about a newer Enzo (ADR 0054): read from the gateway when the app opens and
+ * every hour, with the steps of installing it. `pending` is a release the user has not put off. */
+export interface Update {
+  found: UpdateStatus | null;
+  step: Step;
+  pending: boolean;
+  install: () => Promise<void>;
+  /** "Later": hidden until a newer release than this one comes out. */
+  dismiss: () => void;
+}
+
+export function useUpdate(
+  client: UpdateClient,
+  {
+    reload = () => window.location.reload(),
+    leaving,
+  }: {
+    reload?: () => void;
+    /** What to keep across the reload (this tab's chat and unsent words). */
+    leaving?: () => Handoff;
+  } = {},
+): Update {
   const [found, setFound] = useState<UpdateStatus | null>(null);
   const [later, setLater] = useState(() => remembered());
   const [step, setStep] = useState<Step>({ kind: "offer" });
@@ -49,7 +59,7 @@ export function UpdateBanner({
   useEffect(() => {
     const check = () =>
       client.update().then(setFound, () => {
-        // offline or an older gateway: no banner
+        // offline or an older gateway: nothing is offered
       });
     check();
     const every = setInterval(check, CHECK_MS);
@@ -80,11 +90,10 @@ export function UpdateBanner({
     };
   }, [client, step]);
 
-  if (!found?.available || found.latest === null) return null;
-  const latest = found.latest;
-  if (later === latest && step.kind === "offer") return null;
-
+  const latest = found?.available ? found.latest : null;
+  const pending = latest !== null && !(later === latest && step.kind === "offer");
   const install = async () => {
+    if (latest === null) return;
     setStep({ kind: "installing" });
     try {
       const done = await client.applyUpdate(latest);
@@ -96,12 +105,21 @@ export function UpdateBanner({
     }
   };
   const dismiss = () => {
+    if (latest === null) return;
     setLater(latest);
     remember(latest);
   };
+  return { found, step, pending, install, dismiss };
+}
 
+/** "Enzo 0.3.0 is out": a card at the top of Settings, one click installs it and reloads. */
+export function UpdateCard({ update }: { update: Update }) {
+  const { found, step, pending, install, dismiss } = update;
+  if (!pending || !found || found.latest === null) return null;
+  const latest = found.latest;
   return (
     <div className="update" role="status" aria-label="Update">
+      <p className="update-title">New version</p>
       <p>
         {step.kind === "installing" ? (
           `Installing Enzo ${latest}… this can take a minute.`
