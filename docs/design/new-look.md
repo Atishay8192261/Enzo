@@ -1,6 +1,7 @@
 # Enzo's new look
 
-Status: draft for Atishay's OK (2026-12-17). Decision records: ADR 0100, ADR 0101 for the Home board and panels, and ADR 0102 for the cards that come to you.
+Status: draft for Atishay's OK (2026-12-17). Decision records: ADR 0100, ADR 0101 for the Home board and
+panels, and ADR 0102 for the cards that come to you.
 
 This is the design for the web app (`clients/web`). It replaces the current look completely: the layout, the colors,
 the type, the themes and the logo. Its inspiration is the Hark workspace that Atishay shared: two written reference
