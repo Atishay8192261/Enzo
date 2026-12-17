@@ -13,10 +13,12 @@ GitHub OAuth Apps support the RFC 8628 device authorization flow (`POST https://
 
 ## Decisions
 
-1. **OAuth App device flow with `ENZO_GITHUB_CLIENT_ID` only:**
-   - Enabled when `ENZO_GITHUB_CLIENT_ID` is set on the gateway (`Settings.github_client_id`).
-   - No `client_secret` is configured or sent, and no third-party client ID (such as the GitHub CLI app ID) is bundled.
-   - `GET /connections` advertises `"github"` alongside `"api_key"` (`["github", "api_key"]`) only when `ENZO_GITHUB_CLIENT_ID` is configured; otherwise it advertises `["api_key"]` only.
+1. **Enzo's OAuth App and device flow:**
+   - Enzo includes the public client ID for its own registered GitHub OAuth App.
+   - A gateway can set `ENZO_GITHUB_CLIENT_ID` to its own device-flow app or set it to an empty
+     string to offer only the personal access token method.
+   - No client secret is configured or sent.
+   - `GET /connections` advertises `github` alongside `api_key` when the client ID is enabled.
 
 2. **Gateway API contract (protected by bearer auth and Origin check):**
    - `POST /connections/github/sign-in` (no request body) calls GitHub's device code endpoint with `client_id` and `scope="repo"`, and returns `{login_id, verification_url, user_code, interval, expires_in}` (seconds). `device_code` never leaves the server and is never logged.
