@@ -305,7 +305,7 @@ export function App({
         const restored = from[index];
         if (!restored) return { ...all, [here]: { ...draft, text, chosen, edits: undefined } };
         const remaining = from.slice(0, index);
-        const moved = [...to, previous, ...from.slice(index + 1).reverse()].slice(-32);
+        const moved = [...to, previous].slice(-32);
         const edits = undo
           ? { past: remaining, future: moved }
           : { past: moved, future: remaining };

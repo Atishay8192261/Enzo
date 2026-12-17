@@ -1742,6 +1742,34 @@ describe("@ file references (EZ-08, ADR 0076)", () => {
     expect(send.mock.calls[0]?.[1]).toBe(`${text.trim()}\n\nAttached: ${file.path}`);
   });
 
+  it("does not revive a file pick from an intermediate edit on grouped redo", async () => {
+    const path = "plan.md";
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(
+      <App
+        client={fakeClient({ findFiles: async () => [{ path, where: "Enzo folder" }], send })}
+      />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    const change = (value: string, selectionStart: number, inputType = "insertText") =>
+      fireEvent.input(box, { inputType, target: { value, selectionStart } });
+    change(" @pl", 4);
+    fireEvent.click(await screen.findByRole("button", { name: /^@plan.md/ }));
+    const typed = `@${path} `;
+    change(typed, 0, "deleteContentForward");
+    change(`${path} `, 0, "deleteContentForward");
+    change(typed, 1);
+    change(` ${typed}`, 0, "historyUndo");
+    change(typed, 1, "historyRedo");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(typed.trim());
+  });
+
   it("never shows the list for older words while newer ones are searched", async () => {
     const findFiles = vi.fn((q: string) =>
       q === "pl" ? Promise.resolve(PLAN) : new Promise<FoundFile[]>(() => {}),
