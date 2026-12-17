@@ -869,6 +869,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Log redaction (spec §11.3, ADR 0019): every log line (message, extra fields, error text, traceback) is redacted
   as written: key shapes plus the exact secrets the vault holds (learned on open, get and set; a credential's token
   and key fields, not its email or scopes). Test: store a made-up key, log it, search the file.
+- [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
+  (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
+  (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server`, tests: no token.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was

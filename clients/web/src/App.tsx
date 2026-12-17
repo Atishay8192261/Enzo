@@ -732,6 +732,15 @@ export function App({
     composer.current?.focus();
   };
 
+  // The gateway wants a token (ADR 0097): this browser has no sign-in cookie yet. `enzo web` gives it.
+  if (state.status === "offline" && state.error?.includes("HTTP 401")) {
+    return (
+      <p className="center" role="alert">
+        Open Enzo from your terminal: <code>enzo web</code>
+      </p>
+    );
+  }
+
   return (
     // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
     <div className={wide ? "app workbench" : "app"} inert={panel !== null}>

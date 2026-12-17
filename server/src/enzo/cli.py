@@ -21,6 +21,7 @@ enzo service   keep Enzo on at all times on this machine (what `enzo deploy` set
 import argparse
 import atexit
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -38,7 +39,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
-from enzo import __version__, launcher, logs, rosetta, tui, updates
+from enzo import __version__, gateway_token, launcher, logs, rosetta, tui, updates
 from enzo.config import Settings
 from enzo.deploy import record
 from enzo.deploy.remote import DeployError
@@ -211,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         action="store_true",
         help="restore a backup this Enzo did not make (a new computer's first restore)",
     )
+    commands.add_parser("token", help="print the token your scripts send to Enzo's gateway")
     commands.add_parser("update", help="update Enzo to the latest release")
     commands.add_parser("stop", help="stop Enzo running in the background (for reminders)")
     serve = commands.add_parser("serve", help="run the gateway in the foreground")
@@ -261,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "verify": lambda: verify(brains=args.brain, checks=args.check, offline=args.offline),
         "backup": lambda: backup(to=args.to, keep=args.keep),
         "restore": lambda: restore(args.file, replace=args.replace, trust=args.trust),
+        "token": show_token,
         "update": update,
         "stop": stop,
         "serve": lambda: serve_gateway(managed=args.managed, service=args.service),
@@ -300,6 +303,8 @@ def chat(
         app = tui.ensure(data_dir(), http, progress=print)
     with _gateway(_deployment(remote, local=local)) as gateway, _ignoring_interrupts():
         env = {**os.environ, "ENZO_GATEWAY_URL": gateway.url}
+        if gateway.token:
+            env["ENZO_API_TOKEN"] = gateway.token
         argv = [str(app), "--continue"] if last else [str(app)]
         if setup:
             argv.append("--setup")
@@ -368,10 +373,25 @@ def web(*, remote: str | None = None, local: bool = False) -> int:
         return 1
     with _gateway(dep) as gateway:
         print(f"Enzo is open at {gateway.url}  (Ctrl+C here stops it)")
-        webbrowser.open(gateway.url)
+        webbrowser.open(_web_address(gateway))
         with contextlib.suppress(KeyboardInterrupt):
             while True:
                 time.sleep(3600)
+    return 0
+
+
+def _web_address(gateway: launcher.Gateway) -> str:
+    """Where to open the browser: a link that signs it in with a one-time code (ADR 0097)."""
+    if not gateway.token:
+        return gateway.url
+    with _gateway_client(gateway) as http:
+        code = http.post("/auth/web-code").raise_for_status().json()["code"]
+    return f"{gateway.url}/auth/web?code={code}"
+
+
+def show_token() -> int:
+    """`enzo token`: this installation's gateway token, for the user's own scripts."""
+    print(gateway_token.serving_token(state_dir()).get_secret_value())
     return 0
 
 
@@ -401,7 +421,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         url = bundled_db.start(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
     upgrade(url)  # every start: `enzo update` needs no separate migration step
-    settings = Settings(database_url=url)
+    settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
     if managed:
         launcher.write_own_pid(state_dir())
         atexit.register(launcher.forget_own_pid, state_dir())
@@ -704,12 +724,12 @@ def update() -> int:
 
 @contextlib.contextmanager
 def _gateway_client(gateway: launcher.Gateway) -> Iterator[httpx2.Client]:
-    token = Settings().api_token
+    token = gateway.token
     port = urlsplit(gateway.url).port
     if token and (port is None or not launcher.listener_is_mine(port)):
         msg = "Enzo could not verify who owns the gateway listener. The token was not sent."
         raise launcher.LauncherError(msg)
-    headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     with httpx2.Client(
         base_url=gateway.url,
         headers=headers,
@@ -832,10 +852,12 @@ def _gateway(dep: record.Deployment | None = None) -> Iterator[launcher.Gateway]
         if launcher.health(own) is None:
             msg = "Enzo's always-on service here isn't answering. Check it: enzo service status"
             raise launcher.LauncherError(msg)
-        yield launcher.Gateway(launcher.url_for(own), started=False)
+        token = gateway_token.known_token(state)
+        yield launcher.Gateway(launcher.url_for(own), started=False, token=token)
         return
     first = "ENZO_DATABASE_URL" not in os.environ and not bundled_db.set_up(data_dir())
     gateway = launcher.attach(state, Settings().port, first_start=first)
+    gateway = dataclasses.replace(gateway, token=gateway_token.known_token(state))
     previous = {sig: signal.signal(sig, _exit_on_signal) for sig in (signal.SIGHUP, signal.SIGTERM)}
     try:
         yield gateway
@@ -864,12 +886,26 @@ def _through_ssh(state: Path, dep: record.Deployment) -> Iterator[launcher.Gatew
             fix = "enzo deploy update" if theirs and theirs < __version__ else "enzo update"
             msg = f"Enzo on {dep.name} runs {theirs} and this computer {__version__}. Run: {fix}"
             raise launcher.LauncherError(msg)
+        token = _remote_token(dep)
         with tunnel.Keeper(state, dep):
-            yield launcher.Gateway(launcher.url_for(tunnel.local_port(dep)), started=False)
+            url = launcher.url_for(tunnel.local_port(dep))
+            yield launcher.Gateway(url, started=False, token=token)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         tunnel.release(state)
+
+
+def _remote_token(dep: record.Deployment) -> str:
+    """The always-on machine's gateway token, asked over SSH and kept in memory only (ADR 0097)."""
+    from enzo.deploy.ssh import Remote  # noqa: PLC0415
+
+    done = Remote(dep.destination).run([dep.enzo, "token"], timeout=30)
+    token = done.out.strip()
+    if done.code != 0 or not token:
+        msg = f"Could not read the gateway token on {dep.name}. Try: enzo deploy update"
+        raise launcher.LauncherError(msg)
+    return token
 
 
 def _exit_on_signal(signum: int, _frame: object) -> None:
@@ -1002,18 +1038,21 @@ def _check_gateway() -> tuple[str, str]:
         if launcher.port_taken(port):
             return BAD, f"Port {port} is used by another program: close it or set ENZO_PORT."
         return NOTE, "Gateway: not running (it starts with `enzo` or `enzo web`)"
+    headers = launcher.auth_headers(state_dir(), port)
     try:
-        rows = httpx2.get(f"{launcher.url_for(port)}/connections", timeout=2.0).json()
+        rows = httpx2.get(
+            f"{launcher.url_for(port)}/connections", headers=headers, timeout=2.0
+        ).json()
         connected = [r["provider"] for r in rows if r.get("connected")]
     except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         connected = []
     accounts = ", ".join(connected) if connected else "none yet (/login chatgpt in the app)"
     where = f"{info.get('version')} at {launcher.url_for(port)}"
-    waiting = launcher.upcoming(port)
+    waiting = launcher.upcoming(port, headers)
     scheduled = f" · scheduled: {waiting[0]}, next {waiting[1]}" if waiting else ""
-    if watches := launcher.watching(port):
+    if watches := launcher.watching(port, headers):
         scheduled += f" · watches on: {watches}"
-    if held := launcher.quiet_held(port):
+    if held := launcher.quiet_held(port, headers):
         scheduled += f" · quiet digest: {held[0]} at {held[1]}"
     return OK, f"Gateway: running {where} · accounts: {accounts}{scheduled}"
 
@@ -1024,11 +1063,10 @@ def _check_connectors() -> list[tuple[str, str]]:
     if launcher.health(cfg.port) is None:
         return []
     base = launcher.url_for(cfg.port)
-    token = cfg.api_token.get_secret_value() if cfg.api_token else None
-    if token and not launcher.listener_is_mine(cfg.port):
+    headers = launcher.auth_headers(state_dir(), cfg.port)
+    if gateway_token.known_token(state_dir()) and not headers:
         why = f"what answers on port {cfg.port} is not one of your programs; the token was not sent"
         return [(BAD, f"Connectors: not checked ({why})")]
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         listed = httpx2.get(f"{base}/connectors", headers=headers, timeout=2.0)
         if listed.status_code != httpx2.codes.OK:
