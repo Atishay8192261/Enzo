@@ -581,8 +581,9 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory [import]",
-    summary: "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini)",
+    usage: "/memory [import | sensitive [on|off]]",
+    summary:
+      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out)",
     args: 1,
     optional: true,
     rest: true,
@@ -590,8 +591,17 @@ export const COMMANDS: Record<string, Command> = {
     echoWords: 2, // "/memory import ChatGPT", never the pasted answer
     async run(ctx, arg) {
       if (!arg) return memoryReply(await ctx.client.memories());
+      const sensitive = /^sensitive(?:\s+(on|off))?$/.exec(arg);
+      if (sensitive) {
+        const [, choice] = sensitive;
+        // Typing it is the user's own yes (ADR 0089): the brain cannot turn it on or off.
+        const state = choice
+          ? await ctx.client.setSensitiveTopics(choice === "on")
+          : await ctx.client.sensitiveTopics();
+        return state.words;
+      }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
-      if (!found) return error("Usage: /memory, or /memory import");
+      if (!found) return error("Usage: /memory, /memory import, or /memory sensitive on|off");
       const [, word = "", rest = ""] = found;
       if (!word) return importHow(await ctx.client.importPrompt());
       if (word === "confirm" && !rest) return ctx.saveImport();

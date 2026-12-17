@@ -42,8 +42,12 @@ export type PlaybooksClient = Pick<
   "playbooks" | "playbook" | "savePlaybook" | "openPlaybook" | "deletePlaybook"
 >;
 
-/** Memories brought over from another assistant (ADR 0064). */
-export type ImportClient = Pick<GatewayClient, "importPrompt" | "readImport" | "saveImport">;
+/** Memories brought over from another assistant (ADR 0064), and the switch that keeps sensitive
+ * topics out of memory (ADR 0089), both in the Memories settings. */
+export type ImportClient = Pick<
+  GatewayClient,
+  "importPrompt" | "readImport" | "saveImport" | "sensitiveTopics" | "setSensitiveTopics"
+>;
 
 /** What an import did, in one sentence: "Saved 7 memories and 1 fact about people." */
 export function importedWords({ memories, people }: { memories: number; people: number }): string {

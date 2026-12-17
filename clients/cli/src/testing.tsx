@@ -645,6 +645,11 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     removeConnector: mock(async () => {}),
     importPrompt: mock(async () => "List everything you remember about me"),
+    sensitiveTopics: mock(async () => ({ on: false, words: "Enzo remembers sensitive topics." })),
+    setSensitiveTopics: mock(async (on: boolean) => ({
+      on,
+      words: on ? "Enzo keeps sensitive topics out of memory." : "Enzo remembers sensitive topics.",
+    })),
     readImport: mock(async (): Promise<ImportRow[]> => []),
     saveImport: mock(async () => ({ memories: 0, people: 0, skipped: [] as string[] })),
     playbook: mock(async (name: string) => ({

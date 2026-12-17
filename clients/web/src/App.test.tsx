@@ -238,6 +238,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     recheckConnector: vi.fn(),
     removeConnector: vi.fn(async () => {}),
     importPrompt: vi.fn(async () => "List everything you remember about me"),
+    sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
+    setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
     readImport: vi.fn(async () => []),
     saveImport: vi.fn(async () => ({ memories: 0, people: 0, skipped: [] })),
     playbook: vi.fn(),

@@ -8,6 +8,46 @@ const SOURCES = ["ChatGPT", "Claude", "Gemini", "Another assistant"];
 const locked = (r: ImportRow) => r.mark === "secret" || r.mark === "instruction";
 
 /**
+ * Keep sensitive topics out of memory (ADR 0089): health, religion or beliefs, politics, sexuality
+ * and money owed. Off until the user turns it on; what they type themselves is always kept.
+ */
+export function SensitiveTopics({ client }: { client: ImportClient }) {
+  const [state, setState] = useState<{ on: boolean; words: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    client.sensitiveTopics().then(setState, (e: unknown) => {
+      setError(`Couldn't load this setting: ${reasonOf(e)}`);
+    });
+  }, [client]);
+
+  const change = (on: boolean) => {
+    setError(null);
+    client.setSensitiveTopics(on).then(setState, (e: unknown) => setError(reasonOf(e)));
+  };
+
+  return (
+    <section className="settings sensitive" aria-label="Sensitive topics">
+      <h2>Sensitive topics</h2>
+      <label>
+        <input
+          type="checkbox"
+          checked={state?.on ?? false}
+          disabled={state === null}
+          onChange={(e) => change(e.target.checked)}
+        />{" "}
+        Keep sensitive topics out of memory
+      </label>
+      <p className="muted">
+        Health, religion or beliefs, politics, sexuality and money owed. Enzo won't remember them
+        while this is on. Anything you write in Memory.md yourself is still kept.
+      </p>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+/**
  * Memories from another assistant (ADR 0064): the user asks it the prompt, pastes the answer, and
  * ticks what to keep. Enzo reads the paste in code (no model sees it); nothing is saved unticked.
  */
