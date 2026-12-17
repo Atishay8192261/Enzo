@@ -1077,6 +1077,7 @@ def test_backup_omits_key_material_if_config_is_inside_workspace(
     key = backup._key(nested)
     key_during_publish = config / f".{backup.KEY_FILE}-temporary"
     key_during_publish.write_bytes(secrets.token_bytes(backup.KEY_SIZE))
+    (config / "logins.vault").write_text('{"format": 1, "logins": []}', encoding="utf-8")
     other_file = config / "notes.md"
     other_file.write_text("Keep these notes", encoding="utf-8")
 
@@ -1088,6 +1089,7 @@ def test_backup_omits_key_material_if_config_is_inside_workspace(
     assert not {
         f"workspace/settings/{backup.KEY_FILE}",
         f"workspace/settings/{backup.LOCK}",
+        "workspace/settings/logins.vault",
         f"workspace/settings/{key_during_publish.name}",
     } & names(made.path)
 
