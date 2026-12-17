@@ -80,6 +80,7 @@ import { Phone } from "./Phone.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
+import { RunningNow } from "./Running.tsx";
 import { Settings, type SettingsTab } from "./Settings.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
@@ -169,7 +170,7 @@ const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
 type Change<T> = T | ((before: T) => T);
 
 /** The side panels over the chat. */
-type Panel = "settings" | "library" | "goals" | "feed" | "ideas" | "fork" | "look";
+type Panel = "settings" | "library" | "goals" | "feed" | "ideas" | "running" | "fork" | "look";
 const PANEL_LABEL: Record<Panel, string> = {
   settings: "Settings",
   look: "Appearance",
@@ -177,6 +178,7 @@ const PANEL_LABEL: Record<Panel, string> = {
   library: "Library",
   goals: "Goals",
   ideas: "Ideas",
+  running: "Running now",
   fork: "Fork",
 };
 
@@ -465,6 +467,7 @@ export function App({
     { key: "library", label: "Library", onClick: picked(() => setPanel("library")) },
     { key: "ideas", label: "Ideas", onClick: picked(() => setPanel("ideas")) },
     { key: "goals", label: "Goals", onClick: picked(() => setPanel("goals")) },
+    { key: "running", label: "Running now", onClick: picked(() => setPanel("running")) },
     { key: "look", label: "Look", onClick: picked(() => setPanel("look")) },
     { key: "settings", label: "Settings", onClick: picked(() => openSettings()) },
   ];
@@ -851,6 +854,7 @@ export function App({
             )}
             {panel === "library" && <Library client={client} />}
             {panel === "goals" && <Goals client={client} />}
+            {panel === "running" && <RunningNow client={client} />}
             {panel === "ideas" && (
               <Ideas
                 client={client}

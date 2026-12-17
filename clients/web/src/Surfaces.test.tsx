@@ -30,12 +30,15 @@ import type {
   FoundFile,
   GatewayEvent,
   Goal,
+  Helper,
   Idea,
   LibraryItem,
   MediaOverview,
   PersonaEdit,
   Project,
+  Scheduled,
   StoredMessage,
+  WorkflowRun,
 } from "@enzo/sdk";
 import { GatewayError, type Used } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -49,6 +52,7 @@ import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { personaOf } from "./persona.testing.ts";
 import { place } from "./places.testing.ts";
+import { RunningNow } from "./Running.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
 import {
@@ -254,7 +258,11 @@ function client(overrides: Partial<Client> = {}): Client {
       throw new Error("HTTP 503: the brief is not running");
     }),
     scheduled: vi.fn(async () => []),
+    cancelScheduled: vi.fn(async () => {}),
     helpers: vi.fn(async () => []),
+    stopHelper: vi.fn(none),
+    workflowRuns: vi.fn(async () => []),
+    stopWorkflowRun: vi.fn(none),
     watches: vi.fn(async () => []),
     update: vi.fn(async () => ({
       current: "1",
@@ -3229,5 +3237,100 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(chatName(chat, true)).toBe("Temporary chat");
     expect(chatName(undefined, false)).toBe("New chat");
     expect(chatName(undefined, false, "Plan Saturday\nwith Maya")).toBe("Plan Saturday");
+  });
+});
+
+describe("Running now (R2-06)", () => {
+  const helper = {
+    id: 3,
+    title: "Compare 5 laptops",
+    status: "working",
+    created_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    waiting: null,
+  } as Helper;
+  const run = {
+    id: 7,
+    title: "Compare kettles",
+    status: "running",
+    created_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+    steps: 3,
+    steps_done: 1,
+  } as WorkflowRun;
+  const reminder = {
+    id: 4,
+    kind: "reminder",
+    text: "Call mom",
+    next: "Mon 21 Dec 09:00",
+  } as Scheduled;
+  const busy = () =>
+    client({
+      helpers: vi.fn(async () => [helper, { ...helper, id: 2, status: "done" as const }]),
+      workflowRuns: vi.fn(async () => [run, { ...run, id: 6, status: "done" as const }]),
+      scheduled: vi.fn(async () => [reminder]),
+    });
+
+  it("lists helpers, workflow runs and scheduled items, each with Stop or Cancel", async () => {
+    render(<RunningNow client={busy()} />);
+    expect(await screen.findByText("Compare 5 laptops")).toBeTruthy();
+    expect(screen.getByText("helper · for 5 minutes")).toBeTruthy();
+    expect(screen.getByText("Compare kettles")).toBeTruthy();
+    expect(screen.getByText("workflow · 1 of 3 steps done · for 2 minutes")).toBeTruthy();
+    expect(screen.getByText("Call mom")).toBeTruthy();
+    expect(screen.getByText("reminder · due Mon 21 Dec 09:00")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop Compare 5 laptops" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop Compare kettles" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel Call mom" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3); // the finished ones are left out
+  });
+
+  it("says when nothing is running", async () => {
+    render(<RunningNow client={client()} />);
+    expect(await screen.findByText("Nothing is running.")).toBeTruthy();
+  });
+
+  it("Stop calls stopHelper or stopWorkflowRun, then reads the lists again", async () => {
+    const stopHelper = vi.fn(async (id: number) => ({
+      stopped: true,
+      helper: { ...helper, id, status: "stopped" as const },
+    }));
+    const stopWorkflowRun = vi.fn(async (id: number) => ({
+      stopped: true,
+      run: { ...run, id, status: "stopped" as const },
+    }));
+    const c = { ...busy(), stopHelper, stopWorkflowRun };
+    render(<RunningNow client={c} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Compare 5 laptops" }));
+    await waitFor(() => expect(stopHelper).toHaveBeenCalledWith(3));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Compare kettles" }));
+    await waitFor(() => expect(stopWorkflowRun).toHaveBeenCalledWith(7));
+    expect(stopHelper).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(c.helpers).toHaveBeenCalledTimes(3));
+  });
+
+  it("asks before cancelling a scheduled item; keeping it cancels nothing", async () => {
+    const c = busy();
+    render(<RunningNow client={c} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel Call mom" }));
+    expect(c.cancelScheduled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "No, keep it" }));
+    expect(screen.queryByRole("button", { name: "No, keep it" })).toBeNull();
+    expect(c.cancelScheduled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel Call mom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel “Call mom”" }));
+    await waitFor(() => expect(c.cancelScheduled).toHaveBeenCalledWith(4));
+  });
+
+  it("says when Stop did not work", async () => {
+    const c = { ...busy(), stopHelper: vi.fn(async () => Promise.reject(new Error("HTTP 500"))) };
+    render(<RunningNow client={c} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop Compare 5 laptops" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn't stop it");
+  });
+
+  it("opens from Running now in the places, on narrow windows too", async () => {
+    render(<App client={busy()} />);
+    fireEvent.click(await place("Running now"));
+    expect(await screen.findByRole("dialog", { name: "Running now" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Stop Compare kettles" })).toBeTruthy();
   });
 });

@@ -25,14 +25,17 @@ import {
   type LibraryClient,
   type MediaClient,
   type MemoryClient,
+  NOTHING_RUNNING,
   type PeopleClient,
   type PersonaClient,
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
   type QuietClient,
+  type RunningLine,
   readsOf,
   reasonOf,
+  runningNow,
   type ScheduleClient,
   type SetupClient,
   type SpendingClient,
@@ -188,6 +191,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   lift: "Lift this rule?",
   helpers: "Your helpers: open one's chat",
   stophelper: "Stop which helper?",
+  running: "Running now: pick one to stop or cancel",
   watches: "Turn on which watch?",
   enable: "Turn this watch on?",
   runs: "Workflow runs: see one's steps",
@@ -439,6 +443,8 @@ export function App({
   const [lifting, setLifting] = useState<PrivacyRule | null>(null);
   // /helpers: the helpers to open or stop.
   const [helpers, setHelpers] = useState<Helper[]>([]);
+  // /running: helpers, runs and scheduled items as one list to stop or cancel from.
+  const [runningLines, setRunningLines] = useState<RunningLine[]>([]);
   // Watches: the list to pick from, the one being cancelled, and the check shown before /enable.
   const [watchList, setWatchList] = useState<Watch[]>([]);
   const [unwatching, setUnwatching] = useState<Watch | null>(null);
@@ -950,6 +956,19 @@ export function App({
       setPicker(stopping ? "stophelper" : "helpers");
       return null;
     },
+    pickRunning: async () => {
+      const [helpers, runs, scheduled] = await Promise.all([
+        client.helpers(),
+        client.workflowRuns(30),
+        client.scheduled(),
+      ]);
+      const lines = runningNow({ helpers, runs, scheduled });
+      if (lines.length === 0) return NOTHING_RUNNING;
+
+      setRunningLines(lines);
+      setPicker("running");
+      return null;
+    },
     startWorkflow: async (name, text) => {
       const here = state.conversationId;
       const run = await client.startWorkflow(name, { text, conversationId: here });
@@ -1452,6 +1471,15 @@ export function App({
         description: helperLine(h),
         value: kind === "stophelper" ? `/stophelper ${h.id}` : `/open ${h.chat_id ?? ""}`,
         ...(h.status === "working" || h.status === "waiting" ? {} : { muted: true }),
+      }));
+    }
+    if (kind === "running") {
+      // Stop and Cancel are the commands each kind already has: a scheduled item still asks first.
+      const command = { helper: "/stophelper", run: "/stoprun", scheduled: "/cancel" } as const;
+      return runningLines.map((l) => ({
+        label: `${l.action} #${l.id} ${l.title}`,
+        description: l.detail,
+        value: `${command[l.kind]} ${l.id}`,
       }));
     }
     if (kind === "runs" || kind === "stoprun") {
