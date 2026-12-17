@@ -890,6 +890,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   waits for its run; the task checks the saved report cites only pages `read_page` fetched (suite v7, 21 tasks).
 - [x] Browser preview (ADR 0099, Hark workspace #129): `GET /conversations/{id}/browser/preview` is one PNG of the
   task's page, blacked out like `browser_screenshot`, never kept; 404 no task, 409 busy/off-site, 429 within 1 s.
+- [x] New look design (ADR 0100, docs/design/new-look.md): Home | Chat | Projects over a sky, Light/Dark/Auto,
+  Newsreader + Inter + JetBrains Mono; built in six PRs
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
