@@ -345,7 +345,15 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       throw new Error("HTTP 503: the brief is not running");
     }),
     scheduled: vi.fn(async () => []),
+    cancelScheduled: vi.fn(async () => {}),
     helpers: vi.fn(async () => []),
+    stopHelper: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
+    workflowRuns: vi.fn(async () => []),
+    stopWorkflowRun: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
     watches: vi.fn(async () => []),
     update: vi.fn(async () => ({
       current: "1",
