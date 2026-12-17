@@ -6,6 +6,7 @@ import {
   signInWithGitHub,
   signInWithGoogle,
 } from "./accounts.ts";
+import { signInToConnector } from "./chat.ts";
 
 const base: ProviderConnection = {
   provider: "anthropic",
@@ -367,5 +368,56 @@ describe("GitHub accounts", () => {
       { signal: stop.signal, ...instant },
     );
     expect(cancelled.text).toBe("GitHub sign-in cancelled.");
+  });
+});
+
+describe("signing in to an MCP server (ADR 0098)", () => {
+  const started = { login_id: "l1", url: "http://127.0.0.1:8787/auth/mcp/l1" };
+  const preview = { name: "notes", label: "Notes", tools: [] };
+
+  it("opens the link, waits, and hands back the attempt with the tools it found", async () => {
+    const replies = [
+      { status: "pending" as const, message: null, preview: null },
+      { status: "connected" as const, message: null, preview },
+    ];
+    const open = vi.fn();
+    const waiting = vi.fn();
+    const result = await signInToConnector(
+      {
+        connectorSignIn: async () =>
+          replies.shift() ?? { status: "pending", message: null, preview: null },
+      },
+      async () => started,
+      { open, waiting, ...instant },
+    );
+    expect(open).toHaveBeenCalledWith(started.url);
+    expect(waiting).toHaveBeenCalledWith(started.url);
+    expect(result).toEqual({ ok: true, loginId: "l1", preview });
+  });
+
+  it("says why it did not connect, and never throws", async () => {
+    const failed = await signInToConnector(
+      {
+        connectorSignIn: async () => ({
+          status: "failed",
+          message: "This server needs a client registered by hand; use a key for now",
+          preview: null,
+        }),
+      },
+      async () => started,
+      instant,
+    );
+    expect(failed).toEqual({
+      ok: false,
+      text: "This server needs a client registered by hand; use a key for now",
+    });
+    const refused = await signInToConnector(
+      { connectorSignIn: async () => ({ status: "pending", message: null, preview: null }) },
+      async () => {
+        throw new GatewayError("sign in first", 422);
+      },
+      instant,
+    );
+    expect(refused).toEqual({ ok: false, text: "sign in first" });
   });
 });

@@ -8,7 +8,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx2
 from fastapi import APIRouter, HTTPException, Request, params
+from fastapi.responses import HTMLResponse, RedirectResponse
 from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, Field, SecretStr
 
@@ -25,6 +27,8 @@ from enzo.connectors.custom import (
     tool_infos,
 )
 from enzo.connectors.mcp import McpConnector
+from enzo.connectors.sign_in import CALLBACK_PATH, Attempt, SignIns, SignInStorage, saved_provider
+from enzo.gateway.chatgpt import _NO_STORE, LOOPBACK, _page
 from enzo.tools.registry import Tool, ToolRegistry
 
 log = logging.getLogger("enzo.gateway.custom_connectors")
@@ -36,12 +40,27 @@ class ConnectorIn(ServerSpec):
     key: SecretStr | None = Field(default=None, max_length=4000)
     #: On add: the tools the preview showed as "only reads" (none given: every tool asks).
     reads: list[str] = Field(default_factory=list, max_length=500)
+    #: On add of a signed-in server: the sign-in attempt that gave its tokens (ADR 0098).
+    login_id: str | None = Field(default=None, max_length=100)
 
 
 class Preview(BaseModel):
     name: str
     label: str
     tools: list[ToolInfo]
+
+
+class SignInStarted(BaseModel):
+    login_id: str
+    #: Open this in the browser: a local address on the gateway that forwards to the server's page.
+    url: str
+
+
+class SignInStatus(BaseModel):
+    status: Literal["pending", "connected", "failed"]
+    message: str | None
+    #: The tools, once connected: the apps show them for the user to confirm the reads.
+    preview: Preview | None = None
 
 
 class ConnectorOut(BaseModel):
@@ -51,6 +70,8 @@ class ConnectorOut(BaseModel):
     #: The URL or the command line (never a key).
     where: str
     has_key: bool
+    #: Signed in to rather than given a key (ADR 0098).
+    sign_in: bool
     state: State
     #: Why it is stopped or failed, in plain words.
     detail: str | None
@@ -61,8 +82,17 @@ class UserConnectors:
     """Keeps each user server's tools in the registry: listed at start, on add and on a check;
     gone on remove or when the server cannot be reached (the reason is shown)."""
 
-    def __init__(self, servers: CustomServers, registry: ToolRegistry, *, cwd: Path | None) -> None:
+    def __init__(
+        self,
+        servers: CustomServers,
+        registry: ToolRegistry,
+        *,
+        cwd: Path | None,
+        port: int = 8787,
+    ) -> None:
         self.servers = servers
+        self.base = f"http://{LOOPBACK}:{port}"
+        self.sign_ins = SignIns(self.base + CALLBACK_PATH)
         self._registry = registry
         self._cwd = cwd
         self._live: dict[str, McpConnector] = {}
@@ -80,9 +110,16 @@ class UserConnectors:
         *,
         pin: str | None = None,
     ) -> McpConnector:
+        auth = None
+        if spec.sign_in:  # ``key`` is not used: its tokens are kept (and refreshed) in the vault
+            storage = SignInStorage(
+                self.servers.key(spec.name), lambda text: self.servers.keep(spec.name, text)
+            )
+            auth = saved_provider(spec, self.sign_ins.callback_url, storage)
+            key = None
         return McpConnector(
             server_of(spec, reads, pin=pin),
-            client_factory(spec, key, cwd=self._cwd),
+            client_factory(spec, key, cwd=self._cwd, auth=auth),
             secrets=[key] if key else [],
         )
 
@@ -90,19 +127,46 @@ class UserConnectors:
         """What the server offers, before anything is saved."""
         self.servers.check_name(spec.name)
         check_key(spec, key)
+        if spec.sign_in:
+            msg = "sign in first: the tools are shown once you have"
+            raise CustomError(msg)
         tools = await list_tools(self._connector(spec, key), key)
         self._check_tools(spec.name, tools)
+        return self._preview(spec, tools)
+
+    def _preview(self, spec: ServerSpec, tools: list[Tool[Any, Any]]) -> Preview:
         return Preview(name=spec.name, label=spec.label, tools=tool_infos(tools, spec.name))
 
-    async def add(self, spec: ServerSpec, key: str | None, *, reads: Sequence[str]) -> ConnectorOut:
+    async def add(
+        self,
+        spec: ServerSpec,
+        key: str | None,
+        *,
+        reads: Sequence[str],
+        login_id: str | None = None,
+    ) -> ConnectorOut:
         """Connect and list again (what was shown may have changed), then save and offer. Only
-        the tools the user saw as reads (``reads``) may run unasked, now and later."""
+        the tools the user saw as reads (``reads``) may run unasked, now and later. A signed-in
+        server (``login_id``) takes the tokens its sign-in attempt gave."""
         self.servers.check_name(spec.name)
         check_key(spec, key)
+        if spec.sign_in:
+            attempt = self._attempt(login_id, spec)
+            if attempt.status != "connected":
+                msg = "sign in first: this sign-in has not finished"
+                raise CustomError(msg)
+            self.servers.keep(spec.name, attempt.storage.dump())
         installed = uuid.uuid4().hex
         connector = self._connector(spec, key, reads, pin=installed)
-        tools = await list_tools(connector, key)
-        self._check_tools(spec.name, tools)  # before saving: nothing is saved that can't run
+        try:
+            tools = await list_tools(connector, key)
+            self._check_tools(spec.name, tools)  # before saving: nothing is saved that can't run
+        except CustomError:
+            if spec.sign_in:
+                self.servers.discard(spec.name)
+            raise
+        if login_id:
+            self.sign_ins.forget(login_id)
         listed = {t.name for t in tool_infos(tools, spec.name)}
         saved = self.servers.add(
             spec, key, reads=[r for r in reads if r in listed], installed=installed
@@ -124,7 +188,7 @@ class UserConnectors:
             )
             return self.status(saved)
         generation = self._generation.get(name, 0)
-        key = self.servers.key(name)
+        key = None if saved.sign_in else self.servers.key(name)
         connector = self._connector(saved, key, saved.reads, pin=saved.installed)
         failure: str | None = None
         tools: list[Tool[Any, Any]] = []
@@ -143,6 +207,74 @@ class UserConnectors:
         else:
             self._install(name, connector, tools)
         return self.status(saved)
+
+    async def start_sign_in(self, spec: ServerSpec) -> SignInStarted:
+        """Begin signing in to a server that is not saved yet (ADR 0098)."""
+        self.servers.check_name(spec.name)
+        if not spec.sign_in:
+            msg = "this server is not set to sign in"
+            raise CustomError(msg)
+        return await self._begin(spec, again=False)
+
+    async def sign_in_again(self, name: str) -> SignInStarted | None:
+        """A new attempt for a saved server whose sign-in ran out (``/connectors check``)."""
+        saved = self.servers.get(name)
+        if saved is None:
+            return None
+        if not saved.sign_in:
+            msg = f"“{name}” uses a key, not a sign-in"
+            raise CustomError(msg)
+        return await self._begin(saved, again=True)
+
+    async def _begin(self, spec: ServerSpec, *, again: bool) -> SignInStarted:
+        def connector_for(auth: httpx2.Auth) -> McpConnector:
+            return McpConnector(
+                server_of(spec), client_factory(spec, None, cwd=self._cwd, auth=auth)
+            )
+
+        attempt = await self.sign_ins.start(spec, connector_for, again=again)
+        return SignInStarted(login_id=attempt.id, url=f"{self.base}/auth/mcp/{attempt.id}")
+
+    def sign_in_status(self, login_id: str) -> SignInStatus | None:
+        attempt = self.sign_ins.attempt(login_id)
+        if attempt is None:
+            return None
+        if attempt.status != "connected" or attempt.again:
+            return SignInStatus(status=attempt.status, message=attempt.message)
+        try:
+            self._check_tools(attempt.spec.name, attempt.tools)
+        except CustomError as exc:
+            return SignInStatus(status="failed", message=str(exc))
+        return SignInStatus(
+            status="connected",
+            message=None,
+            preview=self._preview(attempt.spec, attempt.tools),
+        )
+
+    async def finish_sign_in(self, params: dict[str, str]) -> Attempt | None:
+        """The browser came back with a code. A saved server signing in again takes its new
+        tokens and reconnects."""
+        attempt = await self.sign_ins.finish(params)
+        name = attempt.spec.name if attempt else ""
+        if attempt and attempt.again and attempt.status == "connected" and self.servers.get(name):
+            self.servers.keep(name, attempt.storage.dump())
+            await self.check(name)
+        return attempt
+
+    def _attempt(self, login_id: str | None, spec: ServerSpec) -> Attempt:
+        attempt = self.sign_ins.attempt(login_id or "")
+        if (
+            attempt is None
+            or attempt.again
+            or (attempt.spec.name, attempt.spec.url)
+            != (
+                spec.name,
+                spec.url,
+            )
+        ):
+            msg = "this sign-in expired or is for another server: sign in again"
+            raise CustomError(msg)
+        return attempt
 
     def remove(self, name: str) -> bool:
         if not self.servers.remove(name):
@@ -178,6 +310,7 @@ class UserConnectors:
         await self.check(name)
 
     async def close(self) -> None:
+        await self.sign_ins.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -198,6 +331,7 @@ class UserConnectors:
             transport="http" if saved.url else "stdio",
             where=saved.where,
             has_key=saved.has_key,
+            sign_in=saved.sign_in,
             state=state,
             detail=stopped or failed,
             tools=self._tools.get(saved.name, []),
@@ -262,9 +396,35 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
     @router.post("")
     async def add(body: ConnectorIn, request: Request) -> ConnectorOut:
         try:
-            return await of(request).add(_spec(body), _key(body), reads=body.reads)
+            return await of(request).add(
+                _spec(body), _key(body), reads=body.reads, login_id=body.login_id
+            )
         except CustomError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @router.post("/sign-in")
+    async def sign_in(body: ConnectorIn, request: Request) -> SignInStarted:
+        try:
+            return await of(request).start_sign_in(_spec(body))
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.get("/sign-in/{login_id}")
+    async def sign_in_status(login_id: str, request: Request) -> SignInStatus:
+        found = of(request).sign_in_status(login_id)
+        if found is None:
+            raise HTTPException(404, "this sign-in expired: start again")
+        return found
+
+    @router.post("/{name}/sign-in")
+    async def sign_in_again(name: str, request: Request) -> SignInStarted:
+        try:
+            started = await of(request).sign_in_again(name)
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if started is None:
+            raise HTTPException(404, f"no connector called {name}")
+        return started
 
     @router.post("/{name}/check")
     async def check(name: str, request: Request) -> ConnectorOut:
@@ -289,8 +449,48 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
     return router
 
 
+def mcp_sign_in_routes() -> APIRouter:
+    """The two browser routes of a sign-in (no bearer token: a browser can't send one; each
+    attempt's random id and single-use state protect them, and access logs drop their query)."""
+    router = APIRouter()
+
+    def of(request: Request) -> UserConnectors:
+        connectors: UserConnectors = request.app.state.custom_connectors
+        return connectors
+
+    # Before the {login_id} route, which would otherwise take "callback" as an id.
+    @router.get(CALLBACK_PATH, include_in_schema=False)
+    async def callback(request: Request) -> HTMLResponse:
+        attempt = await of(request).finish_sign_in(dict(request.query_params))
+        if attempt is None:
+            return _page("This sign-in is unknown or expired", "Start again from Enzo.", 400, _BACK)
+        if attempt.status == "connected":
+            return _page(
+                "Signed in to Enzo",
+                f"{attempt.spec.label} is connected. You can close this tab and go back to Enzo.",
+                link=_BACK,
+            )
+        return _page("The sign-in did not finish", attempt.message or "Try again.", 400, _BACK)
+
+    @router.get("/auth/mcp/{login_id}", include_in_schema=False, response_model=None)
+    def go(login_id: str, request: Request) -> RedirectResponse | HTMLResponse:
+        attempt = of(request).sign_ins.attempt(login_id)
+        if attempt is None or attempt.status != "pending" or attempt.url is None:
+            return _page("This sign-in link expired", "Start again from Enzo.", link=_BACK)
+        return RedirectResponse(attempt.url, status_code=302, headers=_NO_STORE)
+
+    return router
+
+
+#: The pages' one link (a sign-in has no account page of Enzo's own to point at).
+_BACK = (
+    "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/custom-mcp.md",
+    "About connectors",
+)
+
+
 def _spec(body: ConnectorIn) -> ServerSpec:
-    return ServerSpec(**body.model_dump(exclude={"key", "reads"}))
+    return ServerSpec(**body.model_dump(exclude={"key", "reads", "login_id"}))
 
 
 def _key(body: ConnectorIn) -> str | None:

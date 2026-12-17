@@ -308,6 +308,24 @@ describe("GatewayClient", () => {
     expect(seen.some((s) => s.url.includes("k-123"))).toBe(false); // never in an address
   });
 
+  it("signs in to a connector by an attempt: start, poll, and again for a saved one", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({}), seen),
+    });
+    const spec = { name: "my-notes", url: "https://notes.example/mcp", sign_in: true };
+    await client.startConnectorSignIn(spec);
+    await client.connectorSignIn("a/b");
+    await client.signInAgainConnector("my-notes");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/connectors/sign-in",
+      "GET http://enzo/connectors/sign-in/a%2Fb",
+      "POST http://enzo/connectors/my-notes/sign-in",
+    ]);
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual(spec);
+  });
+
   it("deletes a playbook only as the app showed it, when it says what it showed", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

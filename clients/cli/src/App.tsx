@@ -45,6 +45,7 @@ import {
   type SpendingClient,
   type Start,
   sessionChoice,
+  signInToConnector,
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
@@ -93,6 +94,7 @@ import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
   checkReply,
+  connectorLine,
   type ErrorReply,
   echoOf,
   helperLine,
@@ -106,6 +108,7 @@ import {
   runReply,
   scheduledLine,
   signedOut,
+  signInWords,
   stepLine,
   stepNumber,
   watchLine,
@@ -810,11 +813,21 @@ export function App({
     },
     keepMemory: () => setForgetting(null),
     addConnector: async (spec, needsKey) => {
+      if (spec.sign_in) return signInConnector(spec, card);
       if (needsKey) {
         setLogin({ provider: spec.name, card, connector: spec });
         return `Adding ${spec.name}. Paste its key below; it is never shown and goes only to the vault.`;
       }
       return previewConnector(spec, null, card);
+    },
+    signInAgainConnector: async (name) => {
+      card.show(`Opening your browser to sign in to ${name} again…`);
+      const result = await signInToConnector(client, () => client.signInAgainConnector(name), {
+        open: openUrl,
+        waiting: (url) => card.show(signInWords(name, url)),
+      });
+      if (!result.ok) return { text: result.text, error: true };
+      return connectorLine(await client.recheckConnector(name));
     },
     confirmConnector: async () => {
       const pending = adding.current;
@@ -1248,6 +1261,27 @@ export function App({
     const preview = await client.checkConnector(spec, key);
     const about = previewReply(preview);
     adding.current = { spec, key, label: preview.label, about, reads: readsOf(preview) };
+    setPicker("connector");
+    return about;
+  };
+
+  /** Sign in to a server the user is adding (ADR 0098), then show its tools like a key would. */
+  const signInConnector = async (spec: ConnectorSpec, card: CardHandle): Promise<Reply> => {
+    card.show(`Opening your browser to sign in to ${spec.name}…`);
+    const result = await signInToConnector(client, () => client.startConnectorSignIn(spec), {
+      open: openUrl,
+      waiting: (url) => card.show(signInWords(spec.name, url)),
+    });
+    if (!result.ok) return { text: result.text, error: true };
+    if (!result.preview) return { text: "The server did not list its tools.", error: true };
+    const about = previewReply(result.preview);
+    adding.current = {
+      spec: { ...spec, login_id: result.loginId },
+      key: null,
+      label: result.preview.label,
+      about,
+      reads: readsOf(result.preview),
+    };
     setPicker("connector");
     return about;
   };
