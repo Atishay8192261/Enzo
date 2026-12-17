@@ -847,9 +847,10 @@ export interface StoredMessage {
   /**
    * Who wrote it, when not the user: "schedule" (a scheduled task's run), "watch" (a watch
    * saw a change), "brief" (the work a helper was given, in its own chat), "handoff"
-   * (helpers' reports, for Enzo to review).
+   * (helpers' reports, for Enzo to review), "signin" (the user's own message, run again after
+   * the sign-in it waited for).
    */
-  origin?: "schedule" | "watch" | "brief" | "handoff";
+  origin?: "schedule" | "watch" | "brief" | "handoff" | "signin";
   /** Older messages were summarized just before this one (how many turns the summary covers). */
   summarized?: number;
   /** Files the turn made, on its reply (ADR 0038). */

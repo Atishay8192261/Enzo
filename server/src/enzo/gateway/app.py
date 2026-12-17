@@ -5,7 +5,7 @@ import functools
 import logging
 import os
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
@@ -109,6 +109,7 @@ from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
+from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
 from enzo.store.repository import Store
@@ -386,7 +387,8 @@ async def _running(
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
-    connectors = await _connectors(app, cfg, tools, acct, http, google)
+    resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
+    connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover()  # helpers that were working pick up where they stopped
@@ -413,12 +415,13 @@ async def _connectors(
     acct: AccountsService,
     http: httpx2.AsyncClient,
     google: GoogleConnectors,
+    on_signed_in: Callable[[str], Awaitable[None]],
 ) -> "Connectors":
     """GitHub, Google and Google Maps (ADR 0012, 0026, 0080), then the user's own MCP servers
     (ADR 0062), listed in the background so a slow one never holds up the start."""
     servers = CustomServers(cfg.config_dir / "mcp-servers.json", acct.vault, reserved=RESERVED)
     app.state.custom_connectors = custom = UserConnectors(servers, tools, cwd=cfg.workspace_dir)
-    connectors = Connectors(tools, acct, http, google, custom=custom)
+    connectors = Connectors(tools, acct, http, google, custom=custom, on_signed_in=on_signed_in)
     await connectors.refresh("github")
     await connectors.refresh("google")
     await connectors.refresh("maps")
@@ -726,12 +729,15 @@ class Connectors:
         google: GoogleConnectors | None = None,
         *,
         custom: UserConnectors | None = None,
+        on_signed_in: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._registry = registry
         self._accounts = accounts
         self._http = http
         self._google = google
         self._custom = custom
+        #: Told, once its tools are in, that an account was just connected (ADR 0088).
+        self._on_signed_in = on_signed_in
         self._tasks: set[asyncio.Task[None]] = set()
         #: Per connector, the latest refresh: an older one still listing changes nothing.
         self._latest: dict[str, int] = {}
@@ -758,8 +764,13 @@ class Connectors:
             loaded = []
         return loaded
 
+    async def _changed(self, name: str) -> None:
+        await self.refresh(name)
+        if self._on_signed_in is not None and self._accounts.connected(name):
+            await self._on_signed_in(name)
+
     def changed(self, name: str) -> None:
-        task = asyncio.get_running_loop().create_task(self.refresh(name))
+        task = asyncio.get_running_loop().create_task(self._changed(name))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
