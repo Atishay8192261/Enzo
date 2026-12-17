@@ -43,7 +43,14 @@ import {
   useChat,
   userText,
 } from "@enzo/chat";
-import type { DeliveredFile, FoundFile, ImageSource, Playbook, UploadedImage } from "@enzo/sdk";
+import type {
+  DeliveredFile,
+  FoundFile,
+  HomeOpens,
+  ImageSource,
+  Playbook,
+  UploadedImage,
+} from "@enzo/sdk";
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -67,14 +74,15 @@ import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
-import type { HomeClient } from "./Home.tsx";
+import { HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
 import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
 import { Logins } from "./Logins.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { PanelPreview, type PreviewClient } from "./PanelPreview.tsx";
 import { PersonaPanel } from "./PersonaPanel.tsx";
 import { Phone } from "./Phone.tsx";
-import { HomeCards, ProjectsPage } from "./Places.tsx";
+import { ProjectsPage } from "./Places.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
@@ -231,7 +239,8 @@ export function App({
       | "deleteConversation"
       | "pinConversation"
     > &
-    HomeClient &
+    HomeBoardClient &
+    PreviewClient &
     VoiceClient &
     UpdateClient;
 }) {
@@ -400,7 +409,10 @@ export function App({
   // The front page shares Home with the ideas: one dismissed there must not stay on the desk.
   const [deskRead, setDeskRead] = useState(0);
   const [unread, setUnread] = useState(0);
+  // Counts up on each live event: Home reads itself again (at most once a second).
+  const [gatewayEvents, setGatewayEvents] = useState(0);
   const countFeed = useCallback(() => {
+    setGatewayEvents((n) => n + 1);
     client.feed().then(
       (f) => setUnread(f.unread),
       () => {},
@@ -505,15 +517,42 @@ export function App({
     go("projects");
     setSearchFocus((n) => n + 1);
   };
-  /** What a card on Home that waits for the user opens: the chat, scrolled to its card. */
-  const showWaiting = () => {
-    if (where.place === "home") go(placeOf(here));
-    setTimeout(
-      () =>
-        document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" }),
-      0,
-    );
+  /** What a Needs you card opens: its chat, scrolled to the card that waits there. */
+  const openNeed = (opens: HomeOpens) => {
+    if (opens.kind !== "chat" || !opens.conversation_id) return;
+    openThread(opens.conversation_id, true);
+    // The chat is read first: look for its card until it is on screen.
+    const until = Date.now() + 3000;
+    const look = setInterval(() => {
+      const card = document.querySelector(".conversation .approval");
+      if (card) {
+        clearInterval(look);
+        card.scrollIntoView?.({ block: "center" });
+      } else if (Date.now() > until) clearInterval(look);
+    }, 100);
   };
+  // "Make a panel: …" from Home's New panel card goes to the main chat, which opens first.
+  const [making, setMaking] = useState<string | null>(null);
+  const opening = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only what the words wait for
+  useEffect(() => {
+    if (making === null) {
+      opening.current = false;
+      return;
+    }
+    if (!state.pinned) {
+      if (where.place !== "chat") go("chat");
+      if (state.status === "ready" && !opening.current) {
+        opening.current = true;
+        openMain();
+      }
+      return;
+    }
+    if (where.place !== "chat") return go("chat");
+    if (!here || (state.status !== "ready" && state.status !== "streaming")) return;
+    setMaking(null);
+    sendOrQueue({ text: making, chosen: [], documents: [], images: [] });
+  }, [making, state.pinned, state.status, where.place, here]);
   // Stable, so the search box searches again only when its words change.
   const searchChats = useCallback((q: string) => client.searchConversations(q), [client]);
   const busy = state.status !== "ready";
@@ -849,6 +888,15 @@ export function App({
       return (
         <li key={key} className="step" data-side="left">
           <StepPill item={item} />
+          {item.tool === "make_panel" && item.status === "ok" && item.callId && (
+            <PanelPreview
+              client={client}
+              chat={here || null}
+              callId={item.callId}
+              again={state.status}
+              onAdded={() => setGatewayEvents((n) => n + 1)}
+            />
+          )}
         </li>
       );
     if (item.role === "user") {
@@ -897,15 +945,16 @@ export function App({
   };
 
   const cards = (
-    <HomeCards
+    <HomeBoard
       client={client}
       chat={state.conversationId}
-      waiting={state.approvals.length}
       version={state.items}
-      desk={deskRead}
+      refresh={`${gatewayEvents} ${deskRead} ${state.approvals.length}`}
       unread={unread}
       onSeen={setUnread}
       onOpenChat={(id) => openThread(id, true)}
+      onOpenNeed={openNeed}
+      onOpenSettings={openSettings}
       onWrite={write}
       onStartIdea={async (idea) => {
         // A new chat with the idea in the message box, to read, change and send.
@@ -918,7 +967,7 @@ export function App({
         return true;
       }}
       onIdeasChange={() => setDeskRead((n) => n + 1)}
-      onShowWaiting={showWaiting}
+      onMakePanel={(words) => setMaking(`Make a panel: ${words}`)}
     />
   );
   /** What each part of Settings holds, one glass group per part. */
@@ -1493,7 +1542,7 @@ function chatRows(items: readonly ChatItem[]): (ChatRow | { at: number; steps: C
   const rows: (ChatRow | { at: number; steps: ChatRow[] })[] = [];
   let steps: ChatRow[] = [];
   for (const [at, item] of items.entries()) {
-    if (item.role === "step" && item.status === "ok") {
+    if (item.role === "step" && item.status === "ok" && item.tool !== "make_panel") {
       steps.push({ at, item });
       continue;
     }

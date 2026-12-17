@@ -271,6 +271,8 @@ export interface ChatItem {
   text: string;
   /** For a step: the tool call it was, how it went, and how long it took. */
   callId?: string;
+  /** For a step of a tool a surface draws the result of (`make_panel`): which one. */
+  tool?: string;
   status?: StepStatus;
   ms?: number;
   /** For a user message: when it was sent (ISO time). */
@@ -305,6 +307,11 @@ export interface ChatItem {
   /** For a reply: the memories and past chats it was written with (ADR 0084). */
   used?: Used;
 }
+
+/** The tools whose result a surface draws itself (a panel preview): their steps name the tool. */
+const DRAWN_TOOLS = new Set(["make_panel"]);
+const drawn = (tool: string | undefined): { tool?: string } =>
+  tool && DRAWN_TOOLS.has(tool) ? { tool } : {};
 
 /** A file's size in plain words: "812 bytes", "4.2 KB", "1.3 MB". */
 export function fileSize(bytes: number): string {
@@ -794,7 +801,13 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
     case "tool_started": {
       // Words written before this step stay above it, in the order they happened.
       const items = keepDraft(state, [...state.items]);
-      items.push({ role: "step", text: event.label, callId: event.id, status: "running" });
+      items.push({
+        role: "step",
+        text: event.label,
+        callId: event.id,
+        ...drawn(event.tool),
+        status: "running",
+      });
       return { ...state, items, draft: "", working: state.working + 1 };
     }
     case "tool_finished": {
@@ -803,7 +816,13 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       if (index < 0) {
         // A call that never started: declined (the chat already says so) or not checkable.
         if (event.status === "declined") return state;
-        const step: ChatItem = { role: "step", text: event.label, callId: event.id, status };
+        const step: ChatItem = {
+          role: "step",
+          text: event.label,
+          callId: event.id,
+          ...drawn(event.tool),
+          status,
+        };
         return { ...state, items: [...state.items, step] };
       }
       const items = [...state.items];
@@ -1110,6 +1129,7 @@ export function toItems(
       const status = p.type === "tool_call" && p.id ? results.get(p.id) : undefined;
       if (status && p.id) {
         const step: ChatItem = { role: "step", text: p.label ?? SOME_STEP, callId: p.id, status };
+        Object.assign(step, drawn(p.name));
         if (p.latency_ms !== undefined) step.ms = p.latency_ms;
         items.push(step);
       }

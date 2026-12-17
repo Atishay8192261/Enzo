@@ -50,9 +50,10 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App.tsx";
 import { Cards } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
-import { FrontPage, type HomeClient } from "./Home.tsx";
+import type { HomeBoardClient } from "./HomeBoard.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
+import type { PreviewClient } from "./PanelPreview.tsx";
 import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
 import { RunningNow } from "./Running.tsx";
@@ -108,7 +109,8 @@ type Client = ChatClient &
     | "deleteConversation"
     | "pinConversation"
   > &
-  HomeClient &
+  HomeBoardClient &
+  PreviewClient &
   RunningClient &
   VoiceClient &
   UpdateClient;
@@ -189,7 +191,7 @@ function client(overrides: Partial<Client> = {}): Client {
   const none = async () => {
     throw new Error("not in this test");
   };
-  return {
+  const made = {
     uploadImage: vi.fn(none),
     connections: async () => [],
     connect: vi.fn(none),
@@ -231,6 +233,14 @@ function client(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     goals: vi.fn(async () => ({ goals: [], file: null })),
+    home: vi.fn(async () => walk.EMPTY_HOME),
+    dismissHappened: vi.fn(async () => {}),
+    hidePanel: vi.fn(async () => {}),
+    showPanel: vi.fn(async () => {}),
+    addPanel: vi.fn(),
+    refreshPanel: vi.fn(),
+    movePanel: vi.fn(),
+    deletePanel: vi.fn(async () => {}),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     ideas: vi.fn(async () => []),
@@ -341,6 +351,13 @@ function client(overrides: Partial<Client> = {}): Client {
     deletePlaybook: vi.fn(),
     ...overrides,
   } as Client;
+  // Home's Happened band is the feed, unless a test draws Home itself.
+  if (!overrides.home) {
+    made.home = vi.fn(async () =>
+      walk.homeOf({ happened: (await made.feed()).items.map(walk.happened) }),
+    );
+  }
+  return made;
 }
 
 const OPTIONS: Card = {
@@ -657,10 +674,24 @@ describe("the Goals view (spec §10.2)", () => {
   });
 
   it("shows on Home, as cards, with the Library", async () => {
-    render(<App client={client()} />);
+    render(
+      <App
+        client={client({
+          home: async () =>
+            walk.homeOf({
+              panels: [walk.panelOf("goals", "Goals"), walk.panelOf("saved", "Saved")],
+            }),
+        })}
+      />,
+    );
     await walk.openHome();
     expect(await screen.findByRole("region", { name: "Goals" })).toBeTruthy();
     expect(await screen.findByRole("region", { name: "Saved" })).toBeTruthy();
+    // The full Goals view and the Library are one tap away, inside their panels.
+    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    expect(await screen.findByRole("tab", { name: "Finished" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    expect(await screen.findByLabelText("Search your Library")).toBeTruthy();
   });
 });
 
@@ -710,7 +741,7 @@ describe("the feed (spec §10.1)", () => {
     }));
     render(<App client={client({ feed, feedSeen, conversation })} />);
     await screen.findByRole("button", { name: "Home, 1 new" });
-    const panel = await walk.homeCard("Feed");
+    const panel = await walk.homeCard("Happened");
     expect(
       await within(panel).findByText(
         "Book the cheapest fare to Lisbon: it waits for your approval in its own chat.",
@@ -718,7 +749,6 @@ describe("the feed (spec §10.1)", () => {
     ).toBeTruthy();
     expect(within(panel).getByText("Reminder: Water the plants")).toBeTruthy();
     expect(within(panel).getByText("Needs your OK")).toBeTruthy();
-    expect(within(panel).getAllByText("New")).toHaveLength(1);
     expect(panel.textContent).toContain("in “Home” · 2 h ago");
     await waitFor(() => expect(feedSeen).toHaveBeenCalledWith(waiting.at));
     expect(await screen.findByRole("button", { name: "Home" })).toBeTruthy(); // nothing new now
@@ -788,7 +818,7 @@ describe("the feed (spec §10.1)", () => {
     await waitFor(() => expect(uploadDocument).toHaveBeenCalled());
 
     const open = async (text: string) => {
-      const panel = await walk.homeCard("Feed");
+      const panel = await walk.homeCard("Happened");
       fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
     };
     await open("Water the plants");
@@ -843,7 +873,7 @@ describe("the feed (spec §10.1)", () => {
     expect(box().value).toBe("Here is @Documents/plan.docx ");
 
     const open = async (text: string) => {
-      const panel = await walk.homeCard("Feed");
+      const panel = await walk.homeCard("Happened");
       fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
     };
     await open("Water the plants");
@@ -891,7 +921,7 @@ describe("the feed (spec §10.1)", () => {
     expect(await walk.queryBack()).toBeNull();
     fireEvent.change(box(), { target: { value: "Half-written note" } });
 
-    const panel = await walk.homeCard("Feed");
+    const panel = await walk.homeCard("Happened");
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
     await waitFor(() => expect(box().value).toBe(""));
@@ -928,7 +958,7 @@ describe("the feed (spec §10.1)", () => {
     fireEvent.change(box(), { target: { value: "Plan my week" } }); // c1 has words in it
     await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
-    const panel = await walk.homeCard("Feed");
+    const panel = await walk.homeCard("Happened");
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
     // One step back is the chat with words in it, not the blank one passed through.
@@ -963,7 +993,7 @@ describe("the feed (spec §10.1)", () => {
     render(<App client={client({ feed, conversationScheduled })} />);
     await screen.findByRole("region", { name: "Welcome" });
     delivered = true;
-    const panel = await walk.homeCard("Feed");
+    const panel = await walk.homeCard("Happened");
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversationScheduled).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/Water the plants/)).toBeTruthy();
@@ -984,12 +1014,6 @@ describe("the feed (spec §10.1)", () => {
     opened();
     expect(await screen.findByRole("region", { name: "Welcome" })).toBeTruthy();
     expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Plan my week");
-  });
-
-  it("says so when nothing happened yet", async () => {
-    render(<App client={client()} />);
-    await walk.openHome();
-    expect(await screen.findByText(/Nothing yet\. Reminders, scheduled reports/)).toBeTruthy();
   });
 });
 
@@ -2148,6 +2172,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     render(
       <App
         client={client({
+          home: async () => walk.ideasHome(),
           ideas: async () => [IDEA],
           closeIdea,
           createConversation,
@@ -2184,6 +2209,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     render(
       <App
         client={client({
+          home: async () => walk.ideasHome([suggested]),
           ideas: async () => [suggested, IDEA],
           closeIdea,
           addIdea,
@@ -2194,9 +2220,10 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     );
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "half-typed" } });
     const panel = await walk.homeCard("Ideas");
-    expect(await within(panel).findByText("Make a playbook for “tally my receipts”")).toBeTruthy();
-    expect(panel.textContent).toContain("Enzo's suggestion You asked for this 3 times");
-    expect(panel.textContent).toContain("Yours · just now");
+    // Enzo's suggestion is a card of its own, with its reason; the user's own idea is in the panel.
+    const suggestion = await screen.findByRole("region", { name: suggested.text });
+    expect(suggestion.textContent).toContain("You asked for this 3 times");
+    expect(await within(panel).findByText("Learn the cello")).toBeTruthy();
 
     fireEvent.change(within(panel).getByLabelText("A new idea"), {
       target: { value: "  Visit the glass museum " },
@@ -2210,7 +2237,9 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     await waitFor(() => expect(within(panel).queryByText("Learn the cello")).toBeNull());
 
     fireEvent.click(
-      within(panel).getByRole("button", { name: "Start: Make a playbook for “tally my receipts”" }),
+      within(suggestion).getByRole("button", {
+        name: "Try: Make a playbook for “tally my receipts”",
+      }),
     );
     await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(5, "started"));
     expect(screen.queryByRole("dialog", { name: "Ideas" })).toBeNull();
@@ -2237,7 +2266,15 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       title: null,
       brain: null,
     }));
-    render(<App client={client({ ideas: async () => [IDEA], createConversation })} />);
+    render(
+      <App
+        client={client({
+          home: async () => walk.ideasHome(),
+          ideas: async () => [IDEA],
+          createConversation,
+        })}
+      />,
+    );
     await screen.findByRole("region", { name: "Welcome" });
     const panel = await walk.homeCard("Ideas");
     fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
@@ -2251,9 +2288,9 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     const addIdea = vi.fn(async () => {
       throw new GatewayError("HTTP 422: not kept: it looks like a password or code", 422);
     });
-    render(<App client={client({ addIdea })} />);
+    render(<App client={client({ addIdea, home: async () => walk.ideasHome() })} />);
     const panel = await walk.homeCard("Ideas");
-    expect(await within(panel).findByText(/No ideas yet/)).toBeTruthy();
+    expect(await within(panel).findByText(/Type one below/)).toBeTruthy();
     fireEvent.change(within(panel).getByLabelText("A new idea"), {
       target: { value: "my password is hunter2" },
     });
@@ -2366,8 +2403,9 @@ describe("Ideas and the main chat (ADR 0059)", () => {
   });
 });
 
-describe("the front page, on Home (ADR 0067 #11)", () => {
+describe("Home, as bands (ADR 0101)", () => {
   const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const feedOf = (items: FeedItem[]) => ({ items, unread: items.length, seen_at: null });
   const away: FeedItem = {
     kind: "reminder",
     outcome: "delivered",
@@ -2382,157 +2420,6 @@ describe("the front page, on Home (ADR 0067 #11)", () => {
     needs_you: false,
     new: true,
   };
-  const needs: FeedItem = {
-    ...away,
-    kind: "task",
-    outcome: "needs_approval",
-    task: "Send the invoices",
-    text: "",
-    conversation_id: "c-work",
-    chat_title: "Work",
-    chat_id: "c-run",
-    needs_you: true,
-  };
-  /** The run's own chat still holds its card ("c-run"); every other chat holds none. */
-  const asking = (id: string) => ({
-    id,
-    kind: "main" as const,
-    title: null,
-    brain: null,
-    pending_approvals:
-      id === "c-run"
-        ? [
-            {
-              id: "appr_1",
-              tool: "send_email",
-              summary: "Send the invoices",
-              detail: null,
-              arguments: {},
-              privacy: [],
-            },
-          ]
-        : [],
-  });
-  const day = {
-    brief: vi.fn(async () => ({ headline: "Mon 7 Dec: 3 events.", text: "- **10:30** Review" })),
-    feed: vi.fn(async () => ({ items: [needs, away], unread: 2, seen_at: null })),
-    scheduled: vi.fn(async () => [
-      {
-        id: 1,
-        kind: "reminder" as const,
-        text: "Pay rent",
-        next_at: at(-60),
-        next: "Fri 11 Dec 09:00",
-        schedule: "once",
-        timezone: "UTC",
-        repeat: "once" as const,
-        ends_on: null,
-        runs: 0,
-        stop_when: null,
-        conversation_id: null,
-        chat_id: null,
-      },
-    ]),
-    goals: vi.fn(async () => ({
-      file: null,
-      goals: [
-        {
-          id: 3,
-          title: "Renew my passport",
-          status: "open" as const,
-          due_on: null,
-          due: "Tue 15 Dec 2026",
-          folder: null,
-          created_at: at(900),
-          closed_at: null,
-          chat: null,
-          conversation_id: null,
-          steps: [
-            { number: 1, text: "Photo", done: true, done_at: at(60), evidence: null },
-            { number: 2, text: "Form", done: false, done_at: null, evidence: null },
-          ],
-          check_ins: [],
-          closing: null,
-        },
-      ],
-    })),
-    ideas: vi.fn(async () => [{ ...IDEA, text: "Learn the cello" }]),
-  };
-
-  it("shows the day: the brief, what waits, what happened, what's next and the desk", async () => {
-    const conversation = vi.fn(async (id: string) => asking(id));
-    const feedSeen = vi.fn(async () => ({ items: [], unread: 0, seen_at: null }));
-    render(<App client={client({ ...day, conversation, feedSeen })} />);
-    await walk.openHome();
-    const brief = await screen.findByRole("region", { name: "Your brief" });
-    expect(within(brief).getByText("Mon 7 Dec: 3 events.")).toBeTruthy();
-    // Across the page, and never the class that hides words on a narrow screen.
-    expect(brief.classList.contains("full")).toBe(true);
-    expect(brief.classList.contains("wide")).toBe(false);
-    const waits = await screen.findByRole("region", { name: "Waiting on you" });
-    expect(waits.textContent).toContain("Send the invoices");
-    expect(waits.textContent).not.toContain("Water the plants");
-    const meanwhile = screen.getByRole("region", { name: "While you were away" });
-    expect(meanwhile.textContent).toContain("Water the plants");
-    expect(meanwhile.textContent).toContain("in “Home”");
-    expect(meanwhile.textContent).not.toContain("Send the invoices");
-    expect(screen.getByRole("region", { name: "Coming up" }).textContent).toContain(
-      "Fri 11 Dec 09:00Pay rent",
-    );
-    const desk = await screen.findByRole("region", { name: "On your desk" });
-    expect(desk.textContent).toContain("Renew my passport · 1 of 2 steps · by Tue 15 Dec 2026");
-    // An idea goes into the message box, to read and send; nothing is sent, nothing typed is lost.
-    const box = screen.getByLabelText("Message") as HTMLTextAreaElement;
-    fireEvent.click(within(desk).getByRole("button", { name: "Learn the cello" }));
-    expect(box.value).toBe("Learn the cello");
-    fireEvent.change(box, { target: { value: "Remind me to call mum" } });
-    fireEvent.click(within(desk).getByRole("button", { name: "Learn the cello" }));
-    expect(box.value).toBe("Remind me to call mum\n\nLearn the cello");
-    fireEvent.click(within(meanwhile).getByRole("button", { name: "Reminder: Water the plants" }));
-    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
-  });
-
-  it("keeps every report when two arrive at the same moment with the same words", async () => {
-    // Two chats each set "Stretch your legs" for 01:02: both are delivered in one tick, so the
-    // time and the words alike; only the chat tells them apart.
-    const same = { ...away, at: at(5), text: "Stretch your legs" };
-    const first = { ...same, conversation_id: "c-one", chat_title: "One" };
-    const second = { ...same, conversation_id: "c-two", chat_title: "Two" };
-    const later = { ...away, at: at(1), text: "Drink water" };
-    const feed = vi
-      .fn()
-      .mockResolvedValueOnce({ items: [first, second], unread: 2, seen_at: null })
-      .mockResolvedValue({ items: [later, second, first], unread: 3, seen_at: null });
-    const props = { onOpenChat: () => {}, onWrite: () => {} };
-    const home = client({ ...day, feed }) as unknown as HomeClient;
-    const { rerender } = render(<FrontPage client={home} {...props} />);
-    const rows = async (n: number) => {
-      const meanwhile = await screen.findByRole("region", { name: "While you were away" });
-      await waitFor(() => expect(within(meanwhile).getAllByRole("listitem").length).toBe(n));
-      return meanwhile.textContent ?? "";
-    };
-    expect(await rows(2)).toMatch(/in “One”.*in “Two”/);
-    rerender(<FrontPage client={home} {...props} fresh={1} />);
-    expect(await rows(3)).toMatch(/Drink water.*in “Two”.*in “One”/);
-  });
-
-  it("puts under Waiting on you only what still waits, and opens the chat with its card", async () => {
-    const conversation = vi.fn(async (id: string) => asking(id));
-    const answered = { ...needs, text: "", task: "Pay the plumber", chat_id: "c-paid", at: at(30) };
-    const feed = vi.fn(async () => ({ items: [needs, answered], unread: 0, seen_at: null }));
-    render(<App client={client({ ...day, feed, conversation })} />);
-    await walk.openHome();
-    const waits = await screen.findByRole("region", { name: "Waiting on you" });
-    expect(waits.textContent).toContain("Send the invoices");
-    expect(waits.textContent).not.toContain("Pay the plumber");
-    // Answered: it is history now.
-    const meanwhile = screen.getByRole("region", { name: "While you were away" });
-    expect(meanwhile.textContent).toContain("Pay the plumber");
-    conversation.mockClear();
-    fireEvent.click(within(waits).getByRole("button", { name: /Send the invoices/ }));
-    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-run"));
-    expect(conversation).not.toHaveBeenCalledWith("c-work");
-  });
 
   it("shows the brief's headline once, and says where to connect on the web, not a terminal command", async () => {
     const brief = vi.fn(async () => ({
@@ -2543,7 +2430,7 @@ describe("the front page, on Home (ADR 0067 #11)", () => {
         "- Calendar: Google Calendar is not connected (or this access was not granted): /login google\n" +
         "- Pull requests: GitHub is not connected (or this access was not granted): /login github",
     }));
-    render(<App client={client({ brief })} />);
+    render(<App client={client({ home: async () => walk.homeOf({ today: await brief() }) })} />);
     await walk.openHome();
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
@@ -2566,32 +2453,12 @@ describe("the front page, on Home (ADR 0067 #11)", () => {
         "- Ask why it says: /login github\n\nNot included\n" +
         "- Calendar: Google Calendar is not connected (or this access was not granted): /login google",
     }));
-    render(<App client={client({ brief })} />);
+    render(<App client={client({ home: async () => walk.homeOf({ today: await brief() }) })} />);
     await walk.openHome();
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent).toContain("Ana: Setup: /login google read");
     expect(card.textContent).toContain("Ask why it says: /login github");
     expect(card.textContent).toContain("not granted): connect Google in Settings");
-  });
-
-  it("reads the desk again when an idea is dismissed: it is gone from the front page", async () => {
-    let open = [IDEA];
-    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => {
-      open = open.filter((idea) => idea.id !== id);
-      return { ...IDEA, id, status };
-    });
-    render(<App client={client({ ideas: vi.fn(async () => open), closeIdea })} />);
-    await walk.openHome();
-    const desk = await screen.findByRole("region", { name: "On your desk" });
-    expect(await within(desk).findByText("Learn the cello")).toBeTruthy();
-    const panel = await screen.findByRole("region", { name: "Ideas" });
-    fireEvent.click(await within(panel).findByRole("button", { name: "Dismiss: Learn the cello" }));
-    await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(1, "dismissed"));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("region", { name: "On your desk" })?.textContent ?? "",
-      ).not.toContain("Learn the cello"),
-    );
   });
 
   it("names smart routing in a word the menu shows whole, and says what it does", async () => {
@@ -2617,24 +2484,22 @@ describe("the front page, on Home (ADR 0067 #11)", () => {
     expect(screen.queryByRole("button", { name: /:$| in$/ })).toBeNull();
   });
 
-  it("leaves out a part that fails or is empty, and a message sent from Home shows the conversation", async () => {
-    // The default client has no brief (it fails) and nothing in the feed or on the desk.
-    render(<App client={client({ feed: day.feed })} />);
+  it("draws only the bands that hold something, and a message sent from Home shows the conversation", async () => {
+    render(<App client={client({ feed: async () => feedOf([away]) })} />);
     await walk.openHome();
-    expect(await screen.findByRole("region", { name: "While you were away" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Your brief" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "On your desk" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Coming up" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Happened" })).toBeTruthy();
+    for (const band of ["Set up", "Needs you", "Today", "Suggestions"])
+      expect(screen.queryByRole("region", { name: band })).toBeNull();
     const send = vi.fn(() => events({ type: "text", text: "Hi." }, { ...DONE, text: "Hi." }));
     cleanup();
-    render(<App client={client({ feed: day.feed, send })} />);
+    render(<App client={client({ feed: async () => feedOf([away]), send })} />);
     await walk.openHome();
-    await screen.findByRole("region", { name: "While you were away" });
+    await screen.findByRole("region", { name: "Happened" });
     // The message box stays at the bottom of Home: what is sent there goes to the open chat.
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText("Hi.");
-    expect(screen.queryByRole("region", { name: "While you were away" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Happened" })).toBeNull();
   });
 });
 
@@ -2672,7 +2537,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     render(<App client={client({ feed })} />);
     // Open at first: the cards sit in the column, the capsule has Chat and Projects only.
     const column = await screen.findByRole("complementary", { name: "Home" });
-    expect(await within(column).findByRole("region", { name: "Feed" })).toBeTruthy();
+    expect(await within(column).findByRole("region", { name: "New panel" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Home" })).toBeNull(); // the tab is for narrow
     const capsule = screen.getByRole("navigation", { name: "Places" });
     expect(
@@ -2856,16 +2721,30 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     const sessionApprovals = vi.fn(async () => [
       { id: "r1", words: "pytest in ~/code/calc", since: at(5) },
     ]);
-    render(<App client={client({ send, sessionApprovals })} />);
+    const home = walk.homeOf({
+      needs_you: [
+        {
+          kind: "approval",
+          text: "Email bob@example.com",
+          at: null,
+          opens: {
+            kind: "chat",
+            conversation_id: "c1",
+            approval_id: "appr_9",
+            watch_id: null,
+            url: null,
+          },
+        },
+      ],
+    });
+    render(<App client={client({ send, sessionApprovals, home: async () => home })} />);
     const needs = await screen.findByRole("region", { name: "Needs you" });
-    expect(needs.textContent).toContain("Nothing.");
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "email bob" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // A keycap card: the verb, then what waits.
     expect(
-      await within(needs).findByRole("button", { name: "1 approval in this chat" }),
+      await within(needs).findByRole("button", { name: "Review Email bob@example.com" }),
     ).toBeTruthy();
-    // What was approved for this session sits in the same card, once.
-    expect(await within(needs).findByText("pytest in ~/code/calc")).toBeTruthy();
+    // What was approved for this session sits on Home, once.
+    expect(await screen.findByText("pytest in ~/code/calc")).toBeTruthy();
     expect(screen.getAllByRole("region", { name: "Approved for this session" })).toHaveLength(1);
   });
 
@@ -3233,7 +3112,8 @@ describe("Running now (R2-06)", () => {
 
   it("shows as a card on Home, on narrow windows too", async () => {
     render(<App client={busy()} />);
-    const card = await walk.homeCard("Running now");
-    expect(await within(card).findByRole("button", { name: "Stop Compare kettles" })).toBeTruthy();
+    await walk.openHome();
+    fireEvent.click(await screen.findByText("Running and coming up"));
+    expect(await screen.findByRole("button", { name: "Stop Compare kettles" })).toBeTruthy();
   });
 });

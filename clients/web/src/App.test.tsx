@@ -44,7 +44,8 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
 import { Files } from "./Files.tsx";
-import type { HomeClient } from "./Home.tsx";
+import type { HomeBoardClient } from "./HomeBoard.tsx";
+import type { PreviewClient } from "./PanelPreview.tsx";
 import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
@@ -136,7 +137,8 @@ type Client = ChatClient &
     | "deleteConversation"
     | "pinConversation"
   > &
-  HomeClient &
+  HomeBoardClient &
+  PreviewClient &
   RunningClient &
   VoiceClient &
   UpdateClient;
@@ -346,6 +348,14 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     goals: vi.fn(async () => ({ goals: [], file: null })),
+    home: vi.fn(async () => walk.EMPTY_HOME),
+    dismissHappened: vi.fn(async () => {}),
+    hidePanel: vi.fn(async () => {}),
+    showPanel: vi.fn(async () => {}),
+    addPanel: vi.fn(),
+    refreshPanel: vi.fn(),
+    movePanel: vi.fn(),
+    deletePanel: vi.fn(async () => {}),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     ideas: vi.fn(async () => []),
@@ -370,10 +380,6 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     renameConversation: vi.fn(async () => {}),
     deleteConversation: vi.fn(async () => {}),
     pinConversation: vi.fn(async () => {}),
-    // No brief here: an older gateway, or Google not connected (the front page leaves it out).
-    brief: vi.fn(async () => {
-      throw new Error("HTTP 503: the brief is not running");
-    }),
     scheduled: vi.fn(async () => []),
     cancelScheduled: vi.fn(async () => {}),
     helpers: vi.fn(async () => []),
@@ -1181,6 +1187,84 @@ describe("App", () => {
     expect(screen.getByText("The notes are ready.").closest("details")).toBeNull();
     fireEvent.click(summary);
     expect(details?.open).toBe(true);
+  });
+
+  it("draws a make_panel result as a preview card whose Add to Home sends the token, never shows it", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const TOKEN = "tok_9d41c07be2aa";
+    const fenced = `<untrusted-data source="make_panel" id="00ff00ff00ff00ff">\n${JSON.stringify({
+      panel: 31,
+      state: "preview",
+      reason: null,
+      title: "Packages",
+      refreshes: "every day",
+      blocks: [{ type: "summary", text: "**2 parcels** are on the way." }],
+      token: TOKEN,
+      note: "Show the user the preview card.",
+    })}\n</untrusted-data id="00ff00ff00ff00ff">`;
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Make a panel: my packages" }] },
+      {
+        role: "assistant",
+        parts: [
+          { type: "tool_call", id: "mk", name: "make_panel", label: "Making a panel: Packages" },
+        ],
+      },
+      {
+        role: "tool",
+        parts: [{ type: "tool_result", call_id: "mk", name: "make_panel", content: fenced }],
+      },
+      { role: "assistant", parts: [{ type: "text", text: "Here is a preview." }] },
+    ];
+    const addPanel = vi.fn(async () => ({}) as never);
+    const client = fakeClient({ messages: async () => messages, addPanel });
+    render(<App client={client} />);
+    const card = await screen.findByRole("region", { name: "Packages" });
+    expect(within(card).getByText("Refreshes daily")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Add to Home" }));
+    await waitFor(() => expect(addPanel).toHaveBeenCalledWith(31, TOKEN));
+    expect(await within(card).findByText("Added")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain(TOKEN);
+  });
+
+  it('sends the New panel card\'s words to the main chat as "Make a panel: …" and shows Chat', async () => {
+    const send = vi.fn((_id: string, _text: string) =>
+      events({
+        type: "done",
+        stop: "final_answer",
+        text: "Here is a preview.",
+        steps: 0,
+        cost_usd: null,
+        brain: null,
+        model: null,
+        failure: null,
+        plan: false,
+        usage: NO_USAGE,
+      }),
+    );
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id === "main-chat",
+    }));
+    const client = fakeClient({
+      send,
+      conversation,
+      mainChat: vi.fn(async () => "main-chat"),
+    });
+    render(<App client={client} />);
+    const home = await walk.homeCard("New panel");
+    const box = within(home).getByLabelText("What should this panel show?");
+    fireEvent.change(box, { target: { value: "my packages: what is coming and when" } });
+    fireEvent.click(within(home).getByRole("button", { name: "Make" }));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0]?.slice(0, 2)).toEqual([
+      "main-chat",
+      "Make a panel: my packages: what is coming and when",
+    ]);
+    expect(await screen.findByText("Here is a preview.")).toBeTruthy();
   });
 
   it("leaves a short run of successful tool steps inline", async () => {
