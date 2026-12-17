@@ -519,6 +519,20 @@ class HookEventRow(Base):
     late: Mapped[bool] = mapped_column(server_default="false")
 
 
+class MailPickupRow(Base):
+    """An email thread Enzo picked up because the user labelled it "Enzo" (ADR 0090). Kept so
+    each thread is picked up once, even across restarts and after its chat is deleted."""
+
+    __tablename__ = "mail_pickups"
+
+    #: Gmail's id for the thread.
+    thread_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    picked_at: Mapped[datetime] = _created_at()
+
+
 class GoalRow(Base):
     """Something the user is working toward, as a record, not free text (spec §6.4).
 
