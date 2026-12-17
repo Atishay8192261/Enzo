@@ -10,10 +10,13 @@ import { ago } from "./Feed.tsx";
 export function Ideas({
   client,
   onStart,
+  onChange,
 }: {
   client: IdeasClient;
   /** Opens a new chat with the text in its box; false when it could not be made. */
   onStart: (text: string) => Promise<boolean>;
+  /** Called after an idea was kept, started or dismissed: other parts that show them read again. */
+  onChange?: () => void;
 }) {
   const [ideas, setIdeas] = useState<Idea[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +42,7 @@ export function Ideas({
       setTyped("");
       setError(null);
       setIdeas((all) => [kept, ...(all ?? []).filter((i) => i.id !== kept.id)]);
+      onChange?.();
     } catch (err: unknown) {
       setError(`Couldn't keep it: ${why(err)}`);
     }
@@ -53,6 +57,7 @@ export function Ideas({
       }
       await client.closeIdea(idea.id, status);
       setIdeas((all) => (all ?? []).filter((i) => i.id !== idea.id));
+      onChange?.();
     } catch (err: unknown) {
       setError(`Couldn't change it: ${why(err)}`);
     }

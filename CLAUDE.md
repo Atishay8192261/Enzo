@@ -898,6 +898,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   14 themes and 5 type styles removed; Appearance is Light, Dark, Auto
 - [x] Home board and panels (ADR 0101): Feed, Ideas, Goals, Library, Running pages become Home cards; Enzo
   builds panels as data blocks (no code) on a schedule, after a yes on a preview card. Built in steps 4a–4c.
+- [x] New look step 1 (ADR 0100): look.css tokens, CSS sky by hour, Newsreader + Inter + JetBrains Mono;
+  14 themes and 5 type styles removed; Appearance is Light, Dark, Auto
+- [x] New look step 2 (ADR 0100): floating controls, Chat | Projects capsule, ⌂ Home column and clock, hash
+  places, ••• chat menu, Settings as a page of grouped rows (Connections = Connectors + Logins); rail and face gone
 - [x] Cards that come to you (ADR 0102): pattern, connection and deadline cards made in code (no model call),
   card states, Reply on a card, an Automations panel. Built as step 4d.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
