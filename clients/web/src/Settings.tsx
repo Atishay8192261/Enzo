@@ -9,6 +9,7 @@ export const SETTINGS_TABS = [
   "Spending",
   "Quiet hours",
   "Phone",
+  "Logins",
   "Images and videos",
   "Code projects",
   "Playbooks",

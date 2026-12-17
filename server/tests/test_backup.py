@@ -295,6 +295,19 @@ def test_keys_sign_ins_and_browser_cookies_are_never_in_a_backup(
         assert secret.encode() not in raw
 
 
+def test_the_login_vault_is_never_in_a_backup(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """ADR 0093: logins are added again after a restore, like accounts."""
+    (folders.config / "logins.vault").write_text('{"format": 1, "logins": []}')
+    (folders.config / "about.md").write_text("I like tea.\n")
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    inside = names(made.path)
+    assert "config/about.md" in inside  # the settings were backed up
+    assert not any(name.endswith("logins.vault") for name in inside)
+    assert "logins.vault" not in backup.CONFIG_PARTS
+
+
 def test_a_setting_that_holds_a_key_is_left_out_and_said(
     database: str, folders: backup.Folders, tmp_path: Path
 ) -> None:

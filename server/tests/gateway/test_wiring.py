@@ -208,6 +208,8 @@ async def test_the_app_registers_the_core_tools(
             "browser_back",
             "browser_read",
             "browser_close",
+            "browser_logins",
+            "browser_sign_in",
             "browser_screenshot",
             "computer_start",
             "computer_read",
@@ -289,7 +291,7 @@ async def test_the_app_registers_the_core_tools(
             "goals": 4,
             "people": 7,
             "media": 6,
-            "browser": 10,
+            "browser": 12,
             "computer": 9,
             "privacy": 2,
             "code": 14,
@@ -364,6 +366,7 @@ async def test_the_app_registers_the_core_tools(
         "transcribe_recording",
         "save_action_items",
         "browser_start",
+        "browser_sign_in",  # a saved password, every use (ADR 0093)
         "computer_start",
         # A project folder, every change (with its diff), command and commit (ADR 0041).
         "grant_project",
