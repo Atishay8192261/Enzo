@@ -7,11 +7,17 @@ password manager"); a secret that is wrongly kept would sit in the database and 
 
 import re
 
-_SECRET_WORDS = re.compile(
+_LABELS = (
     r"\b(password|passcode|passphrase|pin|otp|one[- ]time (?:code|password)|verification code|"
     r"security code|2fa code|cvv|cvc|api key|secret key|access token|recovery code)s?\b"
-    r"\s*(?:is|was|:|=|-)\s*\S+",
-    re.IGNORECASE,
+)
+_SEPARATOR = r"\s*(?:is|was|:|=|-)\s*"
+_SECRET_WORDS = re.compile(_LABELS + _SEPARATOR + r"\S+", re.IGNORECASE)
+#: The same label and separator, found in text that still has its Markdown marks ("**PIN**: 1",
+#: "`password = x`"): marks may sit around the separator, and the value stops before a closing
+#: mark so the mark stays.
+_LABELLED = re.compile(
+    "(" + _LABELS + r"[*_`~]*" + _SEPARATOR + r"[*_`~]*)[^\s`]*[^\s`*_~]", re.IGNORECASE
 )
 #: Markdown emphasis and code marks, which can sit between a label and its value ("**PIN**: 1").
 _MARKUP = re.compile(r"[*_`~]")
@@ -42,6 +48,23 @@ def secret_reason(text: str) -> str | None:
         if _luhn(re.sub(r"\D", "", match.group())):
             return "it looks like a card number"
     return None
+
+
+HIDDEN = "[hidden]"
+
+
+def hide_secrets(text: str) -> str:
+    """``text`` with every secret value replaced by ``[hidden]``, the label kept.
+
+    The same shapes memory refuses (``secret_reason``): a value after a label ("password: x",
+    "**PIN** = 1", "my api key is x"), key and token shapes, government IDs and card numbers. Used
+    where text leaves Enzo for people to keep (an exported chat); the words around stay as they are.
+    """
+    text = _LABELLED.sub(lambda m: m.group(1) + HIDDEN, text)
+    text = KEY_SHAPES.sub(HIDDEN, text)
+    text = _TOKEN.sub(HIDDEN, text)
+    text = _SSN.sub(HIDDEN, text)
+    return _DIGITS.sub(lambda m: HIDDEN if _luhn(re.sub(r"\D", "", m.group())) else m.group(), text)
 
 
 def _luhn(digits: str) -> bool:

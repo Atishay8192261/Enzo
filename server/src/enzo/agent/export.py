@@ -4,7 +4,8 @@ What the person saw, in order: their words, Enzo's replies, each step as one lin
 went, what they approved or declined, the files a reply made (linked from the export's folder)
 and its cards. Never the context part sent with each message, memory or other notes, a tool's
 arguments or results, or replay data: those are for the model, not the reader. The whole text
-then passes through ``enzo.redact``: a key pasted into the chat by mistake does not leave in it.
+then passes through ``enzo.redact`` and ``hide_secrets``: a key pasted into the chat by mistake, or
+a secret typed with a label ("password: …", ADR 0087), does not leave in it.
 """
 
 import json
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from enzo.agent.delivery import FileOut
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult
+from enzo.memory.guard import hide_secrets
 from enzo.redact import redact
 from enzo.tools.cards import Card
 
@@ -79,7 +81,7 @@ def chat_markdown(  # noqa: PLR0913 - one stored chat, in its parts
             follows = message.role == "assistant" and previous == "assistant"
             out += [*block, ""] if follows else ["---", "", *block, ""]
             previous = message.role
-    return redact("\n".join(out).rstrip() + "\n")
+    return hide_secrets(redact("\n".join(out).rstrip() + "\n"))
 
 
 def first_words(history: Sequence[Message]) -> str:
@@ -97,7 +99,7 @@ NAME_BYTES = 200
 
 def file_name(title: str, now: datetime) -> str:
     """``<chat title> 2026-12-07.md``: a name a person recognises later; never a key in it."""
-    words = _line(redact(title))[:80].encode()[:NAME_BYTES].decode(errors="ignore")
+    words = _line(hide_secrets(redact(title)))[:80].encode()[:NAME_BYTES].decode(errors="ignore")
     return f"{words.strip() or 'Chat'} {now:%Y-%m-%d}.md"
 
 
