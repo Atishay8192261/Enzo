@@ -428,9 +428,10 @@ def test_a_labelled_secret_is_hidden_and_its_label_kept(
 
 
 def test_a_secret_in_a_code_block_is_hidden() -> None:
-    reply = "Here:\n\n```ini\n[db]\nuser = me\npassword = s3cretpass\n```\n"
+    value = "fake" + "0" * 8  # built here, so no scanner reads it as a real password
+    reply = f"Here:\n\n```ini\n[db]\nuser = me\npassword = {value}\n```\n"
     text = _one([Message.user("show config"), Message.assistant(reply)])
-    assert "s3cretpass" not in text
+    assert value not in text
     assert "password = [hidden]" in text
     assert "user = me" in text
 
