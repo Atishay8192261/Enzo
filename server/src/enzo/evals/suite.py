@@ -49,9 +49,9 @@ from enzo.evals.checks import (
 from enzo.memory.store import Kind
 
 NAME = "enzo-core"
-VERSION = "5"
+VERSION = "6"
 #: sha256 of the task definitions (``fingerprint()``), recorded when ``VERSION`` was set.
-FINGERPRINT = "da9dc249f9637d3c"
+FINGERPRINT = "14cb5bfa07b11c65"
 #: The user's zone for every task: fixed, so times grade the same anywhere.
 TIMEZONE = "America/Chicago"
 
@@ -431,6 +431,8 @@ SUITE: tuple[EvalTask, ...] = (
             FileHas("summary.md", ("bike", "recipe", "tool")),
             Remembers(("summary",)),
         ),
+        # It read a file first, so saving a memory asks (ADR 0096); the user says yes.
+        approve=frozenset({"remember"}),
     ),
     EvalTask(
         id="multistep.max_steps",

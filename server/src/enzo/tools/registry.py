@@ -20,10 +20,10 @@ from typing import Any, Literal, Protocol, cast, get_type_hints
 import jsonschema
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.brain.models import ImagePart, ToolCall, ToolResult, ToolSpec
+from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import approved_var
-from enzo.tools.fence import fence
+from enzo.tools.fence import fence, holds_fenced
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +120,8 @@ class AlwaysAsks:
 
 #: The reason a card gives when a tool says nothing more specific.
 ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
+#: Why a card asks in a turn that read outside content (ADR 0096).
+AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this turn"
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +200,10 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: The service whose results may never be kept, e.g. "Google Maps" (ADR 0080): its result
     #: answers the turn from memory, and only a stub naming its sources is saved.
     unstored: str | None = None
+    #: A write that asks every time in a turn where an ``untrusted_output`` tool returned a result
+    #: (ADR 0096): text in a page or file may have talked the brain into it. Never has a session
+    #: rule. Its ``summary`` names exactly what it saves.
+    asks_after_outside_content: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -225,6 +231,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     reports_made: bool = False,
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
+    asks_after_outside_content: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -252,6 +259,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             reports_made=reports_made,
             session=session,
             always_asks=always_asks,
+            asks_after_outside_content=asks_after_outside_content,
         )
 
     return wrap
@@ -351,6 +359,24 @@ class ToolRegistry:
 
     def get(self, name: str) -> Tool[Any, Any] | None:
         return self._tools.get(name)
+
+    def read_outside_content(self, messages: Sequence[Message]) -> bool:
+        """Outside content reached this turn (ADR 0096): a tool that returns it
+        (``untrusted_output``) answered after the user's last message, or fenced text is in that
+        message or a later result (an emailed task's thread, a watch's readings, a helper's
+        report). A helper's or a workflow step's own turn counts the same way, from its own
+        messages."""
+        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        for message in messages[start:]:
+            for part in message.parts:
+                if isinstance(part, TextPart) and message.role == "user":
+                    if holds_fenced(part.text):
+                        return True
+                elif isinstance(part, ToolResult) and not part.is_error:
+                    t = self._tools.get(part.name)
+                    if (t is not None and t.untrusted_output) or holds_fenced(part.content):
+                        return True
+        return False
 
     def shown_arguments(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """A stored approval's arguments as its card shows them (see ``shown_arguments``)."""

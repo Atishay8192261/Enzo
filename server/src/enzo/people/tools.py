@@ -1,10 +1,11 @@
 """The brain's tools for the people in the user's life and what they track (spec §6.4, §7).
 
-No approval: these are local records, each change shows in the chat as a step ("Noting about
-Priya"), and /people, /tracked and People.md show and correct them. A birthday reminder is a
-reminder like any other (no approval: it only ever reminds the user). The rules (evidence for
-every fact, one truth, closing only on evidence, never secrets) live in the stores and come back
-as errors the brain reads and fixes.
+No approval, in general: these are local records, each change shows in the chat as a step ("Noting
+about Priya"), and /people, /tracked and People.md show and correct them. Noting someone asks first
+in a turn that read outside content, and forgetting someone always asks (ADR 0096). A birthday
+reminder is a reminder like any other (no approval: it only ever reminds the user). The rules
+(evidence for every fact, one truth, closing only on evidence, never secrets) live in the stores
+and come back as errors the brain reads and fixes.
 """
 
 from collections.abc import Callable
@@ -25,7 +26,7 @@ from enzo.people.store import NewFact, NewTie, People
 from enzo.people.tracked import KEEP, Tracked, TrackedItem, TrackedKind, TrackedRefusedError
 from enzo.schedule.tools import user_zone
 from enzo.today import not_yet, user_today
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
 
@@ -336,6 +337,40 @@ def _new_facts(facts: list[FactIn]) -> list[NewFact]:
     return [NewFact(f.kind, f.text, f.replaces, f.happened_on, f.topic) for f in facts]
 
 
+def _saving(p: NoteParams) -> str:
+    said = "you said it" if p.said_by == "user" else "Enzo's own guess"
+    parts = [f"relation: {p.relation}"] if p.relation else []
+    if p.name and p.person is not None:
+        parts.append(f"name: {p.name}")
+    parts += [f"other name: {a}" for a in p.aliases]
+    parts += [f"birthday: {p.birthday}"] if p.birthday else []
+    parts += [f"{f.kind}: {f.text}" for f in p.facts]
+    parts += [f"{t.relation} of {t.other}" for t in p.ties]
+    what = "; ".join(parts) or "no details"
+    return f"Save about {_who(p)}: {what} (marked as {said})"
+
+
+async def _looking(people: People, p: ForgetParams) -> Prepared[ForgetParams]:
+    try:
+        who = await people.resolve(p.person)
+    except PeopleRefusedError as exc:
+        raise ValueError(str(exc)) from None
+    if p.fact is not None:
+        fact = next((f for f in (*who.facts, *who.tied_by) if f.id == p.fact), None)
+        if fact is None:
+            msg = f"#{p.fact} is not a current fact about {who.name}."
+            raise ValueError(msg)
+        words = f"Forget this about {who.name} for good: “{fact.line()}”"
+    elif p.alias is not None:
+        words = f"Forget the other name “{p.alias}” of {who.name} for good"
+    else:
+        known = "; ".join(f.line() for f in who.facts)
+        words = f"Forget {who.name} for good, with everything about them" + (
+            f" ({known})" if known else ""
+        )
+    return Prepared(p, summary=words)
+
+
 def people_tools(
     people: People, tracked: Tracked, *, on_set: Callable[[], None] = lambda: None
 ) -> list[Tool]:  # type: ignore[type-arg]
@@ -355,6 +390,8 @@ def people_tools(
             "one by itself."
         ),
         activity=noting,
+        summary=_saving,
+        asks_after_outside_content=True,
     )
     async def note_person(p: NoteParams) -> Noted:
         try:
@@ -413,6 +450,9 @@ def people_tools(
             "birthday reminders stop too)."
         ),
         activity=forgetting,
+        requires_approval=True,
+        always_asks="it deletes for good",
+        prepare=lambda p: _looking(people, p),
     )
     async def forget_person(p: ForgetParams) -> ForgotOut:
         try:

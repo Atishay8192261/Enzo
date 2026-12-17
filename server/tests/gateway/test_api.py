@@ -77,6 +77,9 @@ async def test_token_is_required_when_configured(store: Store) -> None:
         assert (await c.get("/brains", headers={"Authorization": "Bearer nope"})).status_code == 401
         ok = await c.get("/brains", headers={"Authorization": "Bearer s3cret"})
         assert ok.status_code == 200
+        assert (await c.get("/brains", headers={"Cookie": "enzo_token=nope"})).status_code == 401
+        signed_in = await c.get("/brains", headers={"Cookie": "enzo_token=s3cret"})
+        assert signed_in.status_code == 200
 
 
 def test_prod_refuses_to_start_without_a_token() -> None:
