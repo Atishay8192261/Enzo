@@ -94,6 +94,32 @@ describe("a chat in the terminal", () => {
     expect(quiet).toContain("this chat: 1,469 tokens");
   });
 
+  it("says when a fallback brain answered, live and reopened, and nothing otherwise (spec §1.3.4)", async () => {
+    const fallback = { answered: "gpt-6.2-sol", failed: "claude-sonnet-5-5", reason: "rate_limit" };
+    const line = "Answered by gpt-6.2-sol — claude-sonnet-5-5 was unavailable (rate limit).";
+    const send = () => slowly(30, done({ text: "Paris", usage: { ...USED, fallback } }));
+    await using live = await screen(fakeClient({ send }), { width: 130 });
+    await enter(live, "Capital of France?");
+    expect(await until(live, line)).toContain("Paris");
+    await enter(live, "/details off"); // who answered is not a detail: it stays
+    expect(await until(live, "Details off.")).toContain(line);
+
+    const reopened = fakeClient({
+      messages: async () => [
+        { role: "user", parts: [{ type: "text", text: "capital?" }] },
+        { role: "assistant", parts: [{ type: "text", text: "Paris." }] },
+      ],
+      usage: async () => ({ total: USED, turns: [{ ...USED, fallback }] }),
+    });
+    await using back = await screen(reopened, { ready: "Paris.", start: "last", width: 130 });
+    expect(await until(back, line)).toContain(line);
+
+    const plain = fakeClient({ send: () => slowly(30, done({ text: "Paris", usage: USED })) });
+    await using none = await screen(plain, { width: 130 });
+    await enter(none, "Capital of France?");
+    expect(await until(none, "1,388 in · 81 out")).not.toContain("was unavailable");
+  });
+
   it("a reopened chat shows each step and what each reply used (#40, #49)", async () => {
     const client = fakeClient({
       messages: async () => [

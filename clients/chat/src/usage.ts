@@ -67,6 +67,28 @@ export function describeStats(item: ChatItem): string[] {
   return parts;
 }
 
+const FALLBACK_REASONS: Record<string, string> = {
+  rate_limit: "rate limit",
+  server_error: "server error",
+  timeout: "timeout",
+  connection: "connection failed",
+  auth: "its key or sign-in was refused",
+  bad_request: "it refused the request",
+  unsupported: "it cannot do this",
+};
+
+/**
+ * The quiet line under a reply a fallback brain answered (spec §1.3.4 rule 4), so it is never
+ * passed off as the first choice: "Answered by B — A was unavailable (rate limit)." Null when
+ * the first choice answered.
+ */
+export function fallbackWords(usage: Usage | undefined): string | null {
+  const f = usage?.fallback;
+  if (!f) return null;
+  const why = FALLBACK_REASONS[f.reason] ?? f.reason.replaceAll("_", " ");
+  return `Answered by ${f.answered} — ${f.failed} was unavailable (${why}).`;
+}
+
 /** A chat's totals in one line: "12.3k tokens · $0.04" (nothing before the first reply). */
 export function describeTotals(u: Usage): string {
   if (u.calls === 0) return "";
