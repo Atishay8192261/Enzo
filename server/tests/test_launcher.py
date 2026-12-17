@@ -17,6 +17,7 @@ import pytest
 
 from enzo import cli, launcher
 from enzo.accounts.vault import generate_key
+from enzo.gateway_token import known_token
 from enzo.schedule.recurrence import zone
 from tests.fakes import fake_key
 
@@ -65,7 +66,10 @@ def test_the_last_app_to_close_stops_the_gateway_and_its_database(
         assert postgres_running(data)  # the bundled database came up with it
 
         # The installed gateway writes its own log (#48): not on a screen nobody sees.
-        assert httpx2.get(f"{gateway.url}/brains", timeout=10).status_code == 200
+        # An installed gateway makes its own token (ADR 0097): a bare question is refused.
+        assert httpx2.get(f"{gateway.url}/brains", timeout=10).status_code == 401
+        sent = {"Authorization": f"Bearer {known_token(state)}"}
+        assert httpx2.get(f"{gateway.url}/brains", headers=sent, timeout=10).status_code == 200
         log = state / "logs" / "gateway.log"
         written = [json.loads(line) for line in log.read_text().splitlines()]
         events = [x["event"] for x in written]
@@ -96,7 +100,9 @@ def test_the_last_app_to_close_stops_the_gateway_and_its_database(
 
 
 @pytest.mark.timeout(120)
-@pytest.mark.parametrize("token", [None, fake_key("gateway")], ids=["open", "token"])
+@pytest.mark.parametrize(
+    "token", [None, fake_key("gateway")], ids=["own token", "configured token"]
+)
 def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
     installed: tuple[Path, Path, int],
     monkeypatch: pytest.MonkeyPatch,
@@ -107,13 +113,12 @@ def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
     _, state, port = installed
     config = state.parent / "config"
     monkeypatch.setenv("ENZO_NOTIFY", "0")
-    headers = {}
     if token is not None:
         monkeypatch.setenv("ENZO_API_TOKEN", token)
-        headers = {"Authorization": f"Bearer {token}"}
     gateway = launcher.attach(state, port, say=lambda _m: None, first_start=True)
     try:
         assert gateway.started
+        headers = {"Authorization": f"Bearer {known_token(state)}"}
         now = datetime.now(zone(None))
         start = (now - timedelta(hours=1)).strftime("%H:%M")
         end = (now + timedelta(hours=1)).strftime("%H:%M")
@@ -170,17 +175,17 @@ def test_the_last_app_leaves_the_gateway_in_background_for_held_quiet_digest(
 
 
 def test_release_sends_the_gateway_token_only_to_a_listener_of_this_user(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     token = fake_key("gateway")
     monkeypatch.setenv("ENZO_API_TOKEN", token)
     mine = {"yes": False}
     monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: mine["yes"])
-    assert launcher._probe_headers(8787) == {}
+    assert launcher.auth_headers(tmp_path, 8787) == {}
     mine["yes"] = True
-    assert launcher._probe_headers(8787) == {"Authorization": f"Bearer {token}"}
+    assert launcher.auth_headers(tmp_path, 8787) == {"Authorization": f"Bearer {token}"}
     monkeypatch.delenv("ENZO_API_TOKEN")
-    assert launcher._probe_headers(8787) == {}
+    assert launcher.auth_headers(tmp_path, 8787) == {}
 
 
 def test_quiet_held_formats_valid_window_canonically(monkeypatch: pytest.MonkeyPatch) -> None:

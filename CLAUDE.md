@@ -875,6 +875,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Sign in to MCP servers (ADR 0098, Atishay 2026-12-17): `/connectors add <name> <url> --sign-in` (web "Sign in"):
   the SDK's OAuth provider, attempt like Google's (`/connectors/sign-in`, `/auth/mcp/`), tokens only in the vault entry
   `connector:<name>`; a refused refresh stops it with "sign in again", and `/connectors check` signs in again.
+- [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
+  (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
+  (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server`, tests: no token.
 - [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside
   content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
   time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.

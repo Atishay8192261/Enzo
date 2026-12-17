@@ -28,6 +28,10 @@ enzo deploy remove             # remove it (keeps its data; --delete-data delete
 Then sign in there once: in `enzo`, `/login chatgpt` (or `/login anthropic`, `/login google`…).
 The sign-in page opens in your laptop's browser and comes back through SSH.
 
+Enzo's gateway asks for a token (ADR 0097): it makes one the first time it starts and keeps it in its state folder.
+`enzo` and `enzo web` fetch it over SSH for you; for your own scripts, `enzo token` prints it
+(`curl -H "Authorization: Bearer $(enzo token)" http://127.0.0.1:8787/brains`).
+
 Nothing listens on the network: the gateway there and the tunnel here use 127.0.0.1 only
 (port 8789; `--port` changes it on both ends).
 

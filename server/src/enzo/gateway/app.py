@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -89,6 +89,7 @@ from enzo.gateway.spending import spending_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
+from enzo.gateway.web_sign_in import web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
 from enzo.hooks.mailbox import Mailbox
@@ -205,12 +206,18 @@ def create_app(
         app.state.accounts = accounts
     app.exception_handler(RequestValidationError)(_invalid_request)
 
-    def authorized(authorization: Annotated[str | None, Header()] = None) -> None:
+    def authorized(
+        authorization: Annotated[str | None, Header()] = None,
+        enzo_token: Annotated[str | None, Cookie()] = None,
+    ) -> None:
+        """The bearer token (programs) or the cookie ``/auth/web`` sets (the web app)."""
         if cfg.api_token is None:
             return
-        expected = f"Bearer {cfg.api_token.get_secret_value()}"
-        if authorization is None or not secrets.compare_digest(authorization, expected):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong bearer token")
+        token = cfg.api_token.get_secret_value()
+        for given, expected in ((authorization, f"Bearer {token}"), (enzo_token, token)):
+            if given is not None and secrets.compare_digest(given.encode(), expected.encode()):
+                return
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong token")
 
     auth = Depends(authorized)
 
@@ -237,6 +244,8 @@ def create_app(
         ]
 
     _include_routes(app, auth, cfg)
+    if cfg.api_token is not None:
+        app.include_router(web_sign_in_routes(auth, cfg.api_token.get_secret_value()))
     _finish(app, cfg)
     return app
 
