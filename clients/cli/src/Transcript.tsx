@@ -3,6 +3,7 @@ import {
   cardLines,
   DEFAULT_NAME,
   describeStats,
+  fallbackWords,
   fileSize,
   formatClock,
   formatDuration,
@@ -200,6 +201,7 @@ export function ReplyBlock({
   const model = item.stats?.usage.models.at(-1) ?? item.by;
   const facts = details ? describeStats(item) : [];
   const shown = facts.length > 0 ? facts : model ? [model] : [];
+  const fallback = fallbackWords(item.stats?.usage);
   return (
     <box paddingLeft={2} flexShrink={0} flexDirection="column">
       <markdown
@@ -218,6 +220,7 @@ export function ReplyBlock({
       ) : null}
       {item.files?.length ? <FileLines files={item.files} /> : null}
       {shown.length > 0 ? <Facts parts={shown} /> : null}
+      {fallback ? <text fg={COLOR.faint}>{`└ ${fallback}`}</text> : null}
     </box>
   );
 }

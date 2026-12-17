@@ -869,6 +869,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Log redaction (spec §11.3, ADR 0019): every log line (message, extra fields, error text, traceback) is redacted
   as written: key shapes plus the exact secrets the vault holds (learned on open, get and set; a credential's token
   and key fields, not its email or scopes). Test: store a made-up key, log it, search the file.
+- [x] Fallback shown (spec §1.3.4 rule 4, ADR 0003 note 2026-12-17): a reply a fallback brain answered carries
+  `usage.fallback` (`answered`, `failed`, `reason`, read from the brain-call ledger, so live and reopened chats match), and
+  web and terminal show one quiet line: "Answered by B — A was unavailable (rate limit)." Nothing shows otherwise.
 - [x] Session approvals pin the files a command names (spec audit, ADR 0049 note 2026-12-17): `sh build.sh` approved
   for the session asks again once `build.sh` (or any file inside the folder the command names) changes.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3

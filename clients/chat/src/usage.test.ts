@@ -4,6 +4,7 @@ import { NO_USAGE } from "./chat.ts";
 import {
   describeStats,
   describeTotals,
+  fallbackWords,
   formatClock,
   formatDuration,
   formatSpend,
@@ -135,5 +136,30 @@ describe("spendWords", () => {
     expect(spendTokens({ ...none, input_tokens: 30_000, output_tokens: 4_100 })).toBe(
       "34.1k tokens",
     );
+  });
+});
+
+describe("a fallback brain's answer is never passed off as the first choice (spec §1.3.4)", () => {
+  const fallback = { answered: "gpt-6.2-sol", failed: "claude-sonnet-5-5", reason: "rate_limit" };
+
+  it("says who answered, who was unavailable and why", () => {
+    expect(fallbackWords({ ...used, fallback })).toBe(
+      "Answered by gpt-6.2-sol — claude-sonnet-5-5 was unavailable (rate limit).",
+    );
+    expect(fallbackWords({ ...used, fallback: { ...fallback, reason: "server_error" } })).toContain(
+      "(server error)",
+    );
+    expect(fallbackWords({ ...used, fallback: { ...fallback, reason: "timeout" } })).toContain(
+      "(timeout)",
+    );
+    expect(fallbackWords({ ...used, fallback: { ...fallback, reason: "connection" } })).toContain(
+      "(connection failed)",
+    );
+  });
+
+  it("says nothing when no fallback answered", () => {
+    expect(fallbackWords(used)).toBeNull();
+    expect(fallbackWords({ ...used, fallback: null })).toBeNull();
+    expect(fallbackWords(undefined)).toBeNull();
   });
 });

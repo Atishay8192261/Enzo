@@ -42,7 +42,7 @@ import type {
   StoredMessage,
   WorkflowRun,
 } from "@enzo/sdk";
-import { GatewayError, type Used } from "@enzo/sdk";
+import { GatewayError, type Usage, type Used } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -438,6 +438,35 @@ describe("sources of unkept results (ADR 0080)", () => {
     const link = within(reply).getByRole("link", { name: "Blue Bottle" });
     expect(link.getAttribute("href")).toBe("https://maps.google.com/?cid=1");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+});
+
+describe("a fallback brain's answer (spec §1.3.4)", () => {
+  const fallback = { answered: "gpt-6.2-sol", failed: "claude-sonnet-5-5", reason: "rate_limit" };
+
+  async function replyWith(usage: Usage, text: string) {
+    const c = client({ send: () => events({ ...DONE, text, usage }) });
+    render(<App client={c} />);
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "tea?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    return (await screen.findByText(text)).closest("li") as HTMLElement;
+  }
+
+  it("is one quiet line under the reply", async () => {
+    const reply = await replyWith(
+      { ...NO_USAGE, calls: 2, models: ["gpt-6.2-sol"], fallback },
+      "From the backup.",
+    );
+    expect(
+      within(reply).getByText(
+        "Answered by gpt-6.2-sol — claude-sonnet-5-5 was unavailable (rate limit).",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("shows nothing when the first choice answered", async () => {
+    const reply = await replyWith({ ...NO_USAGE, calls: 1, models: ["m"] }, "Fine.");
+    expect(within(reply).queryByText(/was unavailable/)).toBeNull();
   });
 });
 
