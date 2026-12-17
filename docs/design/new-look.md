@@ -1,6 +1,7 @@
 # Enzo's new look
 
-Status: draft for Atishay's OK (2026-12-17). Decision records: ADR 0100, and ADR 0101 for the Home board and panels.
+Status: draft for Atishay's OK (2026-12-17). Decision records: ADR 0100, ADR 0101 for the Home board and
+panels, and ADR 0102 for the cards that come to you.
 
 This is the design for the web app (`clients/web`). It replaces the current look completely: the layout, the colors,
 the type, the themes and the logo. Its inspiration is the Hark workspace that Atishay shared: two written reference
@@ -241,15 +242,21 @@ color or bold.
   (ADR 0101). It is one request, `GET /home`, redrawn on `/events`.
 - Bands, top to bottom; an empty band is not shown:
   1. **Set up** (only until done): a card titled in the display font, "Enzo can do more", with one wide `--cell`
-     button for the next thing to connect (a model account first, then Google).
-  2. **Needs you**: approvals, drafts to review, a watch or panel waiting for its yes. Keycap action cards.
+     button for the next thing to connect (a model account first, then Google). Under it, **connection cards**
+     (ADR 0102): "Connect **Google** so Enzo can read **your calendar** for the brief", `Connect`, `×`.
+  2. **Needs you**: approvals, drafts to review, a watch or panel waiting for its yes, then **deadline cards** from
+     mail (ADR 0102): a kind icon (bill, renewal, travel, invitation, delivery), the sender and subject, and
+     `Remind me`, `Open`, `×`. Keycap action cards.
   3. **Today**: the daily brief: its two-tone summary and its lines.
   4. **Happened**: one card per thing Enzo did on its own since the user last looked (a reminder, a task's report,
      a watch, a helper, a playbook run). Running work is on top with the shimmer; a finished one has a check. Each
      card has a small `×` to dismiss; all are marked seen once Home has been on screen.
-  5. **Suggestions**: Enzo's open ideas, one card each, with `Try` (starts a chat with it) and `Dismiss`.
-  6. **Panels**: Goals, Ideas (the user's own), Saved (recent library files, `Add`), then the panels the user asked
-     for, in the user's order.
+  5. **Suggestions**: Enzo's open ideas, one card each, with `Try` (starts a chat with it) and `Dismiss`. A
+     **pattern card** (ADR 0102) reads "You ask for **the weekly sales numbers** on **Mondays**", with `Every Monday`,
+     `Playbook` and `×`.
+  6. **Panels**: Goals, Ideas (the user's own), Saved (recent library files, `Add`), **Automations** (what runs on its
+     own: scheduled tasks, repeating reminders, watches, panels; one line each with its next time and `•••` to
+     cancel), then the panels the user asked for, in the user's order.
   7. **New panel**: "What should this panel show?" in a one-line box, with three example keycaps
      (`Packages` "what is coming and when", `Weather` "this week where I live",
      `Stocks` "the ones I follow").
@@ -271,6 +278,10 @@ color or bold.
 - **Keycap action cards**: one line, a verb in a small keycap at the start ("`Review` 2 drafts Enzo wrote"). Clicking
   does the verb.
 - Clicking any card opens what it is about (the chat, the project, the setting).
+- **Card states** (ADR 0102): a keycap that starts a chat turn turns the card *working* (the shimmer line replaces
+  the keycap); when the turn ends it shows a check and "Done" for 30 seconds, then the card goes away.
+- **Right-click or long-press** any card: the rest of Home blurs and two stacked pills appear, `Copy` and `Reply`.
+  `Reply` opens Chat with the card quoted above the composer.
 - On narrow screens, Home is the whole page under the top controls, and the composer stays at the bottom.
 
 ### Projects
@@ -354,6 +365,8 @@ the three sizes in both themes before it merges.
    - 4b. Panels on the server: the `panels` table, `make_panel` and `show_panel`, the preview card's yes, refresh
      runs on the task runner, the endpoints.
    - 4c. Panels in the app: the seven blocks, the panel menu, the New panel card and the preview card in Chat.
+   - 4d. Cards that come to you (ADR 0102): pattern, connection and deadline cards on the server; card states,
+     `Reply` on a card and the Automations panel in the app.
 5. **Lens and search**: the browser frame and the 46px lens; the search overlay.
 6. **First run, logo and icons**: the welcome bubbles, the Projects first visit, the Horizon mark, favicon, app icons
    and the web app manifest colors.

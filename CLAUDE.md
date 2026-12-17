@@ -902,6 +902,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   14 themes and 5 type styles removed; Appearance is Light, Dark, Auto
 - [x] New look step 2 (ADR 0100): floating controls, Chat | Projects capsule, ⌂ Home column and clock, hash
   places, ••• chat menu, Settings as a page of grouped rows (Connections = Connectors + Logins); rail and face gone
+- [x] Cards that come to you (ADR 0102): pattern, connection and deadline cards made in code (no model call),
+  card states, Reply on a card, an Automations panel. Built as step 4d.
+- [x] New look step 3 (ADR 0100): chat bubbles, Copy/Reply menu, step pills and "Used N tools", table cards, report
+  card + reader, image lightbox, keycap approvals, jump to end, 46px glass composer with rotating examples
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
