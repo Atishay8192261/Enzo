@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import tempfile
+import threading
 from pathlib import Path
 from typing import Protocol
 
@@ -19,6 +20,40 @@ KEY_BYTES = 32
 #: The vault key of an always-on Enzo (``enzo deploy``, ADR 0034): a machine that starts Enzo at
 #: boot has no unlocked keychain, so the key lives in this owner-only file beside the vault.
 KEY_FILE = "vault.key"
+
+
+_known: set[str] = set()
+_known_lock = threading.Lock()
+
+
+#: In a JSON entry (a credential), the fields that hold secrets: ``api_key``, ``client_secret``,
+#: ``access_token``... Its other texts (an email, a scope, a date) stay readable in the log.
+_SECRET_FIELDS = ("key", "secret", "token")
+
+
+def _learn(value: str) -> None:
+    """Remember a stored secret for the log's redaction: the exact value, so a key with no known
+    shape is removed too. For a JSON entry, its secret fields' values instead."""
+    found = [value]
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        found = [v for k, v in parsed.items() if isinstance(v, str) and k.endswith(_SECRET_FIELDS)]
+    with _known_lock:
+        _known.update(found)
+
+
+def known_secrets() -> tuple[str, ...]:
+    """Every secret this process has stored in, or read from, a vault (old values stay)."""
+    with _known_lock:
+        return tuple(_known)
+
+
+def forget_known() -> None:
+    with _known_lock:
+        _known.clear()
 
 
 class VaultUnavailableError(RuntimeError):
@@ -42,9 +77,13 @@ class KeyringVault:
         self._backend = backend
 
     def get(self, name: str) -> str | None:
-        return self._backend.get_password(SERVICE, name)
+        value = self._backend.get_password(SERVICE, name)
+        if value is not None:
+            _learn(value)
+        return value
 
     def set(self, name: str, value: str) -> None:
+        _learn(value)
         self._backend.set_password(SERVICE, name, value)
 
     def delete(self, name: str) -> None:
@@ -61,6 +100,9 @@ class EncryptedFileVault:
             raise ValueError(msg)
         self._path = path
         self._aead = AESGCM(key)
+        for name in self._read():
+            with contextlib.suppress(VaultCorruptError):
+                self.get(name)  # learns each value, so the log hides what is already stored
 
     def get(self, name: str) -> str | None:
         entry = self._read().get(name)
@@ -71,9 +113,12 @@ class EncryptedFileVault:
         except InvalidTag as exc:
             msg = f"cannot decrypt vault entry {name!r}: wrong ENZO_VAULT_KEY or a modified file"
             raise VaultCorruptError(msg) from exc
-        return plain.decode()
+        value = plain.decode()
+        _learn(value)
+        return value
 
     def set(self, name: str, value: str) -> None:
+        _learn(value)
         nonce = secrets.token_bytes(12)
         data = self._aead.encrypt(nonce, value.encode(), name.encode())
         entries = self._read()

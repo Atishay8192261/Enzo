@@ -23,7 +23,11 @@
    - The same `turn_id` is stored on `brain_calls` and `tool_calls` (migration 0005). The log
      and the database join on one column.
 3. **What lines never hold:** message text, tool arguments, tool results, keys or tokens. A test
-   sends marked words through a turn and checks that none reach the log. `ENZO_LOG_CONTENT`
+   sends marked words through a turn and checks that none reach the log. Lines are also redacted
+   as they are written (message, extra fields, error text and traceback): key shapes via
+   `redact.py`, plus the exact values of every secret the vault holds or has just stored, so a
+   provider error that echoes a key with no known shape is removed too. A test stores a made-up
+   key, logs a warning and an exception with it, and searches the log file. `ENZO_LOG_CONTENT`
    (suggested in #48) is not added: nothing logs content, so there is nothing to switch on.
 4. **Where it goes:**
    - An installed Enzo writes `~/.local/state/enzo/logs/gateway.log` (`$XDG_STATE_HOME`,

@@ -12,10 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from enzo import cli, logs
+from enzo import cli, logs, redact
+from enzo.accounts import vault
+from enzo.accounts.store import ApiKeyCredential
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.store.repository import Store
+from tests.accounts.vaults import file_store
 from tests.gateway.test_api import client, new_conversation, service
 
 
@@ -264,3 +267,103 @@ def test_doctor_says_where_the_log_is(state: Path) -> None:
     mark, line = cli._check_log()
     assert mark == "✓"
     assert line.startswith(f"Log: {state / 'logs' / 'gateway.log'} (`enzo logs` shows it")
+
+
+# Secrets never reach the log (spec §11.3: connect a test secret, then search the logs for it).
+
+
+def _fake_key() -> str:
+    """A made-up key with no known shape, built at run time so it never looks like a real one."""
+    return "".join(["zq", "Wv", "-9", "kT", "pL", "x3", "Rn", "Bd"])
+
+
+def _fake_token() -> str:
+    return "".join(["ghp", "_", "A1b2C3d4E5f6G7h8I9j0", "K1l2M3"])
+
+
+@pytest.fixture
+def real_log(tmp_path: Path) -> Iterator[Path]:
+    path = tmp_path / "logs" / "gateway.log"
+    logs.configure(file=path, stream=None)
+    try:
+        yield path
+    finally:
+        reset()
+        vault.forget_known()
+
+
+def _written(path: Path) -> str:
+    for handler in logging.getLogger("enzo").handlers:
+        handler.flush()
+    return path.read_text(encoding="utf-8")
+
+
+def test_a_vault_secret_in_a_message_or_an_exception_never_reaches_the_log_file(
+    tmp_path: Path, real_log: Path
+) -> None:
+    key = _fake_key()
+    store = file_store(tmp_path / "config")
+    store.connect("acme", ApiKeyCredential(api_key=key))
+    log = logging.getLogger("enzo.test")
+    log.warning("provider said no to %s", key)
+    try:
+        raise RuntimeError(f"GET https://api.acme.test/v1?api_key={key} failed")
+    except RuntimeError:
+        log.exception("call failed")
+    log.info("fine", extra={"detail": f"x {key} y"})
+    text = _written(real_log)
+    assert key not in text
+    assert text.count(redact.REDACTED) >= 3
+    error = [json.loads(r) for r in text.splitlines()][1]["error"]
+    assert "RuntimeError" in error
+    assert redact.REDACTED in error
+    assert "call failed" in text
+
+
+def test_secrets_in_an_earlier_vault_file_are_known_as_soon_as_it_is_opened(
+    tmp_path: Path, real_log: Path
+) -> None:
+    key = _fake_key()
+    secret = vault.generate_key()
+    opened = vault.open_vault(tmp_path, secret)
+    opened.set("record:x", key)
+    vault.forget_known()  # a new run: only the file remembers it
+    vault.open_vault(tmp_path, secret)  # opening alone teaches the log
+    logging.getLogger("enzo.test").warning("echo %s", key)
+    assert key not in _written(real_log)
+
+
+def test_a_known_shape_token_with_no_vault_entry_is_removed(real_log: Path) -> None:
+    token = _fake_token()
+    logging.getLogger("enzo.test").warning("github said %s is bad", token)
+    text = _written(real_log)
+    assert token not in text
+    assert redact.REDACTED in text
+
+
+def test_ordinary_log_text_is_untouched(real_log: Path) -> None:
+    logging.getLogger("enzo.test").warning("brain failed: timeout after 30 s", extra={"n": 3})
+    line = json.loads(_written(real_log).splitlines()[-1])
+    assert line["event"] == "brain failed: timeout after 30 s"
+    assert line["n"] == 3
+    assert redact.REDACTED not in json.dumps(line)
+
+
+def test_a_credential_hides_its_tokens_but_not_its_email_or_scopes(
+    tmp_path: Path, real_log: Path
+) -> None:
+    access, refresh = _fake_key(), _fake_key()[::-1]
+    entry = {
+        "method": "github",
+        "client_id": "Iv1.0123456789",
+        "login": "ada-lovelace",
+        "access_token": access,
+        "refresh_token": refresh,
+        "scopes": ["repo"],
+    }
+    vault.open_vault(tmp_path, vault.generate_key()).set("record:github", json.dumps(entry))
+    logging.getLogger("enzo.test").warning("%s %s for ada-lovelace", access, refresh)
+    text = _written(real_log)
+    assert access not in text
+    assert refresh not in text
+    assert "ada-lovelace" in text
