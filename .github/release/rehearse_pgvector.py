@@ -4,7 +4,8 @@
 the wheel's own library is gone, the server says ``enzo.pgvector = off``, the database has no
 extension and no vectors, and /memory says search by meaning is off.
 ``online`` (after ``offline``): the next start puts the verified build in place; the same
-database then gets the extension and its vectors, and a cosine distance works.
+database then gets the extension and its vectors, a cosine distance works, and the
+local search model gets ready.
 
 Run with the installed Enzo's Python, with ENZO_RELEASE_BASE and ENZO_VAULT_KEY set.
 """
@@ -56,7 +57,7 @@ def memory_line() -> str:
     """What /memory says about search by meaning, once the index has looked at the database."""
     line = ""
     headers = launcher.auth_headers(state_dir(), PORT)  # the gateway asks for its token (ADR 0097)
-    for _ in range(40):
+    for _ in range(120):
         reply = httpx2.get(f"{launcher.url_for(PORT)}/memory", headers=headers, timeout=5)
         line = reply.raise_for_status().json()["search"] or ""
         if "getting ready" not in line:
@@ -100,7 +101,10 @@ def main(mode: str) -> None:
                 "column": 1,
                 "distance": Decimal("0.285714"),
             }, found
-            assert "cannot compare" not in line, line
+            assert "finds memories, past chats and Library documents by meaning" in line, (
+                line,
+                [e for e in events() if str(e.get("event", "")).startswith("semantic.")],
+            )
             assert logged[-1]["state"] == "portable", logged[-1]
             assert any(e.get("event") == "database.vectors_added" for e in events())
     finally:
