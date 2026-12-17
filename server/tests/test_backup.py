@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -1014,7 +1015,7 @@ def test_a_backup_never_reads_a_key_another_backup_is_still_writing(
 ) -> None:
     """Two backups at once (seen in CI): the second must never find a half-written key file and
     call it damaged. Here the second asks for the key while the first is still making its bytes."""
-    made = backup.secrets.token_bytes
+    made = secrets.token_bytes
     seen: list[bytes | None] = []
 
     def making(n: int) -> bytes:
@@ -1023,7 +1024,7 @@ def test_a_backup_never_reads_a_key_another_backup_is_still_writing(
             seen.append(backup._key(folders))  # the other backup, at the worst moment
         return made(n)
 
-    monkeypatch.setattr(backup.secrets, "token_bytes", making)
+    monkeypatch.setattr(secrets, "token_bytes", making)
     key = backup._key(folders)
     assert key is not None
     assert len(key) == backup.KEY_SIZE
