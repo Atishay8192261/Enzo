@@ -308,6 +308,8 @@ function client(overrides: Partial<Client> = {}): Client {
     recheckConnector: vi.fn(),
     removeConnector: vi.fn(),
     importPrompt: vi.fn(async () => ""),
+    sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
+    setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
     readImport: vi.fn(),
     saveImport: vi.fn(),
     playbook: vi.fn(),
@@ -1294,6 +1296,37 @@ describe("quiet hours in the web app (ADR 0071)", () => {
 });
 
 const PHONE_OFF = { on: false, server: "https://ntfy.sh", topic: null, subscribe: null };
+
+describe("keeping sensitive topics out of memory in the web app (ADR 0089)", () => {
+  it("shows the switch off, turns it on and off, and says when it can't be set", async () => {
+    const setSensitiveTopics = vi.fn(async (on: boolean) => {
+      if (on && setSensitiveTopics.mock.calls.length > 2) throw new Error("HTTP 500: broke");
+      return { on, words: "" };
+    });
+    const panel = await openSettings(
+      client({
+        sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
+        setSensitiveTopics,
+      }),
+      "Memories",
+    );
+    const section = within(panel).getByRole("region", { name: "Sensitive topics" });
+    const box = await within(section).findByRole<HTMLInputElement>("checkbox", {
+      name: "Keep sensitive topics out of memory",
+    });
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(true));
+    expect(setSensitiveTopics).toHaveBeenLastCalledWith(true);
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(false));
+    expect(setSensitiveTopics).toHaveBeenLastCalledWith(false);
+    fireEvent.click(box);
+    expect((await within(section).findByRole("alert")).textContent).toContain("broke");
+    expect(box.checked).toBe(false);
+  });
+});
 
 describe("phone pings in the web app (ADR 0083)", () => {
   it("turns pings on with the topic to subscribe to, tests them, refuses a bad server and turns them off", async () => {

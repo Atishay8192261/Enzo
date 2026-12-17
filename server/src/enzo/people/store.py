@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from enzo.context import current_conversation, turn_var
 from enzo.memory.guard import secret_reason
 from enzo.memory.importing import same_key
+from enzo.memory.sensitive import KeepOut, Topic
 from enzo.people.names import clashes, kin_groups, mentioned
 from enzo.people.people_md import PEOPLE_FILE, FactLine, Parsed, Section, parse, render
 from enzo.people.records import (
@@ -92,6 +93,8 @@ class NewFact:
     #: The fact it corrects: its number.
     replaces: int | None = None
     happened_on: date | None = None
+    #: What the brain says it is about, when sensitive (ADR 0089); never stored.
+    topic: Topic | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,9 +169,12 @@ class People:
         workspace: Path | None = None,
         *,
         index: "SemanticIndex | None" = None,
+        keep_out: KeepOut | None = None,
     ) -> None:
         self._sessions = async_sessionmaker(engine, expire_on_commit=False)
         self._workspace = workspace
+        #: The user's switch for sensitive topics (ADR 0089); without it, nothing is held back.
+        self._keep_out = keep_out
         #: Search by meaning (spec §6.3); without it, people are found by their names and words.
         self._index = index
         #: Reading edits back and writing the file never interleave (one gateway per database).
@@ -199,6 +205,9 @@ class People:
         imported_from: str | None = None,
     ) -> Noted:
         """Add someone, or add to and correct what Enzo knows about them."""
+        for f in facts:  # one sensitive fact refuses the whole call, before anything is written
+            if self._keep_out is not None and (why := self._keep_out.refusal(f.topic)):
+                raise PeopleRefusedError(why)
         name = _words(name, "A name needs words.") if name is not None else None
         relation = _words(relation, "A relation needs words.") if relation is not None else None
         aliases = [_words(a, "A name needs words.") for a in aliases]

@@ -31,6 +31,7 @@ from enzo.context import current_conversation, turn_var
 from enzo.memory.facts import HAND_EDIT, KINDS, Fact, Kind, SaidBy, provenance
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, parse, render
+from enzo.memory.sensitive import KeepOut, Topic
 from enzo.store.schema import Conversation, MemoryRow
 
 if TYPE_CHECKING:
@@ -99,9 +100,12 @@ class Memory:
         workspace: Path | None = None,
         *,
         index: "SemanticIndex | None" = None,
+        keep_out: KeepOut | None = None,
     ) -> None:
         self._sessions = async_sessionmaker(engine, expire_on_commit=False)
         self._workspace = workspace
+        #: The user's switch for sensitive topics (ADR 0089); without it, nothing is held back.
+        self._keep_out = keep_out
         #: Search by meaning (spec §6.3); without it, or until its model is ready, by words.
         self._index = index
         #: Reading edits back and writing the file never interleave (one gateway per database).
@@ -117,7 +121,7 @@ class Memory:
     def file(self) -> Path | None:
         return self._workspace / MEMORY_FILE if self._workspace else None
 
-    async def remember(
+    async def remember(  # noqa: PLR0913 - one fact's fields, all keyword-only
         self,
         text: str,
         *,
@@ -127,13 +131,18 @@ class Memory:
         happened_on: date | None = None,
         replaces: int | None = None,
         imported_from: str | None = None,
+        topic: Topic | None = None,
     ) -> Fact:
+        """Keep a fact. ``topic`` is what the brain says it is about, when sensitive: only a
+        memory the brain chose to save has one (what the user typed is never checked)."""
         text = " ".join(text.split())
         about = " ".join(about.split()) if about else None
         reason = secret_reason(f"{about or ''} {text}")
         if reason:
             msg = f"Not saved: {reason}, and Enzo never keeps those in its memory."
             raise MemoryRefusedError(msg)
+        if self._keep_out is not None and (why := self._keep_out.refusal(topic)):
+            raise MemoryRefusedError(why)
         async with self._lock:
             await self._read_back()  # a hand edit made meanwhile counts first, then this
             async with self._sessions.begin() as session:

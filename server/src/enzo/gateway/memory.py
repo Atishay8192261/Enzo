@@ -5,8 +5,8 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, params, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Request, params, status
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from enzo.agent.service import ConversationService
 from enzo.gateway.conversations import ServiceDep
@@ -19,6 +19,7 @@ from enzo.memory.importing import (
     ImportTooLargeError,
     candidates,
 )
+from enzo.memory.sensitive import KeepOut
 from enzo.paths import shown
 from enzo.people.records import PeopleRefusedError
 from enzo.people.store import NewFact
@@ -85,6 +86,25 @@ class ImportedOut(BaseModel):
     skipped: list[str]
 
 
+class SensitiveOut(BaseModel):
+    on: StrictBool
+    #: What it means now, in plain words.
+    words: str
+
+
+class SensitiveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: StrictBool
+
+
+def _keep_out(request: Request) -> KeepOut:
+    keep_out: KeepOut | None = getattr(request.app.state, "keep_out", None)
+    if keep_out is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sensitive topics are not set up here")
+    return keep_out
+
+
 def memory_routes(auth: params.Depends) -> APIRouter:
     router = APIRouter(prefix="/memory", dependencies=[auth])
 
@@ -113,6 +133,18 @@ def memory_routes(auth: params.Depends) -> APIRouter:
         """Save the ticked rows, read again from the same paste (so nothing the app sends can
         change a row): never a secret, never twice."""
         return await _save(body, s)
+
+    @router.get("/sensitive")
+    async def sensitive(request: Request) -> SensitiveOut:
+        keep_out = _keep_out(request)
+        return SensitiveOut(on=keep_out.on(), words=keep_out.words())
+
+    @router.put("/sensitive")
+    async def set_sensitive(body: SensitiveIn, request: Request) -> SensitiveOut:
+        """Typed or tapped by the user in an app: the brain has no way to turn it off."""
+        keep_out = _keep_out(request)
+        keep_out.set(body.on)
+        return SensitiveOut(on=keep_out.on(), words=keep_out.words())
 
     @router.delete("/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def forget(memory_id: int, s: ServiceDep) -> None:

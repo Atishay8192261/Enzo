@@ -203,6 +203,22 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
   });
 
+  it("reads and switches keeping sensitive topics out of memory (ADR 0089)", async () => {
+    const seen: Seen[] = [];
+    const state = { on: true, words: "Enzo keeps sensitive topics out of memory." };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(state), seen),
+    });
+    expect(await client.sensitiveTopics()).toEqual(state);
+    expect(await client.setSensitiveTopics(true)).toEqual(state);
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/memory/sensitive",
+      "PUT http://enzo/memory/sensitive",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
+  });
+
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({

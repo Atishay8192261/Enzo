@@ -1023,6 +1023,13 @@ export interface DraftReplies {
   words: string;
 }
 
+/** Keep sensitive topics out of memory (ADR 0089): the user's switch, off until they turn it on. */
+export interface SensitiveTopics {
+  on: boolean;
+  /** What it means now, in plain words. */
+  words: string;
+}
+
 /** What Enzo spent on models across every chat, in the user's time zone. */
 /** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
@@ -1456,6 +1463,16 @@ export class GatewayClient {
   }
 
   /** What to ask another assistant (ChatGPT, Claude, Gemini) so its answer can be imported. */
+  /** Whether sensitive topics (health, beliefs, politics, sexuality, money owed) are kept out of memory. */
+  sensitiveTopics(): Promise<SensitiveTopics> {
+    return this.#json("GET", "/memory/sensitive") as Promise<SensitiveTopics>;
+  }
+
+  /** Turn that on or off: the user's own action in an app, never the brain's. */
+  setSensitiveTopics(on: boolean): Promise<SensitiveTopics> {
+    return this.#json("PUT", "/memory/sensitive", { on }) as Promise<SensitiveTopics>;
+  }
+
   async importPrompt(): Promise<string> {
     const { prompt } = (await this.#json("GET", "/memory/import")) as { prompt: string };
     return prompt;

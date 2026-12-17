@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from enzo.memory.sensitive import FIELD_HELP, Topic
 from enzo.people.records import (
     PeopleRefusedError,
     Person,
@@ -63,6 +64,7 @@ class FactIn(_Params):
     happened_on: date | None = Field(
         default=None, description="For an event: the date it happened, if known (YYYY-MM-DD)."
     )
+    topic: Topic | None = Field(default=None, description=FIELD_HELP)
 
 
 class TieIn(_Params):
@@ -331,7 +333,7 @@ def _new_facts(facts: list[FactIn]) -> list[NewFact]:
         future = not_yet(f.happened_on)
         if future:
             raise ValueError(future)
-    return [NewFact(f.kind, f.text, f.replaces, f.happened_on) for f in facts]
+    return [NewFact(f.kind, f.text, f.replaces, f.happened_on, f.topic) for f in facts]
 
 
 def people_tools(

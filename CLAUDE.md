@@ -835,8 +835,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `/login google` or `/login github` waits; when that account connects (within 30 minutes, once, newest only, a newer
   message cancels) the same message runs again as origin `signin` (migration 0036), shown as "Signed in. Carrying on
   with your request". In memory only; approvals ask as usual.
+- [x] Keep sensitive topics out of memory (R2-04, Atishay 2026-12-16, ADR 0089): off by default. When on (web
+  Memories tab, `/memory sensitive on`, `memory.json`), a `remember` or `note_person` fact the brain marks as health,
+  beliefs, politics, sexuality or money owed is refused before anything is written, saying why; what the user types
+  (Memory.md, People.md, imports) is never checked. The topic is never stored.
 - [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order
-  R2-04…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
+  R2-05…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
   than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by

@@ -70,7 +70,7 @@ import { Fork } from "./Fork.tsx";
 import { Goals } from "./Goals.tsx";
 import { dateLine, FrontPage, type HomeClient } from "./Home.tsx";
 import { Ideas } from "./Ideas.tsx";
-import { ImportMemories } from "./Import.tsx";
+import { ImportMemories, SensitiveTopics } from "./Import.tsx";
 import { Library } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
@@ -811,7 +811,12 @@ export function App({
                     Accounts: <Accounts client={client} onChange={() => void refreshBrains()} />,
                     "About you": <About client={client} />,
                     Connectors: <Connectors client={client} />,
-                    Memories: <ImportMemories client={client} />,
+                    Memories: (
+                      <>
+                        <SensitiveTopics client={client} />
+                        <ImportMemories client={client} />
+                      </>
+                    ),
                     Spending: <Spending client={client} />,
                     "Quiet hours": <Quiet client={client} />,
                     Phone: <Phone client={client} />,

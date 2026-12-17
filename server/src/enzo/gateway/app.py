@@ -96,6 +96,7 @@ from enzo.images.tools import image_tools
 from enzo.library import KeepDelivered, Library
 from enzo.media.tools import media_tools
 from enzo.memory import Memory
+from enzo.memory.sensitive import KeepOut
 from enzo.notes.store import Notes
 from enzo.notes.tools import notes_tools
 from enzo.paths import data_dir, state_dir
@@ -286,7 +287,8 @@ async def _running(
     acct, google, router = _accounts_and_brains(cfg, config, accounts, http, images)
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
-    memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index)
+    app.state.keep_out = keep_out = KeepOut(cfg.config_dir)
+    memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index, keep_out)
     # Reminders and reports: a desktop notification, and a ping on the phone that says only
     # what kind of thing it is, once the user turned that on (ADR 0083).
     notify = here = desktop if cfg.notify else silent
@@ -490,14 +492,14 @@ async def _close_apps(browsers: Browsers, desktops: Desktops | None) -> None:
 
 
 def _records(
-    store: Store, cfg: Settings, index: SemanticIndex
+    store: Store, cfg: Settings, index: SemanticIndex, keep_out: KeepOut
 ) -> tuple[Memory, Schedule, Goals, People, Tracked, Discretion]:
     """What Enzo keeps about the user's life, each store made once and shared by every part."""
-    memory = Memory(store.engine, cfg.workspace_dir, index=index)
+    memory = Memory(store.engine, cfg.workspace_dir, index=index, keep_out=keep_out)
     schedule = Schedule(store.engine)
     goals = Goals(store.engine, cfg.workspace_dir, schedule)
     # The people in the user's life and what is tracked with them (ADR 0036).
-    people = People(store.engine, cfg.workspace_dir, index=index)
+    people = People(store.engine, cfg.workspace_dir, index=index, keep_out=keep_out)
     tracked = Tracked(store.engine, index=index)
     # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
     discretion = Discretion(Rules(store.engine), memory, people)
