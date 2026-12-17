@@ -9,13 +9,15 @@ own yes with the exact action (§12.3). Everything read from a page is fenced as
 import dataclasses
 from collections.abc import Callable
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.browser.rules import (
+    ELEMENT_JS,
     Element,
     click_risk,
     form_lines,
@@ -670,16 +672,14 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
                 user = s.page.locator(f"aria-ref={args.username_ref}")
                 await _fill(s, user, login.username, "could not fill in the username", password)
             on_site(s, login)
-            await s.check_pin(args.password_ref, args.seen, lambda e: s.pin(e, form=False))
-
-            await _fill_saved_password(s, logins, args.password_ref, login, password)
+            await _fill_saved_password(s, logins, args, login, password)
             view = await s.view()
             return view.model_copy(
                 update={
-                    "page": view.page.replace(password, "(password)"),
-                    "title": view.title.replace(password, "(password)"),
-                    "url": view.url.replace(password, "(password)"),
-                    "notes": [note.replace(password, "(password)") for note in view.notes],
+                    "page": _hide_password(view.page, password),
+                    "title": _hide_password(view.title, password),
+                    "url": _hide_password(view.url, password),
+                    "notes": [_hide_password(note, password) for note in view.notes],
                 }
             )
 
@@ -687,20 +687,20 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
 
 
 async def _fill_saved_password(
-    s: Session, logins: LoginVault, ref: str, login: Login, password: str
+    s: Session, logins: LoginVault, args: SignInParams, login: Login, password: str
 ) -> None:
-    async def fill_password() -> None:
-        locator = s.page.locator(f"aria-ref={ref}")
+    try:
+        locator = s.page.locator(f"aria-ref={args.password_ref}")
         handle = await locator.element_handle(timeout=5000)
         try:
-            approved_field = await handle.evaluate(
-                "(field, site) => field.isConnected && field.tagName === 'INPUT'"
-                " && field.type === 'password'"
-                " && field.ownerDocument.location.origin === site",
-                login.site,
-            )
-            if not approved_field:
-                msg = "the approved password field changed, so it was not filled"
+            target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
+            if (
+                target.field is None
+                or target.field.type != "password"
+                or origin_of(target.page_url) != login.site
+                or s.pin(target, form=False) != args.seen
+            ):
+                msg = "the password field changed since it was approved, so it was not filled"
                 raise BrowserToolError(msg)
             try:
                 current_login, current_password = logins.reveal(login.id)
@@ -710,15 +710,28 @@ async def _fill_saved_password(
                 msg = "the saved login changed after approval, so it was not filled"
                 raise BrowserToolError(msg)
             # The handle cannot retarget a field in a replacement document.
-            await handle.fill(current_password, timeout=5000)
+            try:
+                await s.act(
+                    lambda: handle.fill(current_password, timeout=5000),
+                    "could not fill in the password",
+                )
+            except BrowserToolError:
+                msg = "the saved password could not be filled safely; check the page and try again"
+                raise BrowserToolError(msg) from None
         finally:
             await handle.dispose()
-
-    try:
-        await s.act(fill_password, "could not fill in the password")
-    except BrowserToolError:
-        msg = "the saved password could not be filled safely; check the page and try again"
+    except PlaywrightError:
+        msg = "the approved password field is no longer available, so it was not filled"
         raise BrowserToolError(msg) from None
+
+
+def _hide_password(value: str, password: str) -> str:
+    if not password:
+        return value
+    forms = {password, quote(password, safe=""), quote_plus(password)}
+    for form in sorted(forms, key=len, reverse=True):
+        value = value.replace(form, "(password)")
+    return value
 
 
 async def _fill(s: Session, locator: Locator, text: str, what: str, password: str) -> None:
