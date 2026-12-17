@@ -55,6 +55,10 @@ class ApprovalError(Exception):
     """An approval decision that is unknown or would overwrite an earlier decision."""
 
 
+class ApprovalAlreadyRecordedError(ApprovalError):
+    """This exact user decision already exists in the approval ledger."""
+
+
 @dataclass(frozen=True, slots=True)
 class ConversationInfo:
     id: uuid.UUID
@@ -667,6 +671,8 @@ class Store:
                 raise ApprovalError(msg)
             if row.approved is not None:
                 msg = f"approval {approval_id} was already decided"
+                if row.approved is approved and (row.scope or "once") == scope:
+                    raise ApprovalAlreadyRecordedError(msg)
                 raise ApprovalError(msg)
             if scope == "session" and (not approved or "key" not in (row.session or {})):
                 msg = "this action asks every time: it cannot be approved for the session"

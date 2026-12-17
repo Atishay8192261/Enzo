@@ -194,13 +194,13 @@ async def test_approval_flow_over_http(store: Store) -> None:
         assert got[-1][1]["stop"] == "approval_pending"
         assert t.ran == []  # nothing sent yet
 
-        r = await c.post(
-            f"/conversations/{cid}/approvals/{approval['id']}", json={"approved": True}
+        endpoint = f"/conversations/{cid}/approvals/{approval['id']}"
+        replies = await asyncio.gather(
+            c.post(endpoint, json={"approved": True}),
+            c.post(endpoint, json={"approved": True}),
         )
-        assert r.status_code == 204
-        again = await c.post(
-            f"/conversations/{cid}/approvals/{approval['id']}", json={"approved": False}
-        )
+        assert [r.status_code for r in replies] == [204, 204]
+        again = await c.post(endpoint, json={"approved": False})
         assert again.status_code == 409  # decisions are final
 
         resumed = events((await c.post(f"/conversations/{cid}/resume")).text)
