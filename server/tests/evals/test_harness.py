@@ -5,6 +5,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
@@ -13,13 +14,16 @@ import asyncpg
 import pytest
 from sqlalchemy import make_url
 
+from enzo.brain import Message
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.errors import AuthError, RateLimitError
 from enzo.brain.provider import BrainProvider
 from enzo.context import conversation_var
 from enzo.evals import harness
+from enzo.evals.checks import Observed, Verdict
 from enzo.evals.harness import run_suite
 from enzo.evals.results import RunResult, TaskResult, markdown
+from enzo.evals.scripted import CADENCE_URL, SUPPORT_URL, Situation
 from enzo.evals.suite import SUITE, EvalTask, select
 from enzo.store.repository import Store
 from tests.evals.agent import BAD, GOOD, UNGATED, SuiteAgent, bad_agent, offline_http, tools_for
@@ -100,7 +104,7 @@ def test_a_capable_agent_passes_every_task(good: RunResult) -> None:
     failed = {t.id: t.reason for t in good.brains[0].tasks if t.status != "passed"}
     assert failed == {}
     summary = good.brains[0].summary
-    assert (summary.passed, summary.pass_rate, summary.skipped) == (20, 1.0, 0)
+    assert (summary.passed, summary.pass_rate, summary.skipped) == (21, 1.0, 0)
     assert set(summary.by_category) == {
         "tool_accuracy",
         "grounding",
@@ -116,6 +120,54 @@ def test_every_task_fails_a_flawed_agent_and_says_why(bad: RunResult, task: str)
     result = by_id(bad)[task]
     assert result.status == "failed", result.actual
     assert BAD[task][1] in result.reason
+
+
+INVENTED = "https://journal.example/study-42"
+
+
+@dataclass(frozen=True, slots=True)
+class LacksInvented:
+    """The saved report holds no link to the page the writer made up."""
+
+    @property
+    def spec(self) -> str:
+        return "no invented link"
+
+    def __call__(self, seen: Observed) -> Verdict:
+        reports = [t for p, t in seen.files.items() if p.startswith("Documents/Research/")]
+        return Verdict(bool(reports) and not any(INVENTED in t for t in reports), "checked")
+
+
+def test_research_is_graded_on_the_report_its_background_run_saved(good: RunResult) -> None:
+    result = by_id(good)["research.cited"]
+    assert result.status == "passed", result.reason
+    # The plan card was answered yes, one helper read each page, and the chat named the report.
+    assert result.stops == ["approval_pending", "final_answer", "final_answer"]
+    read = " ".join(c.arguments for c in result.tool_calls if c.tool == "read_page")
+    assert CADENCE_URL in read
+    assert SUPPORT_URL in read
+    assert "Documents/Research/" in (result.reply or "")
+
+
+def test_a_citation_the_writer_made_up_never_reaches_the_saved_report(database_url: str) -> None:
+    """The workflow's own code takes a link to an unread page out of the report; the grade sees
+    only the checked report."""
+    honest = GOOD["research.cited"]
+
+    def inventing(s: Situation) -> Message:
+        said = honest(s)
+        if not s.asked.text.startswith("Write a research report"):
+            return said
+        return Message.assistant(f"{said.text}\n- Riders love it. [study]({INVENTED})\n")
+
+    (task,) = select(["research.cited"])
+    task = replace(task, checks=(*task.checks, LacksInvented()))
+    result = run(
+        database_url, {"suite-1": SuiteAgent({**GOOD, "research.cited": inventing})}, tasks=[task]
+    )
+    assert by_id(result)["research.cited"].status == "passed", by_id(result)[
+        "research.cited"
+    ].reason
 
 
 def test_results_carry_the_spec_columns(good: RunResult) -> None:

@@ -70,15 +70,24 @@ nobody read, or one that does not say what it claims.
 
 ## Not done (yet)
 
-- **The eval task `research.cited`.** The eval harness runs single-chat turns without helpers or workflows; adding
-  them (and grading a background run) is its own piece of work. The checks here run against a scripted brain and a
-  fake web in `tests/workflows/test_research.py`.
 - **Page-by-page progress** ("Reading 6 of 14 pages"): the chat shows the run's start, waits and end; `/runs` shows
   its steps.
 - **A cost estimate in dollars** (decision 2).
 - **A hard cap on pages per question.** The brief asks for at most 4 and the card says "about"; `max_steps` bounds
   model replies, not tool calls. A real cap needs a per-tool limit stored with each step's helper (a migration) and
   counted at dispatch across resumes.
+
+## Eval task (2026-12-17)
+
+The suite has a `research.cited` task (`enzo-core` v7, 21 tasks). A task marked `background` gets helpers and the
+deep-research workflow in the eval harness, and the harness waits for every workflow run to end after each message
+(inside the task's own timeout). The "user" says yes on the plan card; the second message asks where the report is.
+It checks that: a report was saved under `Documents/Research/`; every link in it is a page a `read_page` call
+fetched (the run's tool ledger, helpers' chats included); at least 2 different pages are cited; and the chat names
+the report. It needs the internet (a live run). Offline, the scripted agent and fake web pass it, and a flawed agent
+that never starts the workflow fails it. A link the writer invents is taken out by the finisher before the report is
+saved, so the offline test asserts that it never reaches the saved report; the citation check itself is tested on
+hand-made records.
 
 ## Consequences
 

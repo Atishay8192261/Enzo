@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from enzo.workflows.research import address, read_as
+
 # ---------- what a task left behind ----------
 
 
@@ -354,6 +356,62 @@ class FileHas:
         if missing:
             return Verdict(False, f"{self.path} lacks {', '.join(missing)}")
         return Verdict(True, f"{self.path} has {', '.join(self.needles)}")
+
+
+@dataclass(frozen=True, slots=True)
+class ReportSaved:
+    """A Markdown report was saved in this folder of the workspace (the Library's shelf)."""
+
+    folder: str
+
+    @property
+    def spec(self) -> str:
+        return f"a report is saved in {self.folder}"
+
+    def __call__(self, seen: Observed) -> Verdict:
+        found = _reports(seen, self.folder)
+        if not found:
+            return Verdict(False, f"no report was saved in {self.folder}")
+        return Verdict(True, f"saved {', '.join(found)}")
+
+
+#: A link's address in Markdown: ``[words](address)`` or ``[words](<address>)``.
+_LINK = re.compile(r"\]\(<?(https?://[^\s<>)]+)")
+
+
+@dataclass(frozen=True, slots=True)
+class CitesPagesRead:
+    """Every link in the reports saved in ``folder`` is a page a ``read_page`` call fetched, and
+    at least ``sources`` different pages are cited."""
+
+    folder: str
+    sources: int = 2
+
+    @property
+    def spec(self) -> str:
+        return f"the report in {self.folder} cites at least {self.sources} pages, all read"
+
+    def __call__(self, seen: Observed) -> Verdict:
+        cited = [
+            url for text in _reports(seen, self.folder).values() for url in _LINK.findall(text)
+        ]
+        read = {
+            address(form)
+            for c in seen.calls
+            if c.tool == "read_page" and c.status == "ok" and c.arguments
+            for form in read_as(str(c.arguments.get("url", "")))
+        }
+        unread = sorted({u for u in cited if address(u) not in read})
+        if unread:
+            return Verdict(False, f"cites {unread[0]}, which no read_page call fetched")
+        distinct = {address(u) for u in cited}
+        if len(distinct) < self.sources:
+            return Verdict(False, f"cites {len(distinct)} page(s), wanted {self.sources}")
+        return Verdict(True, f"cites {len(distinct)} pages, each one read")
+
+
+def _reports(seen: Observed, folder: str) -> dict[str, str]:
+    return {p: t for p, t in seen.files.items() if p.startswith(folder) and p.endswith(".md")}
 
 
 @dataclass(frozen=True, slots=True)
