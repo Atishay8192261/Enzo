@@ -87,6 +87,7 @@ import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
 import { RunningNow } from "./Running.tsx";
 import { Settings, type SettingsTab } from "./Settings.tsx";
+import { Sky } from "./Sky.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
 import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
@@ -358,7 +359,7 @@ export function App({
   const picker = useRef<HTMLInputElement>(null);
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [look, setLook] = useAppearance();
+  const [mode, sky, setMode] = useAppearance();
   // The name the user gave Enzo (ADR 0081): the top bar and the rail use it.
   const [name, setName] = useState(DEFAULT_NAME);
   useEffect(() => {
@@ -816,6 +817,7 @@ export function App({
   return (
     // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
     <div className={wide ? "app workspace workbench" : "app workspace"} inert={panel !== null}>
+      <Sky look={sky} />
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
       {(wide || drawer) && (
         <>
@@ -964,7 +966,7 @@ export function App({
           >
             {panel === "look" && (
               <>
-                <AppearancePanel value={look} onChange={setLook} />
+                <AppearancePanel value={mode} onChange={setMode} />
                 <PersonaPanel client={client} onChange={(p) => setName(p.name)} />
               </>
             )}
