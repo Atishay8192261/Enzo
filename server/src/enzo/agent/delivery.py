@@ -117,7 +117,7 @@ def per_reply[T](
 def reply_of_message(history: Sequence[Message]) -> dict[int, int]:
     """For each user message, the index of the reply that carries what its turn shows."""
     starts = [i for i, m in enumerate(history) if m.role == "user"]
-    ends = [*starts[1:], len(history)]
+    ends = [*starts[1:], len(history)][: len(starts)]  # no user message: no turns
     replies = (
         (begin, _carrier(history, begin, end)) for begin, end in zip(starts, ends, strict=True)
     )
