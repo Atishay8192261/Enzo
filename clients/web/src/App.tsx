@@ -140,14 +140,6 @@ const SUGGESTIONS: readonly { label: string; fill: string }[] = [
   { label: "List my open pull requests in…", fill: "List my open pull requests in " },
 ];
 
-function greeting(now = new Date()): string {
-  const hour = now.getHours();
-  if (hour < 5) return "Up late?";
-  if (hour < 12) return "Good morning.";
-  if (hour < 18) return "Good afternoon.";
-  return "Good evening.";
-}
-
 /** An image in the composer: a preview of the file, and the gateway's id once it is kept. */
 interface Attached {
   key: number;
@@ -744,7 +736,7 @@ export function App({
 
   return (
     // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
-    <div className={wide ? "app workbench" : "app"} inert={panel !== null}>
+    <div className={wide ? "app workspace workbench" : "app workspace"} inert={panel !== null}>
       <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
       {(wide || drawer) && (
         <>
@@ -981,18 +973,13 @@ export function App({
 
           {empty && state.status !== "offline" && state.status !== "connecting" && (
             <section className="welcome" aria-label="Welcome">
-              <img className="hero-mark" src="/enzo.svg" alt="" />
-              <p className="dateline">{dateLine()}</p>
-              <h2>{greeting()}</h2>
-              <p className="muted">I'm {name}, your personal agent. What can I do for you?</p>
-              {!nothingConnected && (
-                <FrontPage
-                  client={client}
-                  fresh={deskRead}
-                  onOpenChat={(id) => leave(() => openChat(id))}
-                  onWrite={write}
-                />
-              )}
+              <header className="welcome-header">
+                <div>
+                  <p className="dateline">{dateLine()}</p>
+                  <h2>Workspace</h2>
+                </div>
+                <img className="hero-mark" src="/enzo.svg" alt="" />
+              </header>
               {nothingConnected ? (
                 <div className="connect-card">
                   <p>Connect a model account to start. Your ChatGPT plan works, no key needed.</p>
@@ -1014,6 +1001,27 @@ export function App({
                     </li>
                   ))}
                 </ul>
+              )}
+              {!nothingConnected && (
+                <>
+                  <nav className="workspace-shortcuts" aria-label="Workspace shortcuts">
+                    <button type="button" onClick={() => openSettings("Code projects")}>
+                      Open projects <span aria-hidden="true">↗</span>
+                    </button>
+                    <button type="button" onClick={() => setPanel("running")}>
+                      Running tasks <span aria-hidden="true">↗</span>
+                    </button>
+                    <button type="button" onClick={() => setPanel("feed")}>
+                      Activity feed <span aria-hidden="true">↗</span>
+                    </button>
+                  </nav>
+                  <FrontPage
+                    client={client}
+                    fresh={deskRead}
+                    onOpenChat={(id) => leave(() => openChat(id))}
+                    onWrite={write}
+                  />
+                </>
               )}
             </section>
           )}

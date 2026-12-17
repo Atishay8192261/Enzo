@@ -18,6 +18,8 @@ export interface Theme {
 /** The themes, light ones first: each a tint of coloured glass, like the logo (not one light
  * and one dark). */
 export const THEMES: readonly Theme[] = [
+  { id: "linen", name: "Linen", tone: "light", about: "Warm paper with forest green" },
+  { id: "graphite", name: "Graphite", tone: "dark", about: "Charcoal with soft sage" },
   { id: "wobble", name: "Wobble", tone: "light", about: "Pink to indigo glass, like the logo" },
   { id: "lagoon", name: "Lagoon", tone: "light", about: "Aqua and cobalt, a clear pool" },
   { id: "mint", name: "Mint", tone: "light", about: "Mint and deep teal, cool and fresh" },
@@ -34,7 +36,7 @@ export const THEMES: readonly Theme[] = [
 
 /** Choices that pick a theme for you. */
 export const AUTOS = [
-  { id: "system", name: "Follow my system", about: "Wobble or Galaxy, as your computer is set" },
+  { id: "system", name: "Follow my system", about: "Linen or Graphite, as your computer is set" },
   {
     id: "day",
     name: "Follow the day",
@@ -49,6 +51,7 @@ export interface TypeSet {
 }
 
 export const TYPES: readonly TypeSet[] = [
+  { id: "editorial", name: "Editorial", about: "Serif headlines and system text" },
   { id: "bubble", name: "Bubble", about: "Fredoka headlines, Nunito text" },
   { id: "puffy", name: "Puffy", about: "DynaPuff headlines, Nunito text" },
   { id: "jelly", name: "Jelly", about: "Baloo headlines, Rubik text" },
@@ -61,7 +64,7 @@ export interface Appearance {
   type: string;
 }
 
-export const DEFAULT: Appearance = { theme: "system", type: "bubble" };
+export const DEFAULT: Appearance = { theme: "system", type: "editorial" };
 export const KEY = "enzo.appearance";
 
 const known = (id: unknown, among: readonly { id: string }[]): id is string =>
@@ -70,12 +73,12 @@ const known = (id: unknown, among: readonly { id: string }[]): id is string =>
 /** The theme to show now: a fixed one as is; "system" by the computer's setting; "day" by
  * the hour (evening 17:00–21:59, night 22:00–05:59). */
 export function themeNow(choice: string, hour: number, systemDark: boolean): string {
-  if (choice === "system") return systemDark ? "galaxy" : "wobble";
+  if (choice === "system") return systemDark ? "graphite" : "linen";
   if (choice === "day") {
     if (hour >= 22 || hour < 6) return "galaxy";
     return hour >= 17 ? "grape" : "wobble";
   }
-  return known(choice, THEMES) ? choice : "wobble";
+  return known(choice, THEMES) ? choice : "linen";
 }
 
 /** What this device chose, or the default. Storage can be missing or refuse (private mode):
