@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Iterator
 import pytest
 from alembic import command
 
+from enzo.accounts import vault
 from enzo.store.repository import Store
 from tests.pg import TABLES, alembic_config, create_database, drop_database
 
@@ -35,3 +36,10 @@ async def store(database_url: str) -> AsyncIterator[Store]:
         async with s.engine.begin() as conn:
             await conn.exec_driver_sql(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
         await s.close()
+
+
+@pytest.fixture(autouse=True)
+def _vault_secrets_forgotten() -> Iterator[None]:
+    """A value one test stored in a vault is not redacted from a later test's log."""
+    yield
+    vault.forget_known()
