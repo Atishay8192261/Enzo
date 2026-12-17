@@ -1,0 +1,127 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useMemo } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LENS_MS, LensButton, LensFrame, useLens } from "./Lens.tsx";
+
+let made = 0;
+const revoked: string[] = [];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  made = 0;
+  revoked.length = 0;
+  URL.createObjectURL = vi.fn(() => `blob:page-${++made}`);
+  URL.revokeObjectURL = vi.fn((u: string) => void revoked.push(u));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function Harness({
+  preview,
+  on = true,
+  chat = "c1",
+  attention = false,
+  onStop = () => {},
+}: {
+  preview: (id: string) => Promise<Blob | null>;
+  on?: boolean;
+  chat?: string;
+  attention?: boolean;
+  onStop?: () => void;
+}) {
+  const client = useMemo(() => ({ browserPreview: preview }), [preview]);
+  const lens = useLens(client, chat, on);
+  return (
+    <>
+      <LensFrame lens={lens} onStop={onStop} />
+      <LensButton lens={lens} attention={attention} />
+    </>
+  );
+}
+
+const png = () => new Blob(["x"], { type: "image/png" });
+const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+describe("the browser lens", () => {
+  it("looks every 2 seconds while the step runs, revokes the old picture, and stops with the step", async () => {
+    const preview = vi.fn(async () => png());
+    const { rerender } = render(<Harness preview={preview} />);
+    await tick(0);
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(screen.getByAltText("What the browser shows now").getAttribute("src")).toBe(
+      "blob:page-1",
+    );
+    await tick(LENS_MS);
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(revoked).toEqual(["blob:page-1"]);
+    rerender(<Harness preview={preview} on={false} />);
+    await tick(0);
+    expect(revoked).toContain("blob:page-2");
+    expect(screen.queryByAltText("What the browser shows now")).toBeNull();
+    await tick(LENS_MS * 3);
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops when the chat changes or the component unmounts", async () => {
+    const preview = vi.fn(async () => png());
+    const { rerender, unmount } = render(<Harness preview={preview} />);
+    await tick(0);
+    rerender(<Harness preview={preview} chat="c2" />);
+    await tick(0);
+    expect(preview).toHaveBeenLastCalledWith("c2");
+    unmount();
+    const calls = preview.mock.calls.length;
+    await tick(LENS_MS * 3);
+    expect(preview).toHaveBeenCalledTimes(calls);
+    expect(revoked.length).toBe(made);
+  });
+
+  it("keeps the last picture on a busy answer, and hides the frame on no browser task", async () => {
+    const preview = vi
+      .fn<(id: string) => Promise<Blob | null>>()
+      .mockResolvedValueOnce(png())
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValueOnce(null);
+    render(<Harness preview={preview} />);
+    await tick(0);
+    await tick(LENS_MS);
+    expect(screen.getByAltText("What the browser shows now")).toBeTruthy();
+    expect(revoked).toEqual([]);
+    await tick(LENS_MS);
+    expect(screen.queryByAltText("What the browser shows now")).toBeNull();
+  });
+
+  it("minimizes to a lens, opens large, and closes with Escape or ×", async () => {
+    render(<Harness preview={async () => png()} />);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the browser" }));
+    expect(screen.getByRole("dialog", { name: "Browser" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open the browser" })).toBeTruthy();
+  });
+
+  it("shows the attention state while an approval waits", async () => {
+    render(<Harness preview={async () => png()} attention />);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    const lens = screen.getByRole("button", { name: "Open the browser: it needs you" });
+    expect(lens.className).toContain("attention");
+    expect(lens.textContent).toContain("△");
+  });
+
+  it("Stop calls stop", async () => {
+    const onStop = vi.fn();
+    render(<Harness preview={async () => png()} onStop={onStop} />);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+});

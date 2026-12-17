@@ -1,0 +1,144 @@
+import type { GatewayClient } from "@enzo/sdk";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "./Shell.tsx";
+import { useDismiss } from "./Thread.tsx";
+
+/** The preview is asked for this often while a browser step runs (ADR 0099). */
+export const LENS_MS = 2000;
+const ALT = "What the browser shows now";
+
+export type LensClient = Partial<Pick<GatewayClient, "browserPreview">>;
+
+export interface Lens {
+  /** An object URL of the page as it is now; null when there is no browser task. */
+  url: string | null;
+  minimized: boolean;
+  setMinimized: (on: boolean) => void;
+  large: boolean;
+  setLarge: (on: boolean) => void;
+}
+
+/**
+ * The page Enzo's browser step is on, looked at every 2 seconds while `on`. A busy step or a
+ * 429 keeps the last picture; no browser task (null) hides it. Each picture is an object URL,
+ * and the one it replaces is revoked.
+ */
+export function useLens(client: LensClient, chat: string, on: boolean): Lens {
+  const [url, setUrl] = useState<string | null>(null);
+  const [minimized, setMinimized] = useState(false);
+  const [large, setLarge] = useState(false);
+  const current = useRef<string | null>(null);
+  const show = (next: string | null) => {
+    if (current.current) URL.revokeObjectURL(current.current);
+    current.current = next;
+    setUrl(next);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `show` only touches refs and state setters
+  useEffect(() => {
+    const preview = client.browserPreview?.bind(client);
+    if (!on || !chat || !preview) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      try {
+        const blob = await preview(chat);
+        if (live) show(blob ? URL.createObjectURL(blob) : null);
+      } catch {
+        // busy or too soon: the last picture stays
+      }
+      if (live) timer = setTimeout(() => void look(), LENS_MS);
+    };
+    void look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      show(null);
+      setMinimized(false);
+      setLarge(false);
+    };
+  }, [client, chat, on]);
+  return { url, minimized, setMinimized, large, setLarge };
+}
+
+/** Look-only: no pointer or key event reaches the page. */
+function Picture({ url }: { url: string }) {
+  return <img className="lens-img" src={url} alt={ALT} draggable={false} />;
+}
+
+/** The 4:3 frame in the thread, with Minimize and Stop inside its bottom-right corner. */
+export function LensFrame({ lens, onStop }: { lens: Lens; onStop: () => void }) {
+  const shown = Boolean(lens.url) && !lens.minimized;
+  const frame = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The frame comes in below the thread's end: bring it into view once.
+    if (shown) frame.current?.scrollIntoView?.({ block: "nearest" });
+  }, [shown]);
+  if (!lens.url || lens.minimized) return null;
+  return (
+    <figure ref={frame} className="lens-frame" aria-label="Browser">
+      <Picture url={lens.url} />
+      <div className="lens-actions">
+        <button
+          type="button"
+          className="round small"
+          aria-label="Minimize"
+          onClick={() => lens.setMinimized(true)}
+        >
+          <Icon name="down" />
+        </button>
+        <button type="button" className="round small" aria-label="Stop" onClick={onStop}>
+          <span className="stop-square" aria-hidden="true" />
+        </button>
+      </div>
+    </figure>
+  );
+}
+
+function Large({ url, onClose }: { url: string; onClose: () => void }) {
+  useDismiss(onClose);
+  return createPortal(
+    <div className="layer lens-large" role="dialog" aria-modal="true" aria-label="Browser">
+      <button
+        type="button"
+        className="thread-scrim"
+        aria-label="Close the browser view"
+        tabIndex={-1}
+        onClick={onClose}
+      />
+      <figure className="lens-frame big">
+        <Picture url={url} />
+        <button type="button" className="round lens-x" aria-label="Close" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </figure>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * Minimized: a 46px round lens beside the composer. While the task waits for the user's yes
+ * it is filled with the attention colour and shows a white triangle. Clicking opens it large.
+ */
+export function LensButton({ lens, attention }: { lens: Lens; attention: boolean }) {
+  if (!lens.url || !lens.minimized) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className={attention ? "lens-dot attention" : "lens-dot"}
+        aria-label={attention ? "Open the browser: it needs you" : "Open the browser"}
+        onClick={() => lens.setLarge(true)}
+      >
+        <img src={lens.url} alt="" draggable={false} />
+        {attention && (
+          <span className="tri" aria-hidden="true">
+            △
+          </span>
+        )}
+      </button>
+      {lens.large && <Large url={lens.url} onClose={() => lens.setLarge(false)} />}
+    </>
+  );
+}

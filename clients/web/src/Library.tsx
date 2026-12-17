@@ -164,14 +164,14 @@ export function Library({ client }: { client: LibraryClient }) {
  * One item, read here: a web page drawn in a sandbox where nothing runs, a sheet as a table,
  * Markdown as a reply is, anything else (PDF, Word) as its text.
  */
-function Reader({
+export function Reader({
   item,
   client,
   onBack,
   onSave,
 }: {
   item: LibraryItem;
-  client: LibraryClient;
+  client: Pick<LibraryClient, "file" | "libraryText">;
   onBack: () => void;
   onSave: () => void;
 }) {

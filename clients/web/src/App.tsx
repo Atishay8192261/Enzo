@@ -76,6 +76,7 @@ import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
 import { HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
 import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
+import { LensButton, type LensClient, LensFrame, useLens } from "./Lens.tsx";
 import { Logins } from "./Logins.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -86,6 +87,7 @@ import { ProjectsPage } from "./Places.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
+import { SearchOverlay, useSearchShortcut } from "./Search.tsx";
 import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
 import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
 import { Sky } from "./Sky.tsx";
@@ -242,7 +244,8 @@ export function App({
     HomeBoardClient &
     PreviewClient &
     VoiceClient &
-    UpdateClient;
+    UpdateClient &
+    LensClient;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
   const [handoff] = useState(() => {
@@ -272,6 +275,7 @@ export function App({
     handoff?.text ? { "": { ...BLANK, text: handoff.text } } : {},
   );
   const here = state.conversationId ?? "";
+  const lens = useLens(client, here, state.browser !== null);
   // What the last export did (EZ-03): saved where, or why not; shown only in its own chat.
   const [exported, setExported] = useState<{ chat: string; ok: boolean; text: string } | null>(
     null,
@@ -512,11 +516,9 @@ export function App({
     else if (asked.place === "chat" && !state.pinned)
       void client.mainChat().then((id) => openChat(id));
   }, [hash, ready]);
-  const [searchFocus, setSearchFocus] = useState(0);
-  const showSearch = () => {
-    go("projects");
-    setSearchFocus((n) => n + 1);
-  };
+  const [searching, setSearching] = useState(false);
+  const showSearch = () => setSearching(true);
+  useSearchShortcut(showSearch);
   /** What a Needs you card opens: its chat, scrolled to the card that waits there. */
   const openNeed = (opens: HomeOpens) => {
     if (opens.kind !== "chat" || !opens.conversation_id) return;
@@ -1059,7 +1061,6 @@ export function App({
             }
             actions={actions}
             search={searchChats}
-            searchFocus={searchFocus}
           />
         </div>
       )}
@@ -1219,6 +1220,7 @@ export function App({
                   )}
                 </ol>
 
+                <LensFrame lens={lens} onStop={() => void stop()} />
                 {state.approvals.length > 0 && (
                   <div className="needs-row">
                     <NeedsYou onClick={scrollToApproval} />
@@ -1272,8 +1274,9 @@ export function App({
                 </button>
               </p>
             )}
-            {state.browser && (
+            {state.browser && !lens.url && (
               // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
+              // Once the lens shows the page, its own Stop takes this sign's place.
               <p className="banner browser" role="status">
                 {browserSign(state.browser)}
                 <button type="button" className="link" onClick={() => void stop()}>
@@ -1395,6 +1398,7 @@ export function App({
               </div>
             )}
             <div className="composer-row">
+              <LensButton lens={lens} attention={state.approvals.length > 0} />
               {hinting && (
                 <button
                   type="button"
@@ -1520,6 +1524,16 @@ export function App({
             </small>
           </footer>
         </div>
+      )}
+      {searching && (
+        <SearchOverlay
+          client={client}
+          onClose={() => setSearching(false)}
+          onOpenChat={(id) => {
+            setSearching(false);
+            openThread(id);
+          }}
+        />
       )}
       {menu && (
         <MessageMenu
