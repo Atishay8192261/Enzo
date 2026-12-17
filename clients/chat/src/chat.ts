@@ -987,6 +987,12 @@ export function toItems(
       starts.push(items.length);
       return;
     }
+    if (m.role === "user" && m.origin === "signin") {
+      // The message above, run again once the sign-in it waited for was done (ADR 0088).
+      starts.push(items.length);
+      items.push({ role: "notice", text: "Signed in. Carrying on with your request" });
+      return;
+    }
     if (m.role === "user" && m.origin === "brief") {
       // A helper's chat starts with the work it was given, not with something the user typed.
       starts.push(items.length);

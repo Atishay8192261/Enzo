@@ -27,7 +27,12 @@ SOME_STEP = "Working on a step"
 #: How a finished step went, after its words; the same words the apps use.
 _STATUS = {"ok": "", "stopped": " · stopped", "skipped": " · not run", "failed": " · failed"}
 #: Who wrote a message the user did not type (``messages.origin``).
-_ORIGIN = {"schedule": "Scheduled run", "watch": "Watch", "brief": "Helper's brief"}
+_ORIGIN = {
+    "schedule": "Scheduled run",
+    "watch": "Watch",
+    "brief": "Helper's brief",
+    "signin": "Run again after sign-in",
+}
 
 
 @dataclass(frozen=True, slots=True)

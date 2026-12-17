@@ -143,8 +143,9 @@ class TurnHooks(Protocol):
 
 type ServiceEvent = AgentEvent | TurnFailed | BrowserInUse | ComputerInUse
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
-#: (the first message of a helper's own chat) or a handoff (helpers' reports, ADR 0028).
-type Origin = Literal["user", "schedule", "brief", "handoff", "watch"]
+#: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
+#: user's own message run again after the sign-in it waited for (ADR 0088).
+type Origin = Literal["user", "schedule", "brief", "handoff", "watch", "signin"]
 _END = object()
 
 
@@ -166,6 +167,8 @@ class TurnPlan:
     ask: tuple[str, ...] = ()
 
 
+#: Hears a finished turn: the chat, the user's words, who wrote them and how it ended.
+type TurnFinished = Callable[[uuid.UUID, str, str | None, TurnOutcome], None]
 #: Something each new message in a chat carries for the brain (workflow runs, ADR 0032).
 type NoteSource = Callable[[uuid.UUID], Awaitable[str | None]]
 #: A note from the message itself, the chat so far and who wrote it (playbooks, ADR 0050).
@@ -268,6 +271,8 @@ class ConversationService:
         #: Chats where a user's message waits for such a turn to end.
         self._waiting: Counter[uuid.UUID] = Counter()
         self._note_sources: tuple[NoteSource, ...] = ()
+        #: Told how each turn ended, with the user's words and who wrote them (ADR 0088).
+        self._finished: tuple[TurnFinished, ...] = ()
         self._message_notes: tuple[MessageNotes, ...] = ()
         #: What the user approved for this session, per chat (ADR 0049): gone on a restart.
         self.grants = SessionGrants()
@@ -289,6 +294,10 @@ class ConversationService:
 
     def add_hook(self, hook: TurnHooks) -> None:
         self._hooks = (*self._hooks, hook)
+
+    def add_finished(self, listener: "TurnFinished") -> None:
+        """``listener`` hears each finished turn (not one that crashed or was stopped midway)."""
+        self._finished = (*self._finished, listener)
 
     def add_message_notes(self, source: MessageNotes) -> None:
         """``source`` reads each new message (and the chat before it) and may add a note."""
@@ -420,7 +429,7 @@ class ConversationService:
         # Tools that deal in times (reminders) read the user's zone from the turn.
         timezone_var.set(meta.timezone)
         # A helper handed work in this turn gets the user's own words with its brief.
-        request_var.set(text if origin in ("user", "schedule") else None)
+        request_var.set(text if origin in ("user", "schedule", "signin") else None)
         origin_var.set(origin)
         # The user may have edited Memory.md by hand: their edits count before anything is
         # recalled (spec §11.2, §11.3), and the brain hears what was not saved, to tell them.
@@ -841,7 +850,7 @@ class ConversationService:
                     )
                     _log_end(o, began)
                     ended, done = o.stop, o
-                    await self._ended(info.id, ended)
+                    await self._ended(info.id, ended, o, said[-1] if said else "")
                 queue.put_nowait(event)
         except Exception as exc:  # report, never leave the client hanging
             log.exception("turn.failed", extra={"ms": round((time.perf_counter() - began) * 1000)})
@@ -885,7 +894,13 @@ class ConversationService:
             tools = tools.without({"search_notes"})
         return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
-    async def _ended(self, conversation_id: uuid.UUID, stop: StopReason | None) -> None:
+    async def _ended(
+        self,
+        conversation_id: uuid.UUID,
+        stop: StopReason | None,
+        outcome: TurnOutcome | None = None,
+        said: str = "",
+    ) -> None:
         if stop != "approval_pending":  # the turn is over: what it was not to keep goes
             self._live.pop(conversation_id, None)
         for hook in self._hooks:
@@ -893,6 +908,13 @@ class ConversationService:
                 await hook.turn_ended(conversation_id, stop)
             except Exception:  # a hook must never keep the turn from ending
                 log.exception("turn hook failed")
+        if outcome is None:
+            return
+        for listener in self._finished:
+            try:
+                listener(conversation_id, said, origin_var.get(), outcome)
+            except Exception:  # a listener must never keep the turn from ending
+                log.exception("turn listener failed")
 
     async def _save(  # noqa: PLR0913 - one save's parts, keyword-only
         self,
