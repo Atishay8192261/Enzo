@@ -207,6 +207,54 @@ async def test_the_brief_says_the_day_in_a_few_short_parts(
     ]
 
 
+def timed(n: int, title: str, start: str, end: str, **more: Any) -> dict[str, Any]:
+    return {
+        "id": f"c{n}",
+        "summary": title,
+        "start": {"dateTime": f"2026-12-04T{start}:00-08:00"},
+        "end": {"dateTime": f"2026-12-04T{end}:00-08:00"},
+        **more,
+    }
+
+
+async def test_overlapping_events_are_listed_once_as_clashes(
+    store: Store, schedule: Schedule
+) -> None:
+    """Gemini's agent flags a scheduling conflict unasked; the brief does it in code."""
+    me_declined = [{"email": "me@example.com", "self": True, "responseStatus": "declined"}]
+    events = {
+        "events": [
+            timed(1, "Standup", "09:00", "10:00"),
+            timed(2, "Dentist", "09:30", "10:30"),
+            timed(3, "Review", "10:30", "11:00"),  # starts as the dentist ends: no clash
+            timed(4, "Focus time", "09:00", "12:00", transparency="transparent"),  # free
+            timed(5, "Old sync", "09:15", "09:45", attendees=me_declined),  # declined
+            {"id": "c6", "summary": "Offsite", "start": {"date": "2026-12-04"}},  # all day
+        ]
+    }
+    reader = Reader(calendar_list_events=events, gmail_search_threads={})
+    made = await brief(store, schedule, reader).compose(TZ)
+    assert made.headline.startswith("Fri 4 Dec: 6 events, 1 clash, 0 unread emails")
+    assert "Overlapping\n- 09:00 Standup and 09:30 Dentist" in made.text
+    assert made.text.count(" and ") == 1  # one pair, said once
+
+
+async def test_three_events_at_once_are_each_pair(store: Store, schedule: Schedule) -> None:
+    events = {
+        "events": [
+            timed(1, "A", "14:00", "15:00"),
+            timed(2, "B", "14:10", "14:40"),
+            timed(3, "C", "14:30", "16:00"),
+        ]
+    }
+    reader = Reader(calendar_list_events=events, gmail_search_threads={})
+    made = await brief(store, schedule, reader).compose(TZ)
+    assert "3 clashes" in made.headline
+    assert "Overlapping\n- 14:00 A and 14:10 B\n- 14:00 A and 14:30 C\n- 14:10 B and 14:30 C" in (
+        made.text
+    )
+
+
 async def test_a_quiet_day_still_says_what_was_checked(store: Store, schedule: Schedule) -> None:
     reader = Reader(calendar_list_events={}, gmail_search_threads={})
     made = await brief(store, schedule, reader).compose(TZ)
