@@ -1,6 +1,6 @@
 # GitHub connector: setup and operations
 
-Spec §8.2 asks for this document before the connector is used. Design: ADR 0012. Issue #2.
+Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0073. Issue #2.
 
 ## What Enzo can do on GitHub
 
@@ -16,6 +16,32 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 
 ## Setup
 
+Enzo supports two ways to connect GitHub:
+
+### Option A: Sign in with GitHub in your browser (when `ENZO_GITHUB_CLIENT_ID` is configured)
+
+When your Enzo installation sets `ENZO_GITHUB_CLIENT_ID` (a GitHub OAuth App with **Device Flow**
+enabled; no client secret is used), `/connections` advertises the `github` sign-in method alongside
+`api_key`:
+
+1. Start GitHub sign-in from Enzo (`/login github` or **Accounts → GitHub**).
+2. Enzo displays a one-time code and opens or links to `https://github.com/login/device`.
+3. Authorize Enzo on GitHub. Enzo validates your GitHub username with `GET /user`, saves the
+   tokens in your keychain or encrypted vault, and mounts the GitHub tools immediately.
+4. **Scope (`repo`):** GitHub OAuth Apps do not offer per-repository or granular resource scopes.
+   Enzo requests `repo` so hosted GitHub MCP reads/writes and branch/release operations work across
+   your repositories. If you want repository-by-repository limits or narrower permissions, use a
+   fine-grained personal access token (Option B) instead.
+5. **Expiring and rotating tokens:** Enable token expiration in the OAuth app if the setting is
+   available. Enzo refreshes an expiring access token automatically using GitHub's rotating refresh
+   tokens. Sign in again if the refresh token expires or you revoke the grant. [GitHub's token settings](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#expiring-access-tokens)
+6. **Sign-out:** `/logout github` removes your tokens from this computer immediately and cancels any
+   pending sign-in. Because GitHub's remote OAuth token revocation API requires a `client_secret`
+   that Enzo does not ship, also remove Enzo in GitHub's settings if you want to revoke the grant at
+   GitHub: <https://github.com/settings/applications>.
+
+### Option B: Fine-grained personal access token (narrower scope fallback, always available)
+
 1. Create a **fine-grained personal access token** at github.com → Settings → Developer settings →
    Personal access tokens → Fine-grained tokens.
    - **Repositories:** only the ones Enzo should touch.
@@ -30,7 +56,8 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
      docs, read 2026-12-02). Enzo reads CI from the Actions runs and the commit status instead.
 2. Connect it: `/login github` in the terminal app (hidden prompt), or **Accounts → github** on the
    web. Enzo checks it with `GET /user` first, then keeps it in your keychain (or the encrypted
-   vault). It never appears in chats or logs.
+   vault). It never appears in chats or logs. Connecting a token replaces any prior GitHub OAuth
+   sign-in.
 3. The GitHub tools appear right away. Disconnecting (`/logout github`) removes them.
 
 ## How it works
@@ -65,8 +92,8 @@ check it. Show diffs and logs only when asked, or on an approval card.
 
 | What happens | What Enzo does |
 | --- | --- |
-| `/check github` | Calls `GET /user`. "The key works", or the reason it failed |
-| Token rejected (401, bad credentials) | Stops all GitHub actions and says to reconnect with `/login github` |
+| `/check github` | Refreshes an expiring OAuth token if due, then calls `GET /user`. "The key works" / "Connected to GitHub as …", or the reason it failed |
+| Token or OAuth grant rejected / revoked (401, `bad_refresh_token`) | Stops all GitHub actions, clears revoked OAuth tokens, and says to reconnect with `/login github` |
 | A permission is missing (403 "Resource not accessible by personal access token") | Says which permission to add to the token (e.g. Commit statuses: read); nothing stops |
 | Rate limited | Stops all GitHub actions for 15 minutes. Nothing is retried; it reports what was done |
 | GitHub's MCP server unreachable at startup | The gateway starts without GitHub tools and logs `connector unavailable` |

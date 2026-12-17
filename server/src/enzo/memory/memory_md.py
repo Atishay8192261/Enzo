@@ -5,7 +5,9 @@ Markdown that a person can follow:
 
 - one memory per ``- `` line, under the heading of its kind, ending with where it came from and
   its number: ``- Prefers aisle seats. _(you said, 20 Nov 2026; #3)_``. The number tells Enzo
-  which memory a line is, so a changed line corrects that memory;
+  which memory a line is, so a changed line corrects that memory. The word ``quiet`` before
+  the number (``; quiet; #3``) marks a memory Enzo keeps but never brings up unasked (ADR 0094);
+  adding or removing it turns that on or off;
 - a comment near the top says when Enzo wrote this copy. Lines missing from the copy count as
   removed only if their memory existed then: an editor that saves an old copy never makes Enzo
   forget what it learned since;
@@ -46,6 +48,7 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _ITEM = re.compile(r"^ {0,3}[-*+]\s+(.*)$")
 #: " _(you said, 20 Nov 2026, in “Trip”; #3)_" at the end of a line: its memory's number.
 _TAG = re.compile(r"\s*_\(.*#(\d+)\)_\s*$")
+_QUIET = re.compile(r"[;(]\s*quiet\s*;\s*#\d+\)_\s*$")
 _ABOUT = re.compile(r"^\*\*(.+?)\*\*:\s*(.*)$")
 _HEADINGS: dict[str, Kind] = {
     **{heading.casefold(): kind for kind, heading in KINDS.items()},
@@ -62,6 +65,8 @@ class Line:
     text: str
     #: The number at its end: which memory it is. None for a line the user added.
     id: int | None
+    #: The word ``quiet`` is in its tag (ADR 0094).
+    quiet: bool = False
 
     def same_as(self, kind: str, about: str | None, text: str) -> bool:
         return (self.kind, self.about, self.text) == (kind, about, text)
@@ -134,8 +139,10 @@ def parse(body: str) -> Parsed:
 
 def _add(out: Parsed, kind: Kind, body: str) -> None:
     number: int | None = None
+    quiet = False
     if tag := _TAG.search(body):
         number = int(tag.group(1))
+        quiet = _QUIET.search(tag.group(0)) is not None
         body = body[: tag.start()]
     about: str | None = None
     if who := _ABOUT.match(body.strip()):
@@ -145,7 +152,7 @@ def _add(out: Parsed, kind: Kind, body: str) -> None:
         if number is not None:
             out.emptied.append(number)
         return
-    out.lines.append(Line(kind=kind, about=about, text=text, id=number))
+    out.lines.append(Line(kind=kind, about=about, text=text, id=number, quiet=quiet))
 
 
 def _when(value: str) -> datetime | None:
@@ -178,7 +185,8 @@ def render(
         lines += ["", f"## {heading}", ""]
         for f in group:
             who = f"**{f.about}**: " if f.about else ""
-            lines.append(f"- {who}{f.text} _({provenance(f)}; #{f.id})_")
+            quiet = "; quiet" if f.quiet else ""
+            lines.append(f"- {who}{f.text} _({provenance(f)}{quiet}; #{f.id})_")
     if kept or notes:
         lines += ["", f"## {NOT_SAVED}", "", *NOT_SAVED_INTRO]
         if notes:

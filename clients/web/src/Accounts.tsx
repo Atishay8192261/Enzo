@@ -1,22 +1,28 @@
 import {
   type AccountsClient,
   CHATGPT_USAGE_URL,
+  GITHUB_APPLICATIONS_URL,
   GOOGLE_PERMISSIONS_URL,
   methodName,
   reasonOf,
   signInWithChatGPT,
+  signInWithGitHub,
   signInWithGoogle,
 } from "@enzo/chat";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 interface Notice {
   text: string;
   error?: boolean;
+  /** Device-flow code to enter on the provider's verification page. */
+  code?: string;
   /** A link the notice points to, e.g. the sign-in page when no tab opened. */
   link?: { href: string; label: string };
   /** A local sign-in address to paste into a separate browser, not a navigation link. */
   googleSignInUrl?: string;
+  /** Whether this waiting notice can be cancelled while polling. */
+  cancel?: () => void;
 }
 
 /** How each company writes its own name. */
@@ -73,6 +79,7 @@ export function Accounts({
   const [busy, setBusy] = useState<string | null>(null);
   /** Google asked for the user's own OAuth client file: show where to paste it. */
   const [needsGoogleClient, setNeedsGoogleClient] = useState(false);
+  const githubAbort = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -86,6 +93,8 @@ export function Accounts({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => () => githubAbort.current?.abort(), []);
 
   const continueWithChatGPT = (newAccount = false) => {
     const tab = blankTab();
@@ -138,6 +147,65 @@ export function Accounts({
     });
   };
 
+  /** Shows the device code and verification link so the user chooses which browser opens it. */
+  const continueWithGitHub = () => {
+    const stop = new AbortController();
+    githubAbort.current = stop;
+    setNotice({ text: "Starting GitHub sign-in…" });
+    void run("github", async () => {
+      let cancelNotice: Notice | undefined;
+      try {
+        const result = await signInWithGitHub(client, {
+          signal: stop.signal,
+          waiting: ({ login_id, user_code, verification_url }) =>
+            setNotice({
+              text: "Enter this code on GitHub to sign in:",
+              code: user_code,
+              link: { href: verification_url, label: verification_url },
+              cancel: () => {
+                void client.cancelGitHubSignIn(login_id).then(
+                  (attempt) => {
+                    if (attempt.status === "pending") return;
+                    const connected = attempt.status === "connected";
+                    cancelNotice = {
+                      text:
+                        attempt.message ??
+                        (connected ? "Signed in with GitHub." : "GitHub sign-in failed."),
+                      error: !connected,
+                    };
+                    stop.abort();
+                  },
+                  (error: unknown) => {
+                    if (githubAbort.current !== stop) return;
+                    if (error instanceof GatewayError && error.status === 404) {
+                      cancelNotice = {
+                        text: "That GitHub sign-in expired. Try again.",
+                        error: true,
+                      };
+                      stop.abort();
+                      return;
+                    }
+                    setNotice((current) =>
+                      current
+                        ? {
+                            ...current,
+                            text: "Could not cancel GitHub sign-in. Try again.",
+                            error: true,
+                          }
+                        : current,
+                    );
+                  },
+                );
+              },
+            }),
+        });
+        return cancelNotice ?? { text: result.text, error: !result.ok };
+      } finally {
+        if (githubAbort.current === stop) githubAbort.current = null;
+      }
+    });
+  };
+
   const run = async (provider: string, action: () => Promise<Notice>) => {
     setBusy(provider);
     try {
@@ -161,6 +229,12 @@ export function Accounts({
       {notice && (
         <p role={notice.error ? "alert" : "status"}>
           {notice.text}
+          {notice.code && (
+            <>
+              {" "}
+              <code className="device-code">{notice.code}</code>
+            </>
+          )}
           {notice.link && (
             <>
               {" "}
@@ -170,6 +244,14 @@ export function Accounts({
             </>
           )}
           {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
+          {notice.cancel && (
+            <>
+              {" "}
+              <button type="button" onClick={notice.cancel}>
+                Cancel
+              </button>
+            </>
+          )}
         </p>
       )}
       {unread && <p role="alert">Couldn't load your accounts: {unread}</p>}
@@ -184,6 +266,16 @@ export function Accounts({
                 <span className="pill">{c.connected ? "Connected" : "Not connected"}</span>
               </div>
               <small>{c.models.length > 0 ? c.models.join(", ") : c.purpose}</small>
+              {c.methods.includes("github") && c.method !== "github" && (
+                <button
+                  type="button"
+                  className="github"
+                  disabled={busy !== null}
+                  onClick={() => continueWithGitHub()}
+                >
+                  Continue with GitHub
+                </button>
+              )}
               {c.connected ? (
                 <span className="account-state">
                   {" "}
@@ -268,6 +360,12 @@ export function Accounts({
                   )}
                   <KeyForm
                     provider={c.provider}
+                    {...(c.provider === "github"
+                      ? {
+                          label: "GitHub personal access token",
+                          placeholder: "Paste personal access token",
+                        }
+                      : {})}
                     disabled={busy !== null}
                     onSubmit={(key) =>
                       run(c.provider, async () => {
@@ -290,12 +388,15 @@ export function Accounts({
 
 /** A sign-in is signed out of; a key is disconnected. */
 const leaveVerb = (c: ProviderConnection) =>
-  c.method === "chatgpt" || c.method === "google" ? "Sign out" : "Disconnect";
+  c.method === "chatgpt" || c.method === "google" || c.method === "github"
+    ? "Sign out"
+    : "Disconnect";
 
 /** What the confirm asks: "Sign out of ChatGPT?", "Disconnect Anthropic?". */
 function leaveQuestion(c: ProviderConnection): string {
   if (c.method === "chatgpt") return "Sign out of ChatGPT?";
   if (c.method === "google") return "Sign out of Google?";
+  if (c.method === "github") return "Sign out of GitHub?";
   return `Disconnect ${named(c.provider)}?`;
 }
 
@@ -317,6 +418,13 @@ const SIGN_INS: Record<
     ended: "Google removed Enzo's access to Gmail and Calendar.",
     manual: "To be sure, remove Enzo in your Google Account.",
     link: { href: GOOGLE_PERMISSIONS_URL, label: "Google Account" },
+  },
+  github: {
+    name: "GitHub",
+    by: "GitHub",
+    ended: "GitHub removed Enzo's access.",
+    manual: "To be sure, remove Enzo in your GitHub Settings → Applications.",
+    link: { href: GITHUB_APPLICATIONS_URL, label: "GitHub Settings → Applications" },
   },
 };
 

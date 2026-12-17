@@ -13,7 +13,9 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LoginsClient,
   MediaClient,
+  MemoryClient,
   PersonaClient,
   PlaybooksClient,
   ProjectsClient,
@@ -90,12 +92,14 @@ type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  LoginsClient &
   PersonaClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
   ImportClient &
+  MemoryClient &
   FeedClient &
   IdeasClient &
   Pick<
@@ -201,6 +205,9 @@ function client(overrides: Partial<Client> = {}): Client {
     startGoogleSignIn: none,
     googleSignIn: none,
     setGoogleClient: vi.fn(none),
+    startGitHubSignIn: none,
+    gitHubSignIn: none,
+    cancelGitHubSignIn: none,
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => [],
     createConversation: async () => conversation,
@@ -286,13 +293,21 @@ function client(overrides: Partial<Client> = {}): Client {
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
     context: vi.fn(async () => null),
-    quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    quiet: vi.fn(async () => QUIET_OFF),
+    setQuiet: vi.fn(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: vi.fn(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: vi.fn(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: vi.fn(async () => QUIET_OFF),
     phone: vi.fn(async () => PHONE_OFF),
     phoneOn: vi.fn(async () => PHONE_OFF),
     phoneOff: vi.fn(async () => PHONE_OFF),
     phoneTest: vi.fn(async () => false),
+    logins: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsSetup: vi.fn(none),
+    loginsUnlock: vi.fn(none),
+    loginsLock: vi.fn(none),
+    loginAdd: vi.fn(none),
+    loginDelete: vi.fn(none),
     setMediaLimit: vi.fn(none),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({
@@ -318,6 +333,9 @@ function client(overrides: Partial<Client> = {}): Client {
     importPrompt: vi.fn(async () => ""),
     sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
     setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
+    memories: vi.fn(async () => ({ memories: [], file: null })),
+    forgetMemory: vi.fn(),
+    setMemoryQuiet: vi.fn(),
     readImport: vi.fn(),
     saveImport: vi.fn(),
     playbook: vi.fn(),
@@ -1273,12 +1291,24 @@ describe("quiet hours in the web app (ADR 0071)", () => {
     const setQuiet = vi.fn(async (start: string, end: string) => {
       if (start === end)
         throw new Error("HTTP 422: Quiet hours need a start and an end that differ.");
-      return { start, end, held: 0 };
+      return { start, end, days: [], feed_only: [], held: 0 };
     });
-    const quietOff = vi.fn(async () => ({ start: null, end: null, held: 0 }));
+    const quietOff = vi.fn(async () => ({
+      start: null,
+      end: null,
+      days: [],
+      feed_only: [],
+      held: 0,
+    }));
     const panel = await openSettings(
       client({
-        quiet: vi.fn(async () => ({ start: "23:00", end: "06:00", held: 2 })),
+        quiet: vi.fn(async () => ({
+          start: "23:00",
+          end: "06:00",
+          days: [],
+          feed_only: [],
+          held: 2,
+        })),
         setQuiet,
         quietOff,
       }),
@@ -1301,8 +1331,59 @@ describe("quiet hours in the web app (ADR 0071)", () => {
     await within(quiet).findByText(/^No quiet hours/);
     expect(quietOff).toHaveBeenCalled();
   });
+
+  it("toggles quiet days and Feed-only kinds, with words, and says why one is refused (ADR 0095)", async () => {
+    const now = { start: null, end: null, days: ["sat"], feed_only: ["brief"], held: 0 };
+    const setQuietDays = vi.fn(async (days: string[]) => ({ ...now, days }));
+    const setQuietFeedOnly = vi.fn(async (kinds: string[]) => {
+      if (kinds.includes("watch")) throw new Error("HTTP 422: Not today.");
+      return { ...now, feed_only: kinds };
+    });
+    const panel = await openSettings(
+      client({ quiet: vi.fn(async () => now), setQuietDays, setQuietFeedOnly }),
+      "Quiet hours",
+    );
+    const quiet = within(panel).getByRole("region", { name: "Quiet hours" });
+    const days = await within(quiet).findByRole("group", { name: "Quiet days" });
+    const boxes = within(days).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((b) => b.getAttribute("aria-label") ?? b.labels?.[0]?.textContent)).toEqual([
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri",
+      "Sat",
+      "Sun",
+    ]);
+    await waitFor(() =>
+      expect((within(days).getByLabelText("Sat") as HTMLInputElement).checked).toBe(true),
+    );
+    expect((within(days).getByLabelText("Mon") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(days).getByLabelText("Sun"));
+    await waitFor(() => expect(setQuietDays).toHaveBeenLastCalledWith(["sat", "sun"]));
+    await waitFor(() =>
+      expect((within(days).getByLabelText("Sun") as HTMLInputElement).checked).toBe(true),
+    );
+    fireEvent.click(within(days).getByLabelText("Sat"));
+    await waitFor(() => expect(setQuietDays).toHaveBeenLastCalledWith(["sun"]));
+
+    const kinds = within(quiet).getByRole("group", { name: "Feed only" });
+    expect(within(kinds).getAllByRole("checkbox")).toHaveLength(6);
+    expect((within(kinds).getByLabelText(/Your daily brief/) as HTMLInputElement).checked).toBe(
+      true,
+    );
+    const watch = within(kinds).getByLabelText(/Watch reports/) as HTMLInputElement;
+    expect(watch.checked).toBe(false);
+    fireEvent.click(within(kinds).getByLabelText(/Helper results/));
+    await waitFor(() => expect(setQuietFeedOnly).toHaveBeenLastCalledWith(["brief", "helper"]));
+    fireEvent.click(watch);
+    expect((await within(quiet).findByRole("alert")).textContent).toBe("Not today.");
+    fireEvent.click(within(kinds).getByLabelText(/Your daily brief/));
+    await waitFor(() => expect(setQuietFeedOnly).toHaveBeenLastCalledWith(["helper"]));
+  });
 });
 
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
 const PHONE_OFF = { on: false, server: "https://ntfy.sh", topic: null, subscribe: null };
 
 describe("keeping sensitive topics out of memory in the web app (ADR 0089)", () => {
@@ -1333,6 +1414,46 @@ describe("keeping sensitive topics out of memory in the web app (ADR 0089)", () 
     fireEvent.click(box);
     expect((await within(section).findByRole("alert")).textContent).toContain("broke");
     expect(box.checked).toBe(false);
+  });
+});
+
+describe("quiet memories in the web app (ADR 0094)", () => {
+  const KNEE = {
+    id: 4,
+    text: "Saw Dr. Lee about my knee.",
+    kind: "fact" as const,
+    about: null,
+    said_by: "user" as const,
+    happened_on: null,
+    learned_at: "2026-11-20T10:00:00Z",
+    chat: null,
+    conversation_id: null,
+    source: "you said, 20 Nov 2026",
+    quiet: false,
+  };
+
+  it("lists memories, marks quiet ones, and the button turns one quiet or loud", async () => {
+    const setMemoryQuiet = vi.fn(async (id: number, quiet: boolean) => ({ ...KNEE, id, quiet }));
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister.", quiet: true };
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        setMemoryQuiet,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    const knee = (await within(list).findByText("Saw Dr. Lee about my knee.")).closest("li");
+    const priya = within(list).getByText("Priya is my sister.").closest("li");
+    if (!knee || !priya) throw new Error("rows missing");
+    expect(within(knee).queryByText("quiet")).toBeNull();
+    expect(within(priya).getByText("quiet")).toBeTruthy();
+    fireEvent.click(within(knee).getByRole("button", { name: "Don't bring up" }));
+    await within(knee).findByText("quiet");
+    expect(setMemoryQuiet).toHaveBeenLastCalledWith(4, true);
+    fireEvent.click(within(priya).getByRole("button", { name: "May bring up" }));
+    await waitFor(() => expect(within(priya).queryByText("quiet")).toBeNull());
+    expect(setMemoryQuiet).toHaveBeenLastCalledWith(5, false);
   });
 });
 

@@ -61,12 +61,14 @@ from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
 from enzo.gateway.files import file_routes
 from enzo.gateway.firstrun import setup_routes
+from enzo.gateway.github import github_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
 from enzo.gateway.helpers import helper_routes
 from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
+from enzo.gateway.logins import login_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.note_folders import note_routes
@@ -95,6 +97,8 @@ from enzo.ideas.tools import idea_tools
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.library import KeepDelivered, Library
+from enzo.logins import FILE as LOGINS_FILE
+from enzo.logins import LoginVault
 from enzo.media.tools import media_tools
 from enzo.memory import Memory
 from enzo.memory.sensitive import KeepOut
@@ -233,6 +237,12 @@ def create_app(
     return app
 
 
+def _logins(app: FastAPI, cfg: Settings) -> LoginVault:
+    """Sign-in details under the user's own passphrase, locked after every start (ADR 0093)."""
+    app.state.logins = vault = LoginVault(cfg.config_dir / LOGINS_FILE)
+    return vault
+
+
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(search_routes(auth))  # before /conversations/{id}
@@ -261,10 +271,12 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(custom_connector_routes(auth))
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
+    app.include_router(github_routes(auth))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
     app.include_router(quiet_routes(auth))
     app.include_router(phone_routes(auth))
+    app.include_router(login_routes(auth))
     app.include_router(draft_routes(auth))
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
@@ -336,7 +348,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
                     kept=Library(store.engine, cfg.workspace_dir).paths,
                 ),
             ),
-            *in_toolbox("browser", browser_tools(browsers, images)),
+            *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg))),
             *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
             *in_toolbox("privacy", privacy_tools(discretion.rules)),
             # The user's own code projects, each folder granted once (ADR 0041).
@@ -522,6 +534,8 @@ def _accounts_and_brains(
         acct.enable_chatgpt(host_id(cfg.config_dir), http)
     if acct.google is None:
         acct.enable_google(http, configured=_google_client(cfg))
+    if acct.github is None and cfg.github_client_id and cfg.github_client_id.strip():
+        acct.enable_github(cfg.github_client_id, http)
     google = GoogleConnectors(lambda: acct.google)
     acct.set_google_check(google.check)
     env = os.environ if cfg.use_env_keys else None  # opt-in only (#24)
@@ -780,7 +794,9 @@ class Connectors:
         try:
             key = functools.partial(self._accounts.api_key, name)
             loaded = (
-                await github_tools(key, self._http) if name == "github" else await maps_tools(key)
+                await github_tools(self._accounts.github_token, self._http)
+                if name == "github"
+                else await maps_tools(key)
             )
         except Exception as exc:  # unreachable or rejected: keep running without these tools
             log.warning("connector unavailable", extra={"connector": name, "error": str(exc)})
@@ -798,6 +814,8 @@ class Connectors:
         task.add_done_callback(self._tasks.discard)
 
     async def close(self) -> None:
+        if self._accounts.github is not None:
+            await self._accounts.github.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

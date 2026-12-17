@@ -41,6 +41,14 @@ class MemoryOut(BaseModel):
     conversation_id: uuid.UUID | None
     #: All of it in words: "you said, 20 Nov 2026, in “Trip to NYC”".
     source: str
+    #: The user asked Enzo not to bring it up unasked (ADR 0094).
+    quiet: bool
+
+
+class QuietIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quiet: StrictBool
 
 
 class MemoryListOut(BaseModel):
@@ -146,6 +154,14 @@ def memory_routes(auth: params.Depends) -> APIRouter:
         keep_out.set(body.on)
         return SensitiveOut(on=keep_out.on(), words=keep_out.words())
 
+    @router.put("/{memory_id}/quiet")
+    async def set_quiet(memory_id: int, body: QuietIn, s: ServiceDep) -> MemoryOut:
+        """Typed or tapped by the user: the brain cannot make a memory quiet or loud."""
+        try:
+            return _out(await _memory(s.memory).set_quiet(memory_id, body.quiet))
+        except MemoryRefusedError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+
     @router.delete("/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def forget(memory_id: int, s: ServiceDep) -> None:
         try:
@@ -174,6 +190,7 @@ def _out(f: Fact) -> MemoryOut:
         chat=f.chat,
         conversation_id=f.conversation_id,
         source=provenance(f),
+        quiet=f.quiet,
     )
 
 

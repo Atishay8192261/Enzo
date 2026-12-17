@@ -7,13 +7,17 @@ own yes with the exact action (§12.3). Everything read from a page is fenced as
 """
 
 import dataclasses
+from collections.abc import Callable
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.browser.rules import (
+    ELEMENT_JS,
     Element,
     click_risk,
     form_lines,
@@ -33,6 +37,7 @@ from enzo.browser.session import (
 from enzo.browser.sites import allowed, split_site
 from enzo.context import brain_var, conversation_var, current_conversation
 from enzo.images.store import ImageStore
+from enzo.logins import Login, LoginsError, LoginVault, origin_of
 from enzo.memory.guard import secret_reason
 from enzo.tools.registry import (
     AlwaysAsks,
@@ -139,6 +144,34 @@ class NoParams(_Params):
     pass
 
 
+class SignInParams(_Params):
+    login: str = Field(
+        min_length=1, max_length=64, description="The login's id, from browser_logins."
+    )
+    password_ref: str = Field(pattern=_REF, description="The ref of the page's password field.")
+    username_ref: str | None = Field(
+        default=None,
+        pattern=_REF,
+        description="The ref of the page's username or email field; leave out if it is filled.",
+    )
+    #: Pinned by prepare: the password field, and the username field, as they were checked.
+    seen: SkipJsonSchema[str | None] = None
+    seen_user: SkipJsonSchema[str | None] = None
+    #: Pinned by prepare: whom it signs in as and where, for the card's words.
+    site: SkipJsonSchema[str | None] = None
+    username: SkipJsonSchema[str | None] = None
+
+
+class SavedLogin(BaseModel):
+    id: str
+    site: str
+    username: str
+
+
+class SavedLogins(BaseModel):
+    logins: list[SavedLogin]
+
+
 class Closed(BaseModel):
     closed: bool
 
@@ -155,10 +188,11 @@ class Screenshot(ImageResult):
 
 
 def browser_tools(  # noqa: PLR0915 - one closure per tool
-    browsers: Browsers, images: ImageStore | None = None
+    browsers: Browsers, images: ImageStore | None = None, logins: LoginVault | None = None
 ) -> list[Tool[Any, Any]]:
     """The browser steps, bound to this gateway's browser. With ``images``, also a screenshot
-    step, offered only to brains that can see (ADR 0027 left it out until images existed)."""
+    step, offered only to brains that can see (ADR 0027 left it out until images existed). With
+    ``logins``, also the steps that sign in from the user's login vault (ADR 0093)."""
 
     def session() -> Session:
         return browsers.get(current_conversation())
@@ -498,6 +532,8 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         browser_read,
         browser_close,
     ]
+    if logins is not None:
+        steps += _sign_in_steps(session, logins)
     if images is None:
         return steps
 
@@ -539,6 +575,175 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         dataclasses.replace(t, observes="browser") if t.returns is PageView else t for t in steps
     ]
     return [*viewed, dataclasses.replace(browser_screenshot, needs_vision=True, observes="browser")]
+
+
+_MASKED_INPUT = "(field) => field instanceof HTMLInputElement && field.type === 'password'"
+
+
+def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[Tool[Any, Any]]:
+    """Sign-in steps: the brain names a saved login and two fields; code types the password."""
+
+    def refused(exc: LoginsError) -> BrowserToolError:
+        return BrowserToolError(str(exc))
+
+    def on_site(s: Session, login: Login) -> None:
+        # The origin must be the same: a subdomain, another port or http for https is another site.
+        if origin_of(s.page.url) != login.site:
+            msg = f"this page is not {login.site}: a saved login is only used on its own site"
+            raise BrowserToolError(msg)
+
+    async def prepare_sign_in(args: SignInParams) -> Prepared[SignInParams]:
+        s = session()
+        if not logins.unlocked:
+            msg = "the login vault is locked: ask the user to unlock it in Enzo's settings first"
+            raise BrowserToolError(msg)
+        login = next((x for x in logins.logins() if x.id == args.login), None)
+        if login is None:
+            msg = "there is no saved login with that id: list them with browser_logins"
+            raise BrowserToolError(msg)
+        password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
+        on_site(s, login)
+        masked = await s.page.locator(f"aria-ref={args.password_ref}").evaluate(_MASKED_INPUT)
+        if password.field is None or not masked:
+            msg = f"{args.password_ref} is not a password field with its value hidden"
+            raise BrowserToolError(msg)
+        seen_user = None
+        if args.username_ref is not None:
+            user = await s.inspect(args.username_ref)
+            if user.field is None and not user.editable:
+                msg = f"{args.username_ref} is not a field that takes text"
+                raise BrowserToolError(msg)
+            seen_user = s.pin(user, form=False)
+        pinned = args.model_copy(
+            update={
+                "seen": s.pin(password, form=False),
+                "seen_user": seen_user,
+                "site": login.site,
+                "username": login.username,
+            }
+        )
+        return Prepared(
+            pinned,
+            summary=plain_words(f"Sign in to {login.site} as {login.username}", 200),
+            detail="Enzo fills in the saved password. It does not press Enter or click sign in.",
+        )
+
+    @tool(
+        name="browser_logins",
+        description=(
+            "List the user's saved logins for the site the browser is on now (id, site, "
+            "username; never a password). Use browser_sign_in to fill one in."
+        ),
+        timeout_s=30,
+        untrusted_output=True,  # a site and a username are the user's words, fenced like a page
+        activity=lambda _a: "Looking for saved logins",
+    )
+    async def browser_logins(_args: NoParams) -> SavedLogins:
+        found = logins.for_site(origin_of(session().page.url))
+        return SavedLogins(
+            logins=[SavedLogin(id=x.id, site=x.site, username=x.username) for x in found]
+        )
+
+    @tool(
+        name="browser_sign_in",
+        description=(
+            "Fill in the sign-in form of the current page with one of the user's saved logins: "
+            "the username and password go into the two fields by their refs. It never presses "
+            "Enter: click the form's sign-in button next. You never see the password. The user "
+            "approves each use on a card. Needs the vault unlocked and the page on the login's "
+            "own site."
+        ),
+        requires_approval=True,
+        always_asks="it signs in with a saved password",
+        timeout_s=60,
+        untrusted_output=True,
+        summary=lambda a: plain_words(f"Sign in to {a.site} as {a.username}", 200),
+        activity=lambda a: f"Signing in to {a.site or 'the page'}",
+        prepare=prepare_sign_in,
+    )
+    async def browser_sign_in(args: SignInParams) -> PageView:
+        s = session()
+        async with s.lock:
+            await s.check_pin(args.password_ref, args.seen, lambda e: s.pin(e, form=False))
+            if args.username_ref is not None:
+                await s.check_pin(args.username_ref, args.seen_user, lambda e: s.pin(e, form=False))
+            try:
+                login, password = logins.reveal(args.login)
+            except LoginsError as exc:
+                raise refused(exc) from exc
+            on_site(s, login)
+            if args.username_ref is not None:
+                user = s.page.locator(f"aria-ref={args.username_ref}")
+                await _fill(s, user, login.username, "could not fill in the username", password)
+            on_site(s, login)
+            await _fill_saved_password(s, logins, args, login, password)
+            view = await s.view()
+            return view.model_copy(
+                update={
+                    "page": _hide_password(view.page, password),
+                    "title": _hide_password(view.title, password),
+                    "url": _hide_password(view.url, password),
+                    "notes": [_hide_password(note, password) for note in view.notes],
+                }
+            )
+
+    return [browser_logins, browser_sign_in]
+
+
+async def _fill_saved_password(
+    s: Session, logins: LoginVault, args: SignInParams, login: Login, password: str
+) -> None:
+    try:
+        locator = s.page.locator(f"aria-ref={args.password_ref}")
+        handle = await locator.element_handle(timeout=5000)
+        try:
+            target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
+            if (
+                target.field is None
+                or not await handle.evaluate(_MASKED_INPUT)
+                or origin_of(target.page_url) != login.site
+                or s.pin(target, form=False) != args.seen
+            ):
+                msg = "the password field changed since it was approved, so it was not filled"
+                raise BrowserToolError(msg)
+            try:
+                current_login, current_password = logins.reveal(login.id)
+            except LoginsError as exc:
+                raise BrowserToolError(str(exc)) from exc
+            if current_login != login or current_password != password:
+                msg = "the saved login changed after approval, so it was not filled"
+                raise BrowserToolError(msg)
+            # The handle cannot retarget a field in a replacement document.
+            try:
+                await s.act(
+                    lambda: handle.fill(current_password, timeout=5000),
+                    "could not fill in the password",
+                )
+            except BrowserToolError:
+                msg = "the saved password could not be filled safely; check the page and try again"
+                raise BrowserToolError(msg) from None
+        finally:
+            await handle.dispose()
+    except PlaywrightError:
+        msg = "the approved password field is no longer available, so it was not filled"
+        raise BrowserToolError(msg) from None
+
+
+def _hide_password(value: str, password: str) -> str:
+    if not password:
+        return value
+    forms = {password, quote(password, safe=""), quote_plus(password)}
+    for form in sorted(forms, key=len, reverse=True):
+        value = value.replace(form, "(password)")
+    return value
+
+
+async def _fill(s: Session, locator: Locator, text: str, what: str, password: str) -> None:
+    """Fill a field; a failure never repeats the password back."""
+    try:
+        await s.act(lambda: locator.fill(text), what)
+    except BrowserToolError as exc:
+        raise BrowserToolError(str(exc).replace(password, "(password)")) from exc
 
 
 def _scrolling(args: ScrollParams) -> str:

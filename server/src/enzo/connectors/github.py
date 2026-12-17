@@ -13,8 +13,9 @@ user connects with ``/login github``; it is checked against ``GET /user`` and ke
   same token. All need approval; the default branch is never deleted.
 """
 
+import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Self
 
 import httpx2
@@ -25,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from enzo import __version__
 from enzo.brain.errors import (
     AuthError,
+    BrainError,
     ProviderConnectionError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -177,31 +179,74 @@ def github_server() -> McpServer:
     )
 
 
+type TokenProvider = Callable[[], str | Awaitable[str | None] | None]
+
+
+class _Bearer(httpx2.Auth):
+    """Adds a valid access token to every request (resolved/renewed per request)."""
+
+    def __init__(self, token: Callable[[], Awaitable[str]]) -> None:
+        self._token = token
+
+    async def async_auth_flow(self, request: httpx2.Request) -> Any:  # noqa: ANN401 - httpx flow
+        request.headers["Authorization"] = f"Bearer {await self._token()}"
+        yield request
+
+
+async def _resolve(token: TokenProvider) -> str | None:
+    value = token()
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 def mcp_headers(token: str) -> dict[str, str]:
     return {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
 
 
 async def github_tools(
-    token: Callable[[], str | None],
+    token: TokenProvider,
     http: httpx2.AsyncClient,
     *,
     connect: ClientFactory | None = None,
 ) -> list[Tool[Any, Any]]:
     """All GitHub tools for the connected token, or none when GitHub is not connected."""
-    key = token()
-    if not key:
+    if not await _resolve(token):
         return []
     info = mcp_types.Implementation(name="enzo", version=__version__)
+
+    async def require_token() -> str:
+        resolved = await _resolve(token)
+        if not resolved:
+            msg = "GitHub is not connected: run /login github"
+            raise AuthError(msg, provider="github", model="")
+        return resolved
+
+    async def ready() -> None:
+        try:
+            await require_token()
+        except AuthError as exc:
+            raise ConnectorError(str(exc), stop="auth") from exc
+        except RateLimitError as exc:
+            raise ConnectorError(str(exc), stop="rate_limited") from exc
+        except BrainError as exc:
+            msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
+            raise ConnectorError(msg) from exc
+
     factory = connect or (
-        lambda: Client(http_transport(MCP_URL, mcp_headers(key)), client_info=info)
+        lambda: Client(
+            http_transport(MCP_URL, MCP_HEADERS, auth=_Bearer(require_token)),
+            client_info=info,
+        )
     )
-    return [*await McpConnector(github_server(), factory).tools(), *rest_tools(token, http)]
+    return [
+        *await McpConnector(github_server(), factory, ready=ready).tools(),
+        *rest_tools(token, http),
+    ]
 
 
-async def check_github_token(
-    api_key: str, *, http_client: httpx2.AsyncClient | None = None
-) -> None:
-    """Who the token belongs to: read-only, and fails exactly like the real calls would."""
+async def github_login(api_key: str, *, http_client: httpx2.AsyncClient | None = None) -> str:
+    """Validate a GitHub token against GET /user and return the authenticated login."""
     ctx = {"provider": "github", "model": "-"}
     try:
         response = await _request(http_client, api_key, "GET", "/user")
@@ -219,6 +264,21 @@ async def check_github_token(
         raise RateLimitError("GitHub is rate limiting this token", **ctx)
     if response.status_code != 200:
         raise ProviderServerError(f"GitHub answered HTTP {response.status_code}", **ctx)
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ProviderServerError("GitHub returned invalid JSON for /user", **ctx) from exc
+    login = body.get("login") if isinstance(body, dict) else None
+    if not isinstance(login, str) or not login.strip():
+        raise ProviderServerError("GitHub /user response had no login", **ctx)
+    return login.strip()
+
+
+async def check_github_token(
+    api_key: str, *, http_client: httpx2.AsyncClient | None = None
+) -> None:
+    """Who the token belongs to: read-only, and fails exactly like the real calls would."""
+    await github_login(api_key, http_client=http_client)
 
 
 class _Params(BaseModel):
@@ -276,7 +336,7 @@ class ReviewParams(_Params):
 _REVIEW_LABEL = {"COMMENT": "Comment", "APPROVE": "Approve", "REQUEST_CHANGES": "Request changes"}
 
 
-def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
+def rest_tools(token: TokenProvider, http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
     """GitHub actions implemented as direct REST calls."""
 
     async def check_review_head(params: ReviewParams) -> None:
@@ -380,9 +440,7 @@ def _release_summary(params: ReleaseParams) -> str:
     return f"GitHub: publish release {params.tag} ({params.owner}/{params.repo})"
 
 
-async def _branch_head(
-    http: httpx2.AsyncClient, token: Callable[[], str | None], params: BranchParams
-) -> str:
+async def _branch_head(http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams) -> str:
     path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{params.branch}"
     ref = await _json(http, token, "GET", path)
     sha: str = ref["object"]["sha"]
@@ -409,15 +467,23 @@ async def _request(
 
 async def _json(
     http: httpx2.AsyncClient,
-    token: Callable[[], str | None],
+    token: TokenProvider,
     method: str,
     path: str,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    key = token()
+    try:
+        key = await _resolve(token)
+    except AuthError as exc:
+        raise ConnectorError(str(exc), stop="auth") from exc
+    except RateLimitError as exc:
+        raise ConnectorError(str(exc), stop="rate_limited") from exc
+    except BrainError as exc:
+        msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
+        raise ConnectorError(msg) from exc
     if not key:
         msg = "GitHub is not connected: run /login github"
-        raise ConnectorError(msg)
+        raise ConnectorError(msg, stop="auth")
     try:
         response = await _request(http, key, method, path, body)
     except httpx2.HTTPError as exc:

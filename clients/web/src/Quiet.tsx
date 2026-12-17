@@ -1,10 +1,21 @@
-import { type QuietClient, quietWords, reasonOf } from "@enzo/chat";
+import {
+  inOrder,
+  QUIET_DAYS,
+  QUIET_KINDS,
+  type QuietClient,
+  quietWords,
+  reasonOf,
+} from "@enzo/chat";
 import type { QuietHours } from "@enzo/sdk";
 import { type FormEvent, useEffect, useState } from "react";
 
+const dayName = (day: string) => day.charAt(0).toUpperCase() + day.slice(1);
+
 /**
- * Quiet hours (ADR 0071): when Enzo's own reports make no notification. They still reach the
- * chat and the Feed, and one note comes when the window ends. Reminders still notify.
+ * Quiet hours (ADR 0071) and nudge controls (ADR 0095): when Enzo's own reports make no
+ * notification (a window each night, whole days of the week), and which kinds of report never do.
+ * They still reach the chat and the Feed, and one note comes when the quiet ends. Reminders still
+ * notify.
  */
 export function Quiet({ client }: { client: QuietClient }) {
   const [quiet, setQuiet] = useState<QuietHours | null>(null);
@@ -44,6 +55,9 @@ export function Quiet({ client }: { client: QuietClient }) {
     void act(() => client.setQuiet(start, end));
   };
 
+  const toggle = (all: readonly string[], on: string[], name: string) =>
+    inOrder(all, on.includes(name) ? on.filter((n) => n !== name) : [...on, name]);
+
   return (
     <section className="settings quiet" aria-label="Quiet hours">
       <h2>Quiet hours</h2>
@@ -59,7 +73,7 @@ export function Quiet({ client }: { client: QuietClient }) {
         </label>
         <span className="quiet-actions">
           <button type="submit">Save</button>
-          {quiet?.start && (
+          {quiet && (quiet.start || quiet.days.length > 0 || quiet.feed_only.length > 0) && (
             <button
               type="button"
               className="ghost"
@@ -70,6 +84,53 @@ export function Quiet({ client }: { client: QuietClient }) {
           )}
         </span>
       </form>
+      {quiet && (
+        <>
+          <fieldset className="quiet-group">
+            <legend>Quiet days</legend>
+            <p className="muted quiet-note">Whole days with no notifications, on your clock.</p>
+            {QUIET_DAYS.map((day) => (
+              <label key={day} className="quiet-pick">
+                <input
+                  type="checkbox"
+                  checked={quiet.days.includes(day)}
+                  onChange={() =>
+                    void act(() => client.setQuietDays(toggle(QUIET_DAYS, quiet.days, day)))
+                  }
+                />
+                {dayName(day)}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset className="quiet-group">
+            <legend>Feed only</legend>
+            <p className="muted quiet-note">
+              These reach the Feed and their chat, but never make a notification or a phone ping, at
+              any hour.
+            </p>
+            {QUIET_KINDS.map((kind) => (
+              <label key={kind.name} className="quiet-pick">
+                <input
+                  type="checkbox"
+                  checked={quiet.feed_only.includes(kind.name)}
+                  onChange={() =>
+                    void act(() =>
+                      client.setQuietFeedOnly(
+                        toggle(
+                          QUIET_KINDS.map((k) => k.name),
+                          quiet.feed_only,
+                          kind.name,
+                        ),
+                      ),
+                    )
+                  }
+                />
+                {kind.words}
+              </label>
+            ))}
+          </fieldset>
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

@@ -1176,6 +1176,24 @@ button.link {
   background: var(--bg);
   color: var(--fg);
 }
+.quiet-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.quiet-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.quiet-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .makers,
 .project-list {
   list-style: none;
@@ -1335,6 +1353,34 @@ button.google:hover:not(:disabled) {
 }
 [data-tone="dark"] button.google:hover:not(:disabled) {
   background: #222;
+}
+button.github {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 999px;
+  border: 0;
+  background: #24292f;
+  color: #fff;
+  font-weight: 600;
+}
+button.github:hover:not(:disabled) {
+  background: #32383f;
+}
+[data-tone="dark"] button.github {
+  background: #f0f6fc;
+  color: #24292f;
+}
+[data-tone="dark"] button.github:hover:not(:disabled) {
+  background: #d8dee4;
+}
+.device-code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  user-select: all;
 }
 
 /* The header's buttons never wrap or shrink (#93). */

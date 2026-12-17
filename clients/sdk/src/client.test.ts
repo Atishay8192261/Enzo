@@ -187,6 +187,57 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ server: "https://ntfy.example.com" });
   });
 
+  it("sets up, unlocks, locks, adds and deletes logins (ADR 0093)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ set_up: true, unlocked: true, logins: [] }), seen),
+    });
+    await client.logins();
+    await client.loginsSetup("a passphrase!");
+    await client.loginsUnlock("a passphrase!");
+    await client.loginAdd("https://example.com", "ada", "pw-secret");
+    await client.loginsLock();
+    await client.loginDelete("a/b");
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/logins",
+      "POST http://enzo/logins/setup",
+      "POST http://enzo/logins/unlock",
+      "POST http://enzo/logins",
+      "POST http://enzo/logins/lock",
+      "DELETE http://enzo/logins/a%2Fb",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ passphrase: "a passphrase!" });
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({
+      site: "https://example.com",
+      username: "ada",
+      password: "pw-secret",
+    });
+  });
+
+  it("reads and sets quiet hours, quiet days and Feed-only kinds (ADR 0071, 0095)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ start: null }), seen),
+    });
+    await client.quiet();
+    await client.setQuiet("22:00", "07:30");
+    await client.setQuietDays(["sat", "sun"]);
+    await client.setQuietFeedOnly(["watch"]);
+    await client.quietOff();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "DELETE http://enzo/quiet",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ start: "22:00", end: "07:30" });
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ days: ["sat", "sun"] });
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({ feed_only: ["watch"] });
+  });
+
   it("reads and switches draft replies (ADR 0082)", async () => {
     const seen: Seen[] = [];
     const state = { on: true, words: "Draft replies are on." };
@@ -217,6 +268,18 @@ describe("GatewayClient", () => {
       "PUT http://enzo/memory/sensitive",
     ]);
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
+  });
+
+  it("turns a memory quiet or loud with a PUT (ADR 0094)", async () => {
+    const seen: Seen[] = [];
+    const memory = { id: 7, text: "Saw Dr. Lee about my knee.", quiet: true };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(memory), seen),
+    });
+    expect(await client.setMemoryQuiet(7, true)).toEqual(memory);
+    expect(`${seen[0]?.init.method} ${seen[0]?.url}`).toBe("PUT http://enzo/memory/7/quiet");
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ quiet: true });
   });
 
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
@@ -595,6 +658,49 @@ describe("GatewayClient", () => {
     ]);
     expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ client: '{"installed":{}}' });
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ access: "read" });
+  });
+
+  it("starts, polls and cancels GitHub browser sign-in without bodies", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url) => {
+        if (url.endsWith("/sign-in")) {
+          return Response.json({
+            login_id: "gh/1",
+            verification_url: "https://github.com/login/device",
+            user_code: "ABCD-1234",
+            interval: 5,
+            expires_in: 900,
+          });
+        }
+        return Response.json({ status: "connected", message: "Connected GitHub as octocat." });
+      }, seen),
+    });
+    const started = await client.startGitHubSignIn();
+    expect(started).toEqual({
+      login_id: "gh/1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 5,
+      expires_in: 900,
+    });
+    await expect(client.gitHubSignIn("gh/1")).resolves.toEqual({
+      status: "connected",
+      message: "Connected GitHub as octocat.",
+    });
+    await expect(client.cancelGitHubSignIn("gh/1")).resolves.toEqual({
+      status: "connected",
+      message: "Connected GitHub as octocat.",
+    });
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/connections/github/sign-in",
+      "POST http://enzo/connections/github/sign-in/gh%2F1",
+      "DELETE http://enzo/connections/github/sign-in/gh%2F1",
+    ]);
+    expect(seen[0]?.init.body).toBeUndefined();
+    expect(seen[1]?.init.body).toBeUndefined();
+    expect(seen[2]?.init.body).toBeUndefined();
   });
 
   it("reports a rejected key with the server's reason and never the key", async () => {

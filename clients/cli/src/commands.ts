@@ -20,15 +20,19 @@ import {
   formatDuration,
   formatMoney,
   formatTokens,
+  GITHUB_APPLICATIONS_URL,
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
   type IdeasClient,
   type ImportClient,
   type LibraryClient,
+  type LoginsClient,
   localZone,
+  loginsWords,
   type MediaClient,
   type MemoryClient,
+  MIN_PASSPHRASE,
   offerWords,
   type PeopleClient,
   type PersonaClient,
@@ -37,8 +41,7 @@ import {
   type ProjectsClient,
   phoneWords,
   type QuietClient,
-  quietRange,
-  quietWords,
+  quietCommand,
   reasonOf,
   resolveChoice,
   type ScheduleClient,
@@ -88,6 +91,7 @@ import type {
  * What a command shows, as a card under its own echo: plain text, text marked as an error, or
  * two columns (a wrapped description stays under its own column, #36). `null` shows nothing.
  */
+export type ErrorReply = { text: string; error: true };
 export type Reply = string | { text: string; error: true } | { rows: [string, string][] } | null;
 
 /** The pickers a command can open instead of asking for an argument. */
@@ -147,6 +151,7 @@ export interface CommandContext {
     SpendingClient &
     ContextClient &
     QuietClient &
+    LoginsClient &
     PersonaClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
@@ -164,11 +169,16 @@ export interface CommandContext {
   personaChanged(persona: Persona): void;
   /** Open the hidden key prompt for a provider. */
   startLogin(provider: string): void;
+  /** Read a secret at a hidden prompt (a passphrase, a password) and hand it to `submit` once;
+   * it is never shown, kept in state or put in the chat. `submit`'s words show on the card. */
+  askSecret(what: string, submit: (secret: string) => Promise<string | ErrorReply>): void;
   /** Sign in with ChatGPT in the browser. Shows progress itself; resolves with the outcome. */
   signInWithChatGPT(newAccount: boolean): Promise<Reply>;
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
    * file first when none is set up. Shows progress itself; resolves with the outcome. */
   signInWithGoogle(access: GoogleAccess): Promise<Reply>;
+  /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
+  signInWithGitHub(): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
   pick(kind: PickerKind): void;
   /** Copy the last reply, or its last code block, to the clipboard. */
@@ -369,6 +379,12 @@ const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual
     ended: "Google removed Enzo's access to Gmail and Calendar",
     manual: `To be sure, remove Enzo in your Google Account:\n${GOOGLE_PERMISSIONS_URL}`,
   },
+  github: {
+    name: "GitHub",
+    by: "GitHub",
+    ended: "GitHub removed Enzo's access",
+    manual: `To be sure, remove Enzo in your GitHub Settings → Applications:\n${GITHUB_APPLICATIONS_URL}`,
+  },
 };
 
 /** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
@@ -399,7 +415,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read"],
+    also: ["chatgpt new", "google read", "github token"],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -414,7 +430,24 @@ export const COMMANDS: Record<string, Command> = {
       if (provider === "google" || provider === "google read") {
         return ctx.signInWithGoogle(provider === "google read" ? "read" : "full");
       }
-      const known = (await ctx.client.connections()).map((c) => c.provider);
+      const connections = await ctx.client.connections();
+      if (provider === "github" || provider === "github token") {
+        const github = connections.find((c) => c.provider === "github");
+        if (!github) {
+          return error(
+            `Unknown provider: github. Providers: ${connections.map((c) => c.provider).join(", ")}`,
+          );
+        }
+        if (provider === "github" && github.methods.includes("github")) {
+          return ctx.signInWithGitHub();
+        }
+        ctx.startLogin("github");
+        const oauth = github.methods.includes("github")
+          ? " (or sign in in your browser instead: /login github)"
+          : "";
+        return `Connecting github. Paste your personal access token below; it is never shown or saved in chats.${oauth}`;
+      }
+      const known = connections.map((c) => c.provider);
       if (!known.includes(provider)) {
         return error(`Unknown provider: ${provider}. Providers: ${known.join(", ")}`);
       }
@@ -584,9 +617,9 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory [import | sensitive [on|off]]",
+    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n>]",
     summary:
-      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out)",
+      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up)",
     args: 1,
     optional: true,
     rest: true,
@@ -602,6 +635,18 @@ export const COMMANDS: Record<string, Command> = {
           ? await ctx.client.setSensitiveTopics(choice === "on")
           : await ctx.client.sensitiveTopics();
         return state.words;
+      }
+      const quiet = /^(quiet|unquiet)(?:\s+(\S+))?$/.exec(arg);
+      if (quiet) {
+        const [, verb, number] = quiet;
+        if (!number || !/^\d+$/.test(number) || Number(number) < 1) {
+          return error("Usage: /memory quiet <number> or /memory unquiet <number>");
+        }
+        // Typing it is the user's own choice (ADR 0094): the brain cannot make one quiet or loud.
+        await ctx.client.setMemoryQuiet(Number(number), verb === "quiet");
+        return verb === "quiet"
+          ? `Memory #${number} is quiet: Enzo keeps it but will not bring it up. /memory unquiet ${number} undoes it.`
+          : `Memory #${number} is not quiet: Enzo may bring it up again.`;
       }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
       if (!found) return error("Usage: /memory, /memory import, or /memory sensitive on|off");
@@ -808,21 +853,73 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/quiet": {
-    usage: "/quiet [22:00-07:30 | off]",
-    summary: "hours when Enzo's own reports make no notification (reminders still do)",
+    usage:
+      "/quiet [22:00-07:30 | days sat,sun | weekends | days none | feed-only <kind> | notify <kind> | off]",
+    summary:
+      "hours and days when Enzo's own reports make no notification (reminders still do), and kinds of report that never do",
     args: 1,
     optional: true,
     rest: true,
     async run(ctx, arg) {
-      if (!arg) return quietWords(await ctx.client.quiet());
-      if (arg === "off") {
-        await ctx.client.quietOff();
-        return "Quiet hours are off: Enzo's reports notify at any time.";
-      }
-      const range = quietRange(arg);
-      if (!range) return error("Usage: /quiet 22:00-07:30, or /quiet off");
+      const reply = await quietCommand(ctx.client, arg ?? "");
+      return reply.error ? error(reply.text) : reply.text;
+    },
+  },
+  "/logins": {
+    usage: "/logins [unlock | lock | add <site> <username> | delete <n>]",
+    summary: "logins Enzo can fill into a site's sign-in form, after you approve each use",
+    args: 1,
+    optional: true,
+    rest: true,
+    // The passphrase and the password are only ever read at the hidden prompt.
+    async run(ctx, arg) {
+      const [word, site, username, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      const usage =
+        "Usage: /logins, /logins unlock, /logins lock, /logins add <site> <username>, or /logins delete <n>";
       try {
-        return quietWords(await ctx.client.setQuiet(...range));
+        if (!word) return loginsWords(await ctx.client.logins());
+        if (word === "lock" && site === undefined) {
+          await ctx.client.loginsLock();
+          return "The login vault is locked.";
+        }
+        if (word === "unlock" && site === undefined) {
+          const vault = await ctx.client.logins();
+          const first = !vault.set_up;
+          ctx.askSecret(
+            first ? `new vault passphrase (${MIN_PASSPHRASE}+ characters)` : "vault passphrase",
+            async (secret) => {
+              try {
+                await (first ? ctx.client.loginsSetup(secret) : ctx.client.loginsUnlock(secret));
+                return first
+                  ? "The login vault is set up and unlocked. There is no way to recover the passphrase."
+                  : "The login vault is unlocked. It locks again after 15 idle minutes.";
+              } catch (e) {
+                return { text: reasonOf(e), error: true };
+              }
+            },
+          );
+          return first
+            ? "Choose a passphrase for a new login vault. It is never shown or saved."
+            : "Type the vault passphrase below. It is never shown or saved.";
+        }
+        if (word === "add" && site !== undefined && username !== undefined && extra.length === 0) {
+          ctx.askSecret(`password for ${username} on ${site}`, async (secret) => {
+            try {
+              const saved = await ctx.client.loginAdd(site, username, secret);
+              return `Saved the login for ${saved.username} on ${saved.site}. Enzo never sees the password.`;
+            } catch (e) {
+              return { text: reasonOf(e), error: true };
+            }
+          });
+          return `Type the password for ${username} on ${site} below. It is never shown or saved in chats.`;
+        }
+        if (word === "delete" && site !== undefined && username === undefined) {
+          const found = (await ctx.client.logins()).logins[Number(site) - 1];
+          if (!found) return error(`There is no login number ${site}. /logins lists them.`);
+          await ctx.client.loginDelete(found.id);
+          return `Forgot the login for ${found.username} on ${found.site}.`;
+        }
+        return error(usage);
       } catch (e) {
         return error(reasonOf(e));
       }
@@ -1470,9 +1567,17 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     if (group.length === 0) continue;
     if (lines.length > 0) lines.push("");
     lines.push(heading);
-    for (const m of group) lines.push(`• ${memoryLine(m)}`, `  ${m.source} · #${m.id}`);
+    for (const m of group) {
+      lines.push(`• ${memoryLine(m)}`, `  ${m.source}${m.quiet ? " · quiet" : ""} · #${m.id}`);
+    }
   }
-  lines.push("", "To change one, just tell Enzo. /forget removes one.", ...copy, ...meaning);
+  lines.push(
+    "",
+    "To change one, just tell Enzo. /forget removes one.",
+    "/memory quiet <number> keeps one but never brings it up; /memory unquiet <number> undoes it.",
+    ...copy,
+    ...meaning,
+  );
   return lines.join("\n");
 }
 

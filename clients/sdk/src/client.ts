@@ -131,6 +131,8 @@ export interface Remembered {
   conversation_id: string | null;
   /** All of it in words: "you said, 20 Nov 2026, in “Trip to NYC”". */
   source: string;
+  /** The user asked Enzo not to bring it up unasked (ADR 0094). */
+  quiet: boolean;
 }
 
 export interface MemoryList {
@@ -1016,6 +1018,21 @@ export interface PhonePings {
   subscribe: string | null;
 }
 
+/** One saved login (ADR 0093): where it signs in and as whom. There is no password here, ever. */
+export interface SavedLogin {
+  id: string;
+  /** The site's origin: scheme, host and port, e.g. "https://example.com". */
+  site: string;
+  username: string;
+}
+
+/** The login vault (ADR 0093): whether it exists, whether it is unlocked, and what it holds. */
+export interface LoginVault {
+  set_up: boolean;
+  unlocked: boolean;
+  logins: SavedLogin[];
+}
+
 /** Draft replies ahead (ADR 0082): reply drafts saved in Gmail after the brief, never sent. */
 export interface DraftReplies {
   on: boolean;
@@ -1031,12 +1048,16 @@ export interface SensitiveTopics {
 }
 
 /** What Enzo spent on models across every chat, in the user's time zone. */
-/** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
+/** Quiet hours (ADR 0071) and nudge controls (ADR 0095): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
   /** "22:00" and "07:30" on the user's clock; null when there are none. */
   start: string | null;
   end: string | null;
-  /** Reports that waited during this window: told in one note when it ends. */
+  /** Quiet days of the week ("mon" … "sun"), in week order. */
+  days: string[];
+  /** Kinds of report that never notify, at any hour ("brief", "watch", "email", "helper", "workflow", "task"). */
+  feed_only: string[];
+  /** Reports that waited during this quiet: told in one note when it ends. */
   held: number;
 }
 
@@ -1150,9 +1171,23 @@ export interface GoogleSignInStatus {
   message: string | null;
 }
 
+/** A GitHub browser sign-in attempt (device flow): show `user_code` and `verification_url`, then poll by `login_id`. */
+export interface GitHubSignInStart {
+  login_id: string;
+  verification_url: string;
+  user_code: string;
+  interval: number;
+  expires_in: number;
+}
+
+export interface GitHubSignInStatus {
+  status: "pending" | "connected" | "failed";
+  message: string | null;
+}
+
 /** What disconnecting did, as facts: each app words it for its own screen. */
 export interface Disconnected {
-  /** How the account was connected ("api_key", "chatgpt", "google"); null: it was not. */
+  /** How the account was connected ("api_key", "chatgpt", "google", "github"); null: it was not. */
   method: string | null;
   /** The signed-in account, e.g. its email. */
   label: string | null;
@@ -1495,6 +1530,11 @@ export class GatewayClient {
     }) as Promise<Imported>;
   }
 
+  /** Makes a memory quiet (kept, never brought up unasked) or loud again: the user's own action. */
+  setMemoryQuiet(id: number, quiet: boolean): Promise<Remembered> {
+    return this.#json("PUT", `/memory/${id}/quiet`, { quiet }) as Promise<Remembered>;
+  }
+
   /** Forgets a memory for good, with its earlier versions. */
   async forgetMemory(id: number): Promise<void> {
     await this.#json("DELETE", `/memory/${id}`);
@@ -1797,6 +1837,25 @@ export class GatewayClient {
     await this.#json("PUT", "/connections/google/client", { client });
   }
 
+  /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */
+  startGitHubSignIn(): Promise<GitHubSignInStart> {
+    return this.#json("POST", "/connections/github/sign-in") as Promise<GitHubSignInStart>;
+  }
+
+  gitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
+    return this.#json(
+      "POST",
+      `/connections/github/sign-in/${enc(loginId)}`,
+    ) as Promise<GitHubSignInStatus>;
+  }
+
+  cancelGitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
+    return this.#json(
+      "DELETE",
+      `/connections/github/sign-in/${enc(loginId)}`,
+    ) as Promise<GitHubSignInStatus>;
+  }
+
   /**
    * Keep an image for a message: the gateway reads its real type from the bytes, strips its
    * metadata (camera, GPS) and answers with the id to send. The name never goes in the URL.
@@ -1860,6 +1919,36 @@ export class GatewayClient {
     return body.sent;
   }
 
+  /** The login vault (ADR 0093): set up or not, locked or not, and the logins (no passwords). */
+  logins(): Promise<LoginVault> {
+    return this.#json("GET", "/logins") as Promise<LoginVault>;
+  }
+
+  /** Create the vault, once, with a passphrase of at least 12 characters (422 otherwise). */
+  loginsSetup(passphrase: string): Promise<LoginVault> {
+    return this.#json("POST", "/logins/setup", { passphrase }) as Promise<LoginVault>;
+  }
+
+  /** Unlock with the passphrase; five wrong ones in a row are refused for a minute (429). */
+  loginsUnlock(passphrase: string): Promise<LoginVault> {
+    return this.#json("POST", "/logins/unlock", { passphrase }) as Promise<LoginVault>;
+  }
+
+  /** Lock the vault now: the key is forgotten. */
+  loginsLock(): Promise<LoginVault> {
+    return this.#json("POST", "/logins/lock") as Promise<LoginVault>;
+  }
+
+  /** Save a login (the vault must be unlocked: 423 otherwise). */
+  loginAdd(site: string, username: string, password: string): Promise<SavedLogin> {
+    return this.#json("POST", "/logins", { site, username, password }) as Promise<SavedLogin>;
+  }
+
+  /** Forget a login; works while the vault is locked. */
+  loginDelete(id: string): Promise<LoginVault> {
+    return this.#json("DELETE", `/logins/${encodeURIComponent(id)}`) as Promise<LoginVault>;
+  }
+
   /** Quiet hours (ADR 0071). */
   quiet(): Promise<QuietHours> {
     return this.#json("GET", "/quiet") as Promise<QuietHours>;
@@ -1870,7 +1959,17 @@ export class GatewayClient {
     return this.#json("PUT", "/quiet", { start, end }) as Promise<QuietHours>;
   }
 
-  /** No quiet hours from now on. */
+  /** Set the quiet days ("sat", "sun"; none is []); the window and kinds stay. */
+  setQuietDays(days: string[]): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { days }) as Promise<QuietHours>;
+  }
+
+  /** Set which kinds of report are Feed only; the window and days stay. */
+  setQuietFeedOnly(kinds: string[]): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { feed_only: kinds }) as Promise<QuietHours>;
+  }
+
+  /** No quiet hours, quiet days or Feed-only kinds from now on. */
   quietOff(): Promise<QuietHours> {
     return this.#json("DELETE", "/quiet") as Promise<QuietHours>;
   }

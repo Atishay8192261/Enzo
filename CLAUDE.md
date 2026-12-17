@@ -585,6 +585,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   The count of what waited lives in `quiet.json`; the worker's `next_due` keeps an idle gateway up for the note.
   Await the zone before reading `quiet.json`, never between its read and write. Pick DST ends on the UTC timeline
   (both folds). `launcher.release` probes with the gateway token (`_probe_headers`, only to `listener_is_mine`).
+  Quiet days and Feed-only kinds (ADR 0095) are in `quiet.json` too (`days`, `feed_only`); the end of quiet is the first
+  window-end or local-midnight instant, on the UTC timeline, at which it is neither window nor quiet day. The report
+  titles are constants in `schedule/notify.py` (`FEED_KINDS`): use them at a call site, never a new literal.
   It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
   computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
   one made outside a chat (a script) never shows in the Feed.
@@ -839,6 +842,11 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Memories tab, `/memory sensitive on`, `memory.json`), a `remember` or `note_person` fact the brain marks as health,
   beliefs, politics, sexuality or money owed is refused before anything is written, saying why; what the user types
   (Memory.md, People.md, imports) is never checked. The topic is never stored.
+- [x] Login vault (R2-08, Atishay 2026-12-16, ADR 0093): `logins.vault` (0600, never in a backup), unlocked only by a
+  passphrase (Argon2id 64 MiB/3 passes; AES-256-GCM per login bound to id, site and username); locked after a restart,
+  15 idle minutes or Lock; 5 wrong passphrases refuse for a minute. `browser_logins` lists the page's own logins (no
+  password); `browser_sign_in` fills username and password on the exact origin only, asks every time, never presses
+  Enter; the brain never sees the password. Web Settings → Logins, `/logins`.
 - [x] Running now (R2-06, ADR 0091): `/running` and a web "Running now" panel (rail and drawer, so narrow windows
   too) list helpers and workflow runs at work and the next 5 scheduled items, each with Stop or Cancel (cancel asks
   first). Shared `runningNow` in `@enzo/chat`; built on the existing endpoints, no new store.
@@ -849,9 +857,19 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Images in the terminal (R2-07, ADR 0092): pictures the user attached or Enzo made show inline through opentui's
   own `<image>` node (Kitty protocol in Kitty, Ghostty and WezTerm; sixel in iTerm2; off in tmux/screen and elsewhere;
   `ENZO_IMAGES=off|kitty|sixel` overrides). Otherwise a dim `[image: <path>]` line. Environment only, no terminal query.
-- [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order
-  R2-05…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
-  than it saves (ADR 0024 #15).
+- [x] Nudge controls (R3-02, ADR 0095): quiet days (`/quiet days sat,sun`, `/quiet weekends`, web Quiet days toggles) and
+  "Feed only" kinds (`/quiet feed-only watch`, `/quiet notify watch`; brief, watch, email, helper, workflow, task): both
+  live in `QuietHours.gate()`, so the desktop and the phone follow. A Feed-only kind never notifies and is not counted;
+  reminders and "waiting for you" never are. One "While you were away" note when window and quiet days are both over.
+- [x] Quiet memories (R3-01, Atishay 2026-12-17, ADR 0094): a memory can be kept but never brought up unasked: left out
+  of the memories recalled with each message; `search_memory` still finds it, labelled `quiet`. Set by the user only
+  (web Memories tab "Don't bring up" / "May bring up", `/memory quiet <n>` and `/memory unquiet <n>`,
+  `PUT /memory/{id}/quiet`, or the word `quiet` in a Memory.md tag); `remember` can save one quiet. Column
+  `memories.quiet` (migration 0038); changing it is in place, and a correction keeps it.
+- [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
+  (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
+  release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
+  measured and is not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
   test (glows too); web Look panel.

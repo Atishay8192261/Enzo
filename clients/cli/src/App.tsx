@@ -11,6 +11,7 @@ import {
   canSeeImages,
   computerSign,
   DEFAULT_NAME,
+  draftText,
   type FeedClient,
   feedPlace,
   feedText,
@@ -23,8 +24,10 @@ import {
   type ImportClient,
   importedWords,
   type LibraryClient,
+  type LoginsClient,
   type MediaClient,
   type MemoryClient,
+  type MessageDraft,
   NOTHING_RUNNING,
   type PeopleClient,
   type PersonaClient,
@@ -32,6 +35,7 @@ import {
   type PrivacyClient,
   type ProjectsClient,
   type QuietClient,
+  queuedText,
   type RunningLine,
   readsOf,
   reasonOf,
@@ -42,6 +46,7 @@ import {
   type Start,
   sessionChoice,
   signInWithChatGPT,
+  signInWithGitHub,
   signInWithGoogle,
   TEMPORARY_SIGN,
   toolsWord,
@@ -88,6 +93,7 @@ import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
   checkReply,
+  type ErrorReply,
   echoOf,
   helperLine,
   importCard,
@@ -354,6 +360,7 @@ export function App({
     SpendingClient &
     ContextClient &
     QuietClient &
+    LoginsClient &
     PersonaClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
@@ -389,8 +396,7 @@ export function App({
     start,
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
-  const { state, send, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
-    chat;
+  const { state, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
   const { queued, sendOrQueue, unqueue } = chat;
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
@@ -406,6 +412,9 @@ export function App({
     google?: GoogleAccess;
     /** The prompt takes the key for an MCP server the user is adding (ADR 0062). */
     connector?: ConnectorSpec;
+    /** The prompt takes a secret for a command (a vault passphrase, a login's password). */
+    secret?: { submit: (secret: string) => Promise<string | ErrorReply> };
+    what?: string;
   } | null>(null);
   // Another assistant's answer, read into rows and waiting for the user's ticks (ADR 0064).
   const [importing, setImporting] = useState<{
@@ -726,7 +735,25 @@ export function App({
       return "Kept: an ordinary chat now. Enzo remembers it like any other, and it is in /chats.";
     },
     startLogin: (provider) => setLogin({ provider, card }),
+    askSecret: (what, submit) => setLogin({ provider: "", card, what, secret: { submit } }),
     signInWithGoogle: (access) => googleSignIn(access, card),
+    signInWithGitHub: async () => {
+      card.show("Starting GitHub sign-in…");
+      const result = await signInWithGitHub(client, {
+        open: openUrl,
+        // Code and link get their own lines so the terminal never wraps the URL; yield so the
+        // terminal draws them before the browser opens.
+        waiting: async ({ user_code, verification_url }) => {
+          card.show(
+            `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
+          );
+          await new Promise((r) => setTimeout(r, 20));
+        },
+      });
+      if (!result.ok) return { text: result.text, error: true };
+      accountsChanged();
+      return result.text;
+    },
     signInWithChatGPT: async (newAccount) => {
       card.show("Opening your browser to sign in with ChatGPT…");
       const result = await signInWithChatGPT(client, {
@@ -1283,14 +1310,14 @@ export function App({
     [client, readClipboard, state.temporary, known],
   );
 
-  const submit = (raw: string, attached: string[] = []): boolean => {
-    const line = raw.trim();
-    if (!line && attached.length === 0) return true;
+  const submit = (draft: MessageDraft): boolean => {
+    const line = draftText(draft).trim();
+    if (!line && draft.images.length === 0) return true;
     if (QUIT_WORDS.has(line.toLowerCase())) {
       onQuit();
       return true;
     }
-    if (line.startsWith("/") && attached.length === 0 && !playbookRun(line, playbooks)) {
+    if (line.startsWith("/") && draft.images.length === 0 && !playbookRun(line, playbooks)) {
       void runLine(line);
       return true;
     }
@@ -1313,13 +1340,8 @@ export function App({
         return true;
       }
     }
-    if (state.status === "streaming") {
-      // It waits above the input and goes when the reply ends (ADR 0060).
-      sendOrQueue(line, attached);
-      return true;
-    }
-    scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
-    void send(line, attached);
+    if (state.status !== "streaming") scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
+    sendOrQueue(draft);
     return true;
   };
 
@@ -1616,9 +1638,18 @@ export function App({
     <KeyPrompt
       provider={login.provider}
       {...(login.google ? { what: "Google OAuth client file" } : {})}
+      {...(login.provider === "github" && !login.connector ? { what: "GitHub token" } : {})}
       {...(login.connector ? { what: `key for ${login.connector.name}` } : {})}
+      {...(login.secret ? { what: login.what, exact: true } : {})}
       onSubmit={(key) => {
         const access = login.google;
+        const secret = login.secret;
+        if (secret) {
+          setLogin(null);
+          login.card.show("Checking…");
+          void secret.submit(key).then((r) => login.card.show(r));
+          return;
+        }
         const spec = login.connector;
         if (spec) {
           setLogin(null);
@@ -1657,13 +1688,7 @@ export function App({
       restore={restore}
       onRestored={() => setRestore(null)}
       typed={typed}
-      takeBack={() => {
-        if (queued?.images.length) {
-          say("A waiting message with images can't be taken back: esc sends it now.");
-          return null;
-        }
-        return unqueue()?.text ?? null;
-      }}
+      takeBack={unqueue}
     />
   );
 
@@ -1783,7 +1808,7 @@ export function App({
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
                 {state.temporary ? <TemporarySign /> : null}
-                {queued ? <Waiting text={queued.text} /> : null}
+                {queued ? <Waiting text={queuedText(queued)} /> : null}
                 {banner}
                 <box height={1} />
                 {prompt}

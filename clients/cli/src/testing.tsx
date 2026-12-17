@@ -16,6 +16,7 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LoginsClient,
   MediaClient,
   MemoryClient,
   PeopleClient,
@@ -260,6 +261,7 @@ export type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  LoginsClient &
   PersonaClient;
 
 /** The presets the gateway offers (ADR 0081), for fakes. */
@@ -298,6 +300,8 @@ export function personaOf(name = "Enzo", preset = "friend", text = ""): Persona 
 }
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
   await new Promise<void>((resolve) => {
     if (signal?.aborted) return resolve();
@@ -435,6 +439,18 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       message: "Connected Google as ada@example.com: Gmail (read, send, drafts).",
     }),
     setGoogleClient: mock(async () => {}),
+    startGitHubSignIn: mock(async () => ({
+      login_id: "gh1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 0.001,
+      expires_in: 900,
+    })),
+    gitHubSignIn: async () => ({
+      status: "connected" as const,
+      message: "Connected GitHub as octocat.",
+    }),
+    cancelGitHubSignIn: mock(async () => ({ status: "failed" as const, message: null })),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,
@@ -546,14 +562,34 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     })),
     phoneOff: mock(async () => PHONE_OFF),
     phoneTest: mock(async () => true),
+    logins: mock(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsSetup: mock(async (_passphrase: string) => ({
+      set_up: true,
+      unlocked: true,
+      logins: [],
+    })),
+    loginsUnlock: mock(async (_passphrase: string) => ({
+      set_up: true,
+      unlocked: true,
+      logins: [],
+    })),
+    loginsLock: mock(async () => ({ set_up: true, unlocked: false, logins: [] })),
+    loginAdd: mock(async (site: string, username: string, _password: string) => ({
+      id: "l1",
+      site,
+      username,
+    })),
+    loginDelete: mock(async (_id: string) => ({ set_up: true, unlocked: false, logins: [] })),
     draftReplies: mock(async () => ({ on: false, words: "Draft replies are off." })),
     setDraftReplies: mock(async (on: boolean) => ({
       on,
       words: on ? "Draft replies are on." : "Draft replies are off.",
     })),
-    quiet: mock(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: mock(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: mock(async () => ({ start: null, end: null, held: 0 })),
+    quiet: mock(async () => QUIET_OFF),
+    setQuiet: mock(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: mock(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: mock(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: mock(async () => QUIET_OFF),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");
@@ -572,6 +608,19 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     forgetMemory: mock(async () => {}),
+    setMemoryQuiet: mock(async (id: number, quiet: boolean) => ({
+      id,
+      text: "A memory.",
+      kind: "fact" as const,
+      about: null,
+      said_by: "user" as const,
+      happened_on: null,
+      learned_at: "2026-11-20T10:00:00Z",
+      chat: null,
+      conversation_id: null,
+      source: "you said",
+      quiet,
+    })),
     privacyRules: async () => [],
     removePrivacyRule: mock(async () => {}),
     projects: async () => [],

@@ -47,6 +47,8 @@ class Fact:
     edited_by_hand: bool = False
     #: The assistant the user imported it from ("ChatGPT"), ADR 0064.
     imported_from: str | None = None
+    #: Kept and found by search, never recalled unasked (ADR 0094).
+    quiet: bool = False
 
 
 def provenance(fact: Fact) -> str:

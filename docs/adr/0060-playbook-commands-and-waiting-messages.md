@@ -31,9 +31,9 @@ OpenClaw (`/queue`) and Codex let a message wait and go next.
 4. **A message sent while Enzo replies waits** (`useChat().sendOrQueue`, one per chat), shown above the input
    ("Waiting to send"). More messages join it, separated by a blank line, and go as one message when the reply ends.
    It waits for an open approval card too: the answer may change what the user wants. ↑ (terminal) or Edit (web) takes
-   it back into the box; Esc (terminal) or Send now (web) stops the reply, and it goes at once. A waiting message with
-   images cannot be taken back to edit (the box holds only words); it can still be sent at once. Edit on the web puts it
-   before anything typed in the box meanwhile, never over it. A waiting message stays with its chat: if the user opens
+   it back into the box; Esc (terminal) or Send now (web) stops the reply, and it goes at once. Taking a message back
+   also restores its images and dropped documents. Edit on the web puts it before anything typed in the box meanwhile.
+   A waiting message stays with its chat: if the user opens
    another chat, it shows again and goes when they come back (if that reply is still being written then, it shows as
    not sent, to send again); it is never sent from a chat that is not on screen.
 5. **No steering of a running step.** Codex can put a message into the model's next step mid-turn. In Enzo every user
