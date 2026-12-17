@@ -415,6 +415,9 @@ export function App({
     if (typeNext > 0) composer.current?.focus();
   }, [typeNext]);
   const end = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const followReply = useRef(true);
+  const [showLatest, setShowLatest] = useState(false);
   // Wide windows get the Workbench (ADR 0067 #11): chats on the left, the board on the right.
   const wide = useWide();
   // On a phone the message box is narrow: a long hint would wrap and make the box taller.
@@ -502,11 +505,36 @@ export function App({
   const nothingConnected = state.brains.length > 0 && !state.brains.some((b) => b.available);
   const empty = state.items.length === 0 && !state.draft && state.approvals.length === 0;
 
-  // Follow the conversation as it grows, like a chat should.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when these change
   useEffect(() => {
+    const scroller = wide ? stage.current : document.scrollingElement;
+    const target = wide ? stage.current : window;
+    if (!scroller || !target) return;
+    const track = () => {
+      const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      followReply.current = distance <= 96;
+      setShowLatest(!followReply.current);
+    };
+    target.addEventListener("scroll", track, { passive: true });
+    return () => target.removeEventListener("scroll", track);
+  }, [wide]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different chat starts at its end
+  useEffect(() => {
+    followReply.current = true;
+    setShowLatest(false);
+  }, [here]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new content can move the end
+  useEffect(() => {
+    if (followReply.current) end.current?.scrollIntoView?.({ block: "end" });
+  }, [here, state.items.length, state.draft, state.approvals.length, state.working]);
+
+  const jumpToLatest = () => {
+    followReply.current = true;
+    setShowLatest(false);
     end.current?.scrollIntoView?.({ block: "end" });
-  }, [state.items.length, state.draft, state.approvals.length, state.working]);
+    composer.current?.focus({ preventScroll: true });
+  };
 
   const uploading =
     speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
@@ -835,7 +863,7 @@ export function App({
           </Rail>
         </>
       )}
-      <div className="stage" inert={modal}>
+      <div ref={stage} className="stage" inert={modal}>
         <header className="topbar">
           {wide ? (
             <div className="who">
@@ -1126,6 +1154,11 @@ export function App({
         </main>
 
         <footer className="dock">
+          {showLatest && !empty && (
+            <button type="button" className="jump-latest" onClick={jumpToLatest}>
+              <span aria-hidden="true">↓</span> Latest
+            </button>
+          )}
           {/* The signs ride with the composer, so they stay on screen while the chat scrolls. */}
           {exported?.chat === here && (
             <p

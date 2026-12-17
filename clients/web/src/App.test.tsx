@@ -442,6 +442,54 @@ describe("App", () => {
     expect(await hint()).toBe("Message Enzo, / for playbooks, @ for files");
   });
 
+  it("keeps the reader's scroll position while a reply grows", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: media === "(min-width: 1100px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    onTestFinished(() => vi.unstubAllGlobals());
+    let finish!: () => void;
+    const next = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const send = async function* (): AsyncGenerator<AgentEvent> {
+      yield { type: "text", text: "Half the reply." };
+      await next;
+      yield { type: "text", text: " The next part." };
+    };
+    render(<App client={fakeClient({ send })} />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await screen.findByRole("option", { name: /claude-opus/ });
+    const main = screen.getByRole("main");
+    const stage = main.parentElement;
+    const end = main.querySelector(".end");
+    if (!stage || !end) throw new Error("Missing conversation scroll containers");
+    const scroll = vi.fn();
+    Object.defineProperty(end, "scrollIntoView", { value: scroll });
+    Object.defineProperties(stage, {
+      scrollHeight: { value: 1600 },
+      clientHeight: { value: 500 },
+      scrollTop: { value: 100, writable: true },
+    });
+    fireEvent.change(box, { target: { value: "Tell me more" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Half the reply.");
+    expect(scroll).toHaveBeenCalled();
+    scroll.mockClear();
+    fireEvent.scroll(stage);
+    const latest = screen.getByRole("button", { name: "Latest" });
+    await act(async () => finish());
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(latest);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByRole("button", { name: "Latest" })).toBeNull();
+  });
+
   it("connects, lists brains and streams a reply", async () => {
     const client = fakeClient({
       send: () =>
