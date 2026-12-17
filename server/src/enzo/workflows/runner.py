@@ -26,7 +26,7 @@ from typing import Literal
 from enzo.agent.service import ConversationService
 from enzo.context import timezone_var, turn_var
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import WAITING_TITLE, Notify, silent
+from enzo.schedule.notify import WAITING_TITLE, WORKFLOW_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
 from enzo.subagents import Helper, HelperRefusedError, Subagents
 from enzo.subagents.manager import Change
@@ -397,7 +397,7 @@ class Workflows:
         self._log_end(closed, rows)
         words = f"Workflow “{run.title}” (run #{run.id}) finished after {_count(rows)}."
         await self._say(closed, "done", words, result=result)
-        await self._notify("Enzo: workflow", f"{run.title}: {first_line(result) or 'done.'}")
+        await self._notify(WORKFLOW_TITLE, f"{run.title}: {first_line(result) or 'done.'}")
 
     async def _fail(
         self,
@@ -600,7 +600,7 @@ class Workflows:
             )
         )
         if notify:
-            await self._notify(WAITING_TITLE if kind == "waiting" else "Enzo: workflow", words)
+            await self._notify(WAITING_TITLE if kind == "waiting" else WORKFLOW_TITLE, words)
 
 
 def plan_steps(flow: Workflow, inputs: Inputs) -> list[NewStep]:

@@ -1046,12 +1046,16 @@ export interface SensitiveTopics {
 }
 
 /** What Enzo spent on models across every chat, in the user's time zone. */
-/** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
+/** Quiet hours (ADR 0071) and nudge controls (ADR 0095): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
   /** "22:00" and "07:30" on the user's clock; null when there are none. */
   start: string | null;
   end: string | null;
-  /** Reports that waited during this window: told in one note when it ends. */
+  /** Quiet days of the week ("mon" … "sun"), in week order. */
+  days: string[];
+  /** Kinds of report that never notify, at any hour ("brief", "watch", "email", "helper", "workflow", "task"). */
+  feed_only: string[];
+  /** Reports that waited during this quiet: told in one note when it ends. */
   held: number;
 }
 
@@ -1948,7 +1952,17 @@ export class GatewayClient {
     return this.#json("PUT", "/quiet", { start, end }) as Promise<QuietHours>;
   }
 
-  /** No quiet hours from now on. */
+  /** Set the quiet days ("sat", "sun"; none is []); the window and kinds stay. */
+  setQuietDays(days: string[]): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { days }) as Promise<QuietHours>;
+  }
+
+  /** Set which kinds of report are Feed only; the window and days stay. */
+  setQuietFeedOnly(kinds: string[]): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { feed_only: kinds }) as Promise<QuietHours>;
+  }
+
+  /** No quiet hours, quiet days or Feed-only kinds from now on. */
   quietOff(): Promise<QuietHours> {
     return this.#json("DELETE", "/quiet") as Promise<QuietHours>;
   }

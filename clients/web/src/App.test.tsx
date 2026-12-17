@@ -80,6 +80,8 @@ const CONVERSATION: Conversation = { id: "c1", kind: "main", title: null, brain:
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
 async function* quiet(signal?: AbortSignal, opened?: () => void): AsyncGenerator<GatewayEvent> {
   opened?.();
   await new Promise<void>((resolve) => {
@@ -189,9 +191,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
     context: vi.fn(async () => null),
-    quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    quiet: vi.fn(async () => QUIET_OFF),
+    setQuiet: vi.fn(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: vi.fn(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: vi.fn(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: vi.fn(async () => QUIET_OFF),
     phone: vi.fn(async () => ({
       on: false,
       server: "https://ntfy.sh",

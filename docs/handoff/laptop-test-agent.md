@@ -829,6 +829,19 @@ check the colored diff at phone width.
   through the end (it comes within a minute of waking). File an issue for any notification at night other than a
   reminder, or a missing morning note.
 
+### Nudge controls (ADR 0095)
+
+- `/quiet days sat,sun` (or `/quiet weekends`; `/quiet days none` undoes it). Web: Settings → Quiet hours → Quiet days.
+  On a quiet day a watch report or task result makes no notification and no phone ping, all day; a reminder still
+  notifies. With a night window that runs into the weekend, one "While you were away" note comes when the weekend and
+  the window are both over (Monday morning), not on Saturday. Try it by making today a quiet day.
+- `/quiet feed-only watch` (undo with `/quiet notify watch`; kinds: brief, watch, email, helper, workflow, task). Web: one
+  toggle per kind under Feed only. A watch report then reaches its chat and the Feed but never notifies, at any hour, and
+  is not counted in the morning note. A reminder and "waiting for you" cards still notify. `/quiet` shows all of it;
+  `/quiet off` clears the window, days and kinds.
+- Not checked in tests: macOS notifications and a phone ping on a real weekend. File an issue for a notification on a
+  quiet day, or for a Feed-only kind that notified.
+
 ### Themes and typefaces (ADR 0067)
 
 - Web: **Look** in the top bar (◐ on a phone). Click every theme: the whole app changes (chat, panels, cards, the

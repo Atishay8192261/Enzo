@@ -41,8 +41,7 @@ import {
   type ProjectsClient,
   phoneWords,
   type QuietClient,
-  quietRange,
-  quietWords,
+  quietCommand,
   reasonOf,
   resolveChoice,
   type ScheduleClient,
@@ -842,24 +841,16 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/quiet": {
-    usage: "/quiet [22:00-07:30 | off]",
-    summary: "hours when Enzo's own reports make no notification (reminders still do)",
+    usage:
+      "/quiet [22:00-07:30 | days sat,sun | weekends | days none | feed-only <kind> | notify <kind> | off]",
+    summary:
+      "hours and days when Enzo's own reports make no notification (reminders still do), and kinds of report that never do",
     args: 1,
     optional: true,
     rest: true,
     async run(ctx, arg) {
-      if (!arg) return quietWords(await ctx.client.quiet());
-      if (arg === "off") {
-        await ctx.client.quietOff();
-        return "Quiet hours are off: Enzo's reports notify at any time.";
-      }
-      const range = quietRange(arg);
-      if (!range) return error("Usage: /quiet 22:00-07:30, or /quiet off");
-      try {
-        return quietWords(await ctx.client.setQuiet(...range));
-      } catch (e) {
-        return error(reasonOf(e));
-      }
+      const reply = await quietCommand(ctx.client, arg ?? "");
+      return reply.error ? error(reply.text) : reply.text;
     },
   },
   "/logins": {

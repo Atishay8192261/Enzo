@@ -13,7 +13,7 @@ from datetime import datetime
 
 from enzo.brief.compose import Brief
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import BRIEF_TITLE, Notify, silent
 from enzo.schedule.recurrence import zone
 from enzo.schedule.store import Job, Outcome, Schedule, TaskEnd, TaskStart
 
@@ -100,7 +100,7 @@ class Briefs:
                 },
             )
         )
-        await self._notify("Enzo: your daily brief", headline)
+        await self._notify(BRIEF_TITLE, headline)
         if outcome == "reported":
             for after in self._after:
                 try:
