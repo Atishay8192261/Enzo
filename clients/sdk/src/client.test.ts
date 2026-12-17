@@ -187,6 +187,29 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ server: "https://ntfy.example.com" });
   });
 
+  it("reads and sets quiet hours, quiet days and Feed-only kinds (ADR 0071, 0095)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ start: null }), seen),
+    });
+    await client.quiet();
+    await client.setQuiet("22:00", "07:30");
+    await client.setQuietDays(["sat", "sun"]);
+    await client.setQuietFeedOnly(["watch"]);
+    await client.quietOff();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "DELETE http://enzo/quiet",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ start: "22:00", end: "07:30" });
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ days: ["sat", "sun"] });
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({ feed_only: ["watch"] });
+  });
+
   it("reads and switches draft replies (ADR 0082)", async () => {
     const seen: Seen[] = [];
     const state = { on: true, words: "Draft replies are on." };

@@ -1,6 +1,14 @@
-import type { FeedItem } from "@enzo/sdk";
+import type { FeedItem, QuietHours } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
-import { feedPlace, feedText, phoneWords, unreadWords } from "./feed.ts";
+import {
+  feedPlace,
+  feedText,
+  phoneWords,
+  QUIET_KINDS,
+  quietCommand,
+  quietWords,
+  unreadWords,
+} from "./feed.ts";
 
 const reminder: FeedItem = {
   kind: "reminder",
@@ -67,5 +75,111 @@ describe("phone pings (ADR 0083)", () => {
       "Or open https://ntfy.sh/t0p1c",
       "A ping says only “Enzo has a reminder”, “An approval is waiting” or “Enzo has an update”: open Enzo to see what. /phone test sends one now; /phone off stops them.",
     ]);
+  });
+});
+
+const NONE: QuietHours = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
+describe("quiet hours, quiet days and Feed-only kinds in words (ADR 0071, 0095)", () => {
+  it("says what is quiet, in the same words on every surface", () => {
+    expect(quietWords(NONE)).toBe("No quiet hours: Enzo's reports notify at any time.");
+    const night = { ...NONE, start: "22:00", end: "07:30", held: 2 };
+    expect(quietWords(night)).toBe(
+      "Quiet 22:00-07:30: Enzo's reports go to the Feed without a notification, then one note when it ends. Reminders still notify. 2 waiting for the morning.",
+    );
+    expect(quietWords({ ...NONE, days: ["sat", "sun"] })).toMatch(
+      /^Quiet on sat, sun: Enzo's reports go to the Feed without a notification/,
+    );
+    expect(quietWords({ ...night, held: 0, days: ["sat", "sun"] })).toMatch(
+      /^Quiet 22:00-07:30 and on sat, sun: /,
+    );
+    const feedOnly = quietWords({ ...NONE, feed_only: ["watch", "brief"] });
+    expect(feedOnly).toMatch(/^No quiet hours/);
+    expect(feedOnly).toContain("Feed only (never a notification, any hour): watch, brief.");
+    expect(QUIET_KINDS.map((k) => k.name)).toEqual([
+      "brief",
+      "watch",
+      "email",
+      "helper",
+      "workflow",
+      "task",
+    ]);
+  });
+});
+
+function quietClient(state: Partial<QuietHours> = {}) {
+  const now: QuietHours = { ...NONE, ...state };
+  return {
+    now,
+    quiet: async () => now,
+    setQuiet: async (start: string, end: string) => Object.assign(now, { start, end }),
+    setQuietDays: async (days: string[]) => Object.assign(now, { days }),
+    setQuietFeedOnly: async (kinds: string[]) => Object.assign(now, { feed_only: kinds }),
+    quietOff: async () => Object.assign(now, NONE),
+  };
+}
+
+describe("/quiet, for every surface that types it (ADR 0095)", () => {
+  it("sets days, weekends and no days", async () => {
+    const c = quietClient();
+    expect((await quietCommand(c, "days sat,sun")).text).toMatch(/^Quiet on sat, sun/);
+    expect(c.now.days).toEqual(["sat", "sun"]);
+    await quietCommand(c, "days none");
+    expect(c.now.days).toEqual([]);
+    await quietCommand(c, "weekends");
+    expect(c.now.days).toEqual(["sat", "sun"]);
+    await quietCommand(c, "days mon fri"); // spaces work as well as commas
+    expect(c.now.days).toEqual(["mon", "fri"]);
+  });
+
+  it("makes a kind Feed only and back, keeping the others", async () => {
+    const c = quietClient({ feed_only: ["brief"] });
+    expect((await quietCommand(c, "feed-only watch")).text).toContain("Feed only");
+    expect(c.now.feed_only).toEqual(["brief", "watch"]);
+    await quietCommand(c, "notify brief");
+    expect(c.now.feed_only).toEqual(["watch"]);
+  });
+
+  it("shows all, sets a window, and turns everything off", async () => {
+    const c = quietClient({ days: ["sat"], feed_only: ["task"] });
+    const shown = (await quietCommand(c, "")).text;
+    expect(shown).toContain("Quiet on sat");
+    expect(shown).toContain("Feed only (never a notification, any hour): task.");
+    expect((await quietCommand(c, "22:00-7:30")).text).toMatch(/^Quiet 22:00-7:30 and on sat/);
+    const off = await quietCommand(c, "off");
+    expect(off.text).toMatch(/^Quiet hours are off/);
+    expect(c.now).toEqual(NONE);
+  });
+
+  it("says what it expected, never sends a stranger, and passes on the gateway's reason", async () => {
+    const c = quietClient();
+    for (const bad of [
+      "soon",
+      "feed-only",
+      "notify",
+      "feed-only news",
+      "notify reminder",
+      "days",
+    ]) {
+      const reply = await quietCommand(c, bad);
+      expect(reply.error).toBe(true);
+    }
+    expect((await quietCommand(c, "feed-only news")).text).toBe(
+      "“news” is not a kind of report: use brief, watch, email, helper, workflow or task.",
+    );
+    expect((await quietCommand(c, "soon")).text).toContain("Usage: /quiet 22:00-07:30");
+    const refused = {
+      ...c,
+      setQuietDays: async () => {
+        throw new Error(
+          "HTTP 422: “someday” is not a day of the week: use mon, tue, wed, thu, fri, sat or sun.",
+        );
+      },
+    };
+    expect(await quietCommand(refused, "days someday")).toEqual({
+      text: "“someday” is not a day of the week: use mon, tue, wed, thu, fri, sat or sun.",
+      error: true,
+    });
+    expect(c.now).toEqual(NONE);
   });
 });

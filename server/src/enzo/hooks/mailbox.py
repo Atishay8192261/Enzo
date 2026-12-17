@@ -28,7 +28,7 @@ from enzo.agent.loop import TurnDone, TurnOutcome
 from enzo.agent.service import ConversationService, TurnFailed, TurnMeta
 from enzo.hooks.sources import PollError, Sources, listed
 from enzo.hooks.watcher import judge
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import EMAIL_TITLE, Notify, silent
 from enzo.store.schema import MailPickupRow
 from enzo.tools.fence import fence
 from enzo.tools.registry import plain_words
@@ -248,7 +248,7 @@ class Mailbox:
             session.add(MailPickupRow(thread_id=thread_id, chat_id=chat))
         log.info("mailbox.picked_up", extra={"chat": str(chat)})
         words = await self._turn(chat, messages, me, thread_id)
-        await self._notify("Enzo: email", f"✉️ {subject}: {words}")
+        await self._notify(EMAIL_TITLE, f"✉️ {subject}: {words}")
 
     async def _turn(
         self, chat: uuid.UUID, messages: list[dict[str, Any]], me: str, thread_id: str

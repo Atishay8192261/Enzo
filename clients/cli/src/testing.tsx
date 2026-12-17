@@ -298,6 +298,8 @@ export function personaOf(name = "Enzo", preset = "friend", text = ""): Persona 
 }
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
   await new Promise<void>((resolve) => {
     if (signal?.aborted) return resolve();
@@ -563,9 +565,11 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       on,
       words: on ? "Draft replies are on." : "Draft replies are off.",
     })),
-    quiet: mock(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: mock(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: mock(async () => ({ start: null, end: null, held: 0 })),
+    quiet: mock(async () => QUIET_OFF),
+    setQuiet: mock(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: mock(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: mock(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: mock(async () => QUIET_OFF),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");
