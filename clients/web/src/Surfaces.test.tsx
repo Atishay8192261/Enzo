@@ -20,6 +20,7 @@ import type {
   PlaybooksClient,
   ProjectsClient,
   QuietClient,
+  RunningClient,
   SpendingClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -53,23 +54,17 @@ import { FrontPage, type HomeClient } from "./Home.tsx";
 import { Library, parseCsv } from "./Library.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { personaOf } from "./persona.testing.ts";
-import { place } from "./places.testing.ts";
+import * as walk from "./places.testing.ts";
 import { RunningNow } from "./Running.tsx";
+import { clockLines } from "./Shell.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
-import {
-  type BoardClient,
-  CHATS_MOST,
-  CHATS_PAGE,
-  chatName,
-  groupChats,
-  SEARCH_MOST,
-  since,
-} from "./Workbench.tsx";
+import { CHATS_MOST, CHATS_PAGE, chatName, SEARCH_MOST, since } from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  window.history.replaceState(null, "", "/"); // each test starts at no place
   vi.restoreAllMocks();
 });
 
@@ -114,7 +109,7 @@ type Client = ChatClient &
     | "pinConversation"
   > &
   HomeClient &
-  BoardClient &
+  RunningClient &
   VoiceClient &
   UpdateClient;
 
@@ -270,7 +265,6 @@ function client(overrides: Partial<Client> = {}): Client {
     stopHelper: vi.fn(none),
     workflowRuns: vi.fn(async () => []),
     stopWorkflowRun: vi.fn(none),
-    watches: vi.fn(async () => []),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -662,13 +656,11 @@ describe("the Goals view (spec §10.2)", () => {
     expect(goals).toHaveBeenLastCalledWith("closed");
   });
 
-  it("opens from the top bar, as does the Library", async () => {
+  it("shows on Home, as cards, with the Library", async () => {
     render(<App client={client()} />);
-    fireEvent.click(await place("Goals"));
-    expect(await screen.findByRole("dialog", { name: "Goals" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close goals" }));
-    fireEvent.click(await place("Library"));
-    expect(await screen.findByRole("dialog", { name: "Library" })).toBeTruthy();
+    await walk.openHome();
+    expect(await screen.findByRole("region", { name: "Goals" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Saved" })).toBeTruthy();
   });
 });
 
@@ -717,8 +709,8 @@ describe("the feed (spec §10.1)", () => {
       brain: null,
     }));
     render(<App client={client({ feed, feedSeen, conversation })} />);
-    fireEvent.click(await place("Feed, 1 new"));
-    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    await screen.findByRole("button", { name: "Home, 1 new" });
+    const panel = await walk.homeCard("Feed");
     expect(
       await within(panel).findByText(
         "Book the cheapest fare to Lisbon: it waits for your approval in its own chat.",
@@ -729,10 +721,10 @@ describe("the feed (spec §10.1)", () => {
     expect(within(panel).getAllByText("New")).toHaveLength(1);
     expect(panel.textContent).toContain("in “Home” · 2 h ago");
     await waitFor(() => expect(feedSeen).toHaveBeenCalledWith(waiting.at));
-    expect(await place("Feed")).toBeTruthy(); // nothing new now
+    expect(await screen.findByRole("button", { name: "Home" })).toBeTruthy(); // nothing new now
     fireEvent.click(within(panel).getByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
-    expect(screen.queryByRole("dialog", { name: "Feed" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Feed" })).toBeNull(); // the chat is on screen
   });
 
   it("counts again when news arrives while the app is open", async () => {
@@ -748,7 +740,7 @@ describe("the feed (spec §10.1)", () => {
       }
     }
     render(<App client={client({ feed, events: live })} />);
-    expect(await place("Feed")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Home" })).toBeTruthy();
     await waitFor(() => expect(feed).toHaveBeenCalled());
     now = feedOf([waiting, reminder]);
     push({
@@ -757,7 +749,7 @@ describe("the feed (spec §10.1)", () => {
       conversation_id: "c-home",
       words: "Water the plants",
     } as GatewayEvent);
-    expect(await place("Feed, 1 new")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Home, 1 new" })).toBeTruthy();
   });
 
   it("counts at the start even when the live stream is held back (a proxy can)", async () => {
@@ -766,7 +758,7 @@ describe("the feed (spec §10.1)", () => {
       await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
     }
     render(<App client={client({ feed, events: held })} />);
-    expect(await place("Feed, 1 new")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Home, 1 new" })).toBeTruthy();
   });
 
   it("never carries an unsent draft into the chat an item opens, and keeps it for its own", async () => {
@@ -796,8 +788,7 @@ describe("the feed (spec §10.1)", () => {
     await waitFor(() => expect(uploadDocument).toHaveBeenCalled());
 
     const open = async (text: string) => {
-      fireEvent.click(await place(/^Feed/));
-      const panel = await screen.findByRole("dialog", { name: "Feed" });
+      const panel = await walk.homeCard("Feed");
       fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
     };
     await open("Water the plants");
@@ -852,8 +843,7 @@ describe("the feed (spec §10.1)", () => {
     expect(box().value).toBe("Here is @Documents/plan.docx ");
 
     const open = async (text: string) => {
-      fireEvent.click(await place(/^Feed/));
-      const panel = await screen.findByRole("dialog", { name: "Feed" });
+      const panel = await walk.homeCard("Feed");
       fireEvent.click(await within(panel).findByText(`Reminder: ${text}`));
     };
     await open("Water the plants");
@@ -898,24 +888,23 @@ describe("the feed (spec §10.1)", () => {
     render(<App client={client({ feed, createConversation, conversation, messages })} />);
     const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
     await screen.findByRole("region", { name: "Welcome" });
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(await walk.queryBack()).toBeNull();
     fireEvent.change(box(), { target: { value: "Half-written note" } });
 
-    fireEvent.click(await place(/^Feed/));
-    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    const panel = await walk.homeCard("Feed");
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
     await waitFor(() => expect(box().value).toBe(""));
     // A new chat from there: Back goes one step at a time.
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(await walk.backButton());
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
-    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(await walk.backButton());
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Half-written note"));
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(await walk.queryBack()).toBeNull();
   });
 
   it("Back never returns to a chat with nothing in it", async () => {
@@ -937,17 +926,16 @@ describe("the feed (spec §10.1)", () => {
     const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
     await screen.findByRole("region", { name: "Welcome" });
     fireEvent.change(box(), { target: { value: "Plan my week" } }); // c1 has words in it
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
-    fireEvent.click(await place(/^Feed/));
-    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    const panel = await walk.homeCard("Feed");
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-home"));
     // One step back is the chat with words in it, not the blank one passed through.
-    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(await walk.backButton());
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Plan my week"));
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(await walk.queryBack()).toBeNull();
   });
 
   it("picking an item of the chat already open shows it there, with no step back", async () => {
@@ -975,12 +963,11 @@ describe("the feed (spec §10.1)", () => {
     render(<App client={client({ feed, conversationScheduled })} />);
     await screen.findByRole("region", { name: "Welcome" });
     delivered = true;
-    fireEvent.click(await place(/^Feed/));
-    const panel = await screen.findByRole("dialog", { name: "Feed" });
+    const panel = await walk.homeCard("Feed");
     fireEvent.click(await within(panel).findByText("Reminder: Water the plants"));
     await waitFor(() => expect(conversationScheduled).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/Water the plants/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(await walk.queryBack()).toBeNull();
   });
 
   it("keeps what was typed while the first chat was still opening", async () => {
@@ -1001,7 +988,7 @@ describe("the feed (spec §10.1)", () => {
 
   it("says so when nothing happened yet", async () => {
     render(<App client={client()} />);
-    fireEvent.click(await place("Feed"));
+    await walk.openHome();
     expect(await screen.findByText(/Nothing yet\. Reminders, scheduled reports/)).toBeTruthy();
   });
 });
@@ -1023,18 +1010,22 @@ describe("New chat and Back", () => {
     const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
     await screen.findByRole("region", { name: "Welcome" });
     expect(createConversation).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
+    await walk.newChat();
     await act(async () => {});
     expect(createConversation).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(box()); // ready to type, as a new chat would be
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(
+      within(await walk.openMenu()).queryByRole("button", { name: "Back to the previous chat" }),
+    ).toBeNull();
     // Typed words are something: New chat then makes a chat, and Back finds the words.
     fireEvent.change(box(), { target: { value: "half a thought" } });
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(box().value).toBe(""));
-    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(
+      within(await walk.openMenu()).getByRole("button", { name: "Back to the previous chat" }),
+    );
     await waitFor(() => expect(box().value).toBe("half a thought"));
   });
 
@@ -1049,11 +1040,11 @@ describe("New chat and Back", () => {
     }));
     render(<App client={client({ createConversation, conversation })} />);
     await screen.findByRole("region", { name: "Welcome" });
-    fireEvent.click(await place("Main chat"));
+    await walk.openMain();
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
     expect(createConversation).toHaveBeenCalledTimes(1);
     // Kept open, the next message would start the main chat instead of a chat of its own.
-    fireEvent.click(await place("New chat"));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
   });
 
@@ -1088,33 +1079,30 @@ describe("New chat and Back", () => {
     const conversations = vi.fn(async () => [lisbon]);
     render(<App client={client({ createConversation, conversation, conversations, mainChat })} />);
     await screen.findByRole("region", { name: "Welcome" });
-    fireEvent.click(await place("Main chat"));
+    await walk.openMain();
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
-    const rail = screen.getByRole("navigation", { name: "Chats and places" });
+    const projects = await walk.openProjects();
     fireEvent.click(
-      await within(rail).findByRole("button", { name: "More for Weekend in Lisbon" }),
+      await within(projects).findByRole("button", { name: "More for Weekend in Lisbon" }),
     );
-    fireEvent.click(within(rail).getByRole("menuitem", { name: "Make main chat" }));
+    fireEvent.click(within(projects).getByRole("menuitem", { name: "Make main chat" }));
     await act(async () => {});
     // The open chat is an ordinary empty one now: New chat keeps it instead of making another.
-    fireEvent.click(within(rail).getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await act(async () => {});
     expect(createConversation).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(screen.getByLabelText("Message"));
     // The main chat that replaced it is main by its own word: New chat leaves it.
-    fireEvent.click(await place("Main chat"));
+    await walk.openMain();
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-new"));
-    fireEvent.click(within(rail).getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
   });
 
-  it("New chat from the phone drawer leaves the cursor in the message box", async () => {
+  it("New chat from Projects leaves the cursor in the message box", async () => {
     render(<App client={client({ createConversation: made() })} />);
     await screen.findByRole("region", { name: "Welcome" });
-    // The page behind the open drawer is inert: a focus call made before it closes is lost.
-    fireEvent.click(screen.getByRole("button", { name: "Chats" }));
-    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
-    fireEvent.click(within(drawer).getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await act(async () => {});
     expect(document.activeElement).toBe(screen.getByLabelText("Message"));
   });
@@ -1140,14 +1128,18 @@ describe("New chat and Back", () => {
     const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
     await screen.findByRole("region", { name: "Welcome" });
     fireEvent.change(box(), { target: { value: "Flights first" } }); // c1 has words in it
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2)); // c2, blank
-    expect(screen.getByRole("button", { name: "Back to the previous chat" })).toBeTruthy();
+    expect(
+      within(await walk.openMenu()).getByRole("button", { name: "Back to the previous chat" }),
+    ).toBeTruthy();
     // The user goes back by the list instead: there is no chat behind this one to return to.
-    fireEvent.click(await place("Weekend in Lisbon"));
+    fireEvent.click(await walk.projectRow("Weekend in Lisbon"));
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Flights first"));
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(
+      within(await walk.openMenu()).queryByRole("button", { name: "Back to the previous chat" }),
+    ).toBeNull();
   });
 });
 
@@ -1184,138 +1176,87 @@ describe("documents the user drops in (ADR 0042)", () => {
 
 const APP: Project = { id: 1, name: "app", folder: "~/code/app", path: "/home/me/code/app" };
 
-/** Settings, on one of its tabs (ADR 0074). */
-async function openSettings(c: Client, tab: string) {
+/** Settings, on one of its sections (ADR 0074, ADR 0100). */
+async function openSettings(c: Client, section: string) {
   render(<App client={c} />);
-  fireEvent.click(await place("Settings"));
-  const panel = await screen.findByRole("dialog", { name: "Settings" });
-  fireEvent.click(within(panel).getByRole("tab", { name: tab }));
-  return panel;
+  return walk.openSettings(section === "Connectors" ? "Connections" : section);
 }
 
-describe("side panels and the keyboard", () => {
-  afterEach(() => vi.unstubAllGlobals());
-  const wide = (matches: boolean) =>
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} })),
-    );
-
-  it("gives focus back to the rail button that opened a panel, after Escape or Close", async () => {
-    wide(true);
+describe("Settings as a modal page, and the keyboard", () => {
+  it("gives focus back to the avatar that opened it, after Escape or ×", async () => {
     render(<App client={client()} />);
-    const goals = await screen.findByRole("button", { name: "Goals" });
-    goals.focus();
-    fireEvent.click(goals);
-    const panel = await screen.findByRole("dialog", { name: "Goals" });
+    const avatar = await screen.findByRole("button", { name: "Settings" });
+    avatar.focus();
+    fireEvent.click(avatar);
+    const panel = await screen.findByRole("dialog", { name: "Settings" });
     expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close" }));
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
-    expect(document.activeElement).toBe(goals);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+    expect(document.activeElement).toBe(avatar);
 
-    const library = screen.getByRole("button", { name: "Library" });
-    library.focus();
-    fireEvent.click(library);
-    const again = await screen.findByRole("dialog", { name: "Library" });
+    fireEvent.click(avatar);
+    const again = await screen.findByRole("dialog", { name: "Settings" });
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Library" })).toBeNull());
-    expect(document.activeElement).toBe(library);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+    expect(document.activeElement).toBe(avatar);
   });
 
-  it("keeps the keyboard in an open panel: the app behind it is inert until it closes", async () => {
+  it("keeps the keyboard in the open page: the app behind it is inert until it closes", async () => {
     // jsdom has no `inert` property: check the attribute a browser acts on.
     const { container } = render(<App client={client()} />);
     const app = container.querySelector(".app");
-    fireEvent.click(await place("Goals"));
-    const panel = await screen.findByRole("dialog", { name: "Goals" });
+    const panel = await walk.openSettings();
     expect(app?.hasAttribute("inert")).toBe(true);
     expect(app?.contains(panel)).toBe(false);
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
     expect(app?.hasAttribute("inert")).toBe(false);
-  });
-
-  it("gives focus to ☰ when the panel was opened from the drawer, which is gone by then", async () => {
-    wide(false);
-    render(<App client={client()} />);
-    const goals = await place("Goals");
-    goals.focus();
-    fireEvent.click(goals);
-    await screen.findByRole("dialog", { name: "Goals" });
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Goals" })).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Chats" }));
   });
 });
 
 describe("Settings, one section at a time (ADR 0074)", () => {
-  it("opens on Accounts and draws only the chosen section", async () => {
+  it("opens on its rows and draws only the chosen section, with a way back", async () => {
     const spending = vi.fn(client().spending);
-    const panel = await openSettings(client({ spending }), "Accounts");
-    // Named on the page, beside Close, and never inside a section card (`.settings` styles those).
+    render(<App client={client({ spending })} />);
+    const panel = await walk.openSettings();
     expect(within(panel).getByRole("heading", { level: 2, name: "Settings" })).toBeTruthy();
-    expect(within(panel).getByRole("tablist").closest(".settings")).toBeNull();
-    expect(within(panel).getByRole("tab", { name: "Accounts" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
-    expect(within(panel).getByRole("region", { name: "Accounts" })).toBeTruthy();
-    // The other sections are not drawn, so they neither load nor make one long page.
-    expect(within(panel).queryByRole("region", { name: "Code projects" })).toBeNull();
-    expect(spending).not.toHaveBeenCalled();
-    fireEvent.click(within(panel).getByRole("tab", { name: "Code projects" }));
-    expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
+    // The rows, in their groups.
+    const rows = within(panel)
+      .getAllByRole("button")
+      .map((b) => b.textContent)
+      .filter((t) => t !== "");
+    expect(rows).toEqual([
+      "Accounts",
+      "Connections",
+      "Phone",
+      "Enzo",
+      "About you",
+      "Memories",
+      "Quiet hours",
+      "Spending",
+      "Images and videos",
+      "Code projects",
+      "Playbooks",
+      "Appearance",
+      "About Enzo",
+    ]);
+    // No section is drawn, so none loads.
     expect(within(panel).queryByRole("region", { name: "Accounts" })).toBeNull();
+    expect(spending).not.toHaveBeenCalled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Code projects" }));
+    expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Back to Settings" }));
+    expect(within(panel).queryByRole("region", { name: "Code projects" })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Spending" })).toBeTruthy();
   });
 
-  it("moves between tabs with the arrow keys, Home and End, wrapping at the ends", async () => {
-    const panel = await openSettings(client(), "Accounts");
-    const tab = (name: string) => within(panel).getByRole("tab", { name });
-    const selected = () =>
-      within(panel)
-        .getAllByRole("tab")
-        .filter((t) => t.getAttribute("aria-selected") === "true")
-        .map((t) => t.textContent);
-    fireEvent.keyDown(tab("Accounts"), { key: "ArrowRight" });
-    expect(selected()).toEqual(["About you"]);
-    expect(document.activeElement).toBe(tab("About you"));
-    fireEvent.keyDown(tab("About you"), { key: "End" });
-    expect(selected()).toEqual(["Playbooks"]);
-    fireEvent.keyDown(tab("Playbooks"), { key: "ArrowRight" });
-    expect(selected()).toEqual(["Accounts"]);
-    fireEvent.keyDown(tab("Accounts"), { key: "ArrowLeft" });
-    expect(selected()).toEqual(["Playbooks"]);
-    fireEvent.keyDown(tab("Playbooks"), { key: "Home" });
-    expect(selected()).toEqual(["Accounts"]);
-    // Only the chosen tab is in the Tab order.
-    expect(tab("Accounts").tabIndex).toBe(0);
-    expect(tab("Spending").tabIndex).toBe(-1);
+  it("Connections holds Connectors and Logins on one page", async () => {
+    const panel = await openSettings(client(), "Connections");
+    expect(await within(panel).findByRole("region", { name: "Connectors" })).toBeTruthy();
+    expect(await within(panel).findByRole("region", { name: "Logins" })).toBeTruthy();
   });
 
-  it("uses vertical arrow navigation when settings has room for a sidebar", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((media: string) => ({
-        matches: media === "(min-width: 760px)",
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      })),
-    );
-    try {
-      const panel = await openSettings(client(), "Accounts");
-      expect(within(panel).getByRole("tablist").getAttribute("aria-orientation")).toBe("vertical");
-      const accounts = within(panel).getByRole("tab", { name: "Accounts" });
-      fireEvent.keyDown(accounts, { key: "ArrowDown" });
-      const about = within(panel).getByRole("tab", { name: "About you" });
-      expect(about.getAttribute("aria-selected")).toBe("true");
-      expect(document.activeElement).toBe(about);
-      fireEvent.keyDown(about, { key: "ArrowUp" });
-      expect(accounts.getAttribute("aria-selected")).toBe("true");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("reopens on the tab last used, but Connect an account always lands on Accounts", async () => {
+  it("always opens on the first page, and Connect an account lands on Accounts", async () => {
     const offline = [
       {
         name: "sonnet",
@@ -1330,15 +1271,33 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     ];
     const panel = await openSettings(client({ brains: async () => offline }), "Spending");
     fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
-    fireEvent.click(await place("Settings"));
-    const again = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(again).getByRole("tab", { name: "Spending" }).getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    const again = await walk.openSettings();
+    expect(within(again).queryByRole("region", { name: "Spending" })).toBeNull();
+    expect(within(again).getByRole("button", { name: "Spending" })).toBeTruthy();
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
     fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
     const connect = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(connect).getByRole("region", { name: "Accounts" })).toBeTruthy();
+  });
+
+  it("shows a New version card and a dot on the avatar when an update is out", async () => {
+    const update = vi.fn(async () => ({
+      current: "1",
+      latest: "2",
+      available: true,
+      can_update: true,
+      how: null,
+      notes: "https://example.com/notes",
+    }));
+    render(<App client={client({ update })} />);
+    const avatar = await screen.findByRole("button", { name: "Settings, update available" });
+    expect(avatar.querySelector(".dot")).not.toBeNull();
+    fireEvent.click(avatar);
+    const panel = await screen.findByRole("dialog", { name: "Settings" });
+    const card = await within(panel).findByRole("status", { name: "Update" });
+    expect(within(card).getByText("New version")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Update now" })).toBeTruthy();
+    expect(within(panel).getByText("Enzo 1")).toBeTruthy(); // the version it has
   });
 });
 
@@ -1759,7 +1718,7 @@ describe("voice notes (ADR 0052)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Voice note" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
     await waitFor(() => expect(transcribe).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
     finish();
     await waitFor(() =>
@@ -1768,7 +1727,7 @@ describe("voice notes (ADR 0052)", () => {
       ),
     );
     expect(box().value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(await walk.backButton());
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c1"));
     await waitFor(() => expect(box().value).toBe("Call mum"));
   });
@@ -2197,8 +2156,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       />,
     );
     await screen.findByLabelText("Message");
-    fireEvent.click(await place("Ideas"));
-    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    const panel = await walk.homeCard("Ideas");
     fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
     expect(
       await within(panel).findByText(
@@ -2235,8 +2193,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       />,
     );
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "half-typed" } });
-    fireEvent.click(await place("Ideas"));
-    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    const panel = await walk.homeCard("Ideas");
     expect(await within(panel).findByText("Make a playbook for “tally my receipts”")).toBeTruthy();
     expect(panel.textContent).toContain("Enzo's suggestion You asked for this 3 times");
     expect(panel.textContent).toContain("Yours · just now");
@@ -2266,7 +2223,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     // The words are ready to send: the message box keeps focus when the panel closes.
     expect(document.activeElement).toBe(screen.getByLabelText("Message"));
     // The chat left behind kept its own half-typed words: Back finds them.
-    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(await walk.backButton());
     await waitFor(() =>
       expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("half-typed"),
     );
@@ -2282,13 +2239,12 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     }));
     render(<App client={client({ ideas: async () => [IDEA], createConversation })} />);
     await screen.findByRole("region", { name: "Welcome" });
-    fireEvent.click(await place("Ideas"));
-    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    const panel = await walk.homeCard("Ideas");
     fireEvent.click(await within(panel).findByRole("button", { name: `Start: ${IDEA.text}` }));
     await waitFor(() =>
       expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(IDEA.text),
     );
-    expect(screen.queryByRole("button", { name: "Back to the previous chat" })).toBeNull();
+    expect(await walk.queryBack()).toBeNull();
   });
 
   it("says why an idea was refused", async () => {
@@ -2296,8 +2252,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       throw new GatewayError("HTTP 422: not kept: it looks like a password or code", 422);
     });
     render(<App client={client({ addIdea })} />);
-    fireEvent.click(await place("Ideas"));
-    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    const panel = await walk.homeCard("Ideas");
     expect(await within(panel).findByText(/No ideas yet/)).toBeTruthy();
     fireEvent.change(within(panel).getByLabelText("A new idea"), {
       target: { value: "my password is hunter2" },
@@ -2329,7 +2284,9 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       )
       .mockResolvedValue({ id: "forked", title: "Plan a trip to Lisbon (fork)" });
     render(<App client={client({ messages, conversation, forkConversation })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Fork this chat" }));
+    fireEvent.click(
+      await within(await walk.openMenu()).findByRole("button", { name: "Fork this chat" }),
+    );
     const panel = await screen.findByRole("heading", { name: "Fork this chat" });
     const items = await within(panel.parentElement as HTMLElement).findAllByRole("listitem");
     // Newest first: forking from it copies the whole chat.
@@ -2347,7 +2304,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     expect(forkConversation).toHaveBeenLastCalledWith("c1", 1);
     // Back returns to the original.
     expect(screen.queryByRole("heading", { name: "Fork this chat" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    fireEvent.click(await walk.backButton());
     await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c1"));
   });
 
@@ -2371,13 +2328,16 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     render(<App client={client({ exportConversation, file })} />);
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    const button = await screen.findByRole("button", { name: "Export this chat" });
-    fireEvent.click(button);
+    const exportIt = async () =>
+      fireEvent.click(
+        await within(await walk.openMenu()).findByRole("button", { name: "Export this chat" }),
+      );
+    await exportIt();
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Couldn't export this chat: This chat has nothing in it yet.",
     );
     expect(clicked).not.toHaveBeenCalled();
-    fireEvent.click(button);
+    await exportIt();
     expect((await screen.findByRole("status", { name: "" }, { timeout: 2000 })).textContent).toBe(
       "Saved this chat as ~/Enzo/Exports/Trip 2026-12-07.md, and kept it in the Library.",
     );
@@ -2391,7 +2351,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens the main chat from the top bar", async () => {
+  it("opens the main chat from the Chat tab", async () => {
     const conversation = vi.fn(async (id: string) => ({
       id,
       kind: "main" as const,
@@ -2400,13 +2360,13 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     }));
     const mainChat = vi.fn(async () => "main-chat");
     render(<App client={client({ conversation, mainChat })} />);
-    fireEvent.click(await place("Main chat"));
+    await walk.openMain();
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("main-chat"));
     expect(mainChat).toHaveBeenCalledOnce();
   });
 });
 
-describe("the front page of an empty chat (ADR 0067 #11)", () => {
+describe("the front page, on Home (ADR 0067 #11)", () => {
   const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
   const away: FeedItem = {
     kind: "reminder",
@@ -2503,6 +2463,7 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     const conversation = vi.fn(async (id: string) => asking(id));
     const feedSeen = vi.fn(async () => ({ items: [], unread: 0, seen_at: null }));
     render(<App client={client({ ...day, conversation, feedSeen })} />);
+    await walk.openHome();
     const brief = await screen.findByRole("region", { name: "Your brief" });
     expect(within(brief).getByText("Mon 7 Dec: 3 events.")).toBeTruthy();
     // Across the page, and never the class that hides words on a narrow screen.
@@ -2527,8 +2488,6 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     fireEvent.change(box, { target: { value: "Remind me to call mum" } });
     fireEvent.click(within(desk).getByRole("button", { name: "Learn the cello" }));
     expect(box.value).toBe("Remind me to call mum\n\nLearn the cello");
-    // Looking at the front page is not looking at the feed: nothing is marked seen.
-    expect(feedSeen).not.toHaveBeenCalled();
     fireEvent.click(within(meanwhile).getByRole("button", { name: "Reminder: Water the plants" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-home"));
   });
@@ -2562,6 +2521,7 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     const answered = { ...needs, text: "", task: "Pay the plumber", chat_id: "c-paid", at: at(30) };
     const feed = vi.fn(async () => ({ items: [needs, answered], unread: 0, seen_at: null }));
     render(<App client={client({ ...day, feed, conversation })} />);
+    await walk.openHome();
     const waits = await screen.findByRole("region", { name: "Waiting on you" });
     expect(waits.textContent).toContain("Send the invoices");
     expect(waits.textContent).not.toContain("Pay the plumber");
@@ -2584,6 +2544,7 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
         "- Pull requests: GitHub is not connected (or this access was not granted): /login github",
     }));
     render(<App client={client({ brief })} />);
+    await walk.openHome();
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
     expect(card.textContent).toContain("Not included");
@@ -2606,26 +2567,26 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
         "- Calendar: Google Calendar is not connected (or this access was not granted): /login google",
     }));
     render(<App client={client({ brief })} />);
+    await walk.openHome();
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent).toContain("Ana: Setup: /login google read");
     expect(card.textContent).toContain("Ask why it says: /login github");
     expect(card.textContent).toContain("not granted): connect Google in Settings");
   });
 
-  it("reads the desk again when a panel closes: an idea dismissed there is gone from the front page", async () => {
+  it("reads the desk again when an idea is dismissed: it is gone from the front page", async () => {
     let open = [IDEA];
     const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => {
       open = open.filter((idea) => idea.id !== id);
       return { ...IDEA, id, status };
     });
     render(<App client={client({ ideas: vi.fn(async () => open), closeIdea })} />);
+    await walk.openHome();
     const desk = await screen.findByRole("region", { name: "On your desk" });
     expect(await within(desk).findByText("Learn the cello")).toBeTruthy();
-    fireEvent.click(await place("Ideas"));
-    const panel = await screen.findByRole("dialog", { name: "Ideas" });
+    const panel = await screen.findByRole("region", { name: "Ideas" });
     fireEvent.click(await within(panel).findByRole("button", { name: "Dismiss: Learn the cello" }));
     await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(1, "dismissed"));
-    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
     await waitFor(() =>
       expect(
         screen.queryByRole("region", { name: "On your desk" })?.textContent ?? "",
@@ -2633,9 +2594,11 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     );
   });
 
-  it("names smart routing in a word a phone's header shows whole, and says what it does", async () => {
+  it("names smart routing in a word the menu shows whole, and says what it does", async () => {
     render(<App client={client()} />);
-    const menu = (await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement;
+    const menu = (await within(await walk.openMenu()).findByRole("combobox", {
+      name: "Model",
+    })) as HTMLSelectElement;
     expect(menu.selectedOptions[0]?.textContent).toBe("Auto");
     expect(menu.title).toBe("Auto: smart routing across your connected accounts");
   });
@@ -2654,9 +2617,10 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     expect(screen.queryByRole("button", { name: /:$| in$/ })).toBeNull();
   });
 
-  it("leaves out a part that fails or is empty, and never shows over a conversation", async () => {
+  it("leaves out a part that fails or is empty, and a message sent from Home shows the conversation", async () => {
     // The default client has no brief (it fails) and nothing in the feed or on the desk.
     render(<App client={client({ feed: day.feed })} />);
+    await walk.openHome();
     expect(await screen.findByRole("region", { name: "While you were away" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Your brief" })).toBeNull();
     expect(screen.queryByRole("region", { name: "On your desk" })).toBeNull();
@@ -2664,7 +2628,9 @@ describe("the front page of an empty chat (ADR 0067 #11)", () => {
     const send = vi.fn(() => events({ type: "text", text: "Hi." }, { ...DONE, text: "Hi." }));
     cleanup();
     render(<App client={client({ feed: day.feed, send })} />);
+    await walk.openHome();
     await screen.findByRole("region", { name: "While you were away" });
+    // The message box stays at the bottom of Home: what is sent there goes to the open chat.
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText("Hi.");
@@ -2700,7 +2666,40 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     },
   ];
 
-  it("lists the chats on the left and the places the top bar holds elsewhere", async () => {
+  it("shows Home as a column beside Chat, opened and closed with ⌂, and a clock when closed", async () => {
+    wide(true);
+    const feed = vi.fn(async () => ({ items: [], unread: 3, seen_at: null }));
+    render(<App client={client({ feed })} />);
+    // Open at first: the cards sit in the column, the capsule has Chat and Projects only.
+    const column = await screen.findByRole("complementary", { name: "Home" });
+    expect(await within(column).findByRole("region", { name: "Feed" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Home" })).toBeNull(); // the tab is for narrow
+    const capsule = screen.getByRole("navigation", { name: "Places" });
+    expect(
+      within(capsule)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Chat", "Projects"]);
+    expect(screen.queryByRole("timer")).toBeNull();
+    const toggle = screen.getByRole("button", { name: /^Home/ });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    // Closed: the clock takes the left side, and the news shows as a dot on ⌂.
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("complementary", { name: "Home" })).toBeNull();
+    const clock = screen.getByRole("timer");
+    expect(clock.textContent).toMatch(/^[A-Z][a-z]{2}\d{1,2} [A-Z][a-z]{2}\d\d:\d\d$/);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("complementary", { name: "Home" })).toBeTruthy();
+    expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("writes the clock as day, date and time, on three lines", () => {
+    expect(clockLines(new Date(2026, 11, 17, 21, 51))).toEqual(["Thu", "17 Dec", "21:51"]);
+    expect(clockLines(new Date(2026, 11, 3, 7, 5))).toEqual(["Thu", "3 Dec", "07:05"]);
+  });
+
+  it("lists the projects but not the main chat, and opens one with ≡ back to the list", async () => {
     wide(true);
     const conversation = vi.fn(async (id: string) => ({
       id,
@@ -2708,21 +2707,76 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       title: null,
       brain: null,
     }));
-    const feed = vi.fn(async () => ({ items: [], unread: 3, seen_at: null }));
-    render(
-      <App client={client({ conversations: vi.fn(async () => chats), conversation, feed })} />,
-    );
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
-    expect(await within(rail).findByRole("button", { name: "Main chat" })).toBeTruthy();
-    expect(within(rail).getByRole("button", { name: "Trip to Lisbon" })).toBeTruthy();
-    // Each place once: in the rail, not again in the top bar.
-    expect(screen.getAllByRole("button", { name: "Library" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "New chat" })).toBeTruthy();
-    fireEvent.click(await within(rail).findByRole("button", { name: "Feed, 3 new" }));
-    expect(await screen.findByRole("dialog", { name: "Feed" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.click(within(rail).getByRole("button", { name: "Trip to Lisbon" }));
+    render(<App client={client({ conversations: vi.fn(async () => chats), conversation })} />);
+    const projects = await walk.openProjects();
+    expect(await within(projects).findByRole("button", { name: "Trip to Lisbon" })).toBeTruthy();
+    expect(within(projects).queryByRole("button", { name: "Main chat" })).toBeNull();
+    expect(window.location.hash).toBe("#projects");
+    fireEvent.click(within(projects).getByRole("button", { name: "Trip to Lisbon" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+    expect(window.location.hash).toBe("#projects/c-trip");
+    expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
+    // ≡ takes the place of ⌂ at the top left, and goes back to the list.
+    expect(screen.queryByRole("button", { name: /^Home/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All projects" }));
+    expect(await screen.findByRole("region", { name: "Projects" })).toBeTruthy();
+    expect(window.location.hash).toBe("#projects");
+  });
+
+  it("keeps the place in the URL hash: a project opens from it, and Back and Forward walk the places", async () => {
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id === "main-chat",
+    }));
+    window.history.replaceState(null, "", "#projects/c-trip");
+    render(<App client={client({ conversation })} />);
+    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
+    expect(screen.queryByRole("region", { name: "Projects" })).toBeNull(); // its thread, not the list
+    const tab = (name: string) => screen.getByRole("button", { name });
+    expect(tab("Projects").getAttribute("aria-current")).toBe("page");
+    // The tabs write the hash.
+    fireEvent.click(tab("Projects"));
+    expect(await screen.findByRole("region", { name: "Projects" })).toBeTruthy();
+    expect(window.location.hash).toBe("#projects");
+    fireEvent.click(tab("Chat"));
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("main-chat"));
+    expect(window.location.hash).toBe("#chat");
+    expect(tab("Chat").getAttribute("aria-current")).toBe("page");
+    fireEvent.click(tab("Home"));
+    expect(window.location.hash).toBe("#home");
+    expect(await screen.findByRole("region", { name: "Home" })).toBeTruthy();
+    // Back walks to the chat, then the list, then the project's thread: and opens it again.
+    const back = async (hash: string) => {
+      act(() => window.history.back());
+      await waitFor(() => expect(window.location.hash).toBe(hash));
+    };
+    await back("#chat");
+    expect(await screen.findByLabelText("Message")).toBeTruthy();
+    await back("#projects");
+    expect(await screen.findByRole("region", { name: "Projects" })).toBeTruthy();
+    await back("#projects/c-trip");
+    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-trip"));
+    expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
+    // Forward again to the list.
+    act(() => window.history.forward());
+    expect(await screen.findByRole("region", { name: "Projects" })).toBeTruthy();
+  });
+
+  it("holds the model picker, the context meter, Fork and Export in the ••• menu", async () => {
+    render(<App client={client()} />);
+    const more = await screen.findByRole("button", { name: "More" });
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull(); // not in the header
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    const menu = await screen.findByRole("group", { name: "Chat menu" });
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(within(menu).getByRole("combobox", { name: "Model" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Chat menu" })).toBeNull();
+    expect(document.activeElement).toBe(more);
   });
 
   it("finds a chat by what was said in it, shows the line, and opens it (EZ-10)", async () => {
@@ -2757,7 +2811,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
         })}
       />,
     );
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     const box = within(rail).getByRole("searchbox", { name: "Search chats" });
     fireEvent.change(box, { target: { value: "lock code" } });
     const found = await within(rail).findByRole("list", { name: "Chats found" });
@@ -2769,198 +2823,22 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(hit.textContent).toContain("3d");
     fireEvent.click(hit);
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-bike"));
-    expect((box as HTMLInputElement).value).toBe("");
-    expect(await within(rail).findByRole("button", { name: "Trip to Lisbon" })).toBeTruthy();
+    // The chat opens as a project's thread; ≡ comes back to the list, the search cleared.
+    fireEvent.click(await screen.findByRole("button", { name: "All projects" }));
+    const back = await screen.findByRole("region", { name: "Projects" });
+    const again = within(back).getByRole("searchbox", { name: "Search chats" });
+    expect((again as HTMLInputElement).value).toBe("");
+    expect(await within(back).findByRole("button", { name: "Trip to Lisbon" })).toBeTruthy();
 
-    fireEvent.change(box, { target: { value: "ferry" } });
-    expect(await within(rail).findByText(/No chat matches\./)).toBeTruthy();
-    expect(within(rail).getByText(/Searched by words only/)).toBeTruthy();
-    fireEvent.keyDown(box, { key: "Escape" });
-    expect((box as HTMLInputElement).value).toBe("");
+    fireEvent.change(again, { target: { value: "ferry" } });
+    expect(await within(back).findByText(/No chat matches\./)).toBeTruthy();
+    expect(within(back).getByText(/Searched by words only/)).toBeTruthy();
+    fireEvent.keyDown(again, { key: "Escape" });
+    expect((again as HTMLInputElement).value).toBe("");
   });
 
-  it("lists a file edited in a later reply once on the board", async () => {
+  it("shows on Home what waits in this chat and what was approved for the session", async () => {
     wide(true);
-    const plan = (bytes: number) => ({
-      path: "Trips/plan.md",
-      name: "plan.md",
-      location: "~/Enzo/Trips/plan.md",
-      bytes,
-      media_type: "text/markdown",
-    });
-    let n = 0;
-    const send = vi.fn(() => {
-      n += 1;
-      return events({ ...DONE, text: `Version ${n}.`, files: [plan(n * 100)] });
-    });
-    render(<App client={client({ send })} />);
-    // Nothing waits, runs or was made yet: the board gives its column to the chat.
-    expect(await screen.findByLabelText("Message")).toBeTruthy();
-    expect(screen.queryByRole("complementary", { name: "This chat" })).toBeNull();
-    for (const words of ["make a plan", "revise it"]) {
-      fireEvent.change(screen.getByLabelText("Message"), { target: { value: words } });
-      fireEvent.click(screen.getByRole("button", { name: "Send" }));
-      expect(await screen.findByText(`Version ${n}.`)).toBeTruthy();
-    }
-    const board = await screen.findByRole("complementary", { name: "This chat" });
-    // Each reply keeps its own card in the chat; the board has the file once.
-    expect(screen.getAllByRole("button", { name: "Save plan.md" }).length).toBeGreaterThan(1);
-    expect(within(board).getAllByRole("button", { name: "Save plan.md" })).toHaveLength(1);
-  });
-
-  it("opens a reminder's own chat from Running, and says which one is this chat's", async () => {
-    wide(true);
-    const due = {
-      kind: "reminder" as const,
-      text: "Stretch your legs",
-      next_at: at(-1),
-      next: "Tue 15 Dec 01:02",
-      schedule: "once",
-      timezone: "UTC",
-      repeat: "once" as const,
-      ends_on: null,
-      runs: 0,
-      stop_when: null,
-      chat_id: null,
-    };
-    // The same words set in this chat and in another: only the place tells them apart.
-    const scheduled = vi.fn(async () => [
-      { ...due, id: 1, conversation_id: "c1" },
-      { ...due, id: 2, conversation_id: "c-other" },
-      // A task runs in a chat of its own: that is where its runs can be read.
-      {
-        ...due,
-        id: 3,
-        kind: "task" as const,
-        text: "Check the fares",
-        conversation_id: "c1",
-        chat_id: "c-task",
-      },
-    ]);
-    const conversation = vi.fn(async (id: string) => ({
-      id,
-      kind: "main" as const,
-      title: null,
-      brain: null,
-    }));
-    render(<App client={client({ scheduled, conversation })} />);
-    const board = await screen.findByRole("complementary", { name: "This chat" });
-    const running = within(board).getByRole("region", { name: "Running" });
-    await waitFor(() => expect(within(running).getAllByRole("listitem")).toHaveLength(3));
-    const [here, other] = within(running).getAllByRole("listitem");
-    expect(here?.textContent).toContain("this chat");
-    expect(within(here as HTMLElement).queryByRole("button")).toBeNull();
-    fireEvent.click(
-      within(other as HTMLElement).getByRole("button", { name: "Stretch your legs" }),
-    );
-    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-other"));
-    fireEvent.click(await within(board).findByRole("button", { name: "Check the fares" }));
-    await waitFor(() => expect(conversation).toHaveBeenLastCalledWith("c-task"));
-  });
-
-  it("keeps Running's links to other chats shut while this chat works, as the rail does", async () => {
-    wide(true);
-    const scheduled = vi.fn(async () => [
-      {
-        id: 2,
-        kind: "reminder" as const,
-        text: "Stretch your legs",
-        next_at: at(-1),
-        next: "Tue 15 Dec 01:02",
-        schedule: "once",
-        timezone: "UTC",
-        repeat: "once" as const,
-        ends_on: null,
-        runs: 0,
-        stop_when: null,
-        conversation_id: "c-other",
-        chat_id: null,
-      },
-    ]);
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // A reply that is still being written (a browser task, say): leaving would hide its Stop.
-    const send = vi.fn(async function* () {
-      await gate;
-      yield* events({ ...DONE, text: "Done." });
-    });
-    const helpers = vi.fn(async () => [
-      {
-        id: 5,
-        title: "Compare kettles",
-        status: "working" as const,
-        depth: 1,
-        chat_id: "c-helper",
-        parent_id: null,
-        conversation_id: null,
-        coordinator_id: null,
-        created_at: at(2),
-        finished_at: null,
-        steps: 3,
-        calls: 0,
-        cost_usd: null,
-        plan: false,
-        waiting: null,
-      },
-    ]);
-    render(<App client={client({ scheduled, send, helpers })} />);
-    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "buy it" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    const board = await screen.findByRole("complementary", { name: "This chat" });
-    const link = await within(board).findByRole<HTMLButtonElement>("button", {
-      name: "Stretch your legs",
-    });
-    const helper = within(board).getByRole<HTMLButtonElement>("button", {
-      name: "Compare kettles",
-    });
-    await waitFor(() => expect(link.disabled).toBe(true));
-    expect(helper.disabled).toBe(true);
-    release();
-    expect(await screen.findByText("Done.")).toBeTruthy();
-    await waitFor(() => expect(link.disabled).toBe(false));
-    expect(helper.disabled).toBe(false);
-  });
-
-  it("shows on the right what waits in this chat, what runs and the files it made", async () => {
-    wide(true);
-    const helpers = vi.fn(async () => [
-      {
-        id: 5,
-        title: "Compare kettles",
-        status: "working" as const,
-        depth: 1,
-        chat_id: "c-helper",
-        parent_id: null,
-        conversation_id: null,
-        coordinator_id: null,
-        created_at: at(2),
-        finished_at: null,
-        steps: 3,
-        calls: 0,
-        cost_usd: null,
-        plan: false,
-        waiting: null,
-      },
-      {
-        id: 6,
-        title: "Old one",
-        status: "done" as const,
-        depth: 1,
-        chat_id: null,
-        parent_id: null,
-        conversation_id: null,
-        coordinator_id: null,
-        created_at: at(90),
-        finished_at: at(80),
-        steps: 9,
-        calls: 0,
-        cost_usd: null,
-        plan: false,
-        waiting: null,
-      },
-    ]);
     const send = vi.fn(() =>
       events(
         {
@@ -2978,141 +2856,24 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     const sessionApprovals = vi.fn(async () => [
       { id: "r1", words: "pytest in ~/code/calc", since: at(5) },
     ]);
-    render(<App client={client({ helpers, send, sessionApprovals })} />);
-    const board = await screen.findByRole("complementary", { name: "This chat" });
-    const running = within(board).getByRole("region", { name: "Running" });
-    expect(await within(running).findByRole("button", { name: "Compare kettles" })).toBeTruthy();
-    expect(running.textContent).not.toContain("Old one");
-    expect(within(board).getByRole("region", { name: "Waiting on you" }).textContent).toContain(
-      "Nothing.",
-    );
+    render(<App client={client({ send, sessionApprovals })} />);
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    expect(needs.textContent).toContain("Nothing.");
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "email bob" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(
-      await within(board).findByRole("button", { name: "1 approval in this chat" }),
+      await within(needs).findByRole("button", { name: "1 approval in this chat" }),
     ).toBeTruthy();
-    // What was approved for this session sits on the board, once.
-    expect(await within(board).findByText("pytest in ~/code/calc")).toBeTruthy();
+    // What was approved for this session sits in the same card, once.
+    expect(await within(needs).findByText("pytest in ~/code/calc")).toBeTruthy();
     expect(screen.getAllByRole("region", { name: "Approved for this session" })).toHaveLength(1);
   });
 
-  it("keeps the chats in a drawer on a narrow window, closed after a pick", async () => {
-    wide(false);
-    const conversation = vi.fn(async (id: string) => ({
-      id,
-      kind: "main" as const,
-      title: null,
-      brain: null,
-    }));
-    render(<App client={client({ conversations: vi.fn(async () => chats), conversation })} />);
-    const menu = await screen.findByRole("button", { name: "Chats" });
-    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
-    expect(screen.queryByRole("complementary", { name: "This chat" })).toBeNull();
-    // No row of unlabeled icons: the places are in the drawer, by name.
-    expect(screen.queryByRole("button", { name: "Library" })).toBeNull();
-    fireEvent.click(menu);
-    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
-    fireEvent.click(await within(drawer).findByRole("button", { name: "Trip to Lisbon" }));
-    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
-    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
-    fireEvent.click(menu);
-    fireEvent.click(
-      (await screen.findAllByRole("button", { name: "Close chats" }))[0] as HTMLElement,
-    );
-    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
-  });
-
-  it("closes the narrow drawer on a pick of the chat already open, from the list or a search", async () => {
-    wide(false);
-    const conversation = vi.fn(async (id: string) => ({
-      id,
-      kind: "main" as const,
-      title: null,
-      brain: null,
-    }));
-    const searchConversations = vi.fn(async () => ({
-      results: [{ id: "c-trip", title: "Trip to Lisbon", when: at(60), line: "You: ferry times" }],
-      by_meaning: false,
-    }));
-    render(
-      <App
-        client={client({
-          conversations: vi.fn(async () => chats),
-          conversation,
-          searchConversations,
-        })}
-      />,
-    );
-    const menu = await screen.findByRole("button", { name: "Chats" });
-    const drawer = async () => {
-      fireEvent.click(menu);
-      return screen.findByRole("navigation", { name: "Chats and places" });
-    };
-    fireEvent.click(await within(await drawer()).findByRole("button", { name: "Trip to Lisbon" }));
-    await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
-    const opened = conversation.mock.calls.length;
-
-    // The chat already open: the drawer closes, and the chat is not loaded again.
-    fireEvent.click(await within(await drawer()).findByRole("button", { name: "Trip to Lisbon" }));
-    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
-
-    const rail = await drawer();
-    fireEvent.change(within(rail).getByRole("searchbox", { name: "Search chats" }), {
-      target: { value: "ferry" },
-    });
-    const found = await within(rail).findByRole("list", { name: "Chats found" });
-    fireEvent.click(within(found).getByRole("button", { name: /Trip to Lisbon/ }));
-    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
-    expect(conversation.mock.calls.length).toBe(opened);
-    // And no Back step to the chat it already shows: Back leaves it.
-    const back = screen.queryByRole("button", { name: "Back to the previous chat" });
-    if (back) {
-      fireEvent.click(back);
-      await waitFor(() => expect(conversation.mock.calls.length).toBe(opened + 1));
-      expect(conversation.mock.calls.at(-1)?.[0]).not.toBe("c-trip");
-    }
-  });
-
-  it("makes the narrow drawer modal for the keyboard: focus in, page inert, Esc back to ☰", async () => {
-    wide(false);
-    // As in a browser: nothing inside an inert part of the page can take the focus.
-    const focus = HTMLElement.prototype.focus;
-    const inertFocus = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (!this.closest("[inert]")) focus.call(this);
-    });
-    onTestFinished(() => inertFocus.mockRestore());
+  it("Esc in a chat's menu, rename or delete question ends that, from any of its buttons", async () => {
     render(<App client={client({ conversations: vi.fn(async () => chats) })} />);
-    const menu = await screen.findByRole("button", { name: "Chats" });
-    const stage = document.querySelector(".stage") as HTMLElement;
-    expect(stage.hasAttribute("inert")).toBe(false);
-    menu.focus();
-    fireEvent.click(menu);
-    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
-    const close = within(drawer).getByRole("button", { name: "Close chats" });
-    await waitFor(() => expect(document.activeElement).toBe(close));
-    expect(stage.hasAttribute("inert")).toBe(true); // Tab cannot reach the covered page
-    // Esc in the search box clears its words first, and leaves the drawer open.
-    const box = within(drawer).getByRole("searchbox", { name: "Search chats" });
-    fireEvent.change(box, { target: { value: "lisbon" } });
-    fireEvent.keyDown(box, { key: "Escape" });
-    expect((box as HTMLInputElement).value).toBe("");
-    expect(screen.getByRole("navigation", { name: "Chats and places" })).toBeTruthy();
-    // Then Esc closes it and the focus goes back to ☰.
-    fireEvent.keyDown(box, { key: "Escape" });
-    expect(screen.queryByRole("navigation", { name: "Chats and places" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(menu));
-    expect(stage.hasAttribute("inert")).toBe(false);
-  });
-
-  it("Esc in a chat's menu, rename or delete question ends that, not the drawer, from any of its buttons", async () => {
-    wide(false);
-    render(<App client={client({ conversations: vi.fn(async () => chats) })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
-    const drawer = await screen.findByRole("navigation", { name: "Chats and places" });
+    const drawer = await walk.openProjects();
     const more = await within(drawer).findByRole("button", { name: "More for Trip to Lisbon" });
-    const open = () => screen.queryByRole("navigation", { name: "Chats and places" });
+    const open = () => screen.queryByRole("region", { name: "Projects" });
 
     fireEvent.click(more);
     fireEvent.keyDown(within(drawer).getByRole("menuitem", { name: "Rename" }), { key: "Escape" });
@@ -3134,46 +2895,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     fireEvent.keyDown(within(confirm).getByRole("button", { name: "Delete" }), { key: "Escape" });
     expect(within(drawer).queryByRole("group", { name: "Delete Trip to Lisbon?" })).toBeNull();
     expect(open()).toBeTruthy();
-
-    // With nothing open in the row, Esc closes the drawer as before.
-    fireEvent.keyDown(within(drawer).getByRole("button", { name: "More for Trip to Lisbon" }), {
-      key: "Escape",
-    });
-    expect(open()).toBeNull();
   });
-
-  it("groups chats by day and month in the user's own calendar", () => {
-    const now = new Date(2026, 11, 14, 9, 0); // local time: 09:00 on Dec 14
-    const chat = (id: string, when: Date) => ({
-      id,
-      title: id,
-      brain: null,
-      created_at: when.toISOString(),
-      last_active: when.toISOString(),
-      messages: 2,
-    });
-    const groups = groupChats(
-      [
-        chat("this morning", new Date(2026, 11, 14, 0, 5)),
-        chat("last night", new Date(2026, 11, 13, 23, 50)),
-        chat("monday", new Date(2026, 11, 8, 12, 0)),
-        chat("two weeks", new Date(2026, 10, 30, 12, 0)),
-        chat("october", new Date(2026, 9, 2, 12, 0)),
-        chat("october too", new Date(2026, 9, 1, 12, 0)),
-        chat("last year", new Date(2025, 11, 20, 12, 0)),
-      ],
-      now,
-    );
-    expect(groups.map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([
-      ["Today", ["this morning"]],
-      ["Yesterday", ["last night"]],
-      ["Previous 7 days", ["monday"]],
-      ["Previous 30 days", ["two weeks"]],
-      ["October", ["october", "october too"]],
-      ["December 2025", ["last year"]],
-    ]);
-  });
-
   it("shows more chats on request, so the whole history is reachable", async () => {
     wide(true);
     const many = Array.from({ length: CHATS_PAGE }, (_, i) => ({
@@ -3200,7 +2922,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
           ],
     );
     render(<App client={client({ conversations })} />);
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     await within(rail).findByRole("button", { name: "Chat 0" });
     expect(within(rail).queryByRole("button", { name: "Old chat" })).toBeNull();
     fireEvent.click(within(rail).getByRole("button", { name: "Show more chats" }));
@@ -3225,7 +2947,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       Array.from({ length: limit ?? CHATS_PAGE }, (_, i) => row(i)),
     );
     render(<App client={client({ conversations })} />);
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     await within(rail).findByRole("button", { name: "Chat 0" });
     expect(within(rail).queryByText("Older chats: search finds them.")).toBeNull();
     for (let n = CHATS_PAGE; n < CHATS_MOST; n += CHATS_PAGE) {
@@ -3245,7 +2967,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     render(
       <App client={client({ conversations: vi.fn(async () => chats), searchConversations })} />,
     );
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     const box = within(rail).getByRole("searchbox", { name: "Search chats" });
     expect((box as HTMLInputElement).maxLength).toBe(SEARCH_MOST);
     fireEvent.change(box, { target: { value: "ferry" } });
@@ -3278,12 +3000,13 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
       kept = true;
     });
     render(<App client={client({ conversations, createConversation, keepConversation })} />);
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     await within(rail).findByRole("button", { name: "Trip to Lisbon" });
-    fireEvent.click(await place("Temporary chat"));
+    await walk.startTemporary();
     fireEvent.click(await screen.findByRole("button", { name: "Keep this chat" }));
     await waitFor(() => expect(keepConversation).toHaveBeenCalledWith("t1"));
-    expect(await within(rail).findByRole("button", { name: "Gift ideas" })).toBeTruthy();
+    const list = await walk.openProjects();
+    expect(await within(list).findByRole("button", { name: "Gift ideas" })).toBeTruthy();
   });
 
   it("renames a chat, makes it the main chat, and deletes it from the rail", async () => {
@@ -3310,7 +3033,7 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
         })}
       />,
     );
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     const more = async () =>
       fireEvent.click(
         await within(rail).findByRole("button", { name: /^More for Trip|^More for Porto/ }),
@@ -3366,19 +3089,20 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
         })}
       />,
     );
-    const rail = await screen.findByRole("navigation", { name: "Chats and places" });
+    const rail = await walk.openProjects();
     fireEvent.click(await within(rail).findByRole("button", { name: "Trip to Lisbon" }));
     await waitFor(() => expect(conversation).toHaveBeenCalledWith("c-trip"));
-    const menu = () => within(rail).getByRole("button", { name: "More for Trip to Lisbon" });
+    const list = await walk.openProjects();
+    const menu = () => within(list).getByRole("button", { name: "More for Trip to Lisbon" });
     fireEvent.click(menu());
-    fireEvent.click(within(rail).getByRole("menuitem", { name: "Delete" }));
-    fireEvent.click(within(rail).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(list).getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Cancel" }));
     expect(deleteConversation).not.toHaveBeenCalled();
     fireEvent.click(menu());
-    fireEvent.click(within(rail).getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(list).getByRole("menuitem", { name: "Delete" }));
     const before = createConversation.mock.calls.length;
     fireEvent.click(
-      within(within(rail).getByRole("group", { name: "Delete Trip to Lisbon?" })).getByRole(
+      within(within(list).getByRole("group", { name: "Delete Trip to Lisbon?" })).getByRole(
         "button",
         { name: "Delete" },
       ),
@@ -3391,12 +3115,13 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     wide(true);
     render(<App client={client()} />);
     expect(await screen.findByLabelText("Message")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Fork this chat" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Export this chat" })).toBeNull();
+    const menu = await walk.openMenu();
+    expect(within(menu).queryByRole("button", { name: "Fork this chat" })).toBeNull();
+    expect(within(menu).queryByRole("button", { name: "Export this chat" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByRole("button", { name: "Fork this chat" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Export this chat" })).toBeTruthy();
+    expect(await within(menu).findByRole("button", { name: "Fork this chat" })).toBeTruthy();
+    expect(within(menu).getByRole("button", { name: "Export this chat" })).toBeTruthy();
   });
 
   it("names chats short enough for the rail", () => {
@@ -3506,10 +3231,9 @@ describe("Running now (R2-06)", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't stop it");
   });
 
-  it("opens from Running now in the places, on narrow windows too", async () => {
+  it("shows as a card on Home, on narrow windows too", async () => {
     render(<App client={busy()} />);
-    fireEvent.click(await place("Running now"));
-    expect(await screen.findByRole("dialog", { name: "Running now" })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Stop Compare kettles" })).toBeTruthy();
+    const card = await walk.homeCard("Running now");
+    expect(await within(card).findByRole("button", { name: "Stop Compare kettles" })).toBeTruthy();
   });
 });

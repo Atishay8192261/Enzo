@@ -3,7 +3,7 @@ import type { Persona } from "@enzo/sdk";
 import { useCallback, useEffect, useState } from "react";
 
 /**
- * Persona (ADR 0081), in the Look panel: the name the user calls Enzo and its character, a
+ * Persona (ADR 0081), in Settings → Enzo: the name the user calls Enzo and its character, a
  * preset or their own words. Used from the next message; it never turns off approvals.
  */
 export function PersonaPanel({
@@ -11,8 +11,8 @@ export function PersonaPanel({
   onChange,
 }: {
   client: PersonaClient;
-  /** The saved persona, so the top bar shows the new name. */
-  onChange: (persona: Persona) => void;
+  /** The saved persona. */
+  onChange?: (persona: Persona) => void;
 }) {
   const [persona, setPersona] = useState<Persona | null>(null);
   const [name, setName] = useState("");
@@ -58,7 +58,7 @@ export function PersonaPanel({
       const saved = await run();
       setPersona(saved);
       draft(saved);
-      onChange(saved);
+      onChange?.(saved);
       setDone(said);
       return true;
     } catch (e: unknown) {

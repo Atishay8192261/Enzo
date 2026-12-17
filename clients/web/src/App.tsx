@@ -14,7 +14,6 @@ import {
   canSeeImages,
   chooseFile,
   computerSign,
-  DEFAULT_NAME,
   DOCUMENT_EXTENSIONS,
   editReferences,
   type FeedClient,
@@ -31,12 +30,12 @@ import {
   type LoginsClient,
   type MediaClient,
   type MemoryClient,
-  mood,
   type PersonaClient,
   type PlaybooksClient,
   type ProjectsClient,
   type QuietClient,
   queuedText,
+  type RunningClient,
   reasonOf,
   type SpendingClient,
   STEP_MARK,
@@ -53,7 +52,6 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -63,45 +61,37 @@ import { createPortal } from "react-dom";
 import { About } from "./About.tsx";
 import { Accounts } from "./Accounts.tsx";
 import { AppearancePanel, useAppearance } from "./Appearance.tsx";
-import { ApprovalCard, SessionApprovals } from "./Approval.tsx";
+import { ApprovalCard } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
+import { ChatMenu } from "./ChatMenu.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
-import { Face } from "./Face.tsx";
-import { Feed } from "./Feed.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
-import { Goals } from "./Goals.tsx";
-import { dateLine, FrontPage, type HomeClient } from "./Home.tsx";
-import { Ideas } from "./Ideas.tsx";
+import type { HomeClient } from "./Home.tsx";
 import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
-import { Library } from "./Library.tsx";
 import { Logins } from "./Logins.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { PersonaPanel } from "./PersonaPanel.tsx";
 import { Phone } from "./Phone.tsx";
+import { HomeCards, ProjectsPage } from "./Places.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
-import { RunningNow } from "./Running.tsx";
-import { Settings, type SettingsTab } from "./Settings.tsx";
+import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
+import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
 import { Sky } from "./Sky.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
-import { takeHandoff, UpdateBanner, type UpdateClient } from "./Update.tsx";
+import { takeHandoff, UpdateCard, type UpdateClient, useUpdate } from "./Update.tsx";
 import { Used } from "./Used.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
 import {
-  Board,
-  type BoardClient,
   CHATS_MOST,
   CHATS_PAGE,
   type ChatActions,
-  chatName,
-  type Place,
-  Rail,
   useChats,
   useMedia,
   useWide,
@@ -169,18 +159,8 @@ type DraftText = Pick<Draft, "text" | "chosen">;
 const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
 type Change<T> = T | ((before: T) => T);
 
-/** The side panels over the chat. */
-type Panel = "settings" | "library" | "goals" | "feed" | "ideas" | "running" | "fork" | "look";
-const PANEL_LABEL: Record<Panel, string> = {
-  settings: "Settings",
-  look: "Appearance",
-  feed: "Feed",
-  library: "Library",
-  goals: "Goals",
-  ideas: "Ideas",
-  running: "Running now",
-  fork: "Fork",
-};
+/** What can open over the app: Settings, a page of its own, and the small Fork dialog. */
+type Panel = "settings" | "fork";
 
 /** Waits before opening the live event stream again. */
 const FEED_RETRY_MS = 5000;
@@ -201,6 +181,7 @@ export function App({
 }: {
   client: ChatClient &
     ApprovalsClient &
+    RunningClient &
     AccountsClient &
     ImagesClient &
     FilesClient &
@@ -232,7 +213,6 @@ export function App({
       | "pinConversation"
     > &
     HomeClient &
-    BoardClient &
     VoiceClient &
     UpdateClient;
 }) {
@@ -333,10 +313,41 @@ export function App({
     if (here && !blank) setTrail((left) => [...left, here]);
     void open();
   };
+  // Where the URL hash says the app is: Home, Chat (the main chat) or Projects (every other
+  // chat, and one chat's thread). Back and Forward walk through them. A place the app opened
+  // itself is claimed, so only a hash it did not set (Back, Forward, a typed address) is read.
+  const [hash, navigate] = useHash();
+  const claimed = useRef<string | null>(null);
+  const go = (to: string) => {
+    claimed.current = to;
+    navigate(to);
+  };
+  const [homeOpen, setHomeOpen] = useState(true);
+  const wide = useWide();
+  const asked = parseHash(hash);
+  // Wide windows show Home as a column beside Chat, so "home" there is Chat with the column open.
+  const where = wide && asked.place === "home" ? { place: "chat" as const, id: null } : asked;
+  /** The place a chat is in: the main chat is Chat, every other one a project. */
+  const placeOf = (id: string, main = chats.find((c) => c.id === id)?.pinned) =>
+    main ? "chat" : hashOf("projects", id);
+  // The chat on screen is shown in Chat, or as a project's thread. Home has its composer too on a
+  // narrow window: a message sent there shows where it goes.
+  const inChat = where.place === "chat" || (where.place === "projects" && where.id !== null);
+  const onHomePage = !wide && where.place === "home";
+  // A new chat of any kind opens as a project, with the cursor in its message box.
+  const startChat = async (temporary: boolean) => {
+    if (here && !blank) setTrail((left) => [...left, here]);
+    const id = await newChat({ temporary });
+    if (id === null) return;
+    go(id ? hashOf("projects", id) : "chat");
+    setTypeNext((n) => n + 1);
+  };
   // The main chat is never kept for a new one, blank or not: the message would start it instead.
   const startNew = () => {
-    if (blank && !state.temporary && !state.pinned) setTypeNext((n) => n + 1);
-    else leave(newChat);
+    if (blank && !state.temporary && !state.pinned) {
+      go(here ? hashOf("projects", here) : "chat");
+      setTypeNext((n) => n + 1);
+    } else void startChat(false);
   };
   const back = () => {
     const previous = behind.at(-1);
@@ -360,29 +371,15 @@ export function App({
   const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [mode, sky, setMode] = useAppearance();
-  // The name the user gave Enzo (ADR 0081): the top bar and the rail use it.
-  const [name, setName] = useState(DEFAULT_NAME);
-  useEffect(() => {
-    if (state.online)
-      client.persona().then(
-        (p) => setName(p.name),
-        () => {},
-      );
-  }, [client, state.online]);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("Accounts");
-  /** Settings on the tab last used, or on a given one ("Connect an account" opens Accounts). */
-  const openSettings = (tab?: SettingsTab) => {
-    if (tab) setSettingsTab(tab);
+  const update = useUpdate(client, { leaving: () => ({ chat: here || null, text }) });
+  const [section, setSection] = useState<SettingsSection | null>(null);
+  /** Settings on its first page, or on a section ("Connect an account" opens Accounts). */
+  const openSettings = (to?: SettingsSection) => {
+    setSection(to ?? null);
     setPanel("settings");
   };
-  // The front page reads its parts again once a panel closes: an idea dismissed or a goal closed
-  // there must not stay on the desk. Counted during render, so it holds however the panel closed.
-  const [shown, setShown] = useState(panel);
+  // The front page shares Home with the ideas: one dismissed there must not stay on the desk.
   const [deskRead, setDeskRead] = useState(0);
-  if (shown !== panel) {
-    setShown(panel);
-    if (panel === null) setDeskRead((n) => n + 1);
-  }
   const [unread, setUnread] = useState(0);
   const countFeed = useCallback(() => {
     client.feed().then(
@@ -419,11 +416,9 @@ export function App({
   const stage = useRef<HTMLDivElement>(null);
   const followReply = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
-  // Wide windows get the Workbench (ADR 0067 #11): chats on the left, the board on the right.
-  const wide = useWide();
   // On a phone the message box is narrow: a long hint would wrap and make the box taller.
   const roomy = useMedia(ROOMY);
-  // The chat list: more on request, read again after each change made from it.
+  // The list of projects: more on request, read again after each change made from it.
   const [listed, setListed] = useState(CHATS_PAGE);
   const [changed, setChanged] = useState(0);
   // A kept temporary chat joins the list: its keep is part of what the list depends on.
@@ -432,33 +427,6 @@ export function App({
     `${here} ${state.status} ${state.temporary} ${unread} ${changed}`,
     listed,
   );
-  // Narrow windows keep the chats and places in a drawer. It is modal: it takes the focus,
-  // the page behind it is inert, and closing it gives the focus back to ☰.
-  const [drawer, setDrawer] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const drawerClose = useRef<HTMLButtonElement>(null);
-  // ☰ sits in the inert page until the drawer is gone: the focus goes back after the render.
-  const refocus = useRef(false);
-  const closeDrawer = () => {
-    refocus.current = true;
-    setDrawer(false);
-  };
-  const modal = drawer && !wide;
-  useEffect(() => {
-    if (!modal) {
-      if (refocus.current) menuButton.current?.focus();
-      refocus.current = false;
-      return;
-    }
-    drawerClose.current?.focus();
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      refocus.current = true;
-      setDrawer(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [modal]);
   const relist = () => setChanged((n) => n + 1);
   const actions: ChatActions = {
     onRename: async (id, title) => {
@@ -478,28 +446,48 @@ export function App({
       if (id === here) await newChat();
     },
   };
-  /** Closes the drawer, then does what was picked in it. */
-  const picked =
-    <A extends unknown[]>(act: (...args: A) => void) =>
-    (...args: A) => {
-      setDrawer(false);
-      act(...args);
-    };
-  const places: Place[] = [
-    {
-      key: "feed",
-      label: "Feed",
-      count: unread > 0 ? `${unread} new` : undefined,
-      onClick: picked(() => setPanel("feed")),
-    },
-    { key: "library", label: "Library", onClick: picked(() => setPanel("library")) },
-    { key: "ideas", label: "Ideas", onClick: picked(() => setPanel("ideas")) },
-    { key: "goals", label: "Goals", onClick: picked(() => setPanel("goals")) },
-    { key: "running", label: "Running now", onClick: picked(() => setPanel("running")) },
-    { key: "look", label: "Look", onClick: picked(() => setPanel("look")) },
-    { key: "settings", label: "Settings", onClick: picked(() => openSettings()) },
-  ];
   const openMain = () => leave(async () => openChat(await client.mainChat()));
+  /** A tab of the capsule. Chat is the main chat: from anywhere else it opens it. */
+  const goPlace = (place: PlaceName) => {
+    if (place === "chat" && where.place !== "chat") {
+      go("chat");
+      if (!state.pinned) openMain();
+    } else go(place);
+  };
+  /** A chat opened from Projects, a search or Home: Chat if it is the main one, else its thread. */
+  const openThread = (id: string, reread = false) => {
+    go(placeOf(id));
+    if (id !== here) leave(() => openChat(id));
+    else if (reread) void openChat(id); // what arrived since shows, with no step back
+  };
+  // Back, Forward and a typed address: the chat the hash names opens, once the first one has.
+  const ready = state.status !== "connecting" && state.status !== "offline";
+  const firstRead = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new hash is read, not each render
+  useEffect(() => {
+    if (!ready || claimed.current === hash) return;
+    claimed.current = hash;
+    const first = firstRead.current;
+    firstRead.current = false;
+    if (first && hash === "") return; // no place asked for: the chat last open
+    if (asked.place === "projects" && asked.id && asked.id !== here) void openChat(asked.id);
+    else if (asked.place === "chat" && !state.pinned)
+      void client.mainChat().then((id) => openChat(id));
+  }, [hash, ready]);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const showSearch = () => {
+    go("projects");
+    setSearchFocus((n) => n + 1);
+  };
+  /** What a card on Home that waits for the user opens: the chat, scrolled to its card. */
+  const showWaiting = () => {
+    if (where.place === "home") go(placeOf(here));
+    setTimeout(
+      () =>
+        document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" }),
+      0,
+    );
+  };
   // Stable, so the search box searches again only when its words change.
   const searchChats = useCallback((q: string) => client.searchConversations(q), [client]);
   const busy = state.status !== "ready";
@@ -548,6 +536,7 @@ export function App({
     const waits = state.status === "streaming";
     if ((!value && images.length === 0 && files.length === 0) || (busy && !waits) || uploading)
       return;
+    if (onHomePage) go(placeOf(here)); // sent from Home: the chat it goes to shows
     setText("");
     for (const a of attached) if (a.preview) URL.revokeObjectURL(a.preview);
     setAttached([]);
@@ -814,590 +803,526 @@ export function App({
     </li>
   );
 
+  const cards = (
+    <HomeCards
+      client={client}
+      chat={state.conversationId}
+      waiting={state.approvals.length}
+      version={state.items}
+      desk={deskRead}
+      unread={unread}
+      onSeen={setUnread}
+      onOpenChat={(id) => openThread(id, true)}
+      onWrite={write}
+      onStartIdea={async (idea) => {
+        // A new chat with the idea in the message box, to read, change and send.
+        const id = await newChat();
+        if (id === null) return false; // the idea stays open, to try again
+        if (here && !blank) setTrail((left) => [...left, here]);
+        go(id ? hashOf("projects", id) : "chat");
+        setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
+        setTypeNext((n) => n + 1);
+        return true;
+      }}
+      onIdeasChange={() => setDeskRead((n) => n + 1)}
+      onShowWaiting={showWaiting}
+    />
+  );
+  /** What each part of Settings holds, one glass group per part. */
+  const sectionParts = (to: SettingsSection): ReactNode[] =>
+    ({
+      Accounts: [<Accounts key="a" client={client} onChange={() => void refreshBrains()} />],
+      Connections: [<Connectors key="c" client={client} />, <Logins key="l" client={client} />],
+      Phone: [<Phone key="p" client={client} />],
+      Enzo: [<PersonaPanel key="e" client={client} />],
+      "About you": [<About key="a" client={client} />],
+      Memories: [
+        <SensitiveTopics key="s" client={client} />,
+        <RememberedList key="r" client={client} />,
+        <ImportMemories key="i" client={client} />,
+      ],
+      "Quiet hours": [<Quiet key="q" client={client} />],
+      Spending: [<Spending key="s" client={client} />],
+      "Images and videos": [<Media key="m" client={client} />],
+      "Code projects": [<Projects key="p" client={client} />],
+      Playbooks: [<Playbooks key="p" client={client} />],
+      Appearance: [<AppearancePanel key="a" value={mode} onChange={setMode} />],
+      "About Enzo": [
+        <AboutEnzo
+          key="a"
+          version={update.found?.current ?? null}
+          card={<UpdateCard update={update} />}
+          upToDate={!update.pending}
+        />,
+      ],
+    })[to];
   return (
-    // An open side panel is modal: it sits outside the app (a portal), and the app is inert.
-    <div className={wide ? "app workspace workbench" : "app workspace"} inert={panel !== null}>
+    // An open Settings or Fork is modal: it sits outside the app (a portal), and the app is inert.
+    <div
+      className={[
+        "app",
+        "shell",
+        "workspace",
+        wide && "is-wide",
+        wide && homeOpen && "home-open",
+        panel === "settings" && "covered",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      inert={panel !== null}
+    >
       <Sky look={sky} />
-      <UpdateBanner client={client} leaving={() => ({ chat: here || null, text })} />
-      {(wide || drawer) && (
-        <>
-          {!wide && (
-            <button
-              type="button"
-              className="drawer-backdrop"
-              aria-label="Close chats"
-              tabIndex={-1}
-              onClick={closeDrawer}
-            />
-          )}
-          <Rail
-            className={wide ? undefined : "drawer"}
+      <Controls
+        wide={wide}
+        where={where}
+        homeOpen={homeOpen}
+        news={unread}
+        update={update.pending}
+        initials="E"
+        onHome={() => setHomeOpen((on) => !on)}
+        onPlace={goPlace}
+        onProjects={() => go("projects")}
+        onSearch={showSearch}
+        onSettings={() => openSettings()}
+      />
+      {wide && homeOpen && (
+        <aside className="home-col" aria-label="Home">
+          {cards}
+        </aside>
+      )}
+      {wide && !homeOpen && where.place !== "projects" && <Clock />}
+      {onHomePage && (
+        <section className="page" aria-label="Home">
+          {cards}
+        </section>
+      )}
+      {where.place === "projects" && where.id === null && (
+        <div className="page">
+          <ProjectsPage
             chats={chats}
             here={here}
             temporary={state.temporary}
             busy={busy}
-            places={places}
             more={chats.length >= listed && listed < CHATS_MOST}
             capped={chats.length >= CHATS_MOST}
             onMore={() => setListed((n) => n + CHATS_PAGE)}
-            onOpen={picked((id: string) => id !== here && leave(() => openChat(id)))}
-            onNew={picked(startNew)}
-            onTemporary={picked(() => leave(() => newChat({ temporary: true })))}
-            onMain={picked(openMain)}
+            onOpen={(id) => openThread(id)}
+            onNew={startNew}
+            onTemporary={() =>
+              state.temporary ? go(hashOf("projects", here)) : void startChat(true)
+            }
             actions={actions}
             search={searchChats}
-          >
-            <div className="brand">
-              <img className="logo" src="/enzo.svg" alt="" />
-              <h1>{name}</h1>
-              {!wide && (
-                <button
-                  type="button"
-                  ref={drawerClose}
-                  className="ghost drawer-close"
-                  aria-label="Close chats"
-                  onClick={closeDrawer}
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          </Rail>
-        </>
+            searchFocus={searchFocus}
+          />
+        </div>
       )}
-      <div ref={stage} className="stage" inert={modal}>
-        <header className="topbar">
-          {wide ? (
-            <div className="who">
-              <Face mood={mood(state)} name={name} />
-              <h2 className="chat-title">
-                {chatName(
-                  chats.find((c) => c.id === here),
-                  state.temporary,
-                  state.items.find((item) => item.role === "user")?.text,
-                )}
-              </h2>
-            </div>
-          ) : (
-            <div className="brand">
-              <button
-                type="button"
-                ref={menuButton}
-                className="ghost menu-button"
-                aria-label="Chats"
-                aria-expanded={drawer}
-                onClick={() => setDrawer(true)}
-              >
-                ☰
-                {unread > 0 && (
-                  <span className="badge" aria-hidden="true">
-                    {unread}
-                  </span>
-                )}
-              </button>
-              <img className="logo" src="/enzo.svg" alt="" />
-              <h1>{name}</h1>
-              <Face mood={mood(state)} name={name} />
-            </div>
-          )}
-          <div className="actions">
-            {behind.length > 0 && (
-              <button
-                type="button"
-                className="ghost"
-                disabled={busy}
-                onClick={back}
-                aria-label="Back to the previous chat"
-              >
-                <span className="wide">← Back</span>
-                <span className="narrow" aria-hidden="true">
-                  ←
-                </span>
-              </button>
-            )}
-            <ModelPicker
-              brains={state.brains}
-              value={state.brain}
-              disabled={busy}
-              onChange={(choice) => void chooseBrain(choice)}
-            />
-            {state.context && <ContextMeter use={state.context} />}
-            {here && !empty && (
-              <button
-                type="button"
-                className="ghost"
-                disabled={busy}
-                onClick={() => setPanel("fork")}
-                aria-label="Fork this chat"
-              >
-                <span className="wide">Fork</span>
-                <span className="narrow" aria-hidden="true">
-                  ⑂
-                </span>
-              </button>
-            )}
-            {here && !empty && (
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => void exportChat()}
-                aria-label="Export this chat"
-              >
-                <span className="wide">Export</span>
-                <span className="narrow" aria-hidden="true">
-                  ⇩
-                </span>
-              </button>
-            )}
-            {!wide && (
-              <button type="button" className="ghost" disabled={busy} onClick={startNew}>
-                New chat
-              </button>
-            )}
-          </div>
-        </header>
+      {panel === "settings" && (
+        <SidePanel label="Settings" key="settings" onClose={() => setPanel(null)} page>
+          <Settings
+            section={section}
+            onSection={setSection}
+            version={update.found?.current ?? null}
+            update={<UpdateCard update={update} />}
+            content={sectionParts}
+          />
+        </SidePanel>
+      )}
+      {panel === "fork" && here && (
+        <SidePanel label="Fork" key="fork" onClose={() => setPanel(null)}>
+          <Fork
+            client={client}
+            chat={here}
+            onForked={(id) => {
+              setPanel(null);
+              leave(() => openChat(id));
+              go(hashOf("projects", id));
+            }}
+          />
+        </SidePanel>
+      )}
 
-        {panel && (
-          <SidePanel
-            label={PANEL_LABEL[panel]}
-            key={panel}
-            onClose={() => setPanel(null)}
-            fallback={menuButton}
-          >
-            {panel === "look" && (
-              <>
-                <AppearancePanel value={mode} onChange={setMode} />
-                <PersonaPanel client={client} onChange={(p) => setName(p.name)} />
-              </>
-            )}
-            {panel === "settings" && (
-              <Settings
-                tab={settingsTab}
-                onTab={setSettingsTab}
-                section={(tab) =>
-                  ({
-                    Accounts: <Accounts client={client} onChange={() => void refreshBrains()} />,
-                    "About you": <About client={client} />,
-                    Connectors: <Connectors client={client} />,
-                    Memories: (
-                      <>
-                        <SensitiveTopics client={client} />
-                        <RememberedList client={client} />
-                        <ImportMemories client={client} />
-                      </>
-                    ),
-                    Spending: <Spending client={client} />,
-                    "Quiet hours": <Quiet client={client} />,
-                    Phone: <Phone client={client} />,
-                    Logins: <Logins client={client} />,
-                    "Images and videos": <Media client={client} />,
-                    "Code projects": <Projects client={client} />,
-                    Playbooks: <Playbooks client={client} />,
-                  })[tab]
-                }
-              />
-            )}
-            {panel === "feed" && (
-              <Feed
-                client={client}
-                onSeen={setUnread}
-                onOpen={(id) => {
-                  setPanel(null);
-                  // The chat already open is read again (what arrived since shows), with no step back.
-                  if (id === here) void openChat(id);
-                  else leave(() => openChat(id));
-                }}
-              />
-            )}
-            {panel === "fork" && here && (
-              <Fork
-                client={client}
-                chat={here}
-                onForked={(id) => {
-                  setPanel(null);
-                  leave(() => openChat(id));
-                }}
-              />
-            )}
-            {panel === "library" && <Library client={client} />}
-            {panel === "goals" && <Goals client={client} />}
-            {panel === "running" && <RunningNow client={client} />}
-            {panel === "ideas" && (
-              <Ideas
-                client={client}
-                onStart={async (idea) => {
-                  // A new chat with the idea in the message box, to read, change and send.
-                  const id = await newChat();
-                  if (id === null) return false; // the idea stays open, to try again
-                  if (here && !blank) setTrail((left) => [...left, here]);
-                  setPanel(null);
-                  setDrafts((all) => ({ ...all, [id]: { ...BLANK, text: idea } }));
-                  setTypeNext((n) => n + 1);
-                  return true;
-                }}
-              />
-            )}
-          </SidePanel>
-        )}
-
-        <main className="conversation">
-          {state.status === "connecting" && (
-            <p className="center muted" role="status">
-              Connecting…
-            </p>
-          )}
-          {state.status === "offline" && (
-            <p className="banner error" role="alert">
-              Gateway unreachable: {state.error}
-            </p>
-          )}
-
-          {empty && state.status !== "offline" && state.status !== "connecting" && (
-            <section className="welcome" aria-label="Welcome">
-              <header className="welcome-header">
-                <div>
-                  <p className="dateline">{dateLine()}</p>
-                  <h2>Workspace</h2>
-                </div>
-                <img className="hero-mark" src="/enzo.svg" alt="" />
-              </header>
-              {nothingConnected ? (
-                <div className="connect-card">
-                  <p>Connect a model account to start. Your ChatGPT plan works, no key needed.</p>
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => openSettings("Accounts")}
-                  >
-                    Connect an account
-                  </button>
-                </div>
-              ) : (
-                <ul className="suggestions">
-                  {SUGGESTIONS.map((s) => (
-                    <li key={s.label}>
-                      <button type="button" onClick={() => suggest(s.fill)}>
-                        {s.label}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {!nothingConnected && (
+      {(inChat || onHomePage) && (
+        <div className="stage">
+          {inChat && (
+            <ChatMenu>
+              {(close) => (
                 <>
-                  <nav className="workspace-shortcuts" aria-label="Workspace shortcuts">
-                    <button type="button" onClick={() => openSettings("Code projects")}>
-                      Open projects <span aria-hidden="true">↗</span>
-                    </button>
-                    <button type="button" onClick={() => setPanel("running")}>
-                      Running tasks <span aria-hidden="true">↗</span>
-                    </button>
-                    <button type="button" onClick={() => setPanel("feed")}>
-                      Activity feed <span aria-hidden="true">↗</span>
-                    </button>
-                  </nav>
-                  <FrontPage
-                    client={client}
-                    fresh={deskRead}
-                    onOpenChat={(id) => leave(() => openChat(id))}
-                    onWrite={write}
+                  <ModelPicker
+                    brains={state.brains}
+                    value={state.brain}
+                    disabled={busy}
+                    onChange={(choice) => void chooseBrain(choice)}
                   />
+                  {state.context && <ContextMeter use={state.context} />}
+                  {behind.length > 0 && (
+                    <button
+                      type="button"
+                      className="item"
+                      disabled={busy}
+                      onClick={() => {
+                        close();
+                        back();
+                      }}
+                      aria-label="Back to the previous chat"
+                    >
+                      Back
+                    </button>
+                  )}
+                  {here && !empty && (
+                    <button
+                      type="button"
+                      className="item"
+                      disabled={busy}
+                      onClick={() => {
+                        close();
+                        setPanel("fork");
+                      }}
+                      aria-label="Fork this chat"
+                    >
+                      Fork
+                    </button>
+                  )}
+                  {here && !empty && (
+                    <button
+                      type="button"
+                      className="item"
+                      onClick={() => {
+                        close();
+                        void exportChat();
+                      }}
+                      aria-label="Export this chat"
+                    >
+                      Export
+                    </button>
+                  )}
                 </>
               )}
-            </section>
+            </ChatMenu>
           )}
 
-          <ol className="items" aria-label="Conversation">
-            {chatRows(state.items).map((row) =>
-              "item" in row ? (
-                renderItem(row.item, row.at)
-              ) : (
-                <li className="activity-run" key={`${here}-activity-${row.at}`}>
-                  <details>
-                    <summary>{row.steps.length} completed steps</summary>
-                    <ol>{row.steps.map(({ item, at }) => renderItem(item, at))}</ol>
-                  </details>
-                </li>
-              ),
-            )}
-            {state.draft && (
-              <li className="assistant draft">
-                <img className="avatar" src="/enzo.svg" alt="" />
-                <div className="body">
-                  <Markdown text={state.draft} />
-                </div>
-              </li>
-            )}
-            {state.status === "streaming" && !state.draft && state.working === 0 && (
-              <li className="notice working" aria-hidden="true">
-                <span className="dots" />
-              </li>
-            )}
-          </ol>
+          <div ref={stage} className="thread">
+            {inChat && (
+              <main className="conversation">
+                {state.status === "connecting" && (
+                  <p className="center muted" role="status">
+                    Connecting…
+                  </p>
+                )}
+                {state.status === "offline" && (
+                  <p className="banner error" role="alert">
+                    Gateway unreachable: {state.error}
+                  </p>
+                )}
 
-          {state.approvals.map((a) => (
-            <ApprovalCard
-              key={a.id}
-              approval={a}
-              busy={deciding.includes(a.id)}
-              onDecide={(yes, session) => void decide(a.id, yes, session)}
-            />
-          ))}
-          {!wide && (
-            <SessionApprovals client={client} chat={state.conversationId} version={state.items} />
-          )}
+                {empty && state.status !== "offline" && state.status !== "connecting" && (
+                  <section className="welcome" aria-label="Welcome">
+                    {nothingConnected ? (
+                      <div className="connect-card">
+                        <p>
+                          Connect a model account to start. Your ChatGPT plan works, no key needed.
+                        </p>
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => openSettings("Accounts")}
+                        >
+                          Connect an account
+                        </button>
+                      </div>
+                    ) : (
+                      <ul className="suggestions">
+                        {SUGGESTIONS.map((s) => (
+                          <li key={s.label}>
+                            <button type="button" onClick={() => suggest(s.fill)}>
+                              {s.label}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
 
-          {state.error && state.status !== "offline" && (
-            <p className="banner error" role="alert">
-              {state.error}
-            </p>
-          )}
-          <div ref={end} className="end" />
-        </main>
-
-        <footer className="dock">
-          {showLatest && !empty && (
-            <button type="button" className="jump-latest" onClick={jumpToLatest}>
-              <span aria-hidden="true">↓</span> Latest
-            </button>
-          )}
-          {/* The signs ride with the composer, so they stay on screen while the chat scrolls. */}
-          {exported?.chat === here && (
-            <p
-              className={exported.ok ? "banner" : "banner error"}
-              role={exported.ok ? "status" : "alert"}
-            >
-              {exported.text}
-            </p>
-          )}
-          {state.temporary && (
-            // For as long as a temporary chat is open (ADR 0065): what it means, and the way out.
-            <p className="banner" role="status">
-              {TEMPORARY_SIGN}
-              <button type="button" className="link" onClick={() => void keep()}>
-                Keep this chat
-              </button>
-            </p>
-          )}
-          {state.browser && (
-            // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
-            <p className="banner browser" role="status">
-              {browserSign(state.browser)}
-              <button type="button" className="link" onClick={() => void stop()}>
-                Stop
-              </button>
-            </p>
-          )}
-          {state.computer && (
-            // While Enzo uses the computer for this chat (ADR 0035): which app, and how to stop it.
-            <p className="banner browser" role="status">
-              {computerSign(state.computer)}
-              <button type="button" className="link" onClick={() => void stop()}>
-                Stop
-              </button>
-            </p>
-          )}
-          {attached.length > 0 && (
-            <ul className="attachments" aria-label="Images to send">
-              {attached.map((a) => (
-                <li key={a.key} className={a.image ? "" : "uploading"}>
-                  {a.preview ? (
-                    <img src={a.preview} alt={a.name || "image"} />
-                  ) : (
-                    <span>{a.name || "Image"}</span>
+                <ol className="items" aria-label="Conversation">
+                  {chatRows(state.items).map((row) =>
+                    "item" in row ? (
+                      renderItem(row.item, row.at)
+                    ) : (
+                      <li className="activity-run" key={`${here}-activity-${row.at}`}>
+                        <details>
+                          <summary>{row.steps.length} completed steps</summary>
+                          <ol>{row.steps.map(({ item, at }) => renderItem(item, at))}</ol>
+                        </details>
+                      </li>
+                    ),
                   )}
-                  <button
-                    type="button"
-                    className="remove"
-                    aria-label={`Remove ${a.name || "image"}`}
-                    onClick={() => remove(a.key)}
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {docs.length > 0 && (
-            <ul className="documents" aria-label="Documents to send">
-              {docs.map((d) => (
-                <li key={d.key} className={d.file ? "" : "uploading"}>
-                  <span aria-hidden="true">▤</span> {d.name}
-                  <button
-                    type="button"
-                    className="remove"
-                    aria-label={`Remove ${d.name}`}
-                    onClick={() => setDocs((all) => all.filter((x) => x.key !== d.key))}
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {attached.length > 0 && !canSeeImages(state) && (
-            <p className="banner error image-warning" role="alert">
-              {CANT_SEE}
-            </p>
-          )}
-          {imageError && (
-            <p className="banner error image-warning" role="alert">
-              {imageError}
-            </p>
-          )}
-          {commands.length > 0 && (
-            <ul className="commands" aria-label="Playbooks">
-              {commands.map((p) => (
-                <li key={p.name}>
-                  <button type="button" className="ghost" onClick={() => pickPlaybook(p.name)}>
-                    <strong>/{p.name}</strong> <span>{p.title}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {matches.length > 0 && (
-            <ul className="commands" aria-label="Files">
-              {matches.map((f, i) => (
-                <li key={f.path}>
-                  <button
-                    type="button"
-                    className="ghost"
-                    aria-current={i === fileIndex ? "true" : undefined}
-                    onClick={() => pickFile(f.path)}
-                  >
-                    <strong>@{f.path}</strong> <span>{f.where}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {queued && (
-            <div className="waiting" role="status">
-              <span>
-                Waiting to send: <em>{queuedText(queued)}</em>
-              </span>
-              <span className="actions">
-                <button type="button" className="ghost" onClick={editWaiting}>
-                  Edit
-                </button>
-                <button type="button" className="ghost" onClick={() => void stop()}>
-                  Send now
-                </button>
-              </span>
-            </div>
-          )}
-          <form
-            className="composer"
-            onSubmit={submit}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={onDrop}
-          >
-            <button
-              type="button"
-              className="add-image ghost"
-              aria-label="Add an image or a document"
-              title="Add an image or a document"
-              disabled={state.status === "offline"}
-              onClick={() => picker.current?.click()}
-            >
-              +
-            </button>
-            <input
-              ref={picker}
-              type="file"
-              accept={PICKABLE}
-              multiple
-              hidden
-              aria-label="Image or document file"
-              onChange={(e) => {
-                attach([...(e.target.files ?? [])], "file");
-                e.target.value = "";
-              }}
-            />
-            <VoiceButton
-              client={client}
-              disabled={state.status === "offline"}
-              onText={heard}
-              onError={setImageError}
-              onBusy={setSpeaking}
-            />
-            <textarea
-              ref={composer}
-              aria-label="Message"
-              rows={1}
-              value={text}
-              placeholder={
-                state.status === "streaming"
-                  ? roomy
-                    ? "Enzo is working… a message now waits until it's done"
-                    : "Waits until Enzo is done"
-                  : busy
-                    ? "Enzo is working…"
-                    : roomy
-                      ? "Message Enzo, / for playbooks, @ for files"
-                      : "Message Enzo"
-              }
-              onChange={(e) =>
-                setText(
-                  e.target.value,
-                  e.target.selectionStart,
-                  (e.nativeEvent as InputEvent).inputType,
-                )
-              }
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-              disabled={state.status === "offline"}
-            />
-            {state.status === "streaming" ? (
-              // While Enzo writes, the send button becomes Stop (#46); what arrived stays.
-              <button type="button" className="send" aria-label="Stop" onClick={() => void stop()}>
-                ■
+                  {state.draft && (
+                    <li className="assistant draft">
+                      <img className="avatar" src="/enzo.svg" alt="" />
+                      <div className="body">
+                        <Markdown text={state.draft} />
+                      </div>
+                    </li>
+                  )}
+                  {state.status === "streaming" && !state.draft && state.working === 0 && (
+                    <li className="notice working" aria-hidden="true">
+                      <span className="dots" />
+                    </li>
+                  )}
+                </ol>
+
+                {state.approvals.map((a) => (
+                  <ApprovalCard
+                    key={a.id}
+                    approval={a}
+                    busy={deciding.includes(a.id)}
+                    onDecide={(yes, session) => void decide(a.id, yes, session)}
+                  />
+                ))}
+
+                {state.error && state.status !== "offline" && (
+                  <p className="banner error" role="alert">
+                    {state.error}
+                  </p>
+                )}
+                <div ref={end} className="end" />
+              </main>
+            )}
+          </div>
+
+          <footer className="dock">
+            {showLatest && !empty && (
+              <button type="button" className="jump-latest" onClick={jumpToLatest}>
+                <span aria-hidden="true">↓</span> Latest
               </button>
-            ) : (
-              <button
-                type="submit"
-                className="send"
-                aria-label="Send"
-                disabled={
-                  busy || uploading || (!text.trim() && attached.length === 0 && docs.length === 0)
-                }
+            )}
+            {/* The signs ride with the composer, so they stay on screen while the chat scrolls. */}
+            {exported?.chat === here && (
+              <p
+                className={exported.ok ? "banner" : "banner error"}
+                role={exported.ok ? "status" : "alert"}
               >
-                ↑
+                {exported.text}
+              </p>
+            )}
+            {state.temporary && (
+              // For as long as a temporary chat is open (ADR 0065): what it means, and the way out.
+              <p className="banner" role="status">
+                {TEMPORARY_SIGN}
+                <button type="button" className="link" onClick={() => void keep()}>
+                  Keep this chat
+                </button>
+              </p>
+            )}
+            {state.browser && (
+              // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
+              <p className="banner browser" role="status">
+                {browserSign(state.browser)}
+                <button type="button" className="link" onClick={() => void stop()}>
+                  Stop
+                </button>
+              </p>
+            )}
+            {state.computer && (
+              // While Enzo uses the computer for this chat (ADR 0035): which app, and how to stop it.
+              <p className="banner browser" role="status">
+                {computerSign(state.computer)}
+                <button type="button" className="link" onClick={() => void stop()}>
+                  Stop
+                </button>
+              </p>
+            )}
+            {attached.length > 0 && (
+              <ul className="attachments" aria-label="Images to send">
+                {attached.map((a) => (
+                  <li key={a.key} className={a.image ? "" : "uploading"}>
+                    {a.preview ? (
+                      <img src={a.preview} alt={a.name || "image"} />
+                    ) : (
+                      <span>{a.name || "Image"}</span>
+                    )}
+                    <button
+                      type="button"
+                      className="remove"
+                      aria-label={`Remove ${a.name || "image"}`}
+                      onClick={() => remove(a.key)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {docs.length > 0 && (
+              <ul className="documents" aria-label="Documents to send">
+                {docs.map((d) => (
+                  <li key={d.key} className={d.file ? "" : "uploading"}>
+                    <span aria-hidden="true">▤</span> {d.name}
+                    <button
+                      type="button"
+                      className="remove"
+                      aria-label={`Remove ${d.name}`}
+                      onClick={() => setDocs((all) => all.filter((x) => x.key !== d.key))}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {attached.length > 0 && !canSeeImages(state) && (
+              <p className="banner error image-warning" role="alert">
+                {CANT_SEE}
+              </p>
+            )}
+            {imageError && (
+              <p className="banner error image-warning" role="alert">
+                {imageError}
+              </p>
+            )}
+            {commands.length > 0 && (
+              <ul className="commands" aria-label="Playbooks">
+                {commands.map((p) => (
+                  <li key={p.name}>
+                    <button type="button" className="ghost" onClick={() => pickPlaybook(p.name)}>
+                      <strong>/{p.name}</strong> <span>{p.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {matches.length > 0 && (
+              <ul className="commands" aria-label="Files">
+                {matches.map((f, i) => (
+                  <li key={f.path}>
+                    <button
+                      type="button"
+                      className="ghost"
+                      aria-current={i === fileIndex ? "true" : undefined}
+                      onClick={() => pickFile(f.path)}
+                    >
+                      <strong>@{f.path}</strong> <span>{f.where}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {queued && (
+              <div className="waiting" role="status">
+                <span>
+                  Waiting to send: <em>{queuedText(queued)}</em>
+                </span>
+                <span className="actions">
+                  <button type="button" className="ghost" onClick={editWaiting}>
+                    Edit
+                  </button>
+                  <button type="button" className="ghost" onClick={() => void stop()}>
+                    Send now
+                  </button>
+                </span>
+              </div>
+            )}
+            <form
+              className="composer"
+              onSubmit={submit}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={onDrop}
+            >
+              <button
+                type="button"
+                className="add-image ghost"
+                aria-label="Add an image or a document"
+                title="Add an image or a document"
+                disabled={state.status === "offline"}
+                onClick={() => picker.current?.click()}
+              >
+                +
               </button>
-            )}
-          </form>
-          <small className="meta">
-            {formatCost(state.lastCost, state.lastPlan)}
-            {state.lastPlan && (
-              <>
-                {" · "}
-                <a href={CHATGPT_USAGE_URL} target="_blank" rel="noopener noreferrer">
-                  Manage usage
-                </a>
-              </>
-            )}
-          </small>
-        </footer>
-      </div>
-      {wide && (
-        <Board
-          client={client}
-          chat={state.conversationId}
-          waiting={state.approvals.length}
-          files={[
-            // A file edited again is one row, with what its latest reply said about it.
-            ...new Map(
-              state.items.flatMap((item) => item.files ?? []).map((f) => [f.path, f]),
-            ).values(),
-          ]}
-          version={state.items}
-          onShowWaiting={() =>
-            document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" })
-          }
-          onOpenChat={(id) => leave(() => openChat(id))}
-          working={busy}
-        />
+              <input
+                ref={picker}
+                type="file"
+                accept={PICKABLE}
+                multiple
+                hidden
+                aria-label="Image or document file"
+                onChange={(e) => {
+                  attach([...(e.target.files ?? [])], "file");
+                  e.target.value = "";
+                }}
+              />
+              <VoiceButton
+                client={client}
+                disabled={state.status === "offline"}
+                onText={heard}
+                onError={setImageError}
+                onBusy={setSpeaking}
+              />
+              <textarea
+                ref={composer}
+                aria-label="Message"
+                rows={1}
+                value={text}
+                placeholder={
+                  state.status === "streaming"
+                    ? roomy
+                      ? "Enzo is working… a message now waits until it's done"
+                      : "Waits until Enzo is done"
+                    : busy
+                      ? "Enzo is working…"
+                      : roomy
+                        ? "Message Enzo, / for playbooks, @ for files"
+                        : "Message Enzo"
+                }
+                onChange={(e) =>
+                  setText(
+                    e.target.value,
+                    e.target.selectionStart,
+                    (e.nativeEvent as InputEvent).inputType,
+                  )
+                }
+                onKeyDown={onKeyDown}
+                onPaste={onPaste}
+                disabled={state.status === "offline"}
+              />
+              {state.status === "streaming" ? (
+                // While Enzo writes, the send button becomes Stop (#46); what arrived stays.
+                <button
+                  type="button"
+                  className="send"
+                  aria-label="Stop"
+                  onClick={() => void stop()}
+                >
+                  ■
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="send"
+                  aria-label="Send"
+                  disabled={
+                    busy ||
+                    uploading ||
+                    (!text.trim() && attached.length === 0 && docs.length === 0)
+                  }
+                >
+                  ↑
+                </button>
+              )}
+            </form>
+            <small className="meta">
+              {formatCost(state.lastCost, state.lastPlan)}
+              {state.lastPlan && (
+                <>
+                  {" · "}
+                  <a href={CHATGPT_USAGE_URL} target="_blank" rel="noopener noreferrer">
+                    Manage usage
+                  </a>
+                </>
+              )}
+            </small>
+          </footer>
+        </div>
       )}
     </div>
   );
@@ -1430,17 +1355,17 @@ function answeredBy(item: ChatItem): string | undefined {
   return item.stats?.usage.models.at(-1) ?? item.by;
 }
 
-/** A side panel over the chat. Escape or the backdrop closes it. */
+/** Settings or a small dialog over the app. The app behind is inert, Tab stays inside, and
+ * Escape, the backdrop or × close it. `page`: it covers the app, over the sky (Settings). */
 function SidePanel({
   label,
   onClose,
-  fallback,
+  page = false,
   children,
 }: {
   label: string;
   onClose: () => void;
-  /** Where focus goes when what opened the panel is gone (a place picked in the closed drawer). */
-  fallback: RefObject<HTMLElement | null>;
+  page?: boolean;
   children: ReactNode;
 }) {
   const close = useRef<HTMLButtonElement>(null);
@@ -1455,9 +1380,7 @@ function SidePanel({
     close.current?.focus();
     return () => {
       const lost = document.activeElement === null || document.activeElement === document.body;
-      if (!lost) return;
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-      else fallback.current?.focus();
+      if (lost && opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
   useEffect(() => {
@@ -1468,7 +1391,7 @@ function SidePanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return createPortal(
-    <div className="overlay">
+    <div className={page ? "overlay page" : "overlay"}>
       <button
         type="button"
         className="backdrop"
@@ -1477,8 +1400,14 @@ function SidePanel({
         onClick={onClose}
       />
       <div className="panel" role="dialog" aria-modal="true" aria-label={label}>
-        <button ref={close} type="button" className="close ghost" onClick={onClose}>
-          Close
+        <button
+          ref={close}
+          type="button"
+          className="round close"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <Icon name="close" />
         </button>
         {children}
       </div>
