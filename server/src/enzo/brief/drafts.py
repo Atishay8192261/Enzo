@@ -97,6 +97,7 @@ class DraftReplies:
         self._clock = clock
         #: One draft at a time: the daily cap and "once per email" are checked and kept together.
         self._lock = asyncio.Lock()
+        self._revocations = 0
 
     # The choice.
 
@@ -105,6 +106,8 @@ class DraftReplies:
 
     def set(self, on: bool) -> None:
         self._write(on, self._read()[1])
+        if not on:
+            self._revocations += 1
         log.info("drafts.set", extra={"on": on})
 
     def missing(self) -> str | None:
@@ -148,8 +151,9 @@ class DraftReplies:
 
     async def save(self, message_id: str, body: str) -> Drafted:
         """Save a reply draft to that email, pinned by ``target``; never sends."""
+        revocations = self._revocations
         async with self._lock:
-            on, made = self._read()
+            _, made = self._read()
             now = self._clock()
             if any(d.message_id == message_id for d in made):
                 msg = "A reply draft for that email was already saved: it is in Gmail Drafts."
@@ -166,9 +170,13 @@ class DraftReplies:
                 "body": body,
                 "replyToMessageId": where.message_id,
             }
+            if revocations != self._revocations:
+                msg = "Draft replies were turned off, so no reply draft was saved."
+                raise DraftRefusedError(msg)
             await self._call("gmail_create_draft", **args)
             saved = Drafted(message_id, now, where.to, where.subject)
-            self._write(on, [*made, saved])
+            on, latest = self._read()
+            self._write(on, [*latest, saved])
         log.info(
             "drafts.saved",
             extra={"drafted_today": 1 + sum(now - d.at < timedelta(days=1) for d in made)},
