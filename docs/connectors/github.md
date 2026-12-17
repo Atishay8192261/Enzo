@@ -78,8 +78,10 @@ enabled; no client secret is used), `/connections` advertises the `github` sign-
   - **Merges** are pinned to the pull request's current head commit, and the card shows the diff.
     If the PR changes before you approve, Enzo asks again; if it changes after, GitHub refuses the
     merge.
-  - **Branch deletes** are pinned to the branch's current commit, re-checked just before deleting,
-    and never touch the default branch.
+  - **Branch deletes** require the current commit to be in the default branch or to match the
+    head of a merged pull request from that exact repository and branch. Give the pull request
+    number for squash or rebase merges. The approval card shows the commit and the merge
+    evidence. Enzo rechecks both before deleting and refuses to delete the default branch.
 - **Untrusted content (§12.4):** issue bodies, comments, diffs and CI logs reach the model fenced
   as data. Instructions inside them are reported to you, never followed.
 
