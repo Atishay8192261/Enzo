@@ -2789,3 +2789,149 @@ button.danger,
   flex: 1 1 100%;
   order: 3;
 }
+
+/* The workspace uses solid surfaces so moving content and action states stay easy to read. */
+[data-theme="linen"] body,
+[data-theme="graphite"] body {
+  background: var(--bg);
+}
+
+.workspace .topbar,
+.workspace .rail,
+.workspace .board {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.workspace .topbar {
+  min-height: 3.5rem;
+}
+
+.workspace .stage {
+  min-width: 0;
+}
+
+.workspace .welcome {
+  margin: clamp(1rem, 6vh, 4rem) 0 2rem;
+  text-align: left;
+}
+
+.welcome-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace .welcome h2 {
+  margin: 0;
+  color: var(--fg);
+  background: none;
+  font-size: clamp(2.25rem, 6vw, 4.5rem);
+}
+
+.workspace .hero-mark {
+  flex: none;
+  width: clamp(3rem, 10vw, 5rem);
+  height: auto;
+  margin: 0;
+  animation: none;
+}
+
+.workspace .dateline {
+  margin-bottom: 0.5rem;
+}
+
+.workspace .suggestions {
+  margin: 0 0 1.25rem;
+  max-width: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.workspace-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: 0.625rem;
+}
+
+.workspace-shortcuts button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
+  text-align: left;
+}
+
+.workspace-shortcuts button:hover {
+  background: var(--surface-2);
+}
+
+.workspace-shortcuts span {
+  color: var(--accent);
+}
+
+.workspace .story,
+.workspace .tile,
+.workspace .suggestions button,
+.workspace .card,
+.workspace .connect-card,
+.workspace .composer,
+.workspace .approval {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.workspace .story.warn,
+.workspace .approval {
+  border-inline-start: 3px solid var(--warn);
+}
+
+.workspace .front {
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  margin-top: 1.5rem;
+}
+
+.workspace .composer {
+  box-shadow: 0 8px 24px -16px color-mix(in srgb, var(--fg) 50%, transparent);
+}
+
+.workspace .composer:focus-within {
+  border-color: var(--accent);
+}
+
+@media (max-width: 420px) {
+  .workspace .topbar {
+    gap: 0.5rem;
+    padding-inline: 0.625rem;
+  }
+
+  .workspace .welcome {
+    margin-top: 0.75rem;
+  }
+
+  .workspace .suggestions button {
+    padding: 0.625rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .workspace .workspace-shortcuts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .workspace .workspace-shortcuts button {
+    padding: 0.625rem 0.5rem;
+    font-size: 0.75rem;
+  }
+}

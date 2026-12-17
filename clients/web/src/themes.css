@@ -16,8 +16,40 @@
 
 /* ---------- colour themes ---------- */
 
-/* Wobble is also what shows before the app sets a theme (and if it never does). */
+/* Linen shows before the app restores the chosen theme. */
 :root,
+[data-theme="linen"] {
+  --bg: #f7f5ee;
+  --surface: #fffdf7;
+  --surface-2: #eeece2;
+  --fg: #242b24;
+  --muted: #515f53;
+  --line: #dcded1;
+  --accent: #24533c;
+  --accent-2: #414f2d;
+  --accent-soft: #e2ebdc;
+  --accent-fg: #ffffff;
+  --blob-1: #ede8d6;
+  --blob-2: #e6ebde;
+  --blob-3: #f1ece0;
+}
+
+[data-theme="graphite"] {
+  --bg: #1b211d;
+  --surface: #252d26;
+  --surface-2: #303a32;
+  --fg: #f1f0e7;
+  --muted: #b5c1b4;
+  --line: #414d44;
+  --accent: #a8d1ae;
+  --accent-2: #ced2a1;
+  --accent-soft: #354d3b;
+  --accent-fg: #18281d;
+  --blob-1: #29362d;
+  --blob-2: #34392c;
+  --blob-3: #292e2b;
+}
+
 [data-theme="wobble"] {
   --bg: #fbf6ff;
   --surface: #ffffff;
@@ -212,6 +244,7 @@
 
 /* What every light or dark theme shares: the browser's own controls, states, glass and depth. */
 :root,
+[data-theme="linen"],
 [data-theme="wobble"],
 [data-theme="lagoon"],
 [data-theme="mint"],
@@ -235,6 +268,7 @@
     0 18px 40px -18px color-mix(in srgb, var(--accent) 35%, transparent);
   --scrim: color-mix(in srgb, var(--fg) 28%, transparent);
 }
+[data-theme="graphite"],
 [data-theme="galaxy"],
 [data-theme="abyss"],
 [data-theme="aurora"],
@@ -291,6 +325,15 @@
  * on (--mono-axes): monospaced, but rounded like the rest. */
 
 :root,
+[data-type="editorial"] {
+  --font: system-ui, sans-serif;
+  --font-display: Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+  --display-weight: 400;
+  --display-tracking: -0.035em;
+  --radius: 14px;
+  --radius-sm: 8px;
+}
 [data-type="bubble"] {
   --font: "Nunito Variable", ui-rounded, system-ui, sans-serif;
   --font-display: "Fredoka Variable", ui-rounded, system-ui, sans-serif;
