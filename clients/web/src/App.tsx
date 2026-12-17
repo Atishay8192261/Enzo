@@ -38,8 +38,6 @@ import {
   type RunningClient,
   reasonOf,
   type SpendingClient,
-  STEP_MARK,
-  stepLine,
   TEMPORARY_SIGN,
   uncheckedWords,
   useChat,
@@ -54,6 +52,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -71,7 +70,6 @@ import { Fork } from "./Fork.tsx";
 import type { HomeClient } from "./Home.tsx";
 import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
 import { Logins } from "./Logins.tsx";
-import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { PersonaPanel } from "./PersonaPanel.tsx";
@@ -85,6 +83,19 @@ import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } fro
 import { Sky } from "./Sky.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
+import {
+  Bubble,
+  copyText,
+  FOLD_STEPS,
+  type MenuTarget,
+  MessageMenu,
+  NeedsYou,
+  Reader,
+  ReplyBody,
+  StepPill,
+  splitQuote,
+  withQuote,
+} from "./Thread.tsx";
 import { takeHandoff, UpdateCard, type UpdateClient, useUpdate } from "./Update.tsx";
 import { Used } from "./Used.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
@@ -130,6 +141,14 @@ const SUGGESTIONS: readonly { label: string; fill: string }[] = [
   },
   { label: "List my open pull requests in…", fill: "List my open pull requests in " },
 ];
+
+/** What the message box suggests in an empty chat, one every few seconds. */
+const EXAMPLES = [
+  "Message Enzo: what's in the news today?",
+  "Message Enzo: make a file plan.md with my to-do list",
+  "Message Enzo: summarize an article for me",
+] as const;
+const EXAMPLE_MS = 4000;
 
 /** An image in the composer: a preview of the file, and the gateway's id once it is kept. */
 interface Attached {
@@ -406,6 +425,13 @@ export function App({
     return () => stop.abort();
   }, [client, countFeed]);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const measure = useRef<HTMLTextAreaElement>(null);
+  // The bubble menu (Copy, Reply), the open report, and the quote a reply will carry.
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
+  const [reader, setReader] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<{ chat: string; text: string } | null>(null);
+  const [example, setExample] = useState(0);
+  const [field, setField] = useState({ height: 30, multi: false });
   // Focus for the message box once an open panel has closed: until then the app is inert
   // and a browser refuses the focus. Effects run after the closing panel gives focus back.
   const [typeNext, setTypeNext] = useState(0);
@@ -527,6 +553,7 @@ export function App({
 
   const uploading =
     speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
+  const filled = text.trim() !== "" || attached.length > 0 || docs.length > 0;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     const images = attached.flatMap((a) => (a.image ? [{ image: a.image }] : []));
@@ -542,9 +569,15 @@ export function App({
     setAttached([]);
     setDocs([]);
     const leading = text.length - text.trimStart().length;
+    const quote = replyTo?.chat === here ? replyTo.text : null;
+    const lead = quote ? withQuote(quote, "") : "";
+    setReplyTo(null);
     sendOrQueue({
-      text: value,
-      chosen: chosen.map((reference) => ({ ...reference, at: reference.at - leading })),
+      text: lead + value,
+      chosen: chosen.map((reference) => ({
+        ...reference,
+        at: reference.at - leading + lead.length,
+      })),
       documents: files,
       images,
     });
@@ -743,6 +776,34 @@ export function App({
     composer.current?.focus();
   };
 
+  // An empty, quiet chat shows three example hints in turn; the round button shows the next now.
+  const hinting = empty && !text && state.status === "ready" && !queued;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a tap on the round button restarts the wait
+  useEffect(() => {
+    if (!hinting) return;
+    const next = setTimeout(() => setExample((n) => (n + 1) % EXAMPLES.length), EXAMPLE_MS);
+    return () => clearTimeout(next);
+  }, [hinting, example]);
+  // The message box grows with its words: a hidden twin measures them, so the height can animate.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the words change
+  useLayoutEffect(() => {
+    const twin = measure.current;
+    if (!twin) return;
+    const height = Math.min(Math.max(twin.scrollHeight, 30), 196);
+    setField((was) =>
+      was.height === height && was.multi === height > 34 ? was : { height, multi: height > 34 },
+    );
+  }, [text, inChat, onHomePage, roomy]);
+  const reply = replyTo?.chat === here ? replyTo.text : null;
+  const replyWith = (words: string) => {
+    setReplyTo({ chat: here, text: words });
+    setMenu(null);
+    setReader(null);
+    setTypeNext((n) => n + 1);
+  };
+  const scrollToApproval = () =>
+    document.querySelector(".conversation .approval")?.scrollIntoView?.({ block: "center" });
+
   // The gateway wants a token (ADR 0097): this browser has no sign-in cookie yet. `enzo web` gives it.
   if (state.status === "offline" && state.error?.includes("HTTP 401")) {
     return (
@@ -752,56 +813,88 @@ export function App({
     );
   }
 
-  const renderItem = (item: ChatItem, i: number) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
-    <li key={i} className={item.role}>
-      {item.role === "assistant" && <img className="avatar" src="/enzo.svg" alt="" />}
-      <div className="body">
-        {item.role === "step" ? (
-          <>
-            <span className={`mark ${item.status ?? "ok"}`} aria-hidden="true">
-              {STEP_MARK[item.status ?? "ok"]}
-            </span>{" "}
-            {stepLine(item)}
-          </>
-        ) : item.failure === "not_connected" ? (
-          <>
-            No model account is connected yet.{" "}
-            <button type="button" className="link" onClick={() => openSettings("Accounts")}>
-              Open Settings
-            </button>{" "}
-            to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
-          </>
-        ) : item.role === "user" ? (
-          userText(item)
-        ) : item.role === "assistant" ? (
-          <Markdown text={item.text} />
-        ) : (
-          item.text
-        )}
-        {item.unsent && <small className="unsent"> Not sent</small>}
-        {item.sources && item.sources.length > 0 && <Sources sources={item.sources} />}
-        {item.used && <Used used={item.used} />}
-        {fallbackWords(item.stats?.usage) && (
-          <small className="by">{fallbackWords(item.stats?.usage)}</small>
-        )}
-        {item.offer === "stop" && (
-          <>
-            {" "}
-            <button type="button" className="link" onClick={() => void stop()}>
-              Stop it
-            </button>
-          </>
-        )}
-        {item.cards && item.cards.length > 0 && <Cards cards={item.cards} onChoose={suggest} />}
-        {item.unchecked && item.unchecked.length > 0 && (
-          <p className="unchecked">{uncheckedWords(item.unchecked)}</p>
-        )}
-        {item.files && item.files.length > 0 && <Files files={item.files} client={client} />}
-        {answeredBy(item) && <small className="by">{answeredBy(item)}</small>}
-      </div>
-    </li>
+  const lastUser = state.items.findLastIndex((x) => x.role === "user");
+  // "Read": Enzo has started on the user's latest message.
+  const read =
+    lastUser >= 0 &&
+    (state.items.length - 1 > lastUser || state.draft !== "" || state.status === "streaming");
+  const extras = (item: ChatItem) => (
+    <>
+      {item.unsent && <small className="unsent"> Not sent</small>}
+      {item.sources && item.sources.length > 0 && <Sources sources={item.sources} />}
+      {item.used && <Used used={item.used} />}
+      {fallbackWords(item.stats?.usage) && (
+        <small className="by">{fallbackWords(item.stats?.usage)}</small>
+      )}
+      {item.offer === "stop" && (
+        <>
+          {" "}
+          <button type="button" className="link" onClick={() => void stop()}>
+            Stop it
+          </button>
+        </>
+      )}
+      {item.cards && item.cards.length > 0 && <Cards cards={item.cards} onChoose={suggest} />}
+      {item.unchecked && item.unchecked.length > 0 && (
+        <p className="unchecked">{uncheckedWords(item.unchecked)}</p>
+      )}
+      {item.files && item.files.length > 0 && <Files files={item.files} client={client} />}
+      {answeredBy(item) && <small className="by">{answeredBy(item)}</small>}
+    </>
   );
+  const renderItem = (item: ChatItem, i: number) => {
+    // The transcript only ever appends: a row's place is its identity.
+    const key = `row-${i}`;
+    if (item.role === "step")
+      return (
+        <li key={key} className="step" data-side="left">
+          <StepPill item={item} />
+        </li>
+      );
+    if (item.role === "user") {
+      const { quote, rest } = splitQuote(userText(item));
+      return (
+        <li key={key} className="user" data-side="right">
+          <Bubble side="right" text={rest} time={item.at} onMenu={setMenu}>
+            {quote && (
+              <span className="quoted">
+                <span className="corner" aria-hidden="true" />
+                {quote}
+              </span>
+            )}
+            {rest}
+            {item.unsent && <small className="unsent"> Not sent</small>}
+          </Bubble>
+          {read && i === lastUser && <small className="read">Read</small>}
+        </li>
+      );
+    }
+    if (item.role === "assistant")
+      return (
+        <li key={key} className="assistant" data-side="left">
+          <ReplyBody text={item.text} onMenu={setMenu} onOpen={setReader} />
+          <div className="extras">{extras(item)}</div>
+        </li>
+      );
+    return (
+      <li key={key} className={item.role} data-side="left">
+        <Bubble side="left" text={item.text} onMenu={setMenu}>
+          {item.failure === "not_connected" ? (
+            <>
+              No model account is connected yet.{" "}
+              <button type="button" className="link" onClick={() => openSettings("Accounts")}>
+                Open Settings
+              </button>{" "}
+              to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
+            </>
+          ) : (
+            item.text
+          )}
+          {extras(item)}
+        </Bubble>
+      </li>
+    );
+  };
 
   const cards = (
     <HomeCards
@@ -1049,20 +1142,21 @@ export function App({
                     "item" in row ? (
                       renderItem(row.item, row.at)
                     ) : (
-                      <li className="activity-run" key={`${here}-activity-${row.at}`}>
+                      <li
+                        className="activity-run"
+                        data-side="left"
+                        key={`${here}-activity-${row.at}`}
+                      >
                         <details>
-                          <summary>{row.steps.length} completed steps</summary>
+                          <summary>Used {row.steps.length} tools</summary>
                           <ol>{row.steps.map(({ item, at }) => renderItem(item, at))}</ol>
                         </details>
                       </li>
                     ),
                   )}
                   {state.draft && (
-                    <li className="assistant draft">
-                      <img className="avatar" src="/enzo.svg" alt="" />
-                      <div className="body">
-                        <Markdown text={state.draft} />
-                      </div>
+                    <li className="assistant draft" data-side="left">
+                      <ReplyBody live text={state.draft} onMenu={setMenu} onOpen={setReader} />
                     </li>
                   )}
                   {state.status === "streaming" && !state.draft && state.working === 0 && (
@@ -1072,6 +1166,11 @@ export function App({
                   )}
                 </ol>
 
+                {state.approvals.length > 0 && (
+                  <div className="needs-row">
+                    <NeedsYou onClick={scrollToApproval} />
+                  </div>
+                )}
                 {state.approvals.map((a) => (
                   <ApprovalCard
                     key={a.id}
@@ -1093,8 +1192,13 @@ export function App({
 
           <footer className="dock">
             {showLatest && !empty && (
-              <button type="button" className="jump-latest" onClick={jumpToLatest}>
-                <span aria-hidden="true">↓</span> Latest
+              <button
+                type="button"
+                className="jump-latest round"
+                aria-label="Jump to the end"
+                onClick={jumpToLatest}
+              >
+                <Icon name="down" />
               </button>
             )}
             {/* The signs ride with the composer, so they stay on screen while the chat scrolls. */}
@@ -1223,93 +1327,133 @@ export function App({
                 </span>
               </div>
             )}
-            <form
-              className="composer"
-              onSubmit={submit}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={onDrop}
-            >
-              <button
-                type="button"
-                className="add-image ghost"
-                aria-label="Add an image or a document"
-                title="Add an image or a document"
-                disabled={state.status === "offline"}
-                onClick={() => picker.current?.click()}
-              >
-                +
-              </button>
-              <input
-                ref={picker}
-                type="file"
-                accept={PICKABLE}
-                multiple
-                hidden
-                aria-label="Image or document file"
-                onChange={(e) => {
-                  attach([...(e.target.files ?? [])], "file");
-                  e.target.value = "";
-                }}
-              />
-              <VoiceButton
-                client={client}
-                disabled={state.status === "offline"}
-                onText={heard}
-                onError={setImageError}
-                onBusy={setSpeaking}
-              />
-              <textarea
-                ref={composer}
-                aria-label="Message"
-                rows={1}
-                value={text}
-                placeholder={
-                  state.status === "streaming"
-                    ? roomy
-                      ? "Enzo is working… a message now waits until it's done"
-                      : "Waits until Enzo is done"
-                    : busy
-                      ? "Enzo is working…"
-                      : roomy
-                        ? "Message Enzo, / for playbooks, @ for files"
-                        : "Message Enzo"
-                }
-                onChange={(e) =>
-                  setText(
-                    e.target.value,
-                    e.target.selectionStart,
-                    (e.nativeEvent as InputEvent).inputType,
-                  )
-                }
-                onKeyDown={onKeyDown}
-                onPaste={onPaste}
-                disabled={state.status === "offline"}
-              />
-              {state.status === "streaming" ? (
-                // While Enzo writes, the send button becomes Stop (#46); what arrived stays.
+            {reply && (
+              <div className="reply-chip">
+                <span className="corner" aria-hidden="true" />
+                <span className="quote-text">{reply}</span>
                 <button
                   type="button"
-                  className="send"
-                  aria-label="Stop"
-                  onClick={() => void stop()}
+                  className="round small"
+                  aria-label="Cancel the reply"
+                  onClick={() => setReplyTo(null)}
                 >
-                  ■
+                  <Icon name="close" />
                 </button>
-              ) : (
+              </div>
+            )}
+            <div className="composer-row">
+              {hinting && (
                 <button
-                  type="submit"
-                  className="send"
-                  aria-label="Send"
-                  disabled={
-                    busy ||
-                    uploading ||
-                    (!text.trim() && attached.length === 0 && docs.length === 0)
-                  }
+                  type="button"
+                  className="round example"
+                  aria-label="Show another example"
+                  onClick={() => setExample((n) => (n + 1) % EXAMPLES.length)}
                 >
-                  ↑
+                  <Icon name="refresh" />
                 </button>
               )}
-            </form>
+              <form
+                className="composer"
+                data-filled={filled}
+                data-multi={field.multi}
+                onSubmit={submit}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={onDrop}
+              >
+                <div className="words">
+                  <textarea
+                    ref={composer}
+                    aria-label="Message"
+                    rows={1}
+                    value={text}
+                    style={{ height: field.height }}
+                    placeholder={
+                      state.status === "streaming"
+                        ? roomy
+                          ? "Enzo is working… a message now waits until it's done"
+                          : "Waits until Enzo is done"
+                        : busy
+                          ? "Enzo is working…"
+                          : hinting
+                            ? EXAMPLES[example]
+                            : roomy
+                              ? "Message Enzo, / for playbooks, @ for files"
+                              : "Message Enzo"
+                    }
+                    onChange={(e) =>
+                      setText(
+                        e.target.value,
+                        e.target.selectionStart,
+                        (e.nativeEvent as InputEvent).inputType,
+                      )
+                    }
+                    onKeyDown={onKeyDown}
+                    onPaste={onPaste}
+                    disabled={state.status === "offline"}
+                  />
+                  <textarea
+                    ref={measure}
+                    className="twin"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    readOnly
+                    rows={1}
+                    value={text || " "}
+                  />
+                </div>
+                <div className="tools">
+                  <button
+                    type="button"
+                    className="add-image ghost"
+                    aria-label="Add an image or a document"
+                    title="Add an image or a document"
+                    disabled={state.status === "offline"}
+                    onClick={() => picker.current?.click()}
+                  >
+                    <Icon name="plus" />
+                  </button>
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={PICKABLE}
+                    multiple
+                    hidden
+                    aria-label="Image or document file"
+                    onChange={(e) => {
+                      attach([...(e.target.files ?? [])], "file");
+                      e.target.value = "";
+                    }}
+                  />
+                  <VoiceButton
+                    client={client}
+                    disabled={state.status === "offline"}
+                    onText={heard}
+                    onError={setImageError}
+                    onBusy={setSpeaking}
+                  />
+                  {state.status === "streaming" ? (
+                    // While Enzo writes, the send button becomes Stop (#46); what arrived stays.
+                    <button
+                      type="button"
+                      className="send"
+                      aria-label="Stop"
+                      onClick={() => void stop()}
+                    >
+                      <span className="stop-square" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="send"
+                      aria-label="Send"
+                      disabled={busy || uploading || !filled}
+                    >
+                      <Icon name="up" />
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
             <small className="meta">
               {formatCost(state.lastCost, state.lastPlan)}
               {state.lastPlan && (
@@ -1323,6 +1467,20 @@ export function App({
             </small>
           </footer>
         </div>
+      )}
+      {menu && (
+        <MessageMenu
+          target={menu}
+          onClose={() => setMenu(null)}
+          onCopy={() => {
+            void copyText(menu.text);
+            setMenu(null);
+          }}
+          onReply={() => replyWith(menu.text)}
+        />
+      )}
+      {reader !== null && (
+        <Reader text={reader} onClose={() => setReader(null)} onReply={() => replyWith(reader)} />
       )}
     </div>
   );
@@ -1340,7 +1498,7 @@ function chatRows(items: readonly ChatItem[]): (ChatRow | { at: number; steps: C
       continue;
     }
     const first = steps[0];
-    if (first && steps.length >= 4 && item.role === "assistant") {
+    if (first && steps.length >= FOLD_STEPS && item.role === "assistant") {
       rows.push({ at: first.at, steps });
     } else {
       rows.push(...steps);

@@ -94,8 +94,10 @@ export function ApprovalCard({
   const choice = sessionChoice(a);
   return (
     <section className="approval" aria-label="Approval needed">
-      <h2>Approve this action?</h2>
-      <p className="summary">{describeApproval(a)}</p>
+      <h2 className="ask">
+        <span className="soft">Approve this action? </span>
+        <span className="summary">{describeApproval(a)}</span>
+      </h2>
       {a.privacy.length > 0 && (
         <ul className="privacy" aria-label="Private details">
           {a.privacy.map((line) => (
@@ -112,19 +114,20 @@ export function ApprovalCard({
         </details>
       )}
       <div className="buttons">
-        <button type="button" className="primary" disabled={busy} onClick={() => onDecide(true)}>
-          Approve once
+        <button type="button" className="keycap" disabled={busy} onClick={() => onDecide(true)}>
+          Allow
         </button>
         <button
           type="button"
+          className="keycap"
           disabled={busy || !choice.enabled}
           aria-describedby={`session-${a.id}`}
           onClick={() => onDecide(true, true)}
         >
-          Approve for this session
+          Allow for this session
         </button>
-        <button type="button" disabled={busy} onClick={() => onDecide(false)}>
-          Decline
+        <button type="button" className="keycap" disabled={busy} onClick={() => onDecide(false)}>
+          Deny
         </button>
       </div>
       <p className="session-note" id={`session-${a.id}`}>
