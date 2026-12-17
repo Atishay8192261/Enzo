@@ -522,7 +522,9 @@ async def test_the_tools_say_what_they_do_in_plain_words(people: People, tracked
     for name, (args, said) in words.items():
         assert registry.activity(call("c", name, **args)) == said
     tools = [registry.get(s.name) for s in registry.specs()]
-    assert not any(t is None or t.requires_approval for t in tools)  # local records: no card
+    # Local records need no card, except forgetting someone: that deletes for good (ADR 0096).
+    asking = {t.name for t in tools if t is not None and t.requires_approval}
+    assert asking == {"forget_person"}
 
 
 async def test_the_people_endpoints(

@@ -43,6 +43,7 @@ from enzo.context import brain_var
 from enzo.privacy.check import Verdict
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import (
+    AFTER_OUTSIDE_CONTENT,
     AlwaysAsks,
     Outgoing,
     SessionRule,
@@ -241,7 +242,11 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
         if unanswered:
             # A resumed turn's calls were offered what its history had loaded then.
             offered = turn.offered or focused(registry, loaded_toolboxes(turn.messages))
-            checks = (_gate(offered, c, privacy, turn.messages, declined) for c in unanswered)
+            outside = registry.read_outside_content(turn.messages)
+            checks = (
+                _gate(offered, c, privacy, turn.messages, declined, outside=outside)
+                for c in unanswered
+            )
             gates = dict(
                 zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
             )
@@ -511,6 +516,8 @@ async def _gate(
     privacy: OutboundCheck | None = None,
     history: Sequence[Message] = (),
     declined: Collection[str] = (),
+    *,
+    outside: bool = False,
 ) -> _Gate:
     """What a call needs before it runs. A call the user said no to never runs, whatever its
     check says now; the brain still hears why its card asked (the private details it named).
@@ -521,7 +528,7 @@ async def _gate(
     offered = registry.get(call.name) is not None
     if (failed := failed_before(call, history, offered=offered)) is not None:
         return _Gate(None, call, repeat=_repeat_note(failed))
-    gate = await _ask_for(registry, call, privacy, history)
+    gate = await _ask_for(registry, call, privacy, history, outside=outside)
     if call.id not in declined:
         return gate
     return _Gate(None, gate.run, declined=gate.declined if gate.request else DECLINED, refused=True)
@@ -532,6 +539,8 @@ async def _ask_for(
     call: ToolCall,
     privacy: OutboundCheck | None = None,
     history: Sequence[Message] = (),
+    *,
+    outside: bool = False,
 ) -> _Gate:
     """The approval this exact call needs, if any. Invalid calls need none: they will not run.
 
@@ -540,17 +549,21 @@ async def _ask_for(
     since the user was asked, the id differs and the user is asked again (§12.3). A tool that
     asks only sometimes (a browser step) says in its prepared call whether this one needs a yes.
     What the call sends out is checked for private details (ADR 0029): the card names them, and
-    a send that would not ask (a search) asks first when it carries one.
+    a send that would not ask (a search) asks first when it carries one. A write that asks after
+    outside content (``outside``: this turn read some, ADR 0096) always asks then, with no
+    session rule.
     """
     tool = registry.get(call.name)
     outward = tool is not None and tool.outbound is not None and privacy is not None
+    tainted = tool is not None and tool.asks_after_outside_content and outside
     session = None
-    if tool is None or not (tool.requires_approval or tool.prepare or outward):
+    if tool is None or not (tool.requires_approval or tool.prepare or outward or tainted):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
         return _Gate(None, call)
-    args, detail, summary, ask = checked.args, None, None, tool.requires_approval
+    args, detail, summary = checked.args, None, None
+    ask = tool.requires_approval or tainted
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
@@ -573,6 +586,8 @@ async def _ask_for(
         session = tool.session(args)
     rule = session if isinstance(session, SessionRule) else None
     always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
+    if tainted:  # text from outside may have asked for this: only a yes for this call counts
+        rule, always = None, always or AFTER_OUTSIDE_CONTENT
     # What the privacy check flags always asks: a session approval never covers it (ADR 0049).
     if verdict.lines:
         rule, always = None, "it includes a private detail"

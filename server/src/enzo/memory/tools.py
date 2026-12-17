@@ -1,7 +1,8 @@
 """The brain's memory tools (spec §7 batch 4, §6.2): remember, forget and search.
 
 Saving a memory needs no approval: it is local, the chat shows it as a step ("Remembering: …"),
-and the user can see and undo it any time (/memory, ``Memory.md``). The tools refuse secrets and
+and the user can see and undo it any time (/memory, ``Memory.md``). In a turn that read outside
+content it asks first, and forgetting always asks (ADR 0096). The tools refuse secrets and
 corrections of memories that do not exist, as errors the brain relays.
 """
 
@@ -14,7 +15,7 @@ from enzo.memory.facts import ASK_FIRST, OUTRANKS
 from enzo.memory.sensitive import FIELD_HELP, Topic
 from enzo.memory.store import RECALL, Fact, Kind, Memory, MemoryRefusedError, provenance
 from enzo.today import not_yet
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
 
@@ -127,6 +128,20 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
     def remembering(p: RememberParams) -> str:
         return f"Remembering: {plain_words(p.text, ACTIVITY_CHARS)}"
 
+    def saving(p: RememberParams) -> str:
+        who = f" about {p.about}" if p.about else ""
+        said = "you said it" if p.said_by == "user" else "Enzo's own guess"
+        return f"Save to memory{who}: “{p.text}” ({p.kind}; marked as {said})"
+
+    async def looking(p: ForgetParams) -> Prepared[ForgetParams]:
+        found = (await memory.current([p.id])).get(p.id)
+        if found is None:
+            msg = f"There is no current memory {p.id}."
+            raise ValueError(msg)
+        return Prepared(
+            p, summary=f"Forget this memory for good, with its earlier versions: “{found.text}”"
+        )
+
     @tool(
         name="remember",
         description=(
@@ -138,6 +153,8 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             "pass that memory's number in replaces."
         ),
         activity=remembering,
+        summary=saving,
+        asks_after_outside_content=True,
     )
     async def remember(p: RememberParams) -> Remembered:
         future = not_yet(p.happened_on)
@@ -165,6 +182,9 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             "forget it. Find its number with search_memory first."
         ),
         activity=lambda _p: "Forgetting a memory",
+        requires_approval=True,
+        always_asks="it deletes a memory for good",
+        prepare=looking,
     )
     async def forget(p: ForgetParams) -> Forgotten:
         try:
