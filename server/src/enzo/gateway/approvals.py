@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, params
 from pydantic import BaseModel, ConfigDict
 
 from enzo.gateway.conversations import ServiceDep, _require
-from enzo.store.repository import ApprovalError
+from enzo.store.repository import ApprovalAlreadyRecordedError, ApprovalError
 
 
 class Decision(BaseModel):
@@ -44,6 +44,8 @@ def approval_routes(auth: params.Depends) -> APIRouter:
                 approved=body.approved,
                 session=body.scope == "session",
             )
+        except ApprovalAlreadyRecordedError:
+            return
         except ApprovalError as exc:
             raise HTTPException(409, str(exc)) from exc
 

@@ -47,6 +47,9 @@
    `a:y|s|n:<approval id>:<chat>` (64 bytes) when a rule is offered, else two and the reason in the card; the draft
    says "(approved for this session)"; `/approvals` lists them with "Stop" buttons (`r:<rule id>:<chat>`).
 
+Retrying the same card with the same decision and scope returns success. Enzo keeps the recorded
+decision and leaves revoked session rules revoked. A different decision or scope is a conflict.
+
 ## Consequences
 
 - A command's text decides; a script it runs can still do anything. The first run always shows the exact text.

@@ -102,6 +102,12 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         r = await c.delete(f"/conversations/{cid}/session-approvals/{rule['id']}")
         assert r.status_code == 204
         assert (await c.get(f"/conversations/{cid}/session-approvals")).json() == []
+        endpoint = f"/conversations/{cid}/approvals/{card['id']}"
+        retry = await c.post(endpoint, json={"approved": True, "scope": "session"})
+        assert retry.status_code == 204
+        assert (await c.get(f"/conversations/{cid}/session-approvals")).json() == []
+        conflict = await c.post(endpoint, json={"approved": True, "scope": "once"})
+        assert conflict.status_code == 409
         got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "e"})).text)
         assert "approval_needed" in kinds(got)
         assert "session_approved" not in kinds(got)

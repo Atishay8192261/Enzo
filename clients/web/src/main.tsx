@@ -4,8 +4,9 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { apply, load } from "./appearance.ts";
 import { registerInstall } from "./install.ts";
-import "./themes.css";
+import "./look.css";
 import "./App.css";
+import "./shell.css";
 
 apply(load()); // before the first paint: never a flash of the wrong theme
 

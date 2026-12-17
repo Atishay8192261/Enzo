@@ -1,6 +1,7 @@
 # Enzo's new look
 
-Status: draft for Atishay's OK (2026-12-17). Decision record: ADR 0100.
+Status: draft for Atishay's OK (2026-12-17). Decision records: ADR 0100, ADR 0101 for the Home board and
+panels, and ADR 0102 for the cards that come to you.
 
 This is the design for the web app (`clients/web`). It replaces the current look completely: the layout, the colors,
 the type, the themes and the logo. Its inspiration is the Hark workspace that Atishay shared: two written reference
@@ -62,10 +63,12 @@ search on the left of it and the avatar on its right.
 | Chat list in the left rail, "New chat", search chats | **Projects** (its list, `+` for a new project) and the search button |
 | Main chat | **Chat** |
 | Temporary chat | **Projects** → "Temporary chat" row at the bottom of the list |
-| Feed | **Home** cards; a dot on Home (the `⌂` button or the tab) when something new arrives |
-| Ideas, Goals, Running now | **Home** cards |
-| Daily brief (front page) | **Home**, first card |
-| Library | **Projects** → "Saved" below the project list |
+| Feed, Running now | **Home** → "Happened" cards, running first; a dot on Home when something new arrives |
+| Enzo's ideas | **Home** → "Suggestions" cards |
+| The user's ideas, Goals | **Home** → the Ideas and Goals panels |
+| Daily brief (front page) | **Home** → "Today" card |
+| Library | **Home** → the Saved panel, and search |
+| (new) Widgets | **Home** → panels Enzo builds when asked ("a panel for my packages"), ADR 0101 |
 | Look panel (themes, type) | Settings → **Appearance** (Light, Dark, Auto) |
 | Persona (name, personality) | Settings → **Enzo** |
 | Settings tabs | Settings rows (same sections; Connectors and Logins joined as **Connections**) |
@@ -235,22 +238,55 @@ color or bold.
 ### Home (*measured*)
 - A column of cards, 388px wide, 16px from the left edge, starting under the `⌂` button. Cards are `--glass`, radius
   24px, padding 16px, 12px apart. Card text is 13–15px; a card's header is a 16px icon and its name.
-- Order:
-  1. **Today**: the daily brief: its two-tone summary and its lines.
-  2. **Needs you**: approvals and questions waiting, each with keycap buttons.
-  3. **Running now**: background work; a running line has the shimmer, a finished one a check.
-  4. **Feed**: what arrived (emails Enzo handled, reminders, finished playbooks).
-  5. **Ideas** and **Goals**: one card each, the list inside.
-  6. **Set up** (only until done): a card titled in the display font, "Enzo can do more", with one wide `--cell`
-     button for the next thing to connect (a model account first, then Google).
+- Home is the only place for what Enzo keeps and does: there are no Feed, Ideas, Goals, Library or Running pages
+  (ADR 0101). It is one request, `GET /home`, redrawn on `/events`.
+- Bands, top to bottom; an empty band is not shown:
+  1. **Set up** (only until done): a card titled in the display font, "Enzo can do more", with one wide `--cell`
+     button for the next thing to connect (a model account first, then Google). Under it, **connection cards**
+     (ADR 0102): "Connect **Google** so Enzo can read **your calendar** for the brief", `Connect`, `×`.
+  2. **Needs you**: approvals, drafts to review, a watch or panel waiting for its yes, then **deadline cards** from
+     mail (ADR 0102): a kind icon (bill, renewal, travel, invitation, delivery), the sender and subject, and
+     `Remind me`, `Open`, `×`. Keycap action cards.
+  3. **Today**: the daily brief: its two-tone summary and its lines.
+  4. **Happened**: one card per thing Enzo did on its own since the user last looked (a reminder, a task's report,
+     a watch, a helper, a playbook run). Running work is on top with the shimmer; a finished one has a check. Each
+     card has a small `×` to dismiss; all are marked seen once Home has been on screen.
+  5. **Suggestions**: Enzo's open ideas, one card each, with `Try` (starts a chat with it) and `Dismiss`. A
+     **pattern card** (ADR 0102) reads "You ask for **the weekly sales numbers** on **Mondays**", with `Every Monday`,
+     `Playbook` and `×`.
+  6. **Panels**: Goals, Ideas (the user's own), Saved (recent library files, `Add`), **Automations** (what runs on its
+     own: scheduled tasks, repeating reminders, watches, panels; one line each with its next time and `•••` to
+     cancel), then the panels the user asked for, in the user's order.
+  7. **New panel**: "What should this panel show?" in a one-line box, with three example keycaps
+     (`Packages` "what is coming and when", `Weather` "this week where I live",
+     `Stocks` "the ones I follow").
+- **Panels** (ADR 0101) are cards drawn from data, never code. Header: a 16px icon, the title, the time it was
+  filled ("9:40") in `--ink-3`, and a `•••` menu (`Refresh`, `Edit`, `Move up`, `Move down`, `Remove`). Body: up to
+  six blocks from a fixed set:
+  - `summary`: two-tone text, 15/20.
+  - `stat`: a 32px value, a 13px label, and an optional change with ↑ or ↓ (no red or green).
+  - `list`: rows of title (15px), detail (13px `--ink-2`) and a right-hand value; 1px `--line` between rows.
+  - `table`: up to 4 columns, 13px, header in `--ink-3`.
+  - `bars`: up to 24 thin bars in `--ink-2`, 40px high, a label under each end.
+  - `progress`: label, a 4px bar on `--cell` filled with `--ink`, and "3 of 5".
+  - `tiles`: up to 4 `--cell` tiles in a row, each a 20px value over a 12px label.
+  A panel that could not refresh keeps its blocks and shows one `--ink-3` line: "Could not refresh: <reason>".
+  While it refreshes, the time is replaced by the shimmer.
+- **New panel flow**: typing on the New panel card sends the words to Chat as "Make a panel: …". Enzo fills it once
+  and answers with a **preview card** in the thread: the panel as it would look, "Refreshes daily", and
+  `Add to Home`. Only that click adds it.
 - **Keycap action cards**: one line, a verb in a small keycap at the start ("`Review` 2 drafts Enzo wrote"). Clicking
   does the verb.
 - Clicking any card opens what it is about (the chat, the project, the setting).
+- **Card states** (ADR 0102): a keycap that starts a chat turn turns the card *working* (the shimmer line replaces
+  the keycap); when the turn ends it shows a check and "Done" for 30 seconds, then the card goes away.
+- **Right-click or long-press** any card: the rest of Home blurs and two stacked pills appear, `Copy` and `Reply`.
+  `Reply` opens Chat with the card quoted above the composer.
 - On narrow screens, Home is the whole page under the top controls, and the composer stays at the bottom.
 
 ### Projects
 - A plain list over the sky, in the chat column: the project name (15px), a dot before it when it has news, and `+`
-  at the top to start a new one. "Temporary chat" and "Saved" sit at the bottom.
+  at the top to start a new one. "Temporary chat" sits at the bottom.
 - Opening a project shows its thread in the chat style. A round `≡` button at the top left (where `⌂` is in Chat)
   goes back to the list.
 - **First visit**: before the first project, the page shows only a centered line in 32px type, its first word in the
@@ -258,9 +294,9 @@ color or bold.
 
 ### Search
 - A centered overlay, 512px wide, over the dimmed app. A search pill at the top with a clear button.
-- Results in two groups, **Top hit** (one) and **Messages**, each a row that keeps the message's side (Enzo's left,
-  the user's right) with the match in bold, and the day and a `›` at the right. Clicking opens the chat at that
-  message. If the gateway's search finds chats rather than messages, each row is a chat instead (its name and the
+- Results in groups, **Top hit** (one), **Messages** and **Saved** (library files). A message row keeps the
+  message's side (Enzo's left, the user's right) with the match in bold, and the day and a `›` at the right.
+  Clicking opens the chat at that message. If the gateway's search finds chats rather than messages, each row is a chat instead (its name and the
   matching line), until message search exists.
 
 ### Settings (*measured*)
@@ -307,7 +343,7 @@ Every screen is checked at 1440×900, 768×1024 and 390×844, in light and dark.
 ## 9. What is deliberately left out
 
 These are in the Hark references and are **not** part of this design, to keep it simple: the WebGL weather sky, SVG
-squircle corners, generated widget panels (code the agent writes and the app runs), a sign-in page and age gate
+squircle corners, panels as code the agent writes and the app runs (Enzo's panels are data, ADR 0101), a sign-in page and age gate
 (Enzo runs on the user's own computer), iMessage and SMS threads, a payment card and wallet, site hosting, font
 presets, 30 languages and the shared worker connection model.
 
@@ -323,7 +359,14 @@ the three sizes in both themes before it merges.
    Settings as the narrow page with groups and section pages.
 3. **Chat**: bubbles, composer, Read, time on hover, Copy and Reply, the pills, the running-step pill, tables,
    the report card and reader, the image lightbox, the `•••` menu.
-4. **Home**: the card column, its order, two-tone summaries, keycap cards, the Home dot.
+4. **Home board** (ADR 0101), in three PRs:
+   - 4a. `GET /home` with its bands from today's stores; the Home column drawn from it; Feed, Ideas, Goals, Library
+     and Running pages removed.
+   - 4b. Panels on the server: the `panels` table, `make_panel` and `show_panel`, the preview card's yes, refresh
+     runs on the task runner, the endpoints.
+   - 4c. Panels in the app: the seven blocks, the panel menu, the New panel card and the preview card in Chat.
+   - 4d. Cards that come to you (ADR 0102): pattern, connection and deadline cards on the server; card states,
+     `Reply` on a card and the Automations panel in the app.
 5. **Lens and search**: the browser frame and the 46px lens; the search overlay.
 6. **First run, logo and icons**: the welcome bubbles, the Projects first visit, the Horizon mark, favicon, app icons
    and the web app manifest colors.
