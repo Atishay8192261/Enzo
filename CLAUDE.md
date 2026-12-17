@@ -866,6 +866,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (web Memories tab "Don't bring up" / "May bring up", `/memory quiet <n>` and `/memory unquiet <n>`,
   `PUT /memory/{id}/quiet`, or the word `quiet` in a Memory.md tag); `remember` can save one quiet. Column
   `memories.quiet` (migration 0038); changing it is in place, and a correction keeps it.
+- [x] Fallback shown (spec §1.3.4 rule 4, ADR 0003 note 2026-12-17): a reply a fallback brain answered carries
+  `usage.fallback` (`answered`, `failed`, `reason`, read from the brain-call ledger, so live and reopened chats match), and
+  web and terminal show one quiet line: "Answered by B — A was unavailable (rate limit)." Nothing shows otherwise.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094) and nudge controls (R3-02, ADR 0095) are done; next is
   release 0.3.0 (#195; Atishay pushes the tag), then the live checks on #72. Claude context editing (#92) was
