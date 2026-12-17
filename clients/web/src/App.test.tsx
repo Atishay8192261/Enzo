@@ -451,7 +451,9 @@ describe("App", () => {
         removeEventListener: () => {},
       })),
     );
-    onTestFinished(() => vi.unstubAllGlobals());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     let finish!: () => void;
     const next = new Promise<void>((resolve) => {
       finish = resolve;
