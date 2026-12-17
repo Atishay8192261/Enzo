@@ -606,6 +606,12 @@ export interface WorkflowNotice {
 /** Something that happened while no turn of this app was running. */
 export type GatewayEvent =
   | {
+      /** A panel was filled or could not be (ADR 0101): redraw Home. */
+      kind: "panel";
+      panel: number;
+      state: "preview" | "on" | "failed";
+    }
+  | {
       kind: "reminder";
       reminder: number;
       text: string;
@@ -926,6 +932,91 @@ export interface Feed {
   /** How many of these are new. */
   unread: number;
   seen_at: string | null;
+}
+
+/** One block of a panel: data the apps draw, never code (ADR 0101 #4). Every string is plain
+ * text; only `**bold**` is markup. */
+export type PanelBlock =
+  | { type: "summary"; text: string }
+  | {
+      type: "stat";
+      value: string;
+      label: string;
+      /** An arrow only: no red or green. */
+      change: { direction: "up" | "down"; text: string } | null;
+    }
+  | { type: "list"; rows: { title: string; detail: string; value: string }[] }
+  | { type: "table"; columns: string[]; rows: string[][] }
+  | { type: "bars"; values: number[]; first_label: string; last_label: string }
+  | { type: "progress"; label: string; value: number; max: number }
+  | { type: "tiles"; tiles: { value: string; label: string }[] };
+
+/** A panel on Home: Enzo's own (goals, ideas, saved) or one the user asked for (ADR 0101). */
+export interface Panel {
+  /** "goals", "ideas" or "saved"; a panel the user asked for has its number. */
+  key: string;
+  builtin: boolean;
+  title: string;
+  /** A short word to draw as a 16px icon. */
+  icon: string;
+  blocks: PanelBlock[];
+  /** When it was last filled. */
+  refreshed_at: string | null;
+  /** preview: shown in a chat, waiting for its yes. on: refreshes on its schedule. failed: the
+   * last refresh did not work (the blocks are the last good ones; `reason` says why). */
+  state: "preview" | "on" | "failed";
+  reason: string | null;
+  /** hourly, daily, weekdays or weekly. */
+  every: string | null;
+  /** A panel the user asked for: its own chat, where its prompt and runs are. */
+  chat_id: string | null;
+  /** A run is filling it now. */
+  refreshing: boolean;
+  hidden: boolean;
+}
+
+/** The next thing to connect (ADR 0101 #2.1). */
+export interface HomeSetup {
+  step: "model" | "google";
+  text: string;
+}
+
+/** What opening a card opens: a chat (at its approval), a watch, or a web address. */
+export interface HomeOpens {
+  kind: "chat" | "watch" | "url";
+  conversation_id: string | null;
+  approval_id: string | null;
+  watch_id: number | null;
+  url: string | null;
+}
+
+/** Something that needs the user: an open approval, reply drafts to review, a watch waiting
+ * for its yes. */
+export interface HomeNeed {
+  kind: "approval" | "drafts" | "watch" | "panel";
+  text: string;
+  at: string | null;
+  opens: HomeOpens;
+}
+
+/** A feed item on Home, or work still going (`running`). */
+export interface HomeHappened extends FeedItem {
+  /** Names the card for `dismissHappened`. */
+  key: string;
+  running: boolean;
+}
+
+/** Everything Home draws, in one response (ADR 0101 #3): an empty band is `[]` or null. */
+export interface Home {
+  setup: HomeSetup | null;
+  needs_you: HomeNeed[];
+  today: BriefNow | null;
+  /** Work still going first, then what arrived since the user last looked. */
+  happened: HomeHappened[];
+  /** Enzo's open ideas. */
+  suggestions: Idea[];
+  /** Built-in panels first, then the user's in their order. */
+  panels: Panel[];
 }
 
 /** Whether voice notes work here, with whose account and at what price (ADR 0052). */
@@ -1437,7 +1528,11 @@ export class GatewayClient {
     if (!res.body) throw new GatewayError("event stream has no body", res.status);
     opened?.();
     for await (const message of parseSse(res.body)) {
-      if (!["reminder", "task", "helper", "watch", "workflow", "brief"].includes(message.event))
+      if (
+        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel"].includes(
+          message.event,
+        )
+      )
         continue;
       try {
         yield { kind: message.event, ...JSON.parse(message.data) } as GatewayEvent;
@@ -1935,6 +2030,47 @@ export class GatewayClient {
   /** What Enzo did on its own in every chat, newest first, with what is new (spec §10.1). */
   feed(limit?: number): Promise<Feed> {
     return this.#json("GET", `/feed${limit ? `?limit=${limit}` : ""}`) as Promise<Feed>;
+  }
+
+  /** Everything Home draws, in one request (ADR 0101). `timezone`: the app's zone, for the brief. */
+  home(timezone?: string): Promise<Home> {
+    const query = timezone ? `?timezone=${enc(timezone)}` : "";
+    return this.#json("GET", `/home${query}`) as Promise<Home>;
+  }
+
+  /** Take a card off Home's "Happened" band, for good. */
+  async dismissHappened(key: string): Promise<void> {
+    await this.#json("POST", `/home/happened/${enc(key)}/dismiss`);
+  }
+
+  /** Hide a panel from Home: a built-in one (goals, ideas, saved) or one the user made (its number). */
+  async hidePanel(key: string): Promise<void> {
+    await this.#json("POST", `/home/panels/${enc(key)}/hide`);
+  }
+
+  /** Show a hidden panel again. */
+  async showPanel(key: string): Promise<void> {
+    await this.#json("POST", `/home/panels/${enc(key)}/show`);
+  }
+
+  /** The user's yes to a panel preview: only the preview's own token turns it on (ADR 0101 #6). */
+  addPanel(id: number, token: string): Promise<Panel> {
+    return this.#json("POST", `/panels/${id}/add`, { token }) as Promise<Panel>;
+  }
+
+  /** Run a panel now, in the background: Home redraws on its `panel` event. */
+  refreshPanel(id: number): Promise<Panel> {
+    return this.#json("POST", `/panels/${id}/refresh`) as Promise<Panel>;
+  }
+
+  /** Move a panel one place up or down among the user's own. */
+  movePanel(id: number, move: "up" | "down"): Promise<Panel> {
+    return this.#json("PATCH", `/panels/${id}`, { move }) as Promise<Panel>;
+  }
+
+  /** Take a panel off Home and stop its refreshes; its chat stays. */
+  async deletePanel(id: number): Promise<void> {
+    await this.#json("DELETE", `/panels/${id}`);
   }
 
   /** What Enzo spent on models across every chat over `days` days (spec §13); days end at

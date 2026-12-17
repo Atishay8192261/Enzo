@@ -34,6 +34,7 @@ from enzo.store.schema import (
     HookRow,
     JobRow,
     MessageRow,
+    PanelRow,
     ReplyRecallRow,
     ToolCallRow,
 )
@@ -189,6 +190,7 @@ class Store:
                 ~exists(select(1).where(HelperRow.chat_id == Conversation.id)),
                 ~exists(select(1).where(JobRow.chat_id == Conversation.id)),
                 ~exists(select(1).where(HookRow.chat_id == Conversation.id)),
+                ~exists(select(1).where(PanelRow.chat_id == Conversation.id)),
             )
             .group_by(Conversation.id)
             .having(user_messages > 0)
@@ -755,6 +757,18 @@ class Store:
                     ApprovalRow.approved.is_(None),
                 )
                 .order_by(ApprovalRow.requested_at)
+            )
+            return list(rows)
+
+    async def waiting_approvals(self, limit: int) -> list[ApprovalRow]:
+        """Approvals still waiting for the user in any chat outside the trash, newest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(ApprovalRow)
+                .join(Conversation, Conversation.id == ApprovalRow.conversation_id)
+                .where(ApprovalRow.approved.is_(None), Conversation.archived_at.is_(None))
+                .order_by(ApprovalRow.requested_at.desc())
+                .limit(limit)
             )
             return list(rows)
 

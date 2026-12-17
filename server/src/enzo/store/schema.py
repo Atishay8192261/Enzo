@@ -334,7 +334,7 @@ class JobRow(Base):
 
     __tablename__ = "jobs"
     __table_args__ = (
-        CheckConstraint("kind IN ('reminder', 'task', 'brief')", name="kind"),
+        CheckConstraint("kind IN ('reminder', 'task', 'brief', 'panel')", name="kind"),
         CheckConstraint(
             "repeat IN ('once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly')",
             name="repeat",
@@ -1292,3 +1292,46 @@ class IdeaRow(Base):
     )
     created_at: Mapped[datetime] = _created_at()
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PanelRow(Base):
+    """A panel on Home that the user asked Enzo to build (ADR 0101): its prompt, how often it is
+    refreshed, and the blocks the last good run showed.
+
+    It starts as a ``preview`` (shown in a chat, nothing scheduled) and turns ``on`` only with
+    the user's yes, which names ``preview_token``. A refresh that did not work is ``failed``
+    and keeps its last blocks. Its runs happen in its own chat; once added it owns a ``panel``
+    job that starts them.
+    """
+
+    __tablename__ = "panels"
+    __table_args__ = (
+        CheckConstraint("every IN ('hourly', 'daily', 'weekdays', 'weekly')", name="every"),
+        CheckConstraint("state IN ('preview', 'on', 'failed')", name="state"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    #: A short word the apps draw as an icon.
+    icon: Mapped[str] = mapped_column(Text)
+    #: The user's words: what to show.
+    prompt: Mapped[str] = mapped_column(Text)
+    every: Mapped[str] = mapped_column(Text, server_default="daily")
+    #: The user's order among the panels they added.
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    #: The last blocks a run showed (``enzo.panels.blocks``); None until the first fill.
+    blocks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(Text, server_default="preview")
+    #: Why the last refresh did not work, in one line.
+    reason: Mapped[str | None] = mapped_column(Text)
+    #: Its own chat, where its runs happen.
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    hidden: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Set while it is a preview: the yes must name it. Cleared once it is added.
+    preview_token: Mapped[str | None] = mapped_column(Text)
+    #: The ``panel`` job that refreshes it, once added.
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created_at()

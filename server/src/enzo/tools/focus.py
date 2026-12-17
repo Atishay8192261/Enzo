@@ -45,6 +45,8 @@ TOOLBOXES: dict[str, str] = {
     "watches": "Be told when something changes: a page, new emails, the calendar, a pull "
     "request's checks or comments",
     "goals": "The user's goals: create one, record a step done, close one, list them",
+    "panels": "Panels on the user's Home screen: make one (a card of live numbers, a list or a "
+    "summary that Enzo refreshes on a schedule), and fill one during its own run",
     "people": "People in the user's life (add someone or add to what you know, find, forget, "
     "birthday reminders) and what is tracked with them (lent, borrowed, owed, waiting for)",
     "helpers": "Hand long work of many steps to a helper working in the background; stop one",
@@ -74,6 +76,7 @@ _WORDS = {
     "schedule": "scheduled tasks",
     "watches": "watches",
     "goals": "goals",
+    "panels": "panels",
     "people": "the people you know",
     "helpers": "helpers",
     "workflows": "workflows",

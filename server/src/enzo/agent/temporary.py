@@ -42,6 +42,7 @@ TEMPORARY_NEVER = frozenset(
         "set_daily_brief",
         "set_draft_replies",
         "keep_in_library",
+        "make_panel",
     }
 )
 
