@@ -577,6 +577,9 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
     return [*viewed, dataclasses.replace(browser_screenshot, needs_vision=True, observes="browser")]
 
 
+_MASKED_INPUT = "(field) => field instanceof HTMLInputElement && field.type === 'password'"
+
+
 def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[Tool[Any, Any]]:
     """Sign-in steps: the brain names a saved login and two fields; code types the password."""
 
@@ -600,7 +603,8 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
             raise BrowserToolError(msg)
         password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
         on_site(s, login)
-        if password.field is None or password.type != "password":
+        masked = await s.page.locator(f"aria-ref={args.password_ref}").evaluate(_MASKED_INPUT)
+        if password.field is None or not masked:
             msg = f"{args.password_ref} is not a password field with its value hidden"
             raise BrowserToolError(msg)
         seen_user = None
@@ -696,7 +700,7 @@ async def _fill_saved_password(
             target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
             if (
                 target.field is None
-                or target.type != "password"
+                or not await handle.evaluate(_MASKED_INPUT)
                 or origin_of(target.page_url) != login.site
                 or s.pin(target, form=False) != args.seen
             ):
