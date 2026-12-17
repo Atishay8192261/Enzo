@@ -12,7 +12,7 @@ ADMIN_URL = os.environ.get("ENZO_TEST_ADMIN_URL", "postgresql://enzo:enzo@localh
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 TABLES = (
     "ideas, projects, media_generations, media_limits, voice_notes, "
-    "library_items, workflow_notices, workflow_steps, workflow_runs, hook_events, hooks, "
+    "panels, library_items, workflow_notices, workflow_steps, workflow_runs, hook_events, hooks, "
     "helper_notices, helpers, "
     "chunks, note_files, note_folders, compactions, tracked_events, tracked_items, person_links, "
     "person_facts, "

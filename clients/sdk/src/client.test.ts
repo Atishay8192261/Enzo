@@ -147,6 +147,39 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("answers a panel preview, refreshes, moves and removes panels", async () => {
+    const seen: Seen[] = [];
+    const panel = { key: "7", builtin: false, title: "Packages", state: "on", blocks: [] };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(
+        (_url, init) =>
+          init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json(panel),
+        seen,
+      ),
+    });
+    expect(await client.addPanel(7, "tok-1")).toEqual(panel);
+    await client.refreshPanel(7);
+    await client.movePanel(7, "up");
+    await client.deletePanel(7);
+    expect(seen.map((s) => `${s.init.method} ${s.url} ${s.init.body ?? ""}`)).toEqual([
+      'POST http://enzo/panels/7/add {"token":"tok-1"}',
+      "POST http://enzo/panels/7/refresh ",
+      'PATCH http://enzo/panels/7 {"move":"up"}',
+      "DELETE http://enzo/panels/7 ",
+    ]);
+  });
+
+  it("passes a panel event from the stream", async () => {
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => sse('event: panel\ndata: {"panel":7,"state":"failed"}\n\n')),
+    });
+    const got = [];
+    for await (const e of client.events()) got.push(e);
+    expect(got).toEqual([{ kind: "panel", panel: 7, state: "failed" }]);
+  });
+
   it("asks for the daily brief now, in the app's zone", async () => {
     const seen: Seen[] = [];
     const now = { headline: "Fri 4 Dec: 2 events.", text: "Fri 4 Dec: 2 events.\n\n…" };

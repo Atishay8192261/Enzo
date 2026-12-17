@@ -606,6 +606,12 @@ export interface WorkflowNotice {
 /** Something that happened while no turn of this app was running. */
 export type GatewayEvent =
   | {
+      /** A panel was filled or could not be (ADR 0101): redraw Home. */
+      kind: "panel";
+      panel: number;
+      state: "preview" | "on" | "failed";
+    }
+  | {
       kind: "reminder";
       reminder: number;
       text: string;
@@ -987,7 +993,7 @@ export interface HomeOpens {
 /** Something that needs the user: an open approval, reply drafts to review, a watch waiting
  * for its yes. */
 export interface HomeNeed {
-  kind: "approval" | "drafts" | "watch";
+  kind: "approval" | "drafts" | "watch" | "panel";
   text: string;
   at: string | null;
   opens: HomeOpens;
@@ -1522,7 +1528,11 @@ export class GatewayClient {
     if (!res.body) throw new GatewayError("event stream has no body", res.status);
     opened?.();
     for await (const message of parseSse(res.body)) {
-      if (!["reminder", "task", "helper", "watch", "workflow", "brief"].includes(message.event))
+      if (
+        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel"].includes(
+          message.event,
+        )
+      )
         continue;
       try {
         yield { kind: message.event, ...JSON.parse(message.data) } as GatewayEvent;
@@ -2033,7 +2043,7 @@ export class GatewayClient {
     await this.#json("POST", `/home/happened/${enc(key)}/dismiss`);
   }
 
-  /** Hide a panel from Home (a built-in one: goals, ideas or saved). */
+  /** Hide a panel from Home: a built-in one (goals, ideas, saved) or one the user made (its number). */
   async hidePanel(key: string): Promise<void> {
     await this.#json("POST", `/home/panels/${enc(key)}/hide`);
   }
@@ -2041,6 +2051,26 @@ export class GatewayClient {
   /** Show a hidden panel again. */
   async showPanel(key: string): Promise<void> {
     await this.#json("POST", `/home/panels/${enc(key)}/show`);
+  }
+
+  /** The user's yes to a panel preview: only the preview's own token turns it on (ADR 0101 #6). */
+  addPanel(id: number, token: string): Promise<Panel> {
+    return this.#json("POST", `/panels/${id}/add`, { token }) as Promise<Panel>;
+  }
+
+  /** Run a panel now, in the background: Home redraws on its `panel` event. */
+  refreshPanel(id: number): Promise<Panel> {
+    return this.#json("POST", `/panels/${id}/refresh`) as Promise<Panel>;
+  }
+
+  /** Move a panel one place up or down among the user's own. */
+  movePanel(id: number, move: "up" | "down"): Promise<Panel> {
+    return this.#json("PATCH", `/panels/${id}`, { move }) as Promise<Panel>;
+  }
+
+  /** Take a panel off Home and stop its refreshes; its chat stays. */
+  async deletePanel(id: number): Promise<void> {
+    await this.#json("DELETE", `/panels/${id}`);
   }
 
   /** What Enzo spent on models across every chat over `days` days (spec §13); days end at

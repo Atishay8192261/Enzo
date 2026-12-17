@@ -34,6 +34,7 @@ from enzo.store.schema import (
     HookRow,
     JobRow,
     MessageRow,
+    PanelRow,
     ReplyRecallRow,
     ToolCallRow,
 )
@@ -185,6 +186,7 @@ class Store:
                 ~exists(select(1).where(HelperRow.chat_id == Conversation.id)),
                 ~exists(select(1).where(JobRow.chat_id == Conversation.id)),
                 ~exists(select(1).where(HookRow.chat_id == Conversation.id)),
+                ~exists(select(1).where(PanelRow.chat_id == Conversation.id)),
             )
             .group_by(Conversation.id)
             .having(user_messages > 0)

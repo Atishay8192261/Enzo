@@ -946,6 +946,7 @@ export function workflowItems(n: Pick<WorkflowNotice, "text" | "run" | "result">
 
 /** What a live event says in the chat on screen; null when it should not interrupt. */
 export function eventText(event: GatewayEvent): string | null {
+  if (event.kind === "panel") return null; // Home redraws; the chat has nothing to say
   if (event.kind === "helper" || event.kind === "workflow") return event.words;
   if (event.kind === "reminder") return `Reminder: ${event.words}`;
   if (event.kind === "watch") return `${WATCH_ICON} ${event.words}`;

@@ -266,6 +266,8 @@ async def test_the_app_registers_the_core_tools(
             "stop_workflow",
             "set_draft_replies",
             "save_reply_draft",
+            "make_panel",
+            "show_panel",
         ]
         # Each brain call offers only the core; the rest load by toolbox (spec §3 step 2, ADR
         # 0040). A new tool lands in a toolbox unless it truly belongs in every call.
@@ -303,6 +305,7 @@ async def test_the_app_registers_the_core_tools(
             "cards": 1,
             "helpers": 2,
             "workflows": 2,
+            "panels": 2,
         }
         # Tools that show the brain an image are left out for a brain that cannot see.
         blind = [s.name for s in registry.specs(vision=False)]
@@ -419,6 +422,7 @@ async def test_the_app_registers_the_core_tools(
         "read_document",  # a document's text is outside content (ADR 0042)
         "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
+        "make_panel",  # its preview holds what the run read on the web or in mail
     ]
 
 

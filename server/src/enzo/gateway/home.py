@@ -30,6 +30,8 @@ from enzo.gateway.firstrun import finished_at
 from enzo.gateway.ideas import IdeaOut, idea_out
 from enzo.gateway.scheduled import BriefOut
 from enzo.panels.blocks import MAX_BLOCKS, MAX_LIST_ROWS, Block, ListBlock, Progress, Row
+from enzo.panels.runner import PanelRunner
+from enzo.panels.store import Panel, PanelRefusedError
 from enzo.paths import private_dir
 from enzo.schedule import Background
 from enzo.schedule.recurrence import zone
@@ -50,6 +52,8 @@ DRAFTS_FOR = timedelta(days=1)
 #: Approvals read across chats.
 APPROVALS_READ = 50
 SAVED_SHOWN = 5
+#: A preview nobody added within this long no longer asks.
+PREVIEW_FOR = timedelta(days=3)
 
 Key = Annotated[str, PathParam(min_length=1, max_length=200)]
 
@@ -72,8 +76,8 @@ class OpensOut(BaseModel):
 
 class NeedsOut(BaseModel):
     #: approval: a card waits in a chat. drafts: reply drafts to review. watch: a watch waits
-    #: for its yes.
-    kind: Literal["approval", "drafts", "watch"]
+    #: for its yes. panel: a panel preview waits for its yes (its chat shows the preview).
+    kind: Literal["approval", "drafts", "watch", "panel"]
     #: One plain line: "Send the email to Sam?".
     text: str
     at: datetime | None
@@ -117,6 +121,24 @@ class HomeOut(BaseModel):
     happened: list[HappenedOut]
     suggestions: list[IdeaOut]
     panels: list[PanelOut]
+
+
+def panel_out(p: Panel, *, refreshing: bool) -> PanelOut:
+    """A panel the user asked for, as Home draws it."""
+    return PanelOut(
+        key=str(p.id),
+        builtin=False,
+        title=p.title,
+        icon=p.icon,
+        blocks=[] if p.hidden else p.blocks or [],
+        refreshed_at=p.refreshed_at,
+        state=p.state,
+        reason=p.reason,
+        every=p.every,
+        chat_id=p.chat_id,
+        refreshing=refreshing,
+        hidden=p.hidden,
+    )
 
 
 # What the user chose, in home.json.
@@ -209,6 +231,17 @@ async def _needs_you(request: Request, s: ConversationService) -> list[NeedsOut]
             )
             for h in await bg.watcher.hooks.listed()
             if h.status == "off"
+        ]
+    runner: PanelRunner | None = getattr(request.app.state, "panels", None)
+    if runner is not None:
+        found += [
+            NeedsOut(
+                kind="panel",
+                text=f"Add the panel “{p.title}” to Home",
+                at=p.created_at,
+                opens=OpensOut(kind="chat", conversation_id=p.chat_id),
+            )
+            for p in await runner.panels.previews(datetime.now(UTC) - PREVIEW_FOR)
         ]
     return found
 
@@ -328,7 +361,8 @@ async def _built_in(s: ConversationService, key: str) -> list[Block]:
 
 async def _panels(request: Request, s: ConversationService, cfg: Settings) -> list[PanelOut]:
     hidden = set(read_choices(cfg.config_dir)[1])
-    return [
+    runner: PanelRunner | None = getattr(request.app.state, "panels", None)
+    built_in = [
         PanelOut(
             key=key,
             builtin=True,
@@ -339,6 +373,10 @@ async def _panels(request: Request, s: ConversationService, cfg: Settings) -> li
         )
         for key, title in BUILT_IN.items()
     ]
+    if runner is None:
+        return built_in
+    own = [panel_out(p, refreshing=runner.running(p.id)) for p in await runner.panels.listed()]
+    return built_in + own
 
 
 def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
@@ -365,16 +403,23 @@ def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
         await asyncio.to_thread(dismiss, cfg.config_dir, key)
 
     @router.post("/panels/{key}/hide", status_code=status.HTTP_204_NO_CONTENT)
-    async def hide(key: Key) -> None:
-        await _hiding(key, hide=True)
+    async def hide(request: Request, key: Key) -> None:
+        await _hiding(request, key, hide=True)
 
     @router.post("/panels/{key}/show", status_code=status.HTTP_204_NO_CONTENT)
-    async def show(key: Key) -> None:
-        await _hiding(key, hide=False)
+    async def show(request: Request, key: Key) -> None:
+        await _hiding(request, key, hide=False)
 
-    async def _hiding(key: str, *, hide: bool) -> None:
-        if key not in BUILT_IN:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no panel {key}")
-        await asyncio.to_thread(set_hidden, cfg.config_dir, key, hide=hide)
+    async def _hiding(request: Request, key: str, *, hide: bool) -> None:
+        if key in BUILT_IN:
+            await asyncio.to_thread(set_hidden, cfg.config_dir, key, hide=hide)
+            return
+        runner: PanelRunner | None = getattr(request.app.state, "panels", None)
+        try:
+            if runner is None or not key.isdecimal() or not (await runner.panels.get(int(key))):
+                raise PanelRefusedError(f"no panel {key}")
+            await runner.panels.set_hidden(int(key), hidden=hide)
+        except PanelRefusedError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
 
     return router
