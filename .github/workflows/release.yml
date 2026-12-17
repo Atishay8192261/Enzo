@@ -406,6 +406,10 @@ jobs:
           fetched by \`enzo\` on first run and checked against the SHA-256 pinned in the
           enzo-agent ${VERSION} package.
           EOF
+          # What is new, written in the release PR (docs/releases/<version>.md), when there is one.
+          if [ -f "docs/releases/${VERSION}.md" ]; then
+            { echo; cat "docs/releases/${VERSION}.md"; } >> notes.md
+          fi
           gh release create "v$VERSION" dist/tui/* dist/pgvector/* dist/model/* install.sh \
             --repo "$GITHUB_REPOSITORY" --title "Enzo $VERSION" --notes-file notes.md --verify-tag
 

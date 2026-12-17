@@ -21,7 +21,8 @@ the `pypi` environment is created on the first release. To approve each publish 
 
 ## Cutting a release
 
-1. In a normal PR, set `version` in `server/pyproject.toml` (for example `0.2.0`) and merge it.
+1. In a normal PR, set `version` in `server/pyproject.toml` (for example `0.2.0`), run `uv lock`, write what is
+   new in `docs/releases/<version>.md` (the release notes add it under the install lines), and merge it.
 2. Tag that commit on `main` and push the tag:
 
    ```bash
