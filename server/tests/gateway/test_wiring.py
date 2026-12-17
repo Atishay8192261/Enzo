@@ -360,7 +360,9 @@ async def test_the_app_registers_the_core_tools(
     # Setting up a watch and turning it on are two separate yeses (spec §9.4, §12.4).
     assert gated == [
         "delete_file",
+        "forget",  # deleting memory for good (ADR 0096)
         "schedule_task",
+        "forget_person",
         "run_command",  # every command asks with its exact text (ADR 0039)
         # A recording's length and cost first; action items as they will be saved (ADR 0078).
         "transcribe_recording",

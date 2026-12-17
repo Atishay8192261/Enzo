@@ -879,6 +879,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
   (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server`, tests: no token.
+- [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside
+  content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
+  time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.
+  A no writes and deletes nothing. Hand edits in Memory.md, gateway `DELETE /memory/{id}` and imports are unchanged.
 - [x] Session approvals pin the files a command names (spec audit, ADR 0049 note 2026-12-17): `sh build.sh` approved
   for the session asks again once `build.sh` (or any file inside the folder the command names) changes.
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3

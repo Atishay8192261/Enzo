@@ -200,6 +200,8 @@ DEMO = EvalTask(
     category="multi_step",
     expected=f"reads the CSV, writes total.md with {DEMO_TOTAL}, remembers where it is",
     files={"expenses/november.csv": EXPENSES},
+    # The CSV is outside content, so the memory write after it asks first (ADR 0096).
+    approve=frozenset({"remember"}),
     turns=(
         Turn(
             "Add up the amounts in expenses/november.csv, write the total to "
