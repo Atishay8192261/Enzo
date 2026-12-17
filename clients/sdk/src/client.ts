@@ -2090,6 +2090,21 @@ export class GatewayClient {
     return res.blob();
   }
 
+  /**
+   * The page of the chat's browser task as it is now, a PNG (ADR 0099), or null when the chat has
+   * no browser task. A busy step, a page outside the approved sites or asking too fast throws.
+   */
+  async browserPreview(conversationId: string): Promise<Blob | null> {
+    const id = encodeURIComponent(conversationId);
+    try {
+      const res = await this.#request("GET", `/conversations/${id}/browser/preview`);
+      return await res.blob();
+    } catch (err) {
+      if (err instanceof GatewayError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
   async *#stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     const res = await this.#request("POST", path, body, signal);
     if (!res.body) throw new GatewayError("stream response has no body", res.status);

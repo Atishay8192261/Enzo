@@ -319,14 +319,16 @@ class Session:
             notes.append("The page is long and was cut: read more with a larger max_chars.")
         return PageView(site=self.site, url=url, title=title, page=text, truncated=cut, notes=notes)
 
-    async def screenshot(self) -> bytes:
+    async def screenshot(self, *, announce: bool = True) -> bytes:
         """The visible part of the page as PNG, with password, card and one-time-code fields
-        blacked out (§12.5). Only on an approved site, like ``view``."""
+        blacked out (§12.5). Only on an approved site, like ``view``. ``announce=False`` is the
+        user's own preview (ADR 0099): no "Enzo is using the browser" notice."""
         self.require_open()
         if not self.on_allowed_page():
             msg = f"the page is on {self.site}, which is not an approved site; open one first"
             raise BrowserToolError(msg)
-        notify(BrowserInUse(self.site))
+        if announce:
+            notify(BrowserInUse(self.site))
         fields = self.page.locator("input, textarea")
         try:
             found = await fields.evaluate_all(
@@ -566,6 +568,10 @@ class Browsers:
             raise BrowserToolError(msg)
         self._cancel_idle(session.conversation)
         return session
+
+    def peek(self, conversation: uuid.UUID) -> Session | None:
+        """The chat's task if any, leaving its idle timer alone (the user's preview, ADR 0099)."""
+        return self._sessions.get(conversation)
 
     def active(self, conversation: uuid.UUID) -> bool:
         return conversation in self._sessions

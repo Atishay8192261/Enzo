@@ -51,6 +51,7 @@ from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
 from enzo.gateway.about import about_routes
 from enzo.gateway.approvals import approval_routes
+from enzo.gateway.browser_preview import browser_preview_routes
 from enzo.gateway.chat_search import search_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
@@ -259,6 +260,7 @@ def _logins(app: FastAPI, cfg: Settings) -> LoginVault:
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(search_routes(auth))  # before /conversations/{id}
+    app.include_router(browser_preview_routes(auth))  # before /conversations/{id}
     app.include_router(conversation_routes(auth))
     app.include_router(approval_routes(auth))
     app.include_router(playbook_routes(auth))
@@ -327,7 +329,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
     # a browser or desktop task is a notification on this computer only (#87).
-    browsers = _browsers(cfg, here)
+    app.state.browsers = browsers = _browsers(cfg, here)
     # The user's own desktop apps, one approved task at a time (ADR 0035).
     desktops = _desktops(cfg, config, notify, here)
     tools = ToolRegistry(
