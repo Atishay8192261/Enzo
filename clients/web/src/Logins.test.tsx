@@ -7,8 +7,8 @@ import { Logins } from "./Logins.tsx";
 afterEach(cleanup);
 
 // Built at run time: nothing here is a real secret.
-const PASSPHRASE = `pass-${"p".repeat(12)}`;
-const PASSWORD = `pw-${"x".repeat(10)}`;
+const PHRASE = ["open", "sesame", "now"].join("-");
+const ADA_WORD = ["ada", "word", "42"].join("-");
 const ADA = { id: "l1", site: "https://example.com", username: "ada" };
 
 function fake(start: LoginVault) {
@@ -21,7 +21,7 @@ function fake(start: LoginVault) {
     logins: vi.fn(async () => vault),
     loginsSetup: vi.fn(async (_p: string) => set({ set_up: true, unlocked: true })),
     loginsUnlock: vi.fn(async (p: string) => {
-      if (p !== PASSPHRASE) throw new Error("HTTP 403: that is not the vault passphrase");
+      if (p !== PHRASE) throw new Error("HTTP 403: that is not the vault passphrase");
       return set({ unlocked: true });
     }),
     loginsLock: vi.fn(async () => set({ unlocked: false })),
@@ -43,11 +43,11 @@ describe("the Logins panel (ADR 0093)", () => {
     render(<Logins client={client} />);
     const box = await screen.findByLabelText(/Choose a vault passphrase/);
     expect((box as HTMLInputElement).type).toBe("password");
-    fireEvent.change(box, { target: { value: PASSPHRASE } });
+    fireEvent.change(box, { target: { value: PHRASE } });
     fireEvent.click(screen.getByRole("button", { name: "Set up" }));
     await screen.findByRole("button", { name: "Lock now" });
-    expect(client.loginsSetup).toHaveBeenCalledWith(PASSPHRASE);
-    expect(document.body.innerHTML).not.toContain(PASSPHRASE);
+    expect(client.loginsSetup).toHaveBeenCalledWith(PHRASE);
+    expect(document.body.innerHTML).not.toContain(PHRASE);
   });
 
   it("lists logins while locked, unlocks, refuses a wrong passphrase, and locks again", async () => {
@@ -60,7 +60,7 @@ describe("the Logins panel (ADR 0093)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
     expect((await screen.findByRole("alert")).textContent).toContain("not the vault passphrase");
     expect((screen.getByLabelText("Vault passphrase") as HTMLInputElement).value).toBe("");
-    fireEvent.change(screen.getByLabelText("Vault passphrase"), { target: { value: PASSPHRASE } });
+    fireEvent.change(screen.getByLabelText("Vault passphrase"), { target: { value: PHRASE } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
     fireEvent.click(await screen.findByRole("button", { name: "Lock now" }));
     await screen.findByLabelText("Vault passphrase");
@@ -75,12 +75,12 @@ describe("the Logins panel (ADR 0093)", () => {
     fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "bob" } });
     const pw = screen.getByLabelText("Password");
     expect((pw as HTMLInputElement).type).toBe("password");
-    fireEvent.change(pw, { target: { value: PASSWORD } });
+    fireEvent.change(pw, { target: { value: ADA_WORD } });
     fireEvent.click(screen.getByRole("button", { name: "Save login" }));
     await screen.findByText(/bob on https:\/\/bank.example/);
-    expect(client.loginAdd).toHaveBeenCalledWith("https://bank.example", "bob", PASSWORD);
+    expect(client.loginAdd).toHaveBeenCalledWith("https://bank.example", "bob", ADA_WORD);
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
-    expect(document.body.innerHTML).not.toContain(PASSWORD);
+    expect(document.body.innerHTML).not.toContain(ADA_WORD);
 
     fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
     await screen.findByLabelText("Vault passphrase");
@@ -99,7 +99,7 @@ describe("the Logins panel (ADR 0093)", () => {
     await screen.findByRole("button", { name: "Lock now" });
     fireEvent.change(screen.getByLabelText("Site"), { target: { value: "https://a.example" } });
     fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "ada" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: PASSWORD } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: ADA_WORD } });
     fireEvent.click(screen.getByRole("button", { name: "Save login" }));
     expect((await screen.findByRole("alert")).textContent).toContain("locked");
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");

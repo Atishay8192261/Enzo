@@ -3,8 +3,8 @@ import { GatewayError } from "@enzo/sdk";
 import { enter, fakeClient, gone, paste, press, screen, type, until } from "./testing.tsx";
 
 // Built at run time: nothing here is a real secret.
-const PASSPHRASE = `pass-${"p".repeat(12)}`;
-const PASSWORD = `pw-${"x".repeat(10)}`;
+const PHRASE = ["open", "sesame", "now"].join("-");
+const ADA_WORD = ["ada", "word", "42"].join("-");
 const ADA = { id: "l1", site: "https://example.com", username: "ada" };
 
 describe("saved logins (ADR 0093)", () => {
@@ -30,12 +30,12 @@ describe("saved logins (ADR 0093)", () => {
     await enter(s, "/logins unlock");
     await until(s, "Paste your vault passphrase (hidden)");
     let frames = "";
-    await type(s, PASSPHRASE);
-    frames += await until(s, `${PASSPHRASE.length} characters`);
+    await type(s, PHRASE);
+    frames += await until(s, `${PHRASE.length} characters`);
     await press(s, "RETURN");
     frames += await until(s, "The login vault is unlocked");
-    expect(loginsUnlock).toHaveBeenCalledWith(PASSPHRASE);
-    expect(frames).not.toContain(PASSPHRASE);
+    expect(loginsUnlock).toHaveBeenCalledWith(PHRASE);
+    expect(frames).not.toContain(PHRASE);
     await gone(s, "(hidden)");
     await until(s, "Message Enzo");
   });
@@ -74,13 +74,13 @@ describe("saved logins (ADR 0093)", () => {
     await enter(s, "/logins add https://example.com ada");
     await until(s, "Paste your password for ada on https://example.com (hidden)");
     let frames = "";
-    await type(s, PASSWORD);
+    await type(s, ADA_WORD);
     await press(s, "RETURN");
     frames += await until(s, "Saved the login for ada on https://example.com");
-    expect(loginAdd).toHaveBeenCalledWith("https://example.com", "ada", PASSWORD);
-    expect(frames).not.toContain(PASSWORD);
+    expect(loginAdd).toHaveBeenCalledWith("https://example.com", "ada", ADA_WORD);
+    expect(frames).not.toContain(ADA_WORD);
     // A password typed after the username is refused and never sent.
-    await enter(s, `/logins add https://example.com ada ${PASSWORD}`);
+    await enter(s, `/logins add https://example.com ada ${ADA_WORD}`);
     const shown = await until(s, "Usage: /logins");
     expect(loginAdd).toHaveBeenCalledTimes(1);
     expect(shown).toContain("/logins add <site> <username>");
@@ -121,7 +121,7 @@ describe("saved logins (ADR 0093)", () => {
     await using s = await screen(client, { width: 140 });
     await enter(s, "/logins unlock");
     await until(s, "(hidden)");
-    await type(s, PASSPHRASE);
+    await type(s, PHRASE);
     await press(s, "ESCAPE");
     await gone(s, "(hidden)");
     expect(loginsUnlock).not.toHaveBeenCalled();
