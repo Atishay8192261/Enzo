@@ -249,6 +249,8 @@ export interface CommandContext {
   /** Check a server the user is adding (asking for its key first, hidden, when it needs one),
    * show its tools and ask whether to add it. */
   addConnector(spec: ConnectorSpec, needsKey: boolean): Promise<Reply>;
+  /** Sign in to a saved server again (ADR 0098): the link, the wait, then its state. */
+  signInAgainConnector(name: string): Promise<Reply>;
   /** Add the server the user just confirmed; null: none was being asked about. */
   confirmConnector(): Promise<Reply>;
   /** The user did not add it: nothing is saved. */
@@ -1147,6 +1149,9 @@ export const COMMANDS: Record<string, Command> = {
       }
       const [name] = rest;
       if (verb === "check" && name && rest.length === 1) {
+        // A signed-in server checks by signing in again, not by reconnecting (ADR 0098).
+        const mine = (await ctx.client.connectors()).find((c) => c.name === name);
+        if (mine?.sign_in) return ctx.signInAgainConnector(name);
         return connectorLine(await ctx.client.recheckConnector(name));
       }
       if (verb === "remove" && name && rest.length === 1) {
@@ -1437,7 +1442,7 @@ async function safely(run: () => Reply | Promise<Reply>): Promise<Reply> {
 }
 
 const ADD_CONNECTOR =
-  "Usage: /connectors add <name> <url> [--key] [--header <name>]\n" +
+  "Usage: /connectors add <name> <url> [--sign-in | --key] [--header <name>]\n" +
   "   or: /connectors add <name> [--key] [--env <VARIABLE>] <command> [arguments …]";
 
 /** `/connectors add` words: a name, then a URL or a command; `--key` (or a header or a
@@ -1454,7 +1459,8 @@ export function parseConnector(
     const word = rest[i] ?? "";
     // After a command every word is the command's own; around a URL, options are Enzo's.
     const ours = left.length === 0 || /^https?:\/\//.test(left[0] ?? "");
-    if (ours && word === "--key") needsKey = true;
+    if (ours && word === "--sign-in") spec.sign_in = true;
+    else if (ours && word === "--key") needsKey = true;
     else if (ours && (word === "--header" || word === "--env")) {
       const value = rest[++i];
       if (!value) return { error: ADD_CONNECTOR };
@@ -1465,6 +1471,9 @@ export function parseConnector(
   }
   const [first, ...args] = left;
   if (!first) return { error: ADD_CONNECTOR };
+  if (spec.sign_in && (needsKey || !/^https?:\/\//.test(first))) {
+    return { error: "--sign-in is for a URL, and it replaces a key: use one or the other." };
+  }
   if (/^https?:\/\//.test(first)) {
     if (args.length > 0) return { error: ADD_CONNECTOR };
     spec.url = first;
@@ -1473,6 +1482,11 @@ export function parseConnector(
     if (args.length > 0) spec.args = args;
   }
   return { spec, needsKey };
+}
+
+/** The link while the user signs in to a server (its own line: a terminal must never wrap it). */
+export function signInWords(name: string, url: string): string {
+  return `Finish signing in to ${name} in your browser. If no page opened, go to:\n${url}`;
 }
 
 /** What a server offers, before the user decides: reads run, changes ask first. */
@@ -1498,6 +1512,7 @@ export function connectorsReply(all: Connector[]): Reply {
   if (all.length === 0) {
     return [
       "No connectors of your own yet. Add an MCP server (Notion, Linear, a local one):",
+      "  /connectors add <name> <url> --sign-in",
       "  /connectors add <name> <url> --key",
       "  /connectors add <name> <command> [arguments …]",
       "Enzo connects first and shows its tools; nothing is added until you say yes.",
