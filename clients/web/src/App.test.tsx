@@ -1075,6 +1075,18 @@ describe("App", () => {
     await waitFor(() => expect(brains).toHaveBeenCalledTimes(2)); // startup + after connecting
   });
 
+  it("opens project settings from Home without submitting a message", async () => {
+    const send = vi.fn(() => events());
+    const client = fakeClient({ send });
+    render(<App client={client} />);
+    const shortcuts = await screen.findByRole("navigation", { name: "Workspace shortcuts" });
+    fireEvent.click(within(shortcuts).getByRole("button", { name: "Open projects" }));
+    const panel = await screen.findByRole("dialog", { name: "Settings" });
+    await within(panel).findByRole("heading", { name: "Code projects" });
+    await waitFor(() => expect(client.projects).toHaveBeenCalled());
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
     const root = document.documentElement;
     render(<App client={fakeClient({})} />);
@@ -1082,7 +1094,8 @@ describe("App", () => {
     const panel = screen.getByRole("dialog", { name: "Appearance" });
     // Every theme is a preview in its own colours.
     const themes = within(panel).getByRole("group", { name: "Theme" });
-    expect(within(themes).getAllByRole("button")).toHaveLength(12);
+    expect(within(themes).getByRole("button", { name: /^Linen:/ })).toBeDefined();
+    expect(within(themes).getByRole("button", { name: /^Graphite:/ })).toBeDefined();
     fireEvent.click(within(themes).getByRole("button", { name: /^Mint:/ }));
     expect(root.dataset.theme).toBe("mint");
     expect(

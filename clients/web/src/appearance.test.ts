@@ -96,8 +96,8 @@ describe("themes", () => {
 
 describe("which theme shows", () => {
   it("follows the computer, or the clock", () => {
-    expect(themeNow("system", 12, false)).toBe("wobble");
-    expect(themeNow("system", 12, true)).toBe("galaxy");
+    expect(themeNow("system", 12, false)).toBe("linen");
+    expect(themeNow("system", 12, true)).toBe("graphite");
     expect([5, 6, 16, 17, 21, 22].map((h) => themeNow("day", h, true))).toEqual([
       "galaxy",
       "wobble",
@@ -107,7 +107,7 @@ describe("which theme shows", () => {
       "galaxy",
     ]);
     expect(themeNow("mint", 3, true)).toBe("mint"); // a chosen one stays
-    expect(themeNow("paper", 3, true)).toBe("wobble"); // never an unknown (or retired) one
+    expect(themeNow("paper", 3, true)).toBe("linen"); // never an unknown (or retired) one
   });
 
   it("puts the theme, its tone and the typefaces on the page", () => {
