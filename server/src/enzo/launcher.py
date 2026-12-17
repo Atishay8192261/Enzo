@@ -21,7 +21,7 @@ import httpx2
 import psutil
 
 from enzo import __version__
-from enzo.config import Settings
+from enzo.gateway_token import known_token
 from enzo.logs import LOG_FILE, STARTUP_LOG, log_dir
 from enzo.paths import private_dir
 from enzo.quiet import QuietError, Window
@@ -46,6 +46,8 @@ class Gateway:
     url: str
     #: Started for this app (False: it was already running).
     started: bool
+    #: What to send it as the bearer token, when it requires one (ADR 0097).
+    token: str | None = None
 
 
 def url_for(port: int) -> str:
@@ -113,7 +115,7 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         pid = _gateway_pid(state)
         if pid is None:
             return
-        headers = _probe_headers(port) if port is not None else {}
+        headers = auth_headers(state, port) if port is not None else {}
         waiting = upcoming(port, headers) if port is not None else None
         watches = watching(port, headers) if port is not None else 0
         held = quiet_held(port, headers) if port is not None else None
@@ -141,14 +143,14 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         _stop(state, pid)
 
 
-def _probe_headers(port: int) -> dict[str, str]:
-    """The gateway token for the questions ``release`` asks, when one is set: a gateway that
+def auth_headers(state: Path, port: int) -> dict[str, str]:
+    """The gateway token for the questions ``release`` asks, when there is one: a gateway that
     requires it answers 401 to a bare question, which would read as "nothing left to do" and
     stop it early. Sent only to a listener of this user (/healthz answers anyone)."""
-    token = Settings().api_token
+    token = known_token(state)
     if token is None or not listener_is_mine(port):
         return {}
-    return {"Authorization": f"Bearer {token.get_secret_value()}"}
+    return {"Authorization": f"Bearer {token}"}
 
 
 def upcoming(port: int, headers: dict[str, str] | None = None) -> tuple[int, str] | None:

@@ -110,22 +110,22 @@ def usage_of(calls: Iterable[_Call]) -> UsageOut:
 
 
 def _fallback_of(calls: Sequence[_Call]) -> FallbackOut | None:
-    """The latest answer a fallback brain gave, with the failed call before it that it replaced."""
-    for i in range(len(calls) - 1, -1, -1):
-        answer = calls[i]
-        if answer.outcome != "ok" or answer.fallback_from is None:
-            continue
-        failed = next(
-            (
-                c
-                for c in reversed(calls[:i])
-                if c.outcome != "ok" and c.brain == answer.fallback_from
-            ),
-            None,
-        )
-        if failed is not None:
-            return FallbackOut(answered=answer.model, failed=failed.model, reason=failed.outcome)
-    return None
+    """The fallback brain that wrote the reply, with the failed call before it that it replaced.
+
+    Only the last successful call writes the reply: a fallback that only asked for a tool, with
+    the primary answering after it, did not write the reply and is not shown.
+    """
+    answer = next((c for c in reversed(calls) if c.outcome == "ok"), None)
+    if answer is None or answer.fallback_from is None:
+        return None
+    before = calls[: calls.index(answer)]
+    failed = next(
+        (c for c in reversed(before) if c.outcome != "ok" and c.brain == answer.fallback_from),
+        None,
+    )
+    if failed is None:
+        return None
+    return FallbackOut(answered=answer.model, failed=failed.model, reason=failed.outcome)
 
 
 def per_turn(saves: Sequence[tuple[datetime, bool]], calls: Sequence[_Call]) -> list[list[_Call]]:

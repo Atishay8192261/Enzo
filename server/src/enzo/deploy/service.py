@@ -531,8 +531,9 @@ def status(*, mgr: Manager | None = None) -> Status:
         return out
     out.gateway = answered.get("version")
     base = launcher.url_for(out.port)
+    headers = launcher.auth_headers(state_dir(), out.port)
     try:
-        rows = httpx2.get(f"{base}/connections", timeout=3.0).json()
+        rows = httpx2.get(f"{base}/connections", headers=headers, timeout=3.0).json()
         out.accounts = [
             f"{r['provider']} ({r['method']})" if r.get("method") else r["provider"]
             for r in rows
@@ -540,7 +541,7 @@ def status(*, mgr: Manager | None = None) -> Status:
         ]
     except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         out.accounts = []
-    waiting = launcher.upcoming(out.port)
+    waiting = launcher.upcoming(out.port, headers)
     if waiting:
         out.scheduled, out.next = waiting
     else:

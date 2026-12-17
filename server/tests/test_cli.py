@@ -19,7 +19,7 @@ def started(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
     @contextlib.contextmanager
     def gateway(dep: object = None) -> Iterator[SimpleNamespace]:
         runs.append(["gateway", getattr(dep, "destination", "local")])
-        yield SimpleNamespace(url="http://127.0.0.1:8787")
+        yield SimpleNamespace(url="http://127.0.0.1:8787", token=None)
 
     def call(argv: list[str], **_kwargs: object) -> int:
         runs.append(argv)

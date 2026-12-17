@@ -296,6 +296,20 @@ def test_a_reply_answered_by_the_fallback_says_which_failed_and_why() -> None:
     assert usage_of(both).fallback is None
 
 
+def test_a_fallback_that_only_asked_for_a_tool_is_not_shown_as_the_reply() -> None:
+    """The primary failed once, the fallback asked for a tool, then the primary wrote the reply."""
+    calls = [
+        Call(at(0), model="m-main", brain="main", outcome="rate_limit"),
+        Call(at(1), model="m-backup", brain="backup", fallback_from="main"),
+        Call(at(2), model="m-main", brain="main"),
+    ]
+    assert usage_of(calls).fallback is None
+    # the fallback wrote the last step as well: it is shown
+    got = usage_of([*calls, Call(at(3), model="m-backup", brain="backup", fallback_from="main")])
+    assert got.fallback is not None
+    assert got.fallback.answered == "m-backup"
+
+
 def fallback_service(
     store: Store, main: ScriptedBrain, backup: ScriptedBrain
 ) -> ConversationService:
