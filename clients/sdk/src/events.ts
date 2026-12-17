@@ -152,6 +152,16 @@ export interface CardItem {
   note?: string | null;
 }
 
+/** A reply a fallback brain answered (spec §1.3.4): who answered, who failed, and why. */
+export interface Fallback {
+  /** The model that answered. */
+  answered: string;
+  /** The model asked first, which was unavailable. */
+  failed: string;
+  /** The brain error kind: "rate_limit", "server_error", "timeout", "connection". */
+  reason: string;
+}
+
 /** What brain calls used: for one reply, one turn, or a whole chat (#49). */
 export interface Usage {
   input_tokens: number;
@@ -172,6 +182,8 @@ export interface Usage {
   model_ms: number;
   /** When the first call started (ISO time): about when the message was sent. */
   started_at: string | null;
+  /** Set when a fallback brain gave (part of) the reply; null or absent otherwise. */
+  fallback?: Fallback | null;
 }
 
 export type StopReason =

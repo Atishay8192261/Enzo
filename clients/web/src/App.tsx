@@ -20,6 +20,7 @@ import {
   type FeedClient,
   type FileReference,
   type FilesClient,
+  fallbackWords,
   formatCost,
   type GoalsClient,
   type IdeasClient,
@@ -1052,6 +1053,9 @@ export function App({
                   {item.unsent && <small className="unsent"> Not sent</small>}
                   {item.sources && item.sources.length > 0 && <Sources sources={item.sources} />}
                   {item.used && <Used used={item.used} />}
+                  {fallbackWords(item.stats?.usage) && (
+                    <small className="by">{fallbackWords(item.stats?.usage)}</small>
+                  )}
                   {item.offer === "stop" && (
                     <>
                       {" "}

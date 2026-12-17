@@ -869,6 +869,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Log redaction (spec §11.3, ADR 0019): every log line (message, extra fields, error text, traceback) is redacted
   as written: key shapes plus the exact secrets the vault holds (learned on open, get and set; a credential's token
   and key fields, not its email or scopes). Test: store a made-up key, log it, search the file.
+- [x] Fallback shown (spec §1.3.4 rule 4, ADR 0003 note 2026-12-17): a reply a fallback brain answered carries
+  `usage.fallback` (`answered`, `failed`, `reason`, read from the brain-call ledger, so live and reopened chats match), and
+  web and terminal show one quiet line: "Answered by B — A was unavailable (rate limit)." Nothing shows otherwise.
 - [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
   0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code

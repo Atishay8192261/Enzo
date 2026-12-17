@@ -17,6 +17,9 @@ import time
 
 import httpx2
 
+from enzo.gateway_token import known_token
+from enzo.paths import state_dir
+
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8787"
 DECISION = "We decide to fly to Lisbon on Friday the 12th, window seats."
 results: dict[str, bool] = {}
@@ -41,7 +44,10 @@ def turn(c: httpx2.Client, chat: str, words: str) -> dict:
     return done
 
 
-with httpx2.Client(base_url=BASE, timeout=300) as c:
+TOKEN = known_token(state_dir())  # the gateway asks for its token (ADR 0097)
+HEADERS = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
+
+with httpx2.Client(base_url=BASE, headers=HEADERS, timeout=300) as c:
     chat = c.post("/conversations", json={"kind": "main"}).json()["id"]
     print("chat", chat)
     padding = (
