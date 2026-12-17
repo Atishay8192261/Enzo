@@ -617,9 +617,9 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory [import | sensitive [on|off]]",
+    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n>]",
     summary:
-      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out)",
+      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up)",
     args: 1,
     optional: true,
     rest: true,
@@ -635,6 +635,18 @@ export const COMMANDS: Record<string, Command> = {
           ? await ctx.client.setSensitiveTopics(choice === "on")
           : await ctx.client.sensitiveTopics();
         return state.words;
+      }
+      const quiet = /^(quiet|unquiet)(?:\s+(\S+))?$/.exec(arg);
+      if (quiet) {
+        const [, verb, number] = quiet;
+        if (!number || !/^\d+$/.test(number) || Number(number) < 1) {
+          return error("Usage: /memory quiet <number> or /memory unquiet <number>");
+        }
+        // Typing it is the user's own choice (ADR 0094): the brain cannot make one quiet or loud.
+        await ctx.client.setMemoryQuiet(Number(number), verb === "quiet");
+        return verb === "quiet"
+          ? `Memory #${number} is quiet: Enzo keeps it but will not bring it up. /memory unquiet ${number} undoes it.`
+          : `Memory #${number} is not quiet: Enzo may bring it up again.`;
       }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
       if (!found) return error("Usage: /memory, /memory import, or /memory sensitive on|off");
@@ -1555,9 +1567,17 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     if (group.length === 0) continue;
     if (lines.length > 0) lines.push("");
     lines.push(heading);
-    for (const m of group) lines.push(`• ${memoryLine(m)}`, `  ${m.source} · #${m.id}`);
+    for (const m of group) {
+      lines.push(`• ${memoryLine(m)}`, `  ${m.source}${m.quiet ? " · quiet" : ""} · #${m.id}`);
+    }
   }
-  lines.push("", "To change one, just tell Enzo. /forget removes one.", ...copy, ...meaning);
+  lines.push(
+    "",
+    "To change one, just tell Enzo. /forget removes one.",
+    "/memory quiet <number> keeps one but never brings it up; /memory unquiet <number> undoes it.",
+    ...copy,
+    ...meaning,
+  );
   return lines.join("\n");
 }
 

@@ -131,6 +131,8 @@ export interface Remembered {
   conversation_id: string | null;
   /** All of it in words: "you said, 20 Nov 2026, in “Trip to NYC”". */
   source: string;
+  /** The user asked Enzo not to bring it up unasked (ADR 0094). */
+  quiet: boolean;
 }
 
 export interface MemoryList {
@@ -1526,6 +1528,11 @@ export class GatewayClient {
       paste,
       picked,
     }) as Promise<Imported>;
+  }
+
+  /** Makes a memory quiet (kept, never brought up unasked) or loud again: the user's own action. */
+  setMemoryQuiet(id: number, quiet: boolean): Promise<Remembered> {
+    return this.#json("PUT", `/memory/${id}/quiet`, { quiet }) as Promise<Remembered>;
   }
 
   /** Forgets a memory for good, with its earlier versions. */

@@ -29,6 +29,7 @@ import {
   type LibraryClient,
   type LoginsClient,
   type MediaClient,
+  type MemoryClient,
   mood,
   type PersonaClient,
   type PlaybooksClient,
@@ -72,7 +73,7 @@ import { Fork } from "./Fork.tsx";
 import { Goals } from "./Goals.tsx";
 import { dateLine, FrontPage, type HomeClient } from "./Home.tsx";
 import { Ideas } from "./Ideas.tsx";
-import { ImportMemories, SensitiveTopics } from "./Import.tsx";
+import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
 import { Library } from "./Library.tsx";
 import { Logins } from "./Logins.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -217,6 +218,7 @@ export function App({
     AboutClient &
     ConnectorsClient &
     ImportClient &
+    MemoryClient &
     SpendingClient &
     ContextClient &
     QuietClient &
@@ -897,6 +899,7 @@ export function App({
                     Memories: (
                       <>
                         <SensitiveTopics client={client} />
+                        <RememberedList client={client} />
                         <ImportMemories client={client} />
                       </>
                     ),

@@ -167,7 +167,7 @@ export type WorkflowsClient = Pick<
 >;
 
 /** What Enzo remembers (spec §6.2): seeing it and forgetting a part of it. */
-export type MemoryClient = Pick<GatewayClient, "memories" | "forgetMemory">;
+export type MemoryClient = Pick<GatewayClient, "memories" | "forgetMemory" | "setMemoryQuiet">;
 
 /** The user's discretion rules (spec §12.5): seeing them and lifting one. */
 export type PrivacyClient = Pick<GatewayClient, "privacyRules" | "removePrivacyRule">;

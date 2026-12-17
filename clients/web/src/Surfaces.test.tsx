@@ -15,6 +15,7 @@ import type {
   LibraryClient,
   LoginsClient,
   MediaClient,
+  MemoryClient,
   PersonaClient,
   PlaybooksClient,
   ProjectsClient,
@@ -98,6 +99,7 @@ type Client = ChatClient &
   AboutClient &
   ConnectorsClient &
   ImportClient &
+  MemoryClient &
   FeedClient &
   IdeasClient &
   Pick<
@@ -331,6 +333,9 @@ function client(overrides: Partial<Client> = {}): Client {
     importPrompt: vi.fn(async () => ""),
     sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
     setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
+    memories: vi.fn(async () => ({ memories: [], file: null })),
+    forgetMemory: vi.fn(),
+    setMemoryQuiet: vi.fn(),
     readImport: vi.fn(),
     saveImport: vi.fn(),
     playbook: vi.fn(),
@@ -1409,6 +1414,46 @@ describe("keeping sensitive topics out of memory in the web app (ADR 0089)", () 
     fireEvent.click(box);
     expect((await within(section).findByRole("alert")).textContent).toContain("broke");
     expect(box.checked).toBe(false);
+  });
+});
+
+describe("quiet memories in the web app (ADR 0094)", () => {
+  const KNEE = {
+    id: 4,
+    text: "Saw Dr. Lee about my knee.",
+    kind: "fact" as const,
+    about: null,
+    said_by: "user" as const,
+    happened_on: null,
+    learned_at: "2026-11-20T10:00:00Z",
+    chat: null,
+    conversation_id: null,
+    source: "you said, 20 Nov 2026",
+    quiet: false,
+  };
+
+  it("lists memories, marks quiet ones, and the button turns one quiet or loud", async () => {
+    const setMemoryQuiet = vi.fn(async (id: number, quiet: boolean) => ({ ...KNEE, id, quiet }));
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister.", quiet: true };
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        setMemoryQuiet,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    const knee = (await within(list).findByText("Saw Dr. Lee about my knee.")).closest("li");
+    const priya = within(list).getByText("Priya is my sister.").closest("li");
+    if (!knee || !priya) throw new Error("rows missing");
+    expect(within(knee).queryByText("quiet")).toBeNull();
+    expect(within(priya).getByText("quiet")).toBeTruthy();
+    fireEvent.click(within(knee).getByRole("button", { name: "Don't bring up" }));
+    await within(knee).findByText("quiet");
+    expect(setMemoryQuiet).toHaveBeenLastCalledWith(4, true);
+    fireEvent.click(within(priya).getByRole("button", { name: "May bring up" }));
+    await waitFor(() => expect(within(priya).queryByText("quiet")).toBeNull());
+    expect(setMemoryQuiet).toHaveBeenLastCalledWith(5, false);
   });
 });
 
