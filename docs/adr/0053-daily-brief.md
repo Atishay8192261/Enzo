@@ -33,6 +33,11 @@ a planted subject line could try to steer it.
    desktop notification with the first line, and live in the terminal's open chat. `GET /brief` and the terminal's
    `/brief` put one together now, in the app's zone.
 
+7. **Overlapping events (2026-12-17, round 4).** Gemini's agent now flags a scheduling conflict unasked. The brief
+   does the same in code: after "Calendar today", an "Overlapping" section lists each pair of today's timed events
+   that overlap ("09:00 Standup and 09:30 Dentist"), and the headline counts them ("1 clash"). An event marked free
+   (`transparency: transparent`), one the user declined, an all-day event, and back-to-back events are not clashes.
+
 ## Not built
 
 - **Telegram delivery:** not a focus now (Atishay, 2026-12-03), and it would send email subjects to a third party.

@@ -70,6 +70,14 @@ class Inbox:
 
 
 @dataclass(frozen=True, slots=True)
+class Agenda:
+    #: Today's events, one line each, in order.
+    lines: list[str]
+    #: Pairs of busy events that overlap: "09:00 Standup and 09:30 Dentist".
+    clashes: list[str]
+
+
+@dataclass(frozen=True, slots=True)
 class Composed:
     #: "Fri 5 Dec: 3 events, 4 unread emails." Plain words: the notification and the feed.
     headline: str
@@ -120,7 +128,9 @@ class Brief:
 
         counts: list[str] = []
         if calendar is not None:
-            counts.append(_plural(len(calendar), "event"))
+            counts.append(_plural(len(calendar.lines), "event"))
+            if calendar.clashes:
+                counts.append(_plural(len(calendar.clashes), "clash", "clashes"))
         if email is not None:
             counts.append(_plural(email.count, "unread email") + ("+" if email.more else ""))
         if due:
@@ -135,7 +145,9 @@ class Brief:
 
         sections: list[tuple[str, list[str]]] = []
         if calendar is not None:
-            sections.append(("Calendar today", calendar or ["Nothing on your calendar."]))
+            sections.append(("Calendar today", calendar.lines or ["Nothing on your calendar."]))
+            if calendar.clashes:
+                sections.append(("Overlapping", calendar.clashes))
         if due:
             sections.append(("Due today", due))
         if email is not None:
@@ -166,7 +178,7 @@ class Brief:
             return None
         return found
 
-    async def _calendar(self, today: date, timezone: str) -> list[str]:
+    async def _calendar(self, today: date, timezone: str) -> Agenda:
         start = datetime.combine(today, time())
         args = {
             "startTime": start.isoformat(),
@@ -178,12 +190,15 @@ class Brief:
             await self._reader.call("calendar_list_events", args, "Google Calendar"), "events"
         )
         found: list[tuple[str, str]] = []
+        timed: list[_Timed] = []
         for event in events:
             if not isinstance(event, dict) or event.get("status") == "cancelled":
                 continue
             title = shown(event.get("summary") or "(untitled)", 70)
             found.append(_event_line(event, title, today, timezone))
-        return [line for _, line in sorted(found)]
+            if (span := _busy_span(event, timezone)) is not None:
+                timed.append(_Timed(*span, title))
+        return Agenda([line for _, line in sorted(found)], _clashes(timed))
 
     async def _email(self) -> Inbox:
         result = await self._reader.call(
@@ -319,3 +334,45 @@ def _event_line(event: dict[str, Any], title: str, today: date, timezone: str) -
     if begins.date() < today:
         return ("", f"Until {ends:%H:%M}: {title}" if until else f"All day: {title}")
     return (f"{begins:%H:%M}", f"{begins:%H:%M}{until} {title}")
+
+
+@dataclass(frozen=True, slots=True)
+class _Timed:
+    begins: datetime
+    ends: datetime
+    title: str
+
+
+def _busy_span(event: dict[str, Any], timezone: str) -> tuple[datetime, datetime] | None:
+    """When a timed event keeps the user busy; None for an all-day one, one marked free
+    ("transparent"), one the user declined, or one whose times cannot be read."""
+    if event.get("transparency") == "transparent":
+        return None
+    guests = event.get("attendees")
+    if isinstance(guests, list) and any(
+        isinstance(g, dict) and g.get("self") and g.get("responseStatus") == "declined"
+        for g in guests
+    ):
+        return None
+    start, end = event.get("start"), event.get("end")
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        return None
+    try:
+        tz = zone(timezone)
+        begins = datetime.fromisoformat(str(start["dateTime"])).astimezone(tz)
+        ends = datetime.fromisoformat(str(end["dateTime"])).astimezone(tz)
+    except (KeyError, ValueError):
+        return None
+    return (begins, ends) if ends > begins else None
+
+
+def _clashes(timed: list[_Timed]) -> list[str]:
+    """Each pair of busy events that overlap, earliest first: "09:00 Standup and 09:15 Call".
+    Back-to-back (one ends as the next begins) is not a clash."""
+    ordered = sorted(timed, key=lambda t: (t.begins, t.ends))
+    return [
+        f"{a.begins:%H:%M} {a.title} and {b.begins:%H:%M} {b.title}"
+        for i, a in enumerate(ordered)
+        for b in ordered[i + 1 :]
+        if b.begins < a.ends
+    ]
