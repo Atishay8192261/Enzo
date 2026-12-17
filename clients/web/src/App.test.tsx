@@ -1715,6 +1715,50 @@ describe("@ file references (EZ-08, ADR 0076)", () => {
     );
   });
 
+  it("replaces a file pick with a longer path at the same spot", async () => {
+    const paths = ["plan.md", "plan.md review.md"];
+    const findFiles = vi.fn(async () => paths.map((path) => ({ path, where: "Enzo folder" })));
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ findFiles, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "@pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^@plan.md Enzo folder$/ }));
+    fireEvent.change(box, { target: { value: "@plan.md" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@plan.md review.md Enzo folder$/ }),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe("@plan.md review.md\n\nAttached: plan.md review.md");
+  });
+
+  it("restores only a picked mention after undoing an edit inside it", async () => {
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ findFiles: async () => PLAN, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    const [file] = PLAN;
+    if (!file) throw new Error("Missing test file");
+    const text = `plain @${file.path} picked @${file.path} `;
+    const edited = text.replace(/docx $/, "doc ");
+    fireEvent.change(box, { target: { value: `plain @${file.path} picked @pl` } });
+    fireEvent.click(await screen.findByRole("button", { name: /^@Documents/ }));
+    fireEvent.input(box, { target: { value: edited, selectionStart: edited.length - 1 } });
+    fireEvent.input(box, { inputType: "historyUndo", target: { value: text } });
+    fireEvent.input(box, { inputType: "historyRedo", target: { value: edited } });
+    fireEvent.input(box, { inputType: "historyUndo", target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(`${text.trim()}\n\nAttached: ${file.path}`);
+  });
+
   it("never shows the list for older words while newer ones are searched", async () => {
     const findFiles = vi.fn((q: string) =>
       q === "pl" ? Promise.resolve(PLAN) : new Promise<FoundFile[]>(() => {}),

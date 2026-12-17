@@ -168,7 +168,9 @@ interface Draft {
   docs: Dropped[];
   /** Files picked after "@" (ADR 0076): attached on send if the text still names them. */
   chosen: FileReference[];
+  edits?: { past: DraftText[]; future: DraftText[] } | undefined;
 }
+type DraftText = Pick<Draft, "text" | "chosen">;
 const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
 type Change<T> = T | ((before: T) => T);
 
@@ -291,14 +293,30 @@ export function App({
           : change;
       return { ...all, [here]: { ...draft, [field]: value } };
     });
-  const setText = (change: Change<string>, caret?: number) =>
+  const setText = (change: Change<string>, caret?: number, inputType?: string) =>
     setDrafts((all) => {
       const draft = all[here] ?? BLANK;
       const text = typeof change === "string" ? change : change(draft.text);
-      return {
-        ...all,
-        [here]: { ...draft, text, chosen: editReferences(draft.text, text, draft.chosen, caret) },
-      };
+      const chosen = editReferences(draft.text, text, draft.chosen, caret);
+      const previous = { text: draft.text, chosen: draft.chosen };
+      const { past = [], future = [] } = draft.edits ?? {};
+      if (inputType === "historyUndo" || inputType === "historyRedo") {
+        const undo = inputType === "historyUndo";
+        const from = undo ? past : future;
+        const to = undo ? future : past;
+        const index = from.findLastIndex((entry) => entry.text === text);
+        const restored = from[index];
+        if (!restored) return { ...all, [here]: { ...draft, text, chosen, edits: undefined } };
+        const remaining = from.slice(0, index);
+        const moved = [...to, previous, ...from.slice(index + 1).reverse()].slice(-32);
+        const edits = undo
+          ? { past: remaining, future: moved }
+          : { past: moved, future: remaining };
+        return { ...all, [here]: { ...draft, ...restored, edits } };
+      }
+      const edits =
+        caret === undefined ? undefined : { past: [...past, previous].slice(-32), future: [] };
+      return { ...all, [here]: { ...draft, text, chosen, edits } };
     });
   const setAttached = (change: Change<Attached[]>) => edit("attached", change);
   const setDocs = (change: Change<Dropped[]>) => edit("docs", change);
@@ -601,8 +619,13 @@ export function App({
       if (atWord(draft.text) === null) return all;
       const text = chooseFile(draft.text, path);
       const at = text.length - path.length - 2;
-      const chosen = editReferences(draft.text, text, draft.chosen);
-      return { ...all, [here]: { ...draft, text, chosen: [...chosen, { at, path }] } };
+      const chosen = editReferences(draft.text, text, draft.chosen).filter(
+        (picked) => picked.at !== at,
+      );
+      return {
+        ...all,
+        [here]: { ...draft, text, chosen: [...chosen, { at, path }], edits: undefined },
+      };
     });
     composer.current?.focus();
   };
@@ -1251,7 +1274,13 @@ export function App({
                       ? "Message Enzo, / for playbooks, @ for files"
                       : "Message Enzo"
               }
-              onChange={(e) => setText(e.target.value, e.target.selectionStart)}
+              onChange={(e) =>
+                setText(
+                  e.target.value,
+                  e.target.selectionStart,
+                  (e.nativeEvent as InputEvent).inputType,
+                )
+              }
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               disabled={state.status === "offline"}

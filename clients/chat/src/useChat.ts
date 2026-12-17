@@ -239,12 +239,22 @@ export function draftText({ text, pastes = [] }: MessageDraft): string {
 
 export function queuedText(queued: Queued): string {
   return queued
-    .map((draft) =>
-      withAttached(draftText(draft).trim(), [
+    .map((draft) => {
+      const text = draftText(draft);
+      const chosen = draft.chosen.map(({ at, path }) => ({
+        at:
+          at +
+          (draft.pastes ?? []).reduce(
+            (delta, paste) => delta + (paste.at < at ? paste.text.length - paste.tag.length : 0),
+            0,
+          ),
+        path,
+      }));
+      return withAttached(text.trim(), [
         ...(draft.documents ?? []),
-        ...pickedPaths(draft.text, draft.chosen).map((path) => ({ path })),
-      ]),
-    )
+        ...pickedPaths(text, chosen).map((path) => ({ path })),
+      ]);
+    })
     .filter(Boolean)
     .join("\n\n");
 }
