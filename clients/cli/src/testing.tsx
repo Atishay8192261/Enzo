@@ -703,6 +703,8 @@ export interface ScreenOptions {
   start?: Start;
   /** What the terminal says it supports once it answers (e.g. the kitty keyboard protocol). */
   terminal?: Partial<TerminalCapabilities>;
+  /** How images show in the transcript; off unless a test says. */
+  images?: "off" | "kitty" | "sixel";
   /** The system clipboard's image, for Ctrl+V. */
   readClipboard?: () => Promise<{ bytes: Uint8Array; type: string } | null>;
   /** Where "Save a copy" puts Library files. */
@@ -730,6 +732,7 @@ export async function screen(client: Client, options: ScreenOptions = {}): Promi
       healthEveryMs={options.healthEveryMs ?? 60_000}
       start={options.start ?? "fresh"}
       readClipboard={options.readClipboard ?? (async () => null)}
+      showImages={options.images ?? "off"}
       {...(options.downloads ? { downloads: () => options.downloads as string } : {})}
       {...(options.setup ? { setup: options.setup } : {})}
       bell={options.bell ?? (() => {})}
