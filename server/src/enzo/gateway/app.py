@@ -55,7 +55,11 @@ from enzo.gateway.chat_search import search_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
-from enzo.gateway.custom_connectors import UserConnectors, custom_connector_routes
+from enzo.gateway.custom_connectors import (
+    UserConnectors,
+    custom_connector_routes,
+    mcp_sign_in_routes,
+)
 from enzo.gateway.drafts import draft_routes
 from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
@@ -269,6 +273,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(workflow_routes(auth))
     app.include_router(connection_routes(auth))
     app.include_router(custom_connector_routes(auth))
+    app.include_router(mcp_sign_in_routes())
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(github_routes(auth))
@@ -437,7 +442,9 @@ async def _connectors(
     """GitHub, Google and Google Maps (ADR 0012, 0026, 0080), then the user's own MCP servers
     (ADR 0062), listed in the background so a slow one never holds up the start."""
     servers = CustomServers(cfg.config_dir / "mcp-servers.json", acct.vault, reserved=RESERVED)
-    app.state.custom_connectors = custom = UserConnectors(servers, tools, cwd=cfg.workspace_dir)
+    app.state.custom_connectors = custom = UserConnectors(
+        servers, tools, cwd=cfg.workspace_dir, port=cfg.port
+    )
     connectors = Connectors(tools, acct, http, google, custom=custom, on_signed_in=on_signed_in)
     await connectors.refresh("github")
     await connectors.refresh("google")

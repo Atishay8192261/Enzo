@@ -26,8 +26,10 @@ from pathlib import Path
 from typing import Any, Self
 from urllib.parse import urlsplit
 
+import httpx2
 import mcp_types
 from mcp import Client
+from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
@@ -79,6 +81,8 @@ class ServerSpec(BaseModel):
     header: str | None = None
     #: stdio: the environment variable that carries the key.
     env: str | None = None
+    #: HTTP: sign in to the server (OAuth) instead of pasting a key (ADR 0098).
+    sign_in: bool = False
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -96,6 +100,9 @@ class ServerSpec(BaseModel):
             raise ValueError(msg)
         if self.command is not None and self.header:
             msg = "a header is for a URL, not a command"
+            raise ValueError(msg)
+        if self.sign_in and (self.url is None or self.header):
+            msg = "signing in is for a URL, with no header: a command takes a key"
             raise ValueError(msg)
         if self.header is not None and not _HEADER.fullmatch(self.header):
             msg = "a header name is letters, digits and dashes"
@@ -211,7 +218,19 @@ class CustomServers:
         return found
 
     def key(self, name: str) -> str | None:
+        """The pasted key, or a signed-in server's tokens (JSON, ADR 0098)."""
         return self._vault.get(_entry(name)) if self._vault is not None else None
+
+    def keep(self, name: str, text: str) -> None:
+        """Write a signed-in server's tokens to its vault entry."""
+        if self._vault is None:
+            msg = "there is no safe place for its sign-in on this computer (no vault)"
+            raise CustomError(msg)
+        self._vault.set(_entry(name), text)
+
+    def discard(self, name: str) -> None:
+        if self._vault is not None:
+            self._vault.delete(_entry(name))
 
     def _write(self, servers: Sequence[Saved]) -> None:
         write_private(self.path, _SAVED.dump_json(list(servers), indent=2).decode())
@@ -222,7 +241,11 @@ def _entry(name: str) -> str:
 
 
 def check_key(spec: ServerSpec, key: str | None) -> None:
-    """A command has no default place for a key: it needs the variable it reads."""
+    """A command has no default place for a key: it needs the variable it reads. A server is
+    signed in to or given a key, not both."""
+    if key and spec.sign_in:
+        msg = "sign in or a key, not both"
+        raise CustomError(msg)
     if key and spec.command is not None and not spec.env:
         msg = "a command gets its key in an environment variable: name it (--env NAME)"
         raise CustomError(msg)
@@ -239,6 +262,7 @@ def server_of(
         label=spec.label,
         strict=True,
         login=f"/connectors check {spec.name}",
+        reconnect="sign in again with" if spec.sign_in else "reconnect with",
         reads=None if reads is None else frozenset(reads),
         check_reads=True,
         pin=pin,
@@ -253,7 +277,10 @@ def child_env(spec: ServerSpec, key: str | None) -> dict[str, str]:
     return env
 
 
-def client_factory(spec: ServerSpec, key: str | None, *, cwd: Path | None = None) -> ClientFactory:
+def client_factory(
+    spec: ServerSpec, key: str | None, *, cwd: Path | None = None, auth: httpx2.Auth | None = None
+) -> ClientFactory:
+    """``auth``: a sign-in (ADR 0098) that adds the server's token to each request."""
     info = mcp_types.Implementation(name="enzo", version=__version__)
     if spec.url is not None:
         headers: dict[str, str] = {}
@@ -261,7 +288,7 @@ def client_factory(spec: ServerSpec, key: str | None, *, cwd: Path | None = None
             header = spec.header or "Authorization"
             headers[header] = f"Bearer {key}" if header.lower() == "authorization" else key
         url = spec.url
-        return lambda: Client(http_transport(url, headers), client_info=info)
+        return lambda: Client(http_transport(url, headers, auth=auth), client_info=info)
     params = StdioServerParameters(
         command=spec.command or "",
         args=list(spec.args),
@@ -291,22 +318,50 @@ def _devnull() -> Any:  # noqa: ANN401 - a text file object
     return _NULL[0]
 
 
-async def list_tools(connector: McpConnector, key: str | None) -> list[Tool[Any, Any]]:
-    """Connect and list, or a CustomError in plain words (never holding the key)."""
+async def list_tools(
+    connector: McpConnector,
+    key: str | None,
+    *,
+    wait_s: float = LIST_TIMEOUT_S,
+) -> list[Tool[Any, Any]]:
+    """Connect and list, or a CustomError in plain words (never holding the key). ``wait_s``:
+    longer while a person signs in. A keyless server that asks for a sign-in says so."""
     label = connector.server.label
     try:
-        async with asyncio.timeout(LIST_TIMEOUT_S):
+        async with asyncio.timeout(wait_s):
             return await connector.tools()
     except TimeoutError as exc:
-        msg = f"{label} did not answer within {LIST_TIMEOUT_S:.0f} seconds"
+        msg = f"{label} did not answer within {wait_s:.0f} seconds"
         raise CustomError(msg) from exc
     except ConnectorError as exc:
-        raise CustomError(redact(str(exc), [key] if key else [])) from exc
+        if flow := _flow_failure(exc.__cause__):
+            raise flow from exc
+        words = redact(str(exc), [key] if key else [])
+        if exc.sign_in and not key:
+            words += ". This server asks you to sign in: add it again with Sign in"
+        raise CustomError(words) from exc
     except Exception as exc:  # the SDK wraps failures in exception groups
+        if flow := _flow_failure(exc):
+            raise flow from exc
         leaf = _leaf(exc)
         words = f"{type(leaf).__name__}: {leaf}" if str(leaf) else type(leaf).__name__
         msg = f"could not connect to {label} ({words[:300]})"
         raise CustomError(redact(msg, [key] if key else [])) from exc
+
+
+def _flow_failure(exc: BaseException | None) -> CustomError | None:
+    """What a sign-in said when it stopped, in plain words: the SDK's errors, or Enzo's own
+    (a CustomError raised by the sign-in code), wherever the SDK's wrapping put them."""
+    if exc is None:
+        return None
+    leaf = _leaf(exc)
+    if isinstance(leaf, CustomError):
+        return leaf
+    if isinstance(leaf, OAuthRegistrationError):
+        return CustomError("This server needs a client registered by hand; use a key for now")
+    if isinstance(leaf, OAuthFlowError):
+        return CustomError(f"the sign-in did not finish ({str(leaf)[:200]})")
+    return None
 
 
 def _leaf(exc: BaseException) -> BaseException:
