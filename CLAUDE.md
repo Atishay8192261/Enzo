@@ -819,6 +819,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   update", under the same rules as desktop notices (quiet hours hold them, "here" stays on this computer). `/phone`,
   web Settings → Phone, `/phone` endpoints, `phone.json` in backups. The web app installs (manifest, a service worker
   that caches nothing).
+- [x] What Enzo used (R2-01, ADR 0084): under a reply, "Used 3 memories, 1 past chat"; opening it lists each memory's
+  words and each chat's title, read back when shown (a memory forgotten or corrected since never shows its old words).
+  Only what survived the recall budget is recorded (`reply_recalls`, migration 0035); web disclosure, terminal lines.
 - [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-07). Claude context
   editing (#92) was measured and is not built: with prompt caching it costs more than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus

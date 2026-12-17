@@ -193,7 +193,7 @@ describe("cards and citations in the terminal (spec §10.3)", () => {
     const at = rows.findIndex((r) => r.includes("Used 2 memories, 1 past chat"));
     expect(rows[at - 1]).toContain("Oolong it is.");
     expect(rows[at + 1]).toContain("Likes oolong tea");
-    expect(rows[at + 2]).toContain("a memory you have since forgotten");
+    expect(rows[at + 2]).toContain("a memory you have since forgotten or changed");
     expect(rows[at + 3]).toContain("Trip to Lisbon");
   });
 

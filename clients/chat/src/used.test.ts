@@ -23,6 +23,6 @@ describe("what Enzo used, in words (ADR 0084)", () => {
       "Trip",
       UNTITLED_CHAT,
     ]);
-    expect(FORGOTTEN_MEMORY).toBe("a memory you have since forgotten");
+    expect(FORGOTTEN_MEMORY).toBe("a memory you have since forgotten or changed");
   });
 });

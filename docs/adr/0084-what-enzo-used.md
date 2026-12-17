@@ -19,7 +19,7 @@ correct a wrong one or trust a right one.
    never recorded or shown. Rows are written in the same transaction as the turn's first save, so a turn that is not saved
    leaves nothing. A turn that recalled nothing writes nothing.
 2. **Ids, read back as words when shown.** Text is not copied. A memory is read from Enzo's memory when the reply is
-   shown, so one forgotten or replaced since reads as "a memory you have since forgotten", never its old words. A past
+   shown, so one forgotten or replaced since reads as "a memory you have since forgotten or changed", never its old words. A past
    chat shows its title ("an untitled chat" when it has none). `memory_id` has no foreign key (forgetting deletes the
    memory); `chat_id` cascades, so a deleted chat takes its line with it, and a chat in the trash is left out like it is
    elsewhere (`Store.titles`).

@@ -1,7 +1,7 @@
 import type { Used } from "@enzo/sdk";
 
-/** What a memory forgotten since reads as: never its old words (ADR 0084). */
-export const FORGOTTEN_MEMORY = "a memory you have since forgotten";
+/** What a memory forgotten or corrected since reads as: never its old words (ADR 0084). */
+export const FORGOTTEN_MEMORY = "a memory you have since forgotten or changed";
 export const UNTITLED_CHAT = "an untitled chat";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

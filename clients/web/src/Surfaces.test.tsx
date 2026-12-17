@@ -434,7 +434,7 @@ describe("what Enzo used (ADR 0084)", () => {
       .map((li) => li.textContent);
     expect(items).toEqual([
       "Likes oolong tea",
-      "a memory you have since forgotten",
+      "a memory you have since forgotten or changed",
       "Trip to Lisbon",
     ]);
   });
