@@ -1030,8 +1030,53 @@ def test_a_backup_never_reads_a_key_another_backup_is_still_writing(
     assert len(key) == backup.KEY_SIZE
     assert seen[1] == key  # both use the one key that was kept
     assert (folders.config / backup.KEY_FILE).read_bytes() == key
-    assert [p.name for p in folders.config.iterdir() if p.name != backup.KEY_FILE] == []
+    assert {p.name for p in folders.config.iterdir()} == {backup.KEY_FILE, backup.LOCK}
     assert (folders.config / backup.KEY_FILE).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_key_is_only_visible_after_it_is_complete(
+    folders: backup.Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replace = os.replace
+    seen: list[bytes | None] = []
+
+    def publishing(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        seen.append(backup._key(folders, create=False))
+        replace(src, dst)
+
+    def no_links(_src: object, _dst: object) -> None:
+        raise OSError(errno.ENOTSUP, "No hard links")
+
+    monkeypatch.setattr(os, "replace", publishing)
+    monkeypatch.setattr(os, "link", no_links)
+    key = backup._key(folders)
+
+    assert seen == [None]
+    assert backup._key(folders, create=False) == key
+
+
+def test_backup_omits_key_material_if_config_is_inside_workspace(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    config = folders.workspace / "settings"
+    config.mkdir(parents=True)
+    nested = backup.Folders(folders.workspace, folders.data, config)
+    key = backup._key(nested)
+    key_during_publish = config / f".{backup.KEY_FILE}-temporary"
+    key_during_publish.write_bytes(secrets.token_bytes(backup.KEY_SIZE))
+    other_file = config / "notes.md"
+    other_file.write_text("Keep these notes", encoding="utf-8")
+
+    made = backup.make(database, nested, to=tmp_path / "backups")
+    assert key is not None
+    assert {
+        "workspace/settings/notes.md",
+    } <= names(made.path)
+    assert not {
+        f"workspace/settings/{backup.KEY_FILE}",
+        f"workspace/settings/{backup.LOCK}",
+        f"workspace/settings/{key_during_publish.name}",
+    } & names(made.path)
 
 
 def test_a_key_file_in_a_backup_is_refused(
