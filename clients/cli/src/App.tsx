@@ -23,6 +23,7 @@ import {
   type ImportClient,
   importedWords,
   type LibraryClient,
+  type LoginsClient,
   type MediaClient,
   type MemoryClient,
   NOTHING_RUNNING,
@@ -89,6 +90,7 @@ import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
   checkReply,
+  type ErrorReply,
   echoOf,
   helperLine,
   importCard,
@@ -355,6 +357,7 @@ export function App({
     SpendingClient &
     ContextClient &
     QuietClient &
+    LoginsClient &
     PersonaClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
@@ -407,6 +410,9 @@ export function App({
     google?: GoogleAccess;
     /** The prompt takes the key for an MCP server the user is adding (ADR 0062). */
     connector?: ConnectorSpec;
+    /** The prompt takes a secret for a command (a vault passphrase, a login's password). */
+    secret?: { submit: (secret: string) => Promise<string | ErrorReply> };
+    what?: string;
   } | null>(null);
   // Another assistant's answer, read into rows and waiting for the user's ticks (ADR 0064).
   const [importing, setImporting] = useState<{
@@ -727,6 +733,7 @@ export function App({
       return "Kept: an ordinary chat now. Enzo remembers it like any other, and it is in /chats.";
     },
     startLogin: (provider) => setLogin({ provider, card }),
+    askSecret: (what, submit) => setLogin({ provider: "", card, what, secret: { submit } }),
     signInWithGoogle: (access) => googleSignIn(access, card),
     signInWithGitHub: async () => {
       card.show("Starting GitHub sign-in…");
@@ -1636,8 +1643,16 @@ export function App({
       {...(login.google ? { what: "Google OAuth client file" } : {})}
       {...(login.provider === "github" && !login.connector ? { what: "GitHub token" } : {})}
       {...(login.connector ? { what: `key for ${login.connector.name}` } : {})}
+      {...(login.secret ? { what: login.what, exact: true } : {})}
       onSubmit={(key) => {
         const access = login.google;
+        const secret = login.secret;
+        if (secret) {
+          setLogin(null);
+          login.card.show("Checking…");
+          void secret.submit(key).then((r) => login.card.show(r));
+          return;
+        }
         const spec = login.connector;
         if (spec) {
           setLogin(null);

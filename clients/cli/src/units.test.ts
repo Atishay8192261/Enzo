@@ -11,7 +11,11 @@ const sources = { connections: CONNECTIONS, brains: BRAINS };
 describe("completion (#34)", () => {
   it("lists commands for /, and only matching ones as you type", () => {
     expect(suggest("/", sources).map((s) => s.label)).toEqual(COMMAND_LIST.map((c) => c.usage));
-    expect(suggest("/LO", sources).map((s) => s.value)).toEqual(["/login ", "/logout "]);
+    expect(suggest("/LO", sources).map((s) => s.value)).toEqual([
+      "/login ",
+      "/logout ",
+      "/logins ",
+    ]);
     expect(suggest("/new", sources)).toEqual([
       expect.objectContaining({ value: "/new", complete: true }),
     ]);

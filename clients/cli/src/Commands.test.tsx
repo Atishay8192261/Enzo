@@ -81,7 +81,7 @@ describe("the slash-command list (#34)", () => {
     expect(filtered).toContain("/login [provider|chatgpt]");
     expect(filtered).toContain("your ChatGPT plan, Google, or a key (hidden)"); // whole
     const rows = lines(filtered).filter((l) => l.trim().startsWith("│ /"));
-    expect(rows.map((l) => l.trim().split(/\s+/)[1])).toEqual(["/login", "/logout"]);
+    expect(rows.map((l) => l.trim().split(/\s+/)[1])).toEqual(["/login", "/logout", "/logins"]);
   });
 
   it("Tab completes, then the arguments are listed: /login offers each account", async () => {

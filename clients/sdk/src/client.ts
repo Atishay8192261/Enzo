@@ -1016,6 +1016,21 @@ export interface PhonePings {
   subscribe: string | null;
 }
 
+/** One saved login (ADR 0093): where it signs in and as whom. There is no password here, ever. */
+export interface SavedLogin {
+  id: string;
+  /** The site's origin: scheme, host and port, e.g. "https://example.com". */
+  site: string;
+  username: string;
+}
+
+/** The login vault (ADR 0093): whether it exists, whether it is unlocked, and what it holds. */
+export interface LoginVault {
+  set_up: boolean;
+  unlocked: boolean;
+  logins: SavedLogin[];
+}
+
 /** Draft replies ahead (ADR 0082): reply drafts saved in Gmail after the brief, never sent. */
 export interface DraftReplies {
   on: boolean;
@@ -1891,6 +1906,36 @@ export class GatewayClient {
   async phoneTest(): Promise<boolean> {
     const body = (await this.#json("POST", "/phone/test")) as { sent: boolean };
     return body.sent;
+  }
+
+  /** The login vault (ADR 0093): set up or not, locked or not, and the logins (no passwords). */
+  logins(): Promise<LoginVault> {
+    return this.#json("GET", "/logins") as Promise<LoginVault>;
+  }
+
+  /** Create the vault, once, with a passphrase of at least 12 characters (422 otherwise). */
+  loginsSetup(passphrase: string): Promise<LoginVault> {
+    return this.#json("POST", "/logins/setup", { passphrase }) as Promise<LoginVault>;
+  }
+
+  /** Unlock with the passphrase; five wrong ones in a row are refused for a minute (429). */
+  loginsUnlock(passphrase: string): Promise<LoginVault> {
+    return this.#json("POST", "/logins/unlock", { passphrase }) as Promise<LoginVault>;
+  }
+
+  /** Lock the vault now: the key is forgotten. */
+  loginsLock(): Promise<LoginVault> {
+    return this.#json("POST", "/logins/lock") as Promise<LoginVault>;
+  }
+
+  /** Save a login (the vault must be unlocked: 423 otherwise). */
+  loginAdd(site: string, username: string, password: string): Promise<SavedLogin> {
+    return this.#json("POST", "/logins", { site, username, password }) as Promise<SavedLogin>;
+  }
+
+  /** Forget a login; works while the vault is locked. */
+  loginDelete(id: string): Promise<LoginVault> {
+    return this.#json("DELETE", `/logins/${encodeURIComponent(id)}`) as Promise<LoginVault>;
   }
 
   /** Quiet hours (ADR 0071). */

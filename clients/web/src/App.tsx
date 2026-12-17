@@ -25,6 +25,7 @@ import {
   type ImportClient,
   isDocument,
   type LibraryClient,
+  type LoginsClient,
   type MediaClient,
   mood,
   type PersonaClient,
@@ -72,6 +73,7 @@ import { dateLine, FrontPage, type HomeClient } from "./Home.tsx";
 import { Ideas } from "./Ideas.tsx";
 import { ImportMemories, SensitiveTopics } from "./Import.tsx";
 import { Library } from "./Library.tsx";
+import { Logins } from "./Logins.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Media } from "./Media.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -215,6 +217,7 @@ export function App({
     SpendingClient &
     ContextClient &
     QuietClient &
+    LoginsClient &
     PersonaClient &
     FeedClient &
     IdeasClient &
@@ -823,6 +826,7 @@ export function App({
                     Spending: <Spending client={client} />,
                     "Quiet hours": <Quiet client={client} />,
                     Phone: <Phone client={client} />,
+                    Logins: <Logins client={client} />,
                     "Images and videos": <Media client={client} />,
                     "Code projects": <Projects client={client} />,
                     Playbooks: <Playbooks client={client} />,
