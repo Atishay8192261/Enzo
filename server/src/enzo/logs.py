@@ -4,7 +4,9 @@
      "turn": "t_9f…", "provider": "openai", "model": "gpt-6.2-sol", "in": 1596, "out": 29, …}
 
 Lines name what happened, never what was said: no message text, no tool arguments or results,
-no keys or tokens (spec §11.3). The conversation and turn come from context variables, set once
+no keys or tokens (spec §11.3). Whatever slips in (a provider's error that echoes a key) is
+redacted before it is written: key shapes, and the exact values held in the vault.
+The conversation and turn come from context variables, set once
 per run, so every line inside it carries them (and the same `turn_id` is on the ledger rows).
 
 An installed Enzo writes ``~/.local/state/enzo/logs/gateway.log``, rotated at 5 MB with three old
@@ -25,8 +27,10 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TextIO
 
+from enzo.accounts.vault import known_secrets
 from enzo.context import conversation_var, turn_var
 from enzo.paths import private_dir
+from enzo.redact import redact
 
 LOG_DIR = "logs"
 LOG_FILE = "gateway.log"
@@ -94,7 +98,20 @@ class JsonLines(logging.Formatter):
                 line[key] = value
         if record.exc_info:
             line["error"] = self.formatException(record.exc_info)
-        return json.dumps(line, default=str, ensure_ascii=False)
+        # Nothing is written as it came: not the message, an extra field, nor the error text.
+        plain: object = json.loads(json.dumps(line, default=str, ensure_ascii=False))
+        return json.dumps(_clean(plain, known_secrets()), ensure_ascii=False)
+
+
+def _clean(value: object, secrets: tuple[str, ...]) -> object:
+    """``value`` with every text in it redacted: known key shapes and the vault's exact secrets."""
+    if isinstance(value, str):
+        return redact(value, secrets)
+    if isinstance(value, dict):
+        return {k: _clean(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean(v, secrets) for v in value]
+    return value
 
 
 class _PrivateFile(RotatingFileHandler):
