@@ -420,9 +420,15 @@ describe("App", () => {
 
   it("keeps the message box hint to one line on a phone", async () => {
     const hint = async () => {
-      render(<App client={fakeClient()} />);
-      await walk.openMenu();
-      await screen.findByRole("option", { name: /claude-opus/ });
+      localStorage.setItem("enzo.conversation", "c1");
+      render(
+        <App
+          client={fakeClient({
+            messages: async () => [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
+          })}
+        />,
+      );
+      await screen.findByText("hi");
       const box = screen.getByRole("textbox", { name: "Message" });
       const said = box.getAttribute("placeholder");
       cleanup();
@@ -498,13 +504,13 @@ describe("App", () => {
     expect(scroll).toHaveBeenCalled();
     scroll.mockClear();
     fireEvent.scroll(wide ? stage : window);
-    const latest = screen.getByRole("button", { name: "Latest" });
+    const latest = screen.getByRole("button", { name: "Jump to the end" });
     await act(async () => finish());
     expect(scroll).not.toHaveBeenCalled();
     fireEvent.click(latest);
     expect(scroll).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(box);
-    expect(screen.queryByRole("button", { name: "Latest" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Jump to the end" })).toBeNull();
   });
 
   it("connects, lists brains and streams a reply", async () => {
@@ -835,7 +841,7 @@ describe("App", () => {
     // What private detail it sends, said plainly (ADR 0029).
     const details = within(card).getByRole("list", { name: "Private details" });
     expect(details.textContent).toBe("This includes a health detail: “my wife is pregnant”");
-    fireEvent.click(screen.getByRole("button", { name: "Approve once" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     expect(await screen.findByText("Sent.")).toBeDefined();
     expect(decide).toHaveBeenCalledWith("c1", "appr_1", true, false);
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
@@ -864,10 +870,10 @@ describe("App", () => {
     const decide = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
     const resume = vi.fn(() => events());
     render(<App client={waitingOn({ decide, resume })} />);
-    const yes = await screen.findByRole("button", { name: "Approve once" });
+    const yes = await screen.findByRole("button", { name: "Allow" });
     fireEvent.click(yes);
     fireEvent.click(yes);
-    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     const card = screen.getByRole("region", { name: "Approval needed" });
     for (const b of within(card).getAllByRole("button")) {
       expect((b as HTMLButtonElement).disabled).toBe(true);
@@ -896,7 +902,7 @@ describe("App", () => {
         answered ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
     });
     render(<App client={client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect(await screen.findByText("Made notes.md.")).toBeDefined();
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -925,7 +931,7 @@ describe("App", () => {
         settled() ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
     });
     render(<App client={client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect(await screen.findByText("Made notes.md.", {}, { timeout: 8000 })).toBeDefined();
     const card = await screen.findByRole("region", { name: "Approval needed" });
     expect(card.textContent).toContain("Create more.md"); // the card that turn paused on
@@ -938,12 +944,12 @@ describe("App", () => {
       throw new GatewayError("this action asks every time", 409);
     });
     render(<App client={waitingOn({ decide })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect((await screen.findByRole("alert")).textContent).toContain("asks every time");
     const card = screen.getByRole("region", { name: "Approval needed" });
-    expect(
-      (within(card).getByRole("button", { name: "Decline" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect((within(card).getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it("shows a code change's diff as a readable diff, added and removed lines marked", async () => {
@@ -1081,7 +1087,7 @@ describe("App", () => {
     expect(await reply("second answer")).toBe("claude-sonnet-5-5");
   });
 
-  it("shows the glass mark beside each reply, and as the tab's icon", async () => {
+  it("shows the glass mark as the tab's icon, and none beside a reply", async () => {
     const client = fakeClient({
       messages: async () => [
         { role: "user", parts: [{ type: "text", text: "hi" }] },
@@ -1092,7 +1098,7 @@ describe("App", () => {
     await screen.findByText("hello");
     const marks = (selector: string) =>
       [...container.querySelectorAll<HTMLImageElement>(selector)].map((i) => i.getAttribute("src"));
-    expect(marks("li.assistant img.avatar")).toEqual(["/enzo.svg"]);
+    expect(marks("li.assistant img.avatar")).toEqual([]); // the new look: bubbles, no avatar
     expect(container.querySelector(".face")).toBeNull();
     const page = readFileSync(`${process.cwd()}/index.html`, "utf8");
     expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/enzo.svg" />');
@@ -1167,7 +1173,7 @@ describe("App", () => {
       { role: "assistant", parts: [{ type: "text", text: "The notes are ready." }] },
     ];
     render(<App client={fakeClient({ messages: async () => messages })} />);
-    const summary = await screen.findByText("4 completed steps");
+    const summary = await screen.findByText("Used 4 tools");
     const details = summary.closest("details");
     expect(details?.open).toBe(false);
     expect(screen.getByText(/Opening unavailable plan/).closest("details")).toBeNull();
@@ -1575,7 +1581,7 @@ describe("images in the web app (#53, ADR 0033)", () => {
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "test it" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByRole("region", { name: "Approval needed" });
-    const session = screen.getByRole("button", { name: "Approve for this session" });
+    const session = screen.getByRole("button", { name: "Allow for this session" });
     expect((session as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText(/also approves pytest in ~\/Enzo/)).toBeDefined();
     fireEvent.click(session);
@@ -1585,7 +1591,7 @@ describe("images in the web app (#53, ADR 0033)", () => {
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "push it" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText(/always asks \(pushes\)/);
-    const off = screen.getByRole("button", { name: "Approve for this session" });
+    const off = screen.getByRole("button", { name: "Allow for this session" });
     expect((off as HTMLButtonElement).disabled).toBe(true);
 
     // What was approved is listed on Home, with a button that makes Enzo ask again.
@@ -2442,5 +2448,256 @@ describe("Persona (ADR 0081)", () => {
     expect(
       await within(panel).findByText("That name can't be used: up to 24 letters or digits"),
     ).toBeDefined();
+  });
+});
+
+describe("the chat's new look (step 3)", () => {
+  const chatWith = (messages: StoredMessage[], more: Partial<Client> = {}) => {
+    localStorage.setItem("enzo.conversation", "c1");
+    return fakeClient({ messages: async () => messages, ...more });
+  };
+  const said = (text: string): StoredMessage[] => [
+    { role: "user", parts: [{ type: "text", text: "hi" }] },
+    { role: "assistant", parts: [{ type: "text", text }] },
+  ];
+
+  it("Copy and Reply sit in a menu on a bubble: Copy writes the words, Escape closes it", async () => {
+    const write = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: write } });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    render(<App client={chatWith(said("Here is a plan."))} />);
+    const bubble = (await screen.findByText("Here is a plan.")).closest(".bubble") as HTMLElement;
+    fireEvent.contextMenu(bubble);
+    const menu = screen.getByRole("group", { name: "Message menu" });
+    expect(within(menu).getByRole("button", { name: "Reply" })).toBeDefined();
+    fireEvent.click(within(menu).getByRole("button", { name: "Copy" }));
+    expect(write).toHaveBeenCalledWith("Here is a plan.");
+    expect(screen.queryByRole("group", { name: "Message menu" })).toBeNull();
+    fireEvent.contextMenu(bubble);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Message menu" })).toBeNull();
+    expect(document.activeElement).toBe(bubble); // focus goes back
+  });
+
+  it("Reply puts a quote above the box, and the message sent carries it", async () => {
+    const send = vi.fn(() => events());
+    render(<App client={chatWith(said("Here is a plan."), { send })} />);
+    const bubble = (await screen.findByText("Here is a plan.")).closest(".bubble") as HTMLElement;
+    fireEvent.contextMenu(bubble);
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByRole("button", { name: "Cancel the reply" })).toBeDefined();
+    const box = screen.getByLabelText("Message");
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    fireEvent.change(box, { target: { value: "Shorter please" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect((send.mock.calls[0] as unknown[] | undefined)?.[1]).toBe(
+      "> Here is a plan.\n\nShorter please",
+    );
+    // The sent message shows the quote with its corner mark, and the chip is gone.
+    expect(screen.queryByRole("button", { name: "Cancel the reply" })).toBeNull();
+    const quoted = document.querySelector(".quoted");
+    expect(quoted?.textContent).toBe("Here is a plan.");
+    expect(screen.getByText("Shorter please")).toBeDefined();
+  });
+
+  it("a long reply is a report card: opening shows the reader, and Escape closes it", async () => {
+    const long = `# The plan\n\n${Array.from({ length: 450 }, (_, i) => `word${i}`).join(" ")}`;
+    render(<App client={chatWith(said(long))} />);
+    const card = await screen.findByRole("button", { name: "Open the report: The plan" });
+    expect(card.textContent).toContain("The plan");
+    fireEvent.click(card);
+    const reader = screen.getByRole("dialog", { name: "Summary" });
+    expect(within(reader).getByRole("heading", { name: "Summary" })).toBeDefined();
+    expect(within(reader).getByText(/word449/)).toBeDefined();
+    fireEvent.click(within(reader).getByRole("button", { name: "More" }));
+    for (const name of ["Reply", "Copy", "Download"])
+      expect(within(reader).getByRole("button", { name })).toBeDefined();
+    fireEvent.click(within(reader).getByRole("button", { name: "Collapse" }));
+    expect(screen.queryByRole("dialog", { name: "Summary" })).toBeNull();
+    expect(document.activeElement).toBe(card);
+    fireEvent.click(card);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Summary" })).toBeNull();
+  });
+
+  it("downloads a report as a .md file", async () => {
+    const long = `# The plan\n\n${Array.from({ length: 450 }, (_, i) => `w${i}`).join(" ")}`;
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => clicked.mockRestore());
+    const link = vi.spyOn(document, "createElement");
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:r", revokeObjectURL: vi.fn() }),
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    render(<App client={chatWith(said(long))} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Open the report/ }));
+    const reader = screen.getByRole("dialog", { name: "Summary" });
+    fireEvent.click(within(reader).getByRole("button", { name: "More" }));
+    fireEvent.click(within(reader).getByRole("button", { name: "Download" }));
+    const made = link.mock.results
+      .map((r) => r.value)
+      .find((el) => el instanceof HTMLAnchorElement);
+    expect((made as HTMLAnchorElement).download).toBe("the-plan.md");
+    expect(clicked).toHaveBeenCalled();
+  });
+
+  it("done steps are pills; four or more fold into 'Used N tools'", async () => {
+    const steps = (n: number): StoredMessage[] => [
+      { role: "user", parts: [{ type: "text", text: "go" }] },
+      {
+        role: "assistant",
+        parts: Array.from({ length: n }, (_, i) => ({
+          type: "tool_call",
+          id: `s${i}`,
+          label: `Found page ${i}`,
+        })),
+      },
+      {
+        role: "tool",
+        parts: Array.from({ length: n }, (_, i) => ({ type: "tool_result", call_id: `s${i}` })),
+      },
+      { role: "assistant", parts: [{ type: "text", text: "Done." }] },
+    ];
+    render(<App client={chatWith(steps(2))} />);
+    const pill = (await screen.findByText(/Found page 0/)).closest(".pill-step");
+    expect(pill?.textContent).toContain("✓");
+    expect(screen.queryByText(/Used \d tools/)).toBeNull();
+    cleanup();
+    render(<App client={chatWith(steps(5))} />);
+    const caption = await screen.findByText("Used 5 tools");
+    expect(caption.closest("details")?.open).toBe(false);
+    fireEvent.click(caption);
+    expect(screen.getAllByText(/Found page/)).toHaveLength(5);
+  });
+
+  it("shows 'Read' under the user's latest message once Enzo has started", async () => {
+    render(<App client={chatWith(said("Hello."))} />);
+    expect(await screen.findByText("Read")).toBeDefined();
+    cleanup();
+    render(
+      <App
+        client={chatWith([{ role: "user", parts: [{ type: "text", text: "anyone there?" }] }])}
+      />,
+    );
+    await screen.findByText("anyone there?");
+    expect(screen.queryByText("Read")).toBeNull();
+  });
+
+  it("an approval shows a 'Needs you' pill that scrolls to its card, with Allow and Deny keycaps", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollIntoView"));
+    const card = {
+      id: "appr_1",
+      tool: "create_file",
+      summary: "Create notes.md",
+      detail: null,
+      arguments: { path: "notes.md" },
+    };
+    const client = fakeClient({
+      conversation: async () => ({ ...CONVERSATION, pending_approvals: [card] }),
+    });
+    render(<App client={{ ...client, createConversation: () => client.conversation("c1") }} />);
+    const pill = await screen.findByRole("button", { name: /Needs you/ });
+    scroll.mockClear();
+    fireEvent.click(pill);
+    expect(scroll).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Allow" }).className).toContain("keycap");
+    expect(screen.getByRole("button", { name: "Deny" }).className).toContain("keycap");
+  });
+
+  it("an image is a 288x160 thumbnail: clicking opens a lightbox that Escape closes", async () => {
+    const file = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => clicked.mockRestore());
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:fox", revokeObjectURL: vi.fn() }),
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "draw a fox" }] },
+      {
+        role: "assistant",
+        parts: [{ type: "text", text: "Here it is." }],
+        files: [
+          {
+            path: "Images/fox.png",
+            name: "fox.png",
+            location: "~/Enzo/Images/fox.png",
+            bytes: 2048,
+            media_type: "image/png",
+          },
+        ],
+      },
+    ];
+    render(<App client={chatWith(messages, { file })} />);
+    const thumb = await screen.findByRole("button", { name: "Open fox.png" });
+    fireEvent.click(thumb);
+    const box = screen.getByRole("dialog", { name: "Image" });
+    expect(within(box).getByText("fox.png")).toBeDefined();
+    fireEvent.click(within(box).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(box).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Image" })).toBeNull();
+    expect(document.activeElement).toBe(thumb);
+    fireEvent.click(thumb);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Image" })).toBeNull();
+  });
+
+  it("a table is its own card, apart from the words around it", async () => {
+    const text = "Prices:\n\n| Store | Price |\n| --- | --- |\n| A | 3 |\n\nThat is it.";
+    render(<App client={chatWith(said(text))} />);
+    const cell = await screen.findByText("Store");
+    expect(cell.closest(".bubble")?.className).toContain("table-card");
+    expect(screen.getByText("Prices:").closest(".bubble")?.className).not.toContain("table-card");
+    expect(screen.getByText("That is it.").closest(".bubble")?.className).toContain("tail");
+  });
+
+  it("rotates three example hints every 4 seconds in an empty chat; the round button shows the next", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    render(<App client={fakeClient()} />);
+    const box = await screen.findByLabelText("Message");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDefined());
+    const hint = () => box.getAttribute("placeholder");
+    const first = hint();
+    expect(first).toContain("Message Enzo");
+    await act(async () => void vi.advanceTimersByTime(4100));
+    const second = hint();
+    expect(second).not.toBe(first);
+    fireEvent.click(screen.getByRole("button", { name: "Show another example" }));
+    const third = hint();
+    expect(new Set([first, second, third]).size).toBe(3);
+    await act(async () => void vi.advanceTimersByTime(4100));
+    expect(hint()).toBe(first); // three, round and round
+    fireEvent.change(box, { target: { value: "hello" } });
+    expect(screen.queryByRole("button", { name: "Show another example" })).toBeNull();
+  });
+
+  it("the send arrow takes the microphone's place once there is text", async () => {
+    render(<App client={fakeClient()} />);
+    const box = await screen.findByLabelText("Message");
+    const form = box.closest("form") as HTMLElement;
+    expect(form.dataset.filled).toBe("false");
+    fireEvent.change(box, { target: { value: "hello" } });
+    expect(form.dataset.filled).toBe("true");
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    fireEvent.change(box, { target: { value: "" } });
+    expect(form.dataset.filled).toBe("false");
+  });
+
+  it("Enter sends the message", async () => {
+    const send = vi.fn(() => events());
+    render(<App client={fakeClient({ send })} />);
+    const box = await screen.findByLabelText("Message");
+    fireEvent.change(box, { target: { value: "one" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   });
 });

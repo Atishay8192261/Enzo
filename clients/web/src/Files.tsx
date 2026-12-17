@@ -1,6 +1,7 @@
 import { type FilesClient, fileSize } from "@enzo/chat";
 import { type DeliveredFile, GatewayError } from "@enzo/sdk";
 import { useEffect, useState } from "react";
+import { Lightbox } from "./Thread.tsx";
 
 /** Save a file from the Enzo folder through the gateway (with the token), as a download. */
 export async function saveFile(client: FilesClient, path: string, name: string): Promise<void> {
@@ -54,7 +55,9 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
       <ul className="files" aria-label="Files">
         {files.map((f) => (
           <li key={f.path}>
-            {shows(f.media_type) && <Preview file={f} client={client} />}
+            {shows(f.media_type) && (
+              <Preview file={f} client={client} onSave={() => void save(f)} />
+            )}
             <button
               type="button"
               className={gone.has(f) ? "file gone" : "file"}
@@ -99,8 +102,17 @@ export function shows(mediaType: string): boolean {
 }
 
 /** The file, fetched through the gateway with the token, shown from a local blob link. */
-function Preview({ file, client }: { file: DeliveredFile; client: FilesClient }) {
+function Preview({
+  file,
+  client,
+  onSave,
+}: {
+  file: DeliveredFile;
+  client: FilesClient;
+  onSave: () => void;
+}) {
   const [url, setUrl] = useState<string | null>(null);
+  const [large, setLarge] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let made: string | null = null;
@@ -127,5 +139,22 @@ function Preview({ file, client }: { file: DeliveredFile; client: FilesClient })
     // biome-ignore lint/a11y/useMediaCaption: a video Enzo made has no captions to offer
     return <video className="preview" src={url} controls aria-label={file.name} />;
   }
-  return <img className="preview" src={url} alt={file.name} />;
+  return (
+    <>
+      <button
+        type="button"
+        className="thumb"
+        aria-label={`Open ${file.name}`}
+        onClick={(e) => {
+          e.currentTarget.focus(); // the lightbox gives it back on close
+          setLarge(true);
+        }}
+      >
+        <img className="preview" src={url} alt={file.name} />
+      </button>
+      {large && (
+        <Lightbox name={file.name} src={url} onDownload={onSave} onClose={() => setLarge(false)} />
+      )}
+    </>
+  );
 }

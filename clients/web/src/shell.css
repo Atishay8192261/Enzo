@@ -348,9 +348,6 @@ section.page {
   flex: none;
   position: static;
 }
-.jump-latest {
-  inset-inline-end: max(16px, calc((100% - var(--column)) / 2));
-}
 
 /* the ••• menu */
 .chat-more {
