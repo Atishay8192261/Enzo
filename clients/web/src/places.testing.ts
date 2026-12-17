@@ -1,9 +1,23 @@
+import type { FeedItem, Home, HomeHappened, HomeSuggestion, Idea, Panel } from "@enzo/sdk";
 import { fireEvent, screen, within } from "@testing-library/react";
+
+/** `GET /home` with nothing to show: every band is empty, so none is drawn. */
+export const EMPTY_HOME: Home = {
+  setup: null,
+  needs_you: [],
+  today: null,
+  happened: [],
+  suggestions: [],
+  panels: [],
+};
+
+/** `GET /home` with what a test names; every other band is empty. */
+export const homeOf = (some: Partial<Home> = {}): Home => ({ ...EMPTY_HOME, ...some });
 
 /** Tests run in a narrow window (jsdom has no matchMedia): the capsule holds Home, Chat and
  * Projects, and the avatar opens Settings. These walk the app the way a user does. */
 
-/** The Home tab: its cards (the front page, Running now, the Feed, Ideas, Goals). */
+/** The Home tab: its bands of cards (ADR 0101). */
 export async function openHome(): Promise<HTMLElement> {
   fireEvent.click(await screen.findByRole("button", { name: /^Home/ }));
   return screen.findByRole("region", { name: "Home" });
@@ -76,3 +90,45 @@ export async function backButton(): Promise<HTMLElement> {
 export async function queryBack(): Promise<HTMLElement | null> {
   return within(await openMenu()).queryByRole("button", { name: BACK });
 }
+
+/** A panel as `GET /home` sends it: built-in by default, `on`, filled. */
+export const panelOf = (key: string, title: string, some: Partial<Panel> = {}): Panel => ({
+  key,
+  builtin: true,
+  title,
+  icon: key,
+  blocks: [],
+  refreshed_at: null,
+  state: "on",
+  reason: null,
+  every: null,
+  chat_id: null,
+  refreshing: false,
+  hidden: false,
+  ...some,
+});
+
+/** Home with the Ideas panel, and Enzo's suggestions above it. */
+export const ideasHome = (suggestions: Idea[] = []): Home =>
+  homeOf({
+    panels: [panelOf("ideas", "Ideas")],
+    suggestions: suggestions.map((i) => suggestionOf(i)),
+  });
+
+/** An idea as Home sends it: a plain one, with no pattern. */
+export const suggestionOf = (idea: Idea, some: Partial<HomeSuggestion> = {}): HomeSuggestion => ({
+  ...idea,
+  kind: "idea",
+  ask: null,
+  routine: null,
+  parts: [],
+  schedule_text: null,
+  ...some,
+});
+
+/** A feed item as Home's Happened band holds it. */
+export const happened = (item: FeedItem, n = 0): HomeHappened => ({
+  ...item,
+  key: `${item.kind}:${item.conversation_id}:${n}`,
+  running: false,
+});

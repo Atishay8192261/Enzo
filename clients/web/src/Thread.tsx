@@ -9,7 +9,7 @@ import { Icon } from "./Shell.tsx";
 export const REPORT_WORDS = 400;
 /** Runs of finished tool steps this long fold into one quiet "Used N tools" caption. */
 export const FOLD_STEPS = 4;
-const LONG_PRESS_MS = 500;
+export const LONG_PRESS_MS = 500;
 const QUOTE_CHARS = 160;
 
 export const wordCount = (text: string): number => text.split(/\s+/).filter(Boolean).length;

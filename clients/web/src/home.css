@@ -1,0 +1,593 @@
+/* ---------- Home board: bands of cards (ADR 0101) ---------- */
+.band {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.hcard h2.display {
+  margin: 0 0 4px;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 400;
+  color: var(--ink);
+}
+.hcard p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+.hcard.setup p {
+  color: var(--ink-2);
+  margin-bottom: 12px;
+}
+button.wide-cell {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--r-tile);
+  background: var(--cell);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+}
+.hcard .keycap,
+.hcard button.keycap {
+  display: inline-block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--cell);
+  color: var(--ink);
+  font: 500 12px / 1 var(--font-ui);
+  box-shadow: 0 1px 0 var(--line);
+}
+.hcard button.keycap:hover:not(:disabled) {
+  border-color: var(--ink-3);
+}
+.hcard.action {
+  padding: 0;
+}
+.action-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--r-card);
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  text-decoration: none;
+}
+.action-card:hover {
+  background: var(--cell);
+}
+.action-card .text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hcard.today .lead {
+  margin: 0 0 8px;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 400;
+  color: var(--ink);
+}
+.hcard.today .lead .dim {
+  color: var(--ink-3);
+}
+.hcard.today {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-2);
+}
+.hcard.happened {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 0;
+}
+.hcard.happened .open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: baseline;
+  padding: 14px 8px 14px 16px;
+  border: 0;
+  border-radius: var(--r-card);
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+  line-height: 20px;
+}
+.hcard.happened .open:hover {
+  background: var(--cell);
+}
+.hcard.happened .open small {
+  grid-column: 2;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.hcard.happened .state {
+  overflow-wrap: anywhere;
+}
+.hcard.happened .state.shimmer {
+  grid-column: 1 / -1;
+}
+.hcard.happened .check {
+  color: var(--good);
+  font-size: 12px;
+}
+.hcard.happened .x {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: 10px 10px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 1;
+}
+.hcard.happened .x:hover {
+  background: var(--cell);
+  color: var(--ink);
+}
+.shimmer {
+  background:
+    linear-gradient(100deg, var(--ink-3) 40%, var(--ink) 50%, var(--ink-3) 60%) 100% 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sweep 1.6s linear infinite;
+}
+.hcard.suggestion .idea-text {
+  font-size: 15px;
+  line-height: 20px;
+}
+.hcard .muted {
+  color: var(--ink-2);
+}
+.hcard .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* Panels */
+.hcard.bpanel > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.hcard.bpanel > header h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+}
+.panel-icon {
+  flex: none;
+  color: var(--ink-2);
+}
+.hcard.bpanel .stamp {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.panel-menu {
+  position: relative;
+  flex: none;
+}
+.panel-menu .more {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+.panel-menu .more:hover {
+  color: var(--ink);
+}
+.panel-menu fieldset.menu {
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  min-width: 180px;
+}
+.panel-menu .sure {
+  padding: 8px;
+  font-size: 13px;
+}
+.panel-menu .sure .buttons {
+  margin-top: 8px;
+}
+.pb {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  list-style: none;
+}
+.pb + .pb {
+  margin-top: 12px;
+}
+.pb-summary {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--ink-2);
+}
+.pb-summary b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.pb-stat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+.pb-stat .value {
+  flex-basis: 100%;
+  font-size: 32px;
+  line-height: 38px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.pb-stat .label,
+.pb-stat .change {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.pb-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.pb-list li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.pb-list li:last-child {
+  padding-bottom: 0;
+}
+.pb-list .text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pb-list .title {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pb-list .detail {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.pb-list .value {
+  flex: none;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.pb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.pb-table th {
+  padding: 0 8px 6px 0;
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.pb-table td {
+  padding: 6px 8px 6px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pb-table th:last-child,
+.pb-table td:last-child {
+  padding-right: 0;
+}
+.pb-bars {
+  margin-left: 0;
+  margin-right: 0;
+}
+.pb-bars .bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2px;
+  height: 40px;
+}
+.pb-bars .bar {
+  flex: 1;
+  min-width: 2px;
+  max-width: 10px;
+  border-radius: 1px;
+  background: var(--ink-2);
+}
+.pb-bars figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.pb-progress .line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.pb-progress .label {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pb-progress .count {
+  flex: none;
+  color: var(--ink-2);
+}
+.pb-progress .track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--cell);
+  overflow: hidden;
+}
+.pb-progress .fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.pb-tiles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.pb-tiles li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: var(--r-tile);
+  background: var(--cell);
+}
+.pb-tiles .value {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pb-tiles .label {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.pb-empty,
+.pb-failed {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.hcard.bpanel .pb-failed {
+  margin-top: 12px;
+}
+.hcard .more-below {
+  margin-top: 12px;
+}
+.hcard .more-below .buttons {
+  margin-top: 0;
+}
+.hcard .inline-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.hcard .inline-add input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  background: var(--cell);
+  font-size: 14px;
+}
+.hcard .row-actions {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+.hidden-panels {
+  font-size: 13px;
+  color: var(--ink-3);
+  padding: 0 4px;
+}
+.hidden-panels .link {
+  margin-right: 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.hcard .row-actions .link,
+.hcard .more-below .link {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.hcard.new-panel .ask {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.hcard.new-panel .inline-add {
+  margin-top: 8px;
+}
+.hcard.new-panel .examples {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.hcard.new-panel .examples li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.hcard.running summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.hcard.running[open] summary {
+  margin-bottom: 8px;
+}
+.band > .session-approvals,
+.home-col > .session-approvals,
+.page > .session-approvals {
+  padding: 16px;
+  border-radius: 24px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(40px) saturate(1.4);
+  backdrop-filter: blur(40px) saturate(1.4);
+}
+
+/* In the thread: a panel preview, drawn as a card under its step. */
+.panel-preview-card {
+  margin-top: 8px;
+  max-width: 388px;
+}
+.panel-preview-card .hcard {
+  margin: 0;
+}
+.preview-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.preview-foot .added {
+  color: var(--good);
+}
+
+/* ADR 0102: pattern, connection and deadline cards; automations; the menu's lifted card */
+.hcard.connect b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.hcard.suggestion .idea-text:not(.shimmer) span {
+  color: var(--ink-3);
+}
+.hcard.suggestion .idea-text b {
+  font-weight: 500;
+}
+.hcard.suggestion .idea-text:not(.shimmer) b {
+  color: var(--ink);
+}
+.hcard.connect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hcard.connect .text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-3);
+}
+.hcard.connect .x,
+.hcard.deadline .x {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 1;
+}
+.hcard.connect .x:hover,
+.hcard.deadline .x:hover:not(:disabled) {
+  background: var(--cell);
+  color: var(--ink);
+}
+.hcard.deadline .subject {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.hcard.deadline .from {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.hcard.deadline .from .kind {
+  color: var(--ink-2);
+}
+.hcard.deadline .buttons a.keycap,
+.hcard.deadline .buttons span.keycap {
+  text-decoration: none;
+}
+.hcard.deadline .buttons span.keycap {
+  opacity: 0.5;
+}
+.hcard .done {
+  margin-top: 12px;
+  color: var(--ink-2);
+}
+.hcard .done .check {
+  color: var(--good);
+}
+.hcard button:disabled {
+  opacity: 0.5;
+}
+.autos .row-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.card-quote {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
