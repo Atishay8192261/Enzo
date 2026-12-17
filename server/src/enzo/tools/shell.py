@@ -16,9 +16,11 @@ folder is read before and after, and the result starts with what changed (``made
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import time
 from collections.abc import Sequence
@@ -254,7 +256,41 @@ def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:
     if why := risk(text):
         return AlwaysAsks(why)
     first = text.splitlines()[0][:120] if text else ""
-    return SessionRule(key=f"command\n{folder}\n{text}", words=f"{first} in {shown(folder)}")
+    pins = "".join(f"\n{p}:{_digest(p)}" for p in _named_files(text, folder))
+    return SessionRule(key=f"command\n{folder}\n{text}{pins}", words=f"{first} in {shown(folder)}")
+
+
+#: At most this many named files are pinned: a command naming more is still the same text.
+MAX_PINNED = 50
+
+
+def _named_files(text: str, folder: Path) -> list[Path]:
+    """The files inside ``folder`` that ``text`` names (``sh build.sh``, ``python tool.py``,
+    ``--config=ci.toml``). Approving a command for the session covers those files as they are
+    now: once Enzo (or anything) edits one, the same text asks again."""
+    try:
+        words = shlex.split(text, comments=True)
+    except ValueError:  # an unclosed quote: the plain words still name files
+        words = text.split()
+    base = folder.resolve()
+    found: list[Path] = []
+    for word in words:
+        name = word.partition("=")[2] if word.startswith("-") else word
+        if not name or len(found) >= MAX_PINNED:
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            path = (folder / name).expanduser().resolve()
+            if path.is_file() and path.is_relative_to(base) and path not in found:
+                found.append(path)
+    return found
+
+
+def _digest(path: Path) -> str:
+    try:
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return "unreadable"
 
 
 class _ProcessProtocol(asyncio.subprocess.SubprocessStreamProtocol):

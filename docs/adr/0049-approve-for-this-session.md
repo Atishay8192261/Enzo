@@ -52,3 +52,12 @@
 - A command's text decides; a script it runs can still do anything. The first run always shows the exact text.
 - Reopened chats do not show the "approved for this session" step lines (they come from the live stream); the
   approvals table has each one.
+
+## Note (2026-12-17, spec audit)
+
+"A script it runs can still do anything" left one gap: Enzo edits files in its folder without asking, so after the
+user approved `sh build.sh` for the session, Enzo could rewrite `build.sh` and run it again unasked. A command's
+session rule now also covers the files inside its folder that the command names (`build.sh`, `tool.py`,
+`--config=ci.toml`), by their contents (SHA-256) at the time of each call. Once one changes, the same text asks again.
+Files outside the folder are not read for this. A file the command only reaches indirectly (a module a script
+imports) is still not covered.
