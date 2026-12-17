@@ -1552,6 +1552,30 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(send.mock.calls[1]?.[1]).toBe("read instead");
   });
 
+  it("does not attach an identical hand-typed mention when the picked occurrence is removed", async () => {
+    const { send, release } = held();
+    const path = "notes/plan.md";
+    const findFiles = vi.fn(async (query: string) =>
+      query === "pl" ? [{ path, where: "Enzo folder" }] : [],
+    );
+    render(<App client={fakeClient({ send, findFiles })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "picked @pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
+    fireEvent.keyDown(box, { key: "Enter" });
+    const manual = `manual @${path}`;
+    await typeAndEnter(manual);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(box.value).toBe(`picked @${path}\n\n${manual}`);
+    fireEvent.change(box, { target: { value: manual, selectionStart: 0, selectionEnd: 0 } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe(manual);
+  });
+
   it("keeps uploaded images and dropped documents when editing the waiting message", async () => {
     const { send, release } = held();
     const client = fakeClient({ send });

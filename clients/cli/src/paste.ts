@@ -28,15 +28,3 @@ export function tagFor(text: string, earlier: readonly Paste[]): string {
   const n = earlier.length + 1;
   return n === 1 ? `[Pasted ${what}]` : `[Pasted ${what} #${n}]`;
 }
-
-/** The message as written: each tag still in it becomes its pasted text again. */
-export function expand(input: string, pastes: readonly Paste[]): string {
-  if (pastes.length === 0) return input;
-  const byTag = new Map(pastes.map((p) => [p.tag, p.text]));
-  // One pass: a pasted text that happens to contain a tag is never expanded again.
-  const any = new RegExp(
-    pastes.map((p) => p.tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
-    "g",
-  );
-  return input.replace(any, (tag) => byTag.get(tag) ?? tag);
-}

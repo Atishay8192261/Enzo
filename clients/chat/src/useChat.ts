@@ -27,7 +27,7 @@ import {
   type WorkflowsClient,
 } from "./chat.ts";
 import { withAttached } from "./present.ts";
-import { referenced } from "./refs.ts";
+import { type FileReference, pickedPaths } from "./refs.ts";
 
 /** Where a surface keeps the current conversation id (browser storage, a config file, ...). */
 export interface ConversationMemory {
@@ -211,22 +211,38 @@ const FOLLOW_EVERY_MS = 1000;
 const FOLLOW_READS = 600;
 const FOLLOW_QUIET = 2;
 
+export interface Placeholder {
+  at: number;
+  tag: string;
+}
+
 export interface MessageDraft {
   text: string;
-  chosen: readonly string[];
+  chosen: readonly FileReference[];
   documents?: readonly DeliveredFile[];
-  images: readonly { image: UploadedImage; tag?: string }[];
+  pastes?: readonly (Placeholder & { text: string })[];
+  images: readonly { image: UploadedImage; placeholder?: Placeholder }[];
 }
 
 /** A message typed while Enzo replies (ADR 0060): each submitted draft stays editable. */
 export type Queued = readonly MessageDraft[];
 
+export function draftText({ text, pastes = [] }: MessageDraft): string {
+  let end = 0;
+  let value = "";
+  for (const paste of pastes) {
+    value += text.slice(end, paste.at) + paste.text;
+    end = paste.at + paste.tag.length;
+  }
+  return value + text.slice(end);
+}
+
 export function queuedText(queued: Queued): string {
   return queued
-    .map(({ text, chosen, documents }) =>
-      withAttached(text, [
-        ...(documents ?? []),
-        ...referenced(text, chosen).map((path) => ({ path })),
+    .map((draft) =>
+      withAttached(draftText(draft).trim(), [
+        ...(draft.documents ?? []),
+        ...pickedPaths(draft.text, draft.chosen).map((path) => ({ path })),
       ]),
     )
     .filter(Boolean)
