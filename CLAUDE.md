@@ -831,8 +831,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Restore only own backups (R2-09, ADR 0086): each backup carries an HMAC-SHA256 mark over its manifest, keyed by
   `backup.key` (32 random bytes, 0600, in the settings folder and never in a backup). `enzo restore` refuses an
   unmarked, wrongly marked or foreign backup before anything changes; `--trust` restores one you made elsewhere.
+- [x] Pick up the request after a sign-in (R2-03, ADR 0088): a user's turn whose last tool call failed with
+  `/login google` or `/login github` waits; when that account connects (within 30 minutes, once, newest only, a newer
+  message cancels) the same message runs again as origin `signin` (migration 0036), shown as "Signed in. Carrying on
+  with your request". In memory only; approvals ask as usual.
 - [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order
-  R2-03…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
+  R2-04…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
   than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
