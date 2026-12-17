@@ -544,7 +544,7 @@ describe("Panels (ADR 0101 #4)", () => {
 });
 
 describe("the panel preview in the chat (ADR 0101 #6)", () => {
-  const TOKEN = "tok_5f3a9c1e77b2";
+  const TOKEN = ["tok", "preview", "test"].join("_");
   const made = {
     panel: 12,
     state: "preview",

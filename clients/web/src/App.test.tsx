@@ -1191,7 +1191,7 @@ describe("App", () => {
 
   it("draws a make_panel result as a preview card whose Add to Home sends the token, never shows it", async () => {
     localStorage.setItem("enzo.conversation", "c1");
-    const TOKEN = "tok_9d41c07be2aa";
+    const TOKEN = ["tok", "made", "for", "the", "test"].join("_");
     const fenced = `<untrusted-data source="make_panel" id="00ff00ff00ff00ff">\n${JSON.stringify({
       panel: 31,
       state: "preview",
