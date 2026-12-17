@@ -1291,6 +1291,30 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(tab("Spending").tabIndex).toBe(-1);
   });
 
+  it("uses vertical arrow navigation when settings has room for a sidebar", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: media === "(min-width: 760px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    try {
+      const panel = await openSettings(client(), "Accounts");
+      expect(within(panel).getByRole("tablist").getAttribute("aria-orientation")).toBe("vertical");
+      const accounts = within(panel).getByRole("tab", { name: "Accounts" });
+      fireEvent.keyDown(accounts, { key: "ArrowDown" });
+      const about = within(panel).getByRole("tab", { name: "About you" });
+      expect(about.getAttribute("aria-selected")).toBe("true");
+      expect(document.activeElement).toBe(about);
+      fireEvent.keyDown(about, { key: "ArrowUp" });
+      expect(accounts.getAttribute("aria-selected")).toBe("true");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reopens on the tab last used, but Connect an account always lands on Accounts", async () => {
     const offline = [
       {
