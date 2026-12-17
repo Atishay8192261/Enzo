@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { atWord, chooseFile, referenced, withReferences } from "./refs.ts";
+import {
+  atWord,
+  chooseFile,
+  editReferences,
+  pickedPaths,
+  referenced,
+  withReferences,
+} from "./refs.ts";
+import { queuedText } from "./useChat.ts";
 
 describe("@ file references (ADR 0076)", () => {
   it("reads only an @ that starts the last word", () => {
@@ -39,5 +47,47 @@ describe("@ file references (ADR 0076)", () => {
     expect(withReferences("@notes/a.md then @notes/a.md", chosen)).toBe(
       "@notes/a.md then @notes/a.md\n\nAttached: notes/a.md",
     );
+  });
+
+  it("prefers the longest valid chosen path at each mention without dropping separate mentions", () => {
+    const chosen = ["Documents/plan.md", "Documents/plan.md review.md"];
+    expect(referenced("read @Documents/plan.md review.md", chosen)).toEqual([
+      "Documents/plan.md review.md",
+    ]);
+    expect(withReferences("read @Documents/plan.md review.md", chosen)).toBe(
+      "read @Documents/plan.md review.md\n\nAttached: Documents/plan.md review.md",
+    );
+    expect(
+      referenced("compare @Documents/plan.md and @Documents/plan.md review.md", chosen),
+    ).toEqual(["Documents/plan.md", "Documents/plan.md review.md"]);
+    expect(
+      referenced("compare @Documents/plan.md review.md and @Documents/plan.md", chosen),
+    ).toEqual(["Documents/plan.md", "Documents/plan.md review.md"]);
+  });
+
+  it("checks a mention against the expanded text beside a collapsed paste", () => {
+    const tag = "[Pasted 3 lines]";
+    const path = "plan.md";
+    expect(
+      queuedText([
+        {
+          text: `${tag}@${path}`,
+          pastes: [{ at: 0, tag, text: "Intro\nSummary\n" }],
+          chosen: [{ at: tag.length, path }],
+          images: [],
+        },
+      ]),
+    ).toBe("Intro\nSummary\n@plan.md\n\nAttached: plan.md");
+  });
+
+  it("uses the edit caret to distinguish two identical mentions", () => {
+    const path = "notes/a.md";
+    const mention = `@${path}`;
+    const before = `${mention}\n\n${mention}`;
+    const chosen = [{ at: 0, path }];
+    expect(pickedPaths(mention, editReferences(before, mention, chosen, 0))).toEqual([]);
+    expect(pickedPaths(mention, editReferences(before, mention, chosen, mention.length))).toEqual([
+      path,
+    ]);
   });
 });

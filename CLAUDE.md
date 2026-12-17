@@ -585,6 +585,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   The count of what waited lives in `quiet.json`; the worker's `next_due` keeps an idle gateway up for the note.
   Await the zone before reading `quiet.json`, never between its read and write. Pick DST ends on the UTC timeline
   (both folds). `launcher.release` probes with the gateway token (`_probe_headers`, only to `listener_is_mine`).
+  Quiet days and Feed-only kinds (ADR 0095) are in `quiet.json` too (`days`, `feed_only`); the end of quiet is the first
+  window-end or local-midnight instant, on the UTC timeline, at which it is neither window nor quiet day. The report
+  titles are constants in `schedule/notify.py` (`FEED_KINDS`): use them at a call site, never a new literal.
   It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
   computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
   one made outside a chat (a script) never shows in the Feed.
@@ -862,6 +865,12 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [ ] Next (Atishay 2026-12-16): round 2 (`docs/research/backlog-2026-12-16.md`, R2-01…R2-10) is done. Round 3
   (Atishay 2026-12-17): quiet memories (R3-01, ADR 0094), nudge controls (R3-02, ADR 0095), then release 0.3.0
   (Atishay pushes the tag). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
+- [x] Nudge controls (R3-02, ADR 0095): quiet days (`/quiet days sat,sun`, `/quiet weekends`, web Quiet days toggles) and
+  "Feed only" kinds (`/quiet feed-only watch`, `/quiet notify watch`; brief, watch, email, helper, workflow, task): both
+  live in `QuietHours.gate()`, so the desktop and the phone follow. A Feed-only kind never notifies and is not counted;
+  reminders and "waiting for you" never are. One "While you were away" note when window and quiet days are both over.
+- [ ] Next (Atishay 2026-12-16): round 2 backlog `docs/research/backlog-2026-12-16.md` (R2-01…R2-10; order
+  R2-05…R2-07, R2-08). Claude context editing (#92) was measured and is not built: with prompt caching it costs more
   than it saves (ADR 0024 #15).
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by

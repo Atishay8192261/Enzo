@@ -1,6 +1,7 @@
 """Quiet hours (EZ-05, ADR 0071): reports make no notification at night; one note when it ends."""
 
 import asyncio
+import json
 import uuid
 import zoneinfo
 from collections.abc import Iterator
@@ -12,12 +13,15 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
+from enzo.accounts.vault import generate_key, open_vault
 from enzo.agent.service import typed_zone
 from enzo.brain.models import Message
 from enzo.config import Settings
 from enzo.gateway.app import _quiet, create_app
+from enzo.phone import Phone, kind_of
 from enzo.quiet import QUIET_FILE, QuietError, QuietHours, QuietState, Window
 from enzo.schedule import Bus, Runner, Schedule, recurrence
+from enzo.schedule.notify import WAITING_TITLE
 from enzo.store.repository import Store
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -293,14 +297,17 @@ async def test_the_gateway_shows_sets_and_turns_off_quiet_hours(
     app.state.quiet = QuietHours(tmp_path, Notes(), _none)
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://enzo") as c:
-        assert (await c.get("/quiet")).json() == {"start": None, "end": None, "held": 0}
+        assert (await c.get("/quiet")).json() == {**OFF, "held": 0}
         saved = await c.put("/quiet", json={"start": "22:00", "end": "7:30"})
-        assert saved.json() == {"start": "22:00", "end": "07:30", "held": 0}
+        assert saved.json() == {**OFF, "start": "22:00", "end": "07:30", "held": 0}
         bad = await c.put("/quiet", json={"start": "22:00", "end": "22:00"})
         assert bad.status_code == 422
         assert "differ" in bad.json()["detail"]
         assert (await c.get("/quiet")).json()["start"] == "22:00"
-        assert (await c.delete("/quiet")).json() == {"start": None, "end": None, "held": 0}
+        assert (await c.delete("/quiet")).json() == {**OFF, "held": 0}
+
+
+OFF: dict[str, object] = {"start": None, "end": None, "days": [], "feed_only": []}
 
 
 async def _none() -> str | None:
@@ -398,3 +405,337 @@ async def test_a_note_missed_while_asleep_waits_for_the_next_window_to_end(
     now[0] = berlin(13, 7, 30)
     await quiet.tick(now[0])
     assert notes.shown == [("Enzo", "While you were away: 2 updates. See the Feed.")]
+
+
+# Nudge controls (R3-02, ADR 0095): quiet days and Feed-only kinds.
+
+WEEKEND = ("sat", "sun")
+
+
+async def test_a_quiet_day_with_no_window_holds_reports_and_one_note_comes_at_its_end(
+    tmp_path: Path,
+) -> None:
+    now = [berlin(12, 12)]  # Saturday noon
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set_days(["sat", "sun"])
+    assert quiet.read().window is None
+    assert await quiet.quiet_now()
+    report = quiet.gate()
+    assert await report("Enzo: watch", "The price fell") is False
+    assert notes.shown == []
+    assert quiet.read().held == 1
+    assert await quiet.next_due() == berlin(14, 0)  # Monday's first minute
+    now[0] = berlin(13, 23, 59)
+    await quiet.tick(now[0])
+    assert notes.shown == []
+    now[0] = berlin(14, 0)
+    await quiet.tick(now[0])
+    await quiet.tick(now[0])
+    assert notes.shown == [("Enzo", "While you were away: 1 update. See the Feed.")]
+    assert not await quiet.quiet_now()
+    assert await report("Enzo: watch", "Monday") is True
+
+
+async def test_a_window_running_into_quiet_days_sends_one_note_at_the_true_end(
+    tmp_path: Path,
+) -> None:
+    now = [berlin(11, 23)]  # Friday night
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set("22:00", "07:30")
+    quiet.set_days(WEEKEND)
+    assert await quiet.gate()("Enzo: watch", "Friday night") is False
+    assert await quiet.next_due() == berlin(14, 7, 30)  # not Saturday 07:30
+    for at in (berlin(12, 7, 30), berlin(12, 12), berlin(13, 12), berlin(14, 7, 29)):
+        now[0] = at
+        await quiet.tick(at)
+        assert notes.shown == []
+    now[0] = berlin(14, 7, 30)
+    await quiet.tick(now[0])
+    assert notes.shown == [("Enzo", "While you were away: 1 update. See the Feed.")]
+
+
+async def test_a_window_that_ends_on_an_ordinary_day_still_ends_there(tmp_path: Path) -> None:
+    now = [berlin(10, 23)]  # Thursday night: Friday is not a quiet day
+    quiet, _ = quiet_in(tmp_path, now)
+    quiet.set("22:00", "07:30")
+    quiet.set_days(WEEKEND)
+    await quiet.gate()("Enzo: watch", "x")
+    assert await quiet.next_due() == berlin(11, 7, 30)
+
+
+async def test_quiet_days_are_on_the_users_clock(tmp_path: Path) -> None:
+    """Saturday 01:00 in Berlin is still Friday in New York."""
+    now = [berlin(12, 1)]
+    in_berlin, _ = quiet_in(tmp_path / "b", now, "Europe/Berlin")
+    in_new_york, _ = quiet_in(tmp_path / "n", now, "America/New_York")
+    for quiet in (in_berlin, in_new_york):
+        quiet.set_days(["sat"])
+    assert await in_berlin.quiet_now()
+    assert not await in_new_york.quiet_now()
+
+
+@pytest.mark.parametrize(
+    ("window", "days", "now", "due"),
+    [
+        # New York, 2026-11-01 (a Sunday): clocks go back, the day is 25 hours long.
+        (
+            None,
+            ["sun"],
+            datetime(2026, 11, 1, 17, 0, tzinfo=UTC),
+            datetime(2026, 11, 2, 5, 0, tzinfo=UTC),
+        ),
+        # Saturday night's window ends at Sunday's first 01:30 (05:30 UTC); Sunday is not quiet.
+        (
+            ("22:00", "01:30"),
+            ["sat"],
+            datetime(2026, 11, 1, 3, 0, tzinfo=UTC),
+            datetime(2026, 11, 1, 5, 30, tzinfo=UTC),
+        ),
+        # The same window and a quiet Sunday: the quiet day's end, 25 hours on, then the window
+        # is over (its next start is 22:00).
+        (
+            ("22:00", "01:30"),
+            ["sat", "sun"],
+            datetime(2026, 11, 1, 3, 0, tzinfo=UTC),
+            datetime(2026, 11, 2, 6, 30, tzinfo=UTC),
+        ),
+    ],
+    ids=["long-day", "window-fold", "window-then-day"],
+)
+async def test_quiet_days_and_windows_end_on_the_utc_timeline_when_clocks_go_back(
+    tmp_path: Path,
+    window: tuple[str, str] | None,
+    days: list[str],
+    now: datetime,
+    due: datetime,
+) -> None:
+    clock = [now]
+    quiet, notes = quiet_in(tmp_path, clock, "America/New_York")
+    if window:
+        quiet.set(*window)
+    quiet.set_days(days)
+    await quiet.gate()("Enzo: watch", "x")
+    assert quiet.read().held == 1
+    assert await quiet.next_due() == due
+    await quiet.tick(due - timedelta(minutes=1))
+    assert notes.shown == []
+    await quiet.tick(due)
+    assert len(notes.shown) == 1
+
+
+async def test_quiet_that_never_ends_has_no_end_to_wait_for(tmp_path: Path) -> None:
+    now = [berlin(12, 12)]
+    quiet, _ = quiet_in(tmp_path, now)
+    quiet.set_days(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
+    await quiet.gate()("Enzo: watch", "x")
+    assert await quiet.next_due() is None
+
+
+async def test_a_feed_only_kind_never_notifies_and_is_never_counted(tmp_path: Path) -> None:
+    now = [berlin(8, 12)]
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set_feed_only(["watch"])
+    report = quiet.gate()
+    assert await report("Enzo: watch", "At noon") is False  # no quiet hours at all
+    assert await report("Enzo: helper", "A helper") is True  # other kinds as ever
+    assert notes.shown == [("Enzo: helper", "A helper")]
+    quiet.set("22:00", "07:30")
+    now[0] = berlin(8, 23)
+    assert await report("Enzo: watch", "At night") is False
+    assert quiet.read().held == 0  # not counted
+    assert await report("Enzo: helper", "At night") is False
+    assert quiet.read().held == 1  # a held kind is
+    assert await quiet.next_due() == berlin(9, 7, 30)
+    now[0] = berlin(9, 8)
+    await quiet.tick(now[0])
+    assert notes.shown[-1] == ("Enzo", "While you were away: 1 update. See the Feed.")
+    assert await report("Enzo: watch", "Morning") is False  # still never
+    quiet.set_feed_only([])
+    assert await report("Enzo: watch", "Notify again") is True
+
+
+async def test_every_feed_only_kind_is_named_by_the_title_the_code_uses(tmp_path: Path) -> None:
+    now = [berlin(8, 12)]
+    quiet, notes = quiet_in(tmp_path, now)
+    kinds = {
+        "brief": "Enzo: your daily brief",
+        "watch": "Enzo: watch",
+        "email": "Enzo: email",
+        "helper": "Enzo: helper",
+        "workflow": "Enzo: workflow",
+        "task": "Enzo: scheduled task",
+    }
+    assert quiet.set_feed_only(list(kinds)) == tuple(kinds)
+    for title in kinds.values():
+        assert await quiet.gate()(title, "x") is False
+    assert notes.shown == []
+
+
+async def test_a_reminder_and_waiting_for_you_are_never_feed_only(tmp_path: Path) -> None:
+    now = [berlin(8, 12)]
+    quiet, notes = quiet_in(tmp_path, now)
+    quiet.set_feed_only(["brief", "watch", "email", "helper", "workflow", "task"])
+    for name in ("reminder", "waiting", "Enzo reminder", WAITING_TITLE):
+        with pytest.raises(QuietError):
+            quiet.set_feed_only([name])
+    assert await quiet.gate()(WAITING_TITLE, "Approve?") is True
+    assert await quiet.gate()("Enzo reminder", "Bread") is True  # unknown titles notify
+    assert [t for t, _ in notes.shown] == [WAITING_TITLE, "Enzo reminder"]
+
+
+async def test_the_phone_follows_the_gate(tmp_path: Path) -> None:
+    posts: list[httpx2.Request] = []
+
+    def relay(request: httpx2.Request) -> httpx2.Response:
+        posts.append(request)
+        return httpx2.Response(200, json={"id": "x"})
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(relay))
+    ntfy = Phone(tmp_path / "config", open_vault(tmp_path / "vault", generate_key()), http)
+    ntfy.turn_on()
+    now = [berlin(12, 12)]  # Saturday noon
+    notes = Notes()
+
+    async def zone() -> str | None:
+        return "Europe/Berlin"
+
+    quiet = QuietHours(tmp_path, ntfy.alongside(notes, kind_of), zone, clock=lambda: now[0])
+    report = quiet.gate()
+    quiet.set_feed_only(["watch"])
+    assert await report("Enzo: watch", "Feed only") is False
+    assert (posts, notes.shown) == ([], [])  # no desktop, no ping
+    quiet.set_days(["sat"])
+    assert await report("Enzo: helper", "A quiet day") is False
+    assert (posts, notes.shown) == ([], [])
+    now[0] = berlin(14, 12)  # Monday
+    assert await report("Enzo: helper", "Weekday") is True
+    assert (len(posts), len(notes.shown)) == (1, 1)
+    assert await report("Enzo: watch", "Feed only") is False
+    assert len(posts) == 1
+
+
+def test_an_older_quiet_json_reads_as_no_days_and_no_feed_only_kinds(tmp_path: Path) -> None:
+    now = [berlin(7, 23)]
+    quiet, _ = quiet_in(tmp_path, now)
+    (tmp_path / QUIET_FILE).write_text('{"start": "22:00", "end": "07:00", "held": 1}\n')
+    state = quiet.read()
+    assert state == QuietState(Window.parse("22:00", "07:00"), 1)
+    assert (state.days, state.feed_only) == ((), ())
+
+
+def test_days_and_feed_only_kinds_are_stored_in_week_and_list_order_and_survive_a_change(
+    tmp_path: Path,
+) -> None:
+    quiet, _ = quiet_in(tmp_path, [berlin(7, 23)])
+    assert quiet.set_days(["sun", " Sat ", "sat"]) == ("sat", "sun")
+    assert quiet.set_feed_only(["task", "brief", "task"]) == ("brief", "task")
+    quiet.set("22:00", "07:00")
+    state = quiet.read()
+    assert (state.days, state.feed_only) == (("sat", "sun"), ("brief", "task"))
+    assert json.loads((tmp_path / QUIET_FILE).read_text()) == {
+        "held": 0,
+        "start": "22:00",
+        "end": "07:00",
+        "days": ["sat", "sun"],
+        "feed_only": ["brief", "task"],
+    }
+    quiet.off()
+    assert quiet.read() == QuietState(None, 0)
+
+
+def test_taking_away_the_last_of_the_quiet_drops_what_waited(tmp_path: Path) -> None:
+    quiet, _ = quiet_in(tmp_path, [berlin(12, 12)])
+    quiet.set_days(["sat"])
+    (tmp_path / QUIET_FILE).write_text('{"days": ["sat"], "held": 2}\n')
+    quiet.set_days([])
+    assert quiet.read() == QuietState(None, 0)
+    assert json.loads((tmp_path / QUIET_FILE).read_text()) == {"held": 0}  # a readable file
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"days": "sat"}',
+        '{"days": ["saturday"]}',
+        '{"days": [6]}',
+        '{"feed_only": ["reminder"]}',
+        '{"feed_only": "watch"}',
+        '{"feed_only": [1]}',
+        '{"held": 1}',
+        '{"feed_only": ["watch"], "held": 1}',
+    ],
+)
+def test_malformed_days_and_feed_only_fall_back_to_no_quiet(tmp_path: Path, bad: str) -> None:
+    quiet, _ = quiet_in(tmp_path, [berlin(7, 23)])
+    (tmp_path / QUIET_FILE).write_text(bad, encoding="utf-8")
+    assert quiet.read() == QuietState(None, 0)
+
+
+@pytest.mark.parametrize("bad", [["someday"], ["saturday"], [""], ["weekends"]])
+def test_a_bad_day_is_refused_in_words(tmp_path: Path, bad: list[str]) -> None:
+    quiet, _ = quiet_in(tmp_path, [berlin(7, 23)])
+    with pytest.raises(QuietError, match="mon, tue, wed, thu, fri, sat or sun"):
+        quiet.set_days(bad)
+
+
+def test_a_bad_kind_is_refused_in_words(tmp_path: Path) -> None:
+    quiet, _ = quiet_in(tmp_path, [berlin(7, 23)])
+    with pytest.raises(QuietError, match="brief, watch, email, helper, workflow or task"):
+        quiet.set_feed_only(["news"])
+
+
+async def test_the_gateway_sets_days_and_feed_only_kinds_and_keeps_the_rest(
+    store: Store, tmp_path: Path
+) -> None:
+    del store
+    app = create_app(Settings(env="test", config_dir=tmp_path))
+    app.state.quiet = QuietHours(tmp_path, Notes(), _none)
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://enzo") as c:
+        await c.put("/quiet", json={"start": "22:00", "end": "07:30"})
+        days = await c.put("/quiet", json={"days": ["sun", "sat"]})
+        assert days.json() == {
+            **OFF,
+            "start": "22:00",
+            "end": "07:30",
+            "days": ["sat", "sun"],
+            "held": 0,
+        }
+        kinds = await c.put("/quiet", json={"feed_only": ["watch", "brief"]})
+        assert kinds.json() == {
+            "start": "22:00",
+            "end": "07:30",
+            "days": ["sat", "sun"],
+            "feed_only": ["brief", "watch"],
+            "held": 0,
+        }
+        window = await c.put("/quiet", json={"start": "23:00", "end": "06:00"})
+        assert window.json()["days"] == ["sat", "sun"]
+        assert window.json()["feed_only"] == ["brief", "watch"]
+        cleared = await c.put("/quiet", json={"days": []})
+        assert cleared.json()["days"] == []
+        assert (await c.get("/quiet")).json()["feed_only"] == ["brief", "watch"]
+        assert (await c.delete("/quiet")).json() == {**OFF, "held": 0}
+
+
+async def test_the_gateway_refuses_bad_names_in_words_and_changes_nothing(
+    store: Store, tmp_path: Path
+) -> None:
+    del store
+    app = create_app(Settings(env="test", config_dir=tmp_path))
+    app.state.quiet = QuietHours(tmp_path, Notes(), _none)
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://enzo") as c:
+        await c.put("/quiet", json={"days": ["sat"]})
+        day = await c.put("/quiet", json={"days": ["someday"]})
+        assert day.status_code == 422
+        assert "mon, tue, wed, thu, fri, sat or sun" in day.json()["detail"]
+        kind = await c.put("/quiet", json={"feed_only": ["reminder"]})
+        assert kind.status_code == 422
+        assert "brief, watch, email, helper, workflow or task" in kind.json()["detail"]
+        half = await c.put("/quiet", json={"start": "22:00"})
+        assert half.status_code == 422
+        assert "start and an end" in half.json()["detail"]
+        both = await c.put("/quiet", json={"days": ["sun"], "feed_only": ["nope"]})
+        assert both.status_code == 422
+        assert (await c.get("/quiet")).json()["days"] == ["sat"]  # nothing half-applied

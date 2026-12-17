@@ -11,6 +11,7 @@ import {
   canSeeImages,
   computerSign,
   DEFAULT_NAME,
+  draftText,
   type FeedClient,
   feedPlace,
   feedText,
@@ -26,6 +27,7 @@ import {
   type LoginsClient,
   type MediaClient,
   type MemoryClient,
+  type MessageDraft,
   NOTHING_RUNNING,
   type PeopleClient,
   type PersonaClient,
@@ -33,6 +35,7 @@ import {
   type PrivacyClient,
   type ProjectsClient,
   type QuietClient,
+  queuedText,
   type RunningLine,
   readsOf,
   reasonOf,
@@ -393,8 +396,7 @@ export function App({
     start,
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
-  const { state, send, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
-    chat;
+  const { state, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
   const { queued, sendOrQueue, unqueue } = chat;
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
@@ -1308,14 +1310,14 @@ export function App({
     [client, readClipboard, state.temporary, known],
   );
 
-  const submit = (raw: string, attached: string[] = []): boolean => {
-    const line = raw.trim();
-    if (!line && attached.length === 0) return true;
+  const submit = (draft: MessageDraft): boolean => {
+    const line = draftText(draft).trim();
+    if (!line && draft.images.length === 0) return true;
     if (QUIT_WORDS.has(line.toLowerCase())) {
       onQuit();
       return true;
     }
-    if (line.startsWith("/") && attached.length === 0 && !playbookRun(line, playbooks)) {
+    if (line.startsWith("/") && draft.images.length === 0 && !playbookRun(line, playbooks)) {
       void runLine(line);
       return true;
     }
@@ -1338,13 +1340,8 @@ export function App({
         return true;
       }
     }
-    if (state.status === "streaming") {
-      // It waits above the input and goes when the reply ends (ADR 0060).
-      sendOrQueue(line, attached);
-      return true;
-    }
-    scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
-    void send(line, attached);
+    if (state.status !== "streaming") scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
+    sendOrQueue(draft);
     return true;
   };
 
@@ -1691,13 +1688,7 @@ export function App({
       restore={restore}
       onRestored={() => setRestore(null)}
       typed={typed}
-      takeBack={() => {
-        if (queued?.images.length) {
-          say("A waiting message with images can't be taken back: esc sends it now.");
-          return null;
-        }
-        return unqueue()?.text ?? null;
-      }}
+      takeBack={unqueue}
     />
   );
 
@@ -1817,7 +1808,7 @@ export function App({
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
                 {state.temporary ? <TemporarySign /> : null}
-                {queued ? <Waiting text={queued.text} /> : null}
+                {queued ? <Waiting text={queuedText(queued)} /> : null}
                 {banner}
                 <box height={1} />
                 {prompt}

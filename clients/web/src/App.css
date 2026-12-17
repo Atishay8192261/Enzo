@@ -1176,6 +1176,24 @@ button.link {
   background: var(--bg);
   color: var(--fg);
 }
+.quiet-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.quiet-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.quiet-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .makers,
 .project-list {
   list-style: none;

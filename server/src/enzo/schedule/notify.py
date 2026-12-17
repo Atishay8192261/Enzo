@@ -21,6 +21,25 @@ type Notify = Callable[[str, str], Awaitable[bool]]
 #: phone ping says "An approval is waiting" for it, and nothing more (ADR 0083).
 WAITING_TITLE = "Enzo: waiting for you"
 
+#: The titles of the reports Enzo makes on its own (set in code, never outside words). The user can
+#: set each kind to "Feed only" (ADR 0095). A reminder and ``WAITING_TITLE`` are not among them.
+BRIEF_TITLE = "Enzo: your daily brief"
+WATCH_TITLE = "Enzo: watch"
+EMAIL_TITLE = "Enzo: email"
+HELPER_TITLE = "Enzo: helper"
+WORKFLOW_TITLE = "Enzo: workflow"
+TASK_TITLE = "Enzo: scheduled task"
+
+#: Kind name (what the user types) to title, in the order the apps list them.
+FEED_KINDS = {
+    "brief": BRIEF_TITLE,
+    "watch": WATCH_TITLE,
+    "email": EMAIL_TITLE,
+    "helper": HELPER_TITLE,
+    "workflow": WORKFLOW_TITLE,
+    "task": TASK_TITLE,
+}
+
 _SCRIPT = [
     "on run argv",
     "display notification (item 2 of argv) with title (item 1 of argv)",

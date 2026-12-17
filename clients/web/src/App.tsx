@@ -16,7 +16,9 @@ import {
   computerSign,
   DEFAULT_NAME,
   DOCUMENT_EXTENSIONS,
+  editReferences,
   type FeedClient,
+  type FileReference,
   type FilesClient,
   formatCost,
   type GoalsClient,
@@ -33,8 +35,8 @@ import {
   type PlaybooksClient,
   type ProjectsClient,
   type QuietClient,
+  queuedText,
   reasonOf,
-  referenced,
   type SpendingClient,
   STEP_MARK,
   stepLine,
@@ -42,7 +44,6 @@ import {
   uncheckedWords,
   useChat,
   userText,
-  withAttached,
 } from "@enzo/chat";
 import type { DeliveredFile, FoundFile, ImageSource, Playbook, UploadedImage } from "@enzo/sdk";
 import {
@@ -150,7 +151,7 @@ function greeting(now = new Date()): string {
 interface Attached {
   key: number;
   name: string;
-  preview: string;
+  preview: string | null;
   image: UploadedImage | null;
 }
 
@@ -167,8 +168,10 @@ interface Draft {
   attached: Attached[];
   docs: Dropped[];
   /** Files picked after "@" (ADR 0076): attached on send if the text still names them. */
-  chosen: string[];
+  chosen: FileReference[];
+  edits?: { past: DraftText[]; future: DraftText[] } | undefined;
 }
+type DraftText = Pick<Draft, "text" | "chosen">;
 const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
 type Change<T> = T | ((before: T) => T);
 
@@ -292,10 +295,33 @@ export function App({
           : change;
       return { ...all, [here]: { ...draft, [field]: value } };
     });
-  const setText = (change: Change<string>) => edit("text", change);
+  const setText = (change: Change<string>, caret?: number, inputType?: string) =>
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      const text = typeof change === "string" ? change : change(draft.text);
+      const chosen = editReferences(draft.text, text, draft.chosen, caret);
+      const previous = { text: draft.text, chosen: draft.chosen };
+      const { past = [], future = [] } = draft.edits ?? {};
+      if (inputType === "historyUndo" || inputType === "historyRedo") {
+        const undo = inputType === "historyUndo";
+        const from = undo ? past : future;
+        const to = undo ? future : past;
+        const index = from.findLastIndex((entry) => entry.text === text);
+        const restored = from[index];
+        if (!restored) return { ...all, [here]: { ...draft, text, chosen, edits: undefined } };
+        const remaining = from.slice(0, index);
+        const moved = [...to, previous].slice(-32);
+        const edits = undo
+          ? { past: remaining, future: moved }
+          : { past: moved, future: remaining };
+        return { ...all, [here]: { ...draft, ...restored, edits } };
+      }
+      const edits =
+        caret === undefined ? undefined : { past: [...past, previous].slice(-32), future: [] };
+      return { ...all, [here]: { ...draft, text, chosen, edits } };
+    });
   const setAttached = (change: Change<Attached[]>) => edit("attached", change);
   const setDocs = (change: Change<Dropped[]>) => edit("docs", change);
-  const setChosen = (change: Change<string[]>) => edit("chosen", change);
   // What was written before the first chat opened (the gateway was away) belongs to it. Moved
   // during render, so no frame ever shows an empty box.
   const [opened, setOpened] = useState(here);
@@ -493,21 +519,61 @@ export function App({
     speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    const ids = attached.flatMap((a) => (a.image ? [a.image.id] : []));
+    const images = attached.flatMap((a) => (a.image ? [{ image: a.image }] : []));
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
-    // Documents the user dropped in, and files chosen after "@" the message still names, are
-    // named at the end, for Enzo to read (ADR 0042, ADR 0076).
-    const named = referenced(text, chosen).map((path) => ({ path }));
-    const value = withAttached(text.trim(), [...files, ...named]);
+    const value = text.trim();
     // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
     const waits = state.status === "streaming";
-    if ((!value && ids.length === 0) || (busy && !waits) || uploading) return;
+    if ((!value && images.length === 0 && files.length === 0) || (busy && !waits) || uploading)
+      return;
     setText("");
-    setChosen([]);
-    for (const a of attached) URL.revokeObjectURL(a.preview);
+    for (const a of attached) if (a.preview) URL.revokeObjectURL(a.preview);
     setAttached([]);
     setDocs([]);
-    sendOrQueue(value, ids);
+    const leading = text.length - text.trimStart().length;
+    sendOrQueue({
+      text: value,
+      chosen: chosen.map((reference) => ({ ...reference, at: reference.at - leading })),
+      documents: files,
+      images,
+    });
+  };
+
+  const editWaiting = () => {
+    const back = unqueue();
+    if (!back) return;
+    const images = back.flatMap((part) =>
+      part.images.map(({ image }) => ({
+        key: nextKey.current++,
+        name: image.name ?? "",
+        preview: null,
+        image,
+      })),
+    );
+    const files = back.flatMap((part) =>
+      (part.documents ?? []).map((file) => ({ key: nextKey.current++, name: file.name, file })),
+    );
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      let text = "";
+      const chosen: FileReference[] = [];
+      for (const part of [...back, draft]) {
+        if (!part.text) continue;
+        if (text) text += "\n\n";
+        chosen.push(...part.chosen.map((picked) => ({ ...picked, at: picked.at + text.length })));
+        text += part.text;
+      }
+      return {
+        ...all,
+        [here]: {
+          text,
+          attached: [...images, ...draft.attached],
+          docs: [...files, ...draft.docs],
+          chosen,
+        },
+      };
+    });
+    composer.current?.focus();
   };
 
   // Playbooks are commands too: "/weekly-review …" runs one (ADR 0060). Read again after each
@@ -550,8 +616,19 @@ export function App({
   const [highlight, setHighlight] = useState({ q: "", i: 0 });
   const fileIndex = highlight.q === at ? Math.min(highlight.i, matches.length - 1) : 0;
   const pickFile = (path: string) => {
-    setChosen((all) => [...all, path]);
-    setText((before) => chooseFile(before, path));
+    setDrafts((all) => {
+      const draft = all[here] ?? BLANK;
+      if (atWord(draft.text) === null) return all;
+      const text = chooseFile(draft.text, path);
+      const at = text.length - path.length - 2;
+      const chosen = editReferences(draft.text, text, draft.chosen).filter(
+        (picked) => picked.at !== at,
+      );
+      return {
+        ...all,
+        [here]: { ...draft, text, chosen: [...chosen, { at, path }], edits: undefined },
+      };
+    });
     composer.current?.focus();
   };
 
@@ -599,7 +676,7 @@ export function App({
   const remove = (key: number) =>
     setAttached((all) => {
       const gone = all.find((a) => a.key === key);
-      if (gone) URL.revokeObjectURL(gone.preview);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
       return all.filter((a) => a.key !== key);
     });
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1063,7 +1140,11 @@ export function App({
             <ul className="attachments" aria-label="Images to send">
               {attached.map((a) => (
                 <li key={a.key} className={a.image ? "" : "uploading"}>
-                  <img src={a.preview} alt={a.name || "image"} />
+                  {a.preview ? (
+                    <img src={a.preview} alt={a.name || "image"} />
+                  ) : (
+                    <span>{a.name || "Image"}</span>
+                  )}
                   <button
                     type="button"
                     className="remove"
@@ -1133,23 +1214,12 @@ export function App({
           {queued && (
             <div className="waiting" role="status">
               <span>
-                Waiting to send: <em>{queued.text}</em>
+                Waiting to send: <em>{queuedText(queued)}</em>
               </span>
               <span className="actions">
-                {queued.images.length === 0 && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      const back = unqueue();
-                      // A draft typed meanwhile is kept, after the waiting words.
-                      if (back) setText((draft) => [back.text, draft].filter(Boolean).join("\n\n"));
-                      composer.current?.focus();
-                    }}
-                  >
-                    Edit
-                  </button>
-                )}
+                <button type="button" className="ghost" onClick={editWaiting}>
+                  Edit
+                </button>
                 <button type="button" className="ghost" onClick={() => void stop()}>
                   Send now
                 </button>
@@ -1207,7 +1277,13 @@ export function App({
                       ? "Message Enzo, / for playbooks, @ for files"
                       : "Message Enzo"
               }
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) =>
+                setText(
+                  e.target.value,
+                  e.target.selectionStart,
+                  (e.nativeEvent as InputEvent).inputType,
+                )
+              }
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               disabled={state.status === "offline"}

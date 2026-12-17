@@ -242,13 +242,6 @@ export function nextTag(earlier: readonly Attachment[]): string {
   return `[Image ${Math.max(0, ...used) + 1}]`;
 }
 
-/** The images whose tags are still in the message, in the order the tags appear. */
-export function attachedIn(text: string, attachments: readonly Attachment[]): Attachment[] {
-  return attachments
-    .filter((a) => text.includes(a.tag))
-    .sort((a, b) => text.indexOf(a.tag) - text.indexOf(b.tag));
-}
-
 /** How a chip reads above the input: "[Image 1] shot.png 1920×1080". */
 export function chipText(a: Attachment): string {
   const name = a.image.name ? ` ${a.image.name}` : "";

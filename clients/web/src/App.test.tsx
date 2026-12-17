@@ -81,6 +81,8 @@ const CONVERSATION: Conversation = { id: "c1", kind: "main", title: null, brain:
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
 async function* quiet(signal?: AbortSignal, opened?: () => void): AsyncGenerator<GatewayEvent> {
   opened?.();
   await new Promise<void>((resolve) => {
@@ -191,9 +193,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
     context: vi.fn(async () => null),
-    quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    quiet: vi.fn(async () => QUIET_OFF),
+    setQuiet: vi.fn(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: vi.fn(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: vi.fn(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: vi.fn(async () => QUIET_OFF),
     phone: vi.fn(async () => ({
       on: false,
       server: "https://ntfy.sh",
@@ -1481,7 +1485,7 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
   /** The first reply streams a word and waits for `release`; later ones answer at once. */
   function held() {
     let release: (text: string) => void = () => {};
-    const send = vi.fn((_id: string, text: string) =>
+    const send = vi.fn((_id: string, text: string, _context?: unknown) =>
       (async function* (): AsyncGenerator<AgentEvent> {
         if (send.mock.calls.length > 1) return yield finished(`Done: ${text}`);
         yield { type: "text", text: "Working on it" };
@@ -1536,6 +1540,86 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(stop).toHaveBeenCalledWith("c1");
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]?.[1]).toBe("shorter please!");
+  });
+
+  it("restores editable @ references without an attachment line", async () => {
+    const { send, release } = held();
+    const path = "notes/plan.md";
+    const findFiles = vi.fn(async () => [{ path, where: "Enzo folder" }]);
+    render(<App client={fakeClient({ send, findFiles })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "read @pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(box.value).toBe(`read @${path}`);
+    await typeAndEnter("read instead");
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("read instead");
+  });
+
+  it("does not attach an identical hand-typed mention when the picked occurrence is removed", async () => {
+    const { send, release } = held();
+    const path = "notes/plan.md";
+    const findFiles = vi.fn(async (query: string) =>
+      query === "pl" ? [{ path, where: "Enzo folder" }] : [],
+    );
+    render(<App client={fakeClient({ send, findFiles })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "picked @pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
+    fireEvent.keyDown(box, { key: "Enter" });
+    const manual = `manual @${path}`;
+    await typeAndEnter(manual);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(box.value).toBe(`picked @${path}\n\n${manual}`);
+    fireEvent.change(box, { target: { value: manual, selectionStart: 0, selectionEnd: 0 } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe(manual);
+  });
+
+  it("keeps uploaded images and dropped documents when editing the waiting message", async () => {
+    const { send, release } = held();
+    const client = fakeClient({ send });
+    URL.createObjectURL = vi.fn(() => "blob:waiting");
+    URL.revokeObjectURL = vi.fn();
+    render(<App client={client} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    fireEvent.change(screen.getByLabelText("Image or document file"), {
+      target: {
+        files: [
+          new File(["image"], "shot.png", { type: "image/png" }),
+          new File(["document"], "record.pdf", { type: "application/pdf" }),
+        ],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "shot.png" }).closest("li")?.className).toBe("");
+      expect(
+        screen.getByRole("button", { name: "Remove record.pdf" }).closest("li")?.className,
+      ).toBe("");
+    });
+    await typeAndEnter("compare");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    expect(box.value).toBe("compare");
+    expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
+    await typeAndEnter("compare closely");
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("compare closely\n\nAttached: Documents/record.pdf");
+    expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_0123456789abcdef"] });
+    expect(client.uploadImage).toHaveBeenCalledTimes(1);
+    expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
 
   it("lists playbooks for /, Tab completes one, and it is sent as typed", async () => {
@@ -1638,6 +1722,78 @@ describe("@ file references (EZ-08, ADR 0076)", () => {
     expect(send.mock.calls[0]?.[1]).toBe(
       "sum up @Documents/plan.docx please\n\nAttached: Documents/plan.docx",
     );
+  });
+
+  it("replaces a file pick with a longer path at the same spot", async () => {
+    const paths = ["plan.md", "plan.md review.md"];
+    const findFiles = vi.fn(async () => paths.map((path) => ({ path, where: "Enzo folder" })));
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ findFiles, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "@pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^@plan.md Enzo folder$/ }));
+    fireEvent.change(box, { target: { value: "@plan.md" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@plan.md review.md Enzo folder$/ }),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe("@plan.md review.md\n\nAttached: plan.md review.md");
+  });
+
+  it("restores only a picked mention after undoing an edit inside it", async () => {
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ findFiles: async () => PLAN, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    const [file] = PLAN;
+    if (!file) throw new Error("Missing test file");
+    const text = `plain @${file.path} picked @${file.path} `;
+    const edited = text.replace(/docx $/, "doc ");
+    fireEvent.change(box, { target: { value: `plain @${file.path} picked @pl` } });
+    fireEvent.click(await screen.findByRole("button", { name: /^@Documents/ }));
+    fireEvent.input(box, { target: { value: edited, selectionStart: edited.length - 1 } });
+    fireEvent.input(box, { inputType: "historyUndo", target: { value: text } });
+    fireEvent.input(box, { inputType: "historyRedo", target: { value: edited } });
+    fireEvent.input(box, { inputType: "historyUndo", target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(`${text.trim()}\n\nAttached: ${file.path}`);
+  });
+
+  it("does not revive a file pick from an intermediate edit on grouped redo", async () => {
+    const path = "plan.md";
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(
+      <App
+        client={fakeClient({ findFiles: async () => [{ path, where: "Enzo folder" }], send })}
+      />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    const change = (value: string, selectionStart: number, inputType = "insertText") =>
+      fireEvent.input(box, { inputType, target: { value, selectionStart } });
+    change(" @pl", 4);
+    fireEvent.click(await screen.findByRole("button", { name: /^@plan.md/ }));
+    const typed = `@${path} `;
+    change(typed, 0, "deleteContentForward");
+    change(`${path} `, 0, "deleteContentForward");
+    change(typed, 1);
+    change(` ${typed}`, 0, "historyUndo");
+    change(typed, 1, "historyRedo");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(typed.trim());
   });
 
   it("never shows the list for older words while newer ones are searched", async () => {
