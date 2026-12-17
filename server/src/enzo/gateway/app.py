@@ -410,8 +410,6 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         await mailbox.stop()
         await app.state.background.close()  # watches and briefs
         await _close_apps(browsers, desktops)
-        if acct.github is not None:
-            await acct.github.close()
         await connectors.close()
         await http.aclose()
         await store.close()
@@ -806,6 +804,8 @@ class Connectors:
         task.add_done_callback(self._tasks.discard)
 
     async def close(self) -> None:
+        if self._accounts.github is not None:
+            await self._accounts.github.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

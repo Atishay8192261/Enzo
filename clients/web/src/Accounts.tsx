@@ -388,7 +388,9 @@ export function Accounts({
 
 /** A sign-in is signed out of; a key is disconnected. */
 const leaveVerb = (c: ProviderConnection) =>
-  c.method === "chatgpt" || c.method === "google" || c.method === "github" ? "Sign out" : "Disconnect";
+  c.method === "chatgpt" || c.method === "google" || c.method === "github"
+    ? "Sign out"
+    : "Disconnect";
 
 /** What the confirm asks: "Sign out of ChatGPT?", "Disconnect Anthropic?". */
 function leaveQuestion(c: ProviderConnection): string {
