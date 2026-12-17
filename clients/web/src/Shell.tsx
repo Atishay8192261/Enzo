@@ -61,7 +61,10 @@ export type IconName =
   | "image"
   | "code"
   | "sun"
-  | "info";
+  | "info"
+  | "down"
+  | "up"
+  | "refresh";
 
 /** 16px line icons, one stroke weight (ADR 0100). */
 const PATHS: Record<IconName, ReactNode> = {
@@ -81,6 +84,9 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   close: <path d="m4 4 8 8M12 4l-8 8" />,
+  down: <path d="m4 6 4 4 4-4" />,
+  up: <path d="M8 13V3.5M4 7.5l4-4 4 4" />,
+  refresh: <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />,
   back: <path d="m10 3-5 5 5 5" />,
   forward: <path d="m6 3 5 5-5 5" />,
   plus: <path d="M8 3v10M3 8h10" />,
