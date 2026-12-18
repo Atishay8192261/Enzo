@@ -785,6 +785,9 @@ button.link {
 }
 .popular-connector > .pill-step.needs {
   height: 32px;
+  min-width: 88px; /* Set up and Connect line up as one column */
+  justify-content: center;
+  text-align: center;
   flex: none;
 }
 .settings.connectors form input {
@@ -1889,4 +1892,29 @@ button.danger,
 .appearance .modes [aria-pressed="true"] {
   background: var(--solid);
   color: var(--on-solid);
+}
+
+/* Every row in Connections reads the same way: a hairline between rows, the words at the left,
+   the actions at the right (wrapping under the words on a narrow screen). */
+.settings .connector-list > li + li,
+.connector-list + .connector-list > li:first-child {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.added-connector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.added-connector-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.added-connector > .buttons {
+  flex: none;
+}
+.settings h3.connector-own {
+  margin-top: 16px;
 }

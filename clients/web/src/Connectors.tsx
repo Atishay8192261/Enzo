@@ -90,7 +90,7 @@ export function firstTab(connectors: Connector[], accounts: ProviderConnection[]
 
 const STATE: Record<Connector["state"], string> = {
   working: "✓ working",
-  stopped: "paused",
+  stopped: "stopped",
   failed: "not working",
   checking: "checking…",
 };
@@ -233,9 +233,8 @@ export function Connectors({
     <section className="settings connectors" aria-label="Connectors">
       <h2>Connectors</h2>
       <p className="muted">
-        Connect a popular service in one click, or add an MCP server (a team tool, a database, one
-        on this computer) by its address or a command. Its key goes to the vault, never to a chat.
-        Enzo asks before anything that changes something.
+        Connect a service in one click, or add your own MCP server. Keys stay in the vault, never in
+        a chat, and Enzo asks before anything that changes something.
       </p>
       {error && <p role="alert">{error}</p>}
       {done && <p role="status">{done}</p>}
@@ -286,15 +285,21 @@ export function Connectors({
       {tab === "connected" && all?.length ? (
         <ul className="connector-list">
           {all.map((c) => (
-            <li key={c.name}>
-              <strong>{c.name}</strong> <span>{STATE[c.state]}</span>
-              {c.state === "working" && (
-                <span className="muted"> · {toolsWord(c.tools.length)}</span>
-              )}
-              <div className="muted">{c.where}</div>
-              {c.detail && <div role="note">{c.detail}</div>}
+            <li key={c.name} className="added-connector">
+              <div className="added-connector-text">
+                <strong>{c.label}</strong> <span>{STATE[c.state]}</span>
+                {c.state === "working" && (
+                  <span className="muted"> · {toolsWord(c.tools.length)}</span>
+                )}
+                <div className="muted">{c.where}</div>
+                {c.detail && (
+                  <div role="note" className={c.state === "failed" ? undefined : "muted"}>
+                    {c.detail}
+                  </div>
+                )}
+              </div>
               {removing === c.name ? (
-                <fieldset className="buttons confirm" aria-label={`Remove ${c.name}?`}>
+                <fieldset className="buttons confirm" aria-label={`Remove ${c.label}?`}>
                   <span>
                     {c.has_key || c.sign_in ? "Remove it and delete its key?" : "Remove it?"}
                   </span>
@@ -307,7 +312,7 @@ export function Connectors({
                         await client.removeConnector(c.name);
                         setRemoving(null);
                         load();
-                        return `Removed ${c.name}: its tools${c.has_key ? " and its key" : ""} are gone.`;
+                        return `Removed ${c.label}: its tools${c.has_key ? " and its key" : ""} are gone.`;
                       })
                     }
                   >
@@ -321,7 +326,7 @@ export function Connectors({
                 <div className="buttons">
                   <button
                     type="button"
-                    aria-label={`Check ${c.name} again`}
+                    aria-label={`Check ${c.label} again`}
                     disabled={busy}
                     onClick={() =>
                       act(async () => {
@@ -330,7 +335,7 @@ export function Connectors({
                           await waitForSignIn(() => client.signInAgainConnector(c.name));
                         const again = await client.recheckConnector(c.name);
                         load();
-                        return again.state === "working" ? `${c.name} works.` : null;
+                        return again.state === "working" ? `${c.label} works.` : null;
                       })
                     }
                   >
@@ -338,7 +343,7 @@ export function Connectors({
                   </button>
                   <button
                     type="button"
-                    aria-label={`Remove ${c.name}`}
+                    aria-label={`Remove ${c.label}`}
                     disabled={busy}
                     onClick={() => setRemoving(c.name)}
                   >
@@ -419,6 +424,7 @@ export function Connectors({
                 ))}
               </ul>
             )}
+            <h3 className="connector-own">Add your own</h3>
             <form onSubmit={check}>
               <input
                 aria-label="Connector name"
@@ -429,7 +435,7 @@ export function Connectors({
               />
               <input
                 aria-label="Address or command"
-                placeholder="https://… or a command, e.g. npx -y some-mcp-server"
+                placeholder="https://… or a command"
                 value={where}
                 onChange={(e) => setWhere(e.target.value)}
                 disabled={busy}

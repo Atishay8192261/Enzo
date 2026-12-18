@@ -2147,7 +2147,13 @@ describe("Connectors", () => {
       detail: null,
       tools: [{ name: "search_notes", title: "Find notes.", changes: false }],
     };
-    const files = { ...notes, name: "files", transport: "stdio" as const, has_key: false };
+    const files = {
+      ...notes,
+      name: "files",
+      label: "Files",
+      transport: "stdio" as const,
+      has_key: false,
+    };
     let saved = [notes, files];
     const removeConnector = vi.fn(async (name: string) => {
       saved = saved.filter((c) => c.name !== name);
@@ -2156,32 +2162,32 @@ describe("Connectors", () => {
       client({ connectors: vi.fn(async () => saved), removeConnector }),
       "Connectors",
     );
-    expect((await within(panel).findByText("notes")).closest("li")?.textContent).toContain(
+    expect((await within(panel).findByText("Notes")).closest("li")?.textContent).toContain(
       "1 tool",
     );
-    fireEvent.click(within(panel).getByRole("button", { name: "Remove notes" }));
-    const ask = within(panel).getByRole("group", { name: "Remove notes?" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove Notes" }));
+    const ask = within(panel).getByRole("group", { name: "Remove Notes?" });
     expect(ask.textContent).toContain("Remove it and delete its key?");
     fireEvent.click(within(ask).getByRole("button", { name: "Keep" }));
     expect(removeConnector).not.toHaveBeenCalled();
-    fireEvent.click(within(panel).getByRole("button", { name: "Remove notes" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove Notes" }));
     fireEvent.click(
-      within(within(panel).getByRole("group", { name: "Remove notes?" })).getByRole("button", {
+      within(within(panel).getByRole("group", { name: "Remove Notes?" })).getByRole("button", {
         name: "Remove",
       }),
     );
     expect((await within(panel).findByRole("status")).textContent).toBe(
-      "Removed notes: its tools and its key are gone.",
+      "Removed Notes: its tools and its key are gone.",
     );
     expect(removeConnector).toHaveBeenCalledWith("notes");
     // One without a key says nothing about a key.
-    fireEvent.click(within(panel).getByRole("button", { name: "Remove files" }));
-    const keyless = within(panel).getByRole("group", { name: "Remove files?" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Remove Files" }));
+    const keyless = within(panel).getByRole("group", { name: "Remove Files?" });
     expect(keyless.textContent).toContain("Remove it?");
     fireEvent.click(within(keyless).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(within(panel).getByRole("status").textContent).toBe(
-        "Removed files: its tools are gone.",
+        "Removed Files: its tools are gone.",
       ),
     );
   });
@@ -2220,7 +2226,7 @@ describe("Connectors", () => {
       "Connectors",
     );
     // Linear is connected, so the page opens on Connected; the services to add are under Suggested.
-    await within(panel).findByText("linear");
+    await within(panel).findByText("Linear");
     fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     const popular = await within(panel).findByRole("list", { name: "Popular connectors" });
     expect(within(popular).queryByRole("button", { name: "Connect Linear" })).toBeNull();
@@ -2259,8 +2265,8 @@ describe("Connectors", () => {
       client({ connectors: vi.fn(async () => [notes]), removeConnector }),
       "Connectors",
     );
-    fireEvent.click(await within(panel).findByRole("button", { name: "Remove notes" }));
-    const ask = within(panel).getByRole("group", { name: "Remove notes?" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Remove Notes" }));
+    const ask = within(panel).getByRole("group", { name: "Remove Notes?" });
     fireEvent.click(within(ask).getByRole("button", { name: "Remove" }));
     // The key is being deleted: "Keep" would only hide that, so it waits too.
     await waitFor(() =>

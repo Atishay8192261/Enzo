@@ -72,7 +72,7 @@ describe("Connections tabs (ADR 0109)", () => {
 
   it("leaves the account rows out where Accounts can't be opened", async () => {
     render(<Connectors client={client([linear], [account("google", true)])} />);
-    expect(await screen.findByText("linear")).toBeTruthy();
+    expect(await screen.findByText("Linear")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Connected accounts" })).toBeNull();
   });
 
@@ -83,5 +83,30 @@ describe("Connections tabs (ADR 0109)", () => {
     rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
     rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
     expect(c.connections).toHaveBeenCalledTimes(1);
+  });
+  it("names each server by its label, and says why one stopped or failed", async () => {
+    const stopped = {
+      ...linear,
+      name: "notes",
+      label: "Notes",
+      state: "stopped",
+      detail: "The server exited",
+    } as Connector;
+    const failed = {
+      ...linear,
+      name: "db",
+      label: "Database",
+      state: "failed",
+      detail: "Refused: bad key",
+    } as Connector;
+    render(<Connectors client={client([linear, stopped, failed], [])} />);
+    const row = (await screen.findByText("Notes")).closest("li");
+    expect(row?.textContent).toContain("stopped");
+    expect(row?.textContent).not.toContain("paused");
+    expect(within(row as HTMLElement).getByRole("note").className).toBe("muted");
+    const bad = screen.getByText("Database").closest("li") as HTMLElement;
+    expect(within(bad).getByRole("note").className).toBe(""); // a failure stays in full ink
+    expect(screen.getByRole("button", { name: "Check Linear again" })).toBeTruthy();
+    expect(screen.queryByText("linear")).toBeNull();
   });
 });
