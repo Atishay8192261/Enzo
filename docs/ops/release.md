@@ -47,7 +47,7 @@ that reached PyPI can never be uploaded again: release the next version instead.
 ## Checking a release
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 ```
 
 ```bash

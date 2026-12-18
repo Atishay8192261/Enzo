@@ -1,16 +1,29 @@
 #!/bin/sh
 # Install Enzo, your private personal AI agent:
 #
-#   curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh
+#   curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 #
 # What it does, all inside your home folder and without sudo:
-#   1. installs uv (Astral's Python tool manager) if you don't have it; uv brings Python itself
-#   2. installs Enzo with `uv tool install enzo-agent` (running this again updates it)
+#   1. installs uv (Astral's Python tool manager) if you don't have it, a pinned version whose
+#      installer is checked against the SHA-256 below before it runs; uv brings Python itself
+#   2. installs Enzo with `uv tool install` (running this again updates it): the release's own
+#      version, with every dependency at the version that release was tested with
 # The database and the terminal app come with Enzo: the terminal app is downloaded and checked
 # the first time you run `enzo`.
 #
-# ENZO_PACKAGE installs something else instead (a wheel file, or e.g. enzo-agent==0.1.0).
+# ENZO_PACKAGE installs something else instead (a wheel file, or e.g. enzo-agent==0.1.0);
+# ENZO_CONSTRAINTS names a constraints file to install it with.
 set -eu
+
+# The release stamps its version here (the copy attached to each GitHub release). Empty in the
+# repository: the newest enzo-agent, without pinned dependencies.
+RELEASE=""
+REPO="Atishay8192261/Enzo"
+UV_VERSION="0.11.32"
+UV_INSTALLER_SHA256="43aff33a967fe40e8c17949d8c85c65bc43f3b5c94742393c957f56ab5ba80f4"
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -44,6 +57,16 @@ python_request() {
   fi
 }
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  else
+    return 1
+  fi
+}
+
 find_uv() {
   for candidate in "$(command -v uv 2>/dev/null || true)" "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
@@ -60,8 +83,14 @@ ensure_uv() {
     return
   fi
   command -v curl >/dev/null 2>&1 || fail "curl is needed to download uv."
-  say "Installing uv (https://docs.astral.sh/uv/)…"
-  curl -LsSf https://astral.sh/uv/install.sh | sh || fail "the uv installer failed (see above)."
+  say "Installing uv $UV_VERSION (https://docs.astral.sh/uv/)…"
+  installer="$WORK/uv-installer.sh"
+  curl -fsSL -o "$installer" "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-installer.sh" ||
+    fail "uv's installer could not be downloaded."
+  got=$(sha256_of "$installer") || fail "sha256sum or shasum is needed to check uv's installer."
+  [ "$got" = "$UV_INSTALLER_SHA256" ] ||
+    fail "uv's installer is not the one Enzo pins (its SHA-256 differs), so it was not run."
+  sh "$installer" || fail "the uv installer failed (see above)."
   find_uv || fail "uv was installed but can't be found. Open a new terminal and run this again."
 }
 
@@ -69,8 +98,22 @@ main() {
   say "Installing Enzo…"
   check_platform
   ensure_uv
-  package=${ENZO_PACKAGE:-enzo-agent}
-  "$UV" tool install --upgrade --python "$(python_request)" "$package" || fail "uv could not install $package."
+  package=${ENZO_PACKAGE:-}
+  constraints=${ENZO_CONSTRAINTS:-}
+  if [ -z "$package" ] && [ -n "$RELEASE" ]; then
+    package="enzo-agent==$RELEASE"
+    if [ -z "$constraints" ]; then
+      constraints="$WORK/constraints.txt"
+      curl -fsSL -o "$constraints" "https://github.com/$REPO/releases/download/v$RELEASE/enzo-constraints.txt" ||
+        fail "the dependency versions Enzo $RELEASE was tested with could not be downloaded."
+    fi
+  fi
+  package=${package:-enzo-agent}
+  set -- tool install --upgrade --python "$(python_request)"
+  if [ -n "$constraints" ]; then
+    set -- "$@" --constraints "$constraints"
+  fi
+  "$UV" "$@" "$package" || fail "uv could not install $package."
   bin=$("$UV" tool dir --bin)
   say ""
   if command -v enzo >/dev/null 2>&1; then

@@ -25,7 +25,10 @@ from enzo.paths import private_dir
 log = logging.getLogger("enzo.updates")
 
 INDEX = "https://pypi.org/pypi/enzo-agent/json"
-INSTALL = "curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh"
+#: The newest release's own install.sh (it pins its version and tested dependencies), not main's.
+INSTALL = (
+    "curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh"
+)
 RELEASES = "https://github.com/Atishay8192261/Enzo/releases"
 #: In the settings folder, next to feed.json. No secret: when PyPI was asked and what it said.
 UPDATE_FILE = "update.json"
