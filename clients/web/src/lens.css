@@ -151,6 +151,167 @@
   background: var(--glass-strong);
 }
 
+/* ---------- take control (ADR 0111) ---------- */
+.lens-actions .lens-take {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--glass-strong);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.lens-frame.control-frame {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: auto;
+  width: min(94vw, 1180px);
+  max-height: 94dvh;
+}
+/* Only while the user has control: the frame is outlined, like a shared screen. */
+.lens-frame.control-frame.on {
+  border: 2px solid var(--attention);
+}
+.control-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.control-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.control-live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--attention);
+  animation: pulse 1.6s var(--ease) infinite;
+}
+.control-left {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--attention);
+}
+.control-bar .round.small {
+  width: 32px;
+  height: 32px;
+}
+.control-bar > button:not(.round) {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+.control-bar > .control-type {
+  display: none;
+}
+@media (pointer: coarse) {
+  .control-bar > .control-type {
+    display: inline-flex;
+    align-items: center;
+  }
+}
+.control-screen {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
+  background: var(--cell);
+  cursor: default;
+  touch-action: manipulation;
+}
+.control-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(94dvh - 110px);
+  user-select: none;
+}
+.control-screen.away .control-img {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.control-away {
+  position: absolute;
+  inset: auto 16px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+}
+.control-away p {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+}
+.control-message {
+  margin: 0;
+  padding: 32px 20px;
+  font-size: 14px;
+  text-align: center;
+}
+.control-note {
+  margin: 0;
+  padding: 8px 12px 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.control-note.error {
+  color: var(--bad);
+}
+/* Keys and text reach the page through this box: kept on screen (a phone opens its keyboard
+   for it) but not seen. */
+.control-keys {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .control-live {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .lens-frame.control-frame {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .control-img {
+    max-height: calc(100dvh - 130px);
+  }
+  .control-title .muted {
+    display: none;
+  }
+  .control-bar {
+    gap: 6px;
+    padding: 10px 8px;
+  }
+  .control-bar > button:not(.round) {
+    padding: 0 12px;
+  }
+}
+
 /* ---------- search ---------- */
 .search-layer {
   grid-template-columns: minmax(0, 512px);

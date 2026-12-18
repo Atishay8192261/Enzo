@@ -296,7 +296,9 @@ class Session:
             msg = "too fast: ask for the next picture in a moment"
             raise TooSoonError(msg)
         held.last_frame = now
-        return await self.screenshot(announce=False)
+        # CSS pixels, so a point on the picture is the same point for ``page.mouse`` on a
+        # high-density screen too.
+        return await self.screenshot(announce=False, scale="css")
 
     async def user_input(self, event: Input) -> None:
         """One click, key, piece of text or scroll from the user, on an approved page only."""
@@ -458,7 +460,9 @@ class Session:
             notes.append("The page is long and was cut: read more with a larger max_chars.")
         return PageView(site=self.site, url=url, title=title, page=text, truncated=cut, notes=notes)
 
-    async def screenshot(self, *, announce: bool = True) -> bytes:
+    async def screenshot(
+        self, *, announce: bool = True, scale: Literal["css", "device"] = "device"
+    ) -> bytes:
         """The visible part of the page as PNG, with password, card and one-time-code fields
         blacked out (§12.5). Only on an approved site, like ``view``. ``announce=False`` is the
         user's own preview (ADR 0099): no "Enzo is using the browser" notice."""
@@ -479,7 +483,11 @@ class Session:
                 if secret_kind(Field.model_validate(data)) is not None
             ]
             return await self.page.screenshot(
-                type="png", mask=secret, mask_color="#000000", timeout=ACTION_TIMEOUT_MS
+                type="png",
+                mask=secret,
+                mask_color="#000000",
+                scale=scale,
+                timeout=ACTION_TIMEOUT_MS,
             )
         except PlaywrightError as exc:
             raise self.failed(exc, "could not take a screenshot of the page") from exc
