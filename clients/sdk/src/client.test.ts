@@ -525,6 +525,8 @@ describe("GatewayClient", () => {
     await client.keepConversation("c 1");
     await client.searchConversations("bike & lock", 5);
     await client.findFiles("plan & co");
+    await client.trashedConversations(5);
+    await client.restoreConversation("c 1");
     expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
       "GET http://enzo/conversations?limit=5 ",
       'PATCH http://enzo/conversations/c%201 {"title":"Weekly plan"}',
@@ -535,6 +537,8 @@ describe("GatewayClient", () => {
       "PUT http://enzo/conversations/c%201/keep ",
       "GET http://enzo/conversations/search?q=bike+%26+lock&limit=5 ",
       "GET http://enzo/files?q=plan+%26+co ",
+      "GET http://enzo/conversations/trash?limit=5 ",
+      "POST http://enzo/conversations/c%201/restore ",
     ]);
   });
 

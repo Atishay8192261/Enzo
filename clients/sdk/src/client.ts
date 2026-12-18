@@ -79,6 +79,11 @@ export interface ChatSummary {
   pinned?: boolean;
 }
 
+/** A chat in the trash (ADR 0018): kept, so it can be brought back. */
+export interface TrashedChat extends ChatSummary {
+  trashed_at: string;
+}
+
 /** A chat found by the user's own search (EZ-10, ADR 0070): each chat once, at its best exchange. */
 export interface ChatFound {
   id: string;
@@ -1526,6 +1531,16 @@ export class GatewayClient {
   /** Moves a chat to the trash: out of the list, never destroyed. */
   async deleteConversation(id: string): Promise<void> {
     await this.#json("DELETE", `/conversations/${enc(id)}`);
+  }
+
+  /** Chats in the trash, most recently deleted first (ADR 0018). */
+  trashedConversations(limit = 30): Promise<TrashedChat[]> {
+    return this.#json("GET", `/conversations/trash?limit=${limit}`) as Promise<TrashedChat[]>;
+  }
+
+  /** Takes a chat out of the trash, back in the list as it was. */
+  async restoreConversation(id: string): Promise<void> {
+    await this.#json("POST", `/conversations/${enc(id)}/restore`);
   }
 
   /** Reminders and scheduled tasks still to come, soonest first. */

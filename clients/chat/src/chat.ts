@@ -193,6 +193,9 @@ export type ChatsClient = Pick<
   | "searchConversations"
 >;
 
+/** The trash (ADR 0018): chats deleted, and bringing one back. */
+export type TrashClient = Pick<GatewayClient, "trashedConversations" | "restoreConversation">;
+
 /** Reminders, scheduled tasks (spec §9.3) and watches (§9.4): the ones to come, cancelling,
  * turning a watch on after a check, live arrivals. */
 export type ScheduleClient = Pick<

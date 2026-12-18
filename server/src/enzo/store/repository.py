@@ -109,6 +109,8 @@ class ChatSummary:
     messages: int
     #: The user's main chat (ADR 0059): first in the list, even before its first message.
     pinned: bool = False
+    #: When it was moved to the trash (only in the trash list).
+    trashed_at: datetime | None = None
 
 
 #: A chat's title: the first line of its first message, cut to this many characters.
@@ -460,6 +462,38 @@ class Store:
 
     async def move_to_trash(self, conversation_id: uuid.UUID) -> None:
         await self._update(conversation_id, archived_at=datetime.now(UTC))
+
+    async def trash(self, limit: int = 30) -> list[ChatSummary]:
+        """Chats in the trash with at least one message, most recently deleted first (ADR 0018).
+        Temporary chats are left out: they go on their own (ADR 0065)."""
+        last = func.max(MessageRow.created_at)
+        users = func.count(MessageRow.id).filter(MessageRow.role == "user")
+        query = (
+            select(Conversation, last, users)
+            .join(MessageRow, MessageRow.conversation_id == Conversation.id)
+            .where(Conversation.archived_at.is_not(None), ~Conversation.temporary)
+            .group_by(Conversation.id)
+            .order_by(Conversation.archived_at.desc(), Conversation.id)
+            .limit(limit)
+        )
+        async with self._sessions() as session:
+            rows = (await session.execute(query)).all()
+        return [
+            ChatSummary(
+                c.id, c.title, c.brain, c.created_at, active, n, c.pinned, trashed_at=c.archived_at
+            )
+            for c, active, n in rows
+        ]
+
+    async def restore(self, conversation_id: uuid.UUID) -> bool:
+        """Take a chat out of the trash; False if it was not in it."""
+        async with self._sessions.begin() as session:
+            result = await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.archived_at.is_not(None))
+                .values(archived_at=None)
+            )
+        return bool(result.rowcount == 1)  # type: ignore[attr-defined]
 
     async def _update(self, conversation_id: uuid.UUID, **values: object) -> None:
         async with self._sessions.begin() as session:
