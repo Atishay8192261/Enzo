@@ -2128,3 +2128,64 @@ button.danger,
 .connector-name > .connector-sub {
   display: block;
 }
+
+/* Saved logins: one clean row each, like Accounts: the site's tile, the site and who, how it
+ * signs in, and Delete (which asks first). */
+.logins .logins-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.logins .logins-open small {
+  order: 3;
+  flex-basis: 100%;
+  margin-top: -6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.logins .logins-open button {
+  margin-left: auto;
+}
+.saved-logins {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.saved-login {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-card);
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.saved-login-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.logins .saved-login-text strong,
+.logins .saved-login-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.logins .saved-login-text small {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.logins .saved-login .confirm {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
