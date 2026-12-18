@@ -503,6 +503,12 @@ export function App({
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const approval = state.approvals[0];
+  // A card answered elsewhere, or gone after a reload, takes its sign-in prompt with it, so the
+  // app's own keys (ctrl+p, esc) don't stay blocked waiting for a form nobody can see.
+  const approvalId = approval?.id;
+  useEffect(() => {
+    if (signingIn && approvalId !== signingIn) setSigningIn(null);
+  }, [signingIn, approvalId]);
   // In a browser or computer task the user watches the app, not the chat: a card there rings
   // the terminal's bell once and stands out (#87).
   const inTask = state.browser !== null || state.computer !== null;

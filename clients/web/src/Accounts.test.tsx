@@ -138,7 +138,9 @@ describe("Accounts", () => {
     });
     await screen.findByText(/You're using your ChatGPT plan/, {}, { timeout: 3000 });
     await waitFor(() =>
-      expect(document.body.textContent).toContain("Connected (ChatGPT plan, ada@example.com"),
+      expect(
+        document.querySelector('.pill.state[title^="ChatGPT plan, ada@example.com"]'),
+      ).toBeTruthy(),
     );
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Manage usage" }).getAttribute("href")).toBe(
@@ -215,7 +217,9 @@ describe("Accounts", () => {
     }));
     const client = fake({ checkConnection });
     render(<Accounts client={client} />);
-    await screen.findByText(/Connected \(API key, since 2026-11-17\)/);
+    await waitFor(() =>
+      expect(document.querySelector('.pill.state[title^="API key"]')).toBeTruthy(),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Anthropic: anthropic rejected this key",
@@ -325,7 +329,9 @@ describe("Accounts", () => {
     consented = true;
     await screen.findByText(/Connected Google as ada@example.com/, {}, { timeout: 3000 });
     await waitFor(() =>
-      expect(document.body.textContent).toContain("Connected (Google sign-in, ada@example.com"),
+      expect(
+        document.querySelector('.pill.state[title^="Google sign-in, ada@example.com"]'),
+      ).toBeTruthy(),
     );
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
   });
@@ -385,7 +391,7 @@ describe("Accounts", () => {
     resolvePoll({ status: "connected", message: "Connected GitHub as octocat." });
     await screen.findByText("Connected GitHub as octocat.", {}, { timeout: 3000 });
     await waitFor(() =>
-      expect(document.body.textContent).toContain("Connected (GitHub sign-in, octocat"),
+      expect(document.querySelector('.pill.state[title^="GitHub sign-in, octocat"]')).toBeTruthy(),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -470,7 +476,9 @@ describe("Accounts", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
     await screen.findByText("Signed in to GitHub as octocat.");
-    await screen.findByText(/Connected \(GitHub sign-in, octocat/);
+    await waitFor(() =>
+      expect(document.querySelector('.pill.state[title^="GitHub sign-in, octocat"]')).toBeTruthy(),
+    );
     expect(screen.queryByText("GitHub sign-in cancelled.")).toBeNull();
     expect(onChange).toHaveBeenCalledOnce();
   });

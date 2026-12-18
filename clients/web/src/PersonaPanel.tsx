@@ -83,9 +83,7 @@ export function PersonaPanel({
   return (
     <section className="settings persona" aria-label="Persona">
       <h2>Persona</h2>
-      <p className="muted">
-        How Enzo sounds, and what you call it. It never changes what Enzo may do: approvals stay.
-      </p>
+      <p className="muted">How Enzo sounds, and what you call it.</p>
       {persona.problem && <p role="alert">Not used: {persona.problem}.</p>}
       {done && <p role="status">{done}</p>}
       {error && <p role="alert">{error}</p>}

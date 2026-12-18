@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** The three places (ADR 0100). Chat is Enzo's main chat, Projects every other chat. */
 export type PlaceName = "home" | "chat" | "projects";
@@ -196,6 +196,31 @@ const Dot = () => <span className="dot" aria-hidden="true" />;
 const named = (label: string, news: number) => (news > 0 ? `${label}, ${news} new` : label);
 
 /**
+ * The dark pill behind the current tab of the capsule, measured from that tab so it can slide
+ * from one tab to the next. Before it is measured (and in tests) the tab paints its own pill.
+ */
+function useThumb(place: PlaceName, wide: boolean) {
+  const nav = useRef<HTMLElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number; width: number } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new tab or layout moves the pill
+  useLayoutEffect(() => {
+    const box = nav.current;
+    if (!box) return;
+    const measure = () => {
+      const tab = box.querySelector<HTMLElement>('button[aria-current="page"]');
+      const width = tab?.offsetWidth ?? 0;
+      setAt(tab && width > 0 ? { left: tab.offsetLeft, top: tab.offsetTop, width } : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [place, wide]);
+  return { nav, at };
+}
+
+/**
  * The controls that float over the sky, 16px from the window's edges: `⌂` (or `≡` in a project)
  * and the search button, the capsule of places and the avatar. On a wide window `⌂` opens and
  * closes the Home column and the capsule has two tabs; on a narrow one Home is a tab, and search
@@ -235,6 +260,7 @@ export function Controls({
 }) {
   const inThread = where.place === "projects" && where.id !== null;
   const places: PlaceName[] = wide ? ["chat", "projects"] : ["home", "chat", "projects"];
+  const thumb = useThumb(where.place, wide);
   const search = (
     <button type="button" className="round" aria-label="Search" onClick={onSearch}>
       <Icon name="search" />
@@ -275,7 +301,18 @@ export function Controls({
           </button>
         )}
       </div>
-      <nav className="capsule" aria-label="Places">
+      <nav
+        ref={thumb.nav}
+        className={thumb.at ? "capsule has-thumb" : "capsule"}
+        aria-label="Places"
+      >
+        {thumb.at && (
+          <span
+            className="capsule-thumb"
+            aria-hidden="true"
+            style={{ left: thumb.at.left, top: thumb.at.top, width: thumb.at.width }}
+          />
+        )}
         {places.map((p) => (
           <button
             key={p}
