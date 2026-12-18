@@ -232,6 +232,8 @@ export interface PanelActions {
   canDown?: boolean;
   onRemove?: () => void;
   onHide?: () => void;
+  /** The weather panel: forget the shared location. */
+  onForget?: () => void;
 }
 
 /** The `•••` menu: Escape closes it and gives the focus back to the button. */
@@ -349,6 +351,7 @@ function PanelMenu({ title, actions }: { title: string; actions: PanelActions })
                   Remove
                 </button>
               )}
+              {actions.onForget && item("Forget my location", actions.onForget)}
               {actions.onHide && item("Hide", actions.onHide)}
             </>
           )}

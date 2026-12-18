@@ -14,6 +14,7 @@ import {
   DONE_MS,
   HomeBoard,
   type HomeBoardClient,
+  localUnit,
   START_WAIT_MS,
   useCardStates,
 } from "./HomeBoard.tsx";
@@ -57,6 +58,8 @@ function fake(home: Home, more: Partial<HomeBoardClient> = {}): HomeBoardClient 
     dismissConnect: vi.fn(async () => {}),
     cancelWatch: vi.fn(async () => {}),
     hidePanel: vi.fn(async () => {}),
+    shareLocation: vi.fn(async () => {}),
+    forgetLocation: vi.fn(async () => {}),
     showPanel: vi.fn(async () => {}),
     refreshPanel: vi.fn(async () => ({}) as Panel),
     movePanel: vi.fn(async () => ({}) as Panel),
@@ -968,5 +971,73 @@ describe("the panel preview in the chat (ADR 0101 #6)", () => {
     expect(readPreview(JSON.stringify({ ...made, token: 5 }))).toBeNull();
     expect(refreshWords("every day")).toBe("Refreshes daily");
     expect(refreshWords("every hour")).toBe("Refreshes hourly");
+  });
+});
+
+describe("the weather panel (ADR 0101)", () => {
+  const asking = panelOf("weather", "Weather", { asks: "location" });
+  const shown = panelOf("weather", "Weather", {
+    blocks: [
+      { type: "summary", text: "Partly cloudy, **61°F** now." },
+      { type: "tiles", tiles: [{ value: "61°F", label: "Partly cloudy" }] },
+    ],
+  });
+  const geolocation = (ok: boolean) => {
+    const getCurrentPosition = vi.fn(
+      (yes: PositionCallback, no: PositionErrorCallback | null | undefined) => {
+        if (ok) yes({ coords: { latitude: 37.3387, longitude: -121.8853 } } as GeolocationPosition);
+        else no?.({ code: 1, PERMISSION_DENIED: 1 } as GeolocationPositionError);
+      },
+    );
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition },
+      configurable: true,
+    });
+    return getCurrentPosition;
+  };
+
+  it("asks for nothing until Share is pressed, then sends the coordinates", async () => {
+    const where = geolocation(true);
+    const client = fake(homeOf({ panels: [asking] }));
+    board(client);
+    const card = await screen.findByRole("region", { name: "Weather" });
+    expect(within(card).getByText("See today's weather where you are.")).toBeTruthy();
+    expect(where).not.toHaveBeenCalled();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Share your location" }));
+    await waitFor(() => expect(client.shareLocation).toHaveBeenCalled());
+    expect(vi.mocked(client.shareLocation).mock.calls[0]?.slice(0, 2)).toEqual([
+      37.3387, -121.8853,
+    ]);
+  });
+
+  it("says plainly when location is off, and sends nothing", async () => {
+    geolocation(false);
+    const client = fake(homeOf({ panels: [asking] }));
+    board(client);
+    const card = await screen.findByRole("region", { name: "Weather" });
+    fireEvent.click(within(card).getByRole("button", { name: "Share your location" }));
+    expect((await within(card).findByRole("alert")).textContent).toContain("Location is off");
+    expect(client.shareLocation).not.toHaveBeenCalled();
+  });
+
+  it("shows the weather, and its menu can forget the location", async () => {
+    const client = fake(homeOf({ panels: [shown] }));
+    board(client);
+    const card = await screen.findByRole("region", { name: "Weather" });
+    expect(within(card).getAllByText(/Partly cloudy/).length).toBeGreaterThan(0);
+    expect(within(card).queryByRole("button", { name: "Share your location" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "More for Weather" }));
+    fireEvent.click(await within(card).findByRole("menuitem", { name: "Forget my location" }));
+    await waitFor(() => expect(client.forgetLocation).toHaveBeenCalled());
+  });
+
+  it("picks Fahrenheit for the US and Celsius elsewhere", () => {
+    expect([localUnit("en-US"), localUnit("en-GB"), localUnit("fr"), localUnit("??")]).toEqual([
+      "fahrenheit",
+      "celsius",
+      "celsius",
+      "celsius",
+    ]);
   });
 });

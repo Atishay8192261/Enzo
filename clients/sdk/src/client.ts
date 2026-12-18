@@ -960,7 +960,8 @@ export type PanelBlock =
 
 /** A panel on Home: Enzo's own (goals, ideas, saved) or one the user asked for (ADR 0101). */
 export interface Panel {
-  /** "goals", "ideas" or "saved"; a panel the user asked for has its number. */
+  /** "weather", "goals", "ideas", "saved" or "automations"; a panel the user asked for has its
+   * number. */
   key: string;
   builtin: boolean;
   title: string;
@@ -984,6 +985,9 @@ export interface Panel {
    * (`task`/`reminder`: `cancelScheduled`, `watch`: `cancelWatch`, `panel`: `deletePanel`);
    * null for the other panels (ADR 0102 #5). */
   items?: Automation[] | null;
+  /** What the panel needs from the user first: "location" (the weather panel, until the user
+   * shares where they are with `shareLocation`). */
+  asks?: "location" | null;
 }
 
 /** One thing that runs on its own (ADR 0102 #5). */
@@ -2140,6 +2144,21 @@ export class GatewayClient {
   /** Show a hidden panel again. */
   async showPanel(key: string): Promise<void> {
     await this.#json("POST", `/home/panels/${enc(key)}/show`);
+  }
+
+  /** Where the user is, for Home's weather panel: send it only when they press Share (Enzo
+   * rounds it to about a kilometre and asks Open-Meteo for the weather there). */
+  async shareLocation(
+    latitude: number,
+    longitude: number,
+    unit: "fahrenheit" | "celsius" = "fahrenheit",
+  ): Promise<void> {
+    await this.#json("POST", "/home/weather/location", { latitude, longitude, unit });
+  }
+
+  /** Forget the shared location: the weather panel asks again. */
+  async forgetLocation(): Promise<void> {
+    await this.#json("DELETE", "/home/weather/location");
   }
 
   /** The user's yes to a panel preview: only the preview's own token turns it on (ADR 0101 #6). */

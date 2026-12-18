@@ -238,6 +238,8 @@ function client(overrides: Partial<Client> = {}): Client {
     home: vi.fn(async () => walk.EMPTY_HOME),
     dismissHappened: vi.fn(async () => {}),
     hidePanel: vi.fn(async () => {}),
+    shareLocation: vi.fn(async () => {}),
+    forgetLocation: vi.fn(async () => {}),
     showPanel: vi.fn(async () => {}),
     addPanel: vi.fn(),
     refreshPanel: vi.fn(),

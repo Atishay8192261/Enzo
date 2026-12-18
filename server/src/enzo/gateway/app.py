@@ -99,6 +99,7 @@ from enzo.goals import Goals
 from enzo.home import connect
 from enzo.home.connect import ConnectNotes
 from enzo.home.deadlines import Deadlines
+from enzo.home.weather import Weather
 from enzo.hooks.mailbox import Mailbox
 from enzo.hooks.sources import Sources
 from enzo.hooks.store import Hooks
@@ -434,6 +435,8 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         stored=outputs.root,
     )
     app.state.deadlines = deadlines = Deadlines(watcher.sources)
+    # Home's weather panel asks Open-Meteo, only once the user shared a location (ADR 0101).
+    app.state.weather = Weather(web)
     if (briefs := app.state.background.briefs) is not None:
         briefs.then(lambda _job: _refresh(deadlines))  # the cards are read again with each brief
     app.state.service = service = ConversationService(
