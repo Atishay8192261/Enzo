@@ -36,7 +36,9 @@ export type ChatClient = Pick<
   | "stop"
   | "usage"
   | "conversationScheduled"
->;
+> &
+  /** Answering a one-time sign-in card (Hark gap 2); older surfaces leave it out. */
+  Partial<Pick<GatewayClient, "signInOnce">>;
 
 /** The user's playbooks: list, show, edit (in the app or an editor), delete (ADR 0050). */
 export type PlaybooksClient = Pick<
@@ -398,6 +400,21 @@ export interface PendingApproval {
   session?: string | null;
   /** Why it asks every time, when `session` is null: "deletes", "sends something". */
   alwaysAsks?: string | null;
+  /** A one-time sign-in card (Hark gap 2): the card asks for a username and password. */
+  login?: { site: string | null; usernameHint: string | null } | null;
+}
+
+/** What the user typed on a one-time sign-in card. Sent to the gateway, never into the chat. */
+export interface TypedSignIn {
+  username: string;
+  password: string;
+}
+
+/** The sign-in part of a card as the gateway sends it, in the app's words. */
+export function loginOf(
+  login: { site: string | null; username_hint: string | null } | null | undefined,
+): { site: string | null; usernameHint: string | null } | null {
+  return login ? { site: login.site, usernameHint: login.username_hint } : null;
 }
 
 /** The session choice on a card: its label, and whether it can be picked (ADR 0049). */
@@ -880,11 +897,22 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       const { id, tool, summary, detail, privacy } = event;
       const session = event.session ?? null;
       const alwaysAsks = event.always_asks ?? null;
+      const login = loginOf(event.login);
       return {
         ...state,
         approvals: [
           ...state.approvals,
-          { id, tool, arguments: event.arguments, summary, detail, privacy, session, alwaysAsks },
+          {
+            id,
+            tool,
+            arguments: event.arguments,
+            summary,
+            detail,
+            privacy,
+            session,
+            alwaysAsks,
+            login,
+          },
         ],
       };
     }

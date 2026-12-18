@@ -1928,3 +1928,26 @@ button.danger,
 .settings h3.connector-own {
   margin-top: 16px;
 }
+
+/* A one-time sign-in card (Hark gap 2): two fields, then Sign in or Deny. */
+.sign-in-card form {
+  display: grid;
+  gap: 6px;
+}
+.sign-in-card label {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.approval.sign-in-card form input {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--cell);
+}
+.sign-in-card .buttons {
+  margin-top: 6px;
+}
+.sign-in-card > .approval-detail {
+  margin-top: 10px;
+}
