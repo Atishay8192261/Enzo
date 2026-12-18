@@ -19,6 +19,26 @@ VALID: list[dict[str, Any]] = [
     {"type": "table", "columns": ["Day", "High"], "rows": [["Mon", "17"], ["Tue", "19"]]},
     {"type": "bars", "values": [3, 5.5, 2], "first_label": "Mon", "last_label": "Wed"},
     {"type": "progress", "label": "Photos", "value": 1, "max": 3},
+    {
+        "type": "list",
+        "rows": [
+            {
+                "title": "AAPL",
+                "detail": "Apple",
+                "value": "$332.67",
+                "spark": [340.1, 338, 333.5, 332.67],
+                "change": {"direction": "down", "text": "1.77%"},
+            }
+        ],
+    },
+    {
+        "type": "moves",
+        "label": "Today's move",
+        "rows": [
+            {"label": "AAPL", "value": -1.77, "text": "-1.77%"},
+            {"label": "NVDA", "value": 3.07, "text": "+3.07%"},
+        ],
+    },
 ]
 
 
@@ -70,6 +90,13 @@ def test_a_panel_holds_at_most_six_blocks_and_at_least_one() -> None:
         {"type": "progress", "label": "x", "value": 4, "max": 3},
         {"type": "progress", "label": "x", "value": 1, "max": 0},
         {"type": "summary", "text": 7},  # no coercing a number into words
+        {"type": "list", "rows": [{"title": "x", "spark": [1]}]},  # one point is no line
+        {"type": "list", "rows": [{"title": "x", "spark": [1] * 25}]},
+        {"type": "list", "rows": [{"title": "x", "spark": [1, float("inf")]}]},
+        {"type": "moves", "rows": []},
+        {"type": "moves", "rows": [{"label": "x", "value": 1}] * 9},
+        {"type": "moves", "rows": [{"label": "x", "value": float("nan")}]},
+        {"type": "moves", "rows": [{"label": "x", "value": "up"}]},
     ],
 )
 def test_anything_else_is_refused(bad: dict[str, Any]) -> None:
@@ -92,3 +119,8 @@ def test_text_is_plain_and_cut_to_its_length_not_refused() -> None:
     # An empty required line is refused.
     with pytest.raises(ValidationError):
         validate_blocks([{"type": "summary", "text": "  \n "}])
+
+
+def test_a_row_without_a_sparkline_or_change_reads_back_as_before() -> None:
+    (made,) = validate_blocks([{"type": "list", "rows": [{"title": "Boots"}]}])
+    assert dump_blocks([made])[0]["rows"] == [{"title": "Boots", "detail": "", "value": ""}]

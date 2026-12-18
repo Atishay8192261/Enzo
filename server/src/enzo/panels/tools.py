@@ -124,7 +124,8 @@ def panel_tools(runner: PanelRunner) -> list[Tool]:  # type: ignore[type-arg]
         name="show_panel",
         description=(
             "Only in a panel's own run: fill the panel with its blocks (summary, stat, list, "
-            "table, bars, progress, tiles). The blocks are checked; if one is refused, the "
+            "table, bars, progress, tiles, moves). A list row can carry a sparkline (`spark`, 2 to "
+            "24 numbers) and a `change`. The blocks are checked; if one is refused, the "
             "error says which, so fix it and call again. Call it once, last."
         ),
         activity=lambda _p: "Filling the panel",

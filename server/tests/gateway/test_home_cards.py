@@ -277,11 +277,15 @@ class Mailbox:
         self.found = found
         self.calls: list[tuple[str, dict[str, Any], str]] = []
         self.delay = 0.0
+        #: When set, every read waits for it: a Gmail that has not answered yet.
+        self.gate: asyncio.Event | None = None
 
     async def call(self, name: str, args: dict[str, Any], service: str) -> McpResult:
         self.calls.append((name, args, service))
         if self.delay:
             await asyncio.sleep(self.delay)
+        if self.gate is not None:
+            await self.gate.wait()
         if isinstance(self.found, Exception):
             raise self.found
         query = str(args["query"])
@@ -375,13 +379,14 @@ async def test_a_slow_gmail_never_holds_home_up_and_the_cards_come_when_it_answe
     reader = Mailbox(
         {"payment due": [mail("a1", "Invoice", "Bob <b@example.com>", datetime.now(UTC))]}
     )
-    reader.delay = 0.3
+    reader.gate = asyncio.Event()  # Gmail does not answer until the gate opens
     app, deadlines = with_deadlines(rig, reader)
     monkeypatch.setattr("enzo.gateway.home.BRIEF_WAIT_S", 0.05)
     async with client_of(app) as c:
-        started = asyncio.get_running_loop().time()
-        assert deadline_cards(await home(c)) == []
-        assert asyncio.get_running_loop().time() - started < 0.25
+        # Home answers while Gmail has not: no clock bound, so a slow runner can't fail it.
+        assert deadline_cards(await asyncio.wait_for(home(c), timeout=30)) == []
+        assert reader.calls  # the read did start
+        reader.gate.set()
         await deadlines.refresh()  # the background read finishes
         assert [d["deadline"]["key"] for d in deadline_cards(await home(c))] == ["deadline:a1"]
 

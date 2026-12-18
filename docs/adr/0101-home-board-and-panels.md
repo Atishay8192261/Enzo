@@ -45,11 +45,15 @@ the references is a number, a list, a small table or a short summary.
    app knows how to draw:
    - `summary`: one or two two-tone sentences (`**bold**` is the only markup).
    - `stat`: a big value, a label, and an optional change with an up or down arrow (no red or green; arrows only).
-   - `list`: up to 8 rows of title, detail and a right-hand value.
+   - `list`: up to 8 rows of title, detail and a right-hand value. A row may also carry `spark` (2 to 24 numbers,
+     drawn as a small line with a dotted line at the first one) and a `change` (an arrow and words under the value),
+     as in the Hark market panel (added Dec 2026).
    - `table`: up to 4 columns and 8 rows.
    - `bars`: up to 24 numbers drawn as a small bar line, with a first and last label.
    - `progress`: a label, a value and a maximum.
    - `tiles`: up to 4 small tiles, each a value and a label.
+   - `moves`: an optional label and up to 8 rows of label, number and words, each drawn as a bar from the middle
+     (right for up, left for down, against the largest), like Hark's "Today's move" (added Dec 2026).
    Every string is shown as plain text, cut to a length the block sets. Links are only the panel's own `Open` (its
    chat). The server validates blocks with a schema and refuses anything else; the app never runs anything a panel
    holds.
@@ -65,9 +69,19 @@ the references is a number, a list, a small table or a short summary.
    chat as a preview card with `Add to Home`. Only that click saves it and starts the schedule. Editing a panel's
    prompt or interval asks again the same way.
 7. **Built-in panels are drawn from Enzo's records,** with no model call: Goals (open goals with their steps as
-   progress), Ideas (the user's own), Saved (the last files kept in the library, and `Add`). They can be hidden, not
+   progress), Ideas (the user's own), Weather (8), Saved (the last files kept in the library, and `Add`). They can be hidden, not
    deleted.
-8. **Panel menu:** `Refresh`, `Edit` (opens its chat with the prompt), `Move up`, `Move down`, `Remove`. No drag and
+8. **The Weather panel** (added Dec 2026, from the Hark reference) is built in too, and first. Until the user
+   presses `Share your location` it shows only that button, and nothing about where they are leaves the browser.
+   The press asks the browser for its location; the app sends the coordinates to the user's own Enzo
+   (`POST /home/weather/location`), which rounds them to two decimals (about a kilometre) and keeps them in
+   `home.json`. Enzo then asks Open-Meteo (free, no key, no account) for the current temperature, feels-like,
+   conditions and sunset at those rounded coordinates, at most every 30 minutes, and draws a `summary` and `tiles`.
+   No model call. `Forget my location` in its menu deletes the record (`DELETE /home/weather/location`) and the
+   panel asks again. A hidden Weather panel asks Open-Meteo nothing. If Open-Meteo does not answer, the panel says
+   so and the rest of Home loads. The hosted demo has no Weather panel and refuses a location (ADR 0103).
+   Fahrenheit where the browser's region uses it, Celsius elsewhere.
+9. **Panel menu:** `Refresh`, `Edit` (opens its chat with the prompt), `Move up`, `Move down`, `Remove`. No drag and
    drop in the first version.
 
 ## Consequences

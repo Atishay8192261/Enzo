@@ -31,6 +31,7 @@ from enzo.gateway.scheduled import BriefOut
 from enzo.home import connect, patterns
 from enzo.home.deadlines import Deadlines
 from enzo.home.state import dismiss, read_choices, set_hidden
+from enzo.home.weather import Weather, WeatherError, forget_place, keep_place, read_place
 from enzo.ideas import Idea
 from enzo.panels.blocks import MAX_BLOCKS, MAX_LIST_ROWS, Block, ListBlock, Progress, Row
 from enzo.panels.runner import PanelRunner
@@ -43,7 +44,13 @@ from enzo.tools.registry import plain_words
 log = logging.getLogger("enzo.gateway.home")
 
 #: The panels Enzo draws from its own records, in this order.
-BUILT_IN = {"goals": "Goals", "ideas": "Ideas", "saved": "Saved", "automations": "Automations"}
+BUILT_IN = {
+    "weather": "Weather",
+    "goals": "Goals",
+    "ideas": "Ideas",
+    "saved": "Saved",
+    "automations": "Automations",
+}
 #: How many items the happened band reads from the feed.
 HAPPENED_READ = 50
 #: The brief reads Google: Home waits this long for it, then goes on without it.
@@ -188,6 +195,9 @@ class PanelOut(BaseModel):
     hidden: bool = False
     #: The automations panel: the same rows as its list block, with what is needed to cancel each.
     items: list[AutomationOut] | None = None
+    #: What the panel needs from the user before it can show anything: "location" (the
+    #: weather panel, until the user shares where they are).
+    asks: Literal["location"] | None = None
 
 
 class HomeOut(BaseModel):
@@ -536,6 +546,10 @@ async def _panels(request: Request, s: ConversationService, cfg: Settings) -> li
     runner: PanelRunner | None = getattr(request.app.state, "panels", None)
     built_in = []
     for key, title in BUILT_IN.items():
+        if key == "weather":
+            if not cfg.demo:  # a demo visitor's location is never asked for (ADR 0103)
+                built_in.append(await _weather(request, cfg, hidden=key in hidden))
+            continue
         items = await _automations(request) if key == "automations" and key not in hidden else None
         rows = [Row(title=i.text, detail=i.kind, value=i.next or "") for i in items or []]
         built_in.append(
@@ -559,6 +573,30 @@ async def _panels(request: Request, s: ConversationService, cfg: Settings) -> li
         return built_in
     own = [panel_out(p, refreshing=runner.running(p.id)) for p in await runner.panels.listed()]
     return built_in + own
+
+
+async def _weather(request: Request, cfg: Settings, *, hidden: bool) -> PanelOut:
+    """Today's weather where the user said they are, or the ask to share it."""
+    out = PanelOut(key="weather", builtin=True, title="Weather", icon="weather", blocks=[])
+    out.hidden = hidden
+    place = await asyncio.to_thread(read_place, cfg.config_dir)
+    if place is None:
+        out.asks = "location"
+        return out
+    weather: Weather | None = getattr(request.app.state, "weather", None)
+    if hidden or weather is None:
+        return out
+    try:
+        out.blocks = await weather.blocks(place)
+    except WeatherError as exc:
+        out.state, out.reason = "failed", str(exc)
+    return out
+
+
+class LocationIn(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    unit: Literal["fahrenheit", "celsius"] = "fahrenheit"
 
 
 def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
@@ -591,6 +629,19 @@ def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
         if service not in connect.SERVICES:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no service {service}")
         await asyncio.to_thread(connect.dismiss, cfg.config_dir, service)
+
+    @router.post("/weather/location", status_code=status.HTTP_204_NO_CONTENT)
+    async def share_location(body: LocationIn) -> None:
+        """Keep where the user is, for the weather panel: sent only when they press Share."""
+        if cfg.demo:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no weather in the demo")
+        await asyncio.to_thread(
+            keep_place, cfg.config_dir, body.latitude, body.longitude, body.unit
+        )
+
+    @router.delete("/weather/location", status_code=status.HTTP_204_NO_CONTENT)
+    async def forget_location() -> None:
+        await asyncio.to_thread(forget_place, cfg.config_dir)
 
     @router.post("/panels/{key}/hide", status_code=status.HTTP_204_NO_CONTENT)
     async def hide(request: Request, key: Key) -> None:

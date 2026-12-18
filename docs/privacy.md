@@ -46,6 +46,12 @@ the Limited Use requirements. In particular:
 - It is not used to train or improve AI or machine-learning models, Enzo's or anyone else's.
 - No person reads it. Enzo's developers never receive it.
 
+## Weather on Home
+
+Home's Weather panel asks for your location only when you press Share your location. Enzo rounds it to about a
+kilometre, keeps it in its settings folder, and sends those rounded coordinates to Open-Meteo (open-meteo.com) to get
+the weather, at most every 30 minutes. Forget my location in the panel's menu deletes it.
+
 ## Phone notifications
 
 If you turn on phone notifications, Enzo sends one of three fixed phrases (such as "Enzo has an update") to a

@@ -445,7 +445,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     )
     # Kept on for reminders after the last app closed: stop once none is left (spec §9.2).
     on_idle = (lambda: _stop_if_idle(state_dir())) if managed else None
-    app = create_app(settings, on_idle=on_idle)
+    app = create_app(settings, on_idle=on_idle, web_sessions=state_dir() / "web-sessions.json")
     # log_config=None: uvicorn keeps the logging set up above instead of installing its own.
     # A stream an app keeps open (/events) would hold a stop forever: close it after 5 s.
     config = uvicorn.Config(

@@ -53,6 +53,8 @@ export type HomeBoardClient = Pick<
   | "movePanel"
   | "deletePanel"
   | "keepInLibrary"
+  | "shareLocation"
+  | "forgetLocation"
 > &
   FeedClient &
   IdeasClient &
@@ -372,7 +374,12 @@ export function HomeBoard({
 
   const panelActions = (panel: Panel): PanelActions => {
     if (panel.builtin)
-      return { onHide: () => void act(() => client.hidePanel(panel.key), "Couldn't hide it") };
+      return {
+        ...(panel.key === "weather" && !panel.asks
+          ? { onForget: () => void act(() => client.forgetLocation(), "Couldn't forget it") }
+          : {}),
+        onHide: () => void act(() => client.hidePanel(panel.key), "Couldn't hide it"),
+      };
     const at = mine.indexOf(panel);
     const id = Number(panel.key);
     return {
@@ -604,12 +611,19 @@ export function HomeBoard({
             }
             actions={panelActions(panel)}
             empty={
-              panel.key === "automations" && panel.items?.length ? null : BUILT_IN_EMPTY[panel.key]
+              (panel.key === "automations" && panel.items?.length) ||
+              panel.asks ||
+              panel.state === "failed"
+                ? null
+                : BUILT_IN_EMPTY[panel.key]
             }
             menu={menu()}
           >
             {panel.key === "automations" && (
               <AutomationRows client={client} items={panel.items ?? []} onChange={request} />
+            )}
+            {panel.key === "weather" && panel.asks === "location" && (
+              <ShareLocation client={client} onChange={request} />
             )}
             {panel.key === "goals" && <GoalsMore client={client} />}
             {panel.key === "ideas" && (
@@ -670,6 +684,7 @@ const BUILT_IN_EMPTY: Record<string, ReactNode> = {
   ),
   saved: <p className="pb pb-empty">Nothing saved yet. Files Enzo makes for you land here.</p>,
   ideas: null,
+  weather: <p className="pb pb-empty">Getting today's weather…</p>,
   automations: (
     <p className="pb pb-empty">
       Nothing runs on its own yet. Ask for one, like “every Friday, remind me to file hours”.
@@ -1168,6 +1183,75 @@ function OwnIdeas({
 }
 
 /** Under Saved: `Add` keeps a file from the Enzo folder, and the whole Library opens inline. */
+/** The weather panel's ask: nothing about where the user is leaves the browser until they press
+ * Share, and then only the rounded coordinates, to their own Enzo. */
+function ShareLocation({
+  client,
+  onChange,
+}: {
+  client: Pick<GatewayClient, "shareLocation">;
+  onChange: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const share = () => {
+    if (!navigator.geolocation) {
+      setError("This browser can't tell Enzo where you are.");
+      return;
+    }
+    setAsking(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords }) => {
+        try {
+          await client.shareLocation(coords.latitude, coords.longitude, localUnit());
+          onChange();
+        } catch (e: unknown) {
+          setError(`Couldn't share it: ${why(e)}`);
+        } finally {
+          setAsking(false);
+        }
+      },
+      (e) => {
+        setAsking(false);
+        setError(
+          e.code === e.PERMISSION_DENIED
+            ? "Location is off for this page. Turn it on in the browser to see the weather."
+            : "Couldn't find where you are. Try again in a moment.",
+        );
+      },
+      { maximumAge: 30 * 60 * 1000, timeout: 15000 },
+    );
+  };
+  return (
+    <div className="share-location">
+      <p className="pb pb-empty">See today's weather where you are.</p>
+      <button type="button" className="wide-cell" onClick={share} disabled={asking}>
+        {asking ? "Finding you…" : "Share your location"}
+      </button>
+      {error && (
+        <p className="pb pb-failed" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Fahrenheit where the browser's region uses it, Celsius everywhere else. */
+export function localUnit(locale = navigator.language): "fahrenheit" | "celsius" {
+  const region = (() => {
+    try {
+      return new Intl.Locale(locale).maximize().region;
+    } catch {
+      return undefined;
+    }
+  })();
+  return region && ["US", "LR", "MM", "BS", "BZ", "KY", "PW"].includes(region)
+    ? "fahrenheit"
+    : "celsius";
+}
+
 function SavedMore({
   client,
   onChange,

@@ -209,9 +209,12 @@ async def test_a_password_the_user_gave_asks_first_and_the_card_never_spells_it(
     ), screen
 
 
-async def test_clicking_into_another_app_asks_and_a_yes_adds_it_to_the_task(
+async def test_a_click_that_lands_in_another_app_is_refused_until_it_is_opened(
     store: Store, fake: FakeDesktop, tmp_path: Path
 ) -> None:
+    """M8: Enzo cannot read another app's elements, so a card that only said "add the app"
+    could let a click on its Send button through. The click is refused; opening the app asks,
+    and clicks there are then checked against its own elements."""
     images = ImageStore(tmp_path / "images")
     desktops = make_desktops(fake)
     brain = ScreenBrain(
@@ -220,24 +223,44 @@ async def test_clicking_into_another_app_asks_and_a_yes_adds_it_to_the_task(
             calls(call("computer_look", "l1")),
             # Messages' window is at x 550-850 on screen: 600 on the 1000-wide screenshot.
             calls(call("computer_click", "k1", x=600, y=150, element="the conversation")),
-            Message.assistant("Opened it."),
+            Message.assistant("It is in Messages, which is not part of this task."),
         ]
     )
     svc = make_service(store, brain, desktops, images)
     chat = await store.create_conversation("main")
     try:
         steps = await approved(store, svc, chat, await drain(await svc.send(chat, "check my mail")))
-        (card,) = cards(steps)
-        assert card.request.summary == (
-            "Click in Messages: it is not one of the apps approved for this task"
+        assert cards(steps) == []
+        (*_, clicked) = finished(steps)
+        assert clicked.outcome.status == "failed"
+        assert "that click lands in Messages: open it first with computer_open_app, which asks" in (
+            clicked.outcome.result.content
         )
-        assert card.request.detail == "Approving adds Messages to this task's apps."
         assert not any(line.startswith("clicked Messages") for line in fake.log)
-        end = await approved(store, svc, chat, steps)
-        assert done(end).outcome.stop == "final_answer"
-        assert "clicked Messages at 600,150" in fake.log
     finally:
         await desktops.close_all()
+
+
+@pytest.mark.parametrize("text", ["ok\r", "hi\x7f\x7f", "a\x08b", "x\x1b", "one\ttwo", "a\u2028b"])
+async def test_typing_never_presses_keys_hidden_in_the_text(
+    store: Store, fake: FakeDesktop, desktops: Desktops, text: str
+) -> None:
+    """M8: a carriage return typed into a chat box sends it, DEL deletes, and neither went
+    through the Enter or Delete check. Text with a control character is refused."""
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "Message", "computer_type", "t1", text=text),
+            Message.assistant("I could not type that."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "reply")))
+    (*_, typed) = finished(steps)
+    assert typed.outcome.status == "invalid_arguments"
+    assert "control character" in typed.outcome.result.content
+    assert fake.element("Message").value == ""
 
 
 @pytest.mark.parametrize(
