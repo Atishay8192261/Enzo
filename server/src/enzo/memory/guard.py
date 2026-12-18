@@ -15,9 +15,11 @@ _SEPARATOR = r"\s*(?:is|was|:|=|-)\s*"
 _SECRET_WORDS = re.compile(_LABELS + _SEPARATOR + r"\S+", re.IGNORECASE)
 #: The same label and separator, found in text that still has its Markdown marks ("**PIN**: 1",
 #: "`password = x`"): marks may sit around the separator, and the value stops before a closing
-#: mark so the mark stays.
+#: mark so the mark stays. The value's parts and the marks between them never overlap, so a long
+#: run of marks costs one pass, not one per mark (it took minutes on a long input).
 _LABELLED = re.compile(
-    "(" + _LABELS + r"[*_`~]*" + _SEPARATOR + r"[*_`~]*)[^\s`]*[^\s`*_~]", re.IGNORECASE
+    "(" + _LABELS + r"[*_`~]*" + _SEPARATOR + r"[*_`~]*)[^\s`*_~]+(?:[*_~]+[^\s`*_~]+)*",
+    re.IGNORECASE,
 )
 #: Markdown emphasis and code marks, which can sit between a label and its value ("**PIN**: 1").
 _MARKUP = re.compile(r"[*_`~]")
@@ -25,7 +27,9 @@ _MARKUP = re.compile(r"[*_`~]")
 KEY_SHAPES = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|xai-[A-Za-z0-9]{16,}|"
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|"
-    r"AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|tvly-[A-Za-z0-9-]{16,})"
+    r"AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|tvly-[A-Za-z0-9-]{16,}|"
+    r"ya29\.[A-Za-z0-9_-]{20,}|1//[A-Za-z0-9_-]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}|"  # Google
+    r"gsk_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{30,})"  # Groq, Hugging Face
     r"|\b\d{6,12}:[A-Za-z0-9_-]{30,}"  # a Telegram bot token
     r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"  # a JSON web token
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"

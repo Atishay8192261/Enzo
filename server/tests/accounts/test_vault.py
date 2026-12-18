@@ -2,6 +2,7 @@
 
 import base64
 import json
+import multiprocessing
 import os
 import stat
 from pathlib import Path
@@ -184,3 +185,38 @@ def test_generated_keys_are_32_random_bytes() -> None:
     a, b = generate_key(), generate_key()
     assert a != b
     assert len(base64.urlsafe_b64decode(a)) == v.KEY_BYTES
+
+
+WRITES = 100
+
+
+def _write_many(path: str, key_text: str, who: int, go: Any) -> None:
+    vault = EncryptedFileVault(Path(path), base64.urlsafe_b64decode(key_text))
+    go.wait(30)  # all start together
+    for i in range(WRITES):
+        vault.set(f"record:{who}-{i}", f"value {who}-{i}")
+
+
+def test_writes_from_several_processes_at_once_are_all_kept(tmp_path: Path) -> None:
+    """Security review M12: 169 of 400 writes were lost when processes wrote together (the
+    gateway renewing a token while ``enzo login`` saves a key)."""
+    path, key_text = tmp_path / "vault.json", generate_key()
+    ctx = multiprocessing.get_context("spawn")
+    go = ctx.Event()
+    workers = [ctx.Process(target=_write_many, args=(str(path), key_text, w, go)) for w in range(4)]
+    for w in workers:
+        w.start()
+    go.set()
+    for w in workers:
+        w.join(60)
+        assert w.exitcode == 0
+    vault = EncryptedFileVault(path, base64.urlsafe_b64decode(key_text))
+    for who in range(4):
+        for i in range(WRITES):
+            assert vault.get(f"record:{who}-{i}") == f"value {who}-{i}"
+
+
+@pytest.mark.parametrize("bad", ["not base64 at all!", generate_key()[:20], "  "])
+def test_a_key_that_is_not_one_says_so(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(VaultUnavailableError, match="not a valid key"):
+        open_vault(tmp_path, bad.strip() or "x")

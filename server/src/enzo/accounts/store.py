@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 
-from enzo.accounts.vault import Vault, write_private
+from enzo.accounts.vault import Vault, locked, write_private
 from enzo.brain.errors import ProviderTimeoutError
 
 type Method = Literal["api_key", "chatgpt", "google", "github"]
@@ -179,30 +179,33 @@ class CredentialStore:
             None if models is None else tuple(models),
             None if scopes is None else tuple(scopes),
         )
-        index = self._index()
-        index[provider] = _IndexEntry(
-            method=connection.method,
-            connected_at=connection.connected_at,
-            label=label,
-            models=None if models is None else list(models),
-            scopes=None if scopes is None else list(scopes),
-        )
-        self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            index[provider] = _IndexEntry(
+                method=connection.method,
+                connected_at=connection.connected_at,
+                label=label,
+                models=None if models is None else list(models),
+                scopes=None if scopes is None else list(scopes),
+            )
+            self._save(index)
         return connection
 
     def set_models(self, provider: str, models: Sequence[str]) -> None:
-        index = self._index()
-        entry = index.get(provider)
-        if entry is not None:
-            index[provider] = entry.model_copy(update={"models": list(models)})
-            self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            entry = index.get(provider)
+            if entry is not None:
+                index[provider] = entry.model_copy(update={"models": list(models)})
+                self._save(index)
 
     def set_scopes(self, provider: str, scopes: Sequence[str]) -> None:
-        index = self._index()
-        entry = index.get(provider)
-        if entry is not None:
-            index[provider] = entry.model_copy(update={"scopes": list(scopes)})
-            self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            entry = index.get(provider)
+            if entry is not None:
+                index[provider] = entry.model_copy(update={"scopes": list(scopes)})
+                self._save(index)
 
     def replace(self, provider: str, credential: Credential) -> None:
         """New secrets for an existing connection (e.g. refreshed tokens); the index stays."""
@@ -220,9 +223,10 @@ class CredentialStore:
 
     def disconnect(self, provider: str) -> None:
         self._vault.delete(_entry(provider))
-        index = self._index()
-        if index.pop(provider, None) is not None:
-            self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            if index.pop(provider, None) is not None:
+                self._save(index)
 
     def credential(self, provider: str) -> Credential | None:
         raw = self._vault.get(_entry(provider))

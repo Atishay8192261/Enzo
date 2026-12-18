@@ -30,7 +30,13 @@ def test_no_file_holds_the_key_in_plaintext(tmp_path: Path) -> None:
     store = file_store(tmp_path)
     store.connect("anthropic", credential())
     files = list(tmp_path.iterdir())
-    assert {f.name for f in files} == {"vault.json", "connections.json"}
+    # The two files, and the empty lock files that keep writers from overlapping (M12).
+    assert {f.name for f in files} == {
+        "vault.json",
+        "connections.json",
+        ".vault.json.lock",
+        ".connections.json.lock",
+    }
     for f in files:
         assert KEY.encode() not in f.read_bytes()
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
