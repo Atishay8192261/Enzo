@@ -2217,6 +2217,9 @@ describe("Connectors", () => {
       }),
       "Connectors",
     );
+    // Linear is connected, so the page opens on Connected; the services to add are under Suggested.
+    await within(panel).findByText("linear");
+    fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     const popular = await within(panel).findByRole("list", { name: "Popular connectors" });
     expect(within(popular).queryByRole("button", { name: "Connect Linear" })).toBeNull();
     fireEvent.click(within(popular).getByRole("button", { name: "Connect Notion" }));

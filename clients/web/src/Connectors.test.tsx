@@ -1,0 +1,78 @@
+import type { Connector, ProviderConnection } from "@enzo/sdk";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Connectors, firstTab } from "./Connectors.tsx";
+
+afterEach(cleanup);
+
+const account = (provider: string, connected: boolean, label: string | null = null) =>
+  ({ provider, connected, label }) as ProviderConnection;
+const linear = {
+  name: "linear",
+  label: "Linear",
+  transport: "http",
+  where: "https://mcp.linear.app/mcp",
+  has_key: false,
+  sign_in: true,
+  state: "working",
+  detail: null,
+  tools: [],
+} as Connector;
+
+function client(connectors: Connector[], accounts: ProviderConnection[]) {
+  return {
+    connectors: vi.fn(async () => connectors),
+    connections: vi.fn(async () => accounts),
+  } as never;
+}
+
+describe("Connections tabs (ADR 0109)", () => {
+  it("opens on Connected when anything is connected, else on Suggested", () => {
+    expect(firstTab([], [])).toBe("suggested");
+    expect(firstTab([], [account("openai", true)])).toBe("suggested"); // a model, not a service
+    expect(firstTab([], [account("google", true)])).toBe("connected");
+    expect(firstTab([linear], [])).toBe("connected");
+  });
+
+  it("shows a connected Google under Connected, and GitHub to set up under Suggested", async () => {
+    const onOpenAccounts = vi.fn();
+    render(
+      <Connectors
+        client={client([], [account("google", true, "atie@example.com"), account("github", false)])}
+        onOpenAccounts={onOpenAccounts}
+      />,
+    );
+    const connected = await screen.findByRole("list", { name: "Connected accounts" });
+    expect(within(connected).getByText("Google")).toBeTruthy();
+    expect(within(connected).getByText("· atie@example.com")).toBeTruthy();
+    expect(within(connected).queryByText("GitHub")).toBeNull();
+    fireEvent.click(within(connected).getByRole("button", { name: "Manage Google in Accounts" }));
+    expect(onOpenAccounts).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    const toAdd = screen.getByRole("list", { name: "Accounts" });
+    expect(within(toAdd).queryByText("Google")).toBeNull();
+    fireEvent.click(within(toAdd).getByRole("button", { name: "Set up GitHub in Accounts" }));
+    expect(onOpenAccounts).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("list", { name: "Popular connectors" })).toBeTruthy();
+    expect(screen.getByLabelText("Connector name")).toBeTruthy();
+  });
+
+  it("says when nothing is connected, and points to the suggestions", async () => {
+    render(<Connectors client={client([], [])} onOpenAccounts={vi.fn()} />);
+    // Nothing connected: it opens on Suggested.
+    expect(await screen.findByRole("list", { name: "Popular connectors" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Connected" }));
+    expect(screen.getByText(/Nothing is connected yet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See suggestions" }));
+    expect(screen.getByRole("button", { name: "Suggested" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  it("leaves the account rows out where Accounts can't be opened", async () => {
+    render(<Connectors client={client([linear], [account("google", true)])} />);
+    expect(await screen.findByText("linear")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Connected accounts" })).toBeNull();
+  });
+});

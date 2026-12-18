@@ -795,6 +795,17 @@ button.link {
   padding-left: 0;
   overflow-wrap: anywhere;
 }
+/* Hark's Connected / Suggested tabs (ADR 0109): the two halves of one pill, across the section. */
+.connection-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 4px 0 12px;
+}
+.connection-tabs > button {
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+}
 .spend-more {
   min-width: 0;
   margin: 0;

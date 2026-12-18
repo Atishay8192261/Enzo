@@ -7,7 +7,13 @@ import {
   signInToConnector,
   toolsWord,
 } from "@enzo/chat";
-import type { Connector, ConnectorPreview, ConnectorSpec } from "@enzo/sdk";
+import type {
+  Connector,
+  ConnectorPreview,
+  ConnectorSpec,
+  GatewayClient,
+  ProviderConnection,
+} from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 /** The words typed for where the server is: a URL, or a command line (split at spaces;
@@ -62,6 +68,26 @@ export const POPULAR = [
   },
 ] as const;
 
+/**
+ * The accounts Hark lists beside its services (ADR 0109). Enzo connects them in Settings > Accounts,
+ * with their own sign-ins, so a row here says whether one is connected and opens Accounts.
+ * Microsoft 365 and Slack are not here: Enzo cannot connect them yet.
+ */
+export const ACCOUNT_ROWS = [
+  { provider: "google", label: "Google", what: "Gmail, Calendar, Drive" },
+  { provider: "github", label: "GitHub", what: "repositories, issues, pull requests" },
+] as const;
+
+export type ConnectionsTab = "connected" | "suggested";
+
+/** Opens on Connected when anything is, else on Suggested, where a first one is added. */
+export function firstTab(connectors: Connector[], accounts: ProviderConnection[]): ConnectionsTab {
+  const account = ACCOUNT_ROWS.some(
+    (r) => accounts.find((a) => a.provider === r.provider)?.connected,
+  );
+  return connectors.length > 0 || account ? "connected" : "suggested";
+}
+
 const STATE: Record<Connector["state"], string> = {
   working: "✓ working",
   stopped: "paused",
@@ -74,8 +100,20 @@ const STATE: Record<Connector["state"], string> = {
  * key that goes only to the vault. Enzo connects and shows its tools first; nothing is added
  * until the user says so.
  */
-export function Connectors({ client }: { client: ConnectorsClient }) {
+export function Connectors({
+  client,
+  onOpenAccounts,
+}: {
+  /** With `connections`, Google and GitHub show as rows too (ADR 0109). */
+  client: ConnectorsClient & Partial<Pick<GatewayClient, "connections">>;
+  /** Open Settings > Accounts, where Google and GitHub are connected. */
+  onOpenAccounts?: () => void;
+}) {
   const [all, setAll] = useState<Connector[] | null>(null);
+  /** Accounts (Google, GitHub): null until read, [] when they can't be. */
+  const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null);
+  /** Hark's two tabs: what is connected, and what could be. Chosen once both lists are in. */
+  const [tab, setTab] = useState<ConnectionsTab | null>(null);
   const [name, setName] = useState("");
   const [where, setWhere] = useState("");
   const [key, setKey] = useState("");
@@ -98,6 +136,21 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
       .then(setAll, (e: unknown) => setError(`Couldn't load your connectors: ${reasonOf(e)}`));
   }, [client]);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (!client.connections || !onOpenAccounts) return setAccounts([]);
+    client.connections().then(setAccounts, () => setAccounts([])); // the rows are extras
+  }, [client, onOpenAccounts]);
+  useEffect(() => {
+    // A list that could not be read still lets the user pick a tab (its error is shown).
+    if (tab === null && accounts !== null && (all !== null || error !== null))
+      setTab(firstTab(all ?? [], accounts));
+  }, [tab, all, accounts, error]);
+  const connectedAccount = (provider: string) =>
+    accounts?.find((a) => a.provider === provider && a.connected) ?? null;
+  const accountRows = (connected: boolean) =>
+    onOpenAccounts
+      ? ACCOUNT_ROWS.filter((r) => (connectedAccount(r.provider) !== null) === connected)
+      : [];
 
   const act = async (work: () => Promise<string | null>) => {
     setBusy(true);
@@ -164,6 +217,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
       setWhere("");
       setKeyGoes("");
       load();
+      setTab("connected"); // where the new one now shows
       return `Added ${added.label}: ${toolsWord(added.tools.length)}. Anything that changes something asks you first.`;
     });
   const cancel = () => {
@@ -191,7 +245,43 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           <code>{link}</code>
         </p>
       )}
-      {all?.length ? (
+      <fieldset className="modes connection-tabs" aria-label="Show">
+        <button
+          type="button"
+          aria-pressed={tab === "connected"}
+          onClick={() => setTab("connected")}
+        >
+          Connected
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === "suggested"}
+          onClick={() => setTab("suggested")}
+        >
+          Suggested
+        </button>
+      </fieldset>
+      {tab === null && !error && <p className="muted">Loading connections…</p>}
+      {tab === "connected" && accountRows(true).length > 0 && (
+        <ul className="connector-list" aria-label="Connected accounts">
+          {accountRows(true).map((r) => (
+            <li key={r.provider} className="popular-connector">
+              <span>
+                <strong>{r.label}</strong>{" "}
+                <span className="muted">· {connectedAccount(r.provider)?.label ?? r.what}</span>
+              </span>
+              <button
+                type="button"
+                aria-label={`Manage ${r.label} in Accounts`}
+                onClick={onOpenAccounts}
+              >
+                Manage
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {tab === "connected" && all?.length ? (
         <ul className="connector-list">
           {all.map((c) => (
             <li key={c.name}>
@@ -258,6 +348,14 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           ))}
         </ul>
       ) : null}
+      {tab === "connected" && all?.length === 0 && accountRows(true).length === 0 && (
+        <p className="muted">
+          Nothing is connected yet.{" "}
+          <button type="button" className="link" onClick={() => setTab("suggested")}>
+            See suggestions
+          </button>
+        </p>
+      )}
       {preview ? (
         <section className="connector-preview" aria-label="New connector">
           <p>{offerWords(preview)}</p>
@@ -278,77 +376,98 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           </div>
         </section>
       ) : (
-        <>
-          {POPULAR.some((p) => !added(p)) && (
-            <ul className="connector-list popular" aria-label="Popular connectors">
-              {POPULAR.filter((p) => !added(p)).map((p) => (
-                <li key={p.name} className="popular-connector">
-                  <span>
-                    <strong>{p.label}</strong> <span className="muted">· {p.what}</span>
-                  </span>
-                  <button
-                    type="button"
-                    className="pill-step needs"
-                    aria-label={`Connect ${p.label}`}
-                    disabled={busy}
-                    onClick={() => connectPopular(p)}
-                  >
-                    Connect
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <form onSubmit={check}>
-            <input
-              aria-label="Connector name"
-              placeholder="name, e.g. notion"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={busy}
-            />
-            <input
-              aria-label="Address or command"
-              placeholder="https://… or a command, e.g. npx -y some-mcp-server"
-              value={where}
-              onChange={(e) => setWhere(e.target.value)}
-              disabled={busy}
-            />
-            <label>
-              <input
-                type="checkbox"
-                checked={signIn}
-                onChange={(e) => setSignIn(e.target.checked)}
-                disabled={busy || !/^https?:\/\//.test(where.trim())}
-              />{" "}
-              Sign in to it instead of using a key
-            </label>
-            {!signIn && (
-              <>
-                <input
-                  type="password"
-                  aria-label="Key (optional)"
-                  placeholder="key, if it needs one (optional)"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={key}
-                  onChange={(e) => setKey(e.target.value)}
-                  disabled={busy}
-                />
-                <input
-                  aria-label="Where the key goes (optional)"
-                  placeholder="header or variable for the key (optional)"
-                  value={keyGoes}
-                  onChange={(e) => setKeyGoes(e.target.value)}
-                  disabled={busy}
-                />
-              </>
+        tab === "suggested" && (
+          <>
+            {accountRows(false).length > 0 && (
+              <ul className="connector-list popular" aria-label="Accounts">
+                {accountRows(false).map((r) => (
+                  <li key={r.provider} className="popular-connector">
+                    <span>
+                      <strong>{r.label}</strong> <span className="muted">· {r.what}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="pill-step needs"
+                      aria-label={`Set up ${r.label} in Accounts`}
+                      onClick={onOpenAccounts}
+                    >
+                      Set up
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
-            <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
-              {signIn ? "Sign in" : "Check"}
-            </button>
-          </form>
-        </>
+            {POPULAR.some((p) => !added(p)) && (
+              <ul className="connector-list popular" aria-label="Popular connectors">
+                {POPULAR.filter((p) => !added(p)).map((p) => (
+                  <li key={p.name} className="popular-connector">
+                    <span>
+                      <strong>{p.label}</strong> <span className="muted">· {p.what}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="pill-step needs"
+                      aria-label={`Connect ${p.label}`}
+                      disabled={busy}
+                      onClick={() => connectPopular(p)}
+                    >
+                      Connect
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form onSubmit={check}>
+              <input
+                aria-label="Connector name"
+                placeholder="name, e.g. notion"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={busy}
+              />
+              <input
+                aria-label="Address or command"
+                placeholder="https://… or a command, e.g. npx -y some-mcp-server"
+                value={where}
+                onChange={(e) => setWhere(e.target.value)}
+                disabled={busy}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={signIn}
+                  onChange={(e) => setSignIn(e.target.checked)}
+                  disabled={busy || !/^https?:\/\//.test(where.trim())}
+                />{" "}
+                Sign in to it instead of using a key
+              </label>
+              {!signIn && (
+                <>
+                  <input
+                    type="password"
+                    aria-label="Key (optional)"
+                    placeholder="key, if it needs one (optional)"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                    disabled={busy}
+                  />
+                  <input
+                    aria-label="Where the key goes (optional)"
+                    placeholder="header or variable for the key (optional)"
+                    value={keyGoes}
+                    onChange={(e) => setKeyGoes(e.target.value)}
+                    disabled={busy}
+                  />
+                </>
+              )}
+              <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
+                {signIn ? "Sign in" : "Check"}
+              </button>
+            </form>
+          </>
+        )
       )}
     </section>
   );
