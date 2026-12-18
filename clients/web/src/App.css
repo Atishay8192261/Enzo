@@ -1929,7 +1929,7 @@ button.danger,
   margin-top: 16px;
 }
 
-/* Accounts > Signed-in browsers (Hark gap 13). */
+/* Accounts > Signed-in browsers (gap 13). */
 .signed-in .browser-item {
   flex-wrap: wrap;
   padding: 8px;

@@ -29,7 +29,7 @@ function signedInOn(iso: string): string {
 }
 
 /**
- * Accounts > Signed-in browsers (Hark gap 13): every browser signed in to the web app, so a lost
+ * Accounts > Signed-in browsers (gap 13): every browser signed in to the web app, so a lost
  * or unknown one can be signed out. Each sign-out asks first, because it can't be undone from here.
  */
 export function SignedIn({

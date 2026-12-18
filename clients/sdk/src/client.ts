@@ -180,7 +180,7 @@ export interface BriefNow {
   text: string;
 }
 
-/** A browser signed in to the web app (Hark gap 13). Names come from a short fixed list, never
+/** A browser signed in to the web app (gap 13). Names come from a short fixed list, never
  * the raw user agent, and there is no address. */
 export interface WebSession {
   id: string;

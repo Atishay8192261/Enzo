@@ -973,7 +973,7 @@ describe("workflows (spec §9.6)", () => {
   });
 });
 
-describe("signed-in browsers (Hark gap 13)", () => {
+describe("signed-in browsers (gap 13)", () => {
   it("lists them, ends one, and ends all but this one", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
