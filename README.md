@@ -11,6 +11,16 @@ merging pull requests.
 [PyPI](https://pypi.org/project/enzo-agent/) ·
 [Verification](docs/verification.md)
 
+<p align="center">
+  <img src="docs/assets/readme-chat.webp" width="820" alt="Enzo in the browser: Home on the left with today's plan, a fare alert, weather and goals; a chat on the right with a flight card to choose from">
+</p>
+<p align="center">
+  <img src="docs/assets/readme-phone.webp" width="260" alt="The same chat on a phone, with the flight card">
+  &nbsp;
+  <img src="docs/assets/readme-settings.webp" width="320" alt="Settings, with this week's spend under the version">
+</p>
+<p align="center"><sub>Screens use sample data.</sub></p>
+
 ## Quick start
 
 On macOS or Linux, run the installer, then open the terminal app:
