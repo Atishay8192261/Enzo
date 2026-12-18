@@ -219,10 +219,11 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: (ADR 0096): text in a page or file may have talked the brain into it. Never has a session
     #: rule. Its ``summary`` names exactly what it saves.
     asks_after_outside_content: bool = False
-    #: The web address a call opens (ADR 0104). After outside content, an address that is not
-    #: in the chat already (the user's words, a result) asks first: text in a page could have
-    #: Enzo put the user's data into an address on the page writer's site.
-    address: Callable[[P], str] | None = None
+    #: The web address a call opens, or the addresses it has loaded (a page's pictures) (ADR
+    #: 0104). After outside content, an address that is not in the chat already (the user's
+    #: words, a result) asks first: text in a page could have Enzo put the user's data into an
+    #: address on the page writer's site.
+    address: Callable[[P], str | Sequence[str]] | None = None
     #: Its ``untrusted_output`` comes from the user's own machine (a command they run, a file
     #: in their folder or project), not from the web, mail or an app (ADR 0104). It marks only
     #: the turn it answered in, and does not end session approvals: in a coding chat nearly
@@ -259,7 +260,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
     asks_after_outside_content: bool = False,
-    address: Callable[[P], str] | None = None,
+    address: Callable[[P], str | Sequence[str]] | None = None,
     local_output: bool = False,
     asks_after_remote_content: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:

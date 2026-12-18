@@ -2,7 +2,7 @@ import type { LoginsClient } from "@enzo/chat";
 import type { LoginMethod, LoginVault } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Logins } from "./Logins.tsx";
+import { Logins, siteName } from "./Logins.tsx";
 
 afterEach(cleanup);
 
@@ -38,6 +38,11 @@ function fake(start: LoginVault) {
 }
 
 describe("the Logins panel (ADR 0093)", () => {
+  it("names a site the way people say it", () => {
+    expect(siteName("https://www.figma.com/login")).toBe("figma.com");
+    expect(siteName("not a url")).toBe("not a url");
+  });
+
   it("sets up the vault with a passphrase and clears the box after sending it", async () => {
     const client = fake({ set_up: false, unlocked: false, logins: [] });
     render(<Logins client={client} />);
@@ -53,7 +58,7 @@ describe("the Logins panel (ADR 0093)", () => {
   it("lists logins while locked, unlocks, refuses a wrong passphrase, and locks again", async () => {
     const client = fake({ set_up: true, unlocked: false, logins: [ADA] });
     render(<Logins client={client} />);
-    await screen.findByText(/ada on https:\/\/example.com/);
+    await screen.findByRole("button", { name: "Delete ada on https://example.com" });
     expect(screen.queryByRole("button", { name: "Save login" })).toBeNull();
     const box = screen.getByLabelText("Vault passphrase");
     fireEvent.change(box, { target: { value: `wrong-${"w".repeat(10)}` } });
@@ -77,7 +82,7 @@ describe("the Logins panel (ADR 0093)", () => {
     expect((pw as HTMLInputElement).type).toBe("password");
     fireEvent.change(pw, { target: { value: ADA_WORD } });
     fireEvent.click(screen.getByRole("button", { name: "Save login" }));
-    await screen.findByText(/bob on https:\/\/bank.example/);
+    await screen.findByText("bank.example");
     expect(client.loginAdd).toHaveBeenCalledWith(
       "https://bank.example",
       "bob",
@@ -93,10 +98,25 @@ describe("the Logins panel (ADR 0093)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
     await screen.findByLabelText("Vault passphrase");
     const list = screen.getByRole("list", { name: "Saved logins" });
+    expect(within(list).getByText("example.com")).toBeTruthy();
+    expect(within(list).getByText("ada · Password")).toBeTruthy();
     fireEvent.click(
       within(list).getByRole("button", { name: "Delete ada on https://example.com" }),
     );
-    await waitFor(() => expect(screen.queryByText(/ada on https/)).toBeNull());
+    // It asks first: Keep leaves the login, Delete removes it.
+    const ask = within(list).getByRole("group", { name: "Delete the login for example.com?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep" }));
+    expect(client.loginDelete).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete ada on https://example.com" }),
+    );
+    fireEvent.click(
+      within(
+        within(list).getByRole("group", { name: "Delete the login for example.com?" }),
+      ).getByRole("button", { name: "Delete" }),
+    );
+    await waitFor(() => expect(within(list).queryByText("example.com")).toBeNull());
+    expect(within(list).getByText("bank.example")).toBeTruthy();
     expect(client.loginDelete).toHaveBeenCalledWith("l1");
   });
 
@@ -112,7 +132,8 @@ describe("the Logins panel (ADR 0093)", () => {
       target: { value: "ada@gmail.com" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save login" }));
-    await screen.findByText(/ada@gmail.com on https:\/\/figma.com \(Google\)/);
+    const row = (await screen.findByText("figma.com")).closest("li") as HTMLElement;
+    expect(within(row).getByText("ada@gmail.com · Google")).toBeTruthy();
     expect(client.loginAdd).toHaveBeenCalledWith(
       "https://figma.com",
       "ada@gmail.com",

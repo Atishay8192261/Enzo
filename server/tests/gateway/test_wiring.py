@@ -402,6 +402,7 @@ async def test_the_app_registers_the_core_tools(
         "browser_type",
         "computer_type",
         "run_in_project",
+        "create_web_page",  # its pictures load from the web as it opens (ADR 0104)
         "save_reply_draft",  # a draft sits in the user's Gmail (ADR 0082)
     ]
     assert fenced == [

@@ -161,10 +161,12 @@ def test_a_backup_comes_back_whole_on_an_empty_enzo(
     assert made.path.stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "backups").stat().st_mode & 0o777 == 0o700
     assert made.words()[-1] == backup.ACCOUNTS_NOTE
+    assert not any("Notes folders" in line for line in made.words())  # none granted: not said
 
     wipe(folders, database)
     assert chats(database) == []
     done = backup.restore(made.path, database, folders, ports=[])
+    assert not any("Notes folders" in line for line in done.words())
 
     assert chats(database) == ["Trip to Lisbon"]
     assert counts(database) == made.counts
@@ -250,8 +252,18 @@ def test_backups_and_deploy_archives_leave_local_note_folders_behind(
         assert f"TABLE DATA public {table} " not in entries
 
     made = backup.make(database, folders, to=tmp_path / "backups")
+    told = (
+        "Notes folders are not in a backup: add the 1 folder again after a restore"
+        " if you want Enzo to search it (enzo notes add FOLDER)."
+    )
+    assert made.words()[-2:] == [told, backup.ACCOUNTS_NOTE]  # said, so it is not a surprise
     wipe(folders, database)
-    backup.restore(made.path, database, folders, ports=[])
+    done = backup.restore(made.path, database, folders, ports=[])
+    assert done.notes == 1
+    assert (
+        "Notes folders are not in a backup: add the 1 folder again"
+        " if you want Enzo to search it (enzo notes add FOLDER)." in done.words()
+    )
     asyncio.run(check_restored())
 
 

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 from enzo import cli
@@ -28,6 +29,7 @@ class Http:
     def __init__(self, folders: list[dict[str, object]]) -> None:
         self.folders = folders
         self.deleted: list[str] = []
+        self.posted: list[str] = []
 
     def get(self, path: str) -> Reply:
         assert path == "/note-folders"
@@ -36,6 +38,11 @@ class Http:
     def delete(self, path: str) -> Reply:
         self.deleted.append(path)
         return Reply(None)
+
+    def post(self, path: str, json: dict[str, str]) -> Reply:
+        assert path == "/note-folders"
+        self.posted.append(json["folder"])
+        return Reply({"id": 7, "folder": json["folder"]})
 
 
 @pytest.fixture
@@ -87,3 +94,54 @@ def test_remove_of_an_unknown_folder_says_so_and_deletes_nothing(
     assert cli.main(["notes", "remove", given]) == 1
     assert http.deleted == []
     assert capsys.readouterr().err == f"✗ No notes folder {given}. See them with: enzo notes\n"
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"), [(".", "{here}"), ("sub/..", "{here}"), ("~/Notes", "~/Notes")]
+)
+def test_add_sends_a_relative_folder_as_this_shells_full_path(
+    http: Http, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str, sent: str
+) -> None:
+    """The gateway runs elsewhere, so `.` must mean the folder the user typed it in."""
+    monkeypatch.setattr("enzo.cli._deployment", lambda *_a, **_k: None)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["notes", "add", given]) == 0
+    assert http.posted == [sent.format(here=tmp_path.resolve())]
+
+
+def test_add_on_an_always_on_enzo_sends_the_folder_as_typed(
+    http: Http, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There, a folder of this computer means nothing: the gateway's own check answers."""
+    monkeypatch.setattr("enzo.cli._deployment", lambda *_a, **_k: SimpleNamespace())
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["notes", "add", "."]) == 0
+    assert http.posted == ["."]
+
+
+@pytest.mark.parametrize("action", ["add", "remove"])
+@pytest.mark.parametrize("given", ["", "  "])
+def test_an_empty_folder_is_refused_before_starting_enzo(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], action: str, given: str
+) -> None:
+    def never(*_a: object, **_k: object) -> None:
+        raise AssertionError("Enzo started for nothing")
+
+    monkeypatch.setattr("enzo.cli._gateway", never)
+    assert cli.main(["notes", action, given]) == 1
+    assert capsys.readouterr().err == f"✗ Name a folder: enzo notes {action} FOLDER\n"
+
+
+def test_a_validation_error_is_said_in_words(
+    http: Http, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    detail = [{"type": "string_too_long", "loc": ["body", "folder"], "msg": "too long"}]
+    response = httpx2.Response(422, json={"detail": detail}, request=httpx2.Request("POST", "/"))
+
+    def refuse(path: str, json: dict[str, str]) -> Reply:
+        raise httpx2.HTTPStatusError("422", request=response.request, response=response)
+
+    monkeypatch.setattr("enzo.cli._deployment", lambda *_a, **_k: None)
+    monkeypatch.setattr(http, "post", refuse)
+    assert cli.main(["notes", "add", "~/Notes"]) == 1
+    assert capsys.readouterr().err == "✗ Enzo could not update notes folders.\n"

@@ -594,7 +594,9 @@ async def _ask_for(
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
     if addressed and tool.address is not None:
-        made_up = registry.new_address(tool.address(args), history)
+        found = tool.address(args)
+        addresses = (found,) if isinstance(found, str) else found
+        made_up = any(registry.new_address(a, history) for a in addresses)
         ask = ask or made_up
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
