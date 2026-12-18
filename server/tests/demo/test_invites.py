@@ -1,7 +1,9 @@
 """Invites to the hosted demo and each visitor's own folders (ADR 0103)."""
 
+import json
 import shutil
 import stat
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -106,3 +108,50 @@ def test_a_visitor_gets_few_small_helpers(tmp_path: Path) -> None:
     env = invites.environment(tmp_path, invites.create(tmp_path, "ada"), {})
     assert int(env["ENZO_HELPERS_MAX"]) <= 2
     assert int(env["ENZO_HELPER_TOKENS"]) <= 200_000
+
+
+def _set_expires(root: Path, name: str, when: str | None) -> None:
+    records = json.loads((root / invites.INVITES).read_text(encoding="utf-8"))
+    for record in records:
+        if record["name"] == name:
+            if when is None:
+                record.pop("expires")
+            else:
+                record["expires"] = when
+    (root / invites.INVITES).write_text(json.dumps(records), encoding="utf-8")
+
+
+def test_an_invite_link_stops_working_when_it_expires(tmp_path: Path) -> None:
+    ada = invites.create(tmp_path, "ada")
+    made = datetime.fromisoformat(ada.created)
+    assert datetime.fromisoformat(ada.expires) - made == timedelta(days=invites.DAYS)
+    assert invites.find(tmp_path, ada.token) == ada
+    _set_expires(tmp_path, "ada", (datetime.now(UTC) - timedelta(seconds=1)).isoformat())
+    assert invites.find(tmp_path, ada.token) is None
+    assert "ada" in invites.load(tmp_path)  # the invite and its folders stay
+    renewed = invites.renew(tmp_path, "ada")
+    assert renewed.token == ada.token  # same link
+    assert invites.find(tmp_path, ada.token) == renewed
+    with pytest.raises(invites.InviteError, match="No invite called linus"):
+        invites.renew(tmp_path, "linus")
+
+
+def test_an_invite_from_before_end_dates_ends_after_the_usual_days(tmp_path: Path) -> None:
+    ada = invites.create(tmp_path, "ada")
+    _set_expires(tmp_path, "ada", None)
+    assert invites.load(tmp_path)["ada"].expires == ada.expires
+    old = (datetime.now(UTC) - timedelta(days=invites.DAYS + 1)).isoformat()
+    records = json.loads((tmp_path / invites.INVITES).read_text(encoding="utf-8"))
+    records[0]["created"] = old
+    (tmp_path / invites.INVITES).write_text(json.dumps(records), encoding="utf-8")
+    assert invites.find(tmp_path, ada.token) is None
+
+
+@pytest.mark.parametrize("when", ["", "not a date"])
+def test_an_invite_with_no_readable_end_date_opens_nothing(tmp_path: Path, when: str) -> None:
+    ada = invites.create(tmp_path, "ada")
+    records = json.loads((tmp_path / invites.INVITES).read_text(encoding="utf-8"))
+    records[0]["expires"] = when
+    records[0]["created"] = "garbled"
+    (tmp_path / invites.INVITES).write_text(json.dumps(records), encoding="utf-8")
+    assert invites.find(tmp_path, ada.token) is None

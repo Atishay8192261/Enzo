@@ -236,13 +236,14 @@ class Visitors:
         log.info("demo.stop", extra={"visitor": name})
 
     async def sweep(self) -> None:
-        """Stop the Enzo of each invite taken away, then delete its folders; stop visitors who
-        left a while ago; note whose folders are full."""
+        """Stop the Enzo of each invite taken away, then delete its folders; stop the Enzo of
+        each expired invite (its folders stay); stop visitors who left a while ago; note whose
+        folders are full."""
         if not invites.exists(self._root):
             log.warning("demo.no_invites_file")  # a mistake, not "delete everyone"
             return
         kept = invites.load(self._root)
-        for name in [n for n in self._running if n not in kept]:
+        for name in [n for n in self._running if n not in kept or kept[n].expired()]:
             await self.stop(name)
         now = self._clock()
         for name in self._alive():

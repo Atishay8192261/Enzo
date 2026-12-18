@@ -9,8 +9,8 @@ starts, stops and deletes visitors' Enzos; ``enzo demo revoke`` only removes the
 import json
 import re
 import secrets
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from enzo import gateway_token
@@ -28,6 +28,9 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{32}")
 #: A visitor's helpers: fewer at once and fewer tokens each than on a user's own Enzo, so one
 #: visitor cannot spend the demo's model budget for everyone.
 HELPERS_MAX = "2"
+#: How long an invite link works. After that the link and its cookie open nothing and the
+#: visitor's Enzo stops; their folders stay until ``enzo demo revoke`` (``renew`` reopens it).
+DAYS = 14
 HELPER_TOKENS = "200000"
 #: Kept from the demo machine's environment for every visitor's Enzo: the model keys and what
 #: a process needs to run. Nothing else (no ENZO_* setting, no token) reaches a visitor's Enzo.
@@ -55,15 +58,38 @@ class Invite:
     token: str
     port: int
     created: str
+    expires: str = ""
+
+    def expired(self, now: datetime | None = None) -> bool:
+        """The link no longer works. An invite with no end date (or a broken one) is expired:
+        a link that works for ever is the mistake to avoid."""
+        try:
+            ends = datetime.fromisoformat(self.expires)
+        except ValueError:
+            return True
+        return (now or datetime.now(UTC)) >= ends
+
+
+def _ends(start: datetime) -> str:
+    return (start + timedelta(days=DAYS)).isoformat()
 
 
 def load(root: Path) -> dict[str, Invite]:
-    """The invites, by name (none when the file is missing)."""
+    """The invites, by name (none when the file is missing). An invite made before invites
+    had an end date ends ``DAYS`` after it was made."""
     try:
         raw = json.loads((root / INVITES).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    return {i["name"]: Invite(**i) for i in raw}
+    found = {}
+    for record in raw:
+        if not record.get("expires"):
+            try:
+                record["expires"] = _ends(datetime.fromisoformat(record["created"]))
+            except ValueError:
+                record["expires"] = ""
+        found[record["name"]] = Invite(**record)
+    return found
 
 
 def exists(root: Path) -> bool:
@@ -73,13 +99,14 @@ def exists(root: Path) -> bool:
 
 
 def find(root: Path, token: str | None) -> Invite | None:
-    """The invite whose link carries ``token``."""
+    """The invite whose link carries ``token``, while it has not expired."""
     if not token or not TOKEN.fullmatch(token):
         return None
     given = token.encode()
-    return next(
+    found = next(
         (i for i in load(root).values() if secrets.compare_digest(i.token.encode(), given)), None
     )
+    return None if found is None or found.expired() else found
 
 
 def _save(root: Path, invites: dict[str, Invite]) -> None:
@@ -112,7 +139,8 @@ def create(root: Path, name: str) -> Invite:
         raise InviteError(msg)
     used = {i.port for i in invites.values()}
     port = next(p for p in range(FIRST_PORT, FIRST_PORT + 1000) if p not in used)
-    invite = Invite(name, secrets.token_urlsafe(24), port, datetime.now(UTC).isoformat())
+    now = datetime.now(UTC)
+    invite = Invite(name, secrets.token_urlsafe(24), port, now.isoformat(), _ends(now))
     # The record first: the front door deletes visitor folders that have no invite.
     _save(root, {**invites, name: invite})
     config = private_dir(home / "config")
@@ -132,6 +160,17 @@ def remove(root: Path, name: str) -> None:
         msg = f"No invite called {name}"
         raise InviteError(msg)
     _save(root, invites)
+
+
+def renew(root: Path, name: str) -> Invite:
+    """Make the invite's link work for another ``DAYS`` days from now (same link)."""
+    invites = load(root)
+    if (invite := invites.get(name)) is None:
+        msg = f"No invite called {name}"
+        raise InviteError(msg)
+    renewed = replace(invite, expires=_ends(datetime.now(UTC)))
+    _save(root, {**invites, name: renewed})
+    return renewed
 
 
 def token_of(root: Path, name: str) -> str:

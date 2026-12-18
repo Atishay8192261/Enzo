@@ -66,9 +66,13 @@ loginctl enable-linger "$USER"                       # keeps it on after you log
 ```bash
 export ENZO_DEMO_URL=https://demo.tail1234.ts.net
 enzo demo invite jane-acme      # prints Jane's link: send it to her
-enzo demo list                  # every invite and its link
+enzo demo list                  # every invite, its link and when it ends
+enzo demo renew jane-acme       # her link works for another 14 days (same link)
 enzo demo revoke jane-acme      # her link stops working; her Enzo and its data are deleted
 ```
+
+An invite link works for 14 days. After that the link and her browser's cookie open nothing and her Enzo stops,
+but her chats stay until you revoke the invite; `enzo demo renew` opens it again.
 
 Names are lowercase letters, digits and dashes. The link signs the browser in for 30 days. Her Enzo starts the
 first time she opens it (a few seconds), stops after 30 minutes away and starts again on her next visit, and keeps

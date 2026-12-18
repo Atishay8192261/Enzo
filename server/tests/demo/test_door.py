@@ -1,7 +1,9 @@
 """The hosted demo's front door (ADR 0103): an invite reaches its own Enzo, nothing else does."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -300,6 +302,21 @@ async def test_a_visitor_who_left_has_their_enzo_stopped(
     await visitors.sweep()
     assert visitors._alive() == []
     assert invites.folder(tmp_path, "ada").exists()  # their chats stay for the next visit
+
+
+async def test_an_expired_invite_has_its_enzo_stopped_and_its_folders_kept(
+    tmp_path: Path, started: list[str]
+) -> None:
+    ada = invites.create(tmp_path, "ada")
+    visitors = Visitors(tmp_path, {}, healthy())
+    await visitors.ready(ada)
+    assert visitors._alive() == ["ada"]
+    records = json.loads((tmp_path / invites.INVITES).read_text(encoding="utf-8"))
+    records[0]["expires"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    (tmp_path / invites.INVITES).write_text(json.dumps(records), encoding="utf-8")
+    await visitors.sweep()
+    assert visitors._alive() == []
+    assert invites.folder(tmp_path, "ada").exists()
 
 
 async def test_a_missing_invites_file_deletes_no_one(tmp_path: Path) -> None:
