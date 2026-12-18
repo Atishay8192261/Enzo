@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     #: Tokens (in + out) one helper may use before it stops (#92): a long task on an API key
     #: costs real money. 0: no limit.
     helper_tokens: int = Field(default=1_000_000, ge=0, le=50_000_000)
+    #: One visitor's Enzo in the hosted demo (ADR 0103): tools and routes that reach past Enzo's
+    #: own folders are left out. Set by ``enzo demo serve``, never by hand.
+    demo: bool = False
     #: Host names the gateway answers to (DNS-rebinding defence). Local only unless changed.
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]", "::1")
 
