@@ -480,6 +480,9 @@ export interface ChatState {
   working: number; // steps running right now
   /** The gateway answers. False while it can't be reached; clients keep checking (#44). */
   online: boolean;
+  /** Offline because the gateway answered but refused this app's token (401), so waiting
+   * will not help: the app has to start again with the right token. */
+  refused: boolean;
   approvals: PendingApproval[];
   lastCost: number | null | undefined; // undefined: no turn yet; null: unknown
   /** The last reply was paid by the user's ChatGPT plan (shown instead of a price). */
@@ -526,6 +529,7 @@ export const initialState: ChatState = {
   draft: "",
   working: 0,
   online: true,
+  refused: false,
   approvals: [],
   lastCost: undefined,
   lastPlan: false,
@@ -558,7 +562,7 @@ export type ChatAction =
       pinned?: boolean;
       context?: ContextUse | null;
     }
-  | { type: "offline"; error: string }
+  | { type: "offline"; error: string; refused?: boolean }
   /** A fresh chat was created by its first message. */
   | { type: "created"; conversationId: string }
   | { type: "renamed"; title: string }
@@ -703,6 +707,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         draft: "",
         working: 0,
         online: true,
+        refused: false,
         approvals: action.approvals ?? [],
         lastCost: undefined,
         lastPlan: false,
@@ -729,6 +734,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         ...state,
         status: "offline",
         online: false,
+        refused: action.refused ?? false,
         error: action.error,
         draft: "",
         working: 0,

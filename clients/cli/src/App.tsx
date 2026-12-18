@@ -1690,12 +1690,20 @@ export function App({
   // (the chat would flash first).
   const covered = setupOpen !== null || (!setupKnown && !offline);
   const host = gatewayUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-  const banner = offline ? (
+  // A refused token is not an outage: waiting won't fix it, so say what will.
+  const banner = !offline ? null : state.refused ? (
+    <box flexDirection="column" paddingLeft={3} paddingTop={1} flexShrink={0}>
+      <text fg={COLOR.error}>Enzo at {host} answered but refused this app's token.</text>
+      <text fg={COLOR.dim}>
+        Quit (ctrl+d) and start it with enzo, which passes the right token.
+      </text>
+    </box>
+  ) : (
     <box flexDirection="column" paddingLeft={3} paddingTop={1} flexShrink={0}>
       <text fg={COLOR.error}>Can't reach Enzo at {host}. Retrying every few seconds…</text>
       <text fg={COLOR.dim}>If it stays down, quit (ctrl+d) and run enzo again.</text>
     </box>
-  ) : null;
+  );
 
   const history = state.items.filter((i) => i.role === "user").map((i) => i.text);
   const busy = state.status === "streaming";
