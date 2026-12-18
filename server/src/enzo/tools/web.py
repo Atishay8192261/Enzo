@@ -11,6 +11,7 @@ Both return outside content, fenced as untrusted data (§12.4).
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import re
 import socket
@@ -25,6 +26,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 from urllib3.exceptions import DependencyWarning
 
+from enzo.tools.pinned import REFUSED, allow_private
 from enzo.tools.registry import Outgoing, Tool, plain_words, tool
 
 with warnings.catch_warnings():
@@ -254,11 +256,19 @@ async def fetch_body(
     url = start
     for _ in range(MAX_REDIRECTS + 1):
         if private_ok is None or not private_ok(url):
-            await check_public(url)  # every hop: a redirect must not lead inside the network
+            # Every hop: a redirect must not lead inside the network. The client made by
+            # ``public_client`` checks again at connect time, so a name cannot change its answer.
+            await check_public(url)
         request = http.build_request("GET", url, headers={"User-Agent": USER_AGENT})
+        allowed = private_ok is not None and private_ok(url)
+        host = urlsplit(url).hostname or ""
         try:
-            response = await http.send(request, stream=True)
+            with allow_private(host) if allowed else contextlib.nullcontext():
+                response = await http.send(request, stream=True)
         except httpx2.HTTPError as exc:
+            if REFUSED in str(exc):  # the name changed its answer after the check (M2)
+                msg = f"{host} {REFUSED} when Enzo connected; Enzo does not read those"
+                raise WebToolError(msg) from exc
             reason = type(exc).__name__
             msg = f"could not fetch {url} ({reason}); this fetch failed, the site may be fine"
             raise WebToolError(msg) from exc

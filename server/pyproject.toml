@@ -27,6 +27,10 @@ dependencies = [
     "cssselect>=1.6.0",
     "fastapi>=0.163.1",
     "fpdf2>=2.9.0",
+    # Enzo's own HTTP client (it came only through anthropic and openai before); httpcore2 for
+    # the pinned connects of outside pages (enzo.tools.pinned).
+    "httpcore2>=2.16.2",
+    "httpx2>=2.16.2",
     "jeepney>=0.9.0 ; sys_platform == 'linux'",
     "jsonschema>=4.26.0",
     "keyring>=25.7.0",
