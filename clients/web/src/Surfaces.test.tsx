@@ -58,7 +58,7 @@ import type { PreviewClient } from "./PanelPreview.tsx";
 import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
 import { RunningNow } from "./Running.tsx";
-import { clockLines } from "./Shell.tsx";
+import { clockLines, toNextMinute } from "./Shell.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
 import { CHATS_MOST, CHATS_PAGE, chatName, SEARCH_MOST, since } from "./Workbench.tsx";
@@ -2617,6 +2617,8 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
   it("writes the clock as day, date and time, on three lines", () => {
     expect(clockLines(new Date(2026, 11, 17, 21, 51))).toEqual(["Thu", "17 Dec", "21:51"]);
     expect(clockLines(new Date(2026, 11, 3, 7, 5))).toEqual(["Thu", "3 Dec", "07:05"]);
+    expect(toNextMinute(new Date(2026, 11, 3, 7, 5, 59, 500))).toBe(500);
+    expect(toNextMinute(new Date(2026, 11, 3, 7, 5, 0, 0))).toBe(60_000);
   });
 
   it("lists the projects but not the main chat, and opens one with ≡ back to the list", async () => {
