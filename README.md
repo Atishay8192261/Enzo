@@ -74,7 +74,7 @@ jobs, and approvals. Terminal and web clients share the same TypeScript SDK.
 
 Enzo is in active development. Releases are available now, with laptop and real-model acceptance
 tracked in the [verification report](docs/verification.md) and
-[laptop checklist](https://github.com/Atishay8192261/Enzo/issues/72).
+[release checklist](https://github.com/Atishay8192261/Enzo/issues/230).
 
 - [Product specification](docs/spec/ENZO_SPEC.md)
 - [Architecture and stack](docs/adr/0001-stack-and-architecture.md)
