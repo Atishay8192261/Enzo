@@ -7,8 +7,8 @@ import { type ChatActions, ChatRow, SEARCH_MOST, since, useChatSearch } from "./
 function Explainer() {
   return (
     <p className="explainer">
-      <span className="first">projects,</span> are a space for longer work: a trip, a move, a job
-      hunt. Click + to start one.
+      <span className="first">Projects</span> are a space for longer work: a trip, a move, a job
+      hunt. Press + to start one.
     </p>
   );
 }

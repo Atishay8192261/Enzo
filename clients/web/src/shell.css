@@ -251,7 +251,7 @@ section.page {
   color: var(--ink-2);
 }
 .explainer {
-  margin: 8vh 0 0;
+  margin: 8vh 0 24px;
   text-align: center;
   font-size: 32px;
   line-height: 1.2;
@@ -809,6 +809,9 @@ button.row .icon:last-child {
     left: auto;
     right: 16px;
   }
+  .shell.is-wide .conversation {
+    padding-top: 124px;
+  }
 }
 .shell.is-wide > .page {
   grid-column: 2;
@@ -882,4 +885,12 @@ button.row .icon:last-child {
 .shell.is-wide .home-page {
   max-width: 1600px;
   padding: 76px 16px 24px;
+}
+
+/* The narrowest phones: keep the Home, Chat and Projects switch clear of
+   the search button and the avatar. */
+@media (max-width: 359px) {
+  .capsule button {
+    padding: 0 10px;
+  }
 }

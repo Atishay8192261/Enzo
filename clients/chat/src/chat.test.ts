@@ -511,11 +511,32 @@ describe("chat reducer", () => {
         // An older gateway says nothing about the session: the choice shows as not available.
         session: null,
         alwaysAsks: null,
+        login: null,
       },
     ]);
     expect(plain(s.items).at(-1)).toEqual({ role: "notice", text: "Waiting for your approval." });
     s = reduce(s, { type: "approval_decided", id: "appr_1", approved: true });
     expect(s.approvals).toEqual([]);
+  });
+
+  it("reads a one-time sign-in card's site and username hint (Hark gap 2)", () => {
+    const s = reduce(ready, {
+      type: "event",
+      event: {
+        type: "approval_needed",
+        id: "appr_7",
+        tool: "browser_ask_sign_in",
+        summary: "Sign in to example.com",
+        detail: null,
+        privacy: [],
+        arguments: { site: "https://example.com", seen: "e4" },
+        login: { site: "https://example.com", username_hint: "atie@example.com" },
+      },
+    });
+    expect(s.approvals[0]?.login).toEqual({
+      site: "https://example.com",
+      usernameHint: "atie@example.com",
+    });
   });
 
   it("offers approve for this session, or says why it always asks (ADR 0049)", () => {

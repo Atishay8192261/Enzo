@@ -1,7 +1,7 @@
 # ADR 0099 — A live preview of Enzo's browser task, never kept
 
-- **Status:** Accepted (2026-12-17), Claude, for the Hark-inspired workspace (#129,
-  `docs/research/hark/README.md`: "A browser progress preview needs its own design for user access, redaction, and
+- **Status:** Accepted (2026-12-17), Claude, for the Hark-inspired workspace (#129; the research brief,
+  removed from the repository on 2026-12-18, said: "A browser progress preview needs its own design for user access, redaction, and
   lifecycle before implementation").
 - **Spec:** §7.2.4 (live browser task), §10.1 (seeing background work), §11.2 (what is stored), §12.5 (secrets on
   screen), §14 (honest limits). Builds on ADR 0027 (browser use).

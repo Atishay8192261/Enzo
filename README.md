@@ -7,6 +7,7 @@ Enzo keeps your workspace and memory on your machine, and Auto routing picks fro
 you connect. Review and approve actions such as sending email, running project commands, and
 merging pull requests.
 
+[![CI](https://github.com/Atishay8192261/Enzo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Atishay8192261/Enzo/actions/workflows/ci.yml) ·
 [Latest release](https://github.com/Atishay8192261/Enzo/releases/latest) ·
 [PyPI](https://pypi.org/project/enzo-agent/) ·
 [Verification](docs/verification.md)
@@ -73,7 +74,7 @@ jobs, and approvals. Terminal and web clients share the same TypeScript SDK.
 
 Enzo is in active development. Releases are available now, with laptop and real-model acceptance
 tracked in the [verification report](docs/verification.md) and
-[laptop checklist](https://github.com/Atishay8192261/Enzo/issues/72).
+[release checklist](https://github.com/Atishay8192261/Enzo/issues/230).
 
 - [Product specification](docs/spec/ENZO_SPEC.md)
 - [Architecture and stack](docs/adr/0001-stack-and-architecture.md)

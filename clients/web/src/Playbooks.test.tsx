@@ -3,7 +3,7 @@ import type { Playbook, PlaybookText } from "@enzo/sdk";
 import { GatewayError } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Playbooks } from "./Playbooks.tsx";
+import { Playbooks, whenWords } from "./Playbooks.tsx";
 
 afterEach(cleanup);
 
@@ -52,7 +52,7 @@ describe("Playbooks (ADR 0050)", () => {
     const broken = { ...DIGEST, title: null, problem: "it has no steps to check the work" };
     render(<Playbooks client={fake([FIX, broken])} />);
     expect(await screen.findByText("Working on code")).toBeTruthy();
-    expect(screen.getByText("the user wants a bug fixed")).toBeTruthy();
+    expect(screen.getByText("When you want a bug fixed")).toBeTruthy();
     expect(screen.getByText("Not followed: it has no steps to check the work")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open weekly-digest" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
@@ -177,5 +177,14 @@ describe("Playbooks (ADR 0050)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await screen.findByText("Deleted your copy: Enzo follows the built-in one again.");
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit a copy" })).toBeTruthy());
+  });
+  it("words a playbook's trigger for the user, not for the model", () => {
+    expect(whenWords("the user wants a bug fixed in one of their own code projects")).toBe(
+      "When you want a bug fixed in one of your own code projects",
+    );
+    expect(whenWords("the user asks to research something, or types /research")).toBe(
+      "When you ask to research something, or type /research",
+    );
+    expect(whenWords("every Sunday")).toBe("Every Sunday");
   });
 });
