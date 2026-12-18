@@ -257,6 +257,17 @@ def test_enzo_logs_shows_the_last_lines(state: Path, capsys: pytest.CaptureFixtu
     assert json.loads(capsys.readouterr().out) == rows[-1]  # as written, for a bug report
 
 
+@pytest.mark.parametrize("given", ["-3", "many"])
+def test_a_number_of_lines_below_zero_or_not_a_number_is_refused(
+    state: Path, capsys: pytest.CaptureFixture[str], given: str
+) -> None:
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["logs", "-n", given])
+    assert refused.value.code == 2
+    assert f"{given!r} is not a number of lines: use 0 or more" in capsys.readouterr().err
+    assert cli.main(["logs", "-n", "0"]) == 0  # nothing, on purpose
+
+
 def test_doctor_says_where_the_log_is(state: Path) -> None:
     assert cli._check_log() == (
         "·",
