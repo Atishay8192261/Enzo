@@ -269,6 +269,10 @@ class FakeDesktop:
         self.closed = True
 
 
+#: The pid of the fake sign's process.
+SIGN_PID = 4242
+
+
 class FakeSigns:
     """The sign on the screen (#87): ``seen`` lists each change to what the screen shows."""
 
@@ -295,3 +299,6 @@ class FakeSigns:
 
     def close(self) -> None:
         self.seen.append("closed")
+
+    def pids(self) -> frozenset[int]:
+        return frozenset({SIGN_PID})

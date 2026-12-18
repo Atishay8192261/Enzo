@@ -75,8 +75,13 @@
 11. **Where a click lands (#86):** macOS lists the system's own windows with the apps' (the
     Dock keeps a layer over the whole screen at level 20; Notification Center, Control Center).
     Windows of a process that is not an app in the Dock are overlays (`enzo.desktop.mac_windows`,
-    pure and tested with window lists as macOS returns them): clicks and scrolls pass through
-    them (`window_at`), and screenshots ignore an overlay covering the whole screen (smaller ones,
+    pure and tested with window lists as macOS returns them). Clicks and scrolls pass through
+    an overlay only when it is as big as a display (the Dock's layer) or it is Enzo's own sign
+    (`see_through`, `window_at`). Any other overlay at the point (a password prompt, a
+    notification, Spotlight) takes the click itself, so Enzo refuses it: it is no app the task
+    approved. Before, such a click counted as the app's beneath, so an approved click in Notes
+    could press Allow on a system dialog. Not covered: the Dock's icons sit in that full-screen
+    layer, so a click on one still counts as the app beneath. Screenshots ignore an overlay covering the whole screen (smaller ones,
     a banner, stay black). The menu bar belongs to the app in front. Window bounds, AX positions
     and Quartz mouse events are all global points (top left of the main display); a screenshot
     point maps back through the screen's size in points, so the backing scale never enters a
