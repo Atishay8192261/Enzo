@@ -4,6 +4,7 @@ import {
   isDiff,
   type PendingApproval,
   sessionChoice,
+  showExactly,
 } from "@enzo/chat";
 import { COLOR } from "./theme.ts";
 
@@ -39,7 +40,9 @@ export function ApprovalCard({
           ! {line}
         </text>
       ))}
-      <text fg={COLOR.dim}>Exact details: {JSON.stringify(approval.arguments, null, 2)}</text>
+      <text fg={COLOR.dim}>
+        Exact details: {showExactly(JSON.stringify(approval.arguments, null, 2), DETAIL_CHARS)}
+      </text>
       {approval.detail ? <Detail text={approval.detail} /> : null}
       <text>
         <span fg={COLOR.ok}>y</span> + enter approves once · <span fg={COLOR.error}>n</span> + enter
@@ -49,6 +52,9 @@ export function ApprovalCard({
     </box>
   );
 }
+
+/** The most characters of a card's exact details: past them, its start and end show. */
+const DETAIL_CHARS = 1500;
 
 /** The third choice (ADR 0049): `s` approves for this session, or why it is not offered. */
 function SessionLine({ approval }: { approval: PendingApproval }) {

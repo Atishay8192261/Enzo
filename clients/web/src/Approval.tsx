@@ -5,6 +5,7 @@ import {
   isDiff,
   type PendingApproval,
   sessionChoice,
+  showExactly,
 } from "@enzo/chat";
 import type { SessionApproval } from "@enzo/sdk";
 import { useCallback, useEffect, useState } from "react";
@@ -106,7 +107,8 @@ export function ApprovalCard({
         </ul>
       )}
       <p className="label">Exact details</p>
-      <pre>{JSON.stringify(a.arguments, null, 2)}</pre>
+      {/* All of it, with runs of spaces and hidden characters marked (security review L7). */}
+      <pre>{showExactly(JSON.stringify(a.arguments, null, 2), Number.POSITIVE_INFINITY)}</pre>
       {a.detail && (
         <details open className="approval-detail">
           <summary>What it changes</summary>

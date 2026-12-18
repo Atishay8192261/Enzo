@@ -398,9 +398,47 @@ export function sessionChoice(a: PendingApproval): { label: string; enabled: boo
   return { label: `For this session: not available, always asks (${why})`, enabled: false };
 }
 
-/** What the approval card says: the tool's plain description, never a bare tool name (§10.3). */
+/** What the approval card says: the tool's plain description, never a bare tool name (§10.3).
+ * Shown exactly (`showExactly`): blank lines or spaces can't push a command's end out of sight. */
 export function describeApproval(a: PendingApproval): string {
-  return a.summary ?? `Run "${a.tool.replaceAll("_", " ")}"`;
+  return showExactly(a.summary ?? `Run "${a.tool.replaceAll("_", " ")}"`);
+}
+
+/** Characters a terminal or a page draws as nothing, or that reorder the text around them:
+ * control characters (not tab or newline), zero-width and direction marks, line separators. */
+const HIDDEN =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching them is the point
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/** The most characters a card's action shows; longer, its start and its end show, with how
+ * much is between them (the end is where a padded command hides what it really does). */
+export const SHOWN_CHARS = 600;
+
+/**
+ * Text for an approval card that hides nothing (security review L7): a run of blank lines or of
+ * spaces is shown as one mark with its count, a hidden or reordering character as its code, and
+ * a long text as its start and its end. The card's yes covers the exact text; this only keeps
+ * all of it in view.
+ */
+export function showExactly(text: string, max: number = SHOWN_CHARS): string {
+  let shown = text
+    .replace(/\r/g, "␍")
+    .replace(
+      HIDDEN,
+      (c) => `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+    )
+    .replace(
+      /(?:[ \t]*\n){3,}/g,
+      (run) => `\n⟨${(run.match(/\n/g)?.length ?? 1) - 1} blank lines⟩\n`,
+    )
+    .replace(/[ \t]{4,}/g, (run) => ` ⟨${run.length} spaces⟩ `);
+  if (shown.length > max) {
+    const head = Math.floor((max * 2) / 3);
+    const tail = max - head;
+    const between = shown.length - head - tail;
+    shown = `${shown.slice(0, head)} ⟨… ${between} more characters …⟩ ${shown.slice(-tail)}`;
+  }
+  return shown;
 }
 
 export interface ChatState {
