@@ -61,7 +61,7 @@ export function About({ client }: { client: AboutClient }) {
         >
           <textarea
             aria-label="About you"
-            className="playbook-edit"
+            className="playbook-edit prose"
             value={draft}
             maxLength={about.limit}
             onChange={(e) => setDraft(e.target.value)}

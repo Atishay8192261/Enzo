@@ -31,6 +31,11 @@ input {
   font: inherit;
   color: inherit;
 }
+/* Ticks and dots in the app's own ink, not the browser's blue. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--solid);
+}
 a {
   color: var(--ink);
 }
@@ -816,6 +821,7 @@ button.link {
 }
 .settings .buttons {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 /* Playbooks: the file as Enzo reads it, and the user's own edit of it. */
@@ -835,10 +841,10 @@ button.link {
   box-sizing: border-box;
   width: 100%;
   margin: 0 0 8px;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 10px 14px;
+  border-radius: 16px;
   border: 1px solid var(--line);
-  background: var(--glass-strong);
+  background: var(--cell);
   color: var(--ink);
   font:
     12.5px / 1.5 ui-monospace,
@@ -851,6 +857,10 @@ button.link {
 .playbook-edit {
   min-height: 22rem;
   resize: vertical;
+}
+/* Words the user writes (About you, their own persona, a pasted answer): the app's own face. */
+.playbook-edit.prose {
+  font: inherit;
 }
 .playbooks .back {
   margin: 0 0 6px;
