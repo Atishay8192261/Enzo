@@ -33,6 +33,7 @@ from enzo.deploy.move import tool as move_tool
 from enzo.goals.store import Goals
 from enzo.library.store import Library
 from enzo.memory.store import Memory
+from enzo.paths import shown
 from enzo.semantic import Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.store.schema import ChunkRow, NoteFileRow, NoteFolderRow
@@ -567,6 +568,31 @@ def test_a_file_that_is_not_a_backup_is_refused(
     junk.write_bytes(b"not a tar at all")
     with pytest.raises(backup.BackupError, match="not an Enzo backup"):
         backup.restore(junk, database, folders, ports=[])
+
+
+def test_a_missing_file_or_a_folder_is_named_plainly(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    gone = tmp_path / "enzo-typo.tar.gz"
+    with pytest.raises(backup.BackupError) as missing:
+        backup.restore(gone, database, folders, ports=[])
+    assert str(missing.value) == f"There is no file at {shown(gone)}."
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(backup.BackupError) as nothing:
+        backup.restore(empty, database, folders, ports=[])
+    assert str(nothing.value) == f"{shown(empty)} is a folder with no Enzo backup in it."
+    shelf = tmp_path / "backups"
+    first = backup.make(database, folders, to=shelf).path
+    second = backup.make(database, folders, to=shelf).path
+    (shelf / "notes.txt").write_text("not a backup")
+    os.utime(first, (1_000_000_000, 1_000_000_000))
+    os.utime(second, (2_000_000_000, 2_000_000_000))  # by time, not by name ("-2" sorts first)
+    with pytest.raises(backup.BackupError) as folder:
+        backup.restore(shelf, database, folders, ports=[])
+    assert str(folder.value) == (
+        f"{shown(shelf)} is a folder. Name a backup in it: its newest is {shown(second)}."
+    )
 
 
 def test_restore_is_refused_while_enzo_runs(

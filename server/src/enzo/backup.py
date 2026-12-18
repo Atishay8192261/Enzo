@@ -541,8 +541,25 @@ def _prune(folder: Path, keep: int, made: Path) -> list[Path]:
 # --- restoring ---
 
 
+def _in_folder(folder: Path) -> str:
+    """A folder given where a backup goes: name its newest backup, ordered as ``_prune`` does."""
+    ours = sorted(
+        (p.stat().st_mtime, name[1], int(name[2] or 1), p)
+        for p in folder.iterdir()
+        if p.is_file() and (name := NAME.fullmatch(p.name))
+    )
+    if not ours:
+        return f"{shown(folder)} is a folder with no Enzo backup in it."
+    return f"{shown(folder)} is a folder. Name a backup in it: its newest is {shown(ours[-1][-1])}."
+
+
 def _unpack(archive: Path, root: Path) -> dict[str, object]:
     """Every name checked before any byte is written, then every file against the manifest."""
+    if archive.is_dir():
+        raise BackupError(_in_folder(archive))
+    if not archive.exists():
+        msg = f"There is no file at {shown(archive)}."
+        raise BackupError(msg)
     try:
         with tarfile.open(archive, "r:gz") as tar:
             members = tar.getmembers()
