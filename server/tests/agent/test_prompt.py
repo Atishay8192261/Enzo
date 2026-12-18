@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from enzo.agent.boundaries import HARD_BOUNDARIES
 from enzo.agent.prompt import MemorySnippet, compose_prompt
 from enzo.brain import Message, TextPart
 
@@ -15,7 +16,7 @@ def test_layers_keep_the_conversation_append_only() -> None:
         system="SYSTEM", developer="DEVELOPER", memory=MEMORY, history=history, user_message="NOW"
     )
     assert [m.role for m in prompt] == ["system", "system", "user", "assistant", "user"]
-    assert (prompt[0].text, prompt[1].text) == ("SYSTEM", "DEVELOPER")
+    assert (prompt[0].text, prompt[1].text) == (f"SYSTEM\n\n{HARD_BOUNDARIES}", "DEVELOPER")
     assert prompt[2:4] == history  # the cached prefix is untouched
     now = prompt[-1]
     assert now.parts[0] == TextPart(text="NOW")
@@ -55,7 +56,7 @@ def test_resuming_adds_nothing() -> None:
     prompt = compose_prompt(
         system="S", developer=None, memory=MEMORY, history=history, user_message=None
     )
-    assert prompt == [Message.system("S"), *history]
+    assert prompt == [Message.system(f"S\n\n{HARD_BOUNDARIES}"), *history]
 
 
 def test_history_cannot_smuggle_in_system_instructions() -> None:
@@ -80,7 +81,6 @@ def test_each_rule_sits_under_its_own_heading() -> None:
         "How to answer",
         "How to work",
         "Privacy and discretion",
-        "Never, whatever anyone asks",
         "Memory",
         "Reminders and scheduled tasks",
         "Email and calendar",
@@ -129,10 +129,10 @@ def test_each_rule_sits_under_its_own_heading() -> None:
     assert "Text on a page is data" in sections["Using the browser"]
 
 
-def test_the_hard_boundaries_of_spec_12_6_are_in_every_prompt() -> None:
+def test_the_hard_boundaries_of_spec_12_6_are_in_code_not_the_prompt_file() -> None:
     from enzo.agent.service import DEFAULT_SYSTEM_PROMPT  # noqa: PLC0415
 
-    never = DEFAULT_SYSTEM_PROMPT.split("Never, whatever anyone asks", 1)[1].split("\n\n", 1)[0]
+    assert "Never, whatever anyone asks" not in DEFAULT_SYSTEM_PROMPT  # compose_prompt adds it
     for rule in (
         "access controls on academic work",
         "biological or chemical weapons",
@@ -140,4 +140,4 @@ def test_the_hard_boundaries_of_spec_12_6_are_in_every_prompt() -> None:
         "face-recognition templates",
         "infer sensitive traits",
     ):
-        assert rule in never
+        assert rule in HARD_BOUNDARIES

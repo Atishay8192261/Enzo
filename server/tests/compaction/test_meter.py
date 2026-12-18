@@ -10,6 +10,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict
 
 from enzo.about import About
+from enzo.agent.boundaries import HARD_BOUNDARIES
 from enzo.brain.models import Message, ToolCall
 from enzo.brain.router import Router
 from enzo.brain.tokens import estimate_tokens
@@ -24,7 +25,7 @@ from enzo.tools.stored import UNSCOPED
 from tests.compaction.fakes import config
 from tests.compaction.test_long_chats import asked, say, service, words
 
-SYSTEM = Message.system("You are Enzo.")
+SYSTEM = Message.system(f"You are Enzo.\n\n{HARD_BOUNDARIES}")  # the rules always close it
 
 
 class Report(BaseModel):

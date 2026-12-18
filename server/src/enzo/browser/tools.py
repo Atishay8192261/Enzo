@@ -39,6 +39,7 @@ from enzo.context import brain_var, conversation_var, current_conversation
 from enzo.images.store import ImageStore
 from enzo.logins import Login, LoginsError, LoginVault, origin_of
 from enzo.memory.guard import secret_reason
+from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
 from enzo.tools.registry import (
     AlwaysAsks,
     ImageResult,
@@ -199,6 +200,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     async def prepare_start(args: StartParams) -> Prepared[StartParams]:
         sites = list(dict.fromkeys(site_or_error(s) for s in args.sites))
+        _no_face_search(*sites, args.url)
         if urlsplit(args.url).scheme not in ("http", "https") or not allowed(args.url, sites):
             msg = "the first page must be an http(s) address on one of the task's sites"
             raise BrowserToolError(msg)
@@ -257,6 +259,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         if urlsplit(args.url).scheme not in ("http", "https"):
             msg = "only http and https addresses can be opened"
             raise BrowserToolError(msg)
+        _no_face_search(args.url)
         site = site_or_error(args.url)
         if allowed(args.url, s.sites):
             return Prepared(args.model_copy(update={"add_site": None}))
@@ -760,7 +763,14 @@ def _leaves(element: Element, s: Session) -> str | None:
     href = element.href
     if not href or urlsplit(href).scheme not in ("http", "https") or allowed(href, s.sites):
         return None
+    _no_face_search(href)
     return site_or_error(href)
+
+
+def _no_face_search(*addresses: str) -> None:
+    """A hard boundary (ADR 0105): no approval opens or adds a face search engine."""
+    if any(is_face_search_site(a) for a in addresses):
+        raise BrowserToolError(FACE_REFUSAL)
 
 
 def _typed_words(element: Element, text: str) -> str:
