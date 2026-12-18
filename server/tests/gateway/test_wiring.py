@@ -351,7 +351,9 @@ async def test_the_app_registers_the_core_tools(
             ["compare-products", "inbox-digest", "check-my-prs", "deep-research", "draft-replies"],
             Research,
         )
-        assert app.state.service._note_sources == (flows.note,)
+        # What the user is called rides with every message; then a workflow's own note.
+        memory = app.state.service.memory
+        assert app.state.service._note_sources == (memory.name_note, flows.note)
         # Watches check on the runner's clock and never read Enzo's own port (ADR 0031).
         watcher = app.state.background.watcher
         assert watcher in app.state.background.runner._workers

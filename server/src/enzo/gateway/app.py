@@ -475,6 +475,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         images=images,
         workspace=cfg.workspace_dir,
     )
+    service.add_notes(memory.name_note)  # what the user is called, with every message
     _surfaces(app, service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task

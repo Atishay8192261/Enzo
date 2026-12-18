@@ -361,6 +361,22 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ quiet: true });
   });
 
+  it("reads and keeps what the user is called as a memory", async () => {
+    const seen: Seen[] = [];
+    const memory = { id: 3, text: "Goes by Atie.", kind: "about", about: "name" };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ memory }), seen),
+    });
+    expect(await client.name()).toEqual(memory);
+    expect(await client.callMe("Atie")).toEqual(memory);
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/memory/name",
+      "PUT http://enzo/memory/name",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ name: "Atie" });
+  });
+
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
