@@ -80,6 +80,14 @@ tracked in the [verification report](docs/verification.md) and
 - [Architecture and stack](docs/adr/0001-stack-and-architecture.md)
 - [Developer laptop testing](docs/handoff/laptop-test-agent.md)
 
+## How I built this
+
+I built Enzo in about a month, starting November 17, 2026, with AI coding agents doing most of the typing.
+
+- **What I did:** wrote the product spec (`docs/spec/ENZO_SPEC.md`), made the design and product calls, reviewed the changes, and ran the real tests on my own laptop and accounts.
+- **What the agents did:** Claude Code wrote most of the code, tests and decision records, and Codex handled some fixes and research. Each change went through a pull request with CI.
+- **How I kept it honest:** every decision is written down in `docs/adr/` (over 100 of them), the server has about 3,000 tests, and `docs/verification.md` shows which checks ran on real models and which are still open.
+
 ## Layout
 
 ```
