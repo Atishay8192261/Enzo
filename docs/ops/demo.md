@@ -50,6 +50,13 @@ Environment=ANTHROPIC_API_KEY=sk-ant-...
 KillMode=mixed
 Restart=on-failure
 UMask=0077
+# Visitors' Enzos run commands: none of them gains privileges (no sudo, no setuid programs).
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=default.target
