@@ -39,6 +39,11 @@ GitHub OAuth Apps support the RFC 8628 device authorization flow (`POST https://
    - GitHub's OAuth token revocation REST endpoint requires `client_id:client_secret`, which device-flow installs intentionally do not hold. Local OAuth sign-out (`DELETE /connections/github`) removes local tokens, cancels pending/in-flight device-flow attempts via an epoch counter, holds renewal locks, and returns `remote_sign_out="not_confirmed"` with `remote_failure=null` so clients point the user to `https://github.com/settings/applications`.
    - Replacing OAuth with a PAT (`PUT /connections/github`) cancels pending OAuth attempts, signs out the prior OAuth entry, and stores the PAT cleanly. Stale in-flight polls from before sign-out or PAT replacement fail instead of reconnecting.
 
+6. **A saved sign-in this Enzo cannot use says so (issue #233):**
+   - A sign-in saved while `ENZO_GITHUB_CLIENT_ID` was set still shows as connected after Enzo restarts without it, but no token can be renewed, so no GitHub tools load. `GET /connections` now carries `problem` on that row: set the client ID and restart, or connect a token with `/login github token`. `/connections` in the terminal prints it under the row; `POST /connections/github/check` fails with the same words.
+   - The connector hub records the reason on the tool registry (`ToolRegistry.unusable`, shared by every view). The `load_tools` catalog lists the toolbox as "cannot load now", and loading it returns the reason instead of "no toolbox called github". Loading the toolbox of a connector that is not connected at all says which `/login` command to run.
+   - No network call is made to find this out: the hub skips the connector and reads the reason from the account. Disconnecting clears it.
+
 ## Consequences
 
 - Browser sign-in works with any OAuth App configured with Device Flow enabled via `ENZO_GITHUB_CLIENT_ID`, without exposing any secret on the user's machine.

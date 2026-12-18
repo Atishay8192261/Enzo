@@ -1335,6 +1335,8 @@ export interface ProviderConnection {
   purpose: string | null;
   /** Tells accounts apart, e.g. the email of the ChatGPT account that is signed in. */
   label: string | null;
+  /** Why a saved account cannot be used now, and how to fix it (issue #233). */
+  problem?: string | null;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */

@@ -890,6 +890,11 @@ class Connectors:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
             self._registry.replace_group(name, loaded)
+            problem = None if loaded or name == "google" else self._accounts.problem(name)
+            if problem is None:
+                self._registry.unusable.pop(name, None)
+            else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)
+                self._registry.unusable[name] = problem
 
     async def _listed(self, name: str) -> list[Tool[Any, Any]]:
         try:

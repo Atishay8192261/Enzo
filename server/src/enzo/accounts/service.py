@@ -83,7 +83,16 @@ class ProviderStatus:
     purpose: str | None = None
     #: Tells accounts apart, e.g. the email of the ChatGPT account that is signed in.
     label: str | None = None
+    #: Why a saved connection cannot be used now, and how to fix it; None when it can.
+    problem: str | None = None
 
+
+#: A saved GitHub sign-in this Enzo cannot use (issue #233): it has no OAuth client ID.
+GITHUB_NOT_CONFIGURED = (
+    "Your GitHub sign-in is saved, but this Enzo has no GitHub OAuth client ID to use it. Set "
+    "ENZO_GITHUB_CLIENT_ID and restart Enzo, or connect a personal access token: "
+    "/login github token"
+)
 
 #: Ways of connecting that sign in at the provider: disconnecting also ends the session there.
 SIGN_INS = frozenset({"chatgpt", "google", "github"})
@@ -230,9 +239,21 @@ class AccountsService:
                         else account.purpose
                     ),
                     label=c.label if c else None,
+                    problem=self.problem(name),
                 )
             )
         return out
+
+    def problem(self, provider: str) -> str | None:
+        """Why a saved connection cannot be used now, and how to fix it, without asking the
+        provider: a GitHub sign-in kept from a run that had a client ID this one lacks."""
+        if (
+            provider == GITHUB_PROVIDER
+            and self.github is None
+            and self._signed_in_with("github", provider)
+        ):
+            return GITHUB_NOT_CONFIGURED
+        return None
 
     async def connect_api_key(self, provider: str, api_key: str) -> Connected:
         """Check the key with the provider first; save it only if it works (§8.2). A key for an
@@ -303,11 +324,7 @@ class AccountsService:
             return await self._google_check()
         if self._signed_in_with("github", provider):
             if self.github is None:
-                msg = (
-                    "GitHub OAuth sign-in is not configured (set ENZO_GITHUB_CLIENT_ID), "
-                    "or connect a personal access token."
-                )
-                raise CheckFailedError(msg)
+                raise CheckFailedError(GITHUB_NOT_CONFIGURED)
             try:
                 login = await self.github.check()
             except AuthError as exc:
