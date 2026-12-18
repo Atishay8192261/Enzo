@@ -1,17 +1,21 @@
 """Temporary chats (EZ-09, ADR 0065): Enzo learns nothing from one, never finds it again, and
 deletes it some days after its last message."""
 
+import asyncio
 import logging
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from enzo.images.store import ImageStore
 from enzo.store.repository import Store
 
 log = logging.getLogger("enzo.temporary")
 
 #: How long a temporary chat is kept after its last message (Atishay's call; the brief's 7).
 TEMPORARY_DAYS = 7
+#: An image kept again this recently is left alone: it may be attached in another chat, not sent.
+FRESH = timedelta(days=1)
 
 #: Tools a temporary chat is never offered: what would keep something from it (memories, people,
 #: goals, ideas, playbooks) or outlast it (helpers, workflows, schedules, reminders, watches, the
@@ -58,23 +62,34 @@ TEMPORARY_NOTE = (
 
 class TemporaryChats:
     """A runner worker (ADR 0021) that deletes temporary chats ``TEMPORARY_DAYS`` after their
-    last message, with their stored long texts."""
+    last message, with their stored long texts and the images no other chat holds."""
 
-    def __init__(self, store: Store, stored: Path | None, days: int = TEMPORARY_DAYS) -> None:
+    def __init__(
+        self,
+        store: Store,
+        stored: Path | None,
+        days: int = TEMPORARY_DAYS,
+        *,
+        images: ImageStore | None = None,
+    ) -> None:
         self.store = store
         self.stored = stored
+        self.images = images
         self.keep_for = timedelta(days=days)
 
     async def recover(self, now: datetime) -> None:
         await self.tick(now)  # what expired while Enzo was off goes now
 
     async def tick(self, now: datetime) -> None:
-        gone = await self.store.delete_temporary(now - self.keep_for)
+        gone, loose = await self.store.expire_temporary(now - self.keep_for)
         for chat in gone:
             if self.stored is not None:
                 shutil.rmtree(self.stored / str(chat), ignore_errors=True)
+        forgotten = 0
+        if self.images is not None and loose:
+            forgotten = await asyncio.to_thread(_forget, self.images, loose, now - FRESH)
         if gone:
-            log.info("temporary.deleted", extra={"chats": len(gone)})
+            log.info("temporary.deleted", extra={"chats": len(gone), "images": forgotten})
 
     async def next_due(self) -> datetime | None:
         oldest = await self.store.oldest_temporary()
@@ -82,3 +97,8 @@ class TemporaryChats:
 
     def busy(self) -> bool:
         return False
+
+
+def _forget(images: ImageStore, loose: set[str], fresh: datetime) -> int:
+    """Forget the images no chat holds now, except one kept again since ``fresh``."""
+    return sum(images.forget(i) for i in sorted(loose) if not images.kept_since(i, fresh))

@@ -39,14 +39,20 @@ missing now (`Library.paths`, casefolded): that hidden entry would come back hol
    folder is removed). The spending ledger keeps its cost rows with no chat (no text in them).
 5. **It cannot be the main chat** (`/pin` refuses: keep it first), and a fork of one is temporary too.
 6. **What stays after the delete, on purpose:** the spending ledger (cost, no words); a privacy rule the user stated
-   for every chat (it protects them; a rule for this chat only goes with it); images the user attached or Enzo made
-   (the image store is shared by content across chats, so one chat's delete can't tell whose they are) and files in
-   the Enzo folder (the user can see and delete those).
+   for every chat (it protects them; a rule for this chat only goes with it); and files in the Enzo folder (the user
+   can see and delete those).
+7. **Its images go with it, unless another chat holds them** (2026-12-18). The image store is shared by content, so
+   the delete reads the expiring chats' messages first (`Store.expire_temporary`, one transaction) and lists the
+   images they name (`named_in`: image parts and tool results' images). One is deleted (`ImageStore.forget`: its
+   file, its record and every brain's copy) only when no chat that stays names it: not in a transcript, not in a
+   summary, not as a picture Enzo made (`media_generations.image_id`). The id is matched as text there, which keeps
+   too much, never too little. An image attached again in the last day (`keep` marks it fresh) is left alone: it
+   may be in a message about to be sent.
 
 ## Not built
 
 - An app-wide "always temporary" setting, and a different number of days per chat.
-- Deleting a temporary chat's images: the store would need to know every chat that holds an image.
+- An image attached in a temporary chat but never sent: no message names it, so it stays, as any unsent upload does.
 
 ## Tests
 
@@ -54,7 +60,8 @@ missing now (`Library.paths`, casefolded): that hidden entry would come back hol
 tool; an ordinary chat is), not listed, can't be main, a fork stays temporary, keep makes it ordinary; search never
 finds it by words or meaning until kept; deleted 7 days after its last message with its stored texts while a newer
 one, an ordinary one and the spending stay; the Library skips its files; a reply under way when the deadline passes
-keeps the chat; a fresh fork of an old one gets its full days. `tests/skills/test_learn.py`: its asks never make a
+keeps the chat; a fresh fork of an old one gets its full days; its images go with it unless another chat's
+messages, summary or a made picture name them, or one was attached again in the last day. `tests/skills/test_learn.py`: its asks never make a
 routine until kept. `tests/library/test_library.py`: a document dropped in one is saved, not kept. `test_wiring` checks every `TEMPORARY_NEVER`
 name exists. Terminal `Temporary.test.tsx` (also a dragged document), web `App.test.tsx` (also a dropped document),
 SDK `client.test.ts`. Server and client mutations are all caught (counts in the PR).
