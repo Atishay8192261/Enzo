@@ -43,6 +43,7 @@ from enzo.config import Settings
 from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, pg_env, tool
 from enzo.paths import private_dir, shown
 from enzo.redact import redact
+from enzo.store.reach import plainly
 
 FORMAT = 1
 MANIFEST = "backup.json"
@@ -506,7 +507,8 @@ def _migration(url: str) -> str | None:
         finally:
             await engine.dispose()
 
-    return asyncio.run(read())
+    with plainly(url):  # the first look at the database: a wrong ENZO_DATABASE_URL, in words
+        return asyncio.run(read())
 
 
 def _free_name(folder: Path, now: datetime) -> Path:
