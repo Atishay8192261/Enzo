@@ -60,3 +60,25 @@ Three ways text Enzo reads could act for its writer without a card:
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate
   file writes after its turn. Its own turn still marks ADR 0096 writes.
 - `browser_open` keeps its own off-site ask; it does not use decision 4.
+
+## Known limit: data in coded form on a site the user approved (Dec 2026)
+
+A browser task runs on the sites the user approved for it. Inside those sites, two steps run without a card:
+`browser_open` (an address on an approved site, even one Enzo wrote itself) and `browser_type` (text typed into a
+field; the page can read it as it is typed, before any submit). The only check on what they carry is the privacy
+check (ADR 0029), and it finds details written out plainly: a name, an address, a remembered fact.
+
+So a hostile page on an approved site can still have Enzo send what it knows to that same site, if the brain is
+talked into hiding it, for example in base64 (`/collect?d=bXkgYmFuayBpcy4uLg==`) or spelled out letter by letter.
+Nothing blocks that today.
+
+- **Who can do it:** only the writer of a site the user approved for this task, or someone who can put text on its
+  pages (comments, reviews, listings). Other sites ask first (the off-site ask), and every send, payment, sign-in
+  and form submit that matters still has its own card.
+- **What it can reach:** what the brain has in this chat: memory that came with the message, the people and facts
+  in the chat, and what Enzo read earlier in it.
+- **Why it is left open:** closing it means a card for every address Enzo builds and every field it fills after a
+  page is read, which is nearly every browsing step. The trade-off is the user's to make.
+- **What lowers it:** give a browser task only the sites it needs; read untrusted pages with `read_page` (which
+  asks before a made-up address) rather than a browser task; start a new chat for browsing that should not see
+  earlier private work.
