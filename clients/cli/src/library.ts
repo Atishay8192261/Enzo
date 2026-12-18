@@ -4,8 +4,8 @@
  * Downloads) and Remove (to the trash, after a yes). Copies come through the gateway, so they
  * work when Enzo runs on another machine (`enzo deploy`).
  */
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync } from "node:fs";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { type LibraryClient, libraryFacts, libraryOrigin } from "@enzo/chat";
@@ -37,7 +37,17 @@ export function itemChoices(item: LibraryItem): Choice[] {
 }
 
 /** A free name in ``folder``: ``name``, else ``name (2).ext`` and so on. */
-export function freePath(folder: string, name: string, exists = existsSync): string {
+/** Anything at ``path``, a link that leads nowhere included (``existsSync`` follows links). */
+function taken(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function freePath(folder: string, name: string, exists = taken): string {
   const ext = extname(name);
   const stem = basename(name, ext);
   let path = join(folder, name);
@@ -54,7 +64,8 @@ export async function saveCopy(
   const blob = await client.file(item.path);
   await mkdir(folder, { recursive: true });
   const target = freePath(folder, basename(item.path));
-  await writeFile(target, new Uint8Array(await blob.arrayBuffer()));
+  // "wx": never through a file or link that appeared after freePath looked.
+  await writeFile(target, new Uint8Array(await blob.arrayBuffer()), { flag: "wx" });
   return target;
 }
 
@@ -64,7 +75,10 @@ export async function openCopy(
   item: LibraryItem,
   open: (path: string) => Promise<void>,
 ): Promise<string> {
-  const path = await saveCopy(client, item, join(tmpdir(), "enzo-library", String(item.id)));
+  // A new folder only this user can open, with a name nobody can guess: the shared temp folder
+  // lets any user make /tmp/enzo-library/<id> first and swap the copy (security review M21).
+  const folder = await mkdtemp(join(tmpdir(), `enzo-library-${item.id}-`));
+  const path = await saveCopy(client, item, folder);
   await open(path);
   return path;
 }
