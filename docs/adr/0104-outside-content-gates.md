@@ -73,11 +73,23 @@ Three ways text Enzo reads could act for its writer without a card:
    - So cards stay few: a search the user asked for is typed into the site's search box (free) rather than built
      into an address (`/search?q=…` asks, since that query is not written anywhere yet).
 
+10. **A run of tiny steps is capped (Dec 2026).** Decision 9 still let a page spell data out one step at a time,
+    each step written on the page: links named `/a`, `/b`, …, or one letter typed at a time. Two limits:
+    - Typed text shorter than 6 characters runs without a card only as a whole word of the user's own message (or
+      the memory sent with it). A page holds every letter, so a letter it shows no longer counts.
+    - Steps that act on a page or app (`acts`: `browser_open`, `browser_click`, `browser_type`,
+      `browser_select`, `computer_click`, `computer_type`, `computer_press`) are counted in each turn after
+      outside content. Every 20th asks once ("Enzo has taken 20 steps in a row without asking you"), with no
+      session approval; a yes covers the next 20. Steps a user said no to, or that never ran, do not count, and
+      the calls of one reply are counted in order, so a reply cannot step over the count. Most tasks take fewer
+      than 20 steps and see no new card.
+
 ## Left out
 
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate
   file writes after its turn. Its own turn still marks ADR 0096 writes.
 - `browser_open` keeps its own off-site ask too; decision 9 adds the check above on approved sites.
-- A run of tiny steps can still spell something out: a page could offer links named `/a`, `/b`, … or have Enzo
-  type one letter at a time, each of them written on the page. That takes dozens of steps the user watches in the
-  browser, and is left open: closing it would ask before every click.
+- What is left after decision 10: each click on one of a page's many links still carries a few bits (which link
+  it was), so up to 20 steps between cards could carry a short code, a few characters at most. Closing that would
+  ask before every click. A run of these cards is itself a sign that a page is steering Enzo.
+- A new message from the user starts the count again: the user is there and sees what Enzo did.

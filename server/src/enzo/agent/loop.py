@@ -48,6 +48,7 @@ from enzo.tools.registry import (
     AFTER_OUTSIDE_CONTENT,
     NEW_ADDRESS,
     NEW_TEXT,
+    STEP_CAP,
     AlwaysAsks,
     Outgoing,
     Outside,
@@ -576,8 +577,12 @@ async def _ask_for(
         or (tool.asks_after_remote_content and remote)
     )
     wrote = tool is not None and outside is not None and (tool.address or tool.typed) is not None
+    steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
+    capped = steps > 0 and steps % STEP_CAP == 0
     session = None
-    if tool is None or not (tool.requires_approval or tool.prepare or outward or tainted or wrote):
+    if tool is None or not (
+        tool.requires_approval or tool.prepare or outward or tainted or wrote or capped
+    ):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
@@ -595,6 +600,8 @@ async def _ask_for(
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
     own = _wrote_itself(registry, tool, args, history) if wrote else None
+    if own is None and capped:  # a long run of tiny steps could spell data out (decision 10)
+        own = f"Enzo has taken {steps} steps in a row without asking you"
     ask = ask or own is not None
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:

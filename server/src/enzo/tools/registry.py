@@ -139,6 +139,13 @@ type Outside = Literal["local", "remote"] | None
 NEW_ADDRESS = "Enzo wrote this address itself after reading outside content"
 #: Why typing into a page asks after outside content: the page reads it as it is typed.
 NEW_TEXT = "Enzo wrote this text itself after reading outside content"
+#: After outside content, every this-many steps that act on a page or app (``acts``) in one turn
+#: ask once: a page could have Enzo spell data out one tiny step at a time, each step written on
+#: the page (a link per letter, a letter typed at a time). A yes covers the next batch.
+STEP_CAP = 20
+#: Typed text shorter than this runs without a card only as a whole word of the user's own
+#: message (or the memory sent with it): any letter is somewhere in a page.
+SHORT_TEXT = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +245,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: content, text that is not in the chat already (the user's words, a result) asks first:
     #: a page could have Enzo type what it knows, in coded form, into a field on its own site.
     typed: Callable[[P], str] | None = None
+    #: A step that acts on a page or app (open, click, type, press). After outside content,
+    #: every ``STEP_CAP``-th such step in a turn asks once (ADR 0104, decision 10).
+    acts: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -270,6 +280,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     local_output: bool = False,
     asks_after_remote_content: bool = False,
     typed: Callable[[P], str] | None = None,
+    acts: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -302,6 +313,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             local_output=local_output,
             asks_after_remote_content=asks_after_remote_content,
             typed=typed,
+            acts=acts,
         )
 
     return wrap
@@ -462,11 +474,44 @@ class ToolRegistry:
 
     def new_text(self, text: str, messages: Sequence[Message]) -> bool:
         """``text`` is not written in the chat (the user's words, a result), ignoring case and
-        spacing: Enzo composed it. Empty text is never new."""
+        spacing: Enzo composed it. Empty text is never new. Text shorter than ``SHORT_TEXT``
+        counts only as a whole word of the user's own message: a page holds every letter."""
         wanted = " ".join(text.split()).casefold()
         if not wanted:
             return False
+        if len(wanted) < SHORT_TEXT:
+            word = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
+            said = (
+                " ".join(p.text.split()).casefold()
+                for m in messages
+                if m.role == "user"
+                for p in m.parts
+                if isinstance(p, TextPart)
+            )
+            return not any(word.search(t) for t in said)
         return not any(wanted in " ".join(t.split()).casefold() for t in self._written(messages))
+
+    def steps_taken(self, call: ToolCall, messages: Sequence[Message]) -> int:
+        """How many steps that act on a page or app (``acts``) ran in this turn before ``call``:
+        those with a result that is not a no or a "not run", then those before it in its own
+        reply (a reply's calls are checked together, so each counts the ones ahead of it)."""
+        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+        ran = 0
+        for message in messages[start + 1 :]:
+            for part in message.parts:
+                if isinstance(part, ToolResult) and self._acts(part.name):
+                    ran += _ran(part)
+        ahead = 0
+        if messages and messages[-1].role == "assistant":
+            for earlier in messages[-1].tool_calls:
+                if earlier.id == call.id:
+                    break
+                ahead += self._acts(earlier.name)
+        return ran + ahead
+
+    def _acts(self, name: str) -> bool:
+        t = self._tools.get(name)
+        return t is not None and t.acts
 
     def _written(self, messages: Sequence[Message]) -> Iterator[str]:
         """The user's words and every result, a shortened one also whole. Enzo's own replies
@@ -765,3 +810,14 @@ def _shortened(
     rest = value.model_dump_json(exclude=whole)
     kept = value.model_dump_json(include=whole)
     return retain.shorten_result(rest, source=source, untrusted=untrusted, whole=kept)
+
+
+def _ran(result: ToolResult) -> bool:
+    """The step ran (or tried to): not a no from the user and not closed unrun."""
+    if not result.is_error:
+        return True
+    try:
+        kind = ToolError.model_validate_json(result.content).error
+    except ValueError:
+        return True
+    return kind not in ("declined", "not_run")

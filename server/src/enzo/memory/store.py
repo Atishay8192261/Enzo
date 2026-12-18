@@ -17,6 +17,7 @@
 import asyncio
 import logging
 import os
+import re
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -91,6 +92,14 @@ class _Seen:
     mtime_ns: int
     size: int
     inode: int
+
+
+#: The ``about`` of the one memory that says what the user is called (the first run sets it).
+NAME = "name"
+#: The longest name the user can be called (the setup screen's and Memory's limit).
+MAX_USER_NAME = 40
+#: The one form a name memory takes when the user gave it (``call_me``).
+_GOES_BY = re.compile(r"Goes by (.+)\.")
 
 
 class Memory:
@@ -178,6 +187,35 @@ class Memory:
             await self._write_file()
         (fact,) = await self._facts(MemoryRow.id == saved)
         return fact
+
+    async def name(self) -> Fact | None:
+        """The memory that says what the user is called, if one stands."""
+        found = await self._facts(MemoryRow.kind == "about", MemoryRow.about == NAME)
+        return found[0] if found else None
+
+    async def call_me(self, name: str) -> Fact:
+        """Keep what the user is called, in place of the name kept before (one stands at a
+        time). ``name`` is checked by the caller: plain words, never an instruction."""
+        old = await self.name()
+        return await self.remember(
+            f"Goes by {name}.", kind="about", about=NAME, replaces=old.id if old else None
+        )
+
+    async def name_note(self, _conversation: object = None) -> str | None:
+        """With every message: what the user is called, so Enzo uses it without a search for it
+        (recall only finds what a message is about). Not when they made it quiet (ADR 0094)."""
+        fact = await self.name()
+        if fact is None or fact.quiet or fact.said_by != "user":
+            return None
+        # Sent unasked with every message, so only the exact form ``call_me`` keeps, with a name
+        # that passes the setup screen's check: a guess Enzo kept, or a line edited into
+        # something longer, never rides along.
+        from enzo.persona import clean_name  # noqa: PLC0415 - persona imports memory's callers
+
+        said = _GOES_BY.fullmatch(fact.text)
+        if said is None or clean_name(said[1], MAX_USER_NAME) != said[1]:
+            return None
+        return f"What the user is called, from their memory (number {fact.id}): {fact.text}"
 
     def sensitive_notice(self, topic: Topic | None) -> str | None:
         """After a memory about ``topic`` was kept: what to tell the user, the first time only."""
