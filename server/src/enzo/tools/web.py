@@ -12,12 +12,14 @@ Both return outside content, fenced as untrusted data (§12.4).
 
 import asyncio
 import contextlib
+import functools
 import ipaddress
 import re
 import socket
 import urllib.request
 import warnings
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import unquote_plus, urljoin, urlsplit
@@ -34,6 +36,19 @@ with warnings.catch_warnings():
     # PySocks is absent. Enzo only parses HTML with trafilatura (it never fetches through it).
     warnings.filterwarnings("ignore", "SOCKS support in urllib3", DependencyWarning)
     import trafilatura
+
+#: HTML is parsed here, never on the event loop: a big page takes seconds of CPU, and the whole
+#: gateway (every chat, approval and stream) would wait for it (security review M15). Two at a
+#: time, so pages read at once cannot take every worker thread.
+PARSER = ThreadPoolExecutor(max_workers=2, thread_name_prefix="enzo-parse")
+
+
+async def parsed[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """``work(*args)`` on the parser threads, so the event loop keeps answering meanwhile."""
+    return await asyncio.get_running_loop().run_in_executor(
+        PARSER, functools.partial(work, *args, **kwargs)
+    )
+
 
 TAVILY_SEARCH = "https://api.tavily.com/search"
 USER_AGENT = "Enzo/0.1 (personal AI agent; reads pages on its user's request)"
@@ -233,7 +248,7 @@ async def search(
 
 async def fetch_page(params: ReadParams, *, http: httpx2.AsyncClient) -> Page:
     got = await fetch_body(params.url, http=http)
-    return _to_page(got.url, got.kind, got.body, params.max_chars)
+    return await parsed(_to_page, got.url, got.kind, got.body, params.max_chars)
 
 
 @dataclass(frozen=True, slots=True)

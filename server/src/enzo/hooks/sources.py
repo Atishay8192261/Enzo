@@ -32,7 +32,14 @@ from enzo.connectors.mcp import ConnectorError, McpResult, Stop
 from enzo.hooks.rules import Reading, contains, normalize
 from enzo.schedule.recurrence import zone
 from enzo.tools.registry import JsonArgs, Tool, plain_words
-from enzo.tools.web import WebToolError, fetch_body, main_text, page_name, private_addresses
+from enzo.tools.web import (
+    WebToolError,
+    fetch_body,
+    main_text,
+    page_name,
+    parsed,
+    private_addresses,
+)
 
 log = logging.getLogger("enzo.hooks")
 
@@ -219,9 +226,9 @@ class Sources:
             if got.kind == "text/plain":
                 msg = f"{page_name(got.url)} is plain text: give words on the line instead"
                 raise PollError(msg)
-            return Reading(_select(got.body, target.selector))
+            return Reading(await parsed(_select, got.body, target.selector))
         try:
-            _title, text = main_text(got.url, got.kind, got.body)
+            _title, text = await parsed(main_text, got.url, got.kind, got.body)
         except WebToolError as exc:
             raise PollError(str(exc)) from exc
         if target.text:

@@ -1,11 +1,15 @@
 """Web tools against a fake network: the request on the wire, the SSRF guard, honest failures."""
 
+import asyncio
 import ipaddress
 import json
+import time
 from collections.abc import Callable
+from typing import Any
 
 import httpx2
 import pytest
+import trafilatura
 
 from enzo.brain import ToolCall
 from enzo.tools import ToolRegistry
@@ -262,3 +266,42 @@ async def test_web_tools_through_the_registry_are_fenced() -> None:
     assert outcome.status == "ok"
     assert outcome.result.content.startswith('<untrusted-data source="read_page" id="')
     assert "forty millimetres" in outcome.result.content
+
+
+async def _loop_answers_while(work: Callable[[], object]) -> int:
+    """How often the event loop ran other work while ``work()`` was awaited."""
+    ticks = 0
+    done = False
+
+    async def tick() -> None:
+        nonlocal ticks
+        while not done:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    ticker = asyncio.create_task(tick())
+    await asyncio.sleep(0)
+    try:
+        await work()  # type: ignore[misc]
+    finally:
+        done = True
+        await ticker
+    return ticks
+
+
+async def test_a_page_is_parsed_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A big page takes seconds to parse; the gateway keeps answering meanwhile (M15)."""
+    real = trafilatura.bare_extraction
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.3)  # what a 3 MB page costs, shortened
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(trafilatura, "bare_extraction", slow)
+    pages: list[w.Page] = []
+
+    async def reading() -> None:
+        pages.append(await read(page(ARTICLE)))
+
+    assert await _loop_answers_while(reading) >= 10
+    assert pages[0].title == "Rain in Paris"
