@@ -1225,7 +1225,7 @@ export interface PhonePings {
   subscribe: string | null;
 }
 
-/** How a saved login signs in (Hark gap 11): only "password" keeps a password; the others use
+/** How a saved login signs in (gap 11): only "password" keeps a password; the others use
  * the site's own button for that account. */
 export type LoginMethod = "password" | "google" | "microsoft" | "email_code";
 

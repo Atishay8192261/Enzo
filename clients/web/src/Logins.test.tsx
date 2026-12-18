@@ -100,7 +100,7 @@ describe("the Logins panel (ADR 0093)", () => {
     expect(client.loginDelete).toHaveBeenCalledWith("l1");
   });
 
-  it("saves a Google, Microsoft or emailed-code login with no password (Hark gap 11)", async () => {
+  it("saves a Google, Microsoft or emailed-code login with no password (gap 11)", async () => {
     const client = fake({ set_up: true, unlocked: true, logins: [] });
     render(<Logins client={client} />);
     await screen.findByRole("button", { name: "Lock now" });

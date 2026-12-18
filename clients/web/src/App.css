@@ -1951,7 +1951,7 @@ button.danger,
 .sign-in-card > .approval-detail {
   margin-top: 10px;
 }
-/* Logins: how a saved login signs in (Hark gap 11), as one row of choices. */
+/* Logins: how a saved login signs in (gap 11), as one row of choices. */
 .logins .login-method {
   display: flex;
   flex-wrap: wrap;

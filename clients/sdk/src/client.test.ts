@@ -286,7 +286,7 @@ describe("GatewayClient", () => {
       username: "ada",
       password: "pw-secret",
     });
-    // Another way to sign in sends its method and no password at all (Hark gap 11).
+    // Another way to sign in sends its method and no password at all (gap 11).
     expect(JSON.parse(String(seen[5]?.init.body))).toEqual({
       site: "https://figma.com",
       username: "ada@gmail.com",
