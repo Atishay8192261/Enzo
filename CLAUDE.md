@@ -886,7 +886,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   Connect pill that signs in to the service's own server (ADR 0098) and shows the usual preview before Add. Slack,
   Asana and Home Assistant wait for hand-registered clients or client id documents.
 - [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
-  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session` cookie (a 30-day session, never
+  the token: decision 7). Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
   (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server`, tests: no token.
 - [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside

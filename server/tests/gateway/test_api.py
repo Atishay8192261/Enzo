@@ -77,9 +77,21 @@ async def test_token_is_required_when_configured(store: Store) -> None:
         assert (await c.get("/brains", headers={"Authorization": "Bearer nope"})).status_code == 401
         ok = await c.get("/brains", headers={"Authorization": "Bearer s3cret"})
         assert ok.status_code == 200
-        assert (await c.get("/brains", headers={"Cookie": "enzo_token=nope"})).status_code == 401
-        signed_in = await c.get("/brains", headers={"Cookie": "enzo_token=s3cret"})
-        assert signed_in.status_code == 200
+        # The cookie never holds the token: the token sent as a cookie opens nothing (ADR 0097).
+        assert (await c.get("/brains", headers={"Cookie": "enzo_token=s3cret"})).status_code == 401
+        assert (await c.get("/brains", headers={"Cookie": "enzo_session=nope"})).status_code == 401
+        code = (await c.post("/auth/web-code", headers={"Authorization": "Bearer s3cret"})).json()[
+            "code"
+        ]
+        signed_in = await c.get("/auth/web", params={"code": code})
+        session = signed_in.cookies["enzo_session"]
+        assert session != "s3cret"
+        opened = await c.get("/brains", headers={"Cookie": f"enzo_session={session}"})
+        assert opened.status_code == 200
+        out = await c.post("/auth/sign-out", headers={"Cookie": f"enzo_session={session}"})
+        assert out.status_code == 204
+        ended = await c.get("/brains", headers={"Cookie": f"enzo_session={session}"})
+        assert ended.status_code == 401
 
 
 def test_prod_refuses_to_start_without_a_token() -> None:

@@ -20,3 +20,7 @@ The supplied Hark UX blueprint and engineering report describe a calm starting v
 Use fake accounts, scripted events, and temporary fixture data. Verify keyboard navigation, narrow and wide layouts, light and dark contrast, sign-in recovery, queued edits, and the transitions between waiting, approved, and completed work. Confirm that opening Home does not send a message or call a model.
 
 The Hark reports also discuss messaging infrastructure, payment issuance, and generated panels. Those ideas require their own product decisions and are outside this workspace change.
+
+## Source material
+
+The research agent's reports are kept as written in [`raw/`](raw/): the UX blueprint, the engineering report, and the index of 54 key screenshots. The screenshots are in [`screenshots/`](screenshots/). Two captures that showed account details are left out. Use them to compare Enzo's UI with Hark's; they are not a spec.

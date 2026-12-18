@@ -244,6 +244,9 @@ export type ImagesClient = Pick<GatewayClient, "uploadImage">;
 /** Files a reply made (ADR 0038): saving one from the user's Enzo folder. */
 export type FilesClient = Pick<GatewayClient, "file">;
 
+/** Images kept earlier, read back by id to show the pictures of a chat opened again. */
+export type StoredImagesClient = Pick<GatewayClient, "image">;
+
 /** The Library (spec §10.2, ADR 0042): what the user keeps, and documents they drop in. */
 export type LibraryClient = Pick<
   GatewayClient,

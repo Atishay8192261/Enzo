@@ -45,6 +45,7 @@ import {
   type SetupClient,
   type SpendingClient,
   type Start,
+  type StoredImagesClient,
   sessionChoice,
   signInToConnector,
   signInWithChatGPT,
@@ -359,6 +360,7 @@ export function App({
     HelpersClient &
     WorkflowsClient &
     ImagesClient &
+    StoredImagesClient &
     LibraryClient &
     FeedClient &
     IdeasClient &
@@ -1318,6 +1320,7 @@ export function App({
       protocol: showImages,
       known,
       load: async (path: string) => new Uint8Array(await (await client.file(path)).arrayBuffer()),
+      kept: async (id: string) => new Uint8Array(await (await client.image(id)).arrayBuffer()),
     }),
     [showImages, known, client],
   );
