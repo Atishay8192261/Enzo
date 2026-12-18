@@ -608,9 +608,20 @@ button.row .icon:last-child {
   color: var(--on-solid);
 }
 
+/* A tablet (768 to 1023px), as Hark's: Home and Chat take half the window each, the clock (no room
+   for it) stays hidden, and the chat's ••• drops below Search and Settings, out of the capsule. */
 @media (max-width: 1023px) {
-  .home-col {
+  .shell.is-wide.home-open {
+    --home-w: 50%;
+  }
+  .clock {
     display: none;
+  }
+  .shell.is-wide .chat-more {
+    position: fixed;
+    top: 68px;
+    left: auto;
+    right: 16px;
   }
 }
 .shell.is-wide > .page {
