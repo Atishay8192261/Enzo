@@ -1308,10 +1308,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     const panel = await walk.openSettings();
     expect(within(panel).getByRole("heading", { level: 2, name: "Settings" })).toBeTruthy();
     // The rows, in their groups.
-    const rows = within(panel)
-      .getAllByRole("button")
-      .map((b) => b.textContent)
-      .filter((t) => t !== "");
+    const rows = Array.from(panel.querySelectorAll("button.row")).map((b) => b.textContent);
     expect(rows).toEqual([
       "Accounts",
       "Connections",
@@ -1328,9 +1325,11 @@ describe("Settings, one section at a time (ADR 0074)", () => {
       "Appearance",
       "About Enzo",
     ]);
-    // No section is drawn, so none loads.
+    // No section is drawn, so none loads; the header reads this week's spend once (ADR 0110).
     expect(within(panel).queryByRole("region", { name: "Accounts" })).toBeNull();
-    expect(spending).not.toHaveBeenCalled();
+    expect(within(panel).queryByRole("region", { name: "Spending" })).toBeNull();
+    await within(panel).findByRole("button", { name: /this week.*Open Spending/i });
+    expect(spending).toHaveBeenCalledTimes(1);
     fireEvent.click(within(panel).getByRole("button", { name: "Code projects" }));
     expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Back to Settings" }));
