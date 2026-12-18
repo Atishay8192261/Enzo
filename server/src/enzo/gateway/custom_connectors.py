@@ -23,6 +23,7 @@ from enzo.connectors.custom import (
     check_key,
     client_factory,
     list_tools,
+    run_folder,
     server_of,
     short_name,
     tool_infos,
@@ -92,14 +93,15 @@ class UserConnectors:
         servers: CustomServers,
         registry: ToolRegistry,
         *,
-        cwd: Path | None,
+        cwd: Path | None = None,
         port: int = 8787,
     ) -> None:
+        """``cwd``: where command servers run (their own folder, ``run_folder``, by default)."""
         self.servers = servers
         self.base = f"http://{LOOPBACK}:{port}"
         self.sign_ins = SignIns(self.base + CALLBACK_PATH)
         self._registry = registry
-        self._cwd = cwd
+        self._cwd = run_folder() if cwd is None else cwd
         self._live: dict[str, McpConnector] = {}
         self._tools: dict[str, list[ToolInfo]] = {}
         #: Every tool each server lists, the ones turned off too.
