@@ -359,7 +359,9 @@ section.page {
 .shell.is-wide .chat-more {
   top: 16px;
   right: auto;
-  left: calc(50% + var(--column) / 2 - 44px);
+  /* At the column's right edge, but never under Search and Settings (16 + 44 + 8 + 44 + 8 px
+     from the right, then its own 44 px) when the Home column leaves the chat little room. */
+  left: min(calc(50% + var(--column) / 2 - 44px), calc(100% - 164px));
   position: absolute;
 }
 .shell.is-wide .chat-more fieldset.menu {
