@@ -73,6 +73,7 @@ import { Cards } from "./Cards.tsx";
 import { ChatMenu } from "./ChatMenu.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
+import { Feedback } from "./Feedback.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
 import { HomeBoard, type HomeBoardClient, useCardStates } from "./HomeBoard.tsx";
@@ -1040,6 +1041,7 @@ export function App({
           card={<UpdateCard update={update} />}
           upToDate={!update.pending}
         />,
+        <Feedback key="f" version={update.found?.current ?? null} />,
       ],
     })[to];
   return (
