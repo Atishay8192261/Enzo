@@ -1288,3 +1288,25 @@ def test_the_command_refuses_a_foreign_backup_and_trust_restores_it(
     assert chats(database) == []
     assert cli.main(["restore", str(made.path), "--trust"]) == 0
     assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_file_or_a_folder_that_cannot_be_made_for_to_is_said_plainly(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    a_file = tmp_path / "old.tar.gz"
+    a_file.write_text("the user's own file")
+    with pytest.raises(backup.BackupError, match="is a file: --to takes the folder"):
+        backup.make(database, folders, to=a_file)
+    assert a_file.read_text() == "the user's own file"
+    under_a_file = a_file / "backups"
+    with pytest.raises(backup.BackupError, match=r"Enzo could not use .* for backups: Not a dir"):
+        backup.make(database, folders, to=under_a_file)
+
+
+def test_keep_below_one_is_refused_before_any_folder_is_made(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    target = tmp_path / "never-made"
+    with pytest.raises(backup.BackupError, match="--keep needs at least 1"):
+        backup.make(database, folders, to=target, keep=0)
+    assert not target.exists()
