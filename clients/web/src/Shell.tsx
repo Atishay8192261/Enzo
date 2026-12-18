@@ -65,7 +65,9 @@ export type IconName =
   | "down"
   | "up"
   | "refresh"
-  | "expand";
+  | "expand"
+  | "clock"
+  | "trash";
 
 /** 16px line icons, one stroke weight (ADR 0100). */
 const PATHS: Record<IconName, ReactNode> = {
@@ -89,6 +91,13 @@ const PATHS: Record<IconName, ReactNode> = {
   up: <path d="M8 13V3.5M4 7.5l4-4 4 4" />,
   refresh: <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />,
   expand: <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />,
+  clock: (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 5v3l2 1.5" />
+    </>
+  ),
+  trash: <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" />,
   back: <path d="m10 3-5 5 5 5" />,
   forward: <path d="m6 3 5 5-5 5" />,
   plus: <path d="M8 3v10M3 8h10" />,

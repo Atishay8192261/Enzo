@@ -472,6 +472,123 @@ button.row .icon:last-child {
   display: none;
 }
 
+/* Settings > Scheduled tasks (ADR 0107): a row per reminder, task or brief, and its own page. */
+.scheduled {
+  display: grid;
+  gap: 12px;
+}
+.scheduled > p {
+  margin: 0;
+}
+.sched-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.sched-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 0;
+  border-radius: 14px;
+  background: var(--cell);
+}
+.sched-open {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  text-align: left;
+}
+.sched-open > strong {
+  font-weight: 500;
+}
+.sched-open > small {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.sched-ask {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.sched-detail > .link {
+  justify-self: start;
+  font-size: 13px;
+}
+.sched-detail > h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.sched-detail > h4 {
+  margin: 8px 0 0;
+  font-size: 15px;
+}
+.sched-facts {
+  margin: 0;
+  border-radius: 14px;
+  background: var(--cell);
+}
+.sched-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+}
+.sched-facts > div + div {
+  border-top: 1px solid var(--line-2);
+}
+.sched-facts dt {
+  color: var(--ink-2);
+}
+.sched-facts dd {
+  margin: 0;
+  text-align: right;
+}
+.sched-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sched-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.sched-run {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--cell);
+}
+.sched-run-outcome {
+  color: var(--ink-2);
+}
+.sched-run-outcome.failed {
+  color: var(--bad);
+}
+.sched-run-text {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 /* ---------- Settings as a page ---------- */
 .overlay {
   position: fixed;
