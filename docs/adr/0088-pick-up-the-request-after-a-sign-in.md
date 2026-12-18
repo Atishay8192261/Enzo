@@ -53,10 +53,15 @@ by itself. What the code looks like today:
    reviewed helper report uses, so every app on that chat reads it again and shows the answer. Nothing new in the SDK
    events and no new endpoint. The exports label it "Run again after sign-in".
 
+7. **Pictures go with the words** (2026-12-18). `Pending` also keeps the ids of the images the user attached, read from the
+   user message the turn answered (`images_of`: the last one with those words). The resumed turn sends them again with
+   `images=`, so "find the mail about this receipt" with a photo works after the sign-in. A picture sent alone arms it too.
+   A picture deleted since (`ImageNotFoundError`), or no brain that can see now (`CantSeeImagesError`), does not drop the
+   request: the words run alone, and the note tells the brain the pictures are no longer available. Only ids are kept in
+   memory, never image bytes.
+
 ## Not built
 
 - **Persisting a request across a restart.** See decision 2.
 - **Streaming the resumed turn.** Open apps show it when it ends, as for a reviewed helper report.
-- **A request with pictures attached.** The user's words run again; the pictures do not, so such a request is not special-cased
-  (the brain says what it cannot see). Noted, not solved.
 - **Other providers.** Add a pattern to `HINT` when another sign-in gets a hint.
