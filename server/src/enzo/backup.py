@@ -167,10 +167,10 @@ def make(
 ) -> Made:
     """Write a backup into ``to`` (``~/Enzo-backups``); with ``keep``, remove older backups this
     command made beyond that many."""
-    target = private_dir((to or default_folder()).expanduser().resolve())
     if keep is not None and keep < 1:
         msg = "--keep needs at least 1: it would remove the backup just made."
         raise BackupError(msg)
+    target = _folder((to or default_folder()).expanduser().resolve())
     migration = _migration(url)
     notes = _notes(url)
     for _ in range(TRIES):
@@ -199,6 +199,18 @@ def make(
     finally:  # a lock that cannot be taken, or a failed publish, leaves no hidden archive
         partial.unlink(missing_ok=True)
     return made
+
+
+def _folder(folder: Path) -> Path:
+    """The folder backups go in, made private; a file or a folder that can't be made is said."""
+    if folder.exists() and not folder.is_dir():
+        msg = f"{shown(folder)} is a file: --to takes the folder to put backups in."
+        raise BackupError(msg)
+    try:
+        return private_dir(folder)
+    except OSError as e:
+        msg = f"Enzo could not use {shown(folder)} for backups: {e.strerror or e}."
+        raise BackupError(msg) from e
 
 
 @contextlib.contextmanager
