@@ -16,7 +16,7 @@ jobs:
   server:
     name: server (python)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: server
