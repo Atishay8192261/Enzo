@@ -169,3 +169,16 @@ async def test_a_view_keeps_only_its_tools_and_makes_those_it_names_ask_first() 
     assert out.status == "unknown_tool"
     assert view.retain is full.retain
     assert full.only([]).specs() == []
+
+
+def test_a_registry_that_keeps_some_tools_never_holds_the_others() -> None:
+    """The hosted demo's registry (ADR 0103): a tool it refuses stays out however it arrives,
+    also when its toolbox is added after start-up (a connector, a playbook)."""
+    keep = ToolRegistry([echo, send_email], keep=lambda t: t.name != "send_email")
+    assert keep.get("send_email") is None
+    keep.register(send_email)
+    keep.replace_group("mail", [send_email, boom])
+    keep.swap(send_email)
+    assert keep.get("send_email") is None
+    assert keep.get("boom") is not None
+    assert keep.get("echo") is echo

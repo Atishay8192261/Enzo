@@ -61,7 +61,7 @@ from enzo.gateway.custom_connectors import (
     custom_connector_routes,
     mcp_sign_in_routes,
 )
-from enzo.gateway.demo import DemoLimits, demo_tools
+from enzo.gateway.demo import DemoLimits, kept_in_demo
 from enzo.gateway.drafts import draft_routes
 from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
@@ -391,7 +391,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         ),
     ]
     # A visitor's Enzo in the hosted demo keeps to its own folders (ADR 0103).
-    tools = ToolRegistry(demo_tools(every) if cfg.demo else every, retain=outputs)
+    tools = ToolRegistry(every, retain=outputs, keep=kept_in_demo if cfg.demo else None)
     app.state.background, watcher = _background(
         store,
         http,
@@ -512,7 +512,11 @@ def _surfaces(
         *in_toolbox("playbooks", playbook_tools(playbooks, service.registry)),
         *in_toolbox("ideas", idea_tools(ideas)),
         *in_toolbox(
-            "documents", document_tools(cfg.workspace_dir, library, private=(cfg.config_dir,))
+            "documents",
+            # The demo's computer is not the visitor's: its documents stay out of reach (ADR 0103).
+            document_tools(
+                cfg.workspace_dir, library, private=(cfg.config_dir,), outside_ok=not cfg.demo
+            ),
         ),
         *in_toolbox("documents", office_tools(cfg.workspace_dir, images)),
         *in_toolbox("chats", chat_tools(store)),
