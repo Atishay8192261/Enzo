@@ -1279,6 +1279,36 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(within(panel).getByRole("button", { name: "Spending" })).toBeTruthy();
   });
 
+  it("searches the sections by name or by what they hold, and Escape ends the search only", async () => {
+    render(<App client={client()} />);
+    const panel = await walk.openSettings();
+    fireEvent.click(within(panel).getByRole("button", { name: "Search settings" }));
+    const field = within(panel).getByRole("searchbox", { name: "Search settings" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "dark" } });
+    const found = within(panel).getByRole("list", { name: "Matching settings" });
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Appearancedark mode"]);
+    fireEvent.change(field, { target: { value: "gmail" } });
+    expect(within(found).getByRole("button", { name: /Connections/ })).toBeTruthy();
+    fireEvent.change(field, { target: { value: "zebra" } });
+    expect(within(panel).getByRole("status").textContent).toBe("No setting matches “zebra”.");
+    // Escape closes the search and leaves Settings open, on all its rows.
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(within(panel).queryByRole("searchbox")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "About Enzo" })).toBeTruthy();
+    // Enter opens the first match.
+    fireEvent.click(within(panel).getByRole("button", { name: "Search settings" }));
+    const again = within(panel).getByRole("searchbox", { name: "Search settings" });
+    fireEvent.change(again, { target: { value: "repo" } });
+    fireEvent.submit(again);
+    expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
+  });
+
   it("Connections holds Connectors and Logins on one page", async () => {
     const panel = await openSettings(client(), "Connections");
     expect(await within(panel).findByRole("region", { name: "Connectors" })).toBeTruthy();

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Icon, type IconName } from "./Shell.tsx";
 
 /** The rows of Settings, in groups, in the order the first page shows them. */
@@ -26,6 +26,61 @@ const ICONS: Record<SettingsSection, IconName> = {
   Appearance: "sun",
   "About Enzo": "info",
 };
+
+/** Other words people use for what each section holds, so a search finds it (Hark's Search settings). */
+export const SETTINGS_WORDS: Record<SettingsSection, readonly string[]> = {
+  Accounts: [
+    "model",
+    "API key",
+    "key",
+    "Claude",
+    "Anthropic",
+    "ChatGPT",
+    "OpenAI",
+    "Google sign-in",
+    "sign in",
+  ],
+  Connections: [
+    "connector",
+    "Gmail",
+    "email",
+    "calendar",
+    "Drive",
+    "GitHub",
+    "Slack",
+    "MCP",
+    "connector key",
+    "login",
+    "password",
+    "website",
+  ],
+  Phone: ["text", "SMS", "message", "notifications"],
+  Enzo: ["persona", "character", "voice", "tone", "personality"],
+  "About you": ["preferences", "instructions", "how I like answers", "custom instructions"],
+  Memories: ["memory", "remember", "forget", "sensitive", "import"],
+  "Quiet hours": ["do not disturb", "notifications", "night", "sleep"],
+  Spending: ["cost", "usage", "budget", "price", "money", "limit"],
+  "Images and videos": ["image", "picture", "video", "generate", "daily limit"],
+  "Code projects": ["code", "repository", "repo", "folder", "terminal"],
+  Playbooks: ["skills", "shortcuts", "slash", "routine"],
+  Appearance: ["theme", "dark mode", "light mode", "sky", "look"],
+  "About Enzo": ["version", "update", "new version"],
+};
+
+/** The sections a search finds, each with the word that matched when it was not the name. */
+export function searchSettings(query: string): { name: SettingsSection; via: string | null }[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const found: { name: SettingsSection; via: string | null }[] = [];
+  for (const name of SETTINGS_GROUPS.flat()) {
+    if (name.toLowerCase().includes(q)) found.push({ name, via: null });
+    else {
+      const word = SETTINGS_WORDS[name].find((w) => w.toLowerCase().includes(q));
+      if (word) found.push({ name, via: word });
+    }
+  }
+  return found;
+}
 
 /**
  * Settings (ADR 0074, ADR 0100): the first page lists the sections in glass groups; a row opens
@@ -70,28 +125,109 @@ export function Settings({
       </div>
     );
   }
+  return <SettingsHome onSection={onSection} version={version} update={update} />;
+}
+
+function SettingsHome({
+  onSection,
+  version,
+  update,
+}: {
+  onSection: (section: SettingsSection) => void;
+  version: string | null;
+  update: ReactNode;
+}) {
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const found = searchSettings(query);
+  const stop = () => {
+    setSearching(false);
+    setQuery("");
+  };
+  const row = (name: SettingsSection, via: string | null = null) => (
+    <li key={name}>
+      <button type="button" className="row" onClick={() => onSection(name)}>
+        <Icon name={ICONS[name]} />
+        <span>
+          {name}
+          {via && <small className="row-via">{via}</small>}
+        </span>
+        <Icon name="forward" />
+      </button>
+    </li>
+  );
   return (
     <div className="settings-page">
       <header className="settings-head first">
-        <div>
+        <span className="settings-mark" aria-hidden="true">
+          E
+        </span>
+        <div className="settings-who">
           <h2 className="settings-title">Settings</h2>
-          {version && <p className="caption">Enzo {version}</p>}
+          <p className="caption">{version ? `Enzo ${version}` : "Enzo"}</p>
         </div>
+        {!searching && (
+          <button
+            type="button"
+            className="round"
+            aria-label="Search settings"
+            onClick={() => setSearching(true)}
+          >
+            <Icon name="search" />
+          </button>
+        )}
       </header>
-      {update}
-      {SETTINGS_GROUPS.map((group) => (
-        <ul className="group rows" key={group[0]}>
-          {group.map((name) => (
-            <li key={name}>
-              <button type="button" className="row" onClick={() => onSection(name)}>
-                <Icon name={ICONS[name]} />
-                <span>{name}</span>
-                <Icon name="forward" />
-              </button>
-            </li>
+      {searching && (
+        <form
+          className="settings-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const first = found[0];
+            if (first) onSection(first.name);
+          }}
+        >
+          <Icon name="search" />
+          <input
+            // biome-ignore lint/a11y/noAutofocus: the field opens because the user asked to search
+            autoFocus
+            type="search"
+            aria-label="Search settings"
+            placeholder="Search settings"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation(); // Escape closes the search, not Settings
+                stop();
+              }
+            }}
+          />
+          <button type="button" className="link" onClick={stop}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {searching && query.trim() ? (
+        found.length > 0 ? (
+          <ul className="group rows" aria-label="Matching settings">
+            {found.map((f) => row(f.name, f.via))}
+          </ul>
+        ) : (
+          <p className="muted settings-none" role="status">
+            No setting matches “{query.trim()}”.
+          </p>
+        )
+      ) : (
+        <>
+          {update}
+          {SETTINGS_GROUPS.map((group) => (
+            <ul className="group rows" key={group[0]}>
+              {group.map((name) => row(name))}
+            </ul>
           ))}
-        </ul>
-      ))}
+        </>
+      )}
     </div>
   );
 }

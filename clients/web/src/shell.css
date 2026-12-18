@@ -560,7 +560,57 @@ button.row .icon:last-child {
   margin: 0 0 16px;
 }
 .settings-head.first {
+  padding: 0 4px;
+}
+/* The first page's header, as Hark's: a mark, who this Enzo is, and Search settings at the end. */
+.settings-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 18px;
+  font-weight: 500;
+}
+.settings-who {
+  flex: 1;
+  min-width: 0;
+}
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0 8px 0 16px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(40px) saturate(1.4);
+  backdrop-filter: blur(40px) saturate(1.4);
+}
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.row-via {
   display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.settings-none {
   padding: 0 4px;
 }
 .settings-head h2,
@@ -634,4 +684,7 @@ button.row .icon:last-child {
   backdrop-filter: blur(14px);
   -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
   mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+.settings-search:focus-within {
+  border-color: var(--ink-2);
 }
