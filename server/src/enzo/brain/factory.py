@@ -76,6 +76,7 @@ def build_brain(
         forced_tool_choice=cfg.forced_tool_choice is not False,
         provider=cfg.provider_name,
         cache_off=cfg.cache_off,
+        tool_search=cfg.tool_search,
     )
 
 

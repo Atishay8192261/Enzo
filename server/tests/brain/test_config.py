@@ -45,7 +45,16 @@ def test_default_config_holds_no_secrets() -> None:
         (config(brains={"a": {**BRAIN, "api_key_env": "sk-123"}}), "api_key_env"),
         (config(brains={"a": {**BRAIN, "api_key": "sk-123"}}), "api_key"),
         (
-            config(brains={"a": {**BRAIN, "api": "openai-responses", "tool_search": True}}),
+            config(
+                brains={
+                    "a": {
+                        **BRAIN,
+                        "api": "openai-responses",
+                        "provider": "xai",
+                        "tool_search": True,
+                    }
+                }
+            ),
             "tool_search",
         ),
     ],

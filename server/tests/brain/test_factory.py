@@ -30,6 +30,9 @@ def test_tool_search_is_off_unless_configured() -> None:
     assert not build_brain(cfg, env={"ANTHROPIC_API_KEY": "k"}).capabilities.tool_search
     on = cfg.model_copy(update={"tool_search": True})
     assert build_brain(on, env={"ANTHROPIC_API_KEY": "k"}).capabilities.tool_search
+    gpt = next(c for c in CFG.brains.values() if c.provider_name == "openai")
+    gpt_on = gpt.model_copy(update={"tool_search": True})
+    assert build_brain(gpt_on, env={gpt.api_key_env: "k"}).capabilities.tool_search
 
 
 def test_openai_compatible_providers_keep_their_base_url_and_name() -> None:
