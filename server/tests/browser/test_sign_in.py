@@ -164,7 +164,9 @@ async def test_browser_logins_lists_only_this_pages_logins(
     logins.add("https://bank.example", "ada", PASSWORD)
     (tool,) = [t for t in browser_tools(browsers, None, logins) if t.name == "browser_logins"]
     out = await tool.handler(tool.params())
-    assert out.model_dump() == {"logins": [{"id": mine.id, "site": shop.url, "username": USERNAME}]}
+    assert out.model_dump() == {
+        "logins": [{"id": mine.id, "site": shop.url, "username": USERNAME, "method": "password"}]
+    }
     assert PASSWORD not in out.model_dump_json()
 
 
