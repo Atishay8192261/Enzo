@@ -134,13 +134,15 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     deploy_parser.add_argument(
         "--delete-data", action="store_true", help="remove: also delete Enzo's data there"
     )
-    deploy_parser.add_argument("-n", "--lines", type=int, default=40, help="logs: how many lines")
+    deploy_parser.add_argument(
+        "-n", "--lines", type=_count, default=40, help="logs: how many lines"
+    )
     deploy_parser.add_argument("-f", "--follow", action="store_true", help="logs: keep watching")
     deploy_parser.add_argument("--json", action="store_true", help="logs: the lines as written")
     commands.add_parser("doctor", help="check this installation and say how to fix problems")
     logs_parser = commands.add_parser("logs", help="show what Enzo did, from its log")
     logs_parser.add_argument(
-        "-n", "--lines", type=int, default=40, metavar="N", help="how many lines (default 40)"
+        "-n", "--lines", type=_count, default=40, metavar="N", help="how many lines (default 40)"
     )
     logs_parser.add_argument("-f", "--follow", action="store_true", help="keep showing new lines")
     logs_parser.add_argument("--json", action="store_true", help="the lines as written (JSON)")
@@ -587,6 +589,18 @@ def log_file() -> Path:
     return logs.log_dir(state_dir()) / logs.LOG_FILE
 
 
+def _count(given: str) -> int:
+    """A number of lines: 0 or more (``-n -3`` would show nothing and say nothing)."""
+    try:
+        n = int(given)
+    except ValueError:
+        n = -1
+    if n < 0:
+        msg = f"{given!r} is not a number of lines: use 0 or more"
+        raise argparse.ArgumentTypeError(msg)
+    return n
+
+
 def show_logs(
     *, lines: int = 40, keep: bool = False, as_json: bool = False, path_only: bool = False
 ) -> int:
@@ -621,6 +635,9 @@ def show_trace(
     from enzo import bundled_db, tracing  # noqa: PLC0415
     from enzo.store.repository import Store  # noqa: PLC0415
 
+    if log is not None and not log.is_file():
+        print(f"{BAD} There is no log file at {shown(log)}. See where Enzo's is: enzo logs --path")
+        return 1
     url = bundled_db.url_for_command(data_dir(), create=False)
     if url is None:
         print(f"{NOTE} Nothing to trace yet: Enzo has no database until it first starts.")
