@@ -136,10 +136,12 @@ export function Connectors({
       .then(setAll, (e: unknown) => setError(`Couldn't load your connectors: ${reasonOf(e)}`));
   }, [client]);
   useEffect(load, [load]);
+  // A boolean, not the callback: App passes a new arrow on every render, which must not reload.
+  const canOpenAccounts = onOpenAccounts !== undefined;
   useEffect(() => {
-    if (!client.connections || !onOpenAccounts) return setAccounts([]);
+    if (!client.connections || !canOpenAccounts) return setAccounts([]);
     client.connections().then(setAccounts, () => setAccounts([])); // the rows are extras
-  }, [client, onOpenAccounts]);
+  }, [client, canOpenAccounts]);
   useEffect(() => {
     // A list that could not be read still lets the user pick a tab (its error is shown).
     if (tab === null && accounts !== null && (all !== null || error !== null))
