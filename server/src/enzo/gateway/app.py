@@ -70,6 +70,7 @@ from enzo.gateway.firstrun import setup_routes
 from enzo.gateway.github import github_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
+from enzo.gateway.headers import SecurityHeaders
 from enzo.gateway.helpers import helper_routes
 from enzo.gateway.home import home_routes
 from enzo.gateway.ideas import idea_routes
@@ -847,6 +848,8 @@ def _finish(app: FastAPI, cfg: Settings) -> None:
     if (web / "index.html").is_file():
         # An installed Enzo serves its web app itself (#23): routes above win, the rest is the app.
         app.mount("/", StaticFiles(directory=str(web), html=True), name="web")
+    # Outermost: every response, a refusal included, keeps the browser to Enzo's origin.
+    app.add_middleware(SecurityHeaders)
 
 
 async def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:

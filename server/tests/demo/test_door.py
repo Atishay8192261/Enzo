@@ -66,6 +66,14 @@ async def test_without_an_invite_no_enzo_is_reached(
     assert sent == []
 
 
+async def test_the_doors_own_pages_cannot_be_framed_by_another_site(
+    front: httpx2.AsyncClient,
+) -> None:
+    page = await front.get("/i/guess", headers={"accept": "text/html"})
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert page.headers["x-frame-options"] == "DENY"
+
+
 async def test_an_invite_link_opens_that_visitors_own_enzo(
     tmp_path: Path, front: httpx2.AsyncClient, sent: Sent
 ) -> None:
