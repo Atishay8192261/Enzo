@@ -1064,6 +1064,7 @@ def _check_database() -> tuple[str, str]:
 
 def _check_search() -> tuple[str, str]:
     """Search by meaning (ADR 0030): the local model, and whether it can run here."""
+    from enzo.semantic.embedder import no_runtime_telemetry  # noqa: PLC0415
     from enzo.semantic.model import MINILM, installed  # noqa: PLC0415
 
     if Settings().embeddings == "off":
@@ -1077,6 +1078,7 @@ def _check_search() -> tuple[str, str]:
             "under Rosetta on this Apple Silicon Mac; Enzo finds things by their words. Fix: run "
             "`enzo update` (it moves Enzo to a native Apple Silicon Python; your data stays)"
         )
+    no_runtime_telemetry()
     try:
         import onnxruntime  # noqa: F401, PLC0415 - is there a build for this computer?
     except ImportError:
