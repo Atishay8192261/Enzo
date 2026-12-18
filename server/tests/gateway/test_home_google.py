@@ -144,7 +144,10 @@ async def test_a_hidden_widget_reads_nothing_and_the_demo_has_neither(rig: Rig) 
 
 async def test_a_reload_within_a_minute_does_not_ask_google_again(rig: Rig) -> None:
     reader = Reader(calendar_list_events=EVENTS, gmail_search_threads=INBOX)
-    reads = lambda: sum(n == "calendar_list_events" for n, _ in reader.calls)  # noqa: E731
+
+    def reads() -> int:
+        return sum(n == "calendar_list_events" for n, _ in reader.calls)
+
     async with client(rig, reader, Accounts("google")) as c:
         first = await widgets(c)
         after_one = reads()
