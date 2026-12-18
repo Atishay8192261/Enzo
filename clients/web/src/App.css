@@ -2021,7 +2021,7 @@ button.danger,
   flex: 1;
   min-width: 0;
 }
-.account-head > strong {
+.account .account-head > strong {
   flex: 1;
   min-width: 0;
 }
