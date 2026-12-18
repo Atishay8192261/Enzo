@@ -13,6 +13,8 @@ export type LensClient = Partial<Pick<GatewayClient, "browserPreview">>;
 export interface Lens {
   /** An object URL of the page as it is now; null when there is no browser task. */
   url: string | null;
+  /** The browser step has started and no picture has come yet: the frame shows it is opening. */
+  loading: boolean;
   minimized: boolean;
   setMinimized: (on: boolean) => void;
   large: boolean;
@@ -28,6 +30,8 @@ export interface Lens {
  */
 export function useLens(client: LensClient, chat: string, on: boolean, shown = true): Lens {
   const [url, setUrl] = useState<string | null>(null);
+  // Whether the gateway has answered since the step started (a picture, or no browser task).
+  const [answered, setAnswered] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [large, setLarge] = useState(false);
   const current = useRef<string | null>(null);
@@ -49,7 +53,10 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
       busy = true;
       try {
         const blob = await preview(chat);
-        if (live) show(blob ? URL.createObjectURL(blob) : null);
+        if (live) {
+          show(blob ? URL.createObjectURL(blob) : null);
+          setAnswered(true);
+        }
       } catch {
         // busy or too soon: the last picture stays
       }
@@ -74,12 +81,14 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
   useEffect(
     () => () => {
       show(null);
+      setAnswered(false);
       setMinimized(false);
       setLarge(false);
     },
     [chat, on],
   );
-  return { url, minimized, setMinimized, large, setLarge };
+  const loading = on && !answered && Boolean(client.browserPreview);
+  return { url, loading, minimized, setMinimized, large, setLarge };
 }
 
 /** Look-only: no pointer or key event reaches the page. */
@@ -87,18 +96,29 @@ function Picture({ url }: { url: string }) {
   return <img className="lens-img" src={url} alt={ALT} draggable={false} />;
 }
 
-/** The 4:3 frame in the thread, with Minimize and Stop inside its bottom-right corner. */
+/** Before the first picture: the frame, with Enzo's mark breathing in the middle. */
+function Opening() {
+  return (
+    <div className="lens-opening" role="status">
+      <img className="mark" src="/enzo.svg" alt="" draggable={false} />
+      <span className="shimmer">Opening the browser…</span>
+    </div>
+  );
+}
+
+/** The 4:3 frame in the thread, with Minimize and Stop inside its bottom-right corner. While
+ * the step opens the browser and no picture has come, the frame is already there, waiting. */
 export function LensFrame({ lens, onStop }: { lens: Lens; onStop: () => void }) {
-  const shown = Boolean(lens.url) && !lens.minimized;
+  const shown = (Boolean(lens.url) || lens.loading) && !lens.minimized;
   const frame = useRef<HTMLElement>(null);
   useEffect(() => {
     // The frame comes in below the thread's end: bring it into view once.
     if (shown) frame.current?.scrollIntoView?.({ block: "nearest" });
   }, [shown]);
-  if (!lens.url || lens.minimized) return null;
+  if (!shown) return null;
   return (
     <figure ref={frame} className="lens-frame" aria-label="Browser">
-      <Picture url={lens.url} />
+      {lens.url ? <Picture url={lens.url} /> : <Opening />}
       <div className="lens-actions">
         <button
           type="button"
@@ -143,23 +163,25 @@ function Large({ url, onClose }: { url: string; onClose: () => void }) {
  * it is filled with the attention colour and shows a white triangle. Clicking opens it large.
  */
 export function LensButton({ lens, attention }: { lens: Lens; attention: boolean }) {
-  if (!lens.url || !lens.minimized) return null;
+  if (!lens.minimized || !(lens.url || lens.loading)) return null;
+  const { url } = lens;
   return (
     <>
       <button
         type="button"
-        className={attention ? "lens-dot attention" : "lens-dot"}
+        className={attention ? "lens-dot attention" : url ? "lens-dot" : "lens-dot opening"}
         aria-label={attention ? "Open the browser: it needs you" : "Open the browser"}
-        onClick={() => lens.setLarge(true)}
+        // No picture yet: the frame comes back in the thread instead of opening large.
+        onClick={() => (url ? lens.setLarge(true) : lens.setMinimized(false))}
       >
-        <img src={lens.url} alt="" draggable={false} />
+        {url ? <img src={url} alt="" draggable={false} /> : <img src="/enzo.svg" alt="" />}
         {attention && (
           <span className="tri" aria-hidden="true">
             △
           </span>
         )}
       </button>
-      {lens.large && <Large url={lens.url} onClose={() => lens.setLarge(false)} />}
+      {lens.large && url && <Large url={url} onClose={() => lens.setLarge(false)} />}
     </>
   );
 }

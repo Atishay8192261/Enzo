@@ -19,6 +19,8 @@ for the user's own app to see it, and rules for who may, what it shows and how l
 1. **One read-only call:** `GET /conversations/{id}/browser/preview` returns the browser task's page as it is now, as
    `image/png`, taken when asked. There is no stream and no push. The web app asks while a browser step is shown as
    running, at most every 2 seconds, and stops when the step ends or the panel closes.
+   Until the first answer comes, the thread shows the empty 4:3 frame with Enzo's mark, "Opening the browser…",
+   Minimize and Stop, so the step shows at once; a 404 (no browser task) takes the frame away.
 2. **Access:** the gateway token (ADR 0097), like every chat route. The chat must exist and not be in the trash.
 3. **Redaction:** the same picture as `browser_screenshot`. Password, card and one-time-code fields are blacked out
    (§12.5). A page outside the task's approved sites is not shown: the call answers 409 "the page is on <site>, which is
