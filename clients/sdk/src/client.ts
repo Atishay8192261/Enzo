@@ -180,6 +180,32 @@ export interface BriefNow {
   text: string;
 }
 
+/** The user's control of the chat's browser (ADR 0111). `control` is a secret: memory only. */
+export interface BrowserControl {
+  control: string;
+  site: string;
+  /** Control ends after this many seconds with no input. */
+  idle_s: number;
+  /** Control ends after this many seconds in all. */
+  max_s: number;
+}
+
+export interface BrowserControlState {
+  active: boolean;
+  site?: string | null;
+  started_at?: string | null;
+  idle_s: number;
+  max_s: number;
+}
+
+/** What the user sends while in control: points are the frame's CSS pixels. */
+export type BrowserInput =
+  | { kind: "click"; x: number; y: number; count?: 1 | 2 }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; x: number; y: number; dx: number; dy: number }
+  | { kind: "back" };
+
 /** A browser signed in to the web app (gap 13). Names come from a short fixed list, never
  * the raw user agent, and there is no address. */
 export interface WebSession {
@@ -2426,6 +2452,58 @@ export class GatewayClient {
       return await res.blob();
     } catch (err) {
       if (err instanceof GatewayError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /**
+   * Take control of the chat's browser for a step only the user can do (ADR 0111). Works only from
+   * the web app (the browser sends its Origin). Keep `control` in memory: every frame, input and
+   * hand back needs it. 409: someone has control already, or Enzo is mid-step.
+   */
+  takeBrowserControl(conversationId: string): Promise<BrowserControl> {
+    const id = encodeURIComponent(conversationId);
+    return this.#json("POST", `/conversations/${id}/browser/control`) as Promise<BrowserControl>;
+  }
+
+  /** Whether someone has control of the chat's browser now; never the control id. */
+  browserControlState(conversationId: string): Promise<BrowserControlState> {
+    const id = encodeURIComponent(conversationId);
+    return this.#json(
+      "GET",
+      `/conversations/${id}/browser/control`,
+    ) as Promise<BrowserControlState>;
+  }
+
+  /**
+   * The page while the user has control, a PNG in CSS pixels with password, card and code boxes
+   * blacked out. 409: the page is off the approved sites, or control has ended. 429: too soon.
+   */
+  async browserControlFrame(conversationId: string, control: string): Promise<Blob> {
+    const id = encodeURIComponent(conversationId);
+    const q = new URLSearchParams({ control });
+    const res = await this.#request("GET", `/conversations/${id}/browser/control/frame?${q}`);
+    return res.blob();
+  }
+
+  /** One click, key, piece of text, scroll or Back, in the frame's CSS pixels. */
+  async browserControlInput(
+    conversationId: string,
+    control: string,
+    input: BrowserInput,
+  ): Promise<void> {
+    const id = encodeURIComponent(conversationId);
+    await this.#json("POST", `/conversations/${id}/browser/control/input`, { ...input, control });
+  }
+
+  /** Hand the browser back to Enzo. False when nobody had control (it had already ended). */
+  async handBackBrowser(conversationId: string): Promise<boolean> {
+    const id = encodeURIComponent(conversationId);
+    try {
+      await this.#json("DELETE", `/conversations/${id}/browser/control`);
+      return true;
+    } catch (err) {
+      if (err instanceof GatewayError && err.status === 404) return false;
       throw err;
     }
   }

@@ -19,6 +19,9 @@ export interface Lens {
   setMinimized: (on: boolean) => void;
   large: boolean;
   setLarge: (on: boolean) => void;
+  /** The user has taken control of the browser: the preview stops looking until they hand back. */
+  controlling: boolean;
+  setControlling: (on: boolean) => void;
 }
 
 /**
@@ -34,6 +37,7 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
   const [answered, setAnswered] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [large, setLarge] = useState(false);
+  const [controlling, setControlling] = useState(false);
   const current = useRef<string | null>(null);
   const show = (next: string | null) => {
     if (current.current) URL.revokeObjectURL(current.current);
@@ -43,7 +47,7 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
   // biome-ignore lint/correctness/useExhaustiveDependencies: `show` only touches refs and state setters
   useEffect(() => {
     const preview = client.browserPreview?.bind(client);
-    if (!on || !shown || !chat || !preview) return;
+    if (!on || !shown || !chat || !preview || controlling) return;
     let live = true;
     let busy = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -75,7 +79,7 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
       document.removeEventListener("visibilitychange", back);
       clearTimeout(timer);
     };
-  }, [client, chat, on, shown]);
+  }, [client, chat, on, shown, controlling]);
   // A new chat or the end of the browser task drops the picture and its state.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs its cleanup when the chat or task changes
   useEffect(
@@ -84,11 +88,12 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
       setAnswered(false);
       setMinimized(false);
       setLarge(false);
+      setControlling(false);
     },
     [chat, on],
   );
   const loading = on && !answered && Boolean(client.browserPreview);
-  return { url, loading, minimized, setMinimized, large, setLarge };
+  return { url, loading, minimized, setMinimized, large, setLarge, controlling, setControlling };
 }
 
 /** Look-only: no pointer or key event reaches the page. */
@@ -106,9 +111,34 @@ function Opening() {
   );
 }
 
-/** The 4:3 frame in the thread, with Minimize and Stop inside its bottom-right corner. While
- * the step opens the browser and no picture has come, the frame is already there, waiting. */
-export function LensFrame({ lens, onStop }: { lens: Lens; onStop: () => void }) {
+/** Opens control of the browser (ADR 0111): only on a picture, so only on an approved page. */
+function TakeControlButton({ lens }: { lens: Lens }) {
+  return (
+    <button
+      type="button"
+      className="lens-take"
+      onClick={() => {
+        lens.setLarge(false);
+        lens.setControlling(true);
+      }}
+    >
+      Take control
+    </button>
+  );
+}
+
+/** The 4:3 frame in the thread, with Minimize and Stop inside its bottom-right corner (and Take
+ * control, when `control` is on). While the step opens the browser and no picture has come, the
+ * frame is already there, waiting. */
+export function LensFrame({
+  lens,
+  onStop,
+  control = false,
+}: {
+  lens: Lens;
+  onStop: () => void;
+  control?: boolean;
+}) {
   const shown = (Boolean(lens.url) || lens.loading) && !lens.minimized;
   const frame = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -120,6 +150,7 @@ export function LensFrame({ lens, onStop }: { lens: Lens; onStop: () => void }) 
     <figure ref={frame} className="lens-frame" aria-label="Browser">
       {lens.url ? <Picture url={lens.url} /> : <Opening />}
       <div className="lens-actions">
+        {control && lens.url && <TakeControlButton lens={lens} />}
         <button
           type="button"
           className="round small"
@@ -136,7 +167,8 @@ export function LensFrame({ lens, onStop }: { lens: Lens; onStop: () => void }) 
   );
 }
 
-function Large({ url, onClose }: { url: string; onClose: () => void }) {
+function Large({ lens, url, control }: { lens: Lens; url: string; control: boolean }) {
+  const onClose = () => lens.setLarge(false);
   useDismiss(onClose);
   return createPortal(
     <div className="layer lens-large" role="dialog" aria-modal="true" aria-label="Browser">
@@ -152,6 +184,11 @@ function Large({ url, onClose }: { url: string; onClose: () => void }) {
         <button type="button" className="round lens-x" aria-label="Close" onClick={onClose}>
           <Icon name="close" />
         </button>
+        {control && (
+          <div className="lens-actions">
+            <TakeControlButton lens={lens} />
+          </div>
+        )}
       </figure>
     </div>,
     document.body,
@@ -162,7 +199,15 @@ function Large({ url, onClose }: { url: string; onClose: () => void }) {
  * Minimized: a 46px round lens beside the composer. While the task waits for the user's yes
  * it is filled with the attention colour and shows a white triangle. Clicking opens it large.
  */
-export function LensButton({ lens, attention }: { lens: Lens; attention: boolean }) {
+export function LensButton({
+  lens,
+  attention,
+  control = false,
+}: {
+  lens: Lens;
+  attention: boolean;
+  control?: boolean;
+}) {
   if (!lens.minimized || !(lens.url || lens.loading)) return null;
   const { url } = lens;
   return (
@@ -181,7 +226,7 @@ export function LensButton({ lens, attention }: { lens: Lens; attention: boolean
           </span>
         )}
       </button>
-      {lens.large && url && <Large url={url} onClose={() => lens.setLarge(false)} />}
+      {lens.large && url && <Large lens={lens} url={url} control={control} />}
     </>
   );
 }

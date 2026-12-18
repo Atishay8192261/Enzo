@@ -996,6 +996,51 @@ describe("signed-in browsers (gap 13)", () => {
   });
 });
 
+describe("taking control of the browser (ADR 0111)", () => {
+  it("takes control, reads a frame, sends input with the control id, and hands back", async () => {
+    const seen: Seen[] = [];
+    let handedBack = false;
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url, init) => {
+        if (init.method === "POST" && url.endsWith("/control"))
+          return Response.json({ control: "k1", site: "shop.test", idle_s: 300, max_s: 1200 });
+        if (url.includes("/frame")) return new Response(new Blob(["png"]), { status: 200 });
+        if (url.endsWith("/input")) return new Response(null, { status: 204 });
+        if (init.method === "DELETE") {
+          const first = !handedBack;
+          handedBack = true;
+          return first
+            ? new Response(null, { status: 204 })
+            : Response.json({ detail: "nobody has control" }, { status: 404 });
+        }
+        return Response.json({ active: false, idle_s: 300, max_s: 1200 });
+      }, seen),
+    });
+    const held = await client.takeBrowserControl("c/1");
+    expect(held).toMatchObject({ control: "k1", site: "shop.test" });
+    expect((await client.browserControlState("c/1")).active).toBe(false);
+    expect(await (await client.browserControlFrame("c/1", "k1")).text()).toBe("png");
+    await client.browserControlInput("c/1", "k1", { kind: "click", x: 10, y: 20 });
+    expect(await client.handBackBrowser("c/1")).toBe(true);
+    expect(await client.handBackBrowser("c/1")).toBe(false);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/conversations/c%2F1/browser/control",
+      "GET http://enzo/conversations/c%2F1/browser/control",
+      "GET http://enzo/conversations/c%2F1/browser/control/frame?control=k1",
+      "POST http://enzo/conversations/c%2F1/browser/control/input",
+      "DELETE http://enzo/conversations/c%2F1/browser/control",
+      "DELETE http://enzo/conversations/c%2F1/browser/control",
+    ]);
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({
+      kind: "click",
+      x: 10,
+      y: 20,
+      control: "k1",
+    });
+  });
+});
+
 describe("reminders (spec §9.3)", () => {
   it("lists and cancels them, and reads a chat's delivered ones", async () => {
     const seen: Seen[] = [];

@@ -63,6 +63,7 @@ class Page:
     def __init__(self) -> None:
         self.url = f"{SITE}/login"
         self.done: list[tuple[Any, ...]] = []
+        self.shots: list[dict[str, Any]] = []
         self.mouse = Mouse(self.done)
         self.keyboard = Keyboard(self.done)
 
@@ -75,7 +76,8 @@ class Page:
     def locator(self, _selector: str) -> Fields:
         return Fields()
 
-    async def screenshot(self, **_options: Any) -> bytes:
+    async def screenshot(self, **options: Any) -> bytes:
+        self.shots.append(options)
         return b"\x89PNG-frame"
 
 
@@ -266,6 +268,8 @@ async def test_frames_are_paced(web: Any, chat: uuid.UUID, page: Page, time: Tim
     assert (await web.get(url(chat, "/frame"), params={"control": control})).status_code == 429
     time.now += 0.25
     assert (await web.get(url(chat, "/frame"), params={"control": control})).status_code == 200
+    # In CSS pixels: a point on the picture is the point the click lands on, on any screen.
+    assert [shot["scale"] for shot in page.shots] == ["css", "css"]
 
 
 async def test_no_task_no_control(web: Any, chat: uuid.UUID) -> None:

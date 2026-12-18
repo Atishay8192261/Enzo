@@ -73,6 +73,7 @@ import { Cards } from "./Cards.tsx";
 import { ChatMenu } from "./ChatMenu.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
+import { type ControlClient, TakeControl } from "./Control.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
@@ -259,6 +260,7 @@ export function App({
     VoiceClient &
     UpdateClient &
     LensClient &
+    ControlClient &
     ScheduledTasksClient &
     SignedInClient &
     Pick<GatewayClient, "finishSetup">;
@@ -384,6 +386,8 @@ export function App({
   const onHomePage = where.place === "home";
   // The lens looks only while its chat's frame or button is on screen.
   const lens = useLens(client, here, state.browser !== null, inChat || onHomePage);
+  // Taking control of the browser (ADR 0111) needs the routes; old SDKs and tests may lack them.
+  const canControl = Boolean(client.takeBrowserControl);
   // A new chat of any kind opens as a project, with the cursor in its message box.
   const startChat = async (temporary: boolean) => {
     if (here && !blank) setTrail((left) => [...left, here]);
@@ -1331,7 +1335,7 @@ export function App({
                   )}
                 </ol>
 
-                <LensFrame lens={lens} onStop={() => void stop()} />
+                <LensFrame lens={lens} onStop={() => void stop()} control={canControl} />
                 {state.approvals.length > 0 && (
                   <div className="needs-row">
                     <NeedsYou onClick={scrollToApproval} />
@@ -1515,7 +1519,10 @@ export function App({
               </div>
             )}
             <div className="composer-row">
-              <LensButton lens={lens} attention={state.approvals.length > 0} />
+              <LensButton lens={lens} attention={state.approvals.length > 0} control={canControl} />
+              {lens.controlling && here && (
+                <TakeControl client={client} chat={here} onEnd={() => lens.setControlling(false)} />
+              )}
               {hinting && (
                 <button
                   type="button"

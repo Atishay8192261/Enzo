@@ -25,6 +25,7 @@ function Harness({
   chat = "c1",
   attention = false,
   onStop = () => {},
+  control = false,
 }: {
   preview: (id: string) => Promise<Blob | null>;
   on?: boolean;
@@ -32,13 +33,15 @@ function Harness({
   chat?: string;
   attention?: boolean;
   onStop?: () => void;
+  control?: boolean;
 }) {
   const client = useMemo(() => ({ browserPreview: preview }), [preview]);
   const lens = useLens(client, chat, on, shown);
   return (
     <>
-      <LensFrame lens={lens} onStop={onStop} />
-      <LensButton lens={lens} attention={attention} />
+      <LensFrame lens={lens} onStop={onStop} control={control} />
+      <LensButton lens={lens} attention={attention} control={control} />
+      {lens.controlling && <p>in control</p>}
     </>
   );
 }
@@ -199,5 +202,29 @@ describe("the browser lens", () => {
   it("shows no opening frame when the step is not running", () => {
     render(<Harness preview={async () => png()} on={false} />);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("offers Take control on a picture, and stops looking while the user has control", async () => {
+    const preview = vi.fn(async () => png());
+    const { rerender } = render(<Harness preview={preview} />);
+    await tick(0);
+    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    rerender(<Harness preview={preview} control />);
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    expect(screen.getByText("in control")).toBeTruthy();
+    const looked = preview.mock.calls.length;
+    await tick(LENS_MS * 3);
+    expect(preview).toHaveBeenCalledTimes(looked);
+  });
+
+  it("offers Take control in the large view too", async () => {
+    render(<Harness preview={async () => png()} control />);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open the browser" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("in control")).toBeTruthy();
   });
 });
