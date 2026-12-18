@@ -38,8 +38,8 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 | Piece | What it is | Start it with |
 | --- | --- | --- |
 | Gateway | Python server: conversations, routing, accounts | `cd server && uv run enzo-server` (port 8787) |
-| Terminal app | OpenTUI chat on Bun | `pnpm --filter @enzo/cli start` |
-| Web app | React chat in the browser | `pnpm --filter @enzo/web dev`, then open the URL Vite prints |
+| Terminal app | OpenTUI chat on Bun | `ENZO_API_TOKEN="$(cd server && uv run enzo token)" pnpm --filter @enzo/cli start` |
+| Web app | React chat in the browser | `scripts/dev.sh web`, then open the sign-in link it prints |
 
 **Works now:**
 
@@ -281,8 +281,10 @@ git pull && scripts/dev.sh
   that is an issue to file.
 - Gateway log: `.dev/gateway.log` in the repo. It is your first evidence for any bug.
 - If you must run pieces by hand: `cd server && uv run enzo-server`, then
-  `pnpm --filter @enzo/cli start` or `pnpm --filter @enzo/web dev`. The terminal app uses
-  `ENZO_GATEWAY_URL` (default `http://127.0.0.1:8787`); the web app proxies `/api` to the same.
+  `ENZO_API_TOKEN="$(cd server && uv run enzo token)" pnpm --filter @enzo/cli start`. The gateway
+  refuses any program without its token (ADR 0097), so the web app is easiest from `scripts/dev.sh web`,
+  which prints a one-time sign-in link. The terminal app uses `ENZO_GATEWAY_URL` (default
+  `http://127.0.0.1:8787`); the web app proxies `/api` to the same.
 - Before testing a new version, also run both check commands in `CLAUDE.md`; a failure there is the
   first issue to file.
 

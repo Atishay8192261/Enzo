@@ -3,6 +3,7 @@
 
 import os
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -171,3 +172,78 @@ def test_a_server_without_pgvector_says_how_to_add_it(fake_bin: Path, *, mac: bo
     else:
         assert "Run: sudo apt-get install -y postgresql-16-pgvector" in out
     assert "ok    pgvector" in doctor(fake_bin, role=True, db=True, mac=mac)
+
+
+#: The apps the script starts: each says which gateway and token it was given.
+FAKE_RUNS = {
+    "curl": """#!/bin/sh
+case "$*" in
+  *healthz*) echo '{"status":"ok"}' ;;
+  *"Bearer fake-gateway-token"*web-code*) echo '{"code":"fake-code"}' ;;
+  *web-code*) exit 22 ;;
+  *) exit 0 ;;
+esac
+""",
+    "uv": """#!/bin/sh
+case "$*" in
+  --version) echo uv 0.9.0 ;;
+  *"enzo token"*) echo fake-gateway-token ;;
+esac
+""",
+    "pnpm": f"""#!/bin/sh
+case "$*" in
+  --version) echo {pinned("pnpm")} ;;
+  *@enzo/cli*) echo "terminal app: $ENZO_GATEWAY_URL token=$ENZO_API_TOKEN" ;;
+  *@enzo/web*) echo "web app: $*" ;;
+esac
+""",
+}
+
+
+def run_dev(fake_bin: Path, *args: str, web_port: int | None = None) -> str:
+    for name, body in FAKE_RUNS.items():
+        (fake_bin / name).write_text(body)
+        (fake_bin / name).chmod(0o755)
+    env = {
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "HOME": str(fake_bin.parent),
+        **{f"FAKE_{k}": "1" for k in ("ROLE", "PASSWORD", "DB", "LOGIN", "VECTOR")},
+        "FAKE_VERSION": "160010",
+        "FAKE_OS": "Darwin",
+        "FAKE_NODE": "v24.1.0",
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        **({"ENZO_WEB_PORT": str(web_port)} if web_port else {}),
+    }
+    run = subprocess.run(  # noqa: S603 - the repo's own script, fixed arguments
+        [BASH, str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=30, check=False
+    )
+    return run.stdout + run.stderr
+
+
+def test_the_terminal_app_from_a_clone_gets_the_gateway_token(fake_bin: Path) -> None:
+    """The gateway requires its token (ADR 0097): without it every call was refused (401)."""
+    out = run_dev(fake_bin)
+    assert "terminal app: http://127.0.0.1:8787 token=fake-gateway-token" in out, out
+
+
+def test_the_web_app_from_a_clone_gets_a_sign_in_link(fake_bin: Path) -> None:
+    """A browser signs in with a one-time code, as `enzo web` does; the token never shows."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    out = run_dev(fake_bin, "web", web_port=port)
+    assert f"web app: --filter @enzo/web dev --port {port} --strictPort" in out, out
+    assert f"  http://localhost:{port}/api/auth/web?code=fake-code" in out, out
+    assert "fake-gateway-token" not in out
+
+
+def test_a_busy_web_port_is_refused_before_any_sign_in_link(fake_bin: Path) -> None:
+    """Found live: another program held 5173, and the link would have sent it the code."""
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        out = run_dev(fake_bin, "web", web_port=port)
+    assert f"port {port} is in use by another program. Stop it, or set ENZO_WEB_PORT." in out
+    assert "web app:" not in out
+    assert "code=" not in out

@@ -152,8 +152,9 @@ sudo -u postgres psql -c "CREATE ROLE enzo LOGIN SUPERUSER PASSWORD 'enzo'" && s
 
 If a resumed session finds Postgres down: `pg_ctlcluster 16 main start`. Migrations: `uv run alembic upgrade head`.
 
-Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --filter @enzo/cli start` or
-`pnpm --filter @enzo/web dev`. The Bun version lives in `.bun-version` (CI and the script read it).
+Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires its token, ADR 0097), then
+`ENZO_API_TOKEN="$(cd server && uv run enzo token)" pnpm --filter @enzo/cli start`; for the web app use
+`scripts/dev.sh web` (it prints a one-time sign-in link). The Bun version lives in `.bun-version` (CI and the script read it).
 
 ## Gotchas already found
 
@@ -161,8 +162,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - `EventSource` cannot POST: the SDK parses SSE from `fetch` (tested at every byte split).
 - OpenTUI tests (`bun test`): render, type, wait and tear down inside React `act()` (helpers in
   `clients/cli/src/App.test.tsx`). Its `waitForFrame` does not let async work run: wait with real time.
-- Real-terminal check (reads the screen through a terminal emulator), with a gateway running:
-  `uv run --no-project --with pyte==0.8.2 python -I scripts/tty-smoke.py . "$(mktemp -d)"` in clients/cli.
+- Real-terminal check (reads the screen through a terminal emulator), with a gateway running, in clients/cli:
+  `ENZO_API_TOKEN="$(cd ../../server && uv run enzo token)" uv run --no-project --with pyte==0.8.2 python -I scripts/tty-smoke.py . "$(mktemp -d)"`.
 - React StrictMode runs effects twice in dev: one-time startup work must be shared (see `connect()` in
   `clients/web/src/useChat.ts`), or it runs twice.
 - Starlette's `TestClient` needs `httpx2`, not `httpx`.
@@ -889,7 +890,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session` cookie (a 30-day session, never
   the token: decision 7). Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
-  (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server`, tests: no token.
+  (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server` requires it too (`scripts/dev.sh` passes it on); tests: no token.
 - [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside
   content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
   time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.
