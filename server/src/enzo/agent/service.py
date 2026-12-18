@@ -71,6 +71,7 @@ from enzo.people.recall import SHARE, people_edits_note, people_note
 from enzo.persona import Persona
 from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
+from enzo.schedule.recurrence import zone
 from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
@@ -1104,8 +1105,9 @@ def _safe_meta(value: str | None) -> str:
 
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:
     """The message plus its context, kept in the user's turn so the cached prefix stays stable.
-    The user's words come first, then their images, then the context."""
-    when = meta.received_at.isoformat(timespec="seconds")
+    The user's words come first, then their images, then the context. The time is in the user's
+    zone, with its offset: in UTC, "tomorrow" at 20:30 in California read as a day too late."""
+    when = meta.received_at.astimezone(zone(meta.timezone)).isoformat(timespec="seconds")
     context = (
         f"[sent {when}; timezone: {_safe_meta(meta.timezone)}; device: {_safe_meta(meta.device)}]"
     )
