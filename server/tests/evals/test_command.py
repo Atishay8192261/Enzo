@@ -302,6 +302,7 @@ def test_enzo_eval_runs_a_real_adapter_against_a_mock_provider(
     monkeypatch.setenv("ENZO_USE_ENV_KEYS", "1")
     monkeypatch.setenv("LOCALMOCK_KEY", KEY)
     monkeypatch.setenv("ENZO_DATABASE_URL", database_url)
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("ENZO_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("ENZO_VAULT_KEY", generate_key())
@@ -317,6 +318,7 @@ def test_enzo_eval_runs_a_real_adapter_against_a_mock_provider(
     assert "mock: 1/2 passed (50%)" in out
     folder = tmp_path / "data" / "evals"
     (saved,) = folder.glob("*.json")
+    assert f"Results: ~/data/evals/{saved.stem}.md\n         ~/data/evals/{saved.name}\n" in out
     result = RunResult.model_validate_json(saved.read_text(encoding="utf-8"))
     (create, edit) = result.brains[0].tasks
     assert create.first_token_ms is not None
