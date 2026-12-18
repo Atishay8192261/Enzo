@@ -647,6 +647,47 @@ button.row .icon:last-child {
   mask-image: linear-gradient(to bottom, #000 55%, transparent);
 }
 
+/* Send feedback (About Enzo): opens a prefilled GitHub issue that the user posts (ADR 0106). */
+.feedback {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.feedback > h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.feedback > p {
+  margin: 0;
+}
+.feedback textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--glass);
+  padding: 12px 14px;
+}
+.feedback-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 14px;
+}
+.feedback a.button {
+  border-radius: 999px;
+  padding: 6px 14px;
+  text-decoration: none;
+}
+.feedback a.button.primary {
+  background: var(--solid);
+  color: var(--on-solid);
+  font-weight: 500;
+}
+.feedback a.button.primary:hover {
+  opacity: 0.88;
+}
+
 /* Home as the whole window on a wide screen (Hark's full-screen Home): the cards span the window
    under the floating controls, and the message box stays at the foot. */
 .shell.is-wide .home-page {
