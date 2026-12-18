@@ -1293,7 +1293,7 @@ export function App({
                 {empty && state.status !== "offline" && state.status !== "connecting" && (
                   <section className="welcome" aria-label="Welcome">
                     {nothingConnected || googleNext ? (
-                      <div className="first-run">
+                      <div className="chat-welcome">
                         {WELCOME.map((line) => (
                           <Bubble key={line} side="left" text={line} onMenu={setMenu}>
                             {line}
@@ -1304,7 +1304,7 @@ export function App({
                             <Bubble side="left" text={NEEDS_MODEL} onMenu={setMenu}>
                               {NEEDS_MODEL}
                             </Bubble>
-                            <div className="first-run-step">
+                            <div className="chat-welcome-step">
                               <button
                                 type="button"
                                 className="pill-step needs"
@@ -1319,7 +1319,7 @@ export function App({
                             <Bubble side="left" text={NEEDS_GOOGLE} onMenu={setMenu}>
                               {NEEDS_GOOGLE}
                             </Bubble>
-                            <div className="first-run-step">
+                            <div className="chat-welcome-step">
                               <button
                                 type="button"
                                 className="pill-step needs"

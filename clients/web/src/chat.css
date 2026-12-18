@@ -795,14 +795,14 @@ button.keycap:active:not(:disabled) {
   padding-bottom: 20px;
 }
 
-/* First run (new look §6): Enzo's welcome bubbles, then one solid pill for the next step. */
-.first-run {
+/* An empty chat before setup (new look §6): Enzo's welcome bubbles, then one solid pill for the next step. */
+.chat-welcome {
   display: flex;
   flex-direction: column;
   gap: 8px;
   text-align: left;
 }
-.first-run-step {
+.chat-welcome-step {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
