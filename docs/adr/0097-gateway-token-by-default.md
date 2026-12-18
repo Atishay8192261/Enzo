@@ -32,7 +32,7 @@ always-on machine's SSH forward.
    fetch that HTML. Instead:
    - `enzo web` asks the gateway for a code (`POST /auth/web-code`, with the token). The code works once, within
      60 seconds.
-   - It opens the browser at `/auth/web?code=…`. The gateway checks the code, sets the cookie `enzo_token` (the token;
+   - It opens the browser at `/auth/web?code=…`. The gateway checks the code, sets the cookie `enzo_token` (the token, until decision 7;
      `HttpOnly`, `SameSite=Strict`, `Path=/`, kept 400 days, the most browsers allow, so an installed web app opens
      signed in), and sends the browser to `/`.
    - From then on the browser sends the cookie on every request. The access log already hides the query of `/auth/`
@@ -44,7 +44,22 @@ always-on machine's SSH forward.
    `enzo token` there over the same SSH connection and uses the answer as in decision 2. Nothing is copied to disk on
    the laptop.
 6. **What the gateway accepts.** `authorized()` accepts `Authorization: Bearer <token>` or the `enzo_token` cookie, both
-   compared in constant time. `/healthz` and the `/auth/` sign-in pages stay open.
+   compared in constant time (the cookie is a session since decision 7). `/healthz` and the `/auth/` sign-in pages stay open.
+
+7. **The cookie holds a session, not the token** (security review M9, 2026-12-18). Browsers send cookies for
+   `127.0.0.1` to every port on it, so anything else listening there got the token itself, for 400 days. Now:
+   - `/auth/web` sets `enzo_session`: a new random secret (`secrets.token_urlsafe(32)`), `HttpOnly`,
+     `SameSite=Strict`, `Path=/`, kept 30 days. It also deletes the old `enzo_token` cookie.
+   - The gateway keeps only an HMAC of each secret, keyed with the token, in `web-sessions.json` in the state folder
+     (0600, `write_private`). A new token ends every session. A missing or unreadable file lets nobody in.
+   - A session ends after 30 days without use. A use past half its life starts it again and sends the cookie again.
+     At most 20 browsers are signed in at once; the one that would end first goes.
+   - `POST /auth/sign-out` ends this browser's session. `DELETE /auth/web-sessions` (with the token) ends them all.
+   - `authorized()` accepts the bearer token or a live session. The token sent as a cookie no longer opens anything,
+     so a browser signed in by an older Enzo shows "Open Enzo from your terminal: `enzo web`" once.
+   - Still true: a program on another local port can get the session cookie if the browser visits it. The session
+     opens what the web app can do, but it ends on its own and can be ended, and the token stays with Enzo's
+     programs.
 
 ## Limits
 

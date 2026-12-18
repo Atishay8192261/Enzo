@@ -15,7 +15,7 @@ import httpx2
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -93,7 +93,7 @@ from enzo.gateway.spending import spending_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
-from enzo.gateway.web_sign_in import web_sign_in_routes
+from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
 from enzo.home import connect
@@ -170,7 +170,7 @@ class BrainOut(BaseModel):
     vision: bool = False
 
 
-def create_app(
+def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway injects, keyword-only
     settings: Settings | None = None,
     *,
     service: ConversationService | None = None,
@@ -179,11 +179,14 @@ def create_app(
     helpers: Subagents | None = None,
     workflows: Workflows | None = None,
     on_idle: Callable[[], None] | None = None,
+    web_sessions: Path | None = None,
 ) -> FastAPI:
     """Build the gateway. Tests inject a service; otherwise the real one is built at startup.
 
     ``on_idle``: called when no reminder is left to deliver (an installed gateway that was kept
     running for reminders may then stop).
+    ``web_sessions``: the file that keeps the web app's sign-ins across restarts; None keeps them
+    in memory (tests, ``enzo-server``).
     """
     cfg = settings or Settings()
 
@@ -227,17 +230,33 @@ def create_app(
         app.state.accounts = accounts
     app.exception_handler(RequestValidationError)(_invalid_request)
 
+    sessions = (
+        WebSessions(cfg.api_token.get_secret_value(), web_sessions)
+        if cfg.api_token is not None
+        else None
+    )
+
     def authorized(
+        response: Response,
         authorization: Annotated[str | None, Header()] = None,
-        enzo_token: Annotated[str | None, Cookie()] = None,
+        enzo_session: Annotated[str | None, Cookie()] = None,
     ) -> None:
-        """The bearer token (programs) or the cookie ``/auth/web`` sets (the web app)."""
-        if cfg.api_token is None:
+        """The bearer token (programs) or the session cookie ``/auth/web`` sets (the web app).
+
+        The cookie holds a session secret, never the token (ADR 0097 decision 7).
+        """
+        if cfg.api_token is None or sessions is None:
             return
-        token = cfg.api_token.get_secret_value()
-        for given, expected in ((authorization, f"Bearer {token}"), (enzo_token, token)):
-            if given is not None and secrets.compare_digest(given.encode(), expected.encode()):
-                return
+        expected = f"Bearer {cfg.api_token.get_secret_value()}"
+        if authorization is not None and secrets.compare_digest(
+            authorization.encode(), expected.encode()
+        ):
+            return
+        seen = sessions.check(enzo_session)
+        if enzo_session is not None and seen != "no":
+            if seen == "renewed":  # the browser keeps the cookie as long as the session lasts
+                set_session_cookie(response, enzo_session)
+            return
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong token")
 
     auth = Depends(authorized)
@@ -265,8 +284,8 @@ def create_app(
         ]
 
     _include_routes(app, auth, cfg)
-    if cfg.api_token is not None:
-        app.include_router(web_sign_in_routes(auth, cfg.api_token.get_secret_value()))
+    if sessions is not None:
+        app.include_router(web_sign_in_routes(auth, sessions))
     _finish(app, cfg)
     return app
 
