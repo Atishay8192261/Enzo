@@ -23,6 +23,8 @@ exit 0
 # Like macOS: `uname -s` / `uname -m` (x86_64 for a shell under Rosetta); sysctl knows
 # hw.optional.arm64 only on Apple Silicon (an Intel Mac answers "unknown oid" and fails).
 FAKE_UNAME = '#!/bin/sh\n[ "$1" = "-m" ] && echo "$FAKE_ARCH" || echo "$FAKE_OS"\n'
+# `id -u` answers FAKE_UID (a normal user unless a test says otherwise).
+FAKE_ID = '#!/bin/sh\n[ "$1" = "-u" ] && echo "${FAKE_UID:-1000}" || /usr/bin/id "$@"\n'
 FAKE_SYSCTL = r"""#!/bin/sh
 [ "$1 $2" = "-n hw.optional.arm64" ] && [ -n "$FAKE_ARM64" ] && { echo "$FAKE_ARM64"; exit 0; }
 echo "sysctl: unknown oid '$2'" >&2
@@ -33,7 +35,8 @@ exit 1
 def install(tmp_path: Path, *, os_name: str, arch: str, arm64: str = "") -> list[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    for name, body in {"uv": FAKE_UV, "uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL}.items():
+    fakes = {"uv": FAKE_UV, "uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL, "id": FAKE_ID}
+    for name, body in fakes.items():
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     log = tmp_path / "uv.log"
@@ -93,7 +96,7 @@ def run_script(
 ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    fakes = {"uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL, "curl": FAKE_CURL}
+    fakes = {"uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL, "curl": FAKE_CURL, "id": FAKE_ID}
     if with_uv:
         fakes["uv"] = FAKE_UV
     for name, body in fakes.items():
@@ -170,4 +173,29 @@ def test_the_pinned_installer_runs_and_enzo_installs(tmp_path: Path) -> None:
     )
     done, asked, _ = run_script(tmp_path, script, with_uv=False)
     assert done.returncode == 0, done.stderr
+    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+
+
+def test_under_sudo_it_stops_before_installing_anything(tmp_path: Path) -> None:
+    """Security review: `curl … | sudo sh` installed Enzo for root, with root-owned files in the
+    user's home and Enzo's tools and browser (unsandboxed) running as root."""
+    done, asked, fetched = run_script(tmp_path, stamped("9.8.7"), FAKE_UID="0", SUDO_USER="atie")
+    assert done.returncode != 0
+    assert "without sudo" in done.stderr
+    assert asked == []
+    assert fetched == []
+
+
+def test_plain_root_installs_with_a_warning(tmp_path: Path) -> None:
+    """A server signed in to as root (no sudo) still works: deploying there is supported."""
+    done, asked, _ = run_script(tmp_path, SCRIPT.read_text(), FAKE_UID="0")
+    assert done.returncode == 0, done.stderr
+    assert "you're root" in done.stderr
+    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+
+
+def test_a_normal_user_gets_no_warning(tmp_path: Path) -> None:
+    done, asked, _ = run_script(tmp_path, SCRIPT.read_text())
+    assert done.returncode == 0, done.stderr
+    assert "root" not in done.stderr
     assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]

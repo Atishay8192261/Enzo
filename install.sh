@@ -11,6 +11,8 @@
 # The database and the terminal app come with Enzo: the terminal app is downloaded and checked
 # the first time you run `enzo`.
 #
+# Run it as yourself, not with sudo: under sudo it stops, since Enzo would install for root.
+#
 # ENZO_PACKAGE installs something else instead (a wheel file, or e.g. enzo-agent==0.1.0);
 # ENZO_CONSTRAINTS names a constraints file to install it with.
 set -eu
@@ -43,6 +45,19 @@ check_platform() {
     x86_64 | amd64 | arm64 | aarch64) ;;
     *) fail "$arch processors aren't supported yet (x64 and arm64 are)." ;;
   esac
+}
+
+# Enzo installs for whoever runs this. Under sudo that is root, not you: the files would belong to
+# root (some in your own home folder, where sudo keeps HOME), and Enzo would run its tools and its
+# browser as root, the browser without Chrome's sandbox. Plain root (a server you sign in to as
+# root) still installs, with a warning.
+check_user() {
+  [ "$(id -u)" = 0 ] || return 0
+  if [ -n "${SUDO_USER:-}" ]; then
+    fail "run it without sudo: Enzo installs for you, in your home folder, and needs no root."
+  fi
+  say "Warning: you're root, so Enzo installs for root and runs its tools and browser as root." >&2
+  say "A normal user account is safer: create one and run this there." >&2
 }
 
 # The Python to ask uv for. On an Apple Silicon Mac, a native arm64 one, even when an Intel
@@ -97,6 +112,7 @@ ensure_uv() {
 main() {
   say "Installing Enzo…"
   check_platform
+  check_user
   ensure_uv
   package=${ENZO_PACKAGE:-}
   constraints=${ENZO_CONSTRAINTS:-}
