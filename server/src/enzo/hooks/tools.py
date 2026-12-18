@@ -401,11 +401,18 @@ def watch_tools(
     async def list_watches(_p: ListParams) -> WatchList:
         return WatchList(watches=[watch_out(h) for h in await hooks.listed()])
 
+    async def cancelling(p: CancelParams) -> Prepared[CancelParams]:
+        hook = await hooks.get(p.id)
+        what = f"#{p.id}" if hook is None else f"#{p.id}: “{plain_words(hook.what, 120)}”"
+        return Prepared(p, summary=f"Cancel watch {what}")
+
     @tool(
         name="cancel_watch",
         description="Cancel a watch the user no longer wants. Find its number first.",
         activity=lambda _p: "Cancelling a watch",
         untrusted_output=True,
+        prepare=cancelling,
+        asks_after_outside_content=True,  # security review M5: a page cannot stop a watch
     )
     async def cancel_watch(p: CancelParams) -> WatchOut:
         try:

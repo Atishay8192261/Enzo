@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.context import job_var, timezone_var
 from enzo.schedule.recurrence import Repeat, describe, local_zone, zone
 from enzo.schedule.store import Job, Schedule, ScheduleRefusedError
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
 
@@ -203,6 +203,14 @@ def schedule_tools(
     def setting(p: RemindParams) -> str:
         return f"Setting a reminder: {plain_words(p.text, ACTIVITY_CHARS)}"
 
+    def reminding(p: RemindParams) -> str:
+        return f"Set this reminder: “{plain_words(p.text, 200)}”"
+
+    async def cancelling(p: CancelParams) -> Prepared[CancelParams]:
+        job = await schedule.get(p.id)
+        what = f"#{p.id}" if job is None else f"#{p.id}: “{plain_words(job.text, 120)}”"
+        return Prepared(p, summary=f"Cancel scheduled {what}")
+
     @tool(
         name="remind",
         description=(
@@ -212,6 +220,10 @@ def schedule_tools(
             "of times, or run until they cancel it."
         ),
         activity=setting,
+        # Security review M5: text in a page or an email could have Enzo set a reminder that
+        # later arrives in Enzo's own voice ("Your bank locked your card, call…").
+        summary=reminding,
+        asks_after_outside_content=True,
     )
     async def remind(p: RemindParams) -> ScheduledOut:
         tz = user_zone()
@@ -302,6 +314,8 @@ def schedule_tools(
             "Cancel a reminder or scheduled task the user no longer wants. Find its number first."
         ),
         activity=lambda _p: "Cancelling something scheduled",
+        prepare=cancelling,
+        asks_after_outside_content=True,  # M5: a page cannot cancel the user's reminders
     )
     async def cancel_scheduled(p: CancelParams) -> ScheduledOut:
         try:

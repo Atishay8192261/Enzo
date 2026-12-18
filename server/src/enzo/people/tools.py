@@ -539,6 +539,8 @@ def people_tools(
             "not evidence."
         ),
         activity=closing,
+        prepare=lambda p: _closing_card(tracked, p),
+        asks_after_outside_content=True,  # security review M5, as close_goal
     )
     async def close_tracked_item(p: CloseParams) -> TrackedOut:
         try:
@@ -578,3 +580,10 @@ def people_tools(
         close_tracked_item,
         list_tracked_items,
     ]
+
+
+async def _closing_card(tracked: Tracked, p: CloseParams) -> Prepared[CloseParams]:
+    item = await tracked.get(p.item)
+    what = f"#{p.item}" if item is None else f"#{p.item} “{plain_words(item.title, 120)}”"
+    how = "settled" if p.outcome == "done" else "as given up"
+    return Prepared(p, summary=f"Close tracked item {what} {how}")

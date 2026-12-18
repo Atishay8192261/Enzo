@@ -46,3 +46,12 @@ for good with no approval, though §12.3 lists deleting data as gated.
 - A user who says "read ideas.md and remember where the summary is" sees one card for the memory. The eval task
   `multistep.three_tools` now approves it (suite version 6).
 - A tool description says the card is the confirmation, so the brain does not also ask in chat.
+
+## Amendment (2026-12-18, security review M5)
+
+The same mark now also asks before these, which change what the user set up rather than what
+Enzo remembers: `remind` (a reminder arrives later in Enzo's own voice, so a page could plant
+"your bank locked your card, call…"), `cancel_scheduled`, `cancel_watch`, `close_goal` and
+`close_tracked_item`. Each card names the thing in words ("Cancel scheduled #3: “Call mom”").
+Without outside content in the chat they run as before. `finish_task` is left alone: it runs
+only inside a scheduled task, where no one is there to answer a card.
