@@ -2199,7 +2199,7 @@ describe("Connectors: signing in (ADR 0098)", () => {
     );
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
-    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+    fireEvent.change(await within(panel).findByLabelText("Connector name"), {
       target: { value: "notes" },
     });
     fireEvent.change(within(panel).getByLabelText("Address or command"), {
@@ -2315,7 +2315,7 @@ describe("Connectors (ADR 0062)", () => {
     render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
-    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+    fireEvent.change(await within(panel).findByLabelText("Connector name"), {
       target: { value: "notes" },
     });
     fireEvent.change(within(panel).getByLabelText("Address or command"), {
@@ -2341,7 +2341,8 @@ describe("Connectors (ADR 0062)", () => {
       "k-123",
       ["search_notes"],
     );
-    await within(panel).findByText("✓ working");
+    await within(panel).findByText("✓ working"); // Add shows it under Connected
+    fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     expect(within(panel).getByLabelText<HTMLInputElement>("Key (optional)").value).toBe("");
   });
 
@@ -2355,7 +2356,7 @@ describe("Connectors (ADR 0062)", () => {
     render(<App client={fakeClient({ checkConnector, addConnector })} />);
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
-    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+    fireEvent.change(await within(panel).findByLabelText("Connector name"), {
       target: { value: "notes" },
     });
     fireEvent.change(within(panel).getByLabelText("Address or command"), {

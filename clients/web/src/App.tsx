@@ -1025,7 +1025,10 @@ export function App({
   const sectionParts = (to: SettingsSection): ReactNode[] =>
     ({
       Accounts: [<Accounts key="a" client={client} onChange={() => void refreshBrains()} />],
-      Connections: [<Connectors key="c" client={client} />, <Logins key="l" client={client} />],
+      Connections: [
+        <Connectors key="c" client={client} onOpenAccounts={() => setSection("Accounts")} />,
+        <Logins key="l" client={client} />,
+      ],
       Phone: [<Phone key="p" client={client} />],
       Enzo: [<PersonaPanel key="e" client={client} />],
       "About you": [<About key="a" client={client} />],
