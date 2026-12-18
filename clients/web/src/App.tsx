@@ -75,7 +75,7 @@ import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { Fork } from "./Fork.tsx";
-import { HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
+import { HomeBoard, type HomeBoardClient, useCardStates } from "./HomeBoard.tsx";
 import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
 import { LensButton, type LensClient, LensFrame, useLens } from "./Lens.tsx";
 import { Logins } from "./Logins.tsx";
@@ -570,6 +570,10 @@ export function App({
   // Stable, so the search box searches again only when its words change.
   const searchChats = useCallback((q: string) => client.searchConversations(q), [client]);
   const busy = state.status !== "ready";
+  // Home's card states live here, so a card that sent words to Chat is still working, or Done,
+  // when Home opens again (a narrow window shows Home and Chat one at a time).
+  const [cardsGone, setCardsGone] = useState(0);
+  const homeCards = useCardStates(busy, setMaking, () => setCardsGone((n) => n + 1));
   const nothingConnected = state.brains.length > 0 && !state.brains.some((b) => b.available);
   const empty = state.items.length === 0 && !state.draft && state.approvals.length === 0;
   const modelReady = state.brains.some((b) => b.available);
@@ -985,7 +989,7 @@ export function App({
       client={client}
       chat={state.conversationId}
       version={state.items}
-      refresh={`${gatewayEvents} ${deskRead} ${state.approvals.length}`}
+      refresh={`${gatewayEvents} ${deskRead} ${state.approvals.length} ${cardsGone}`}
       unread={unread}
       onSeen={setUnread}
       onOpenChat={(id) => openThread(id, true)}
@@ -1007,6 +1011,7 @@ export function App({
       busy={busy}
       onSend={setMaking}
       onMenu={setMenu}
+      cards={homeCards}
     />
   );
   /** What each part of Settings holds, one glass group per part. */
