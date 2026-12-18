@@ -46,7 +46,7 @@ from enzo.deploy.remote import DeployError
 from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
-from enzo.paths import data_dir, private_dir, state_dir
+from enzo.paths import data_dir, private_dir, shown, state_dir
 from enzo.store.reach import DatabaseUnreachableError
 from enzo.updates import INSTALL, installed_version
 
@@ -98,12 +98,17 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     ask_chat.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="continue your last chat"
     )
-    notes_parser = commands.add_parser("notes", help="manage folders Enzo can search read-only")
+    notes_parser = commands.add_parser(
+        "notes",
+        help="manage folders Enzo can search read-only",
+        description="Folders Enzo can search read-only. With no action, lists them.",
+    )
     notes_actions = notes_parser.add_subparsers(dest="notes_action")
+    notes_actions.add_parser("list", help="show the folders and their numbers")
     notes_add = notes_actions.add_parser("add", help="grant a folder for read-only note search")
     notes_add.add_argument("folder", metavar="FOLDER")
     notes_remove = notes_actions.add_parser("remove", help="revoke access to a folder")
-    notes_remove.add_argument("folder_id", type=int, metavar="ID")
+    notes_remove.add_argument("folder", metavar="NUMBER_OR_FOLDER")
     deploy_parser = commands.add_parser(
         "deploy",
         help="keep Enzo working while this computer sleeps: run it on a machine you own (SSH)",
@@ -813,8 +818,16 @@ def notes(args: argparse.Namespace) -> int:
                 item = result.json()
                 print(f"{OK} Read-only notes: {item['folder']} (#{item['id']})")
             elif args.notes_action == "remove":
-                http.delete(f"/note-folders/{args.folder_id}").raise_for_status()
-                print(f"{OK} Removed access to that notes folder.")
+                items = http.get("/note-folders").raise_for_status().json()
+                item = _note_folder(items, args.folder)
+                if item is None:
+                    print(
+                        f"{BAD} No notes folder {args.folder}. See them with: enzo notes",
+                        file=sys.stderr,
+                    )
+                    return 1
+                http.delete(f"/note-folders/{item['id']}").raise_for_status()
+                print(f"{OK} Enzo can no longer search {item['folder']}.")
             else:
                 items = http.get("/note-folders").raise_for_status().json()
                 for item in items:
@@ -832,6 +845,15 @@ def notes(args: argparse.Namespace) -> int:
         print(f"{BAD} Could not reach Enzo.", file=sys.stderr)
         return 1
     return 0
+
+
+def _note_folder(items: list[dict[str, object]], given: str) -> dict[str, object] | None:
+    """The granted folder the user named, by its number (``3`` or ``#3``) or its path."""
+    number = given.removeprefix("#")
+    if number.isdigit():
+        return next((i for i in items if i["id"] == int(number)), None)
+    names = {given, shown(Path(given).expanduser().resolve())}
+    return next((i for i in items if i["folder"] in names), None)
 
 
 def ask_once(
