@@ -44,9 +44,8 @@ def people(store: Store, tmp_path: Path, keep_out: KeepOut) -> People:
 
 
 async def remember(memory: Memory, **more: object) -> ToolOutcome:
-    return await ToolRegistry(memory_tools(memory)).execute(
-        call("m1", "remember", text="Takes insulin every morning.", kind="fact", **more)
-    )
+    args: dict[str, object] = {"text": "Takes insulin every morning.", "kind": "fact", **more}
+    return await ToolRegistry(memory_tools(memory)).execute(call("m1", "remember", **args))
 
 
 async def note(people: People, store: Store, **fact: object) -> ToolOutcome:
@@ -183,3 +182,36 @@ async def test_the_gateway_shows_and_sets_the_switch_and_it_persists(
         with pytest.raises(MemoryRefusedError, match="about money owed"):
             await app.state.service.memory.remember("Owes Sam $20.", kind="fact", topic="debts")
     assert KeepOut(config).on() is True
+
+
+async def test_the_first_sensitive_memory_tells_the_user_once(
+    memory: Memory, keep_out: KeepOut, tmp_path: Path
+) -> None:
+    """Atishay, 2026-12-18: Enzo may keep these, and says so the first time."""
+    plain = await remember(memory, text="Likes window seats.")
+    assert plain.status == "ok"
+    assert "notice" not in plain.result.content  # not sensitive: no notice
+    first = await remember(memory, topic="health")
+    assert first.status == "ok"
+    assert "first memory about health" in first.result.content
+    assert "never puts them in anything it sends" in first.result.content
+    again = await remember(memory, text="Sees a cardiologist yearly.", topic="health")
+    assert again.status == "ok"
+    assert "notice" not in again.result.content  # once only
+    assert "notice" not in (await remember(memory, text="Votes.", topic="politics")).result.content
+    assert KeepOut(tmp_path / "config").on() is False  # telling did not turn the switch on
+
+
+async def test_no_notice_while_the_switch_keeps_them_out_and_telling_keeps_the_switch(
+    tmp_path: Path,
+) -> None:
+    keep_out = KeepOut(tmp_path)
+    keep_out.set(True)
+    assert keep_out.first_notice("health") is None  # nothing was kept, nothing to tell
+    keep_out.set(False)
+    assert keep_out.first_notice(None) is None
+    assert keep_out.first_notice("debts") is not None
+    assert keep_out.first_notice("debts") is None
+    keep_out.set(True)
+    keep_out.set(False)
+    assert keep_out.first_notice("health") is None  # turning the switch keeps "told"

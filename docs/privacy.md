@@ -1,6 +1,6 @@
 # Enzo privacy policy
 
-Last updated: 17 December 2026.
+Last updated: 18 December 2026.
 
 Enzo is a personal AI agent that runs on your own computer (or on a machine you own and deploy it to). This policy
 says what Enzo does with your information, including the data it reads from your Google Account when you connect
@@ -21,6 +21,17 @@ Everything Enzo keeps is on the computer that runs it:
 - Passwords, API keys and sign-in tokens (including Google's) are kept in the operating system's keychain or in an
   encrypted vault, never in chats, logs or the database.
 - Enzo's log records what happened (for example "a tool ran"), never what was said, and removes keys and tokens.
+
+## Personal things you tell Enzo
+
+Enzo remembers what you tell it about yourself so it can help, including personal things such as your health,
+beliefs or money you owe. The first time it keeps one of those, it tells you. These memories stay on the computer
+that runs Enzo, and Enzo never puts them in an email, form, post or search unless you ask it to. You can see and
+remove any memory with `/memory` or in the web app under Settings, Memories, or ask Enzo to forget it. `/memory
+sensitive on` stops Enzo keeping these topics at all.
+
+What you give Enzo (what you type, upload or let it read) is yours to decide. Enzo does not scan your pictures or
+files for private details before using them.
 
 ## Google user data
 
