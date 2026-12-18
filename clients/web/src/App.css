@@ -1929,6 +1929,54 @@ button.danger,
   margin-top: 16px;
 }
 
+/* Accounts > Signed-in browsers (gap 13). */
+.signed-in .browser-item {
+  flex-wrap: wrap;
+  padding: 8px;
+}
+.signed-in > h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+.signed-in .browser-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--glass-strong);
+  color: var(--ink-2);
+}
+.signed-in .browser-text {
+  flex: 1 1 10rem;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.signed-in .browser-text > strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-weight: 500;
+}
+.signed-in .browser-text > small {
+  color: var(--ink-2);
+}
+.signed-in .badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 11px;
+  font-weight: 500;
+}
+.signed-in .browser-item > .sched-ask,
+.signed-in .browser-item > button {
+  flex: none;
+  margin-left: auto;
+}
 /* A one-time sign-in card (Hark gap 2): two fields, then Sign in or Deny. */
 .sign-in-card form {
   display: grid;

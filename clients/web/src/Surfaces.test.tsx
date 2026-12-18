@@ -115,7 +115,15 @@ type Client = ChatClient &
   RunningClient &
   VoiceClient &
   UpdateClient &
-  Pick<GatewayClient, "finishSetup" | "pauseScheduled" | "resumeScheduled">;
+  Pick<
+    GatewayClient,
+    | "finishSetup"
+    | "pauseScheduled"
+    | "resumeScheduled"
+    | "webSessions"
+    | "endWebSession"
+    | "endOtherWebSessions"
+  >;
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
@@ -278,6 +286,9 @@ function client(overrides: Partial<Client> = {}): Client {
     cancelScheduled: vi.fn(async () => {}),
     pauseScheduled: vi.fn(),
     resumeScheduled: vi.fn(),
+    webSessions: vi.fn(async () => []),
+    endWebSession: vi.fn(),
+    endOtherWebSessions: vi.fn(async () => 0),
     helpers: vi.fn(async () => []),
     stopHelper: vi.fn(none),
     workflowRuns: vi.fn(async () => []),
