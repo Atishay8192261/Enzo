@@ -56,6 +56,7 @@ class Run:
     result: str | None
     error: str | None
     stopped_by: str | None
+    outside: bool
     restarts: int
     seen_at: datetime | None
     created_at: datetime
@@ -152,6 +153,7 @@ class WorkflowStore:
         conversation_id: uuid.UUID | None,
         started_by: StartedBy,
         turn_id: str | None,
+        outside: bool = False,
     ) -> Run:
         """A new run and all its steps (each item of a fan-out step is a step), at once."""
         async with self._sessions.begin() as session:
@@ -164,6 +166,7 @@ class WorkflowStore:
                 inputs=dict(inputs),
                 conversation_id=conversation_id,
                 started_by=started_by,
+                outside=outside,
                 status="running",
                 turn_id=turn_id,
             )
@@ -437,6 +440,7 @@ def _run(row: WorkflowRunRow) -> Run:
         result=row.result,
         error=row.error,
         stopped_by=row.stopped_by,
+        outside=row.outside,
         restarts=row.restarts,
         seen_at=row.seen_at,
         created_at=row.created_at,

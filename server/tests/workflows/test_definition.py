@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from enzo.tools.fence import holds_fenced
 from enzo.workflows import BUILT_IN, Input, Step, Workflow, WorkflowInputError
 from enzo.workflows.definition import Output, render, title_of
 from tests.workflows.fakes import SWEEP
@@ -163,3 +164,19 @@ def test_a_template_is_filled_in_once_and_earlier_outputs_are_fenced() -> None:
     assert many == "Pages:\n- a.example\n- b.example"
     title = title_of(SWEEP.steps[0], flow=SWEEP, inputs=inputs, item="https://www.a.example/x/")
     assert title == "Read a.example/x"
+
+
+def test_fenced_inputs_and_item_are_wrapped_as_data_but_titles_never_are() -> None:
+    inputs = SWEEP.take({"pages": ["a.example", "b.example"], "focus": "price"})
+    brief = SWEEP.steps[0].brief
+    plain = render(brief, flow=SWEEP, inputs=inputs, item="a.example")
+    assert not holds_fenced(plain)
+    fenced = render(brief, flow=SWEEP, inputs=inputs, item="a.example", fenced=True)
+    assert '<untrusted-data source="workflow item"' in fenced
+    assert '<untrusted-data source="workflow input focus"' in fenced
+    assert "a.example\n</untrusted-data" in fenced
+    many = render("{input.pages}", flow=SWEEP, inputs=inputs, fenced=True)
+    assert many.count("<untrusted-data") == 1  # the whole list is fenced once
+    assert "- a.example\n- b.example\n</untrusted-data" in many
+    title = title_of(SWEEP.steps[0], flow=SWEEP, inputs=inputs, item="https://a.example/")
+    assert title == "Read a.example"

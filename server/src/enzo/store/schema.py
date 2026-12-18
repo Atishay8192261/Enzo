@@ -1012,6 +1012,8 @@ class WorkflowRunRow(Base):
     #: Why it did not finish, in plain words.
     error: Mapped[str | None] = mapped_column(Text)
     stopped_by: Mapped[str | None] = mapped_column(Text)
+    #: It started from a chat that read outside content: its inputs are fenced in every brief.
+    outside: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: Times it picked up again after Enzo stopped while it worked.
     restarts: Mapped[int] = mapped_column(Integer, server_default="0")
     #: When the chat's brain took in its result (it rides with the chat's next message once).
