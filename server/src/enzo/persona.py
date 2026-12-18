@@ -197,10 +197,20 @@ def persona_in(messages: Iterable[Message]) -> str:
     return fenced_in(messages, _OPEN, _CLOSE)
 
 
-def _name(value: object) -> str:
+def clean_name(value: object, limit: int = MAX_NAME_CHARS) -> str | None:
+    """A name as it is kept (spaces tidied), or None when it can't be one: up to ``limit``
+    letters or digits with spaces, dots, hyphens or apostrophes between, on one line. The user's
+    own name (their memory, set in the first run) goes by the same rule as Enzo's."""
     text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
     name = " ".join(text.split()) if "\n" not in text else ""
-    if not name or len(name) > MAX_NAME_CHARS or not _NAME.fullmatch(_kinds(name)):
+    if not name or len(name) > limit or not _NAME.fullmatch(_kinds(name)):
+        return None
+    return name
+
+
+def _name(value: object) -> str:
+    name = clean_name(value)
+    if name is None:
         msg = (
             f"That name can't be used: up to {MAX_NAME_CHARS} letters or digits, with spaces, "
             "dots, hyphens or apostrophes between"

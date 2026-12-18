@@ -1829,6 +1829,21 @@ export class GatewayClient {
     return this.#json("PUT", `/memory/${id}/quiet`, { quiet }) as Promise<Remembered>;
   }
 
+  /** The memory that says what the user is called, or null when they haven't said. */
+  async name(): Promise<Remembered | null> {
+    const { memory } = (await this.#json("GET", "/memory/name")) as { memory: Remembered | null };
+    return memory;
+  }
+
+  /** Keeps what the user is called as a memory (in place of an older one): they see it in
+   * Memory and can forget it. Refused (422) for anything but a name. */
+  async callMe(name: string): Promise<Remembered> {
+    const { memory } = (await this.#json("PUT", "/memory/name", { name })) as {
+      memory: Remembered;
+    };
+    return memory;
+  }
+
   /** Forgets a memory for good, with its earlier versions. */
   async forgetMemory(id: number): Promise<void> {
     await this.#json("DELETE", `/memory/${id}`);

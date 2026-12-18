@@ -20,9 +20,11 @@ from enzo.memory.importing import (
     candidates,
 )
 from enzo.memory.sensitive import KeepOut
+from enzo.memory.store import MAX_USER_NAME
 from enzo.paths import shown
 from enzo.people.records import PeopleRefusedError
 from enzo.people.store import NewFact
+from enzo.persona import clean_name
 from enzo.semantic import status_line
 
 log = logging.getLogger("enzo.gateway.memory")
@@ -43,6 +45,21 @@ class MemoryOut(BaseModel):
     source: str
     #: The user asked Enzo not to bring it up unasked (ADR 0094).
     quiet: bool
+
+
+class NameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: What the user wants to be called, as they typed it.
+    name: str = Field(max_length=200)
+
+
+class NameOut(BaseModel):
+    #: The memory that holds it (in the list, and /forget removes it); null: none yet.
+    memory: MemoryOut | None
+
+
+#: A first name or a nickname, not a sentence.
 
 
 class QuietIn(BaseModel):
@@ -153,6 +170,27 @@ def memory_routes(auth: params.Depends) -> APIRouter:
         keep_out = _keep_out(request)
         keep_out.set(body.on)
         return SensitiveOut(on=keep_out.on(), words=keep_out.words())
+
+    @router.get("/name")
+    async def name(s: ServiceDep) -> NameOut:
+        found = await _memory(s.memory).name()
+        return NameOut(memory=_out(found) if found else None)
+
+    @router.put("/name")
+    async def call_me(body: NameIn, s: ServiceDep) -> NameOut:
+        """Typed by the user (the first run): kept as a memory they can see and forget, in place
+        of the name kept before."""
+        name = clean_name(body.name, MAX_USER_NAME)
+        if name is None:
+            msg = (
+                f"That name can't be used: up to {MAX_USER_NAME} letters or digits, with "
+                "spaces, dots, hyphens or apostrophes between"
+            )
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, msg)
+        try:
+            return NameOut(memory=_out(await _memory(s.memory).call_me(name)))
+        except MemoryRefusedError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
     @router.put("/{memory_id}/quiet")
     async def set_quiet(memory_id: int, body: QuietIn, s: ServiceDep) -> MemoryOut:
