@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from enzo.documents.make import PAGE_POLICY, sheet_csv, web_page
+from enzo.documents.make import PAGE_POLICY, page_images, sheet_csv, web_page
 from enzo.documents.read import DocumentError, document_text
 from tests.documents.samples import blank_pdf, docx, locked_pdf, pdf, zip_bomb_docx
 
@@ -108,3 +108,21 @@ def test_a_web_page_has_no_scripts_and_only_safe_links() -> None:
     assert f'content="{PAGE_POLICY}"' in page
     assert "script-src" not in PAGE_POLICY  # default-src 'none' forbids scripts
     assert "<title>Trip &lt;plan&gt;</title>" in page
+
+
+def test_a_pages_pictures_are_every_web_address_it_loads_as_it_opens() -> None:
+    markdown = (
+        "Look ![a](https://a.example/1.png?d=x) and [a link](https://link.example) "
+        "![inline](data:image/png;base64,AA) ![ref][r]\n\n[r]: https://ref.example/2.png\n\n"
+        "- ![again](https://a.example/1.png?d=x)\n\n"
+        "| cell |\n|---|\n| ![t](https://t.example/3) |\n\n"
+        "[![inside a link](https://nest.example/4)](https://x.example) <img src=https://raw.example>"
+    )
+    assert page_images(markdown) == [
+        "https://a.example/1.png?d=x",
+        "https://ref.example/2.png",
+        "https://t.example/3",
+        "https://nest.example/4",
+    ]
+    # Raw HTML is shown as text: it loads nothing.
+    assert "raw.example" not in "".join(page_images(markdown))

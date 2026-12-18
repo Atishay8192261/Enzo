@@ -6,7 +6,9 @@
 - A web page is one HTML file, from Markdown, with its style inside and no scripts: raw HTML in
   the Markdown is shown as text, links only go to web, mail and phone addresses, and the page's
   own Content-Security-Policy forbids scripts, frames, forms and outside styles. It opens
-  offline, in any browser, the same way everywhere.
+  offline, in any browser, the same way everywhere. Its pictures from the web load as it opens,
+  so their addresses leave like a page Enzo reads (``page_images``): one Enzo made up after
+  outside content, or one that carries a private detail, asks first (ADR 0104).
 """
 
 import csv
@@ -92,6 +94,21 @@ def _markdown() -> MarkdownIt:
 
     md.validateLink = safe  # type: ignore[method-assign]  # markdown-it's documented hook
     return md
+
+
+def page_images(markdown: str) -> list[str]:
+    """The web addresses a page made from ``markdown`` loads pictures from as it opens, in order.
+    Each is as the page writes it (markdown-it's own form), so a check sees what the site gets."""
+    found: list[str] = []
+    for block in _markdown().parse(markdown):
+        stack = list(block.children or ())
+        while stack:
+            token = stack.pop(0)
+            src = token.attrGet("src") if token.type == "image" else None
+            if isinstance(src, str) and src.lower().startswith(("http:", "https:")):
+                found.append(src)
+            stack[:0] = token.children or ()
+    return list(dict.fromkeys(found))
 
 
 def web_page(title: str, markdown: str) -> str:
