@@ -8,9 +8,9 @@ import type {
   Panel,
   PanelBlock,
 } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DONE_MS, HomeBoard, type HomeBoardClient } from "./HomeBoard.tsx";
+import { DONE_MS, HomeBoard, type HomeBoardClient, START_WAIT_MS } from "./HomeBoard.tsx";
 import { PanelPreview, type PreviewClient, readPreview, refreshWords } from "./PanelPreview.tsx";
 import { homeOf, panelOf, suggestionOf } from "./places.testing.ts";
 
@@ -396,7 +396,7 @@ describe("Home cards that come to you (ADR 0102)", () => {
     expect(within(card).getByRole("button", { name: "Playbook" })).toHaveProperty("disabled", true);
   });
 
-  it("offers Playbook with the idea's own words, and Try when there is no routine", async () => {
+  it("offers Playbook with the idea's own words, and only Playbook when there is no routine", async () => {
     const onSend = vi.fn();
     board(
       fake(
@@ -413,8 +413,10 @@ describe("Home cards that come to you (ADR 0102)", () => {
     fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Playbook" }));
     expect(onSend).toHaveBeenCalledWith("Make a playbook for “the weekly sales numbers”");
     const plain = await screen.findByRole("region", { name: "Plain" });
-    expect(within(plain).getByRole("button", { name: "Try: Plain" })).toBeTruthy();
-    expect(within(plain).queryByRole("button", { name: "Playbook" })).toBeNull();
+    expect(within(plain).queryByRole("button", { name: /^Try/ })).toBeNull();
+    expect(within(plain).queryByRole("button", { name: /^Every/ })).toBeNull();
+    fireEvent.click(within(plain).getByRole("button", { name: "Playbook" }));
+    expect(onSend).toHaveBeenLastCalledWith("Plain");
   });
 
   it("opens Settings from a connection card, and × dismisses it at once", async () => {
@@ -532,6 +534,27 @@ describe("Home cards that come to you (ADR 0102)", () => {
       expect(card.querySelector(".shimmer")).toBeNull();
       await vi.advanceTimersByTimeAsync(DONE_MS + 10);
       expect(screen.queryByRole("region", { name: /^Bill/ })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts a card back, with a note, when Chat never starts its turn", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onSend = vi.fn();
+      const client = fake(homeOf({ needs_you: [deadline()] }));
+      board(client, { onSend });
+      const card = await screen.findByRole("region", { name: /^Bill/ });
+      fireEvent.click(within(card).getByRole("button", { name: "Remind me" }));
+      expect(card.querySelector(".shimmer")).toBeTruthy();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(START_WAIT_MS + 10)));
+      expect(card.querySelector(".shimmer")).toBeNull();
+      expect(within(card).getByRole("button", { name: "Remind me" })).toHaveProperty(
+        "disabled",
+        false,
+      );
+      expect(screen.getByText("Couldn't start that in Chat: try again.")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

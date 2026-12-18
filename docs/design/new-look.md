@@ -254,7 +254,7 @@ color or bold.
      card has a small `×` to dismiss; all are marked seen once Home has been on screen.
   5. **Suggestions**: Enzo's open ideas, one card each, with `Try` (starts a chat with it) and `Dismiss`. A
      **pattern card** (ADR 0102) reads "You ask for **the weekly sales numbers** on **Mondays**", with `Every Monday`,
-     `Playbook` and `×`.
+     `Playbook` and `×`. When the asks show no day or time, it offers only `Playbook` and `×`.
   6. **Panels**: Goals, Ideas (the user's own), Saved (recent library files, `Add`), **Automations** (what runs on its
      own: scheduled tasks, repeating reminders, watches, panels; one line each with its next time and `•••` to
      cancel), then the panels the user asked for, in the user's order.
@@ -280,7 +280,8 @@ color or bold.
   does the verb.
 - Clicking any card opens what it is about (the chat, the project, the setting).
 - **Card states** (ADR 0102): a keycap that starts a chat turn turns the card *working* (the shimmer line replaces
-  the keycap); when the turn ends it shows a check and "Done" for 30 seconds, then the card goes away.
+  the keycap); when the turn ends it shows a check and "Done" for 30 seconds, then the card goes away. If Chat never
+  starts the turn within 20 seconds (the gateway is away), the card goes back to its keycap with a note to try again.
 - **Right-click or long-press** any card: the rest of Home blurs and two stacked pills appear, `Copy` and `Reply`.
   `Reply` opens Chat with the card quoted above the composer.
 - On narrow screens, Home is the whole page under the top controls, and the composer stays at the bottom.

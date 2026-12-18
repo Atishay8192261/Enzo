@@ -68,6 +68,8 @@ export const HOME_EVERY_MS = 1000;
 export const SEEN_AFTER_MS = 500;
 /** How long a card shows Done after the turn it started has ended (ADR 0102 #4). */
 export const DONE_MS = 30_000;
+/** A card whose words started no chat turn in this long goes back to idle, with a note. */
+export const START_WAIT_MS = 20_000;
 
 /** The example panels on the New panel card: the keycap word, and what it asks for. */
 const EXAMPLES = [
@@ -345,6 +347,16 @@ export function HomeBoard({
     put(key, { phase: "working", ran: busy });
     if (then) after.current.set(key, then);
     onSend(text);
+    // If Chat never starts the turn (the gateway is away), the card must not shimmer forever.
+    const clock = setTimeout(() => {
+      clocks.current.delete(clock);
+      const card = live.current[key];
+      if (card?.phase !== "working" || card.ran) return;
+      put(key, null);
+      after.current.delete(key);
+      setNote("Couldn't start that in Chat: try again.");
+    }, START_WAIT_MS);
+    clocks.current.add(clock);
   };
 
   const dismissDeadline = async (d: HomeDeadline) => {
@@ -775,9 +787,10 @@ function SuggestionCard({
         <Doing state={state} />
       ) : (
         <div className="buttons">
-          {pattern && idea.routine ? (
+          {pattern ? (
+            // A pattern offers its routine (when the asks show one) and a playbook (ADR 0102 #1).
             <>
-              {idea.schedule_text && (
+              {idea.routine && idea.schedule_text && (
                 <button
                   type="button"
                   className="keycap"
