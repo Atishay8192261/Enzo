@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
+from enzo.agent.boundaries import HARD_BOUNDARIES
 from enzo.brain.models import Message, TextPart
 from enzo.brain.tokens import text_tokens
 from enzo.memory.facts import ASK_FIRST, OUTRANKS
@@ -50,7 +51,8 @@ def compose_prompt(
     if any(m.role == "system" for m in history):
         msg = "history must not contain system messages; pass instructions as system/developer"
         raise ValueError(msg)
-    prompt = [Message.system(system)]
+    # The rules always close the system part, whatever ``system`` is (ADR 0105).
+    prompt = [Message.system(f"{system}\n\n{HARD_BOUNDARIES}")]
     if developer:
         prompt.append(Message.system(developer))
     prompt.extend(history)

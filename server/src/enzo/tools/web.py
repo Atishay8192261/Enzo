@@ -28,6 +28,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 from urllib3.exceptions import DependencyWarning
 
+from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
 from enzo.tools.pinned import REFUSED, allow_private
 from enzo.tools.registry import Outgoing, Tool, plain_words, tool
 
@@ -316,6 +317,8 @@ async def check_public(url: str) -> None:
     machine can resolve are checked; ADR 0011 records that limit.
     """
     parts = urlsplit(url)
+    if is_face_search_site(url):  # a hard boundary (ADR 0105)
+        raise WebToolError(FACE_REFUSAL)
     if parts.scheme not in ("http", "https"):
         msg = f"only http and https pages can be read, not {parts.scheme or 'this address'}"
         raise WebToolError(msg)
