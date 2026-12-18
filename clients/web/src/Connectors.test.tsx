@@ -75,4 +75,13 @@ describe("Connections tabs (ADR 0109)", () => {
     expect(await screen.findByText("linear")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Connected accounts" })).toBeNull();
   });
+
+  it("reads the accounts once, though the Accounts callback changes on every render", async () => {
+    const c = client([], [account("google", true)]) as { connections: ReturnType<typeof vi.fn> };
+    const { rerender } = render(<Connectors client={c as never} onOpenAccounts={() => {}} />);
+    await screen.findByRole("list", { name: "Connected accounts" });
+    rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
+    rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
+    expect(c.connections).toHaveBeenCalledTimes(1);
+  });
 });
