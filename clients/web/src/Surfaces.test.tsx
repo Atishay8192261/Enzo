@@ -2673,6 +2673,26 @@ describe("the Workbench on a wide window (ADR 0067 #11)", () => {
     expect(screen.queryByRole("timer")).toBeNull();
   });
 
+  it("splits a tablet (768 to 1023px) into Home and Chat, as a wide window", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: media === "(min-width: 768px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    const { container } = render(<App client={client()} />);
+    expect(await screen.findByRole("complementary", { name: "Home" })).toBeTruthy();
+    expect(container.firstElementChild?.classList.contains("is-wide")).toBe(true);
+    const capsule = screen.getByRole("navigation", { name: "Places" });
+    expect(
+      within(capsule)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Chat", "Projects"]);
+  });
+
   it("writes the clock as day, date and time, on three lines", () => {
     expect(clockLines(new Date(2026, 11, 17, 21, 51))).toEqual(["Thu", "17 Dec", "21:51"]);
     expect(clockLines(new Date(2026, 11, 3, 7, 5))).toEqual(["Thu", "3 Dec", "07:05"]);

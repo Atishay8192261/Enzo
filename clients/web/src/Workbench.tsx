@@ -4,6 +4,8 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 /** Room for the Home column beside the chat; narrower, Home is a place of its own. */
 export const WIDE = "(min-width: 1024px)";
+/** A tablet (768 to 1023px): the same two columns, Home and Chat half and half, as Hark's. */
+export const SPLIT = "(min-width: 768px)";
 
 /** Whether the window matches a media query, following it as it resizes. */
 export function useMedia(media: string): boolean {
@@ -20,8 +22,13 @@ export function useMedia(media: string): boolean {
   return matches;
 }
 
-/** Whether the window is wide enough for the Workbench, following it as it resizes. */
-export const useWide = (): boolean => useMedia(WIDE);
+/** Whether the window is wide enough for the Workbench (a tablet's split counts), following it
+ * as it resizes. */
+export function useWide(): boolean {
+  const wide = useMedia(WIDE);
+  const split = useMedia(SPLIT);
+  return wide || split;
+}
 
 /** How many chats the list shows at first, and how many more each "Show more" adds. */
 export const CHATS_PAGE = 50;

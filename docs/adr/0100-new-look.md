@@ -27,6 +27,9 @@ kept Enzo's old layout and changed the details, so the app still did not look or
 5. **Inspiration, not copying.** We take Hark's ideas. We do not use its name, logo, fonts, code or image files.
 6. **Built in six steps** (design section 10), each a PR that keeps the tests green and is checked by screenshots at
    1440, 768 and 390 pixels wide, in light and dark.
+7. **Tablets split too (Dec 2026).** From 768 to 1023 pixels the window has the wide layout: an open Home takes the
+   left half and the chat the right half, as Hark's tablet split. The clock stays hidden there (no room), and the
+   chat's `•••` sits below Search and Settings. Below 768 pixels the phone layout is unchanged.
 
 ## Consequences
 
