@@ -188,7 +188,7 @@ async def test_a_cookie_that_is_not_a_token_is_refused_not_an_error(
     tmp_path: Path, front: httpx2.AsyncClient, sent: Sent
 ) -> None:
     invites.create(tmp_path, "ada")
-    answer = await front.get("/", headers={"cookie": f"{COOKIE}=é".encode()})
+    answer = await front.get("/", headers={b"cookie": f"{COOKIE}=é".encode()})
     assert answer.status_code == 403
     assert (await front.get("/i/%C3%A9")).status_code == 404
 
