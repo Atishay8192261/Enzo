@@ -400,6 +400,7 @@ button.wide-cell {
   background: var(--ink);
 }
 .pb-tiles {
+  container-type: inline-size;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -415,7 +416,7 @@ button.wide-cell {
   background: var(--cell);
 }
 .pb-tiles .value {
-  font-size: 20px;
+  font-size: clamp(15px, 5.5cqi, 20px);
   line-height: 24px;
   font-weight: 500;
   color: var(--ink);
