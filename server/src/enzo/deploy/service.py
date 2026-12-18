@@ -148,6 +148,14 @@ UMask=0077
 # Nothing Enzo runs gains privileges (no sudo, no setuid programs): on a server with
 # password-free sudo, a command slipped into a page could otherwise run as root.
 NoNewPrivileges=yes
+# Kernel-level limits that need no root and break none of the tools Enzo runs (a browser, git,
+# compilers): no setuid or setgid files made, no realtime scheduling, no personality tricks,
+# only this machine's system calls, and only the usual kinds of socket.
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=default.target
