@@ -322,6 +322,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_open",
+        acts=True,  # every STEP_CAP-th such step after outside content asks (ADR 0104)
         description=(
             "Open an address in the running browser task. A site outside the task's sites asks "
             "the user first, and so does an address not written on a page or by the user: to "
@@ -386,6 +387,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_click",
+        acts=True,
         description=f"Click an element of the page by its ref. {STEP_NOTE}",
         timeout_s=60,
         untrusted_output=True,
@@ -442,6 +444,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_type",
+        acts=True,
         description=(
             "Type into a field of the page by its ref (replacing what is there); submit presses "
             "Enter. Give a site only what it needs for the task. Never ask the user for a "
@@ -494,6 +497,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_select",
+        acts=True,
         description=f"Choose an option in a drop-down list of the page by its ref. {STEP_NOTE}",
         timeout_s=60,
         untrusted_output=True,
