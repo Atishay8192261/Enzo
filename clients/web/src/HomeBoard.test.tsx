@@ -10,7 +10,13 @@ import type {
 } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DONE_MS, HomeBoard, type HomeBoardClient, START_WAIT_MS } from "./HomeBoard.tsx";
+import {
+  DONE_MS,
+  HomeBoard,
+  type HomeBoardClient,
+  START_WAIT_MS,
+  useCardStates,
+} from "./HomeBoard.tsx";
 import { PanelPreview, type PreviewClient, readPreview, refreshWords } from "./PanelPreview.tsx";
 import { homeOf, panelOf, suggestionOf } from "./places.testing.ts";
 
@@ -79,28 +85,45 @@ function fake(home: Home, more: Partial<HomeBoardClient> = {}): HomeBoardClient 
 }
 
 function board(client: HomeBoardClient, props: Partial<Parameters<typeof HomeBoard>[0]> = {}) {
-  return render(
-    <HomeBoard
-      client={client}
-      chat={null}
-      version={[]}
-      refresh={0}
-      unread={0}
-      seenAfter={0}
-      onSeen={() => {}}
-      onOpenChat={() => {}}
-      onOpenNeed={() => {}}
-      onOpenSettings={() => {}}
-      onWrite={() => {}}
-      onStartIdea={async () => true}
-      onIdeasChange={() => {}}
-      onMakePanel={() => {}}
-      busy={false}
-      onSend={() => {}}
-      onMenu={() => {}}
-      {...props}
-    />,
-  );
+  return render(board.element(client, props));
+}
+board.element = (client: HomeBoardClient, props: Partial<Parameters<typeof HomeBoard>[0]> = {}) => (
+  <HomeBoard
+    client={client}
+    chat={null}
+    version={[]}
+    refresh={0}
+    unread={0}
+    seenAfter={0}
+    onSeen={() => {}}
+    onOpenChat={() => {}}
+    onOpenNeed={() => {}}
+    onOpenSettings={() => {}}
+    onWrite={() => {}}
+    onStartIdea={async () => true}
+    onIdeasChange={() => {}}
+    onMakePanel={() => {}}
+    busy={false}
+    onSend={() => {}}
+    onMenu={() => {}}
+    {...props}
+  />
+);
+
+/** Home with its card states kept outside it, as the app keeps them. */
+function Kept({
+  client,
+  onSend,
+  open,
+  busy,
+}: {
+  client: HomeBoardClient;
+  onSend: (text: string) => void;
+  open: boolean;
+  busy: boolean;
+}) {
+  const cards = useCardStates(busy, onSend, () => {});
+  return open ? board.element(client, { onSend, busy, cards }) : null;
 }
 
 const need = (
@@ -533,6 +556,28 @@ describe("Home cards that come to you (ADR 0102)", () => {
       expect(within(card).getByText("Done")).toBeTruthy();
       expect(card.querySelector(".shimmer")).toBeNull();
       await vi.advanceTimersByTimeAsync(DONE_MS + 10);
+      expect(screen.queryByRole("region", { name: /^Bill/ })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a card working, then Done, across Home closing while its turn runs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onSend = vi.fn();
+      const client = fake(homeOf({ needs_you: [deadline()] }));
+      const { rerender } = render(<Kept client={client} onSend={onSend} open busy={false} />);
+      const card = await screen.findByRole("region", { name: /^Bill/ });
+      fireEvent.click(within(card).getByRole("button", { name: "Remind me" }));
+      // Chat opens (Home goes), the turn runs and ends while Home is closed.
+      rerender(<Kept client={client} onSend={onSend} open={false} busy={false} />);
+      rerender(<Kept client={client} onSend={onSend} open={false} busy />);
+      rerender(<Kept client={client} onSend={onSend} open={false} busy={false} />);
+      rerender(<Kept client={client} onSend={onSend} open busy={false} />);
+      const back = await screen.findByRole("region", { name: /^Bill/ });
+      expect(within(back).getByText("Done")).toBeTruthy();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(DONE_MS + 10)));
       expect(screen.queryByRole("region", { name: /^Bill/ })).toBeNull();
     } finally {
       vi.useRealTimers();

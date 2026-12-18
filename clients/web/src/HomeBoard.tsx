@@ -121,6 +121,91 @@ const gmailUrl = (url: string): string => {
 /** A card's state while a chat turn it started runs, then for a while after (ADR 0102 #4). */
 type CardState = { phase: "working" | "done"; ran: boolean };
 
+/** What Home's cards are doing. The app keeps one, so leaving Home and coming back keeps it. */
+export interface CardStates {
+  states: Record<string, CardState>;
+  /** Cards that showed Done and went. */
+  away: ReadonlySet<string>;
+  /** Why the last card went back without a turn; the next start clears it. */
+  stuck: string | null;
+  /** Sends a card's words to the chat; the card works until that turn ends. */
+  start: (key: string, text: string, then?: () => void) => void;
+}
+
+/**
+ * Cards whose action started a chat turn: working while it runs, Done for 30 seconds after,
+ * then gone (`onGone` asks Home to read again). A card whose words start no turn in 20 seconds
+ * goes back, with `stuck` set (ADR 0102 #4).
+ */
+export function useCardStates(
+  busy: boolean,
+  onSend: (text: string) => void,
+  onGone: () => void,
+): CardStates {
+  const [states, setStates] = useState<Record<string, CardState>>({});
+  const [away, setAway] = useState<ReadonlySet<string>>(new Set());
+  const [stuck, setStuck] = useState<string | null>(null);
+  const live = useRef<Record<string, CardState>>({});
+  const after = useRef(new Map<string, () => void>());
+  const clocks = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // The latest of each, for clocks and a `start` that stays the same.
+  const now = useRef({ busy, onSend, onGone });
+  now.current = { busy, onSend, onGone };
+  const put = useCallback((key: string, state: CardState | null) => {
+    const next = { ...live.current };
+    if (state) next[key] = state;
+    else delete next[key];
+    live.current = next;
+    setStates(next);
+  }, []);
+  // A turn began and ended: the cards that started it are Done, then go after a while.
+  useEffect(() => {
+    for (const [key, card] of Object.entries(live.current)) {
+      if (card.phase !== "working") continue;
+      if (busy) {
+        if (!card.ran) put(key, { ...card, ran: true });
+      } else if (card.ran) {
+        put(key, { phase: "done", ran: true });
+        after.current.get(key)?.();
+        after.current.delete(key);
+        const clock = setTimeout(() => {
+          clocks.current.delete(clock);
+          put(key, null);
+          setAway((all) => new Set(all).add(key));
+          now.current.onGone();
+        }, DONE_MS);
+        clocks.current.add(clock);
+      }
+    }
+  }, [busy, put]);
+  useEffect(
+    () => () => {
+      for (const clock of clocks.current) clearTimeout(clock);
+    },
+    [],
+  );
+  const start = useCallback(
+    (key: string, text: string, then?: () => void) => {
+      setStuck(null);
+      put(key, { phase: "working", ran: now.current.busy });
+      if (then) after.current.set(key, then);
+      now.current.onSend(text);
+      // If Chat never starts the turn (the gateway is away), the card must not shimmer forever.
+      const clock = setTimeout(() => {
+        clocks.current.delete(clock);
+        const card = live.current[key];
+        if (card?.phase !== "working" || card.ran) return;
+        put(key, null);
+        after.current.delete(key);
+        setStuck("Couldn't start that in Chat: try again.");
+      }, START_WAIT_MS);
+      clocks.current.add(clock);
+    },
+    [put],
+  );
+  return { states, away, stuck, start };
+}
+
 /** What a card needs to open the Copy/Reply menu on right-click or long press. */
 type CardMenu = Pick<
   HTMLAttributes<HTMLElement>,
@@ -155,6 +240,7 @@ export function HomeBoard({
   busy,
   onSend,
   onMenu,
+  cards,
 }: {
   client: HomeBoardClient;
   /** The open chat, whose "approved for this session" list Home keeps (see `SessionApprovals`). */
@@ -182,6 +268,8 @@ export function HomeBoard({
   onSend: (text: string) => void;
   /** Opens Copy and Reply on a card. */
   onMenu: (target: MenuTarget) => void;
+  /** Card states kept by the app (`useCardStates`), so they outlast Home being closed. */
+  cards?: CardStates;
 }) {
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -193,20 +281,7 @@ export function HomeBoard({
   // the gateway stop listing it, and a card must not vanish under the user's eyes.
   const shown = useRef(new Map<string, HomeHappened>());
   const gone = useRef(new Set<string>());
-  // Cards whose action started a chat turn: working while it runs, Done for 30 seconds after.
-  const [states, setStates] = useState<Record<string, CardState>>({});
-  const live = useRef<Record<string, CardState>>({});
-  const after = useRef(new Map<string, () => void>());
-  const clocks = useRef(new Set<ReturnType<typeof setTimeout>>());
-  const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const put = useCallback((key: string, state: CardState | null) => {
-    const next = { ...live.current };
-    if (state) next[key] = state;
-    else delete next[key];
-    live.current = next;
-    setStates(next);
-  }, []);
 
   const read = useCallback(() => {
     last.current = Date.now();
@@ -244,29 +319,11 @@ export function HomeBoard({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the redraw signal
   useEffect(request, [request, refresh]);
-  // A turn began and ended: the cards that started it are Done, then go after a while.
-  useEffect(() => {
-    for (const [key, card] of Object.entries(live.current)) {
-      if (card.phase !== "working") continue;
-      if (busy) {
-        if (!card.ran) put(key, { ...card, ran: true });
-      } else if (card.ran) {
-        put(key, { phase: "done", ran: true });
-        after.current.get(key)?.();
-        after.current.delete(key);
-        const clock = setTimeout(() => {
-          clocks.current.delete(clock);
-          put(key, null);
-          setAway((all) => new Set(all).add(key));
-          request();
-        }, DONE_MS);
-        clocks.current.add(clock);
-      }
-    }
-  }, [busy, put, request]);
+  // Cards whose action started a chat turn; the app keeps them when it passes `cards`.
+  const own = useCardStates(busy, onSend, request);
+  const { states, away, stuck, start } = cards ?? own;
   useEffect(
     () => () => {
-      for (const clock of clocks.current) clearTimeout(clock);
       if (press.current) clearTimeout(press.current);
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
@@ -340,23 +397,6 @@ export function HomeBoard({
       setHome(before);
       setNote(`Couldn't dismiss it: ${why(e)}`);
     }
-  };
-
-  /** Sends a card's words to the chat; the card works until that turn ends. */
-  const start = (key: string, text: string, then?: () => void) => {
-    put(key, { phase: "working", ran: busy });
-    if (then) after.current.set(key, then);
-    onSend(text);
-    // If Chat never starts the turn (the gateway is away), the card must not shimmer forever.
-    const clock = setTimeout(() => {
-      clocks.current.delete(clock);
-      const card = live.current[key];
-      if (card?.phase !== "working" || card.ran) return;
-      put(key, null);
-      after.current.delete(key);
-      setNote("Couldn't start that in Chat: try again.");
-    }, START_WAIT_MS);
-    clocks.current.add(clock);
   };
 
   const dismissDeadline = async (d: HomeDeadline) => {
@@ -433,9 +473,9 @@ export function HomeBoard({
           {error}
         </p>
       )}
-      {note && (
+      {(note ?? stuck) && (
         <p className="hcard muted" role="alert">
-          {note}
+          {note ?? stuck}
         </p>
       )}
       {(first || connect.length > 0) && (

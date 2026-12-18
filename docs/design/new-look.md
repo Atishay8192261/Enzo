@@ -282,6 +282,7 @@ color or bold.
 - **Card states** (ADR 0102): a keycap that starts a chat turn turns the card *working* (the shimmer line replaces
   the keycap); when the turn ends it shows a check and "Done" for 30 seconds, then the card goes away. If Chat never
   starts the turn within 20 seconds (the gateway is away), the card goes back to its keycap with a note to try again.
+  The app keeps these states, so closing Home (or going to Chat on a phone) and coming back keeps them.
 - **Right-click or long-press** any card: the rest of Home blurs and two stacked pills appear, `Copy` and `Reply`.
   `Reply` opens Chat with the card quoted above the composer.
 - On narrow screens, Home is the whole page under the top controls, and the composer stays at the bottom.
