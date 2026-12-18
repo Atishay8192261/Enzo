@@ -356,6 +356,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     dismissConnect: vi.fn(async () => {}),
     cancelWatch: vi.fn(async () => {}),
     hidePanel: vi.fn(async () => {}),
+    shareLocation: vi.fn(async () => {}),
+    forgetLocation: vi.fn(async () => {}),
     showPanel: vi.fn(async () => {}),
     addPanel: vi.fn(),
     refreshPanel: vi.fn(),
