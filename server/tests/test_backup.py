@@ -982,6 +982,7 @@ def _refuses_untouched(
     with pytest.raises(backup.BackupError, match="not made by Enzo on this computer") as refused:
         backup.restore(archive, database, folders, ports=[], replace=replace)
     assert "--trust" in str(refused.value)
+    assert "can run programs on this computer" in str(refused.value)  # what is at stake
     assert _snapshot(folders) == before_files
     assert chats(database) == before_chats
 

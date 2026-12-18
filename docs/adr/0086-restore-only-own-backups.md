@@ -27,8 +27,10 @@ backup file from elsewhere could carry anything into both. ADR 0068 left this op
 4. **Checked before any change.** `restore` unpacks into a temporary folder and runs the whole-archive checks of ADR 0068
    (names, manifest, newer migration, every fingerprint); then, before the database or any folder is touched, it checks
    the mark. A backup with no mark, a mark that is not text, a wrong mark, or a mark from another computer's key
-   fails with: "This backup was not made by Enzo on this computer, so Enzo cannot tell what is in it. Restore it only if
-   you made it yourself and trust it: enzo restore FILE --trust (nothing was changed)." The command exits 1.
+   fails with a warning that says what is at stake: Enzo cannot tell what is in the backup, a backup holds settings
+   and a database that can run programs on this computer (a connector's command, the database's own code), so
+   restoring someone else's is like running their program; restore it only if you made it yourself, with
+   `enzo restore FILE --trust` (nothing was changed). The command exits 1.
 5. **`--trust`** (`trust=True`) skips only the mark check. Every other check of ADR 0068 still runs, and `--replace`
    still decides whether an Enzo that already holds data is overwritten.
 6. **Backups made before this change have no mark**, so they get the same warning; `--trust` restores them.

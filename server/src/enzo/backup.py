@@ -303,8 +303,10 @@ def restore(
 
 _NOT_OURS = (
     "This backup was not made by Enzo on this computer, so Enzo cannot tell what is in it. "
-    "Restore it only if you made it yourself and trust it: enzo restore {file} --trust "
-    "(nothing was changed)."
+    "A backup holds settings and a database that can run programs on this computer with your "
+    "access (a connector's command, the database's own code), so restoring someone else's "
+    "backup is like running their program. Restore it only if you made it yourself, on your "
+    "own computer: enzo restore {file} --trust (nothing was changed)."
 )
 
 
