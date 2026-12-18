@@ -968,3 +968,13 @@ a.link-tile:hover {
   resize: vertical;
   line-height: 1.5;
 }
+
+/* On a narrow screen the trip keeps the full width and Choose goes under it. */
+@media (max-width: 479px) {
+  .card-trips li {
+    flex-wrap: wrap;
+  }
+  .card-trips li > .card-body {
+    flex: 1 1 100%;
+  }
+}
