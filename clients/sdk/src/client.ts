@@ -2309,6 +2309,12 @@ export class GatewayClient {
   }
 
   /** A file from the user's Enzo folder that a reply made (ADR 0038), to save. */
+  /** An image kept with `uploadImage`, by its id: the clean copy, for showing an old chat. */
+  async image(id: string): Promise<Blob> {
+    const res = await this.#request("GET", `/images/${enc(id)}`);
+    return res.blob();
+  }
+
   async file(path: string): Promise<Blob> {
     const where = path.split("/").map(enc).join("/");
     const res = await this.#request("GET", `/files/${where}`);

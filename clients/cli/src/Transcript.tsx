@@ -112,15 +112,16 @@ function UserMessage({ item, details }: { item: ChatItem; details: boolean }) {
   );
 }
 
-/** The images a user message carries that this app attached: drawn where the terminal can, else
- * a line naming the file. Images from an older chat are only the "[image]" in the words. */
+/** The images a user message carries: one attached here is drawn from its file or bytes, else a
+ * line names the file; one from an older chat or another app is fetched from the gateway and
+ * drawn where the terminal can (the words already say "[image]" when it cannot). */
 function AttachedImages({ ids }: { ids: string[] }) {
   const { protocol, known } = useContext(ImagesContext);
   return (
     <>
       {ids.map((id) => {
         const image = known.get(id);
-        if (!image) return null;
+        if (!image) return protocol === "off" ? null : <KeptImage key={id} id={id} />;
         const source = image.bytes ?? image.path;
         if (protocol !== "off" && source) {
           return <InlineImage key={id} source={source} protocol={protocol} label={image.path} />;
@@ -165,6 +166,24 @@ function InlineImage({
       />
     </box>
   );
+}
+
+/** An image kept by the gateway before this run, fetched by its id; nothing when it can't be. */
+function KeptImage({ id }: { id: string }) {
+  const { protocol, kept } = useContext(ImagesContext);
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  useEffect(() => {
+    let live = true;
+    kept(id).then(
+      (b) => live && setBytes(b),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [kept, id]);
+  if (protocol === "off" || !bytes) return null;
+  return <InlineImage source={bytes} protocol={protocol} label={undefined} />;
 }
 
 /** An image Enzo made, fetched from the Enzo folder when the terminal can draw it. */

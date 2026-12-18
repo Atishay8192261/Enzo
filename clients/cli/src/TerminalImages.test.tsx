@@ -155,27 +155,60 @@ describe("images in the transcript", () => {
     expect(imageNodes(s)).toHaveLength(0);
   });
 
-  it("keeps the plain placeholder for an image whose file is not known (an old chat)", async () => {
-    const messages = async () => [
-      {
-        role: "user" as const,
-        parts: [
-          { type: "text" as const, text: "look" },
-          { type: "image" as const, id: "img_aaaaaaaaaaaaaaaa" },
-        ],
-      },
-    ];
+  const oldChat = async () => [
+    {
+      role: "user" as const,
+      parts: [
+        { type: "text" as const, text: "look" },
+        { type: "image" as const, id: "img_aaaaaaaaaaaaaaaa" },
+      ],
+    },
+  ];
+
+  it("keeps the plain placeholder for an old chat's image the gateway no longer has", async () => {
     const { memory } = await import("./testing.tsx");
-    await using s = await screen(fakeClient({ messages }), {
+    const image = mock(async (_id: string): Promise<Blob> => {
+      throw new Error("No image with that id.");
+    });
+    await using s = await screen(fakeClient({ messages: oldChat, image }), {
       memory: memory("c1"),
       start: "last",
       ready: "",
       images: "kitty",
     });
     const frame = await until(s, "look");
+    await settle(s, 100);
+    expect(image).toHaveBeenCalledWith("img_aaaaaaaaaaaaaaaa");
     expect(frame).toContain("[image]");
     expect(frame).not.toContain("[image:");
     expect(imageNodes(s)).toHaveLength(0);
+  });
+
+  it("draws an old chat's image, fetched by its id, and fetches nothing when images are off", async () => {
+    const { memory } = await import("./testing.tsx");
+    const image = mock(async (_id: string) => new Blob([PNG]));
+    await using on = await screen(fakeClient({ messages: oldChat, image }), {
+      memory: memory("c1"),
+      start: "last",
+      ready: "",
+      images: "kitty",
+    });
+    await until(on, "look");
+    await settle(on, 150);
+    expect(image).toHaveBeenCalledWith("img_aaaaaaaaaaaaaaaa");
+    expect(imageNodes(on)).toHaveLength(1);
+
+    const imageOff = mock(async (_id: string) => new Blob([PNG]));
+    await using off = await screen(fakeClient({ messages: oldChat, image: imageOff }), {
+      memory: memory("c1"),
+      start: "last",
+      ready: "",
+      images: "off",
+    });
+    expect(await until(off, "look")).toContain("[image]");
+    await settle(off, 100);
+    expect(imageOff).not.toHaveBeenCalled();
+    expect(imageNodes(off)).toHaveLength(0);
   });
 
   it("shows an image Enzo made, fetched from the Enzo folder, and says where it is when off", async () => {

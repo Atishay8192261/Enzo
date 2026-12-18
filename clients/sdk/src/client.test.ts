@@ -850,6 +850,24 @@ describe("goals (spec §6.4)", () => {
   });
 });
 
+describe("images kept earlier (ADR 0033)", () => {
+  it("reads one back by its id, with the token, so an old chat can show it", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      token: "t0k",
+      fetch: fakeFetch(() => new Response("PNG"), seen),
+    });
+    expect(await (await client.image("img_ab/c")).text()).toBe("PNG");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/images/img_ab%2Fc",
+    ]);
+    expect((seen[0]?.init.headers as Record<string, string> | undefined)?.authorization).toBe(
+      "Bearer t0k",
+    );
+  });
+});
+
 describe("files a reply made (ADR 0038)", () => {
   it("downloads one with the token, each part of its path escaped", async () => {
     const seen: Seen[] = [];

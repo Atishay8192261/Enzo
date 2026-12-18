@@ -1,14 +1,16 @@
 """``POST /images``: an image the user attaches is kept first, then sent with a message by id.
+``GET /images/{id}`` gives it back, so an app can show the images of a chat it opens later.
 
 The body is the file itself (any image type Enzo reads; its real type comes from its bytes, not
 the header). The file's name and how it came (pasted, a file) ride in headers, so neither ever
 appears in an access log; the bytes are never logged (ADR 0033).
 """
 
+import asyncio
 from typing import Annotated, Literal
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Header, HTTPException, Request, params
+from fastapi import APIRouter, Header, HTTPException, Request, Response, params
 from pydantic import BaseModel
 
 from enzo.gateway.conversations import ServiceDep
@@ -55,6 +57,36 @@ def image_routes(auth: params.Depends) -> APIRouter:
             bytes=kept.bytes,
             name=kept.name,
             stripped=list(kept.stripped),
+        )
+
+    @router.get("/{image_id}")
+    async def image(image_id: str, s: ServiceDep) -> Response:
+        """The kept file, already cleaned of its metadata. Kept by content, so it never changes."""
+        images = s.images
+        if images is None:
+            raise HTTPException(404, "No image with that id.")
+
+        def load() -> tuple[str, bytes] | None:
+            stored = images.get(image_id)  # None for a malformed or unknown id
+            if stored is None:
+                return None
+            try:
+                return stored.media_type, images.read(stored)
+            except FileNotFoundError:  # its record is kept but the file is gone
+                return None
+
+        found = await asyncio.to_thread(load)
+        if found is None:
+            raise HTTPException(404, "No image with that id.")
+        media_type, data = found
+        return Response(
+            data,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "private, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
         )
 
     return router

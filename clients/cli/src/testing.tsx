@@ -30,6 +30,7 @@ import type {
   SetupClient,
   SpendingClient,
   Start,
+  StoredImagesClient,
   TrashClient,
   WorkflowsClient,
 } from "@enzo/chat";
@@ -257,6 +258,7 @@ export type Client = ChatClient &
   HelpersClient &
   WorkflowsClient &
   ImagesClient &
+  StoredImagesClient &
   LibraryClient &
   FeedClient &
   IdeasClient &
@@ -524,6 +526,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     cancelWatch: mock(async () => {}),
     events: quiet,
+    image: mock(async (_id: string): Promise<Blob> => {
+      throw new Error("no such image");
+    }),
     uploadImage: mock(async (_data: unknown, options?: { name?: string }) => ({
       id: "img_0123456789abcdef",
       media_type: "image/png",
