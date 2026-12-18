@@ -143,7 +143,15 @@ type Client = ChatClient &
   RunningClient &
   VoiceClient &
   UpdateClient &
-  Pick<GatewayClient, "finishSetup" | "pauseScheduled" | "resumeScheduled">;
+  Pick<
+    GatewayClient,
+    | "finishSetup"
+    | "pauseScheduled"
+    | "resumeScheduled"
+    | "webSessions"
+    | "endWebSession"
+    | "endOtherWebSessions"
+  >;
 
 /** An idea as the gateway sends it (ADR 0059). */
 const IDEA: Idea = {
@@ -392,6 +400,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     cancelScheduled: vi.fn(async () => {}),
     pauseScheduled: vi.fn(),
     resumeScheduled: vi.fn(),
+    webSessions: vi.fn(async () => []),
+    endWebSession: vi.fn(),
+    endOtherWebSessions: vi.fn(async () => 0),
     helpers: vi.fn(async () => []),
     stopHelper: vi.fn(async () => {
       throw new Error("not in this test");
