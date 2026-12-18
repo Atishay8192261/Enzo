@@ -10,11 +10,19 @@
 1. **Install:**
    - `curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh` installs
      uv (Astral's official installer, a pinned version, run only if its SHA-256 matches the one
-     install.sh pins) if it is missing, then runs `uv tool install --upgrade` for that release's
-     version with `--constraints` set to the dependency versions the release was tested with
-     (`enzo-constraints.txt`, exported from `uv.lock`). The script comes from the latest release,
-     where the release stamps its version in, not from `main`, so a commit to `main` changes
-     nothing users run until it is released. Updating uv's pin means updating both values.
+     install.sh pins) if it is missing or older than `UV_MIN_VERSION`, then runs
+     `uv tool install --upgrade` for that release's version with `--constraints` set to the
+     dependency versions the release was tested with (`enzo-constraints.txt`, exported from
+     `uv.lock`). The script comes from the latest release, where the release stamps its version
+     in, not from `main`, so a commit to `main` changes nothing users run until it is released.
+     Updating uv's pin means updating both values.
+   - Every package is checked by hash first (amended 2026-12-18, security review). `uv tool
+     install` checks no hashes, so install.sh first downloads Enzo and every dependency into a
+     throwaway environment with `uv pip install --require-hashes --no-build` against
+     `enzo-requirements.txt` (the SHA-256 of every file in `uv.lock`, plus the release's own
+     wheel), then installs with `--offline --no-build`: only those checked files, and no package's
+     code runs while installing. A mismatch installs nothing. `enzo update`, the apps' update and
+     `enzo deploy` take the same steps.
    - Or `uv tool install enzo-agent`.
    - uv brings Python 3.13. There is no sudo and no system packages; the same command updates.
 2. **One command:**

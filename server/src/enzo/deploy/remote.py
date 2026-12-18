@@ -115,26 +115,13 @@ def deploy(
 
 
 def install(remote: Remote, home: str, package: str | None) -> str:
-    """Run Enzo's installer there; returns the `enzo` command it installed."""
-    spec = package or f"enzo-agent=={__version__}"
-    wheel = Path(spec).expanduser()
-    if wheel.is_file():
-        if not _WHEEL.match(wheel.name):
-            msg = f"{wheel.name} isn't a wheel file (.whl) Enzo can send."
-            raise DeployError(msg)
-        data = wheel.read_bytes()
-        folder = f".cache/enzo/deploy/{hashlib.sha256(data).hexdigest()[:16]}"
-        remote.run(
-            [
-                "sh",
-                "-c",
-                f'umask 077 && mkdir -p "$HOME/{folder}" && cat > "$HOME/{folder}/{wheel.name}"',
-            ],
-            data=data,
-            timeout=600,
-        )
-        spec = f"{home}/{folder}/{wheel.name}"
-    script = f"ENZO_PACKAGE={shlex.quote(spec)}\nexport ENZO_PACKAGE\n{installer()}"
+    """Run Enzo's installer there; returns the `enzo` command it installed. By default this
+    exact version's release, as its own install.sh installs it: the tested dependency versions,
+    every download checked against the SHA-256 the release pins."""
+    if package is None:
+        script = installer().replace('RELEASE=""', f'RELEASE="{__version__}"', 1)
+    else:
+        script = _package_script(remote, home, package)
     done = remote.script(script, timeout=1200)
     if done.code != 0:
         tail = "\n".join((done.out + done.err).strip().splitlines()[-12:])
@@ -154,6 +141,30 @@ def install(remote: Remote, home: str, package: str | None) -> str:
         msg = f"Enzo {version} was installed there, not {__version__}."
         raise DeployError(msg)
     return exe
+
+
+def _package_script(remote: Remote, home: str, package: str) -> str:
+    """The installer, set to install ``package``: a wheel built here (sent over first) or a
+    requirement (enzo-agent==0.1.1)."""
+    spec = package
+    wheel = Path(spec).expanduser()
+    if wheel.is_file():
+        if not _WHEEL.match(wheel.name):
+            msg = f"{wheel.name} isn't a wheel file (.whl) Enzo can send."
+            raise DeployError(msg)
+        data = wheel.read_bytes()
+        folder = f".cache/enzo/deploy/{hashlib.sha256(data).hexdigest()[:16]}"
+        remote.run(
+            [
+                "sh",
+                "-c",
+                f'umask 077 && mkdir -p "$HOME/{folder}" && cat > "$HOME/{folder}/{wheel.name}"',
+            ],
+            data=data,
+            timeout=600,
+        )
+        spec = f"{home}/{folder}/{wheel.name}"
+    return f"ENZO_PACKAGE={shlex.quote(spec)}\nexport ENZO_PACKAGE\n{installer()}"
 
 
 def _set_up(

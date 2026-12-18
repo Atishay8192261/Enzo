@@ -4,6 +4,7 @@ click, refused when it would stop work or install something the user did not see
 import asyncio
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import cast
@@ -268,26 +269,86 @@ async def test_background_work_holds_the_update_and_the_restart(
     assert (seen, rig.restarts) == ([0], 1)
 
 
-def test_the_install_is_pinned_to_the_version_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def uv_steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
+    """uv faked (each command recorded), and the release's two files served from here."""
     ran: list[list[str]] = []
 
     def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         ran.append(argv)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
+    def files(version: str, folder: Path) -> tuple[Path, Path]:
+        return folder / f"c-{version}.txt", folder / f"r-{version}.txt"
+
     monkeypatch.setattr(
         updates, "upgrade_argv", lambda: ["/bin/uv", "tool", "upgrade", "enzo-agent"]
     )
     monkeypatch.setattr(rosetta, "under_rosetta", lambda: False)
     monkeypatch.setattr("enzo.updates.subprocess.run", run)
+    monkeypatch.setattr(updates, "_release_files", files)
     monkeypatch.setattr(updates, "installed_version", lambda: "0.3.0")
+    return ran
+
+
+def test_the_install_is_the_version_shown_with_every_file_checked_first(
+    uv_steps: list[list[str]],
+) -> None:
+    """Security review: `uv tool upgrade` installed whatever PyPI served, checking no hashes.
+    Now every file is checked against the release's SHA-256 in a throwaway environment first
+    (wheels only, none of their code runs), then installed from exactly those files."""
     done = updates.upgrade("0.3.0")
-    assert ran == [["/bin/uv", "tool", "upgrade", "enzo-agent==0.3.0"]]
     assert (done.ok, done.version) == (True, "0.3.0")
-    # A Rosetta install moves with `enzo update` (a reinstall, which would keep a pin).
+    venv, check, install = uv_steps
+    assert venv[:5] == ["/bin/uv", "venv", "-q", "--python", sys.executable]
+    assert check[:3] == ["/bin/uv", "pip", "install"]
+    assert check[-4:-1] == ["--require-hashes", "--no-build", "-r"]
+    assert check[-1].endswith("r-0.3.0.txt")
+    assert install[:6] == ["/bin/uv", "tool", "install", "--upgrade", "--offline", "--no-build"]
+    assert install[-3] == "--constraints"
+    assert install[-2].endswith("c-0.3.0.txt")
+    assert install[-1] == "enzo-agent==0.3.0"
+
+
+def test_a_download_that_does_not_match_installs_nothing(
+    uv_steps: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        uv_steps.append(argv)
+        code = 1 if argv[1] == "pip" else 0
+        return subprocess.CompletedProcess(argv, code, "", "Hash mismatch for `anyio==4.0.0`")
+
+    monkeypatch.setattr("enzo.updates.subprocess.run", run)
+    done = updates.upgrade("0.3.0")
+    assert done.ok is False
+    assert "did not match the SHA-256" in done.output
+    assert [argv[1] for argv in uv_steps] == ["venv", "pip"]
+
+
+def test_without_the_release_hashes_nothing_is_installed(
+    uv_steps: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(_version: str, _folder: Path) -> tuple[Path, Path]:
+        raise httpx2.ConnectError("offline")
+
+    monkeypatch.setattr(updates, "_release_files", missing)
+    done = updates.upgrade("0.3.0")
+    assert done.ok is False
+    assert "could not be downloaded" in done.output
+    assert uv_steps == []
+
+
+def test_a_rosetta_install_moves_only_when_asked(
+    uv_steps: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The apps send a Rosetta install to `enzo update`, which moves it to a native Python."""
     monkeypatch.setattr(rosetta, "under_rosetta", lambda: True)
     assert updates.upgrade("0.3.0").ok is False
-    assert len(ran) == 1
+    assert uv_steps == []
+    assert updates.upgrade("0.3.0", move_to_arm64=True).ok is True
+    venv, _, install = uv_steps
+    assert venv[4] == rosetta.ARM64_PYTHON
+    assert install[6:8] == ["--python", rosetta.ARM64_PYTHON]
 
 
 async def test_under_rosetta_the_apps_say_to_run_enzo_update(

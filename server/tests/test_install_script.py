@@ -15,8 +15,13 @@ SCRIPT = ROOT / "install.sh"
 SH = shutil.which("sh") or "/bin/sh"
 
 FAKE_UV = r"""#!/bin/sh
+if [ "$1" = "--version" ]; then echo "uv ${FAKE_UV_VERSION:-0.11.32} (fake)"; exit 0; fi
 echo "$*" >> "$FAKE_LOG"
 if [ "$1 $2" = "tool dir" ]; then echo "$HOME/.local/bin"; fi
+if [ "$1 $2" = "pip install" ] && [ -n "${FAKE_PIP_FAIL:-}" ]; then
+  echo "Hash mismatch for \`anyio==4.0.0\`" >&2
+  exit 1
+fi
 exit 0
 """
 
@@ -139,12 +144,57 @@ def test_a_release_installs_its_own_version_with_its_tested_dependencies(tmp_pat
     """Security review M16: users got whatever dependency versions were newest that day."""
     done, asked, fetched = run_script(tmp_path, stamped("9.8.7"))
     assert done.returncode == 0, done.stderr
-    assert fetched == [
-        "https://github.com/Atishay8192261/Enzo/releases/download/v9.8.7/enzo-constraints.txt"
-    ]
+    release = "https://github.com/Atishay8192261/Enzo/releases/download/v9.8.7"
+    assert fetched == [f"{release}/enzo-constraints.txt", f"{release}/enzo-requirements.txt"]
     assert len(asked) == 1
-    assert asked[0].startswith("tool install --upgrade --python 3.13 --constraints ")
+    assert asked[0].startswith("tool install --upgrade --python 3.13 --offline --no-build ")
+    assert " --constraints " in asked[0]
     assert asked[0].endswith(" enzo-agent==9.8.7")
+
+
+def uv_calls(tmp_path: Path) -> list[str]:
+    return (tmp_path / "uv.log").read_text().splitlines()
+
+
+def test_a_release_checks_every_download_by_hash_before_installing(tmp_path: Path) -> None:
+    """Security review: `uv tool install` checks no hashes, so a changed file on PyPI (Enzo's own
+    wheel or any dependency) installed and ran. Now every file is downloaded into a throwaway
+    environment against the release's SHA-256 first, nothing built, and the real install uses
+    only those files."""
+    done, _, _ = run_script(tmp_path, stamped("9.8.7"))
+    assert done.returncode == 0, done.stderr
+    calls = uv_calls(tmp_path)
+    check = next(i for i, call in enumerate(calls) if call.startswith("pip install"))
+    install = next(i for i, call in enumerate(calls) if call.startswith("tool install"))
+    assert check < install
+    assert calls[check - 1].startswith("venv -q --python 3.13 ")
+    assert " --require-hashes --no-build -r " in calls[check]
+    assert calls[check].endswith("/requirements.txt")
+
+
+def test_a_download_that_does_not_match_its_hash_installs_nothing(tmp_path: Path) -> None:
+    done, asked, _ = run_script(tmp_path, stamped("9.8.7"), FAKE_PIP_FAIL="1")
+    assert done.returncode != 0
+    assert "did not match the SHA-256 this release pins" in done.stderr
+    assert "nothing was installed" in done.stderr
+    assert asked == []
+
+
+def test_a_named_hash_file_is_checked_without_a_release(tmp_path: Path) -> None:
+    done, asked, fetched = run_script(
+        tmp_path,
+        SCRIPT.read_text(),
+        ENZO_PACKAGE="/w/enzo.whl",
+        ENZO_CONSTRAINTS="/w/c.txt",
+        ENZO_REQUIREMENTS="/w/r.txt",
+    )
+    assert done.returncode == 0, done.stderr
+    assert fetched == []
+    assert any(c.endswith("--require-hashes --no-build -r /w/r.txt") for c in uv_calls(tmp_path))
+    assert asked == [
+        "tool install --upgrade --python 3.13 --offline --no-build --constraints /w/c.txt "
+        "/w/enzo.whl"
+    ]
 
 
 def test_a_named_constraints_file_is_used_as_is(tmp_path: Path) -> None:
@@ -198,4 +248,36 @@ def test_a_normal_user_gets_no_warning(tmp_path: Path) -> None:
     done, asked, _ = run_script(tmp_path, SCRIPT.read_text())
     assert done.returncode == 0, done.stderr
     assert "root" not in done.stderr
+    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+
+
+def pinned_installer_script(version: str = "") -> str:
+    """install.sh, with the fake uv installer's SHA-256 pinned (and a release stamped)."""
+    digest = hashlib.sha256(INSTALLER.encode()).hexdigest()
+    script = stamped(version) if version else SCRIPT.read_text()
+    return re.sub(r'UV_INSTALLER_SHA256="[0-9a-f]+"', f'UV_INSTALLER_SHA256="{digest}"', script)
+
+
+@pytest.mark.parametrize("old", ["0.10.9", "0.9.30", "garbage"])
+def test_an_older_uv_gets_the_pinned_one_installed_next_to_it(tmp_path: Path, old: str) -> None:
+    """Security review: any uv found was used, however old (the hash checks need a recent one)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(FAKE_UV.replace("${FAKE_UV_VERSION:-0.11.32}", old))
+    (bin_dir / "uv").chmod(0o755)
+    done, asked, fetched = run_script(tmp_path, pinned_installer_script(), with_uv=False)
+    assert done.returncode == 0, done.stderr
+    assert f"The uv at {bin_dir / 'uv'} is older than 0.11.0" in done.stdout
+    assert "Using uv at" not in done.stdout
+    assert fetched == ["https://github.com/astral-sh/uv/releases/download/0.11.32/uv-installer.sh"]
+    assert (tmp_path / ".local" / "bin" / "uv").exists()
+    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+
+
+@pytest.mark.parametrize("version", ["0.11.0", "0.11.32", "0.12.1", "1.0.0"])
+def test_a_recent_enough_uv_is_used_as_found(tmp_path: Path, version: str) -> None:
+    done, asked, fetched = run_script(tmp_path, SCRIPT.read_text(), FAKE_UV_VERSION=version)
+    assert done.returncode == 0, done.stderr
+    assert f"Using uv at {tmp_path / 'bin' / 'uv'}" in done.stdout
+    assert fetched == []
     assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]

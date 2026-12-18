@@ -4,17 +4,22 @@
 #   curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 #
 # What it does, all inside your home folder and without sudo:
-#   1. installs uv (Astral's Python tool manager) if you don't have it, a pinned version whose
-#      installer is checked against the SHA-256 below before it runs; uv brings Python itself
-#   2. installs Enzo with `uv tool install` (running this again updates it): the release's own
-#      version, with every dependency at the version that release was tested with
+#   1. installs uv (Astral's Python tool manager) if you don't have it, or yours is older than
+#      UV_MIN_VERSION: a pinned version whose installer is checked against the SHA-256 below
+#      before it runs; uv brings Python itself
+#   2. downloads Enzo and every package it needs, each checked against the SHA-256 the release
+#      pins (enzo-requirements.txt, attached to the release), before any of it is installed
+#   3. installs Enzo with `uv tool install` (running this again updates it) from exactly those
+#      checked downloads: the release's own version, with every dependency at the version that
+#      release was tested with
 # The database and the terminal app come with Enzo: the terminal app is downloaded and checked
 # the first time you run `enzo`.
 #
 # Run it as yourself, not with sudo: under sudo it stops, since Enzo would install for root.
 #
 # ENZO_PACKAGE installs something else instead (a wheel file, or e.g. enzo-agent==0.1.0);
-# ENZO_CONSTRAINTS names a constraints file to install it with.
+# ENZO_CONSTRAINTS names a constraints file to install it with, and ENZO_REQUIREMENTS a file of
+# SHA-256 hashes to check every download against first (unchecked without one).
 set -eu
 
 # The release stamps its version here (the copy attached to each GitHub release). Empty in the
@@ -22,6 +27,9 @@ set -eu
 RELEASE=""
 REPO="Atishay8192261/Enzo"
 UV_VERSION="0.11.32"
+# The oldest uv used as found: an older one gets UV_VERSION installed next to it. The series
+# Enzo's installs are tested with.
+UV_MIN_VERSION="0.11.0"
 UV_INSTALLER_SHA256="43aff33a967fe40e8c17949d8c85c65bc43f3b5c94742393c957f56ab5ba80f4"
 
 WORK=$(mktemp -d)
@@ -82,11 +90,25 @@ sha256_of() {
   fi
 }
 
+# Whether the uv at $1 is UV_MIN_VERSION or newer ("uv 0.11.32 (…)").
+uv_new_enough() {
+  "$1" --version 2>/dev/null | awk -v min="$UV_MIN_VERSION" '
+    NR == 1 {
+      split($2, have, "."); split(min, need, "."); ok = 1
+      for (i = 1; i <= 3; i++) if (have[i] + 0 != need[i] + 0) { ok = have[i] + 0 > need[i] + 0; break }
+    }
+    END { exit !ok }'
+}
+
 find_uv() {
+  OLD_UV=""
   for candidate in "$(command -v uv 2>/dev/null || true)" "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-      UV=$candidate
-      return 0
+      if uv_new_enough "$candidate"; then
+        UV=$candidate
+        return 0
+      fi
+      OLD_UV=$candidate
     fi
   done
   return 1
@@ -96,6 +118,9 @@ ensure_uv() {
   if find_uv; then
     say "Using uv at $UV"
     return
+  fi
+  if [ -n "$OLD_UV" ]; then
+    say "The uv at $OLD_UV is older than $UV_MIN_VERSION, which Enzo needs."
   fi
   command -v curl >/dev/null 2>&1 || fail "curl is needed to download uv."
   say "Installing uv $UV_VERSION (https://docs.astral.sh/uv/)…"
@@ -109,6 +134,17 @@ ensure_uv() {
   find_uv || fail "uv was installed but can't be found. Open a new terminal and run this again."
 }
 
+# Download Enzo and everything it needs into uv's cache, checking each file against the SHA-256
+# in $1, into a throwaway environment: nothing is installed for real unless every file matches,
+# and no package's own code runs (wheels only, nothing built). `uv tool install` doesn't check
+# hashes itself, so the real install below then uses only these checked files (--offline).
+check_downloads() {
+  say "Downloading Enzo and checking every file against the SHA-256 this release pins…"
+  "$UV" venv -q --python "$python" "$WORK/check" || fail "uv could not set up Python $python."
+  "$UV" pip install -q --python "$WORK/check" --require-hashes --no-build -r "$1" ||
+    fail "a download failed or did not match the SHA-256 this release pins (see above), so nothing was installed."
+}
+
 main() {
   say "Installing Enzo…"
   check_platform
@@ -116,16 +152,28 @@ main() {
   ensure_uv
   package=${ENZO_PACKAGE:-}
   constraints=${ENZO_CONSTRAINTS:-}
+  requirements=${ENZO_REQUIREMENTS:-}
   if [ -z "$package" ] && [ -n "$RELEASE" ]; then
     package="enzo-agent==$RELEASE"
+    base="https://github.com/$REPO/releases/download/v$RELEASE"
     if [ -z "$constraints" ]; then
       constraints="$WORK/constraints.txt"
-      curl -fsSL -o "$constraints" "https://github.com/$REPO/releases/download/v$RELEASE/enzo-constraints.txt" ||
+      curl -fsSL -o "$constraints" "$base/enzo-constraints.txt" ||
         fail "the dependency versions Enzo $RELEASE was tested with could not be downloaded."
+    fi
+    if [ -z "$requirements" ]; then
+      requirements="$WORK/requirements.txt"
+      curl -fsSL -o "$requirements" "$base/enzo-requirements.txt" ||
+        fail "the SHA-256 hashes of Enzo $RELEASE's packages could not be downloaded."
     fi
   fi
   package=${package:-enzo-agent}
-  set -- tool install --upgrade --python "$(python_request)"
+  python=$(python_request)
+  set -- tool install --upgrade --python "$python"
+  if [ -n "$requirements" ]; then
+    check_downloads "$requirements"
+    set -- "$@" --offline --no-build
+  fi
   if [ -n "$constraints" ]; then
     set -- "$@" --constraints "$constraints"
   fi
