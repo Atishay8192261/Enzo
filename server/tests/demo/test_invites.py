@@ -1,5 +1,6 @@
 """Invites to the hosted demo and each visitor's own folders (ADR 0103)."""
 
+import shutil
 import stat
 from pathlib import Path
 
@@ -82,3 +83,26 @@ def test_a_visitor_gets_the_model_key_and_nothing_else_of_the_machine(tmp_path: 
     assert env["ENZO_HOST"] == "127.0.0.1"
     assert env["ENZO_DEMO"] == "1"
     assert env["ENZO_USE_ENV_KEYS"] == "1"
+
+
+@pytest.mark.parametrize("token", ["", "short", "é" * 32, "a" * 31 + "/", "a" * 33])
+def test_a_token_not_shaped_like_a_link_token_matches_nothing(tmp_path: Path, token: str) -> None:
+    invites.create(tmp_path, "ada")
+    assert invites.find(tmp_path, token) is None
+
+
+def test_a_name_whose_old_folders_are_not_deleted_yet_is_not_invited(tmp_path: Path) -> None:
+    """A new invite must not open the last visitor's chats: the folders go first (the door
+    deletes them on its next sweep)."""
+    invites.create(tmp_path, "ada")
+    invites.remove(tmp_path, "ada")
+    with pytest.raises(invites.InviteError, match="still"):
+        invites.create(tmp_path, "ada")
+    shutil.rmtree(invites.folder(tmp_path, "ada"))
+    assert invites.create(tmp_path, "ada").name == "ada"
+
+
+def test_a_visitor_gets_few_small_helpers(tmp_path: Path) -> None:
+    env = invites.environment(tmp_path, invites.create(tmp_path, "ada"), {})
+    assert int(env["ENZO_HELPERS_MAX"]) <= 2
+    assert int(env["ENZO_HELPER_TOKENS"]) <= 200_000

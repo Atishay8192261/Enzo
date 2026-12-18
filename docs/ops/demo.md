@@ -20,6 +20,23 @@ curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up
 tailscale funnel --bg 8800          # prints the public address, e.g. https://demo.tail1234.ts.net
 ```
 
+Keep visitors' Enzos off the machine's network: web reads refuse private addresses, but a name can point
+somewhere else a moment later. Run the demo as its own user (`sudo useradd -m enzo-demo`, then the install, the
+service and the invites below as that user: `sudo -iu enzo-demo`) and block that user from private and metadata
+addresses (Ubuntu, persisted with `netfilter-persistent`):
+
+```bash
+uid=$(id -u enzo-demo)
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
+  sudo iptables -A OUTPUT -m owner --uid-owner "$uid" -d "$net" -j REJECT
+done
+sudo ip6tables -A OUTPUT -m owner --uid-owner "$uid" -d fc00::/7 -j REJECT
+sudo ip6tables -A OUTPUT -m owner --uid-owner "$uid" -d fe80::/10 -j REJECT
+```
+
+Also: in the Oracle console, require IMDSv2 on the VM ("Instance metadata service: version 2 only"), and in
+Tailscale's access controls tag the machine so it reaches no other device on your tailnet.
+
 Keep the demo running with a systemd user service (`~/.config/systemd/user/enzo-demo.service`):
 
 ```ini
@@ -54,7 +71,15 @@ enzo demo revoke jane-acme      # her link stops working; her Enzo and its data 
 ```
 
 Names are lowercase letters, digits and dashes. The link signs the browser in for 30 days. Her Enzo starts the
-first time she opens it (a few seconds) and keeps her chats until you revoke the invite.
+first time she opens it (a few seconds), stops after 30 minutes away and starts again on her next visit, and keeps
+her chats until you revoke the invite. A revoked name can be invited again once its folders are deleted (within a
+minute).
+
+## Limits
+
+- At most 12 visitors' Enzos run at once (about 400 MB each); the next sees "The demo is busy" until one stops.
+- Per visitor: 16 requests open at once, 32 MB per request, 1 GB of folders (past it they can only read), 2 helpers
+  at a time with 200k tokens each.
 
 ## What a visitor can and can't do
 
@@ -66,6 +91,6 @@ first time she opens it (a few seconds) and keeps her chats until you revoke the
 ## Check it
 
 - `systemctl --user status enzo-demo` · `journalctl --user -u enzo-demo` (`demo.start`, `demo.stop`,
-  `demo.deleted` lines)
+  `demo.deleted`, `demo.port_taken`, `demo.sweep_failed` lines)
 - `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8800/` answers 403 (no invite)
 - A visitor's own log: `~/.local/share/enzo/demo/visitors/NAME/state/`

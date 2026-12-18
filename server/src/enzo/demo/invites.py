@@ -23,6 +23,12 @@ VISITORS = "visitors"
 #: Each visitor's Enzo listens on 127.0.0.1 from here up; only the front door is public.
 FIRST_PORT = 8801
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+#: What a link token looks like (``secrets.token_urlsafe(24)``); anything else matches no invite.
+TOKEN = re.compile(r"[A-Za-z0-9_-]{32}")
+#: A visitor's helpers: fewer at once and fewer tokens each than on a user's own Enzo, so one
+#: visitor cannot spend the demo's model budget for everyone.
+HELPERS_MAX = "2"
+HELPER_TOKENS = "200000"
 #: Kept from the demo machine's environment for every visitor's Enzo: the model keys and what
 #: a process needs to run. Nothing else (no ENZO_* setting, no token) reaches a visitor's Enzo.
 PASSED_ON = (
@@ -60,11 +66,20 @@ def load(root: Path) -> dict[str, Invite]:
     return {i["name"]: Invite(**i) for i in raw}
 
 
+def exists(root: Path) -> bool:
+    """The invites file is there (an empty list included). Without it the front door deletes
+    nothing: a missing file is a mistake, not "every invite was taken away"."""
+    return (root / INVITES).is_file()
+
+
 def find(root: Path, token: str | None) -> Invite | None:
     """The invite whose link carries ``token``."""
-    if not token:
+    if not token or not TOKEN.fullmatch(token):
         return None
-    return next((i for i in load(root).values() if secrets.compare_digest(i.token, token)), None)
+    given = token.encode()
+    return next(
+        (i for i in load(root).values() if secrets.compare_digest(i.token.encode(), given)), None
+    )
 
 
 def _save(root: Path, invites: dict[str, Invite]) -> None:
@@ -86,12 +101,20 @@ def create(root: Path, name: str) -> Invite:
     if name in invites:
         msg = f"{name} is invited already (enzo demo list shows the link)"
         raise InviteError(msg)
+    home = folder(root, name)
+    if home.exists():
+        # A visitor of that name was taken away and their folders are not deleted yet: a new
+        # invite must never open the old visitor's chats, memory or token.
+        msg = (
+            f"{name}'s old folders are still being deleted (the running demo does it within a "
+            "minute). Try again then, or pick another name"
+        )
+        raise InviteError(msg)
     used = {i.port for i in invites.values()}
     port = next(p for p in range(FIRST_PORT, FIRST_PORT + 1000) if p not in used)
     invite = Invite(name, secrets.token_urlsafe(24), port, datetime.now(UTC).isoformat())
     # The record first: the front door deletes visitor folders that have no invite.
     _save(root, {**invites, name: invite})
-    home = folder(root, name)
     config = private_dir(home / "config")
     create_key_file(config)
     mark_finished(config)
@@ -134,4 +157,6 @@ def environment(root: Path, invite: Invite, here: dict[str, str]) -> dict[str, s
         "ENZO_USE_ENV_KEYS": "1",
         "ENZO_NOTIFY": "0",
         "ENZO_DESKTOP": "0",
+        "ENZO_HELPERS_MAX": HELPERS_MAX,
+        "ENZO_HELPER_TOKENS": HELPER_TOKENS,
     }

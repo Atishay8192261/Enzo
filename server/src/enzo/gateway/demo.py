@@ -7,7 +7,6 @@ connect accounts, add connectors, change what Enzo may reach or open things on t
 answer 403 instead.
 """
 
-from collections.abc import Iterable
 from typing import Any
 
 from starlette.responses import JSONResponse
@@ -34,6 +33,8 @@ REFUSED = (
     "/media",
     "/about/open",
     "/persona/open",
+    # A browser sign-in code hands out the visitor's own gateway token: the door signs them in.
+    "/auth",
 )
 
 NOT_IN_DEMO = (
@@ -41,11 +42,10 @@ NOT_IN_DEMO = (
 )
 
 
-def demo_tools(tools: Iterable[Tool[Any, Any]]) -> list[Tool[Any, Any]]:
-    """``tools`` without those a demo Enzo leaves out."""
-    return [
-        t for t in tools if t.toolbox not in TOOLBOXES_LEFT_OUT and t.name not in TOOLS_LEFT_OUT
-    ]
+def kept_in_demo(t: Tool[Any, Any]) -> bool:
+    """A tool a demo Enzo may hold. The registry checks every tool with it, whenever it is
+    registered, so no toolbox added later reaches past the visitor's own folders."""
+    return t.toolbox not in TOOLBOXES_LEFT_OUT and t.name not in TOOLS_LEFT_OUT
 
 
 def refused(method: str, path: str) -> bool:
@@ -53,6 +53,9 @@ def refused(method: str, path: str) -> bool:
     if method not in CHANGES:
         return False
     if path.startswith("/playbooks/") and path.endswith("/open"):
+        return True
+    # The demo answers with the model it was set up with: no visitor picks the most costly one.
+    if path.startswith("/conversations/") and path.rstrip("/").endswith("/brain"):
         return True
     return any(path == p or path.startswith(p + "/") for p in REFUSED)
 

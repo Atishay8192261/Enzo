@@ -294,9 +294,16 @@ class Retainer(Protocol):
 
 class ToolRegistry:
     def __init__(
-        self, tools: Iterable[Tool[Any, Any]] = (), *, retain: Retainer | None = None
+        self,
+        tools: Iterable[Tool[Any, Any]] = (),
+        *,
+        retain: Retainer | None = None,
+        keep: Callable[[Tool[Any, Any]], bool] | None = None,
     ) -> None:
         self._tools: dict[str, Tool[Any, Any]] = {}
+        #: Which tools this registry may ever hold (the hosted demo's, ADR 0103). A tool it
+        #: refuses is dropped wherever it is registered, so a toolbox added later cannot slip in.
+        self._keep = keep
         #: Tools a focused view does not offer, and the toolbox that holds each (ADR 0040).
         self._hidden: dict[str, str | None] = {}
         #: Long results are stored whole and shortened in the context (ADR 0024).
@@ -308,6 +315,8 @@ class ToolRegistry:
             self.register(t)
 
     def register(self, t: Tool[Any, Any]) -> None:
+        if self._keep is not None and not self._keep(t):
+            return
         if t.name in self._tools:
             msg = f"tool {t.name!r} is already registered"
             raise ValueError(msg)
@@ -343,7 +352,7 @@ class ToolRegistry:
         if clash:
             msg = f"{group} tools clash with existing tools: {', '.join(clash)}"
             raise ValueError(msg)
-        staged = ToolRegistry(kept.values())
+        staged = ToolRegistry(kept.values(), keep=self._keep)
         for t in incoming:
             staged.register(t)
         return staged._tools
@@ -351,6 +360,8 @@ class ToolRegistry:
     def swap(self, t: Tool[Any, Any]) -> None:
         """Put ``t`` in place of the tool with its name (the user's playbooks changed, ADR 0050),
         in the same place and toolbox; or add it."""
+        if self._keep is not None and not self._keep(t):
+            return
         old = self._tools.get(t.name)
         t.spec()
         if old is not None:

@@ -57,6 +57,8 @@ async def test_a_demo_enzo_has_no_shell_browser_desktop_code_or_media_tools(
         ("POST", "/phone/test"),
         ("POST", "/about/open"),
         ("POST", "/playbooks/weekly/open"),
+        ("POST", "/auth/web-code"),
+        ("PUT", "/conversations/c_1/brain"),
     ],
 )
 async def test_a_demo_enzo_refuses_changes_outside_the_chat(

@@ -39,23 +39,36 @@ and drive the browser and desktop. Sharing one Enzo between visitors would mix t
    No other variable of the machine reaches it (no `ENZO_*` setting, no token, no cloud credential).
 5. **A demo Enzo keeps to its own folders** (`ENZO_DEMO=1`, `enzo.gateway.demo`): the `browser`, `computer`, `code`
    and `media` toolboxes and `run_command` are not registered, and changes to connections, connectors, logins, note
-   folders, code projects, updates, phone pings, voice notes, media limits and anything that opens a file on the
+   folders, code projects, updates, phone pings, voice notes, media limits, a conversation's model, the web
+   sign-in code (it would hand out the visitor's gateway token) and anything that opens a file on the
    machine answer 403 "Not available in the demo" with the install link. A watch never reads a page on the
    machine or its network, even one the visitor approves (`Sources(local_ok=False)`): the machine is not theirs,
    and its cloud metadata address holds its own secrets. Chat, memory, files in its own workspace,
    documents, reminders, schedules, goals and web search and reading stay.
 6. **Spending is capped at the provider.** The demo key gets a monthly limit in the provider's console (Anthropic
-   workspace or OpenAI project spend limit). Enzo adds no meter of its own for this.
+   workspace or OpenAI project spend limit). Each visitor also runs at most 2 helpers at once with a 200k-token
+   budget each, and their Enzo stops after 30 minutes with no request and no open page (reminders and panels
+   with it), so one visitor cannot spend the month's limit while away.
+7. **One visitor cannot stop the others.** The door runs at most 12 visitors' Enzos at once (more shows "The demo is
+   busy"), starts one per visitor however many requests arrive together, never starts one on a port another
+   program holds, and stops each with its whole process group. A visitor has at most 16 requests open, bodies up to
+   32 MB, and folders up to 1 GB (past it, only reads). The door passes on no `Forwarded` / `X-Forwarded-*` /
+   `X-Real-IP` header: the Enzo behind trusts 127.0.0.1.
+8. **Invites stay apart.** A link token must have the exact shape of one (anything else matches nothing). A name is
+   invited again only after its old folders are deleted. An invite link opened while the browser already holds
+   another invite asks first (a POST from the demo's own page), so a page on another site cannot switch a visitor
+   into an invite it controls. A missing `invites.json` stops nobody's Enzo and deletes nothing.
 
 ## Left out
 
 - Sign-in with Google or GitHub in the demo: Google's unverified app shows a warning and expires grants after 7 days,
   and a visitor's mail has no place on Atishay's machine.
-- Stopping idle visitors' Enzos, and a nightly reset: for a few visitors (about 400 MB of memory each) on a 12 GB
-  free VM it is not needed; revoke resets one.
+- A nightly reset: revoke resets one visitor.
 - A sandbox stronger than separate processes and folders under one user account. The tools that could reach outside
   a visitor's folders are gone (decision 5) and web reads already refuse private addresses; containers would be the
-  next step if the demo ever grows past a few invites.
+  next step if the demo ever grows past a few invites. Until then the machine's own firewall keeps visitors'
+  Enzos off its private network and the cloud's metadata address (docs/ops/demo.md), since a web read checks an
+  address before the page's server answers and DNS can change in between.
 
 ## How to verify
 

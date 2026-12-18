@@ -8,6 +8,7 @@ import pytest
 
 from enzo.brain import ToolCall
 from enzo.documents.tools import document_tools
+from enzo.tools.files import FileToolError
 from enzo.tools.registry import Tool, ToolRegistry
 from tests.documents.samples import docx, pdf
 
@@ -106,3 +107,26 @@ async def test_a_sheet_must_be_csv_and_its_rows_fit_its_columns(tmp_path: Path) 
     assert wide.status == "failed"
     assert "row 2 has more cells" in wide.result.content
     assert not (tmp_path / "a.csv").exists()
+
+
+async def test_in_the_hosted_demo_nothing_outside_the_enzo_folder_is_read(
+    tmp_path: Path,
+) -> None:
+    """A visitor approves their own reads (ADR 0103): another visitor's folders, or the demo
+    machine's, are not theirs to approve."""
+    folder = tmp_path / "Enzo"
+    (folder / "Documents").mkdir(parents=True)
+    (folder / "Documents" / "mine.pdf").write_bytes(pdf(["Mine"]))
+    elsewhere = tmp_path / "grace" / "notes.docx"
+    elsewhere.parent.mkdir()
+    elsewhere.write_bytes(docx())
+    read = {t.name: t for t in document_tools(folder, None, outside_ok=False)}["read_document"]
+    assert read.prepare is not None
+    for path in (str(elsewhere), str(tmp_path / "missing.pdf"), "~/notes.docx"):
+        with pytest.raises(FileToolError, match="only documents in the Enzo folder"):
+            await read.prepare(read.params(path=path))
+        outcome = await ToolRegistry([read]).execute(call("read_document", path=path))
+        assert outcome.status == "failed"
+        assert "The rent" not in outcome.result.content
+    assert not (await read.prepare(read.params(path=str(folder / "Documents/mine.pdf")))).ask
+    assert not (await read.prepare(read.params(path="Documents/mine.pdf"))).ask
