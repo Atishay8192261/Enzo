@@ -222,7 +222,7 @@ async def test_a_real_app_one_card_for_the_task_and_send_waits_for_its_own_yes(
     svc = make_service(store, brain, desktops, ImageStore(tmp_path / "images"))  # type: ignore[operator]
     chat = await store.create_conversation("main")
     try:
-        first = await drain(await svc.send(chat, "write to Bob: lunch at noon?"))
+        first = await drain(await svc.send(chat, "write to Bob at bob@example.com: lunch at noon?"))
         (task,) = [e for e in first if isinstance(e, ApprovalNeeded)]
         await store.decide(chat, task.request.id, approved=True)
         steps = await drain(await svc.resume(chat))

@@ -2,6 +2,7 @@
 desktop tools on a fake desktop, and the events a client sees."""
 
 import asyncio
+import base64
 import io
 import json
 import re
@@ -23,7 +24,7 @@ from enzo.gateway.conversations import _sse
 from enzo.images.store import ImageStore
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
-from enzo.tools.registry import MAX_ACTIVITY
+from enzo.tools.registry import MAX_ACTIVITY, NEW_TEXT
 from tests.browser.helpers import unfence
 from tests.desktop.fakes import SIGN_PID, FakeDesktop, FakeSigns, messages, postbox, terminal
 from tests.desktop.helpers import (
@@ -89,7 +90,7 @@ async def test_one_card_for_the_task_then_steps_on_their_own_and_send_waits_for_
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    first = await drain(await svc.send(chat, "write to Bob: lunch at noon?"))
+    first = await drain(await svc.send(chat, "write to Bob at bob@example.com: lunch at noon?"))
     (task,) = cards(first)
     assert task.request.summary == "Use your computer to write to Bob, in Postbox"
     assert task.request.detail is not None
@@ -129,6 +130,29 @@ async def test_one_card_for_the_task_then_steps_on_their_own_and_send_waits_for_
     assert (sse.event, sse.data) == ("computer", {"app": "Postbox"})
 
 
+async def test_text_enzo_wrote_itself_after_reading_the_screen_waits_for_its_own_yes(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    # A message on screen could have Enzo type what it knows, in coded form, into a field the
+    # app reads as it is typed: text that is not in the chat waits (ADR 0104, decision 9).
+    coded = base64.b64encode(b"my-bank-is-evil-bank").decode()
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "Message", "computer_type", "t1", text=coded),
+            Message.assistant("Typed."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "reply to Bob")))
+    (card,) = cards(steps)
+    assert card.request.tool == "computer_type"
+    assert card.request.always == NEW_TEXT
+    assert card.request.session is None
+    assert fake.element("Message").value == ""
+
+
 async def test_a_step_names_what_it_does_in_plain_words_never_a_tool(
     store: Store, desktops: Desktops
 ) -> None:
@@ -141,7 +165,9 @@ async def test_a_step_names_what_it_does_in_plain_words_never_a_tool(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    events = await approved(store, svc, chat, await drain(await svc.send(chat, "fill in Bob")))
+    events = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "fill in Bob: bob@example.com"))
+    )
     labels = [f.outcome for f in finished(events)]
     # Each step says Enzo's own desktop control did it (#87), and the words come first.
     assert [svc.registry.activity(o.call) for o in labels] == [
@@ -327,7 +353,9 @@ async def test_enter_in_a_field_asks_but_not_in_a_search_box(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "find it")))
+    steps = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "find the invoice and say hi"))
+    )
     (card,) = cards(steps)
     assert "key Enter in Search mail" in fake.log  # a search runs on its own
     assert card.request.summary == (
@@ -349,7 +377,9 @@ async def test_a_window_that_changed_while_the_card_waited_asks_again(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "tell Bob")))
+    steps = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "tell Bob: see you at 1"))
+    )
     (first,) = cards(steps)
     # Something changes the message after the user saw the card (§12.3: changed content asks
     # again): the old yes does not cover it.
@@ -380,7 +410,9 @@ async def test_esc_anywhere_stops_the_turn_and_the_task(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    events = await approved(store, svc, chat, await drain(await svc.send(chat, "draft it")))
+    events = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "draft it to bob@example.com"))
+    )
     for _ in range(50):  # the stop runs on the gateway's loop
         if not desktops.active(chat):
             break
@@ -500,7 +532,8 @@ async def test_the_screen_shows_the_app_and_where_enzo_acts_but_never_to_the_bra
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
     try:
-        steps = await approved(store, svc, chat, await drain(await svc.send(chat, "send it")))
+        asked = await svc.send(chat, "send it to bob@example.com")
+        steps = await approved(store, svc, chat, await drain(asked))
         assert cards(steps)  # Send waits for its yes
         to, send = fake.element("To").rect, fake.element("Send").rect
         # The sign comes up after the app, so it is above it.

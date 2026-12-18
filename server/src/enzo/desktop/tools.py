@@ -475,6 +475,9 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         untrusted_output=True,
         activity=_typing,
         prepare=prepare_type,
+        # After outside content (any screen Enzo read), text Enzo wrote itself asks: the app or a
+        # page in it can read it as it is typed (ADR 0104, decision 9).
+        typed=lambda a: a.text,
         # What is typed may go to others (a message, a form): a private detail the field does
         # not ask for asks first (§12.5, ADR 0029). The card's words never spell out a secret.
         summary=lambda a: plain_words(
