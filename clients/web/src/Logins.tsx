@@ -1,5 +1,5 @@
-import { type LoginsClient, MIN_PASSPHRASE, reasonOf } from "@enzo/chat";
-import type { LoginVault } from "@enzo/sdk";
+import { LOGIN_METHODS, type LoginsClient, loginLine, MIN_PASSPHRASE, reasonOf } from "@enzo/chat";
+import type { LoginMethod, LoginVault } from "@enzo/sdk";
 import { type FormEvent, useEffect, useState } from "react";
 
 /**
@@ -14,6 +14,8 @@ export function Logins({ client }: { client: LoginsClient }) {
   const [site, setSite] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [method, setMethod] = useState<LoginMethod>("password");
+  const withPassword = method === "password";
 
   useEffect(() => {
     let live = true;
@@ -48,7 +50,8 @@ export function Logins({ client }: { client: LoginsClient }) {
     setPassword("");
     setError(null);
     try {
-      await client.loginAdd(typedSite, typedName, typedPassword);
+      // Only a password login keeps a password; the others sign in with the site's own button.
+      await client.loginAdd(typedSite, typedName, withPassword ? typedPassword : "", method);
       setSite("");
       setUsername("");
       setVault(await client.logins());
@@ -108,21 +111,50 @@ export function Logins({ client }: { client: LoginsClient }) {
                 onChange={(e) => setSite(e.target.value)}
               />
             </label>
+            <fieldset className="login-method">
+              <legend>Signs in with</legend>
+              {(Object.keys(LOGIN_METHODS) as LoginMethod[]).map((m) => (
+                <label key={m} className={m === method ? "on" : undefined}>
+                  <input
+                    type="radio"
+                    name="login-method"
+                    value={m}
+                    checked={m === method}
+                    onChange={() => {
+                      setMethod(m);
+                      if (m !== "password") setPassword("");
+                    }}
+                  />
+                  {LOGIN_METHODS[m]}
+                </label>
+              ))}
+            </fieldset>
             <label>
-              Username or email
+              {withPassword ? "Username or email" : `${LOGIN_METHODS[method]} account email`}
               <input value={username} onChange={(e) => setUsername(e.target.value)} />
             </label>
-            <label>
-              Password
-              <input
-                type="password"
-                autoComplete="off"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
+            {withPassword ? (
+              <label>
+                Password
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+            ) : (
+              <p className="muted">
+                {method === "email_code"
+                  ? "No password is kept. Enzo asks the site to email a code, and asks you before it signs in."
+                  : `No password is kept. Enzo uses the site's "Sign in with ${LOGIN_METHODS[method]}" button, and asks you first.`}
+              </p>
+            )}
             <span className="quiet-actions">
-              <button type="submit" disabled={!site.trim() || !username.trim() || !password}>
+              <button
+                type="submit"
+                disabled={!site.trim() || !username.trim() || (withPassword && !password)}
+              >
                 Save login
               </button>
             </span>
@@ -133,7 +165,7 @@ export function Logins({ client }: { client: LoginsClient }) {
         <ul aria-label="Saved logins">
           {vault.logins.map((l) => (
             <li key={l.id}>
-              {l.username} on {l.site}{" "}
+              {loginLine(l)}{" "}
               <button
                 type="button"
                 className="ghost"

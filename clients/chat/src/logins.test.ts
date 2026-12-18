@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loginsWords } from "./logins.ts";
+import { loginLine, loginsWords } from "./logins.ts";
 
 describe("the login vault in words (ADR 0093)", () => {
   it("says what to do before it exists, while locked, and lists logins by number", () => {
@@ -15,5 +15,17 @@ describe("the login vault in words (ADR 0093)", () => {
     expect(locked).toContain("1. ada on https://example.com");
     expect(locked).toContain("2. bob on https://bank.example");
     expect(loginsWords({ set_up: true, unlocked: true, logins: [] })).toContain("No saved logins");
+  });
+
+  it("says how a login signs in when it isn't a password (gap 11)", () => {
+    const at = { id: "a", site: "https://figma.com", username: "ada@gmail.com" };
+    expect(loginLine(at)).toBe("ada@gmail.com on https://figma.com");
+    expect(loginLine({ ...at, method: "password" })).toBe("ada@gmail.com on https://figma.com");
+    expect(loginLine({ ...at, method: "google" })).toBe(
+      "ada@gmail.com on https://figma.com (Google)",
+    );
+    expect(loginLine({ ...at, method: "email_code" })).toBe(
+      "ada@gmail.com on https://figma.com (Emailed code)",
+    );
   });
 });
