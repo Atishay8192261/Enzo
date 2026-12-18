@@ -43,6 +43,14 @@ def _place(url: "URL") -> str:
     return f"{url.host}:{url.port or 5432}" if url.host else "the local Postgres socket"
 
 
+def _unanswered(e: BaseException) -> bool:
+    if isinstance(e, ConnectionError | socket.gaierror | TimeoutError):
+        return True
+    # A name with more than one address (localhost: ::1 and 127.0.0.1) fails as one plain
+    # OSError that lists each refusal.
+    return type(e) is OSError and str(e).startswith("Multiple exceptions:")
+
+
 def _words(e: BaseException, u: "URL") -> str | None:
     import asyncpg  # noqa: PLC0415 - the CLI imports this module: keep its start light
 
@@ -59,7 +67,7 @@ def _words(e: BaseException, u: "URL") -> str | None:
         )
     if isinstance(e, asyncpg.PostgresError) and 'extension "vector"' in str(e):
         return _no_vector(u)
-    if isinstance(e, ConnectionRefusedError | socket.gaierror | TimeoutError):
+    if _unanswered(e):
         return f"Nothing answers at {place}. Is Postgres running there? Check {OWN}."
     return None
 
