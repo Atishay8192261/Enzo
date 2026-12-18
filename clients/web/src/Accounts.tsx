@@ -72,6 +72,8 @@ export function Accounts({
 }) {
   const [rows, setRows] = useState<ProviderConnection[] | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  /** The account the notice is about: it shows in that account's card, where the user clicked. */
+  const [noticeFor, setNoticeFor] = useState<string | null>(null);
   /** The account whose Disconnect or Sign out was pressed: it asks first. */
   const [leaving, setLeaving] = useState<string | null>(null);
   /** Why the list of accounts could not be read: said, never an endless "Loading". */
@@ -208,6 +210,7 @@ export function Accounts({
 
   const run = async (provider: string, action: () => Promise<Notice>) => {
     setBusy(provider);
+    setNoticeFor(provider);
     try {
       setNotice(await action());
       onChange?.();
@@ -219,6 +222,36 @@ export function Accounts({
     }
   };
 
+  const noticeLine = notice && (
+    <p role={notice.error ? "alert" : "status"}>
+      {notice.text}
+      {notice.code && (
+        <>
+          {" "}
+          <code className="device-code">{notice.code}</code>
+        </>
+      )}
+      {notice.link && (
+        <>
+          {" "}
+          <a href={notice.link.href} target="_blank" rel="noopener noreferrer">
+            {notice.link.label}
+          </a>
+        </>
+      )}
+      {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
+      {notice.cancel && (
+        <>
+          {" "}
+          <button type="button" onClick={notice.cancel}>
+            Cancel
+          </button>
+        </>
+      )}
+    </p>
+  );
+  const inCard = rows?.some((r) => r.provider === noticeFor) ?? false;
+
   return (
     <section className="accounts" aria-label="Accounts">
       <h2>Your accounts</h2>
@@ -226,34 +259,7 @@ export function Accounts({
         Enzo runs on your own model accounts: sign in with ChatGPT, or paste an API key. Keys are
         checked, then kept in your computer's vault.
       </p>
-      {notice && (
-        <p role={notice.error ? "alert" : "status"}>
-          {notice.text}
-          {notice.code && (
-            <>
-              {" "}
-              <code className="device-code">{notice.code}</code>
-            </>
-          )}
-          {notice.link && (
-            <>
-              {" "}
-              <a href={notice.link.href} target="_blank" rel="noopener noreferrer">
-                {notice.link.label}
-              </a>
-            </>
-          )}
-          {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
-          {notice.cancel && (
-            <>
-              {" "}
-              <button type="button" onClick={notice.cancel}>
-                Cancel
-              </button>
-            </>
-          )}
-        </p>
-      )}
+      {!inCard && noticeLine}
       {unread && <p role="alert">Couldn't load your accounts: {unread}</p>}
       {rows === null ? (
         !unread && <p role="status">Loading accounts…</p>
@@ -378,6 +384,7 @@ export function Accounts({
                   />
                 </>
               )}
+              {inCard && noticeFor === c.provider && noticeLine}
             </li>
           ))}
         </ul>
