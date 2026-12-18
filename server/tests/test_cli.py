@@ -95,46 +95,80 @@ def test_connect_with_nothing_deployed_says_so_before_fetching_the_terminal_app(
 
 
 @pytest.fixture
-def uv_tool(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Enzo installed as a uv tool, with uv itself faked."""
-    runs: list[list[str]] = []
+def uv_tool(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
+    """Enzo installed as a uv tool, PyPI's newest 9.9.9, the install itself faked."""
+    runs: list[tuple[str, bool]] = []
     monkeypatch.setattr("enzo.updates.shutil.which", lambda _name: "/home/u/.local/bin/uv")
     monkeypatch.setattr("enzo.updates.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
+    monkeypatch.setattr("enzo.rosetta.under_rosetta", lambda: False)
+    monkeypatch.setattr("enzo.updates.newest_release", lambda _http: "9.9.9")
 
-    def call(argv: list[str]) -> int:
-        runs.append(argv)
-        return 0
+    def upgrade(version: str, *, move_to_arm64: bool = False) -> updates.Upgraded:
+        runs.append((version, move_to_arm64))
+        return updates.Upgraded(ok=True, version=version, output="")
 
-    monkeypatch.setattr("enzo.cli.subprocess.call", call)
+    monkeypatch.setattr("enzo.updates.upgrade", upgrade)
     return runs
 
 
 def test_update_when_already_the_latest_says_so(
-    uv_tool: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    uv_tool: list[tuple[str, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """#56: uv said "Nothing to upgrade", then Enzo said "Updated."."""
-    monkeypatch.setattr("enzo.cli.installed_version", lambda: __version__)
+    monkeypatch.setattr("enzo.updates.newest_release", lambda _http: __version__)
     assert cli.main(["update"]) == 0
-    assert uv_tool == [["/home/u/.local/bin/uv", "tool", "upgrade", "enzo-agent"]]
+    assert uv_tool == []
     assert capsys.readouterr().out == f"Enzo {__version__} is already the latest.\n"
 
 
-def test_update_names_the_new_version(
-    uv_tool: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_update_installs_the_newest_release_checked_by_hash(
+    uv_tool: list[tuple[str, bool]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("enzo.cli.installed_version", lambda: "9.9.9")
     assert cli.main(["update"]) == 0
-    assert capsys.readouterr().out.startswith(f"Updated Enzo {__version__} → 9.9.9. ")
+    assert uv_tool == [("9.9.9", False)]
+    out = capsys.readouterr().out
+    assert "Downloading Enzo 9.9.9 and checking every file against the SHA-256 it pins" in out
+    assert f"Updated Enzo {__version__} → 9.9.9. " in out
+
+
+def test_under_rosetta_update_moves_to_a_native_python(
+    uv_tool: list[tuple[str, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("enzo.rosetta.under_rosetta", lambda: True)
+    monkeypatch.setattr("enzo.updates.newest_release", lambda _http: __version__)
+    assert cli.main(["update"]) == 0
+    assert uv_tool == [(__version__, True)]
+    assert f"Enzo {__version__} now runs on your Mac's own Python." in capsys.readouterr().out
 
 
 def test_a_failed_update_claims_nothing(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    uv_tool: list[tuple[str, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("enzo.updates.shutil.which", lambda _name: "/home/u/.local/bin/uv")
-    monkeypatch.setattr("enzo.updates.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
-    monkeypatch.setattr("enzo.cli.subprocess.call", lambda _argv: 2)
+    monkeypatch.setattr(
+        "enzo.updates.upgrade",
+        lambda _v, **_: updates.Upgraded(ok=False, version=__version__, output="Hash mismatch"),
+    )
     assert cli.main(["update"]) == 2
-    assert capsys.readouterr().out == ""
+    said = capsys.readouterr()
+    assert "Updated" not in said.out
+    assert "Hash mismatch" in said.err
+
+
+def test_update_without_pypi_says_so(
+    uv_tool: list[tuple[str, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("enzo.updates.newest_release", lambda _http: None)
+    assert cli.main(["update"]) == 1
+    assert uv_tool == []
+    assert "could not ask PyPI" in capsys.readouterr().out
 
 
 def test_the_version_on_disk_is_read_fresh() -> None:

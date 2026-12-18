@@ -48,7 +48,7 @@ from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, shown, state_dir
 from enzo.store.reach import DatabaseUnreachableError
-from enzo.updates import INSTALL, installed_version
+from enzo.updates import INSTALL
 
 if TYPE_CHECKING:
     from enzo.backup import Folders
@@ -803,18 +803,32 @@ def doctor() -> int:
 
 
 def update() -> int:
-    argv = updates.upgrade_argv()
-    if argv is None:
+    if updates.upgrade_argv() is None:
         print(f"Update by running the install command again:\n  {INSTALL}")
         return 0
-    if rosetta.under_rosetta():
-        print("Moving Enzo to a native Apple Silicon Python (search by meaning needs it)…")
-    code = subprocess.call(argv)  # noqa: S603 - uv itself
-    if code != 0:
-        return code
-    now = installed_version()
-    if now == __version__:
+    with httpx2.Client() as http:
+        newest = updates.newest_release(http)
+    if newest is None:
+        print("Enzo could not ask PyPI for the newest release. Check your connection, try again.")
+        return 1
+    moving = rosetta.under_rosetta()
+    if not moving and not updates.newer(newest):
         print(f"Enzo {__version__} is already the latest.")
+        return 0
+    if moving:
+        print("Moving Enzo to a native Apple Silicon Python (search by meaning needs it)…")
+    print(f"Downloading Enzo {newest} and checking every file against the SHA-256 it pins…")
+    done = updates.upgrade(newest, move_to_arm64=moving)
+    if not done.ok:
+        print(done.output, file=sys.stderr)
+        return 2
+    now = done.version
+    if now == __version__:
+        print(
+            f"Enzo {now} now runs on your Mac's own Python."
+            if moving
+            else f"Enzo {__version__} is already the latest."
+        )
     else:
         print(
             f"Updated Enzo {__version__} → {now}. The next `enzo` fetches the matching terminal "
