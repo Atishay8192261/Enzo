@@ -11,8 +11,10 @@ import {
   STEP_MARK,
   sourcesByService,
   stepNote,
+  USED_HINT,
   uncheckedWords,
   usedLines,
+  usedNumbered,
   usedWords,
   userText,
 } from "@enzo/chat";
@@ -317,9 +319,10 @@ function UsedLines({ used, listed }: { used: Used; listed: boolean }) {
       <text fg={COLOR.dim}>{usedWords(used)}</text>
       {listed ? (
         <text fg={COLOR.dim}>
-          {usedLines(used)
-            .map((line) => `  ${line}`)
-            .join("\n")}
+          {[
+            ...usedLines(used, true).map((line) => `  ${line}`),
+            ...(usedNumbered(used) ? [`  ${USED_HINT}`] : []),
+          ].join("\n")}
         </text>
       ) : null}
     </box>

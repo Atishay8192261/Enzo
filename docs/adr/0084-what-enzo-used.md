@@ -34,8 +34,13 @@ correct a wrong one or trust a right one.
 6. **Temporary chats do recall** the user's memories and past chats (ADR 0065, "reading still works"), so they show what
    they used, and the rows go with the chat when it is deleted.
 
+7. **Acting on a memory from the list** (2026-12-18). `used` also carries `memory_numbers`, each memory's number beside
+   its words (null beside a forgotten one; an older server leaves it out). The terminal lists a standing memory as
+   "#7 Likes oolong" and, when any number shows, ends the list with "Forget one with /forget <number>, or tell Enzo
+   what changed." (`usedLines(used, true)`, `USED_HINT` in `@enzo/chat`). The web list is unchanged.
+
 ## Not built
 
-- Opening a memory from the list to edit or forget it (use `/memory` or Memory.md).
+- Opening a memory from the web list to edit or forget it (use the Memory panel or tell Enzo).
 - Which part of a past chat was used, or why a memory ranked as it did.
 - Showing what recall found but the budget cut.

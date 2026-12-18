@@ -15,10 +15,25 @@ export function usedWords(used: Used | undefined): string | null {
   return parts.length > 0 ? `Used ${parts.join(", ")}` : null;
 }
 
-/** What opening that line lists: each memory's words, then each past chat's title. */
-export function usedLines(used: Used): string[] {
+/** Under a numbered list: how to act on one of them, where commands are typed. */
+export const USED_HINT = "Forget one with /forget <number>, or tell Enzo what changed.";
+
+/**
+ * What opening that line lists: each memory's words, then each past chat's title. `numbered`
+ * puts a standing memory's number first ("#7 Likes oolong"), for an app with `/forget`.
+ */
+export function usedLines(used: Used, numbered = false): string[] {
+  const numbers = used.memory_numbers ?? [];
   return [
-    ...used.memories.map((m) => m ?? FORGOTTEN_MEMORY),
+    ...used.memories.map((m, i) => {
+      const n = numbered && m !== null ? numbers[i] : null;
+      return n ? `#${n} ${m}` : (m ?? FORGOTTEN_MEMORY);
+    }),
     ...used.chats.map((c) => c ?? UNTITLED_CHAT),
   ];
+}
+
+/** Whether a numbered list would show any number to act on. */
+export function usedNumbered(used: Used): boolean {
+  return used.memories.some((m, i) => m !== null && Boolean(used.memory_numbers?.[i]));
 }
