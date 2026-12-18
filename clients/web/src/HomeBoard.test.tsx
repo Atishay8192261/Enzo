@@ -63,6 +63,7 @@ function fake(home: Home, more: Partial<HomeBoardClient> = {}): HomeBoardClient 
     showPanel: vi.fn(async () => {}),
     refreshPanel: vi.fn(async () => ({}) as Panel),
     movePanel: vi.fn(async () => ({}) as Panel),
+    saveHomeLayout: vi.fn(async () => {}),
     deletePanel: vi.fn(async () => {}),
     keepInLibrary: vi.fn(),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
@@ -815,11 +816,17 @@ describe("Panels (ADR 0101 #4)", () => {
 
   it("the ••• menu calls the gateway: Refresh, Edit, Move, Remove (asks first)", async () => {
     const onOpenChat = vi.fn();
-    const client = fake(
-      homeOf({
-        panels: [user("1", "Packages", { blocks: ALL_BLOCKS.slice(0, 1) }), user("2", "Weather")],
+    let home = homeOf({
+      panels: [user("1", "Packages", { blocks: ALL_BLOCKS.slice(0, 1) }), user("2", "Weather")],
+    });
+    // The gateway keeps the order it is given, as the real one does.
+    const client = fake(home, {
+      home: vi.fn(async () => home),
+      saveHomeLayout: vi.fn(async (order: string[]) => {
+        const byKey = new Map(home.panels.map((p) => [p.key, p]));
+        home = { ...home, panels: order.flatMap((k) => byKey.get(k) ?? []) };
       }),
-    );
+    });
     board(client, { onOpenChat });
     const open = async (title: string) => {
       const button = await screen.findByRole("button", { name: `More for ${title}` });
@@ -838,10 +845,16 @@ describe("Panels (ADR 0101 #4)", () => {
       true,
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Move down" }));
-    await waitFor(() => expect(client.movePanel).toHaveBeenCalledWith(1, "down"));
+    await waitFor(() => expect(client.saveHomeLayout).toHaveBeenLastCalledWith(["2", "1"], []));
+    // Packages is now second, so it can go back up; Weather is first, so it cannot.
     await open("Weather");
+    expect((screen.getByRole("menuitem", { name: "Move up" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await open("Packages");
     fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
-    await waitFor(() => expect(client.movePanel).toHaveBeenCalledWith(2, "up"));
+    await waitFor(() => expect(client.saveHomeLayout).toHaveBeenLastCalledWith(["1", "2"], []));
     // Remove asks inline; keeping it removes nothing.
     await open("Weather");
     fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
@@ -861,6 +874,42 @@ describe("Panels (ADR 0101 #4)", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.queryByRole("menuitem", { name: "Refresh" })).toBeNull();
     expect(document.activeElement).toBe(button);
+  });
+
+  it("Arrange lets the user move, resize, hide and add back widgets", async () => {
+    const client = fake(
+      homeOf({
+        panels: [
+          panelOf("goals", "Goals"),
+          panelOf("saved", "Saved"),
+          user("3", "Packages"),
+          panelOf("ideas", "Ideas", { hidden: true }),
+        ],
+      }),
+    );
+    board(client);
+    // Outside Arrange, no grips: the widgets work as usual.
+    await screen.findByRole("region", { name: "Goals" });
+    expect(screen.queryByRole("button", { name: "Move Goals" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Arrange" }));
+    // The arrow keys move a widget one place; hidden ones keep their place at the end.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Move Goals" }), { key: "ArrowRight" });
+    await waitFor(() =>
+      expect(client.saveHomeLayout).toHaveBeenLastCalledWith(["saved", "goals", "3", "ideas"], []),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Make Packages wide" }));
+    await waitFor(() =>
+      expect(client.saveHomeLayout).toHaveBeenLastCalledWith(
+        ["saved", "goals", "3", "ideas"],
+        ["3"],
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hide Saved" }));
+    await waitFor(() => expect(client.hidePanel).toHaveBeenCalledWith("saved"));
+    fireEvent.click(screen.getByRole("button", { name: "+ Ideas" }));
+    await waitFor(() => expect(client.showPanel).toHaveBeenCalledWith("ideas"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("button", { name: "Move Goals" })).toBeNull();
   });
 
   it("built-in panels are hidden, not removed, and can be shown again", async () => {
