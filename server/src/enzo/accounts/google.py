@@ -355,7 +355,10 @@ class GoogleSignIn:
             expires_at=self._now() + timedelta(seconds=int(tokens["expires_in"])),
         )
         label = email or "your Google account"
-        self._store.connect(PROVIDER, credential, label=label, scopes=sorted(services))
+        # Under the renewal lock: a renewal in flight would otherwise store the old account's
+        # token over this sign-in, or end it, when its answer comes back.
+        async with self._renewing:
+            self._store.connect(PROVIDER, credential, label=label, scopes=sorted(services))
         self._on_change()
         asked = set(ACCESS[attempt.access]) & SERVICE_SCOPES
         note = ""
@@ -433,7 +436,9 @@ class GoogleSignIn:
             log.warning("google id token rejected", extra={"reason": type(exc).__name__})
             msg = "Could not read who signed in to Google, so nothing was connected."
             raise SignInError(msg) from exc
-        if not secrets.compare_digest(str(claims.get("nonce", "")), attempt.nonce):
+        if not secrets.compare_digest(
+            str(claims.get("nonce", "")).encode(), attempt.nonce.encode()
+        ):
             msg = "The Google sign-in did not match this attempt, so nothing was connected."
             raise SignInError(msg)
         if not isinstance(claims.get("sub"), str) or not claims["sub"]:
@@ -444,7 +449,7 @@ class GoogleSignIn:
     def _pending_for(self, state: str) -> Attempt | None:
         self._forget_stale()
         for attempt in self._attempts.values():
-            if attempt.state and secrets.compare_digest(attempt.state, state):
+            if attempt.state and secrets.compare_digest(attempt.state.encode(), state.encode()):
                 attempt.state = ""  # single use, from the first moment: a replay finds nothing
                 return attempt
         return None

@@ -115,6 +115,8 @@ async def test_a_wrong_or_repeated_state_connects_nothing(store: Store, tmp_path
         assert wrong.status_code == 400
         assert "unknown or expired" in wrong.text
         assert (await c.get("/auth/mcp/callback")).status_code == 400  # no state at all
+        odd = await c.get("/auth/mcp/callback", params={"state": "\u00e9t\u00e9", "code": "x"})
+        assert odd.status_code == 400  # not ASCII: refused, not a server error
         status = (await c.get(f"/connectors/sign-in/{started['login_id']}")).json()
         assert status["status"] == "pending"
         refused = await c.post("/connectors", json={**body(url), "login_id": started["login_id"]})
