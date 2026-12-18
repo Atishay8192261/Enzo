@@ -25,7 +25,15 @@ from dataclasses import dataclass
 
 from enzo.brain.config import BrainsConfig, VisionConfig
 from enzo.brain.errors import BrainError
-from enzo.brain.models import Message, NativePart, TextPart, ToolCall, ToolResult, ToolSpec
+from enzo.brain.models import (
+    Message,
+    NativePart,
+    TextPart,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+    offered_to,
+)
 from enzo.brain.provider import BrainProvider
 from enzo.images.sizing import image_tokens
 
@@ -59,6 +67,8 @@ def estimate_tokens(
     """
     total = 0
     for spec in tools:
+        if spec.loaded is False:  # deferred: not in the prompt until a result loads it
+            continue
         total += TOOL_OVERHEAD + text_tokens(spec.model_dump_json(), chars_per_token)
     for message in messages:
         total += MESSAGE_OVERHEAD + text_tokens(_wire_text(message), chars_per_token)
@@ -134,7 +144,9 @@ class TokenCounter:
             sent = messages
             if attach is not None and any(m.images for m in messages):
                 sent = await attach(messages)
-            exact = await counter.count_tokens(sent, tools=tools)
+            exact = await counter.count_tokens(
+                sent, tools=offered_to(counter.capabilities.tool_search, tools)
+            )
         except BrainError as exc:  # the count failed: the estimate still errs on the high side
             log.warning(
                 "context.count failed",

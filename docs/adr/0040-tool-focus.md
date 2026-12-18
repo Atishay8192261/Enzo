@@ -54,9 +54,16 @@ OpenAI's tool-search guide (read 2026-11-30):
    a step is offered all of its tools directly and never loads.
 6. **Evals** (suite v3): the fingerprint covers the toolboxes; the scripted agent loads what a
    step needs from the catalog, as a model must. A real-model run measures that too.
-7. **Later:** map toolboxes onto provider tool search where a brain supports it (OpenAI
-   client-executed `tool_search` with namespaces, Anthropic `defer_loading`), which removes the
-   one cache re-write per load. Needs a live check on the laptop first.
+7. **Provider tool search, Claude (built, off by default).** With `tool_search = true` on a
+   Claude brain in `brains.toml`, every toolbox tool is also sent, with `defer_loading: true`,
+   sorted by name after the core tools: one tool list whatever the chat loaded. A successful
+   `load_tools` result is sent as `tool_reference` blocks for the tools it loaded (custom
+   client-side search, platform docs read 2026-12-18), so the API puts their definitions in
+   place there and the cached prefix is never re-written. The gate is unchanged: a deferred tool
+   whose toolbox is not loaded is still refused. Any other brain, a fallback included, gets the
+   same list as before, and a deferred tool is not counted in the prompt until loaded. Off until
+   checked live with a real key (none here). **Later:** OpenAI client-executed `tool_search`
+   with namespaces.
 
 ## People (ADR 0036 follow-ups)
 

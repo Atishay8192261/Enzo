@@ -48,10 +48,12 @@ class ScriptedBrain:
         *,
         provider: str = "fake",
         model: str = "scripted-1",
+        tool_search: bool = False,
     ) -> None:
         self._script = deque(script)
         self._provider = provider
         self._model = model
+        self._tool_search = tool_search
         self.calls: list[RecordedCall] = []
 
     @property
@@ -70,6 +72,7 @@ class ScriptedBrain:
             streaming=True,
             token_counting="estimate",  # noqa: S106 - a capability label, not a secret
             embeddings=True,
+            tool_search=self._tool_search,
         )
 
     async def chat(

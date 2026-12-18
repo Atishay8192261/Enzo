@@ -9,6 +9,9 @@ names of its tools, so the brain knows what exists without paying for every sche
   What a chat loaded stays loaded (read back from its own history: the ``load_tools`` results it
   still holds), in load order, so the cached prefix holds turn after turn. A summary of older
   turns (spec §5.2) rebuilds the prompt anyway; loads it summarized away are dropped then.
+- With tool search (Claude, ADR 0040 #7): every toolbox tool is also sent, deferred, and a load
+  result refers to the tools it loads. The tool list then never changes, so nothing cached is
+  rewritten when a toolbox loads. Other brains get exactly the list above.
 - Safe: a tool that was not offered never runs. A call to one is refused with the exact call to
   make first, like any unknown tool. Approvals and checks are unchanged: a loaded tool is the
   same tool.
@@ -21,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.brain.models import Message, ToolResult
+from enzo.brain.models import Message, ToolResult, ToolSpec
 from enzo.tools.registry import Tool, ToolRegistry, tool
 
 LOAD_TOOLS = "load_tools"
@@ -177,3 +180,47 @@ def focused(registry: ToolRegistry, loaded: Sequence[str]) -> ToolRegistry:
     chosen = [b for b in dict.fromkeys(loaded) if b in boxes]
     offered += [t for b in chosen for t in tools if t.toolbox == b]
     return registry.offering(offered)
+
+
+def offered_specs(
+    registry: ToolRegistry, view: ToolRegistry, *, vision: bool = True
+) -> list[ToolSpec]:
+    """The specs sent with a focused turn: ``view``'s tools (a loaded toolbox's marked loaded),
+    then every toolbox tool ``view`` holds back, marked not loaded, for a brain with tool search
+    (any other brain is never sent those: :func:`enzo.brain.models.offered_to`)."""
+    boxed = {t.name for t in registry.all() if t.toolbox is not None}
+    specs = [
+        s.model_copy(update={"loaded": True}) if s.name in boxed else s
+        for s in view.specs(vision=vision)
+    ]
+    shown = {s.name for s in specs}
+    held = [n for names in registry.toolboxes().values() for n in names if n not in shown]
+    return specs + [
+        s.model_copy(update={"loaded": False}) for s in registry.specs(held, vision=vision)
+    ]
+
+
+def with_references(messages: Sequence[Message]) -> list[Message]:
+    """``messages`` with each successful ``load_tools`` result naming the tools it loaded, so a
+    brain with tool search is sent them as references (never stored: set just before a call)."""
+    out: list[Message] = []
+    for message in messages:
+        parts = tuple(
+            p.model_copy(update={"references": tuple(_tools(p.content))})
+            if isinstance(p, ToolResult) and p.name == LOAD_TOOLS and not p.is_error
+            else p
+            for p in message.parts
+        )
+        out.append(
+            message.model_copy(update={"parts": parts}) if parts != message.parts else message
+        )
+    return out
+
+
+def _tools(content: str) -> list[str]:
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        return []
+    names = data.get("tools") if isinstance(data, dict) else None
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []

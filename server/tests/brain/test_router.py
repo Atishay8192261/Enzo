@@ -540,3 +540,17 @@ async def test_a_reply_without_text_has_no_first_token(caplog: pytest.LogCapture
     assert routed.attempts[0].first_token_ms is None
     (line,) = [x for x in caplog.records if x.msg == "brain.call"]
     assert "ttft_ms" not in line.__dict__
+
+
+async def test_a_brain_without_tool_search_is_never_sent_a_tool_not_loaded() -> None:
+    """ADR 0040 #7: deferred toolbox tools go only to a brain that can search them, even when
+    the call falls back from one that can to one that cannot."""
+    core = ToolSpec(name="step", description="d", parameters={"type": "object"})
+    deferred = core.model_copy(update={"name": "boom", "loaded": False})
+    searching = ScriptedBrain([err(RateLimitError)], tool_search=True)
+    backup = ok("from backup")
+    r = router({"m-main": searching, "m-backup": backup})
+    tools = [core, deferred]
+    await r.chat("hard", [Message.user("x")], tools=tools, max_output_tokens=10)
+    assert [s.name for s in searching.calls[0].tools] == ["step", "boom"]
+    assert [s.name for s in backup.calls[0].tools] == ["step"]

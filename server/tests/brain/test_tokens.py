@@ -1,10 +1,22 @@
 """Counting tokens for budgets: local first, learned from usage, exact only near a limit."""
 
 import time
+from collections.abc import Sequence
+
+import pytest
 
 from enzo.brain.config import load_config
 from enzo.brain.errors import RateLimitError
-from enzo.brain.models import Message, NativePart, TextPart, ToolCall, ToolResult, ToolSpec
+from enzo.brain.fake import ScriptedBrain
+from enzo.brain.models import (
+    Capabilities,
+    Message,
+    NativePart,
+    TextPart,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+)
 from enzo.brain.provider import BrainProvider
 from enzo.brain.tokens import (
     MESSAGE_OVERHEAD,
@@ -127,3 +139,44 @@ def test_usage_reports_scale_the_estimate_up_never_down() -> None:
     assert counter.estimate("gpt-sol", words, []) == plain  # back to the plain estimate, no lower
     counter.learn("gpt-sol", words, [], reported=0)  # no usage reported: nothing learned
     assert counter.estimate("gpt-sol", words, []) == plain
+
+
+def test_a_deferred_tool_is_not_counted_until_a_result_loads_it() -> None:
+    """Tool search (ADR 0040 #7): a tool sent deferred is not in the prompt."""
+    deferred = SPEC.model_copy(update={"loaded": False})
+    loaded = SPEC.model_copy(update={"loaded": True})
+    bare = estimate_tokens([], chars_per_token=4.0)
+    assert estimate_tokens([], [deferred], chars_per_token=4.0) == bare
+    assert estimate_tokens([], [loaded], chars_per_token=4.0) > bare
+
+
+class _ExactCounter(ScriptedBrain):
+    """Counts exactly and records the tools it was asked to count."""
+
+    def __init__(self, *, tool_search: bool) -> None:
+        super().__init__([], tool_search=tool_search)
+        self.counted_tools: list[list[str]] = []
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return super().capabilities.model_copy(update={"token_counting": "exact"})
+
+    async def count_tokens(
+        self, messages: Sequence[Message], *, tools: Sequence[ToolSpec] = ()
+    ) -> int:
+        self.counted_tools.append([t.name for t in tools])
+        return 1
+
+
+@pytest.mark.parametrize(("search", "counted"), [(True, ["a", "b"]), (False, ["a"])])
+async def test_an_exact_count_holds_a_deferred_tool_only_for_a_brain_that_searches(
+    *, search: bool, counted: list[str]
+) -> None:
+    deferred = SPEC.model_copy(update={"name": "b", "loaded": False})
+    brain = _ExactCounter(tool_search=search)
+    tools = [SPEC.model_copy(update={"name": "a"}), deferred]
+    words = [Message.user("w" * 1_000)]
+    await TokenCounter(load_config()).count(
+        "claude-sonnet", words, tools, limit=10, provider=lambda: brain
+    )
+    assert brain.counted_tools == [counted]

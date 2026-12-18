@@ -33,6 +33,7 @@ from enzo.brain.models import (
     TextPart,
     ToolCall,
     ToolChoice,
+    ToolResult,
     ToolSpec,
     Usage,
     cacheable,
@@ -62,6 +63,7 @@ class AnthropicBrain:
         effort: Effort | None = None,
         forced_tool_choice: bool = False,
         prompt_caching: bool = True,
+        tool_search: bool = False,
     ) -> None:
         # The SDK retries 429/5xx twice by default. Enzo never retries around a failure; the router
         # decides on one recorded fallback instead (spec §1.3.4, §8.3).
@@ -70,6 +72,7 @@ class AnthropicBrain:
         self._effort = effort
         self._forced_tool_choice = forced_tool_choice
         self._prompt_caching = prompt_caching
+        self._tool_search = tool_search
 
     @property
     def provider(self) -> str:
@@ -87,6 +90,7 @@ class AnthropicBrain:
             streaming=True,
             token_counting="exact",  # noqa: S106 - a capability label, not a secret
             embeddings=False,
+            tool_search=self._tool_search,
         )
 
     async def chat(
@@ -131,12 +135,13 @@ class AnthropicBrain:
     async def count_tokens(
         self, messages: Sequence[Message], *, tools: Sequence[ToolSpec] = ()
     ) -> int:
-        system, wire_messages = to_wire_messages(messages)
+        wire_tools = to_wire_tools(tools, tool_search=self._tool_search)
+        system, wire_messages = to_wire_messages(messages, referable=_deferred(wire_tools))
         kwargs: dict[str, Any] = {"model": self._model, "messages": wire_messages}
         if system:
             kwargs["system"] = system
-        if tools:
-            kwargs["tools"] = [to_wire_tool(t) for t in tools]
+        if wire_tools:
+            kwargs["tools"] = wire_tools
         with mapped_errors(self._model):
             result = await self._client.messages.count_tokens(**kwargs)
         return result.input_tokens
@@ -153,7 +158,8 @@ class AnthropicBrain:
         max_output_tokens: int,
     ) -> dict[str, Any]:
         """Canonical request → Messages API parameters. Pure, so it is tested without a network."""
-        system, wire_messages = to_wire_messages(messages)
+        wire_tools = to_wire_tools(tools, tool_search=self._tool_search)
+        system, wire_messages = to_wire_messages(messages, referable=_deferred(wire_tools))
         request: dict[str, Any] = {
             "model": self._model,
             "max_tokens": max_output_tokens,
@@ -161,8 +167,8 @@ class AnthropicBrain:
         }
         if system:
             request["system"] = system
-        if tools:
-            request["tools"] = [to_wire_tool(t) for t in tools]
+        if wire_tools:
+            request["tools"] = wire_tools
         if wire_choice := self._wire_tool_choice(tool_choice, has_tools=bool(tools)):
             request["tool_choice"] = wire_choice
         if self._effort:
@@ -187,8 +193,11 @@ class AnthropicBrain:
         return None  # "auto" is the API default
 
 
-def to_wire_messages(messages: Sequence[Message]) -> tuple[str, list[dict[str, Any]]]:
-    """Leading system messages become the top-level ``system``; later ones stay in place."""
+def to_wire_messages(
+    messages: Sequence[Message], *, referable: frozenset[str] = frozenset()
+) -> tuple[str, list[dict[str, Any]]]:
+    """Leading system messages become the top-level ``system``; later ones stay in place.
+    A result that loads tools among the deferred ``referable`` ones refers to them instead."""
     system: list[str] = []
     wire: list[dict[str, Any]] = []
     for message in messages:
@@ -211,20 +220,26 @@ def to_wire_messages(messages: Sequence[Message]) -> tuple[str, list[dict[str, A
                         {
                             "type": "tool_result",
                             "tool_use_id": r.call_id,
-                            # A result that shows an image (a screenshot) is a list of blocks.
-                            "content": (
-                                [{"type": "text", "text": r.content}, *map(_image_block, r.images)]
-                                if r.images
-                                else r.content
-                            ),
+                            "content": _result_content(r, referable),
                             "is_error": r.is_error,
                         }
                         for r in message.parts
-                        if r.type == "tool_result"
+                        if isinstance(r, ToolResult)
                     ],
                 }
             )
     return "\n\n".join(system), wire
+
+
+def _result_content(result: ToolResult, referable: frozenset[str]) -> str | list[dict[str, Any]]:
+    # Tool search: a result that loads deferred tools holds only references to them; the API
+    # puts their definitions in place there, so the tool list itself never changes.
+    names = [n for n in result.references if n in referable]
+    if names:
+        return [{"type": "tool_reference", "tool_name": n} for n in names]
+    if result.images:  # a result that shows an image (a screenshot) is a list of blocks
+        return [{"type": "text", "text": result.content}, *map(_image_block, result.images)]
+    return result.content
 
 
 def _user_blocks(message: Message) -> list[dict[str, Any]]:
@@ -276,6 +291,23 @@ def _input(call: ToolCall) -> dict[str, Any]:
 
 def to_wire_tool(spec: ToolSpec) -> dict[str, Any]:
     return {"name": spec.name, "description": spec.description, "input_schema": spec.parameters}
+
+
+def to_wire_tools(specs: Sequence[ToolSpec], *, tool_search: bool) -> list[dict[str, Any]]:
+    """The tools, in order. With tool search, every toolbox tool (loaded or not) is deferred and
+    sorted by name after the core ones: the same list whatever the chat has loaded, so a load
+    never rewrites the cached prefix (ADR 0040 #7). At least one tool must stay not deferred."""
+    core = [t for t in specs if t.loaded is None]
+    if not tool_search or not core:
+        return [to_wire_tool(t) for t in specs if t.loaded is not False]
+    boxed = sorted((t for t in specs if t.loaded is not None), key=lambda t: t.name)
+    return [to_wire_tool(t) for t in core] + [
+        {**to_wire_tool(t), "defer_loading": True} for t in boxed
+    ]
+
+
+def _deferred(wire_tools: Sequence[dict[str, Any]]) -> frozenset[str]:
+    return frozenset(t["name"] for t in wire_tools if t.get("defer_loading"))
 
 
 def from_wire(message: WireMessage, latency_ms: float) -> BrainResponse:
