@@ -88,6 +88,7 @@ from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
 from enzo.gateway.quiet import quiet_routes
+from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
 from enzo.gateway.updates import update_routes
@@ -217,6 +218,8 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
     if cfg.demo:
         # One visitor's Enzo in the hosted demo (ADR 0103): sees paths with /api stripped.
         app.add_middleware(DemoLimits)
+    # Sign-in links reach the browser on a command line any local user can read (M11).
+    app.add_middleware(SameUserSignIns)
     # The web app calls /api/…: in development Vite strips the prefix, here the gateway does.
     app.add_middleware(StripApiPrefix)
     if service is not None:

@@ -61,6 +61,15 @@ always-on machine's SSH forward.
      opens what the web app can do, but it ends on its own and can be ended, and the token stays with Enzo's
      programs.
 
+8. **Sign-in links answer only the user's own programs** (security review M11, 2026-12-18). Opening a link puts it on
+   a command line (`xdg-open URL`, then the browser's), and on Linux every user can read command lines. So another
+   user could copy the one-time web code, or a Google/ChatGPT/connector sign-in link, and use it first: sign their
+   own browser in, or finish a sign-in with their own account so Enzo reads their mail as the user's. Now, on Linux,
+   a request to `/auth/…` (or `/api/auth/…`) that comes over loopback must come from a TCP socket owned by the user
+   the gateway runs as, or by root; the kernel names each socket's owner in `/proc/net/tcp` (`gateway/same_user.py`,
+   `SameUserSignIns`). Others get 403. Requests from other computers, and other systems, are unchanged. A proxy run
+   as another user (not root) in front of the gateway can no longer reach the sign-in pages.
+
 ## Limits
 
 A program running as the same user can still read `gateway-token`, like it can read the user's other files. The token
