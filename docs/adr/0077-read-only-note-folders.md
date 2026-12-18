@@ -2,7 +2,7 @@
 
 **Spec** — §6.3 and §12.4. Research brief EZ-18. See [Khoj’s notes search](https://docs.khoj.dev/features/search/).
 
-Ask Enzo about decisions and preferences in Markdown or text files you already keep. Grant a specific folder with `enzo notes add FOLDER`. Run `enzo notes` to list the grants and `enzo notes remove ID` to revoke one. A grant applies on the machine running Enzo.
+Ask Enzo about decisions and preferences in Markdown or text files you already keep. Grant a specific folder with `enzo notes add FOLDER`. Run `enzo notes` (or `enzo notes list`) to list the grants with their numbers, and `enzo notes remove` with a number or the folder to revoke one. A grant applies on the machine running Enzo.
 
 The existing local search index ranks chunks by meaning and by words. A note can be searched when asked for and is excluded from automatic recall. Results carry the file path and one-based line number and are presented as untrusted source text. If the selected chat model runs outside the machine, it receives the matching excerpts when Enzo uses them to answer.
 
