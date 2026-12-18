@@ -5,6 +5,8 @@ import asyncio
 import errno
 import json
 import os
+import shutil
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -96,6 +98,28 @@ async def test_nothing_it_started_keeps_running_after_it_ends(root: Path) -> Non
     assert (out.exit_code, out.output, out.timed_out) == (0, "done\n", False)
     await asyncio.sleep(2.5)
     assert not (root / "late").exists()
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or shutil.which("setsid") is None,
+    reason="leftovers are found through /proc on Linux",
+)
+async def test_a_program_that_left_the_group_is_stopped_too(root: Path) -> None:
+    out = await sh.run("setsid sh -c 'sleep 2; touch late' & sleep 0.3; echo done", root, 30)
+    assert (out.exit_code, out.output) == (0, "done\n")
+    await asyncio.sleep(2.5)
+    assert not (root / "late").exists()
+
+
+def test_leftovers_are_found_by_their_mark_only(tmp_path: Path) -> None:
+    for pid, environ in (("101", b"PATH=/bin\0ENZO_RUN=abc\0"), ("102", b"ENZO_RUN=abcd\0")):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "environ").write_bytes(environ)
+    (tmp_path / "self").mkdir()
+    if sys.platform.startswith("linux"):
+        assert sh.strays("abc", tmp_path) == [101]
+    else:
+        assert sh.strays("abc", tmp_path) == []
 
 
 async def test_stopping_the_turn_stops_the_command(root: Path) -> None:

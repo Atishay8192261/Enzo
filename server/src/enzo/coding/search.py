@@ -11,8 +11,11 @@ import json
 import os
 import re
 import shutil
+import signal
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from enzo.coding.git import SAFE, env
 
 MAX_FILE_BYTES = 2_000_000
 MAX_LINE_CHARS = 300
@@ -40,13 +43,14 @@ async def _run(*args: str, cwd: Path) -> tuple[int, str, str]:
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=env(),  # plain settings only: never Enzo's keys or tokens
         start_new_session=True,
     )
     try:
         out, err = await proc.communicate()
     except BaseException:
         with contextlib.suppress(ProcessLookupError):
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)
         raise
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
@@ -78,8 +82,7 @@ async def listed(root: Path, folder: Path, *, rg: str | None) -> list[str]:
     elif (root / ".git").exists():
         code, out, _err = await _run(
             "git",
-            "-c",
-            "core.fsmonitor=false",
+            *SAFE,
             "ls-files",
             "-z",
             "--cached",

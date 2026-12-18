@@ -7,6 +7,8 @@ command can do anything the user can, so there is no list of "safe" ones. Then i
 - with only plain settings from the gateway's environment (``PATH``, ``HOME``, language): never
   Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given;
 - in its own process group, stopped whole when it runs too long or the user stops the turn;
+  on Linux, a program that left the group (``setsid``, a double fork) is found by a mark in
+  its environment and stopped too, unless it cleared its environment;
 - with its output capped, and fenced as outside data (§12.4): a command's output that says
   "ignore your instructions" is only text.
 
@@ -20,8 +22,10 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import signal
+import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -50,6 +54,8 @@ PASSED_ENV = (
 )
 #: The most output kept (stdout and stderr together, as the user would see them in a terminal).
 MAX_OUTPUT_CHARS = 200_000
+#: The setting each command (and what it starts) carries, so leftovers can be found and stopped.
+RUN_MARK = "ENZO_RUN"
 MAX_COMMAND_CHARS = 4_000
 DEFAULT_COMMAND_TIMEOUT_S = 60
 MAX_COMMAND_TIMEOUT_S = 600
@@ -345,6 +351,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
+    mark = secrets.token_hex(8)  # in every program the command starts, unless it clears it
     transport, protocol = await loop.subprocess_exec(
         lambda: _ProcessProtocol(exited, limit=65536, loop=loop),
         "/bin/sh",
@@ -354,7 +361,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        env=_env(),
+        env=_env() | {RUN_MARK: mark},
         start_new_session=True,
     )
     proc = asyncio.subprocess.Process(transport, protocol, loop)
@@ -379,13 +386,13 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     except TimeoutError:
         timed_out = True
     except BaseException:
-        _stop(proc)  # the turn was stopped: nothing it started keeps running
+        _stop(proc, mark)  # the turn was stopped: nothing it started keeps running
         reader.cancel()
         with contextlib.suppress(Exception):
             await asyncio.shield(proc.wait())
         raise
     # Whatever it left running in the background stops with it.
-    _stop(proc)
+    _stop(proc, mark)
     try:
         async with asyncio.timeout(5):  # a program that left the group could hold the output
             await proc.wait()
@@ -407,9 +414,31 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     )
 
 
-def _stop(proc: asyncio.subprocess.Process) -> None:
+def _stop(proc: asyncio.subprocess.Process, mark: str) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
+    for pid in strays(mark):  # what left the group (setsid, a double fork) stops too
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def strays(mark: str, proc_dir: Path = Path("/proc")) -> list[int]:
+    """Processes still carrying a command's mark in their environment (Linux only: elsewhere
+    the process group is all there is). Only the user's own processes can be read."""
+    if not sys.platform.startswith("linux") or not proc_dir.is_dir():
+        return []
+    wanted = f"{RUN_MARK}={mark}".encode()
+    found = []
+    for entry in proc_dir.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            environ = (entry / "environ").read_bytes()
+        except OSError:  # gone already, or another user's
+            continue
+        if wanted in environ.split(b"\0"):
+            found.append(int(entry.name))
+    return found
 
 
 def _env() -> dict[str, str]:
