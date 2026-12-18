@@ -102,3 +102,6 @@ When no saved login fits, `browser_ask_sign_in(password_ref, username_ref?, user
   and does not press Enter. The page it returns has the password and the username (4+ characters) taken out.
 - Nothing is written to disk, the vault, the chat, logs or the brain's context. A restart or a 2-minute wait drops
   the details, and the step tells the brain to ask again.
+- The terminal app answers such a card the same way: `y` opens a two-line prompt (the username, starting as the hint,
+  then the password as dots only, held in a ref and handed over once on Enter). `Esc` sends nothing and leaves the
+  card open; `n` declines. A bare `y` is never sent as a plain yes, and the app's own keys wait while it is open.
