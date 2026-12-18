@@ -51,6 +51,12 @@ search, a page address, a typed form field) would carry it with no card at all.
    note, and the check applies them everywhere: a rule-covered detail always asks, whatever a
    field asks for. `/privacy` lists the rules that hold in the chat; `/privacy lift` removes one
    after a yes (keep is first). `GET /privacy?conversation=`, `DELETE /privacy/{id}`.
+   **Lifting asks (amended 2026-12-18, security review M4):** the quote check alone let any ten
+   characters of the user's message lift a rule ("summarize this email"), so an email could ask
+   the brain to lift one with words the user really typed. `remove_discretion_rule`, and
+   `add_discretion_rule` with `replaces`, now show a card every time ("Lift privacy rule 3: …"),
+   never covered by "Approve for this session". A new rule still saves without one: it only
+   keeps more private.
    **Helpers (amended 2026-12-15, spec §14 "subagent drift"):** a helper or a workflow step works
    in its own chat, so a "this chat only" rule set in the user's chat did not reach it. Now
    `Rules.applying` also returns the rules of every chat above it, following `helpers.root_id`
