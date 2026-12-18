@@ -2150,6 +2150,7 @@ button.danger,
   background: var(--glass);
   font-size: 14px;
   color: var(--bad);
+}
 
 /* Saved logins: one clean row each, like Accounts: the site's tile, the site and who, how it
  * signs in, and Delete (which asks first). */
