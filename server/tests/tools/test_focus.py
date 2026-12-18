@@ -228,6 +228,7 @@ async def test_a_brain_with_tool_search_is_sent_every_toolbox_tool_and_the_loads
     _, outcome = await run(brain, boxed())
     marks = [(s.name, s.loaded) for s in brain.calls[0].tools]
     assert marks == [("step", None), (LOAD_TOOLS, None), ("boom", False), ("send_email", False)]
+    assert [s.name for s in brain.calls[0].tools if s.loads] == [LOAD_TOOLS]
     assert [(s.name, s.loaded) for s in brain.calls[2].tools] == [
         ("step", None),
         (LOAD_TOOLS, None),

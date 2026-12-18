@@ -688,3 +688,138 @@ def test_images_go_as_data_urls_in_user_messages_and_function_outputs() -> None:
         brain(streaming(response([]))).build_request(
             [Message(role="user", parts=(TextPart(text="x"), pic))], [], "auto", 100
         )
+
+
+LOAD = ToolSpec.from_model("load_tools", "Load more tools", SearchWeb).model_copy(
+    update={"loads": True}
+)
+MAIL = SPEC.model_copy(update={"name": "send_email", "loaded": True})
+ZIP = SPEC.model_copy(update={"name": "zip_files", "loaded": False})
+SEARCH_CALL = {
+    "id": "ts_1",
+    "type": "tool_search_call",
+    "execution": "client",
+    "call_id": "call_ts",
+    "status": "completed",
+    "arguments": {"toolboxes": ["mail"]},
+}
+
+
+def _loading_turn(*, is_error: bool = False) -> list[Message]:
+    call = ToolCall(id="call_ts", name="load_tools", arguments_json='{"toolboxes": ["mail"]}')
+    result = ToolResult(
+        call_id="call_ts",
+        name="load_tools",
+        content="No toolbox called x." if is_error else '{"loaded": ["mail"]}',
+        is_error=is_error,
+        references=("send_email",),
+    )
+    return [Message.user("mail Sam"), Message.assistant(tool_calls=(call,)), Message.tool(result)]
+
+
+def test_with_tool_search_load_tools_is_a_client_tool_search_and_the_list_never_changes() -> None:
+    """ADR 0040 #7: toolbox tools come only in tool search outputs, so the tools sent are the
+    same before and after a load and the cache holds."""
+    b = brain(streaming(response([])), tool_search=True)
+    before = b.build_request([Message.user("x")], [SPEC, LOAD, ZIP], "auto", 10)["tools"]
+    after = b.build_request(_loading_turn(), [SPEC, LOAD, MAIL, ZIP], "auto", 10)["tools"]
+    assert before == after
+    assert [t["type"] for t in before] == ["function", "tool_search"]
+    assert before[1] == {
+        "type": "tool_search",
+        "execution": "client",
+        "description": "Load more tools",
+        "parameters": LOAD.parameters,
+    }
+    assert b.capabilities.tool_search
+
+
+def test_a_load_goes_back_as_a_search_call_and_its_output_holds_the_loaded_tools() -> None:
+    b = brain(streaming(response([])), tool_search=True)
+    items = b.build_request(_loading_turn(), [SPEC, LOAD, MAIL, ZIP], "auto", 10)["input"]
+    assert items[1] == {
+        "type": "tool_search_call",
+        "execution": "client",
+        "call_id": "call_ts",
+        "status": "completed",
+        "arguments": {"toolboxes": ["mail"]},
+    }
+    assert items[2] == {
+        "type": "tool_search_output",
+        "execution": "client",
+        "call_id": "call_ts",
+        "status": "completed",
+        "tools": [
+            {
+                "type": "function",
+                "name": "send_email",
+                "description": "Search the web",
+                "parameters": SPEC.parameters,
+                "strict": False,
+            }
+        ],
+    }
+
+
+def test_a_failed_load_loads_nothing_and_says_why() -> None:
+    """Even a failed result that names tools hands none over."""
+    b = brain(streaming(response([])), tool_search=True)
+    turn = _loading_turn(is_error=True)
+    items = b.build_request(turn, [SPEC, LOAD, MAIL, ZIP], "auto", 10)["input"]
+    assert (items[2]["type"], items[2]["tools"]) == ("tool_search_output", [])
+    assert items[3] == {"role": "developer", "content": "load_tools failed: No toolbox called x."}
+
+
+def test_a_load_made_as_a_function_call_is_answered_as_one() -> None:
+    """A chat from before tool search was on replays its function call: same kind of answer."""
+    b = brain(streaming(response([])), tool_search=True)
+    native = NativePart(
+        provider="openai",
+        payload={"output": [{**CALL, "call_id": "call_ts", "name": "load_tools"}]},
+    )
+    turn = _loading_turn()
+    replayed = Message(role="assistant", parts=(native, *turn[1].parts))
+    items = b.build_request([turn[0], replayed, turn[2]], [SPEC, LOAD], "auto", 10)["input"]
+    assert items[1]["type"] == "function_call"
+    assert items[2]["type"] == "function_call_output"
+
+
+async def test_a_search_call_from_the_model_becomes_a_load_tools_call() -> None:
+    final = response([SEARCH_CALL])
+    events = [
+        e
+        async for e in brain(streaming(final), tool_search=True).stream(
+            [Message.user("mail Sam")], tools=[SPEC, LOAD], max_output_tokens=100
+        )
+    ]
+    done = events[-1]
+    assert isinstance(done, StreamDone)
+    assert done.response.tool_calls == (
+        ToolCall(id="call_ts", name="load_tools", arguments_json='{"toolboxes": ["mail"]}'),
+    )
+
+
+def test_without_tool_search_toolbox_tools_are_functions_and_none_is_held_back() -> None:
+    b = brain(streaming(response([])))
+    request = b.build_request(_loading_turn(), [SPEC, LOAD, MAIL, ZIP], "auto", 10)
+    assert [t["name"] for t in request["tools"]] == ["search_web", "load_tools", "send_email"]
+    assert request["input"][1]["type"] == "function_call"
+    assert request["input"][2]["type"] == "function_call_output"
+    assert not b.capabilities.tool_search
+
+
+def test_the_plan_route_never_uses_tool_search() -> None:
+    assert not brain(streaming(response([])), tool_search=True, plan=True).capabilities.tool_search
+
+
+async def test_count_tokens_sends_the_same_tools_and_items_as_the_call() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"object": "response.input_tokens", "input_tokens": 9})
+
+    await brain(handler, tool_search=True).count_tokens(_loading_turn(), tools=[SPEC, LOAD, MAIL])
+    body = json.loads(seen[0].content)
+    assert [t["type"] for t in body["tools"]] == ["function", "tool_search"]
+    assert body["input"][2]["type"] == "tool_search_output"

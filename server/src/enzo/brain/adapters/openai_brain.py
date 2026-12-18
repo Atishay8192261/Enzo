@@ -4,6 +4,7 @@ Stateless by design: ``store=False``, Enzo owns the history and replays every ou
 encrypted reasoning, in its original order (OpenAI's guidance for tool loops with reasoning models).
 """
 
+import json
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
@@ -47,6 +48,7 @@ from enzo.brain.models import (
     TextPart,
     ToolCall,
     ToolChoice,
+    ToolResult,
     ToolSpec,
     Usage,
     cacheable,
@@ -97,6 +99,7 @@ class OpenAIBrain:
         provider: str = PROVIDER,
         plan: bool = False,
         cache_off: bool = False,
+        tool_search: bool = False,
     ) -> None:
         # The SDK retries 429/5xx by default; Enzo never retries around a failure (ADR 0002).
         self._client = (client or openai.AsyncOpenAI()).with_options(max_retries=0)
@@ -109,6 +112,9 @@ class OpenAIBrain:
         self._plan = plan
         #: It can skip the prompt cache for one request (GPT-5.6 and later; ADR 0080 #9).
         self._cache_off = cache_off
+        #: Toolboxes load through a client-run ``tool_search`` (GPT-5.4 and later; ADR 0040 #7).
+        #: Not on the plan route, whose tools sit in one namespace.
+        self._tool_search = tool_search and not plan
 
     @property
     def billing(self) -> Literal["usage", "plan"]:
@@ -131,6 +137,7 @@ class OpenAIBrain:
             streaming=True,
             token_counting="exact" if self._exact_count else "estimate",
             embeddings=self._embedding_model is not None,
+            tool_search=self._tool_search,
         )
 
     @property
@@ -205,7 +212,7 @@ class OpenAIBrain:
             msg = f"response failed ({detail})"
             raise ProviderServerError(msg, provider=self._provider, model=self._model)
         latency_ms = (time.perf_counter() - started) * 1000
-        response = from_wire(final, latency_ms, self._provider)
+        response = from_wire(final, latency_ms, self._provider, search=self._search(tools))
         if self._plan:
             response = response.model_copy(update={"billing": "plan"})
         yield StreamDone(response=response)
@@ -217,10 +224,12 @@ class OpenAIBrain:
             return estimate_tokens(messages, tools)
         kwargs: dict[str, Any] = {
             "model": self._model,
-            "input": to_wire_input(messages, self._provider),
+            "input": to_wire_input(
+                messages, self._provider, search=self._search(tools), tools=tools
+            ),
         }
         if tools:
-            kwargs["tools"] = [to_wire_tool(t) for t in tools]
+            kwargs["tools"] = self._wire_tools(tools)
         with mapped_errors(self._provider, self._model):
             result = await self._client.responses.input_tokens.count(**kwargs)
         return result.input_tokens
@@ -249,13 +258,15 @@ class OpenAIBrain:
                 messages,
                 self._provider,
                 namespace=NAMESPACE if self._plan else None,
+                search=self._search(tools),
+                tools=tools,
             ),
             "store": False,
         }
         if not self._plan:  # the plan route rejects max_output_tokens (SIWC preview limits)
             request["max_output_tokens"] = max_output_tokens
         if tools:
-            wire_tools = [to_wire_tool(t) for t in tools]
+            wire_tools = self._wire_tools(tools)
             request["tools"] = (
                 [
                     {
@@ -282,15 +293,43 @@ class OpenAIBrain:
             request["prompt_cache_options"] = {"mode": "explicit"}
         return request
 
+    def _search(self, tools: Sequence[ToolSpec]) -> str | None:
+        """The tool sent as the client-run ``tool_search`` (``load_tools``), with tool search."""
+        return next((t.name for t in tools if t.loads), None) if self._tool_search else None
+
+    def _wire_tools(self, tools: Sequence[ToolSpec]) -> list[dict[str, Any]]:
+        """With tool search: the core tools, and the loading tool as a client-run
+        ``tool_search``. Toolbox tools come only in its outputs, so this list never changes
+        when a toolbox loads (ADR 0040 #7). Otherwise every tool loaded or core, as functions."""
+        if self._search(tools) is None:
+            return [to_wire_tool(t) for t in tools if t.loaded is not False]
+        return [_search_tool(t) if t.loads else to_wire_tool(t) for t in tools if t.loaded is None]
+
+
+def _search_tool(spec: ToolSpec) -> dict[str, Any]:
+    return {
+        "type": "tool_search",
+        "execution": "client",
+        "description": spec.description,
+        "parameters": spec.parameters,
+    }
+
 
 def to_wire_input(
     messages: Sequence[Message],
     provider: str,
     *,
     namespace: str | None = None,
+    search: str | None = None,
+    tools: Sequence[ToolSpec] = (),
 ) -> list[dict[str, Any]]:
-    """``namespace``: the tool namespace calls belong to, when tools are grouped in one."""
+    """``namespace``: the tool namespace calls belong to, when tools are grouped in one.
+    ``search``: the tool sent as a client-run ``tool_search``; its results go back as
+    ``tool_search_output`` with the definitions of the ``tools`` they loaded."""
     items: list[dict[str, Any]] = []
+    #: Calls made as a tool search (replayed or rendered): their results answer in kind.
+    searched: set[str] = set()
+    defined = {t.name: t for t in tools}
     for message in messages:
         if message.role == "system":
             # Developer messages keep their position, so mid-conversation instructions append
@@ -305,10 +344,15 @@ def to_wire_input(
                     content.append(_image_item(p))
             items.append({"role": "user", "content": content})
         elif message.role == "assistant":
-            items.extend(_assistant_items(message, provider, namespace))
+            out = _assistant_items(message, provider, namespace, search)
+            searched.update(str(i["call_id"]) for i in out if i.get("type") == "tool_search_call")
+            items.extend(out)
         else:
             for r in message.parts:
-                if r.type != "tool_result":
+                if not isinstance(r, ToolResult):
+                    continue
+                if r.call_id in searched:
+                    items.extend(_search_output(r, defined))
                     continue
                 # The Responses API has no error flag on outputs, so say it in the text.
                 text = f"Error: {r.content}" if r.is_error else r.content
@@ -326,6 +370,24 @@ def to_wire_input(
     return items
 
 
+def _search_output(result: ToolResult, defined: dict[str, ToolSpec]) -> list[dict[str, Any]]:
+    """A tool search's answer: the definitions of the tools it loaded, which the model can call
+    from then on. A failed load loads none, and says why in a developer note after it."""
+    loaded = [] if result.is_error else [defined[n] for n in result.references if n in defined]
+    items: list[dict[str, Any]] = [
+        {
+            "type": "tool_search_output",
+            "execution": "client",
+            "call_id": result.call_id,
+            "status": "completed",
+            "tools": [to_wire_tool(t) for t in loaded],
+        }
+    ]
+    if result.is_error:
+        items.append({"role": "developer", "content": f"load_tools failed: {result.content}"})
+    return items
+
+
 def _image_item(image: ImagePart) -> dict[str, Any]:
     if image.data is None:  # the router fills in each brain's copy just before the call
         msg = f"image {image.id} was not attached before the call"
@@ -340,7 +402,7 @@ def _image_item(image: ImagePart) -> dict[str, Any]:
 
 
 def _assistant_items(
-    message: Message, provider: str, namespace: str | None
+    message: Message, provider: str, namespace: str | None, search: str | None = None
 ) -> list[dict[str, Any]]:
     native = message.native(provider)
     if native is not None:
@@ -352,6 +414,16 @@ def _assistant_items(
         if isinstance(part, TextPart) and part.text:
             items.append(
                 {"role": "assistant", "content": [{"type": "output_text", "text": part.text}]}
+            )
+        elif isinstance(part, ToolCall) and part.name == search:
+            items.append(
+                {
+                    "type": "tool_search_call",
+                    "execution": "client",
+                    "call_id": part.id,
+                    "status": "completed",
+                    "arguments": _arguments(part.arguments_json),
+                }
             )
         elif isinstance(part, ToolCall):
             call = {
@@ -376,7 +448,21 @@ def to_wire_tool(spec: ToolSpec) -> dict[str, Any]:
     }
 
 
-def from_wire(response: WireResponse, latency_ms: float, provider: str = PROVIDER) -> BrainResponse:
+def _arguments(arguments_json: str) -> object:
+    try:
+        return json.loads(arguments_json)
+    except json.JSONDecodeError:
+        return {"invalid_arguments_json": arguments_json}
+
+
+def from_wire(
+    response: WireResponse,
+    latency_ms: float,
+    provider: str = PROVIDER,
+    *,
+    search: str | None = None,
+) -> BrainResponse:
+    """``search``: the tool a client-run ``tool_search`` call is, so the loop runs it."""
     raw = [item.to_dict(mode="json") for item in response.output]
     parts: list[Part] = [NativePart(provider=provider, payload={"output": raw})]
     refused = False
@@ -390,6 +476,14 @@ def from_wire(response: WireResponse, latency_ms: float, provider: str = PROVIDE
                     parts.append(TextPart(text=content.refusal))
         elif item.type == "function_call":
             parts.append(ToolCall(id=item.call_id, name=item.name, arguments_json=item.arguments))
+        elif (
+            item.type == "tool_search_call"
+            and item.execution == "client"
+            and search is not None
+            and item.call_id is not None
+        ):
+            arguments = json.dumps(item.arguments)
+            parts.append(ToolCall(id=item.call_id, name=search, arguments_json=arguments))
     usage = _usage(response)
     return BrainResponse(
         provider=provider,

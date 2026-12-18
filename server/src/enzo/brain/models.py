@@ -170,6 +170,9 @@ class ToolSpec(_Frozen):
     #: A toolbox tool (ADR 0040): whether the chat loaded its toolbox. None: a core tool, always
     #: offered. False: offered only to a brain with tool search, deferred until a result loads it.
     loaded: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: Its result loads toolbox tools, naming them in ``ToolResult.references`` (``load_tools``):
+    #: a brain whose tool search is a tool of its own (OpenAI's) sends it as that tool.
+    loads: bool = Field(default=False, exclude_if=lambda v: not v)
 
     @classmethod
     def from_model(cls, name: str, description: str, params: type[BaseModel]) -> Self:

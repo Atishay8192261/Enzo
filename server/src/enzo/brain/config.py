@@ -80,14 +80,15 @@ class BrainConfig(_Strict):
     #: It can skip the provider's own prompt cache for one request (OpenAI, GPT-5.6 and later),
     #: as a request holding Google Maps content must (ADR 0080 #9). False: no such switch.
     cache_off: bool = False
-    #: Toolbox tools are sent deferred and loaded by reference (Claude's tool search, ADR 0040
-    #: #7), so a load never rewrites the prompt cache. Claude only; off until checked live.
+    #: Toolbox tools are loaded by the provider's tool search (Claude: deferred tools and
+    #: references; OpenAI, GPT-5.4 and later: client-run ``tool_search``; ADR 0040 #7), so a
+    #: load never rewrites the prompt cache. Off until checked live.
     tool_search: bool = False
 
     @model_validator(mode="after")
     def _tool_search_is_claude(self) -> Self:
-        if self.tool_search and self.api != "anthropic":
-            msg = "tool_search is only for the anthropic api"
+        if self.tool_search and self.provider_name not in {"anthropic", "openai"}:
+            msg = "tool_search is only for Claude and OpenAI's own GPT models"
             raise ValueError(msg)
         return self
 

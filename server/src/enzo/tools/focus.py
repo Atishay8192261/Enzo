@@ -190,7 +190,11 @@ def offered_specs(
     (any other brain is never sent those: :func:`enzo.brain.models.offered_to`)."""
     boxed = {t.name for t in registry.all() if t.toolbox is not None}
     specs = [
-        s.model_copy(update={"loaded": True}) if s.name in boxed else s
+        s.model_copy(update={"loaded": True})
+        if s.name in boxed
+        else s.model_copy(update={"loads": True})
+        if s.name == LOAD_TOOLS
+        else s
         for s in view.specs(vision=vision)
     ]
     shown = {s.name for s in specs}
