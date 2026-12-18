@@ -19,7 +19,7 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -141,6 +141,8 @@ class Saved(ServerSpec):
     #: This installation: removed and added again under the same name, it is another, and an
     #: approval made for the old one does not carry over ("" for servers saved before this).
     installed: str = ""
+    #: Tools the user turned off: never offered to the model, whatever the server lists.
+    off: list[str] = Field(default_factory=list)
 
 
 _SAVED: TypeAdapter[list[Saved]] = TypeAdapter(list[Saved])
@@ -151,6 +153,8 @@ class ToolInfo(BaseModel):
     title: str
     #: Changes something (asks first) rather than only reading.
     changes: bool
+    #: Offered to the model (the user can turn one off).
+    on: bool = True
 
 
 class CustomServers:
@@ -206,6 +210,17 @@ class CustomServers:
         self._write([*self.all(), saved])
         log.info("custom.added", extra={"server": spec.name, "stdio": spec.command is not None})
         return saved
+
+    def set_off(self, name: str, off: Sequence[str]) -> Saved | None:
+        """Save which of its tools are off; None if there is no such server."""
+        servers = self.all()
+        found = next((s for s in servers if s.name == name), None)
+        if found is None:
+            return None
+        found.off = sorted(set(off))
+        self._write(servers)
+        log.info("custom.tools_off", extra={"server": name, "count": len(found.off)})
+        return found
 
     def remove(self, name: str) -> bool:
         kept = [s for s in self.all() if s.name != name]
@@ -370,13 +385,20 @@ def _leaf(exc: BaseException) -> BaseException:
     return exc
 
 
-def tool_infos(tools: Sequence[Tool[Any, Any]], name: str) -> list[ToolInfo]:
-    prefix = f"{name}_"
+def short_name(tool: Tool[Any, Any], name: str) -> str:
+    """A server's tool as the user sees it: without the ``<name>_`` in front."""
+    return tool.name.removeprefix(f"{name}_")
+
+
+def tool_infos(
+    tools: Sequence[Tool[Any, Any]], name: str, off: Collection[str] = ()
+) -> list[ToolInfo]:
     return [
         ToolInfo(
-            name=t.name.removeprefix(prefix),
+            name=short_name(t, name),
             title=t.description.split(": ", 1)[-1][:120],
             changes=t.requires_approval,
+            on=short_name(t, name) not in off,
         )
         for t in tools
     ]

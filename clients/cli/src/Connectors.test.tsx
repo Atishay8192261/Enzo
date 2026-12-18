@@ -250,3 +250,21 @@ describe("/connectors (ADR 0062)", () => {
     await until(s, "Usage: /connectors");
   });
 });
+
+describe("/connectors on|off (ADR 0062)", () => {
+  it("turns one tool off, says so, and lists which are off", async () => {
+    const off = working({
+      tools: [
+        { name: "search_notes", title: "Find notes.", changes: false, on: true },
+        { name: "add_note", title: "Add a note.", changes: true, on: false },
+      ],
+    });
+    const setConnectorTool = mock(async () => off);
+    await using s = await screen(fakeClient({ setConnectorTool }));
+    await enter(s, "/connectors off notes add_note");
+    const shown = await until(s, "Turned off notes add_note: Enzo won't use it.");
+    expect(setConnectorTool).toHaveBeenCalledWith("notes", "add_note", false);
+    expect(shown).toContain("✓ notes · 2 tools (off: add_note) · https://notes.example/mcp");
+    expect(connectorsReply([working()])).toContain("✓ notes · 2 tools · ");
+  });
+});

@@ -6,6 +6,7 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ConnectorToolsClient,
   type ContextClient,
   type ConversationMemory,
   canSeeImages,
@@ -342,6 +343,7 @@ export function App({
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ConnectorToolsClient &
     ImportClient &
     AccountsClient &
     ChatsClient &
