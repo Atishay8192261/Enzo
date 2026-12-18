@@ -140,3 +140,16 @@ async def test_a_hidden_widget_reads_nothing_and_the_demo_has_neither(rig: Rig) 
 
     async with client(rig, reader, Accounts("google"), demo=True) as c:
         assert await widgets(c) == {}
+
+
+async def test_a_reload_within_a_minute_does_not_ask_google_again(rig: Rig) -> None:
+    reader = Reader(calendar_list_events=EVENTS, gmail_search_threads=INBOX)
+    reads = lambda: sum(n == "calendar_list_events" for n, _ in reader.calls)  # noqa: E731
+    async with client(rig, reader, Accounts("google")) as c:
+        first = await widgets(c)
+        after_one = reads()
+        again = await widgets(c)
+        # The second load reads the calendar once, for the brief's own headline; the widget
+        # shows the answer it kept.
+        assert reads() - after_one == after_one - 1
+    assert again == first

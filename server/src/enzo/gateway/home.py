@@ -12,6 +12,7 @@ The user's choices about Home (items dismissed, built-in panels hidden) are kept
 import asyncio
 import logging
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ from enzo.gateway.ideas import IdeaOut, idea_out
 from enzo.gateway.scheduled import BriefOut
 from enzo.home import connect, patterns
 from enzo.home.deadlines import Deadlines
+from enzo.home.kept import KeptAnswers
 from enzo.home.state import (
     MAX_LAYOUT,
     arranged,
@@ -635,38 +637,62 @@ async def _panels(
 async def _google(request: Request, key: str, timezone: str | None, *, hidden: bool) -> PanelOut:
     """Today's events or the newest unread mail, read through Google's read-only tools the
     way the brief reads them (no model call). Titles, subjects and senders are shown as data:
-    one line, cut short, inert. Until Google is connected, the ask to connect it."""
+    one line, cut short, inert. Until Google is connected, the ask to connect it. Answers are
+    kept about a minute (``enzo.home.kept``), so a reload does not ask Google again."""
     icon = "calendar" if key == "calendar" else "mail"
     out = PanelOut(key=key, builtin=True, title=BUILT_IN[key], icon=icon, blocks=[], hidden=hidden)
+    kept = _kept(request)
     accounts = getattr(request.app.state, "accounts", None)
     if accounts is None or not accounts.connected("google"):
+        kept.forget()  # a later account's widgets never show this one's answers
         out.asks = "google"
         return out
     bg: Background | None = getattr(request.app.state, "background", None)
     if hidden or bg is None or bg.briefs is None:
         return out
     brief = bg.briefs.brief
-    try:
-        async with asyncio.timeout(GOOGLE_WAIT_S):
-            if key == "calendar":
-                events = await brief.agenda(zone(timezone).key)
-                rows = [Row(title=title, value=when) for when, title in events]
-            else:
+    tz = zone(timezone).key
+
+    async def read() -> GoogleAnswer:
+        try:
+            async with asyncio.timeout(GOOGLE_WAIT_S):
+                if key == "calendar":
+                    events = await brief.agenda(tz)
+                    return GoogleAnswer([Row(title=t, value=when) for when, t in events])
                 mail, unread, more = await brief.unread()
                 rows = [Row(title=subject, detail=sender) for subject, sender in mail]
-                out.count = f"{unread}+" if more else str(unread)
-    except TimeoutError:
-        out.state, out.reason = "failed", "Google took too long to answer. Try again soon."
+                return GoogleAnswer(rows, count=f"{unread}+" if more else str(unread))
+        except TimeoutError:
+            return GoogleAnswer(failed="Google took too long to answer. Try again soon.")
+        except PollError as exc:
+            return GoogleAnswer(failed=plain_words(str(exc), 160))
+        except Exception:
+            log.exception("home.google_failed", extra={"panel": key})
+            return GoogleAnswer(failed="Enzo could not read it (see enzo logs).")
+
+    answer = await kept.get((key, tz if key == "calendar" else ""), read)
+    if answer.failed is not None:
+        out.state, out.reason = "failed", answer.failed
         return out
-    except PollError as exc:
-        out.state, out.reason = "failed", plain_words(str(exc), 160)
-        return out
-    except Exception:
-        log.exception("home.google_failed", extra={"panel": key})
-        out.state, out.reason = "failed", "Enzo could not read it (see enzo logs)."
-        return out
-    out.blocks = [ListBlock(type="list", rows=rows[:MAX_LIST_ROWS])] if rows else []
+    out.count = answer.count
+    out.blocks = [ListBlock(type="list", rows=answer.rows[:MAX_LIST_ROWS])] if answer.rows else []
     return out
+
+
+@dataclass(frozen=True)
+class GoogleAnswer:
+    """One Google read for a widget: its rows and count, or why it failed."""
+
+    rows: list[Row] = field(default_factory=list)
+    count: str | None = None
+    failed: str | None = None
+
+
+def _kept(request: Request) -> KeptAnswers[GoogleAnswer]:
+    kept: KeptAnswers[GoogleAnswer] | None = getattr(request.app.state, "google_kept", None)
+    if kept is None:
+        kept = request.app.state.google_kept = KeptAnswers()
+    return kept
 
 
 async def _weather(request: Request, cfg: Settings, *, hidden: bool) -> PanelOut:
