@@ -236,7 +236,7 @@ class SignIns:
                 if a.status == "pending"
                 and not a.code.done()
                 and a.state
-                and secrets.compare_digest(a.state, state)
+                and secrets.compare_digest(a.state.encode(), state.encode())
             ),
             None,
         )

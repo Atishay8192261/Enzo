@@ -265,7 +265,10 @@ class ChatGPTSignIn:
         )
         models = await self.plan_models(tokens["access_token"])
         label = email or "your ChatGPT account"
-        self._store.connect(PROVIDER, credential, label=label, models=models)
+        # Under the renewal locks (this process's and the file one `enzo eval` shares): a
+        # renewal in flight would otherwise store the old token over this sign-in, or end it.
+        async with self._renewing, held(self._store.lock_path("chatgpt-renewal")):
+            self._store.connect(PROVIDER, credential, label=label, models=models)
         self._on_change()
         return label
 
@@ -333,7 +336,7 @@ class ChatGPTSignIn:
             log.warning("chatgpt id token rejected", extra={"reason": type(exc).__name__})
             msg = "Could not verify the ChatGPT sign-in, so nothing was connected."
             raise SignInError(msg) from exc
-        if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+        if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
             msg = "The ChatGPT sign-in did not match this attempt, so nothing was connected."
             raise SignInError(msg)
         if not isinstance(claims.get("sub"), str) or not claims["sub"]:
@@ -394,7 +397,7 @@ class ChatGPTSignIn:
     def _pending_for(self, state: str) -> Attempt | None:
         self._forget_stale()
         for attempt in self._attempts.values():
-            if attempt.state and secrets.compare_digest(attempt.state, state):
+            if attempt.state and secrets.compare_digest(attempt.state.encode(), state.encode()):
                 attempt.state = ""  # single use, from the first moment: a replay finds nothing
                 return attempt
         return None

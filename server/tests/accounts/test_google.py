@@ -127,6 +127,7 @@ async def test_a_state_works_once_and_strangers_change_nothing(tmp_path: Path) -
     attempt = sign_in.start(CALLBACK)
     back = fake.consent(sign_in.authorize_url(attempt))
     assert await sign_in.finish({**back, "state": "guessed"}) is None
+    assert await sign_in.finish({**back, "state": "\u00e9t\u00e9"}) is None  # not ASCII: no 500
     assert sign_in.credential() is None
     assert (await sign_in.finish(back)) is not None
     assert await sign_in.finish(back) is None  # a replay finds nothing
@@ -201,6 +202,22 @@ async def test_tokens_renew_before_they_expire_one_at_a_time(tmp_path: Path) -> 
     assert len(set(tokens)) == 1
     assert tokens[0] != first
     assert fake.scopes_of(tokens[0]) == fake.scopes_of(first)
+
+
+async def test_a_sign_in_waits_for_a_renewal_in_flight(tmp_path: Path) -> None:
+    """A renewal that answers after a new sign-in must not store the old token over it."""
+    fake = FakeGoogle()
+    sign_in = GoogleSignIn(file_store(tmp_path), fake.client())
+    await sign_in.set_client(CLIENT_FILE)
+    attempt = sign_in.start(CALLBACK)
+    back = fake.consent(sign_in.authorize_url(attempt))
+    async with sign_in._renewing:  # a renewal is on its way to Google
+        finishing = asyncio.create_task(sign_in.finish(back))
+        await asyncio.sleep(0.1)
+        assert not finishing.done()
+        assert sign_in.credential() is None  # nothing stored under the renewal
+    assert await finishing is attempt
+    assert sign_in.credential() is not None
 
 
 async def test_revoked_access_ends_the_sign_in(tmp_path: Path) -> None:

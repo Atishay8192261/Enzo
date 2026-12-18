@@ -178,6 +178,7 @@ async def test_unknown_or_replayed_state_is_ignored(tmp_path: Path) -> None:
     attempt = sign_in.start(CALLBACK)
     back = fake.browser(sign_in.authorize_url(attempt))
     assert await sign_in.finish({**back, "state": "forged"}) is None
+    assert await sign_in.finish({**back, "state": "\u00e9t\u00e9"}) is None  # not ASCII: no 500
     assert attempt.status == "pending"
     assert (await sign_in.finish(back)) is attempt
     assert await sign_in.finish(back) is None  # a replayed callback finds nothing
@@ -413,6 +414,21 @@ async def test_signing_out_during_a_renewal_ends_the_renewed_session(tmp_path: P
     assert out.remote == Revocation("confirmed")
     assert fake.live_sessions() == 0  # the renewed session ended too, none left behind
     assert store.credential("openai") is None
+
+
+async def test_a_sign_in_waits_for_a_renewal_in_flight(tmp_path: Path) -> None:
+    """A renewal that answers after a new sign-in must not store the old token over it."""
+    fake = FakeOpenAIAuth()
+    sign_in, store, _ = setup(tmp_path, fake)
+    attempt = sign_in.start(CALLBACK)
+    back = fake.browser(sign_in.authorize_url(attempt))
+    async with sign_in._renewing:  # a renewal is on its way to OpenAI
+        finishing = asyncio.create_task(sign_in.finish(back))
+        await asyncio.sleep(0.1)
+        assert not finishing.done()
+        assert store.credential("openai") is None  # nothing stored under the renewal
+    assert await finishing is attempt
+    assert store.credential("openai") is not None
 
 
 async def test_the_plan_pays_for_gpt_and_only_for_models_it_includes(tmp_path: Path) -> None:
