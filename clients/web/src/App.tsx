@@ -420,9 +420,13 @@ export function App({
   const [mode, sky, setMode] = useAppearance();
   const update = useUpdate(client, { leaving: () => ({ chat: here || null, text }) });
   const [section, setSection] = useState<SettingsSection | null>(null);
+  // A section picked from the list: Escape goes back to the list. One opened straight from a
+  // link ("Connect an account") never showed the list, so there Escape closes Settings.
+  const [fromList, setFromList] = useState(false);
   /** Settings on its first page, or on a section ("Connect an account" opens Accounts). */
   const openSettings = (to?: SettingsSection) => {
     setSection(to ?? null);
+    setFromList(false);
     setPanel("settings");
   };
   // The front page shares Home with the ideas: one dismissed there must not stay on the desk.
@@ -1118,10 +1122,20 @@ export function App({
         </div>
       )}
       {panel === "settings" && (
-        <SidePanel label="Settings" key="settings" onClose={() => setPanel(null)} page>
+        <SidePanel
+          label="Settings"
+          key="settings"
+          onClose={() => setPanel(null)}
+          // Escape in a section picked from the list goes back to it, as the back button does.
+          onEscape={section && fromList ? () => setSection(null) : undefined}
+          page
+        >
           <Settings
             section={section}
-            onSection={setSection}
+            onSection={(to) => {
+              setSection(to);
+              setFromList(true);
+            }}
             version={update.found?.current ?? null}
             update={<UpdateCard update={update} />}
             content={sectionParts}
@@ -1674,15 +1688,18 @@ function answeredBy(item: ChatItem): string | undefined {
 }
 
 /** Settings or a small dialog over the app. The app behind is inert, Tab stays inside, and
- * Escape, the backdrop or × close it. `page`: it covers the app, over the sky (Settings). */
+ * Escape, the backdrop or × close it. `page`: it covers the app, over the sky (Settings).
+ * `onEscape`: what Escape does instead, one level up (a Settings section goes back to the list). */
 function SidePanel({
   label,
   onClose,
+  onEscape,
   page = false,
   children,
 }: {
   label: string;
   onClose: () => void;
+  onEscape?: (() => void) | undefined;
   page?: boolean;
   children: ReactNode;
 }) {
@@ -1703,11 +1720,11 @@ function SidePanel({
   }, []);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") (onEscape ?? onClose)();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onEscape]);
   return createPortal(
     <div className={page ? "overlay page" : "overlay"}>
       <button
