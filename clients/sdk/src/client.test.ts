@@ -363,13 +363,16 @@ describe("GatewayClient", () => {
     await client.checkConnector(spec, "k-123");
     await client.addConnector(spec, null, ["search_notes"]);
     await client.recheckConnector("my-notes");
+    await client.setConnectorTool("my-notes", "add_note", false);
     await client.removeConnector("my-notes");
     expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "POST http://enzo/connectors/check",
       "POST http://enzo/connectors",
       "POST http://enzo/connectors/my-notes/check",
+      "PUT http://enzo/connectors/my-notes/tools/add_note",
       "DELETE http://enzo/connectors/my-notes",
     ]);
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({ on: false });
     expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ ...spec, key: "k-123" });
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({
       ...spec,

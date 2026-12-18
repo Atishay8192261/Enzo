@@ -24,6 +24,7 @@ from enzo.connectors.custom import (
     client_factory,
     list_tools,
     server_of,
+    short_name,
     tool_infos,
 )
 from enzo.connectors.mcp import McpConnector
@@ -63,6 +64,10 @@ class SignInStatus(BaseModel):
     preview: Preview | None = None
 
 
+class ToolSwitch(BaseModel):
+    on: bool
+
+
 class ConnectorOut(BaseModel):
     name: str
     label: str
@@ -97,6 +102,8 @@ class UserConnectors:
         self._cwd = cwd
         self._live: dict[str, McpConnector] = {}
         self._tools: dict[str, list[ToolInfo]] = {}
+        #: Every tool each server lists, the ones turned off too.
+        self._listed: dict[str, list[Tool[Any, Any]]] = {}
         self._failed: dict[str, str] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         #: Bumped on each add and remove: a check that started before one installs nothing.
@@ -281,7 +288,7 @@ class UserConnectors:
             return False  # never one of Enzo's own: their tools stay
         self._bump(name)
         self._drop_tools(name)
-        for kept in (self._live, self._tools, self._failed):
+        for kept in (self._live, self._tools, self._listed, self._failed):
             kept.pop(name, None)
         return True
 
@@ -337,10 +344,34 @@ class UserConnectors:
             tools=self._tools.get(saved.name, []),
         )
 
+    async def set_tool(self, name: str, tool: str, *, on: bool) -> ConnectorOut | None:
+        """Turn one of its tools on or off: an off tool is never offered to the model. None if
+        there is no such server."""
+        saved = self.servers.get(name)
+        if saved is None:
+            return None
+        listed = self._listed.get(name)
+        connector = self._live.get(name)
+        if listed is None or connector is None:
+            msg = f"{name} is not connected right now: check it first (/connectors check {name})"
+            raise CustomError(msg)
+        if tool not in {short_name(t, name) for t in listed}:
+            msg = f"{name} has no tool called “{tool}”"
+            raise CustomError(msg)
+        off = set(saved.off) - {tool} if on else {*saved.off, tool}
+        updated = self.servers.set_off(name, sorted(off)) or saved
+        self._install(name, connector, listed)
+        return self.status(updated)
+
     def _install(self, name: str, connector: McpConnector, tools: list[Tool[Any, Any]]) -> None:
-        self._registry.replace_group(name, tools)
+        """Offer its tools, but not the ones the user turned off (read now: a check that was
+        running when one was turned off still leaves it off)."""
+        saved = self.servers.get(name)
+        off = frozenset(saved.off) if saved else frozenset()
+        self._registry.replace_group(name, [t for t in tools if short_name(t, name) not in off])
         self._live[name] = connector
-        self._tools[name] = tool_infos(tools, name)
+        self._listed[name] = tools
+        self._tools[name] = tool_infos(tools, name, off)
         self._failed.pop(name, None)
         log.info("custom.listed", extra={"server": name, "count": len(tools)})
 
@@ -348,6 +379,7 @@ class UserConnectors:
         self._drop_tools(name)
         self._live.pop(name, None)
         self._tools.pop(name, None)
+        self._listed.pop(name, None)
         self._failed[name] = why
         log.warning("custom.failed", extra={"server": name, "why": why})
 
@@ -422,9 +454,7 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
             started = await of(request).sign_in_again(name)
         except CustomError as exc:
             raise HTTPException(422, str(exc)) from exc
-        if started is None:
-            raise HTTPException(404, f"no connector called {name}")
-        return started
+        return _found(started, name)
 
     @router.post("/{name}/check")
     async def check(name: str, request: Request) -> ConnectorOut:
@@ -432,9 +462,15 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
             out = await of(request).check(name)
         except CustomError as exc:
             raise HTTPException(422, str(exc)) from exc
-        if out is None:
-            raise HTTPException(404, f"no connector called {name}")
-        return out
+        return _found(out, name)
+
+    @router.put("/{name}/tools/{tool}")
+    async def switch(name: str, tool: str, body: ToolSwitch, request: Request) -> ConnectorOut:
+        try:
+            out = await of(request).set_tool(name, tool, on=body.on)
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return _found(out, name)
 
     @router.delete("/{name}")
     async def remove(name: str, request: Request) -> dict[str, bool]:
@@ -487,6 +523,12 @@ _BACK = (
     "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/custom-mcp.md",
     "About connectors",
 )
+
+
+def _found[T](out: T | None, name: str) -> T:
+    if out is None:
+        raise HTTPException(404, f"no connector called {name}")
+    return out
 
 
 def _spec(body: ConnectorIn) -> ServerSpec:

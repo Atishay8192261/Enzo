@@ -61,6 +61,9 @@ client id document (Home Assistant), which Enzo does not do yet.
 - `/connectors` lists each one: working (with its tools), paused (rate limit or a rejected key) or not working (why).
 - `/connectors check <name>` connects again; do it after you fix a key or the server.
 - `/connectors remove <name>` takes its tools away and deletes its key.
+- `/connectors off <name> <tool>` turns one tool off: Enzo never sees or uses it, even after a
+  restart. `/connectors on <name> <tool>` turns it back on. Removing and adding the server again
+  starts with every tool on.
 - `enzo doctor` checks each one too.
 
 ## What Enzo never does

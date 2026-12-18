@@ -6,6 +6,7 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ConnectorToolsClient,
   type ContextClient,
   commandWords,
   contextLines,
@@ -133,6 +134,7 @@ export interface CommandContext {
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ConnectorToolsClient &
     ImportClient &
     AccountsClient &
     MemoryClient &
@@ -1128,8 +1130,8 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/connectors": {
-    usage: "/connectors [add <name> … | check <name> | remove <name>]",
-    summary: "MCP servers you add yourself: list, add, check or remove one",
+    usage: "/connectors [add <name> … | check <name> | remove <name> | on|off <name> <tool>]",
+    summary: "MCP servers you add yourself: list, add, check or remove one, or turn a tool off",
     args: 1,
     optional: true,
     rest: true,
@@ -1153,6 +1155,18 @@ export const COMMANDS: Record<string, Command> = {
         const mine = (await ctx.client.connectors()).find((c) => c.name === name);
         if (mine?.sign_in) return ctx.signInAgainConnector(name);
         return connectorLine(await ctx.client.recheckConnector(name));
+      }
+      const [, tool] = rest;
+      if ((verb === "on" || verb === "off") && name && tool && rest.length === 2) {
+        const c = await ctx.client.setConnectorTool(name, tool, verb === "on");
+        const said =
+          verb === "on"
+            ? `Turned on ${name} ${tool}.`
+            : `Turned off ${name} ${tool}: Enzo won't use it.`;
+        const line = connectorLine(c);
+        return [said, typeof line === "string" ? line : line && "text" in line ? line.text : ""]
+          .filter(Boolean)
+          .join("\n");
       }
       if (verb === "remove" && name && rest.length === 1) {
         await ctx.client.removeConnector(name);
@@ -1499,7 +1513,9 @@ export function previewReply(p: ConnectorPreview): string {
 /** One server: its state, tools and where it is. */
 export function connectorLine(c: Connector): Reply {
   if (c.state === "working") {
-    return `✓ ${c.name} · ${toolsWord(c.tools.length)} · ${c.where}`;
+    const off = c.tools.filter((t) => t.on === false).map((t) => t.name);
+    const offWords = off.length > 0 ? ` (off: ${off.join(", ")})` : "";
+    return `✓ ${c.name} · ${toolsWord(c.tools.length)}${offWords} · ${c.where}`;
   }
   const why = c.detail ?? "checking…";
   const line = `${c.state === "checking" ? "…" : "✗"} ${c.name}: ${why}`;

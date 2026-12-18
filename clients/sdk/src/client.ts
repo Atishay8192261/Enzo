@@ -804,6 +804,8 @@ export interface ConnectorTool {
   title: string;
   /** It changes something, so it asks first; otherwise it only reads. */
   changes: boolean;
+  /** Offered to Enzo; false once the user turned it off (absent from older gateways: on). */
+  on?: boolean;
 }
 
 /** What a server offers, before it is saved. */
@@ -1939,6 +1941,13 @@ export class GatewayClient {
   }
 
   /** Remove a server, its key and its tools. */
+  /** Turn one of a server's tools on or off: an off tool is never offered to the model. */
+  setConnectorTool(name: string, tool: string, on: boolean): Promise<Connector> {
+    return this.#json("PUT", `/connectors/${enc(name)}/tools/${enc(tool)}`, {
+      on,
+    }) as Promise<Connector>;
+  }
+
   async removeConnector(name: string): Promise<void> {
     await this.#json("DELETE", `/connectors/${enc(name)}`);
   }

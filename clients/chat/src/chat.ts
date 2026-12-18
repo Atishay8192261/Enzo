@@ -126,6 +126,9 @@ export type ConnectorsClient = Pick<
   | "connectorSignIn"
 >;
 
+/** Turning a user server's tools on or off (ADR 0062); the terminal has it. */
+export type ConnectorToolsClient = Pick<GatewayClient, "setConnectorTool">;
+
 export interface ConnectorSignInOptions {
   /** Open the sign-in page in the user's browser (optional: the link is shown as well). */
   open?(url: string): void | Promise<void>;

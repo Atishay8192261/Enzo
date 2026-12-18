@@ -804,3 +804,60 @@ async def test_a_bad_schema_that_echoes_the_key_is_refused_without_it(
     assert "described wrongly" in r.json()["detail"]
     assert KEY not in r.text
     assert KEY not in caplog.text
+
+
+async def test_a_tool_turned_off_is_never_offered_and_stays_off_after_a_check(
+    store: Store, tmp_path: Path
+) -> None:
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url, app_with(service(store, {}), custom) as c:
+        await custom.add(ServerSpec(name="notes", url=url), None, reads=READS)
+        off = await c.put("/connectors/notes/tools/add_note", json={"on": False})
+        assert off.status_code == 200
+        assert {x["name"]: x["on"] for x in off.json()["tools"]} == {
+            "search_notes": True,
+            "add_note": False,
+            "show_env": True,
+        }
+        offered = {s.name for s in focused(custom._registry, ["notes"]).specs()}
+        assert offered - {"load_tools"} == {"notes_search_notes", "notes_show_env"}
+        assert json.loads(custom.servers.path.read_text())[0]["off"] == ["add_note"]
+
+        again = await custom.check("notes")  # what a restart does
+        assert again is not None
+        assert [x.name for x in again.tools if not x.on] == ["add_note"]
+        assert "notes_add_note" not in {x.name for x in custom._registry.all()}
+
+        on = await c.put("/connectors/notes/tools/add_note", json={"on": True})
+        assert all(x["on"] for x in on.json()["tools"])
+        assert "notes_add_note" in {x.name for x in custom._registry.all()}
+        assert json.loads(custom.servers.path.read_text())[0]["off"] == []
+
+
+async def test_turning_a_tool_off_says_plainly_what_is_wrong(store: Store, tmp_path: Path) -> None:
+    custom = connectors(tmp_path)
+    async with app_with(service(store, {}), custom) as c:
+        async with http_notes(Notes()) as url:
+            await custom.add(ServerSpec(name="notes", url=url), None, reads=READS)
+            nope = await c.put("/connectors/notes/tools/delete_all", json={"on": False})
+            assert nope.status_code == 422
+            assert "no tool called “delete_all”" in nope.json()["detail"]
+            missing = await c.put("/connectors/nope/tools/add_note", json={"on": False})
+            assert missing.status_code == 404
+        await custom.check("notes")  # the server is gone now
+        down = await c.put("/connectors/notes/tools/add_note", json={"on": False})
+        assert down.status_code == 422
+        assert "check it first" in down.json()["detail"]
+    assert json.loads(custom.servers.path.read_text())[0]["off"] == []
+
+
+async def test_a_server_added_again_starts_with_every_tool_on(tmp_path: Path) -> None:
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url:
+        spec = ServerSpec(name="notes", url=url)
+        await custom.add(spec, None, reads=READS)
+        await custom.set_tool("notes", "add_note", on=False)
+        assert custom.remove("notes")
+        added = await custom.add(spec, None, reads=READS)
+    assert all(x.on for x in added.tools)
+    assert "notes_add_note" in {x.name for x in custom._registry.all()}

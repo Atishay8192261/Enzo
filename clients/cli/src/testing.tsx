@@ -7,6 +7,7 @@ import type {
   ChatClient,
   ChatsClient,
   ConnectorsClient,
+  ConnectorToolsClient,
   ContextClient,
   ConversationMemory,
   FeedClient,
@@ -240,6 +241,7 @@ export type Client = ChatClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
+  ConnectorToolsClient &
   ImportClient &
   AccountsClient &
   ChatsClient &
@@ -694,6 +696,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       throw new Error("no connector");
     }),
     removeConnector: mock(async () => {}),
+    setConnectorTool: mock(async (): Promise<Connector> => {
+      throw new Error("no connector");
+    }),
     startConnectorSignIn: mock(async () => ({
       login_id: "login-1",
       url: "http://127.0.0.1:8787/auth/mcp/login-1",

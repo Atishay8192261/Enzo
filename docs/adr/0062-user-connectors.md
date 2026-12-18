@@ -60,6 +60,12 @@ outside Enzo's control.
    fails, or why the gateway refused the list. The token goes only to a port this user's own program listens on
    (`launcher.listener_is_mine`): `/healthz` answers anyone, so another user's program there gets nothing.
 
+12. **The user can turn a tool off (2026-12-18):** `/connectors off <name> <tool>` (`PUT
+   /connectors/<name>/tools/<tool>`, `{"on": false}`); the names stay in `Saved.off`. An off tool is never put in
+   the registry, so it is neither offered nor run, and it stays off after a check or a restart (the list is read
+   again each time tools are installed). The listing still shows it, marked off. A name the server does not list,
+   or a server that is not connected, is refused plainly. Removing and adding again starts with every tool on.
+
 ## Considered
 
 - **Trust `readOnlyHint` as GitHub does:** a server the user adds can relabel a write as a read after the preview;
@@ -75,4 +81,4 @@ outside Enzo's control.
 
 - Any MCP server works with Enzo's approvals, privacy check and fencing; Enzo trusts none of its words.
 - Setup help: `docs/connectors/custom-mcp.md`.
-- Not yet: OAuth sign-in for HTTP servers, per-tool allow lists, resources and prompts.
+- Not yet: a web switch for turning a tool off, resources and prompts. (Sign-in for HTTP servers: ADR 0098.)
