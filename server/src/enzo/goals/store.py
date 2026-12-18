@@ -274,7 +274,7 @@ class Goals:
             linked = list(
                 await session.scalars(
                     select(JobRow)
-                    .where(JobRow.goal_id == goal_id, JobRow.status == "active")
+                    .where(JobRow.goal_id == goal_id, JobRow.status.in_(("active", "paused")))
                     .with_for_update()
                 )
             )

@@ -1874,7 +1874,9 @@ export function helperLine(h: Helper): string {
 }
 
 /** A reminder or task as one line: "Fri 21 Nov 09:00 · Call mom". */
-export const scheduledLine = (r: Scheduled) => `${r.next ?? "soon"} · ${r.text}`;
+/** "Fri 21 Nov 09:00 · Call mom", or "paused · Call mom" for one paused in the app (ADR 0108). */
+export const scheduledLine = (r: Scheduled) =>
+  `${r.status === "paused" ? "paused" : (r.next ?? "soon")} · ${r.text}`;
 
 /** A watch as one line: "on · the kettle's price · #3". */
 export const watchLine = (w: Watch) => `${w.status} · ${w.what} · #${w.id}`;

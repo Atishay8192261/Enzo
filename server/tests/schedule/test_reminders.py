@@ -131,6 +131,53 @@ async def test_a_cancelled_reminder_never_comes(schedule: Schedule) -> None:
         await schedule.cancel(rid)
 
 
+async def test_a_paused_repeat_runs_nothing_and_resumes_at_its_next_time(
+    schedule: Schedule,
+) -> None:
+    """ADR 0108: paused, it keeps its schedule and runs nothing; resumed, it skips what went by."""
+    rid = await remind(schedule, "Standup", la(2026, 11, 23, 9, 0), repeat="weekdays")  # Monday
+    held = await schedule.pause(rid)
+    assert (held.status, held.next_words) == ("paused", "Mon 23 Nov 09:00")
+    assert await schedule.active() == []  # nothing runs, the brief does not list it
+    assert [j.status for j in await schedule.listed()] == ["paused"]  # the app still shows it
+    assert await schedule.claim_due(la(2026, 11, 25, 10, 0)) == []
+    with pytest.raises(ScheduleRefusedError, match="to pause"):
+        await schedule.pause(rid)
+    back = await schedule.resume(rid, now=la(2026, 11, 25, 10, 0))  # Wednesday 10:00
+    assert (back.status, back.next_words, back.runs) == ("active", "Thu 26 Nov 09:00", 0)
+    assert await schedule.claim_due(la(2026, 11, 25, 10, 0)) == []  # no late one for Mon-Wed
+    (on_time,) = await schedule.claim_due(la(2026, 11, 26, 9, 0, 30))
+    assert not on_time.late
+    with pytest.raises(ScheduleRefusedError, match="no paused reminder or task"):
+        await schedule.resume(rid)
+
+
+async def test_resuming_after_the_end_finishes_and_a_one_time_one_comes_now(
+    schedule: Schedule,
+) -> None:
+    ends = await remind(
+        schedule, "Water plants", la(2026, 11, 21, 8, 0), repeat="daily", ends_on=date(2026, 11, 22)
+    )
+    once = await remind(schedule, "Call the bank", la(2026, 11, 21, 9, 0))
+    await schedule.pause(ends)
+    await schedule.pause(once)
+    gone = await schedule.resume(ends, now=la(2026, 11, 24, 12, 0))
+    assert (gone.status, gone.next_run_at) == ("done", None)
+    await schedule.resume(once, now=la(2026, 11, 24, 12, 0))
+    (late,) = await schedule.claim_due(la(2026, 11, 24, 12, 0))
+    assert (late.text, late.late) == ("Call the bank", True)
+    assert await schedule.listed() == []
+
+
+async def test_a_paused_one_can_be_cancelled(schedule: Schedule) -> None:
+    rid = await remind(schedule, "Gym", la(2026, 11, 21, 7, 0), repeat="weekdays")
+    await schedule.pause(rid)
+    assert (await schedule.cancel(rid)).status == "cancelled"
+    assert await schedule.listed() == []
+    with pytest.raises(ScheduleRefusedError, match="no paused reminder or task"):
+        await schedule.resume(rid)
+
+
 async def test_one_missed_while_enzo_was_off_comes_once_late_and_moves_on(
     schedule: Schedule,
 ) -> None:
@@ -353,3 +400,21 @@ async def test_set_in_a_chat_and_delivered_into_it(store: Store, schedule: Sched
         assert (shown["text"], shown["after"], shown["late"]) == ("Call mom", 4, False)
         assert (await c.get("/scheduled")).json()["scheduled"] == []
         assert (await c.delete(f"/scheduled/{listed['id']}")).status_code == 404
+
+
+async def test_the_app_pauses_and_resumes_one(store: Store, schedule: Schedule) -> None:
+    """ADR 0108: Pause and Resume are the user's own acts in the app, like Cancel."""
+    rid = await remind(schedule, "Stretch", la(2027, 1, 4, 9, 0), repeat="daily")
+    bus = Bus()
+    router = Router(config(), build=lambda _c: None, available=lambda _c: True)  # type: ignore[arg-type,return-value]
+    svc = ConversationService(store, router, ToolRegistry([]))
+    async with client(svc, background=Background(schedule, bus, Runner(schedule, bus))) as c:
+        paused = (await c.post(f"/scheduled/{rid}/pause")).json()
+        assert (paused["status"], paused["next"]) == ("paused", "Mon 4 Jan 09:00")
+        (listed,) = (await c.get("/scheduled")).json()["scheduled"]
+        assert listed["status"] == "paused"
+        assert (await c.post(f"/scheduled/{rid}/pause")).status_code == 404
+        resumed = (await c.post(f"/scheduled/{rid}/resume")).json()
+        assert (resumed["status"], resumed["next"]) == ("active", "Mon 4 Jan 09:00")
+        assert (await c.post(f"/scheduled/{rid}/resume")).status_code == 404
+        assert (await c.post("/scheduled/999/pause")).status_code == 404

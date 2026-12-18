@@ -342,7 +342,7 @@ class JobRow(Base):
             "repeat IN ('once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly')",
             name="repeat",
         ),
-        CheckConstraint("status IN ('active', 'done', 'cancelled')", name="status"),
+        CheckConstraint("status IN ('active', 'paused', 'done', 'cancelled')", name="status"),
         CheckConstraint("every >= 1", name="every"),
         Index(None, "status", "next_run_at"),
     )
@@ -379,7 +379,8 @@ class JobRow(Base):
     ends_on: Mapped[date | None] = mapped_column(Date)
     max_runs: Mapped[int | None] = mapped_column(Integer)
     runs: Mapped[int] = mapped_column(Integer, server_default="0")
-    #: When it fires next; None once it is done or cancelled.
+    #: When it fires next; None once it is done or cancelled. Kept while paused, so it shows
+    #: when it would have come; resuming moves a time that went by to the next one.
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(Text, server_default="active")
     created_at: Mapped[datetime] = _created_at()

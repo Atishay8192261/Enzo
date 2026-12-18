@@ -192,6 +192,9 @@ export interface Scheduled {
   /** "every weekday at 09:00, until 1 Dec 2026". */
   schedule: string;
   timezone: string;
+  /** Paused (ADR 0108): it keeps its schedule and runs nothing until resumed. Older gateways
+   * leave it out: active. */
+  status?: "active" | "paused";
   repeat: "once" | "hourly" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
   ends_on: string | null;
   runs: number;
@@ -1587,6 +1590,16 @@ export class GatewayClient {
 
   async cancelScheduled(id: number): Promise<void> {
     await this.#json("DELETE", `/scheduled/${id}`);
+  }
+
+  /** Hold a reminder or task (ADR 0108): it runs nothing until `resumeScheduled`. */
+  pauseScheduled(id: number): Promise<Scheduled> {
+    return this.#json("POST", `/scheduled/${id}/pause`) as Promise<Scheduled>;
+  }
+
+  /** Put a paused one back on its schedule; times that went by while paused are skipped. */
+  resumeScheduled(id: number): Promise<Scheduled> {
+    return this.#json("POST", `/scheduled/${id}/resume`) as Promise<Scheduled>;
   }
 
   /** Watches that are on, off or stopped, newest first. */

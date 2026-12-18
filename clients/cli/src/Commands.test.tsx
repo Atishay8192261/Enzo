@@ -713,3 +713,20 @@ describe("accounts", () => {
     expect(picker).toContain("needs /login xai");
   });
 });
+
+describe("/scheduled", () => {
+  it("says a reminder paused in the app is paused, not when it comes", () => {
+    const reminder = {
+      id: 3,
+      kind: "reminder",
+      text: "Stretch",
+      next: "Mon 4 Jan 09:00",
+      schedule: "every day at 09:00",
+      stop_when: null,
+      status: "paused",
+    };
+    const reply = String(scheduledReply([reminder] as never));
+    expect(reply).toContain("• paused · Stretch");
+    expect(reply).not.toContain("Mon 4 Jan");
+  });
+});

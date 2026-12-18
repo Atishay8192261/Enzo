@@ -119,6 +119,8 @@ class ScheduledOut(BaseModel):
     timezone: str
     #: The goal it checks in on: closing the goal cancels it.
     goal: int | None = None
+    #: The user paused it in the app (ADR 0108): it runs nothing until they resume it there.
+    paused: bool = False
 
 
 class ListParams(_Params):
@@ -167,6 +169,7 @@ def scheduled_out(j: Job) -> ScheduledOut:
         stop_when=j.stop_when,
         timezone=j.timezone,
         goal=j.goal_id,
+        paused=j.status == "paused",
     )
 
 
@@ -306,7 +309,7 @@ def schedule_tools(
         activity=lambda _p: "Looking at what is scheduled",
     )
     async def list_scheduled(_p: ListParams) -> ScheduledList:
-        return ScheduledList(scheduled=[scheduled_out(j) for j in await schedule.active()])
+        return ScheduledList(scheduled=[scheduled_out(j) for j in await schedule.listed()])
 
     @tool(
         name="cancel_scheduled",

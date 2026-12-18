@@ -188,7 +188,7 @@ def turn_off_scheduled(url: str) -> int:
         engine = create_async_engine(url)
         try:
             schedule = Schedule(engine)
-            jobs = await schedule.active()
+            jobs = await schedule.listed()  # paused ones too: resumed here, they'd run twice
             for job in jobs:
                 await schedule.cancel(job.id)
             return len(jobs)

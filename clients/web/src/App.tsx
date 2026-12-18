@@ -89,7 +89,7 @@ import { ProjectsPage } from "./Places.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
-import { ScheduledTasks } from "./ScheduledTasks.tsx";
+import { ScheduledTasks, type ScheduledTasksClient } from "./ScheduledTasks.tsx";
 import { SearchOverlay, useSearchShortcut } from "./Search.tsx";
 import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
 import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
@@ -258,6 +258,7 @@ export function App({
     VoiceClient &
     UpdateClient &
     LensClient &
+    ScheduledTasksClient &
     Pick<GatewayClient, "finishSetup">;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.

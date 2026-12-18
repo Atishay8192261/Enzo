@@ -76,7 +76,7 @@ export function runningNow(
       kind: "scheduled",
       id: s.id,
       title: s.text,
-      detail: `${s.kind} · due ${s.next ?? "soon"}`,
+      detail: `${s.kind} · ${s.status === "paused" ? "paused" : `due ${s.next ?? "soon"}`}`,
       action: "Cancel",
       needsYou: false,
     }),
