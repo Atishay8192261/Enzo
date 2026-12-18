@@ -116,6 +116,16 @@ CHECKOUT = {"page_url": "https://shop.example/checkout", "page_title": "Checkout
         (button("Delete account"), "it deletes or cancels something"),
         (button("Cancel subscription"), "it deletes or cancels something"),
         (button("Confirm"), "it confirms something"),
+        # Security review M3: approving access, selling or withdrawing asked nothing.
+        (button("Authorize"), "it gives access or agrees to something"),
+        (button("Allow access"), "it gives access or agrees to something"),
+        (button("Approve request"), "it gives access or agrees to something"),
+        (button("Accept invitation"), "it gives access or agrees to something"),
+        (button("Connect your account"), "it gives access or agrees to something"),
+        (button("Sell all"), "it buys or pays for something"),
+        (button("Withdraw $500"), "it buys or pays for something"),
+        (button("Order"), "it buys or pays for something"),
+        (button("Order history"), None),
         # Whatever its button says, a form on a checkout page or one holding a secret asks.
         (button("Continue", submits=True, **CHECKOUT), "it submits a form on a checkout page"),
         (button("Continue", **CHECKOUT), None),  # not a submit: just a click there

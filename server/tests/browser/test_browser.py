@@ -5,6 +5,7 @@ steps wait for the exact action), §12.4 (page text is data), §12.5 (forms get 
 """
 
 import asyncio
+import contextlib
 import io
 import json
 import uuid
@@ -458,6 +459,21 @@ async def test_a_page_never_reaches_enzos_own_gateway_even_on_an_approved_site(
         assert attacker.record.requests == []
     finally:
         await b.close_all()
+
+
+@pytest.mark.parametrize("path", ["/away", "/twice"])
+async def test_a_redirect_cannot_lead_off_the_approved_sites_or_inside_the_network(
+    browsers: Browsers, shop: Running, attacker: Running, path: str
+) -> None:
+    """Security review M3: the guard saw only a visit's first address, never where its
+    redirects led (here an unapproved address inside the private network)."""
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/")
+    with contextlib.suppress(BrowserToolError):
+        await session.goto(f"{shop.url}{path}")
+    view = await session.view()
+    assert "Blocked a redirect to 127.0.0.1" in " ".join(view.notes)
+    assert attacker.record.requests == []
+    assert f"GET {path}" in shop.record.requests
 
 
 async def test_a_page_that_changes_between_the_check_and_the_step_refuses_the_step(
