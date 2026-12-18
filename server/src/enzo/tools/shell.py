@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.paths import shown
+from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
 from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, tool
 from enzo.tools.risky import risk
@@ -256,6 +257,8 @@ def refuse_private(command: str, private: Sequence[Path]) -> None:
     """Refuse a command that names Enzo's own settings folder (the user's playbooks, accounts):
     by its path, as ``~/.config/enzo``, ``$HOME/.config/enzo``, or through ``XDG_CONFIG_HOME``.
     Its text is all Enzo can check; the user still sees every command first."""
+    if installs_or_runs_face_library(command):  # a hard boundary: no approval lifts it (ADR 0105)
+        raise FileToolError(FACE_REFUSAL)
     if not private:
         return
     text = command.casefold()

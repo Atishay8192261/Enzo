@@ -933,6 +933,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
 - [x] The safety rule for addresses built after outside content (ADR 0104) and the one-click connectors list
   (D13, above).
 - [x] Workflow inputs are fenced when the run starts after outside content (ADR 0104 decision 7).
+- [x] Hard boundaries pinned in code, face-recognition tools refused (ADR 0105): rules in every brain call.
   Atishay's decisions and manual steps live in #230.
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
