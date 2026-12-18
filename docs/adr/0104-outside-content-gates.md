@@ -68,6 +68,8 @@ Three ways text Enzo reads could act for its writer without a card:
      asks first, "Enzo wrote this text itself after reading outside content", with no session approval. What the
      user asked to search for or fill in is in their words, so it types without a card.
    - Clicking a page's own link or option needs no card: the page chose it, not Enzo.
+   - `computer_type` on the desktop names its text the same way: every screen Enzo reads is outside content, so
+     text it wrote itself asks first; what the user asked to write, or what the screen already shows, does not.
    - So cards stay few: a search the user asked for is typed into the site's search box (free) rather than built
      into an address (`/search?q=…` asks, since that query is not written anywhere yet).
 
