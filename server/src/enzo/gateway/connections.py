@@ -62,6 +62,8 @@ class ConnectionOut(BaseModel):
     purpose: str | None
     #: Tells accounts apart, e.g. the signed-in ChatGPT account's email.
     label: str | None
+    #: Why a saved connection cannot be used now, and how to fix it (issue #233).
+    problem: str | None = None
 
 
 class DisconnectOut(BaseModel):
@@ -187,6 +189,7 @@ def connection_routes(auth: params.Depends) -> APIRouter:
                 tools=list(s.tools),
                 purpose=s.purpose,
                 label=s.label,
+                problem=s.problem,
             )
             for s in a.status()
         ]

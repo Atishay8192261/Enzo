@@ -82,6 +82,37 @@ async def test_load_tools_refuses_a_toolbox_that_does_not_exist() -> None:
     outcome = await view.execute(load("extra", "nope"))
     assert outcome.status == "failed"
     assert "No toolbox called nope. The toolboxes are: extra, mail." in outcome.result.content
+
+
+async def test_a_connector_not_connected_says_how_to_sign_in() -> None:
+    """Its sign-in command, so the request is picked up after the sign-in (ADR 0088)."""
+    view = focused(boxed(), [])
+    outcome = await view.execute(load("github", "nope", "github"))
+    assert outcome.status == "failed"
+    said = json.loads(outcome.result.content)["message"]
+    assert "GitHub is not connected: run /login github" in said
+    assert said.count("/login github") == 1
+    assert "No toolbox called nope. The toolboxes are: extra, mail." in said
+    assert "No toolbox called github" not in said
+
+
+async def test_a_saved_connector_that_cannot_be_used_says_why_issue_233() -> None:
+    registry = boxed()
+    registry.unusable["github"] = "Saved, but set ENZO_GITHUB_CLIENT_ID: /login github token"
+    view = focused(registry.without(["boom"]), [])  # a view still knows why
+    assert registry.only([]).unusable is registry.offering([]).unusable is registry.unusable
+    (catalog,) = [s.description for s in view.specs() if s.name == LOAD_TOOLS]
+    assert "- github: GitHub: repositories, issues" in catalog
+    assert "(cannot load now)" in catalog
+    outcome = await view.execute(load("github"))
+    assert outcome.status == "failed"
+    said = json.loads(outcome.result.content)["message"]
+    assert said == "ValueError: Saved, but set ENZO_GITHUB_CLIENT_ID: /login github token"
+    assert "not connected" not in said
+    registry.unusable.pop("github")
+    plain = focused(registry, [])
+    (again,) = [s.description for s in plain.specs() if s.name == LOAD_TOOLS]
+    assert "cannot load now" not in again
     assert view.activity(load("extra", "mail")) == "Getting ready to work with extra and mail"
 
 

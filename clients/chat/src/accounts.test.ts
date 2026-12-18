@@ -296,6 +296,11 @@ describe("GitHub accounts", () => {
     expect(describeConnection(signedIn)).toBe(
       "github: connected (GitHub sign-in, octocat) · repositories, pull requests and issues",
     );
+    const unusable = { ...signedIn, problem: "Set ENZO_GITHUB_CLIENT_ID and restart Enzo." };
+    expect(describeConnection(unusable)).toBe(
+      "github: connected (GitHub sign-in, octocat) · repositories, pull requests and issues\n" +
+        "  Set ENZO_GITHUB_CLIENT_ID and restart Enzo.",
+    );
   });
 
   it("displays code and link before opening browser, respects server interval, and polls", async () => {

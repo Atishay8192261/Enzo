@@ -351,6 +351,9 @@ class ToolRegistry:
         #: Tool name → service, of every tool ever held whose results are never kept (ADR 0080):
         #: a connector removed while its call runs still has that result left out.
         self._unstored: dict[str, str] = {}
+        #: Connectors whose account is saved but cannot be used now, and why (issue #233). Every
+        #: view shares it, so loading such a toolbox says why instead of "no toolbox called".
+        self.unusable: dict[str, str] = {}
         for t in tools:
             self.register(t)
 
@@ -476,6 +479,7 @@ class ToolRegistry:
         are not registered now (an account was disconnected) are left out."""
         asking = set(ask)
         view = ToolRegistry(retain=self.retain)
+        view.unusable = self.unusable
         for name in dict.fromkeys(names):
             t = self._tools.get(name)
             if t is None:
@@ -490,6 +494,7 @@ class ToolRegistry:
         tool and never runs. Unlike ``only``, the rest keep their toolboxes."""
         left_out = set(names)
         view = ToolRegistry(retain=self.retain)
+        view.unusable = self.unusable
         view._tools = {n: t for n, t in self._tools.items() if n not in left_out}
         return view
 
@@ -506,6 +511,7 @@ class ToolRegistry:
         registered here is not offered and never runs: a call to it is refused, naming the
         toolbox that holds it."""
         view = ToolRegistry(retain=self.retain)
+        view.unusable = self.unusable
         view._tools = {t.name: t for t in tools}
         view._hidden = {n: t.toolbox for n, t in self._tools.items() if n not in view._tools}
         return view

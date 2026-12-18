@@ -53,7 +53,8 @@ export function describeConnection(c: ProviderConnection): string {
         : `/login ${c.provider}`;
   const state = c.connected ? `connected (${how})` : `not connected: ${login}`;
   const unlocks = c.models.length > 0 ? c.models.join(", ") : (c.purpose ?? c.tools.join(", "));
-  return `${c.provider}: ${state} · ${unlocks}`;
+  const line = `${c.provider}: ${state} · ${unlocks}`;
+  return c.problem ? `${line}\n  ${c.problem}` : line;
 }
 
 /** How an account was connected, in words. */

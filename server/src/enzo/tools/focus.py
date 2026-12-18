@@ -117,12 +117,24 @@ class Loaded(BaseModel):
     tools: list[str]
 
 
-def load_tool(catalog: Mapping[str, Sequence[str]]) -> Tool[LoadParams, Loaded]:
-    """The ``load_tools`` tool over ``catalog`` (toolbox → its tools' names, in order)."""
+#: What loading a connector's toolbox says when its account is not connected at all: the
+#: sign-in command, so the request is picked up after it (ADR 0088).
+NOT_CONNECTED = {
+    "github": "GitHub is not connected: run /login github",
+    "google": "Google is not connected: run /login google",
+}
+
+
+def load_tool(
+    catalog: Mapping[str, Sequence[str]], unusable: Mapping[str, str] | None = None
+) -> Tool[LoadParams, Loaded]:
+    """The ``load_tools`` tool over ``catalog`` (toolbox → its tools' names, in order).
+    ``unusable``: connectors whose account is saved but cannot be used now, and why (#233)."""
+    why = {b: r for b, r in (unusable or {}).items() if b not in catalog}
     lines = [
         f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} ({', '.join(names)})"
         for box, names in catalog.items()
-    ]
+    ] + [f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} (cannot load now)" for box in why]
     description = (
         "Load more of Enzo's tools. Only the core ones are offered at first; the rest come in "
         "toolboxes, loaded by name, and stay loaded for this chat. Load one as soon as a task "
@@ -136,12 +148,15 @@ def load_tool(catalog: Mapping[str, Sequence[str]]) -> Tool[LoadParams, Loaded]:
 
     @tool(name=LOAD_TOOLS, description=description, activity=loading)
     async def load_tools(p: LoadParams) -> Loaded:
-        unknown = [b for b in p.toolboxes if b not in catalog]
+        unknown = list(dict.fromkeys(b for b in p.toolboxes if b not in catalog))
         if unknown:
-            msg = (
-                f"No toolbox called {', '.join(unknown)}. The toolboxes are: {', '.join(catalog)}."
-            )
-            raise ValueError(msg)
+            said = [why.get(b) or NOT_CONNECTED.get(b) for b in unknown]
+            rest = [b for b, s in zip(unknown, said, strict=True) if s is None]
+            if rest:
+                said.append(
+                    f"No toolbox called {', '.join(rest)}. The toolboxes are: {', '.join(catalog)}."
+                )
+            raise ValueError(" ".join(s for s in said if s))
         boxes = list(dict.fromkeys(p.toolboxes))
         return Loaded(loaded=boxes, tools=[n for b in boxes for n in catalog[b]])
 
@@ -177,7 +192,7 @@ def focused(registry: ToolRegistry, loaded: Sequence[str]) -> ToolRegistry:
         return registry
     tools = registry.all()
     offered = [t for t in tools if t.toolbox is None and t.name != LOAD_TOOLS]
-    offered.append(load_tool(boxes))
+    offered.append(load_tool(boxes, registry.unusable))
     chosen = [b for b in dict.fromkeys(loaded) if b in boxes]
     offered += [t for b in chosen for t in tools if t.toolbox == b]
     return registry.offering(offered)

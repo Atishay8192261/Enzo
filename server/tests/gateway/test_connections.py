@@ -82,8 +82,10 @@ async def test_connect_list_check_and_disconnect(
         "tools",
         "purpose",
         "label",
+        "problem",
     }
     assert row["label"] is None
+    assert row["problem"] is None
 
     r = await c.post("/connections/anthropic/check")
     assert r.json() == {"ok": True, "detail": None}

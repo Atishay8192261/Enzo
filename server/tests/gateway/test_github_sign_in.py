@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
 
-from enzo.accounts.service import AccountsService
+from enzo.accounts.service import GITHUB_NOT_CONFIGURED, AccountsService
 from enzo.brain.config import BrainConfig, load_config
 from enzo.config import Settings
 from enzo.connectors.github import _Bearer, github_tools
@@ -305,3 +305,43 @@ async def test_mcp_bearer_auth_resolves_fresh_token_on_each_request(tmp_path: Pa
     rotated_token = fake.grants[-1].access_token
     assert rotated_token != first_token
     assert seen_auth == [f"Bearer {first_token}", f"Bearer {rotated_token}"]
+
+
+async def test_saved_sign_in_without_client_id_says_why_issue_233(tmp_path: Path) -> None:
+    """#233: a GitHub sign-in saved while a client ID was set, then Enzo restarted without one,
+    shows as connected but its tools cannot load. Every surface says why and how to fix it."""
+    fake = FakeGitHubOAuth(login="octocat")
+    before = AccountsService(load_config(), file_store(tmp_path), accept, services=SERVICES)
+    sign_in = before.enable_github(fake.client_id, fake.client())
+    assert sign_in is not None
+    attempt = await sign_in.start()
+    fake.approve_latest()
+    await sign_in.poll(attempt.id)
+    await sign_in.close()
+
+    app, _, accounts = github_app(tmp_path, client_id=None)
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://enzo"
+    ) as c:
+        rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
+        assert (rows["github"]["connected"], rows["github"]["method"]) == (True, "github")
+        assert rows["github"]["problem"] == GITHUB_NOT_CONFIGURED
+        assert rows["openai"]["problem"] is None
+        checked = (await c.post("/connections/github/check")).json()
+        assert checked == {"ok": False, "detail": GITHUB_NOT_CONFIGURED}
+
+    def no_network(request: httpx2.Request) -> httpx2.Response:
+        raise AssertionError(f"no request expected: {request.url}")
+
+    registry = ToolRegistry()
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(no_network)) as http:
+        hub = Connectors(registry, accounts, http)
+        await hub.refresh("github")
+        assert registry.unusable == {"github": GITHUB_NOT_CONFIGURED}
+
+        accounts.disconnect("github")
+        await hub.refresh("github")
+        assert registry.unusable == {}
+        rows_after = accounts.status()
+        assert next(s for s in rows_after if s.provider == "github").problem is None
+        await hub.close()
