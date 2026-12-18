@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidTag
@@ -37,6 +37,15 @@ IDLE_S = 15 * 60.0
 CHECK_PLAIN = b"enzo-logins-v1"
 CHECK_AAD = b"check"
 _PORTS = {"http": 80, "https": 443}
+#: How a saved login signs in. Only "password" keeps a secret here; the others are the site's own
+#: button or a code it sends, which the user (or a click they approve) finishes.
+type Method = Literal["password", "google", "microsoft", "email_code"]
+METHODS: tuple[Method, ...] = ("password", "google", "microsoft", "email_code")
+_METHOD_WORDS = {
+    "google": "with Google",
+    "microsoft": "with Microsoft",
+    "email_code": "with a code the site emails",
+}
 
 
 class LoginsError(Exception):
@@ -63,6 +72,7 @@ class Login:
     id: str
     site: str
     username: str
+    method: Method = "password"
 
 
 def origin_of(url: str) -> str | None:
@@ -111,7 +121,7 @@ class LoginVault:
 
     def logins(self) -> list[Login]:
         """Every saved login. Needs no key: only the password is sealed."""
-        return [Login(e["id"], e["site"], e["username"]) for e in self._read()["logins"]]
+        return [_login(e) for e in self._read()["logins"]]
 
     def for_site(self, origin: str | None) -> list[Login]:
         return [] if origin is None else [x for x in self.logins() if x.site == origin]
@@ -182,23 +192,36 @@ class LoginVault:
             if self._key is not None:
                 self._forget("locked")
 
-    def add(self, site: str, username: str, password: str) -> Login:
+    def add(self, site: str, username: str, password: str, method: Method = "password") -> Login:
+        """A "password" login seals its password; any other method keeps none."""
         with self._mutex:
             key = self._need_key()
             origin = origin_of(site)
             if origin is None:
                 msg = "the site must be an http or https address, like https://example.com"
                 raise LoginsError(msg, 422)
+            if method not in METHODS:
+                msg = f"the sign-in method must be one of: {', '.join(METHODS)}"
+                raise LoginsError(msg, 422)
+            if (method == "password") != bool(password):
+                msg = (
+                    "a password login needs its password"
+                    if method == "password"
+                    else f"a login that signs in {_METHOD_WORDS[method]} keeps no password"
+                )
+                raise LoginsError(msg, 422)
             doc = self._read()
-            login = Login(uuid.uuid4().hex, origin, username)
-            doc["logins"].append(
-                {
-                    "id": login.id,
-                    "site": login.site,
-                    "username": login.username,
-                    **_seal(key, password.encode(), _aad(login)),
-                }
-            )
+            login = Login(uuid.uuid4().hex, origin, username, method)
+            entry: dict[str, Any] = {
+                "id": login.id,
+                "site": login.site,
+                "username": login.username,
+            }
+            if method == "password":
+                entry |= _seal(key, password.encode(), _aad(login))
+            else:
+                entry["method"] = method
+            doc["logins"].append(entry)
             self._write(doc)
             self._used = self._clock()
             log.info("login %s added for %s", login.id, login.site)
@@ -224,7 +247,9 @@ class LoginVault:
             if entry is None:
                 msg = "there is no such saved login"
                 raise LoginsError(msg, 404)
-            login = Login(entry["id"], entry["site"], entry["username"])
+            login = _login(entry)
+            if login.method != "password":
+                raise no_password(login)
             try:
                 plain = _open(key, entry, _aad(login))
             except (KeyError, TypeError, ValueError) as exc:
@@ -271,7 +296,10 @@ class LoginVault:
         except (ValueError, KeyError, TypeError, OSError) as exc:
             raise _damaged() from exc
         if not all(
-            isinstance(e, dict) and {"id", "site", "username"} <= e.keys() for e in doc["logins"]
+            isinstance(e, dict)
+            and {"id", "site", "username"} <= e.keys()
+            and e.get("method", "password") in METHODS
+            for e in doc["logins"]
         ):
             raise _damaged()
         parsed: dict[str, Any] = doc
@@ -280,6 +308,20 @@ class LoginVault:
     def _write(self, doc: dict[str, Any]) -> None:
         private_dir(self._path.parent)
         write_private(self._path, json.dumps(doc, indent=2))
+
+
+def no_password(login: Login) -> LoginsError:
+    """Why a login that signs in another way has nothing to fill, and what to do instead."""
+    msg = (
+        f"the saved login for {login.site} signs in {_METHOD_WORDS[login.method]}, so there is "
+        "no password to fill: use the site's own sign-in button for it (the click asks the user "
+        "first)"
+    )
+    return LoginsError(msg, 409)
+
+
+def _login(entry: dict[str, Any]) -> Login:
+    return Login(entry["id"], entry["site"], entry["username"], entry.get("method", "password"))
 
 
 def _aad(login: Login) -> bytes:

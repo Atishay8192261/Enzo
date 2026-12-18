@@ -68,6 +68,8 @@ async def test_prepare_refuses_a_locked_vault_and_an_unknown_login(
     assert tool.prepare is not None
     assert (await tool.prepare(args(login, user, password))).args.site == shop.url  # the control
     await refused(tool, args(Login("nope", shop.url, USERNAME), user, password), "no saved login")
+    google = logins.add(shop.url, USERNAME, "", "google")
+    await refused(tool, args(google, user, password), "signs in with Google")
     logins.lock()
     await refused(tool, args(login, user, password), "locked")
 
