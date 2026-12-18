@@ -60,6 +60,7 @@ from enzo.redact import redact
 from enzo.schedule import FinishedTasks, Schedule
 from enzo.schedule.bus import Bus
 from enzo.store.migrate import upgrade
+from enzo.store.reach import plainly
 from enzo.store.repository import Store
 from enzo.store.schema import (
     ApprovalRow,
@@ -136,9 +137,12 @@ async def throwaway_database(base_url: str) -> AsyncIterator[str]:
     name = f"enzo_eval_{uuid.uuid4().hex[:10]}"
     target = make_url(base_url).set(database=name).render_as_string(hide_password=False)
     admin = create_async_engine(base_url, isolation_level="AUTOCOMMIT")
+    made = False
     try:
-        async with admin.connect() as conn:
-            await conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
+        with plainly(base_url):  # a wrong ENZO_DATABASE_URL is said in words, not a traceback
+            async with admin.connect() as conn:
+                await conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
+        made = True
         # Alembic runs its own event loop; its "Running upgrade …" lines are not for the user.
         quiet = logging.getLogger("alembic")
         level = quiet.level
@@ -149,8 +153,9 @@ async def throwaway_database(base_url: str) -> AsyncIterator[str]:
             quiet.setLevel(level)
         yield target
     finally:
-        async with admin.connect() as conn:
-            await conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        if made:  # else the server was never reached: a second try would only hide why
+            async with admin.connect() as conn:
+                await conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await admin.dispose()
 
 

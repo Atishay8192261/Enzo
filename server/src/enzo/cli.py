@@ -47,6 +47,7 @@ from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, state_dir
+from enzo.store.reach import DatabaseUnreachableError
 from enzo.updates import INSTALL, installed_version
 
 if TYPE_CHECKING:
@@ -301,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         DeployError,
         SshError,
         TunnelError,
+        DatabaseUnreachableError,
     ) as exc:
         print(f"{BAD} {exc}", file=sys.stderr)
         return 1
@@ -1045,8 +1047,8 @@ def _check_database() -> tuple[str, str]:
     build (the wheel's own can crash Postgres on another processor; ADR 0016)."""
     from enzo import bundled_vector  # noqa: PLC0415
 
-    if os.environ.get("ENZO_DATABASE_URL"):
-        return OK, "Database: your own Postgres (ENZO_DATABASE_URL), with its own pgvector"
+    if url := os.environ.get("ENZO_DATABASE_URL"):
+        return _check_own_database(url)
     try:
         status = bundled_vector.inspect(bundled_vector.bundled())
     except bundled_vector.PgvectorError as exc:
@@ -1060,6 +1062,18 @@ def _check_database() -> tuple[str, str]:
     if status.state == "source":
         return NOTE, f"{where} · pgvector off: {status.detail}"
     return BAD, f"{where} · pgvector off: {status.detail}"
+
+
+def _check_own_database(url: str) -> tuple[str, str]:
+    """The user's own Postgres: connect once and look for pgvector (changes nothing)."""
+    import asyncio  # noqa: PLC0415
+
+    from enzo.store import reach  # noqa: PLC0415
+
+    usable, words = asyncio.run(reach.check(url))
+    if not usable:
+        return BAD, f"Database: {words}"
+    return OK, f"Database: your own Postgres (ENZO_DATABASE_URL), {words}"
 
 
 def _check_search() -> tuple[str, str]:
