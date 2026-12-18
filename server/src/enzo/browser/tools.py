@@ -230,7 +230,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
     """The browser steps, bound to this gateway's browser. With ``images``, also a screenshot
     step, offered only to brains that can see (ADR 0027 left it out until images existed). With
     ``logins``, also the steps that sign in from the user's login vault (ADR 0093). With
-    ``held``, also the step that asks the user to sign in once on a card (Hark gap 2). With
+    ``held``, also the step that asks the user to sign in once on a card (one-time sign-in). With
     ``control``, also the step that asks the user to take control for one step (ADR 0111)."""
 
     def session() -> Session:
