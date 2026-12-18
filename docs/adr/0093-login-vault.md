@@ -69,7 +69,7 @@ What exists:
      asked for with hidden input, never in the command line) and `/logins delete <n>`.
    - Passphrases and passwords are never kept in client state after they are sent.
 
-7. **Sign-in method (Hark gap 11).** A login has a `method`: `password` (the default, and every login saved before
+7. **Sign-in method (reference-app gap 11).** A login has a `method`: `password` (the default, and every login saved before
    methods existed), `google`, `microsoft` or `email_code`.
    - Only a `password` login seals a password. The others keep site and username only; adding one with a password,
      or a `password` login without one, is refused (422).
@@ -86,7 +86,7 @@ What exists:
 - Losing the passphrase loses the logins: there is no recovery by design.
 - Two-factor codes are not stored; the user types them in the browser window, as today.
 
-## Addendum: sign in once without saving (Hark gap 2)
+## Addendum: sign in once without saving (reference-app gap 2)
 
 When no saved login fits, `browser_ask_sign_in(password_ref, username_ref?, username_hint?)` asks the user on its card.
 

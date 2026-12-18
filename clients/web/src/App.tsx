@@ -371,7 +371,7 @@ export function App({
   const wide = useWide();
   const asked = parseHash(hash);
   // Wide windows show Home as a column beside Chat, or as the whole window when "home" is asked
-  // for (the column's Full window button, Back, or a typed address), as Hark's full-screen Home.
+  // for (the column's Full window button, Back, or a typed address), as the reference app's full-screen Home.
   const where = asked;
   /** The place a chat is in: the main chat is Chat, every other one a project. */
   const placeOf = (id: string, main = chats.find((c) => c.id === id)?.pinned) =>

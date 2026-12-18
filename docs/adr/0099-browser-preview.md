@@ -1,6 +1,6 @@
 # ADR 0099 — A live preview of Enzo's browser task, never kept
 
-- **Status:** Accepted (2026-12-17), Claude, for the Hark-inspired workspace (#129; the research brief,
+- **Status:** Accepted (2026-12-17), Claude, for the reference-inspired workspace (#129; the research brief,
   removed from the repository on 2026-12-18, said: "A browser progress preview needs its own design for user access, redaction, and
   lifecycle before implementation").
 - **Spec:** §7.2.4 (live browser task), §10.1 (seeing background work), §11.2 (what is stored), §12.5 (secrets on
@@ -8,7 +8,7 @@
 
 ## Context
 
-Enzo's browser task runs in its own window, and on a server or a hidden window the user cannot see it. The Hark
+Enzo's browser task runs in its own window, and on a server or a hidden window the user cannot see it. The reference app's
 workspace shows the user what background work is doing as it happens. For a browser task, that means a picture of the
 page. Enzo can already take a picture of the page: `Session.screenshot()` (used by `browser_screenshot`) blacks out
 password, card and one-time-code fields and refuses a page outside the task's approved sites. What is missing is a way

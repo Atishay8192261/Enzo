@@ -224,7 +224,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
     app.add_middleware(SameUserSignIns)
     # The web app calls /api/…: in development Vite strips the prefix, here the gateway does.
     app.add_middleware(StripApiPrefix)
-    # Details typed on a one-time sign-in card wait here for the browser step (Hark gap 2).
+    # Details typed on a one-time sign-in card wait here for the browser step (gap 2).
     app.state.held_sign_ins = HeldSignIns()
     if service is not None:
         app.state.service = service  # available even when the ASGI server skips lifespan

@@ -897,13 +897,13 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   A no writes and deletes nothing. Hand edits in Memory.md, gateway `DELETE /memory/{id}` and imports are unchanged.
 - [x] Session approvals pin the files a command names (spec audit, ADR 0049 note 2026-12-17): `sh build.sh` approved
   for the session asks again once `build.sh` (or any file inside the folder the command names) changes.
-- [x] Feed says which cards wait now (Hark workspace, #129, ADR 0051 note): each `/feed` item has `card_open`, true
+- [x] Feed says which cards wait now (reference workspace, #129, ADR 0051 note): each `/feed` item has `card_open`, true
   while its chat (`chat_id`, else `conversation_id`) has an approval waiting by the conversation endpoint's count.
 - [x] Eval research.cited (EZ-06, ADR 0066): the eval harness gives a task helpers and the deep-research workflow and
   waits for its run; the task checks the saved report cites only pages `read_page` fetched (suite v7, 21 tasks).
 - [x] Calendar clashes in the brief (round 4, ADR 0053 #7): an "Overlapping" section pairs today's timed events
   that overlap (not free, declined, all-day or back-to-back ones), and the headline counts them ("1 clash").
-- [x] Browser preview (ADR 0099, Hark workspace #129): `GET /conversations/{id}/browser/preview` is one PNG of the
+- [x] Browser preview (ADR 0099, reference workspace #129): `GET /conversations/{id}/browser/preview` is one PNG of the
   task's page, blacked out like `browser_screenshot`, never kept; 404 no task, 409 busy/off-site, 429 within 1 s.
 - [x] New look design (ADR 0100, docs/design/new-look.md): Home | Chat | Projects over a sky, Light/Dark/Auto,
   Newsreader + Inter + JetBrains Mono; built in six PRs
