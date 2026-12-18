@@ -93,6 +93,7 @@ import { ScheduledTasks, type ScheduledTasksClient } from "./ScheduledTasks.tsx"
 import { SearchOverlay, useSearchShortcut } from "./Search.tsx";
 import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
 import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
+import { SignedIn, type SignedInClient } from "./SignedIn.tsx";
 import { Sky } from "./Sky.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
@@ -259,6 +260,7 @@ export function App({
     UpdateClient &
     LensClient &
     ScheduledTasksClient &
+    SignedInClient &
     Pick<GatewayClient, "finishSetup">;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
@@ -371,7 +373,7 @@ export function App({
   const wide = useWide();
   const asked = parseHash(hash);
   // Wide windows show Home as a column beside Chat, or as the whole window when "home" is asked
-  // for (the column's Full window button, Back, or a typed address), as Hark's full-screen Home.
+  // for (the column's Full window button, Back, or a typed address), as the reference app's full-screen Home.
   const where = asked;
   /** The place a chat is in: the main chat is Chat, every other one a project. */
   const placeOf = (id: string, main = chats.find((c) => c.id === id)?.pinned) =>
@@ -1025,7 +1027,10 @@ export function App({
   /** What each part of Settings holds, one glass group per part. */
   const sectionParts = (to: SettingsSection): ReactNode[] =>
     ({
-      Accounts: [<Accounts key="a" client={client} onChange={() => void refreshBrains()} />],
+      Accounts: [
+        <Accounts key="a" client={client} onChange={() => void refreshBrains()} />,
+        <SignedIn key="b" client={client} onSignedOut={() => window.location.reload()} />,
+      ],
       Connections: [
         <Connectors key="c" client={client} onOpenAccounts={() => setSection("Accounts")} />,
         <Logins key="l" client={client} />,

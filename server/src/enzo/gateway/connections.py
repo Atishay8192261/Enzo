@@ -143,7 +143,8 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
     env = os.environ if cfg.use_env_keys else None
     github_configured = bool(cfg.github_client_id and cfg.github_client_id.strip())
     try:
-        vault = open_vault(cfg.config_dir, key)
+        # No keychain (Linux, WSL): a private key file is made, with a warning (ADR 0009).
+        vault = open_vault(cfg.config_dir, key, make_key=True)
     except VaultUnavailableError as exc:
         accounts = AccountsService(
             config,

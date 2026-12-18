@@ -60,7 +60,7 @@ export function pastRuns(item: Scheduled, notices: ScheduledNotice[]): Scheduled
 }
 
 /**
- * Settings > Scheduled tasks (Hark's Scheduled Tasks): every reminder, task and daily brief still
+ * Settings > Scheduled tasks (the reference app's Scheduled Tasks): every reminder, task and daily brief still
  * to come, each opening a page with its schedule and past runs. Cancel asks first, as /cancel
  * does. Pause and Resume do not ask: either is undone with one press (ADR 0108).
  */

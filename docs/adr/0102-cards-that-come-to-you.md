@@ -10,7 +10,7 @@
 
 ## Context
 
-The Hark references show more kinds of Home card than ADR 0101 covers. Besides the brief, the alerts and the panels,
+The reference designs show more kinds of Home card than ADR 0101 covers. Besides the brief, the alerts and the panels,
 there are cards that notice a habit and offer to automate it, cards that suggest connecting an account, cards that
 pull a deadline out of email and offer the next step, cards for rules the user has running, and a reply action on
 any card. Enzo already knows most of what these cards need: the coach finds repeated asks, the brief reads mail and
@@ -23,20 +23,20 @@ through an approval card that exists today. No card acts on its own.
 
 ## Decision
 
-1. **Pattern cards** (Hark's pattern suggestion). When the coach records a repeated ask (ADR 0050), the idea also
+1. **Pattern cards** (the reference app's pattern suggestion). When the coach records a repeated ask (ADR 0050), the idea also
    keeps the days and times of the asks. If three or more fell on the same weekday, or within an hour of the same time
    of day, the card reads in two tones, "You ask for **the weekly sales numbers** on **Mondays**", with keycaps
    `Every Monday` and `Playbook`, and `×` to dismiss. `Every Monday` opens Chat with "Every Monday at 09:00: <the
    ask>" typed in, which sets up a scheduled task through its usual approval. `Playbook` opens Chat with the playbook
    offer, as today. With no routine, the card offers only `Playbook`. These cards replace the generic idea card for
    coach ideas; the user's own ideas stay in the Ideas panel.
-2. **Connection cards** (Hark's suggest connection). Enzo records, per service (Google, GitHub, a model account),
+2. **Connection cards** (the reference app's suggest connection). Enzo records, per service (Google, GitHub, a model account),
    when something the user asked for could not be done because it was not connected: a tool refused with "not
    connected", a watch or the brief that could not read. The card says what it would have done, in the user's words
    ("Connect **Google** so Enzo can read **your calendar** for the brief"), with one `Connect` keycap that opens
    Settings → Connections at that service, and `×`. One card per service; once connected or dismissed, it does not
    come back for 30 days. It sits under Set up, which keeps only the first-run steps.
-3. **Deadline cards** (Hark's proactivity cards from mail). Each time the brief is made, and at most every 3 hours
+3. **Deadline cards** (the reference app's proactivity cards from mail). Each time the brief is made, and at most every 3 hours
    while Enzo runs, Enzo searches Gmail read-only for mail from the last 7 days that usually carries a date to act
    on: bills and payment due, renewals and subscriptions ending, travel (flight, train, hotel, booking), invitations
    asking for a reply, and deliveries. The search words are a fixed list in code. A hit becomes a card with the
@@ -46,11 +46,11 @@ through an approval card that exists today. No card acts on its own.
    - `×` dismisses it. One card per email thread; at most 5 at once, newest first.
    Nothing is sent, changed, labelled or archived. Without Gmail there are no deadline cards (a connection card says
    why), and a read error shows nothing but a log line.
-4. **Card states** (Hark's idle, working, done). An action that starts a chat turn (`Remind me`, `Every Monday`,
+4. **Card states** (the reference app's idle, working, done). An action that starts a chat turn (`Remind me`, `Every Monday`,
    `Try`) marks the card *working*: its keycap is replaced by the shimmer line. When that turn ends, the card shows a
    check and "Done" for 30 seconds and then goes away; if the turn ended waiting on an approval, it moves to Needs
    you. The state lives in the app, not on the server.
-5. **The Automations panel** (Hark's rule cards). A built-in panel lists what runs on its own: scheduled tasks,
+5. **The Automations panel** (the reference app's rule cards). A built-in panel lists what runs on its own: scheduled tasks,
    reminders that repeat, watches and panels, each as one line ("Every Friday 17:00 · remind me to file hours"), with
    its next time and a `•••` to cancel it (a stopped watch also offers `Turn on`, which asks again after a new dry
    run, ADR 0031). It uses the existing endpoints; there is no pause, as there is none today. This is also where a
@@ -63,7 +63,7 @@ through an approval card that exists today. No card acts on its own.
 
 ## Left out
 
-- Model-written cards (Hark classifies mail with a model; here the search words are fixed, so a card can miss a
+- Model-written cards (the reference app classifies mail with a model; here the search words are fixed, so a card can miss a
   deadline but can never be steered by an email).
 - Acting from a card without a chat: paying, replying, archiving or RSVP-ing from Home.
 - Webhook-driven mail (Gmail push needs a public address; Enzo runs on the user's computer).

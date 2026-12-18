@@ -1040,8 +1040,12 @@ def _check_vault() -> tuple[str, str]:
         vault = open_vault(cfg.config_dir, key)
     except VaultUnavailableError as exc:
         return BAD, f"Credential vault: {exc}"
-    kind = "encrypted file" if isinstance(vault, EncryptedFileVault) else "system keychain"
-    return OK, f"Credential vault: {kind}"
+    if not isinstance(vault, EncryptedFileVault):
+        return OK, "Credential vault: system keychain"
+    if key is None:
+        # The key is the file vault.key beside the vault: fine, but weaker than a keychain.
+        return OK, "Credential vault: encrypted file, key in vault.key (less safe than a keychain)"
+    return OK, "Credential vault: encrypted file"
 
 
 def _check_database() -> tuple[str, str]:

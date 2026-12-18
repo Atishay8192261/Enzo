@@ -407,7 +407,7 @@ def test_the_login_vault_is_not_in_a_backup() -> None:
 
 
 def test_a_login_that_signs_in_another_way_keeps_no_password(tmp_path: Path) -> None:
-    """Hark gap 11: a Google, Microsoft or emailed-code login is saved without a password, and
+    """Gap 11: a Google, Microsoft or emailed-code login is saved without a password, and
     there is never one to fill for it."""
     v = ready(tmp_path)
     google = v.add(SITE, "ada@gmail.com", "", "google")

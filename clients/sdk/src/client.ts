@@ -180,6 +180,17 @@ export interface BriefNow {
   text: string;
 }
 
+/** A browser signed in to the web app (gap 13). Names come from a short fixed list, never
+ * the raw user agent, and there is no address. */
+export interface WebSession {
+  id: string;
+  browser: string;
+  os: string;
+  started_at: string;
+  last_seen_at: string;
+  this_browser: boolean;
+}
+
 /** A reminder, scheduled task or daily brief still to come (spec §9.3, ADR 0053). */
 export interface Scheduled {
   id: number;
@@ -1601,6 +1612,24 @@ export class GatewayClient {
 
   async cancelScheduled(id: number): Promise<void> {
     await this.#json("DELETE", `/scheduled/${id}`);
+  }
+
+  /** The browsers signed in to the web app, the newest first. */
+  webSessions(): Promise<WebSession[]> {
+    return this.#json("GET", "/auth/web-sessions") as Promise<WebSession[]>;
+  }
+
+  /** Sign one browser out; ending this browser's own signs it out here too. */
+  async endWebSession(id: string): Promise<void> {
+    await this.#json("DELETE", `/auth/web-sessions/${encodeURIComponent(id)}`);
+  }
+
+  /** Sign out every other browser, keeping this one; returns how many ended. */
+  async endOtherWebSessions(): Promise<number> {
+    const body = (await this.#json("DELETE", "/auth/web-sessions?keep_this=true")) as {
+      ended: number;
+    };
+    return body.ended;
   }
 
   /** Hold a reminder or task (ADR 0108): it runs nothing until `resumeScheduled`. */

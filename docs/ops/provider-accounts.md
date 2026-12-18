@@ -98,7 +98,7 @@ What to know:
 | 422 "rejected this key" | The provider refused the key | Create a new key, connect again |
 | 502 "could not check the key" | Provider unreachable, rate limited or down | Retry later; nothing was saved |
 | 409 "not connected" | No key saved for this provider | `/login <provider>` |
-| 503 | No keychain and no `ENZO_VAULT_KEY` | Set `ENZO_VAULT_KEY` (see Setup) |
+| 503 | No keychain, no `ENZO_VAULT_KEY`, and credentials saved before that Enzo cannot open (a `vault.json` with no key, or a keychain that is not running) | Set `ENZO_VAULT_KEY` to the old key, or start the keychain. With nothing saved yet, Enzo makes `config/vault.key` itself (less safe than a keychain) |
 
 ChatGPT sign-in messages:
 

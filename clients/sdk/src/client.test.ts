@@ -981,6 +981,29 @@ describe("workflows (spec §9.6)", () => {
   });
 });
 
+describe("signed-in browsers (gap 13)", () => {
+  it("lists them, ends one, and ends all but this one", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url, init) => {
+        if (init.method === "DELETE" && url.includes("keep_this"))
+          return Response.json({ ended: 2 });
+        if (init.method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json([{ id: "a1", browser: "Chrome", os: "macOS", this_browser: true }]);
+      }, seen),
+    });
+    expect((await client.webSessions()).map((s) => s.browser)).toEqual(["Chrome"]);
+    await client.endWebSession("b/2");
+    expect(await client.endOtherWebSessions()).toBe(2);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/auth/web-sessions",
+      "DELETE http://enzo/auth/web-sessions/b%2F2",
+      "DELETE http://enzo/auth/web-sessions?keep_this=true",
+    ]);
+  });
+});
+
 describe("reminders (spec §9.3)", () => {
   it("lists and cancels them, and reads a chat's delivered ones", async () => {
     const seen: Seen[] = [];

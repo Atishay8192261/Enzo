@@ -131,6 +131,7 @@ import type { Restart } from "./memory.ts";
 import { type Choice, Picker } from "./Picker.tsx";
 import { Prompt } from "./Prompt.tsx";
 import { Setup } from "./Setup.tsx";
+import { SignInPrompt } from "./SignInPrompt.tsx";
 import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "./Transcript.tsx";
 import { type ImageProtocol, ImagesContext, type KnownImage } from "./terminalImages.ts";
 import { COLOR, markdownStyle } from "./theme.ts";
@@ -425,6 +426,8 @@ export function App({
     secret?: { submit: (secret: string) => Promise<string | ErrorReply> };
     what?: string;
   } | null>(null);
+  // The one-time sign-in card whose username and password are being typed (ADR 0093).
+  const [signingIn, setSigningIn] = useState<string | null>(null);
   // Another assistant's answer, read into rows and waiting for the user's ticks (ADR 0064).
   const [importing, setImporting] = useState<{
     source: string;
@@ -1367,6 +1370,11 @@ export function App({
       // never approve by accident. Anything else is a new message, and the card is closed as not
       // approved (#55).
       const answer = APPROVAL_WORDS[line.toLowerCase()];
+      // A one-time sign-in card is approved with a username and password, never a bare yes.
+      if (answer === true && approval.login) {
+        setSigningIn(approval.id);
+        return true;
+      }
       if (answer !== undefined) {
         void decide(approval.id, answer);
         return true;
@@ -1388,15 +1396,25 @@ export function App({
 
   // Keys for the whole app. The input, the slash popup and dialogs see each key first and
   // mark the ones they used, so a key does one thing only.
-  const latest = useRef({ approval, state, stop, decide, login, picker, setupOpen, queued });
-  latest.current = { approval, state, stop, decide, login, picker, setupOpen, queued };
+  const latest = useRef({
+    approval,
+    state,
+    stop,
+    decide,
+    login,
+    signingIn,
+    picker,
+    setupOpen,
+    queued,
+  });
+  latest.current = { approval, state, stop, decide, login, signingIn, picker, setupOpen, queued };
   useKeyboard((key) => {
     const now = latest.current;
     if (key.ctrl && key.name === "d") {
       key.preventDefault();
       return onQuit();
     }
-    if (key.defaultPrevented || now.login || now.picker || now.setupOpen) return;
+    if (key.defaultPrevented || now.login || now.signingIn || now.picker || now.setupOpen) return;
     if (key.ctrl && key.name === "p") {
       key.preventDefault();
       return setPicker("palette");
@@ -1675,7 +1693,21 @@ export function App({
 
   const history = state.items.filter((i) => i.role === "user").map((i) => i.text);
   const busy = state.status === "streaming";
-  const prompt = login ? (
+  const signIn = signingIn && approval?.id === signingIn ? approval : null;
+  const prompt = signIn ? (
+    <SignInPrompt
+      site={signIn.login?.site ?? null}
+      usernameHint={signIn.login?.usernameHint ?? null}
+      onSubmit={(typed) => {
+        setSigningIn(null);
+        void decide(signIn.id, true, false, typed);
+      }}
+      onCancel={() => {
+        setSigningIn(null);
+        say("Sign-in not sent. The card is still open: y to type it again, n to decline.");
+      }}
+    />
+  ) : login ? (
     <KeyPrompt
       provider={login.provider}
       {...(login.google ? { what: "Google OAuth client file" } : {})}
@@ -1712,9 +1744,11 @@ export function App({
       focused={!picker && !covered}
       placeholder={
         approval
-          ? sessionChoice(approval).enabled
-            ? "y approves once · s for this session · n declines · or type a new message"
-            : "y approves once · n declines · or type a new message"
+          ? approval.login
+            ? "y to sign in · n declines · or type a new message"
+            : sessionChoice(approval).enabled
+              ? "y approves once · s for this session · n declines · or type a new message"
+              : "y approves once · n declines · or type a new message"
           : busy
             ? "Enzo is working… (esc stops it)"
             : "Message Enzo, / for commands, @ for files"

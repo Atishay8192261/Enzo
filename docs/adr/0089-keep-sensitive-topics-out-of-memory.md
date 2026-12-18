@@ -39,11 +39,31 @@ switch, "Keep sensitive topics out of memory", turns the check on. It is off by 
 8. **Where the user sees it.** Web Settings, Memories tab: the checkbox "Keep sensitive topics out of memory".
    Terminal: `/memory sensitive` shows it, `/memory sensitive on|off` sets it.
 
+## Decided 2026-12-18 (Atishay)
+
+The review asked whether the check may trust the brain's label, and whether Enzo should keep these topics at all.
+Atishay: the user chose to tell Enzo, so remembering health and the like is fine, said plainly up front.
+
+9. **Kept by default, said once.** The switch stays off by default. The first time Enzo keeps a memory with a topic,
+   `remember` returns a `notice` and the brain tells the user, once, in a sentence: Enzo remembers facts like this
+   to help, keeps them on their computer, never puts them in anything it sends unless they ask, and they can see or
+   remove any memory in Settings, Memories, or by asking to forget it. `memory.json` records `"told": true` beside
+   the switch; turning the switch on or off keeps it. With the switch on nothing is kept, so nothing is said.
+10. **Never sent on.** The system prompt says these memories stay with Enzo: never in an email, form, post or search
+    unless the user asks. The outgoing check (a card that says "This includes a health detail") still runs.
+11. **Easy to see and remove.** Unchanged: `/memory`, Settings, Memories in the web app, and Memory.md show every
+    memory, and `forget` removes one.
+12. **The label is trusted, as before.** No word list and no second model run.
+13. **What the user gives Enzo is theirs to decide.** `refuse_private` (shell and project commands) stays a check of
+    the command's text only; Enzo does not scan pictures or files the user gives it for private details. The privacy
+    policy says so.
+14. **Not now:** a connector for a health app. A later idea only.
+
 ## Not done
 
 - A switch per topic. One switch covers all five.
-- Checking a memory without a topic: if the brain leaves the field out for a sensitive memory, it is kept. The check
-  trusts the brain's label, as asked.
+- Checking a memory without a topic: if the brain leaves the field out for a sensitive memory, it is kept, and no
+  notice is given. The check trusts the brain's label, as asked.
 - Removing sensitive memories already kept when the switch is turned on.
 
 ## Verification
