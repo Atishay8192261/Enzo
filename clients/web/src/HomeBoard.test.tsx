@@ -730,7 +730,6 @@ describe("Panels (ADR 0101 #4)", () => {
     expect(within(card).getByText("+3.54%").textContent).toContain("up");
   });
 
-
   it("draws each of the seven blocks as the design sizes it", async () => {
     board(fake(homeOf({ panels: [user("7", "Everything", { blocks: ALL_BLOCKS })] })));
     const card = await screen.findByRole("region", { name: "Everything" });
