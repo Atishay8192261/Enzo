@@ -56,11 +56,82 @@ def test_a_products_card_is_printable_and_cites_each_site() -> None:
             {"kind": "list", "title": "x", "items": [{"title": "x", "source": "https://a.b/ c"}]},
             "spaces or control",
         ),
+        ({"kind": "event", "title": "Dinner", "items": [{"title": "Dinner"}]}, "needs when"),
+        (
+            {
+                "kind": "event",
+                "title": "Dinner",
+                "items": [{"title": "Dinner", "when": "Fri 7pm", "date": "2026-02-30"}],
+            },
+            "YYYY-MM-DD",
+        ),
+        (
+            {"kind": "trips", "title": "JFK to CUN", "items": [{"title": "AA", "depart": "07:27"}]},
+            "needs arrive, origin, destination",
+        ),
+        ({"kind": "links", "title": "Read", "items": [{"title": "A page"}]}, "needs its source"),
     ],
 )
 def test_a_card_missing_what_its_kind_needs_is_refused(card: dict[str, object], why: str) -> None:
     with pytest.raises(CardError, match=why):
         make_card(CardParams.model_validate(card))
+
+
+def test_an_event_a_trip_and_a_link_keep_their_own_fields_and_nothing_else() -> None:
+    event = make_card(
+        CardParams.model_validate(
+            {
+                "kind": "event",
+                "title": "Dinner with Sam",
+                "items": [
+                    {
+                        "title": "Dinner\x1b[2J",
+                        "when": "Fri 18 Dec, 19:00-21:00",
+                        "date": "2026-12-18",
+                        "where": "Left Bank, Santana Row",
+                    }
+                ],
+            }
+        )
+    )
+    assert event.items[0].date == "2026-12-18"
+    assert event.items[0].title == "Dinner [2J"
+    trip = make_card(
+        CardParams.model_validate(
+            {
+                "kind": "trips",
+                "title": "New York to Cancun",
+                "items": [
+                    {
+                        "title": "American",
+                        "depart": "07:27",
+                        "arrive": "12:37",
+                        "origin": "JFK",
+                        "destination": "CUN",
+                        "duration": "6h 10m",
+                        "stops": "1 stop, MIA",
+                        "price": "$598",
+                    }
+                ],
+            }
+        )
+    )
+    dumped = trip.model_dump()["items"][0]
+    assert dumped["stops"] == "1 stop, MIA"
+    assert "date" not in dumped
+    links = make_card(
+        CardParams.model_validate(
+            {
+                "kind": "links",
+                "title": "Read before you go",
+                "items": [{"title": "Visa rules", "source": "https://www.gob.mx/visa"}],
+            }
+        )
+    )
+    assert links.items[0].site == "gob.mx/visa"
+    # An older card dumps exactly as before: no empty new fields.
+    kettles = make_card(CardParams.model_validate(KETTLES)).model_dump()["items"][1]
+    assert set(kettles) == {"title", "detail", "when", "where", "price", "source", "site", "note"}
 
 
 async def test_cards_go_with_the_reply_live_and_when_the_chat_is_reopened(store: Store) -> None:

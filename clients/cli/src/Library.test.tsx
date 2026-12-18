@@ -1,9 +1,16 @@
 import { describe, expect, it, mock } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Card, LibraryItem } from "@enzo/sdk";
-import { freePath } from "./library.ts";
+import { freePath, openCopy, saveCopy } from "./library.ts";
 import {
   arrow,
   done,
@@ -127,6 +134,33 @@ describe("/library in the terminal (spec §10.2)", () => {
     const folder = mkdtempSync(join(tmpdir(), "enzo-dl-"));
     writeFileSync(join(folder, "budget.csv"), "mine");
     expect(freePath(folder, "budget.csv")).toBe(join(folder, "budget (2).csv"));
+  });
+
+  it("a saved copy never writes through a link, even one that leads nowhere", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "enzo-dl-"));
+    const elsewhere = join(mkdtempSync(join(tmpdir(), "enzo-other-")), "victim.txt");
+    symlinkSync(elsewhere, join(folder, "budget.csv"));
+    const client = { file: async () => new Blob(["copy"]) };
+    const saved = await saveCopy(client, ITEM, folder);
+    expect(saved).toBe(join(folder, "budget (2).csv"));
+    expect(readFileSync(saved, "utf8")).toBe("copy");
+    expect(existsSync(elsewhere)).toBe(false);
+  });
+
+  it("opens each copy from a new folder only this user can enter (M21)", async () => {
+    const client = { file: async () => new Blob(["copy"]) };
+    const opened: string[] = [];
+    const open = async (path: string) => {
+      opened.push(path);
+    };
+    const first = await openCopy(client, ITEM, open);
+    const second = await openCopy(client, ITEM, open);
+    expect(opened).toEqual([first, second]);
+    expect(dirname(first)).not.toBe(dirname(second));
+    expect(dirname(first)).not.toBe(join(tmpdir(), "enzo-library", String(ITEM.id)));
+    expect(basename(first)).toBe("budget.csv");
+    expect(readFileSync(first, "utf8")).toBe("copy");
+    if (process.platform !== "win32") expect(statSync(dirname(first)).mode & 0o777).toBe(0o700);
   });
 });
 

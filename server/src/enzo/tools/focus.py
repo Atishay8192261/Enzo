@@ -57,7 +57,8 @@ TOOLBOXES: dict[str, str] = {
     "requests): run or stop one",
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
     "chats": "The user's other chats: list them, read one when the user asks about it",
-    "cards": "Show options, products, an agenda or a checklist as a card in the chat",
+    "cards": "Show options, products, an agenda, an event, trips, links or a checklist as a "
+    "card in the chat",
     "code": "The user's own code projects on this computer: grant a project folder, find, "
     "search and read its files, change them (each change shown as a diff), run its tests or "
     "build, git status, diff, log and commit",

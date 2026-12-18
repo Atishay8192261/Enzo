@@ -83,6 +83,10 @@ the references is a number, a list, a small table or a short summary.
    Fahrenheit where the browser's region uses it, Celsius elsewhere.
 9. **Panel menu:** `Refresh`, `Edit` (opens its chat with the prompt), `Move up`, `Move down`, `Remove`. No drag and
    drop in the first version.
+10. **Home as the whole window (wide screens):** beside the open Home column, a second round button, `Show Home full
+    window`, opens Home across the whole window, as Hark's full-screen Home. The address is `#home`, so Back returns.
+    The controls become the phone's: search on the left and `Home | Chat | Projects` with Home current; the message
+    box stays at the foot. `Chat` brings back the column beside the chat.
 
 ## Consequences
 
