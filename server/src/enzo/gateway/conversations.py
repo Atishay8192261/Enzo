@@ -3,10 +3,10 @@
 
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from types import MappingProxyType
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Protocol, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, params
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -46,7 +46,7 @@ from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.tools.focus import focused
-from enzo.tools.registry import ToolRegistry
+from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
 from enzo.tools.unstored import sources_of, sources_of_turn
 
 
@@ -300,10 +300,10 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     @router.get("/{conversation_id}/messages")
     async def messages(conversation_id: uuid.UUID, s: ServiceDep) -> list[dict[str, Any]]:
         await _require(s, conversation_id)
-        took = {t.call_id: t.latency_ms for t in await s.store.tool_calls(conversation_id)}
+        ran = await s.store.tool_calls(conversation_id)
         origins = await s.store.origins(conversation_id)
         history = await s.store.history(conversation_id)
-        shown = _shown_all(history, s.registry, took)
+        shown = _shown_all(history, s.registry, ran)
         for i, origin in origins.items():
             # A scheduled run, a watch, a helper's brief or helpers' reports: not the user typing.
             shown[i]["origin"] = origin
@@ -559,22 +559,49 @@ SUMMARIZED = (
 NOT_SUMMARIZED = "Couldn't summarize older messages this time, so this reply read the whole chat."
 
 
-def _shown_all(
-    history: list[Message], registry: ToolRegistry, took: dict[str, float]
-) -> list[dict[str, Any]]:
-    # Every tool the chat could have been offered, ``load_tools`` too: each step reads as it
-    # did live (ADR 0040).
+class _Ran(Protocol):
+    @property
+    def call_id(self) -> str: ...
+    @property
+    def label(self) -> str | None: ...
+
+
+def step_words(registry: ToolRegistry, ran: Iterable[_Ran]) -> Callable[[ToolCall], str]:
+    """Each stored step in plain words, as it read live (#40). Every tool the chat could have
+    been offered, ``load_tools`` too (ADR 0040); a step whose tool is gone (a connector removed)
+    keeps the words it was saved with, never "Working on a step"."""
     everything = focused(registry, list(registry.toolboxes()))
-    return [_shown(m, everything, took) for m in history]
+    kept = {r.call_id: r.label for r in ran if r.label}
+
+    def words(call: ToolCall) -> str:
+        now = everything.activity(call)
+        return kept.get(call.id, now) if now == GENERIC_ACTIVITY else now
+
+    return words
 
 
-def _shown(message: Message, registry: ToolRegistry, took: dict[str, float]) -> dict[str, Any]:
+class _Took(_Ran, Protocol):
+    @property
+    def latency_ms(self) -> float: ...
+
+
+def _shown_all(
+    history: list[Message], registry: ToolRegistry, ran: Sequence[_Took]
+) -> list[dict[str, Any]]:
+    label = step_words(registry, ran)
+    took = {t.call_id: t.latency_ms for t in ran}
+    return [_shown(m, label, took) for m in history]
+
+
+def _shown(
+    message: Message, label: Callable[[ToolCall], str], took: dict[str, float]
+) -> dict[str, Any]:
     """A stored message for the chat: each tool call carries its step in plain words (#40)
     and how long it took (#49)."""
     out = message.model_dump(mode="json")
     for part, raw in zip(message.parts, out["parts"], strict=True):
         if isinstance(part, ToolCall):
-            raw["label"] = registry.activity(part)
+            raw["label"] = label(part)
             if part.id in took:
                 raw["latency_ms"] = took[part.id]
     return out

@@ -692,6 +692,7 @@ class Store:
                     is_error=o.result.is_error,
                     result=o.result.content,
                     latency_ms=o.latency_ms,
+                    label=o.label,
                     turn_id=turn_id,
                     # When the call started, not when the turn was saved (#43).
                     created_at=o.started_at,
