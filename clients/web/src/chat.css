@@ -809,3 +809,71 @@ button.keycap:active:not(:disabled) {
   gap: 12px;
   margin-top: 8px;
 }
+
+/* ---------- an email waiting for a yes: laid out as the email ---------- */
+.draft-intro {
+  margin: -4px 0 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.draft-mail {
+  margin: 0 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-tile);
+  background: var(--cell);
+  overflow: hidden;
+}
+.draft-mail dl {
+  margin: 0;
+}
+.draft-head {
+  display: flex;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 14px;
+}
+.draft-head dt {
+  flex: 0 0 56px;
+  color: var(--ink-2);
+}
+.draft-head dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.approval .draft-body {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: 400 14px / 1.55 var(--font-ui);
+  max-height: 24rem;
+}
+.approval.draft .buttons .send {
+  background: var(--solid);
+  border-color: transparent;
+  color: var(--on-solid);
+}
+.approval.editing label {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.approval.editing input,
+.approval.editing textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--cell);
+  font-size: 14px;
+}
+.approval.editing textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
