@@ -279,3 +279,33 @@ class launcher_listening:  # noqa: N801 - used as a context manager
 
     def __exit__(self, *_exc: object) -> None:
         self._sock.close()
+
+
+@pytest.mark.parametrize(
+    ("action", "code", "said"),
+    [
+        ("start", 1, "✗ Enzo isn't set up as a service here"),
+        ("stop", 0, "so there is nothing to stop."),
+        ("remove", 0, "so there is nothing to remove."),
+    ],
+)
+def test_start_stop_and_remove_with_no_service_say_so_and_run_no_systemctl(
+    machine: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action: str,
+    code: int,
+    said: str,
+) -> None:
+    from enzo import cli  # noqa: PLC0415
+
+    ran: list[str] = []
+    real = service.run
+    monkeypatch.setattr(service, "run", lambda args, **kw: ran.append(args[0]) or real(args, **kw))
+    monkeypatch.setattr(service, "manager", lambda: service.Systemd(machine["home"]))
+    assert cli.run_service(action, port=None, as_json=False) == code
+    out = capsys.readouterr().out
+    assert said in out
+    assert "systemctl" not in out
+    assert "Removed" not in out
+    assert ran == []
