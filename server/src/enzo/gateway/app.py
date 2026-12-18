@@ -525,9 +525,7 @@ async def _connectors(
     """GitHub, Google and Google Maps (ADR 0012, 0026, 0080), then the user's own MCP servers
     (ADR 0062), listed in the background so a slow one never holds up the start."""
     servers = CustomServers(cfg.config_dir / "mcp-servers.json", acct.vault, reserved=RESERVED)
-    app.state.custom_connectors = custom = UserConnectors(
-        servers, tools, cwd=cfg.workspace_dir, port=cfg.port
-    )
+    app.state.custom_connectors = custom = UserConnectors(servers, tools, port=cfg.port)
     connectors = Connectors(tools, acct, http, google, custom=custom, on_signed_in=on_signed_in)
     await connectors.refresh("github")
     await connectors.refresh("google")

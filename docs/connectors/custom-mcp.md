@@ -73,6 +73,8 @@ client id document (Home Assistant), which Enzo does not do yet.
   asks.
 - Send a private detail (a name from People or About you, an address, a phone) in a read without asking first.
 - Give a command server your other keys: it sees a small environment (PATH, HOME, language settings) and its own key.
+- Run a command server in your Enzo folder: it runs in its own private folder (`~/.local/state/enzo/connectors`), so
+  a file Enzo wrote can't change what it runs. Give a script by its full path.
 - Follow instructions in a server's answers: they are shown to the model as outside content.
 
 ## Troubleshooting
