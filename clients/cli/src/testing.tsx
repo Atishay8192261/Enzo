@@ -30,6 +30,7 @@ import type {
   SetupClient,
   SpendingClient,
   Start,
+  TrashClient,
   WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -245,6 +246,7 @@ export type Client = ChatClient &
   ImportClient &
   AccountsClient &
   ChatsClient &
+  TrashClient &
   MemoryClient &
   PrivacyClient &
   ProjectsClient &
@@ -462,6 +464,8 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     conversations: async () => [],
     renameConversation: mock(async () => {}),
     deleteConversation: mock(async () => {}),
+    trashedConversations: async () => [],
+    restoreConversation: mock(async () => {}),
     mainChat: mock(async () => "main-chat"),
     pinConversation: mock(async () => {}),
     keepConversation: mock(async () => {}),

@@ -181,6 +181,34 @@ describe("past chats (#38)", () => {
     await press(s, "RETURN");
     const frame = await until(s, WORDMARK); // a fresh chat, on the opening screen
     expect(deleteConversation).toHaveBeenCalledWith("c1");
-    expect(frame).toContain("Moved “plan my week” to the trash");
+    expect(frame).toContain("Moved “plan my week” to the trash (bring it back with /trash)");
+  });
+
+  it("/trash lists deleted chats and brings one back by its number (ADR 0018)", async () => {
+    const trashedConversations = mock(async () =>
+      PAST.map((c) => ({ ...c, trashed_at: c.last_active })),
+    );
+    const restoreConversation = mock(async (_id: string) => {});
+    await using s = await screen(fakeClient({ trashedConversations, restoreConversation }));
+    await enter(s, "/trash");
+    const listed = await until(s, "Bring one back with /trash restore <number>.");
+    expect(listed).toContain("1. Plan my week");
+    expect(listed).toContain("2. What is a mutex?");
+    await enter(s, "/trash restore 2");
+    await until(s, "Brought back “What is a mutex?”: it's in /chats again.");
+    expect(restoreConversation).toHaveBeenCalledWith("c-older");
+    await enter(s, "/trash restore 3");
+    await until(s, "There is no chat 3 in the trash: see /trash.");
+    await enter(s, "/trash restore one");
+    await until(s, "Usage: /trash [restore <number>]");
+    await enter(s, "/trash empty");
+    await until(s, "Usage: /trash [restore <number>]");
+    expect(restoreConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("/trash says so when nothing is in it", async () => {
+    await using s = await screen(fakeClient({}));
+    await enter(s, "/trash");
+    await until(s, "The trash is empty.");
   });
 });

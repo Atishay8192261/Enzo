@@ -51,6 +51,7 @@ import {
   signInWithGitHub,
   signInWithGoogle,
   TEMPORARY_SIGN,
+  type TrashClient,
   toolsWord,
   useChat,
   type WorkflowsClient,
@@ -347,6 +348,7 @@ export function App({
     ImportClient &
     AccountsClient &
     ChatsClient &
+    TrashClient &
     MemoryClient &
     ScheduleClient &
     GoalsClient &
@@ -1210,7 +1212,7 @@ export function App({
       setCards([]);
       loadChats();
       // The fresh chat's opening screen shows; a card would hide it.
-      say(`Moved “${name}” to the trash`);
+      say(`Moved “${name}” to the trash (bring it back with /trash)`);
       return null;
     },
     copy: copyLast,

@@ -50,6 +50,7 @@ import {
   spendTokens,
   spendWords,
   spentChatName,
+  type TrashClient,
   toolsWord,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -149,6 +150,7 @@ export interface CommandContext {
     LibraryClient &
     FeedClient &
     ChatsClient &
+    TrashClient &
     IdeasClient &
     SpendingClient &
     ContextClient &
@@ -368,6 +370,38 @@ const chats: Command = {
     return null;
   },
 };
+
+const trash: Command = {
+  usage: "/trash [restore <number>]",
+  summary: "chats you deleted: list them, or bring one back",
+  args: 1,
+  optional: true,
+  rest: true,
+  async run(ctx, arg) {
+    const words = arg.split(/\s+/).filter(Boolean);
+    const listed = await ctx.client.trashedConversations();
+    if (words.length === 0) return trashReply(listed);
+    const [verb, n] = words;
+    const at = Number(n);
+    if (verb !== "restore" || words.length !== 2 || !Number.isInteger(at) || at < 1)
+      return error(`Usage: ${trash.usage}`);
+    const chat = listed[at - 1];
+    if (!chat) return error(`There is no chat ${at} in the trash: see /trash.`);
+    await ctx.client.restoreConversation(chat.id);
+    return `Brought back “${chat.title ?? "Untitled chat"}”: it's in /chats again.`;
+  },
+};
+
+/** The trash as a numbered list, most recently deleted first. */
+export function trashReply(chats: readonly { title: string | null }[]): Reply {
+  if (chats.length === 0) return "The trash is empty.";
+  const lines = chats.map((c, i) => `  ${i + 1}. ${c.title ?? "Untitled chat"}`);
+  return [
+    "Chats you deleted, newest first:",
+    ...lines,
+    "Bring one back with /trash restore <number>.",
+  ].join("\n");
+}
 
 /** Who ends a sign-in, and where the user can end it by hand when that was not confirmed. */
 const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual: string }> = {
@@ -589,6 +623,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/chats": chats,
+  "/trash": trash,
   "/resume": { ...chats, usage: "/resume [words]", hidden: true },
   "/open": {
     usage: "/open <chat>",

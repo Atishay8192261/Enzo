@@ -241,7 +241,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             for c in await s.store.chats(limit, main_first=True)
         ]
 
-    _main_chat(router)
+    _literal(router)
     _fork(router)
     _context(router)
     _temporary(router)
@@ -378,6 +378,48 @@ def _context(router: APIRouter) -> None:
         await _require(s, conversation_id)
         use = await s.context(conversation_id)
         return ContextOut.of(use) if use else None
+
+
+class TrashedChatOut(ChatOut):
+    """A chat in the trash, and when it was put there."""
+
+    trashed_at: datetime
+
+
+def _literal(router: APIRouter) -> None:
+    """Fixed paths (``/main``, ``/trash``): added before ``/{conversation_id}`` so they win."""
+    _main_chat(router)
+    _trash(router)
+
+
+def _trash(router: APIRouter) -> None:
+    """The trash (ADR 0018): deleted chats are kept, so the user can bring one back."""
+
+    @router.get("/trash")
+    async def trashed(
+        s: ServiceDep, limit: Annotated[int, Query(ge=1, le=MAX_LISTED)] = 30
+    ) -> list[TrashedChatOut]:
+        return [
+            TrashedChatOut(
+                id=c.id,
+                title=c.title,
+                brain=c.brain,
+                created_at=c.created_at,
+                last_active=c.last_active,
+                messages=c.messages,
+                pinned=c.pinned,
+                trashed_at=c.trashed_at,
+            )
+            for c in await s.store.trash(limit)
+            if c.trashed_at is not None
+        ]
+
+    @router.post("/{conversation_id}/restore", status_code=204)
+    async def restore(conversation_id: uuid.UUID, s: ServiceDep) -> None:
+        """Back in the list, as it was; what was approved for its session stays ended."""
+        await _require(s, conversation_id)
+        if not await s.store.restore(conversation_id):
+            raise HTTPException(409, "this chat is not in the trash")
 
 
 def _main_chat(router: APIRouter) -> None:
