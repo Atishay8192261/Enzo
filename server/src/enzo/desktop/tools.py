@@ -305,6 +305,13 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         owner, window = await desktops.at(t, x, y)
         if window is not None and window.system:
             owner = app  # the menu bar belongs to the app in front (it is no app's own)
+        if window is not None and window.overlay:
+            what = plain_words(window.owner, 40) or "the system"
+            msg = (
+                f"a window of {what} is in front at that point, so the click would land in it, "
+                "not in the app; Enzo does not click the system's own windows"
+            )
+            raise DesktopError(msg)
         if window is None or owner is None:
             msg = "there is no window at that point; look at the screen again"
             raise DesktopError(msg)

@@ -25,7 +25,7 @@ from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
 from enzo.tools.registry import MAX_ACTIVITY
 from tests.browser.helpers import unfence
-from tests.desktop.fakes import FakeDesktop, FakeSigns, messages, postbox, terminal
+from tests.desktop.fakes import SIGN_PID, FakeDesktop, FakeSigns, messages, postbox, terminal
 from tests.desktop.helpers import (
     ScreenBrain,
     call,
@@ -637,6 +637,53 @@ async def test_clicks_pass_through_the_systems_overlay_in_front_of_every_app(
     shot = Image.open(io.BytesIO(await desktops.screenshot(t))).convert("RGB")
     assert shot.getpixel((120, 110)) == (40, 120, 200)
     assert shot.getpixel((470, 120)) == (0, 0, 0)
+
+
+OVER_SAVE = Rect(320, 320, 160, 80)  # over Save draft (300,330 100x30)
+
+
+def dialog(owner: str, rect: Rect = OVER_SAVE, pid: int = 733) -> Window:
+    """A window of the system in front of the app: a password prompt, a banner, Spotlight."""
+    return Window(pid, rect, "", overlay=True, owner=owner)
+
+
+@pytest.mark.parametrize("owner", ["SecurityAgent", "NotificationCenter", "Spotlight"])
+async def test_a_click_on_a_system_window_in_front_of_the_app_is_not_done(
+    fake: FakeDesktop, desktops: Desktops, owner: str
+) -> None:
+    """L8: a system dialog over the app's button took the click, approved as the app's."""
+    fake.overlays = [dock(), dialog(owner)]  # over Save draft (300,330 100x30)
+    t = desktops.get(await started_task(desktops))
+    click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+    assert click is not None
+    assert click.prepare is not None
+    with pytest.raises(DesktopError, match=f"a window of {owner} is in front"):
+        await click.prepare(click.params.model_validate({"ref": "c6", "element": "Save"}))
+    await desktops.screenshot(t)
+    with pytest.raises(DesktopError, match="Enzo does not click the system's own windows"):
+        await click.prepare(click.params.model_validate({"x": 350, "y": 345, "element": "x"}))
+    assert not any("pressed" in line or "clicked" in line for line in fake.log)
+    # Beside the dialog, the click is the app's again.
+    fake.overlays = [dock(), dialog(owner, Rect(600, 600, 100, 50))]
+    prepared = await click.prepare(click.params.model_validate({"ref": "c6", "element": "Save"}))
+    await click.handler(prepared.args)
+    assert "pressed Save draft" in fake.log
+
+
+async def test_a_click_passes_through_enzos_own_sign(fake: FakeDesktop) -> None:
+    """The ring Enzo draws around the element it acts on is a window too: not a dialog."""
+    desktops = Desktops(lambda: fake, visions=[], settle_s=0, signs=lambda: FakeSigns([]))
+    try:
+        fake.overlays = [dock(), dialog("Python", Rect(290, 320, 120, 50), pid=SIGN_PID)]
+        await started_task(desktops)
+        click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+        assert click is not None
+        assert click.prepare is not None
+        args = click.params.model_validate({"ref": "c6", "element": "Save"})
+        await click.handler((await click.prepare(args)).args)
+        assert "pressed Save draft" in fake.log
+    finally:
+        await desktops.close_all()
 
 
 async def test_a_click_on_the_menu_bar_belongs_to_the_app_in_front(

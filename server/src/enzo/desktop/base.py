@@ -8,7 +8,7 @@ the top left of the main screen. A screenshot may have more pixels than that (a 
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -83,10 +83,27 @@ class Window:
     owner: str = ""
 
 
-def window_at(windows: Sequence[Window], x: float, y: float) -> Window | None:
+def see_through(window: Window, screen: Rect, ours: Container[int] = ()) -> bool:
+    """Whether a click passes through this overlay to the window beneath. Only a layer as big
+    as a display does (the Dock keeps one over the whole screen, in front of every app), and
+    Enzo's own sign. Any other overlay (a system dialog, a notification, Spotlight, Control
+    Center) takes the click itself, so it is where the click lands."""
+    if not window.overlay:
+        return False
+    big = window.rect.covers(screen) or window.rect.area >= screen.area
+    return big or window.pid in ours
+
+
+def window_at(
+    windows: Sequence[Window], x: float, y: float, screen: Rect, ours: Container[int] = ()
+) -> Window | None:
     """The window a click at this point lands in: the frontmost one holding it, passing
-    through the system's overlays (a full-screen Dock layer sits in front of every app)."""
-    return next((w for w in windows if not w.overlay and w.rect.contains(x, y)), None)
+    through see-through overlays only (see ``see_through``). ``ours`` are the pids of Enzo's
+    own sign, drawn over the element Enzo acts on."""
+    return next(
+        (w for w in windows if w.rect.contains(x, y) and not see_through(w, screen, ours)),
+        None,
+    )
 
 
 @dataclass(eq=False, slots=True)
