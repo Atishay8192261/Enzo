@@ -49,6 +49,21 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import BaseModel
 
+from enzo.browser.control import (
+    FRAME_GAP_S,
+    KEYS,
+    Back,
+    Click,
+    Clock,
+    Control,
+    ControlError,
+    Input,
+    Key,
+    Scroll,
+    TooSoonError,
+    TypeText,
+    span_words,
+)
 from enzo.browser.rules import (
     ELEMENT_JS,
     FIELD_JS,
@@ -207,6 +222,11 @@ class Session:
     #: click's redirect is followed in that step, not missed or left for the next one.
     _fetching: int = 0
     _fetched: asyncio.Event = field(default_factory=asyncio.Event)
+    #: The user's control of this browser, while they have it (ADR 0111).
+    control: Control | None = None
+    #: What the brain was told the last time the user handed control back.
+    handed_back: str | None = None
+    clock: Clock = field(default_factory=Clock)
 
     @property
     def site(self) -> str:
@@ -220,6 +240,99 @@ class Session:
     def note(self, text: str) -> None:
         if text not in self.notes:
             self.notes.append(text)
+
+    # -- the user's own control (ADR 0111) ----------------------------------------------------
+
+    def controller(self) -> Control | None:
+        """The user's control now, ended first if it timed out."""
+        held = self.control
+        if held is not None and held.expired(self.clock.now()):
+            self.end_control("it timed out")
+            return None
+        return held
+
+    def take_control(self) -> Control:
+        self.require_open()
+        if self.controller() is not None:
+            msg = "you already have control of this browser in another window: hand it back first"
+            raise ControlError(msg)
+        now = self.clock.now()
+        self.control = Control(started=now, started_at=self.clock.wall(), last_input=now)
+        log.info("browser.control_taken")
+        return self.control
+
+    def end_control(self, why: str) -> bool:
+        """Control ends: the brain is told only when it was held, never what was seen or typed."""
+        held, self.control = self.control, None
+        if held is None:
+            return False
+        self.handed_back = span_words(held.started_at, self.clock.wall(), why)
+        self.note(self.handed_back)
+        log.info("browser.control_ended", extra={"why": why})
+        return True
+
+    def held_by(self, control_id: str) -> Control:
+        held = self.controller()
+        if held is None or not secrets.compare_digest(held.id.encode(), control_id.encode()):
+            msg = "you do not have control of this browser now: take control again"
+            raise ControlError(msg)
+        return held
+
+    def refuse_if_controlled(self) -> None:
+        """Enzo's own steps wait while the user has control."""
+        if self.controller() is not None:
+            msg = (
+                "the user has control of the browser right now; wait until they hand it back, "
+                "then look at the page again"
+            )
+            raise BrowserToolError(msg)
+
+    async def frame(self, control_id: str) -> bytes:
+        """The page as the user in control sees it: the preview's picture, secret fields blacked
+        out, approved sites only (ADR 0099), at most every ``FRAME_GAP_S``."""
+        held = self.held_by(control_id)
+        now = self.clock.now()
+        if now - held.last_frame < FRAME_GAP_S:
+            msg = "too fast: ask for the next picture in a moment"
+            raise TooSoonError(msg)
+        held.last_frame = now
+        return await self.screenshot(announce=False)
+
+    async def user_input(self, event: Input) -> None:
+        """One click, key, piece of text or scroll from the user, on an approved page only."""
+        held = self.held_by(event.control)
+        if not isinstance(event, Back) and not self.on_allowed_page():
+            msg = f"the page is on {self.site}, which is not an approved site: go back first"
+            raise ControlError(msg)
+        page = self.page
+        try:
+            match event:
+                case Click(x=x, y=y, count=count):
+                    await self._inside(x, y)
+                    await page.mouse.click(x, y, click_count=count)
+                case TypeText(text=text):
+                    await page.keyboard.type(text)
+                case Key(key=key):
+                    if key not in KEYS:
+                        msg = f"{plain_words(key, 20)} is not a key you can press here"
+                        raise ControlError(msg)
+                    await page.keyboard.press(key)
+                case Scroll(x=x, y=y, dx=dx, dy=dy):
+                    await self._inside(x, y)
+                    await page.mouse.move(x, y)
+                    await page.mouse.wheel(dx, dy)
+                case Back():
+                    await page.go_back(timeout=NAVIGATION_TIMEOUT_MS)
+        except PlaywrightError as exc:
+            msg = "that did not reach the page; look at it and try again"
+            raise ControlError(msg) from exc
+        held.last_input = self.clock.now()
+
+    async def _inside(self, x: float, y: float) -> None:
+        width, height = await self.page.evaluate("[innerWidth, innerHeight]")
+        if x >= width or y >= height:
+            msg = "that point is outside the page"
+            raise ControlError(msg)
 
     # -- what the page is and what a step would do ------------------------------------------
 
@@ -755,6 +868,7 @@ class Browsers:
         if session is None:
             msg = "no browser task is running in this chat; start one first"
             raise BrowserToolError(msg)
+        session.refuse_if_controlled()
         self._cancel_idle(session.conversation)
         return session
 
@@ -764,6 +878,32 @@ class Browsers:
 
     def active(self, conversation: uuid.UUID) -> bool:
         return conversation in self._sessions
+
+    def take_control(self, conversation: uuid.UUID) -> Control:
+        """The user takes control (ADR 0111). The task stays open while they use it."""
+        session = self._controlled(conversation)
+        held = session.take_control()
+        self._close_later(conversation)
+        return held
+
+    def used(self, conversation: uuid.UUID) -> None:
+        """The user clicked or typed: the task stays open for another idle period."""
+        if conversation in self._sessions:
+            self._close_later(conversation)
+
+    def hand_back(self, conversation: uuid.UUID) -> bool:
+        session = self._controlled(conversation)
+        ended = session.end_control("they handed it back")
+        if ended:
+            self._close_later(conversation)
+        return ended
+
+    def _controlled(self, conversation: uuid.UUID) -> Session:
+        session = self._sessions.get(conversation)
+        if session is None:
+            msg = "no browser task is running in this chat"
+            raise ControlError(msg)
+        return session
 
     async def start(
         self, conversation: uuid.UUID, task: str, sites: list[str], url: str
@@ -870,8 +1010,11 @@ class Browsers:
         """A turn ended: its browser task ends too, unless it waits for the user's yes."""
         if conversation not in self._sessions:
             return
-        if stop == "approval_pending":
+        # The user waits for a yes, or has control: the page stays for them (ADR 0111).
+        if stop == "approval_pending" or self._sessions[conversation].controller() is not None:
             self._close_later(conversation)
+            if stop != "approval_pending":
+                return
             # The user follows Enzo in the browser window, not in the chat (#87).
             site = self._sessions[conversation].site
             await self.notify_user(WAITING, f"{site} · approve or decline in Enzo")

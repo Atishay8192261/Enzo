@@ -52,6 +52,7 @@ from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
 from enzo.gateway.about import about_routes
 from enzo.gateway.approvals import approval_routes
+from enzo.gateway.browser_control import browser_control_routes
 from enzo.gateway.browser_preview import browser_preview_routes
 from enzo.gateway.chat_search import search_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
@@ -315,6 +316,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(search_routes(auth))  # before /conversations/{id}
     app.include_router(browser_preview_routes(auth))  # before /conversations/{id}
+    app.include_router(browser_control_routes(auth, demo=cfg.demo))  # ADR 0111
     app.include_router(conversation_routes(auth))
     app.include_router(approval_routes(auth))
     app.include_router(playbook_routes(auth))
@@ -421,7 +423,10 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
                 kept=Library(store.engine, cfg.workspace_dir).paths,
             ),
         ),
-        *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg), _held(app))),
+        *in_toolbox(
+            "browser",
+            browser_tools(browsers, images, _logins(app, cfg), _held(app), control=not cfg.demo),
+        ),
         *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
         *in_toolbox("privacy", privacy_tools(discretion.rules)),
         # The user's own code projects, each folder granted once (ADR 0041).

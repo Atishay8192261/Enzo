@@ -211,6 +211,7 @@ async def test_the_app_registers_the_core_tools(
             "browser_logins",
             "browser_sign_in",
             "browser_ask_sign_in",
+            "browser_ask_control",
             "browser_screenshot",
             "computer_start",
             "computer_read",
@@ -294,7 +295,7 @@ async def test_the_app_registers_the_core_tools(
             "goals": 4,
             "people": 7,
             "media": 6,
-            "browser": 13,
+            "browser": 14,
             "computer": 9,
             "privacy": 2,
             "code": 14,
@@ -374,6 +375,7 @@ async def test_the_app_registers_the_core_tools(
         "browser_start",
         "browser_sign_in",  # a saved password, every use (ADR 0093)
         "browser_ask_sign_in",  # details typed on the card, every use (Hark gap 2)
+        "browser_ask_control",  # the user drives; answered after hand back (ADR 0111)
         "computer_start",
         "remove_discretion_rule",  # lifting a privacy rule always asks (ADR 0029)
         # A project folder, every change (with its diff), command and commit (ADR 0041).

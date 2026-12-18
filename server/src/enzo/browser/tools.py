@@ -16,6 +16,7 @@ from playwright.async_api import Locator
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo.browser.control import ASK_TOOL as ASK_CONTROL
 from enzo.browser.held import ASK_TOOL, HeldSignIns, held_key
 from enzo.browser.rules import (
     ELEMENT_JS,
@@ -182,6 +183,17 @@ class AskSignInParams(_Params):
     site: SkipJsonSchema[str | None] = None
 
 
+class AskControlParams(_Params):
+    reason: str = Field(
+        min_length=1,
+        max_length=200,
+        description=(
+            "What the user needs to do on the page themselves, in a few plain words: "
+            "'solve the check that asks if you are a person', 'sign in with your phone'."
+        ),
+    )
+
+
 class SavedLogin(BaseModel):
     id: str
     site: str
@@ -215,11 +227,14 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
     images: ImageStore | None = None,
     logins: LoginVault | None = None,
     held: HeldSignIns | None = None,
+    *,
+    control: bool = True,
 ) -> list[Tool[Any, Any]]:
     """The browser steps, bound to this gateway's browser. With ``images``, also a screenshot
     step, offered only to brains that can see (ADR 0027 left it out until images existed). With
     ``logins``, also the steps that sign in from the user's login vault (ADR 0093). With
-    ``held``, also the step that asks the user to sign in once on a card (Hark gap 2)."""
+    ``held``, also the step that asks the user to sign in once on a card (Hark gap 2). With
+    ``control``, also the step that asks the user to take control for one step (ADR 0111)."""
 
     def session() -> Session:
         return browsers.get(current_conversation())
@@ -565,6 +580,8 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         steps += _sign_in_steps(session, logins)
     if held is not None:
         steps.append(_ask_sign_in_step(session, held))
+    if control:
+        steps.append(_ask_control_step(session))
     if images is None:
         return steps
 
@@ -726,6 +743,57 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
             )
 
     return [browser_logins, browser_sign_in]
+
+
+def _ask_control_step(session: Callable[[], Session]) -> Tool[Any, Any]:
+    """Ask the user, on a card, to take control of the browser for a step only they can do
+    (ADR 0111, question 4). The card grants nothing: the user starts control themselves, and the
+    step runs once they answer, with the page as it is after they hand back."""
+
+    async def prepare(args: AskControlParams) -> Prepared[AskControlParams]:
+        s = session()
+        s.require_open()
+        reason = plain_words(args.reason, 200)
+        # The site is read from the page, not the brain: the card says where control would be.
+        where = s.site if s.on_allowed_page() else "this page"
+        return Prepared(
+            args.model_copy(update={"reason": reason}),
+            summary=plain_words(f"Take control of the browser on {where}: {reason}", 260),
+            detail=(
+                "Press Take control on the browser view, do the step yourself, then hand back. "
+                "Enzo sees only when you had control, not what you saw or typed. Answer this "
+                "card after you hand back."
+            ),
+        )
+
+    @tool(
+        name=ASK_CONTROL,
+        description=(
+            "Ask the user to take control of the browser for a step only they can do: a check "
+            "that asks if they are a person, a sign-in on their phone, a code sent to them. The "
+            "user takes control and hands it back; you then get the page as it is. Never use it "
+            "for a password: see browser_ask_sign_in."
+        ),
+        requires_approval=True,
+        always_asks="the user does this step themselves",
+        timeout_s=60,
+        untrusted_output=True,
+        summary=lambda a: plain_words(f"Take control of the browser: {a.reason}", 260),
+        activity=lambda _a: "Waiting for you to hand the browser back",
+        prepare=prepare,
+    )
+    async def browser_ask_control(_args: AskControlParams) -> PageView:
+        s = session()  # refused while the user still has control
+        async with s.lock:
+            view = await s.view()
+        if not any(note.startswith("The user had control") for note in view.notes):
+            view.notes.append(
+                "The user answered the card but did not take control since the last look at the "
+                "page. Look at the page: the step may be done, or ask them again."
+            )
+        return view
+
+    return browser_ask_control
 
 
 def _ask_sign_in_step(session: Callable[[], Session], held: HeldSignIns) -> Tool[Any, Any]:
