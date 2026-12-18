@@ -45,11 +45,15 @@ the references is a number, a list, a small table or a short summary.
    app knows how to draw:
    - `summary`: one or two two-tone sentences (`**bold**` is the only markup).
    - `stat`: a big value, a label, and an optional change with an up or down arrow (no red or green; arrows only).
-   - `list`: up to 8 rows of title, detail and a right-hand value.
+   - `list`: up to 8 rows of title, detail and a right-hand value. A row may also carry `spark` (2 to 24 numbers,
+     drawn as a small line with a dotted line at the first one) and a `change` (an arrow and words under the value),
+     as in the Hark market panel (added Dec 2026).
    - `table`: up to 4 columns and 8 rows.
    - `bars`: up to 24 numbers drawn as a small bar line, with a first and last label.
    - `progress`: a label, a value and a maximum.
    - `tiles`: up to 4 small tiles, each a value and a label.
+   - `moves`: an optional label and up to 8 rows of label, number and words, each drawn as a bar from the middle
+     (right for up, left for down, against the largest), like Hark's "Today's move" (added Dec 2026).
    Every string is shown as plain text, cut to a length the block sets. Links are only the panel's own `Open` (its
    chat). The server validates blocks with a schema and refuses anything else; the app never runs anything a panel
    holds.

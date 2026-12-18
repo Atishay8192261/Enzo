@@ -1,6 +1,6 @@
 """The blocks a panel is drawn from (ADR 0101 #4): data, never code.
 
-A panel holds up to six blocks of seven kinds. The apps know how to draw each one; the server
+A panel holds up to six blocks of eight kinds. The apps know how to draw each one; the server
 refuses anything else. Every string is plain text: it is stripped of control characters and
 cut to the length its field sets (an overlong label is cut, not refused). ``**bold**`` is the
 only markup, and the apps read it themselves. Counts are limits: one more row is refused.
@@ -16,6 +16,9 @@ MAX_TABLE_COLUMNS = 4
 MAX_TABLE_ROWS = 8
 MAX_BARS = 24
 MAX_TILES = 4
+#: A row's sparkline: at least two points make a line.
+MIN_SPARK, MAX_SPARK = 2, 24
+MAX_MOVES = 8
 
 
 def _plain(limit: int) -> BeforeValidator:
@@ -69,15 +72,30 @@ class Stat(_Block):
     change: Change | None = None
 
 
+Number = Annotated[float, Field(allow_inf_nan=False)]
+
+
+def _none(value: object) -> bool:
+    return value is None
+
+
 class Row(_Block):
     title: Line60
     detail: Maybe80 = ""
     #: Shown at the right.
     value: Maybe24 = ""
+    #: A small line between the words and the value: a price over the day, steps over a week.
+    #: Left out of what is stored and sent when there is none, so plain rows read as before.
+    spark: list[Number] | None = Field(
+        default=None, min_length=MIN_SPARK, max_length=MAX_SPARK, exclude_if=_none
+    )
+    #: Under the value, with an arrow only (no red or green).
+    change: Change | None = Field(default=None, exclude_if=_none)
 
 
 class ListBlock(_Block):
-    """Up to 8 rows of title, detail and a right-hand value."""
+    """Up to 8 rows of title, detail and a right-hand value; each may have a sparkline and a
+    change."""
 
     type: Literal["list"]
     rows: list[Row] = Field(min_length=1, max_length=MAX_LIST_ROWS)
@@ -102,9 +120,7 @@ class Bars(_Block):
     """Up to 24 numbers drawn as a small bar line, with a label under each end."""
 
     type: Literal["bars"]
-    values: list[Annotated[float, Field(allow_inf_nan=False)]] = Field(
-        min_length=1, max_length=MAX_BARS
-    )
+    values: list[Number] = Field(min_length=1, max_length=MAX_BARS)
     first_label: Maybe16 = ""
     last_label: Maybe16 = ""
 
@@ -137,8 +153,26 @@ class Tiles(_Block):
     tiles: list[Tile] = Field(min_length=1, max_length=MAX_TILES)
 
 
+class Move(_Block):
+    label: Line24
+    #: Any unit (percent, dollars, minutes); the bars are drawn against the largest one.
+    value: Number
+    #: The value as words, shown at the right: "+3.1%".
+    text: Maybe16 = ""
+
+
+class Moves(_Block):
+    """Up to 8 rows, each a bar from the middle: right for up, left for down (no red or green).
+    "Today's move" for stocks, or time over or under plan."""
+
+    type: Literal["moves"]
+    label: Maybe40 = ""
+    rows: list[Move] = Field(min_length=1, max_length=MAX_MOVES)
+
+
 type Block = Annotated[
-    Summary | Stat | ListBlock | Table | Bars | Progress | Tiles, Field(discriminator="type")
+    Summary | Stat | ListBlock | Table | Bars | Progress | Tiles | Moves,
+    Field(discriminator="type"),
 ]
 type Blocks = Annotated[list[Block], Field(min_length=1, max_length=MAX_BLOCKS)]
 
