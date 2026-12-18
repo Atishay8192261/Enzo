@@ -433,6 +433,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         people=people,
         tracked=tracked,
         stored=outputs.root,
+        images=images,
     )
     app.state.deadlines = deadlines = Deadlines(watcher.sources)
     # Home's weather panel asks Open-Meteo, only once the user shared a location (ADR 0101).
@@ -803,6 +804,7 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     people: People,
     tracked: Tracked,
     stored: Path,
+    images: ImageStore,
 ) -> tuple[Background, Watcher]:
     """Watches, then the daily brief (ADR 0053): put together in code on the runner's clock,
     reading the calendar and email the way a watch does."""
@@ -815,7 +817,8 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     for t in in_toolbox("schedule", brief_tools(schedule, brief, on_set=runner.poke)):
         tools.register(t)
     runner.add(briefs)
-    runner.add(TemporaryChats(store, stored))  # deleted days after their last message (ADR 0065)
+    # Deleted days after their last message, with the images only they held (ADR 0065).
+    runner.add(TemporaryChats(store, stored, images=images))
     return Background(schedule, runner.bus, runner, watcher, briefs), watcher
 
 

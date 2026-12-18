@@ -120,6 +120,22 @@ class Wire:
     height: int
 
 
+def named_in(body: object) -> set[str]:
+    """The ids of the images a stored message (or any JSON) holds: its image parts, and those
+    of its tool results."""
+    found: set[str] = set()
+    if isinstance(body, dict):
+        i = body.get("id")
+        if body.get("type") == "image" and isinstance(i, str) and re.fullmatch(IMAGE_ID_PATTERN, i):
+            found.add(i)
+        for value in body.values():
+            found |= named_in(value)
+    elif isinstance(body, list):
+        for value in body:
+            found |= named_in(value)
+    return found
+
+
 def image_id(data: bytes) -> str:
     return "img_" + hashlib.sha256(data).hexdigest()[:16]
 
@@ -148,6 +164,10 @@ class ImageStore:
         found = image_id(cleaned)
         existing = self.get(found)
         if existing is not None:
+            # Kept again (the same picture attached anew): fresh, so a chat expiring now that also
+            # held it never takes it from under a message about to be sent (ADR 0065).
+            with contextlib.suppress(FileNotFoundError):
+                os.utime(self.root / f"{found}.json")
             return existing
         stored = StoredImage(
             id=found,
@@ -212,6 +232,32 @@ class ImageStore:
             prompt=meta.get("prompt"),
             model=meta.get("model"),
         )
+
+    def kept_since(self, found: str, when: datetime) -> bool:
+        """Whether this image was kept, or kept again, at or after ``when``."""
+        try:
+            changed = (self.root / f"{found}.json").stat().st_mtime
+        except FileNotFoundError:
+            return False
+        return changed >= when.timestamp()
+
+    def forget(self, found: str) -> bool:
+        """Delete this image's file, its record and every brain's copy of it. False: none was here.
+
+        Only for an image no chat still holds (ADR 0065): a message naming it would show the note
+        that its file is gone."""
+        if not re.fullmatch(IMAGE_ID_PATTERN, found):
+            return False
+        files = [
+            f for f in self.root.glob(f"{found}*") if f.name.startswith((f"{found}.", f"{found}-"))
+        ]
+        for f in files:
+            f.unlink(missing_ok=True)
+        for key in [k for k in self._copies if k[0] == found]:
+            del self._copies[key]
+        if files:
+            log.info("image.forgotten", extra={"image": found})
+        return bool(files)
 
     def read(self, stored: StoredImage) -> bytes:
         return (self.root / f"{stored.id}{_ext(stored.media_type)}").read_bytes()
