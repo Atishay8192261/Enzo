@@ -23,6 +23,7 @@ The four questions, answered:
 2. **Do approved sites apply to the user's own clicks?** Yes. The network guard already blocks any top
    navigation off the approved sites, whoever caused it. On top: input is refused while the page is off
    the approved sites (except Back, so they can return), and a frame of such a page is refused (409).
+   A blocked link leaves Chrome's own error page; the UI shows that frames stopped and offers Back.
 3. **Are password, card and code boxes masked on the user's own screen?** Yes. Frames are the same
    redacted screenshots the preview uses, so a secret never leaves the browser as pixels, even to the
    user who typed it. Typed text is never logged or stored.
