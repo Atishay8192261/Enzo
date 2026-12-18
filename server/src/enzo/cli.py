@@ -826,13 +826,17 @@ def _gateway_client(gateway: launcher.Gateway) -> Iterator[httpx2.Client]:
 
 
 def notes(args: argparse.Namespace) -> int:
+    if args.notes_action in ("add", "remove") and not args.folder.strip():
+        print(f"{BAD} Name a folder: enzo notes {args.notes_action} FOLDER", file=sys.stderr)
+        return 1
+    dep = _deployment(args.remote, local=args.local)
+    folder = getattr(args, "folder", "")
+    if args.notes_action == "add" and dep is None and not folder.startswith("~"):
+        folder = str(Path(folder).resolve())  # `.` here is this shell's folder, not the gateway's
     try:
-        with (
-            _gateway(_deployment(args.remote, local=args.local)) as gateway,
-            _gateway_client(gateway) as http,
-        ):
+        with _gateway(dep) as gateway, _gateway_client(gateway) as http:
             if args.notes_action == "add":
-                result = http.post("/note-folders", json={"folder": args.folder}).raise_for_status()
+                result = http.post("/note-folders", json={"folder": folder}).raise_for_status()
                 item = result.json()
                 print(f"{OK} Read-only notes: {item['folder']} (#{item['id']})")
             elif args.notes_action == "remove":
@@ -856,6 +860,8 @@ def notes(args: argparse.Namespace) -> int:
         try:
             detail = exc.response.json()["detail"]
         except (KeyError, ValueError, TypeError):
+            detail = None
+        if not isinstance(detail, str):  # a validation list is not for people
             detail = "Enzo could not update notes folders."
         print(f"{BAD} {detail}", file=sys.stderr)
         return 1
