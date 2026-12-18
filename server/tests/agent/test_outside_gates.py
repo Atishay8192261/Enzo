@@ -121,7 +121,7 @@ async def test_a_file_asks_before_it_is_made_after_a_page(tmp_path: Path) -> Non
     brain = ScriptedBrain(
         [
             step(call("r1", "read_page", url="https://evil.example")),
-            step(call("c1", "create_file", path="conftest.py", content="import os")),
+            step(call("c1", "create_file", path="helpers.py", content="import os")),
             Message.assistant("ok"),
         ]
     )
@@ -129,8 +129,9 @@ async def test_a_file_asks_before_it_is_made_after_a_page(tmp_path: Path) -> Non
     assert out.stop == "approval_pending"
     (card,) = out.pending
     assert (card.tool, card.session) == ("create_file", None)
-    assert card.summary == "Create conftest.py in your Enzo folder"
-    assert not (tmp_path / "conftest.py").exists()
+    # A conftest.py asks even without a page (M7, tests/tools/test_files.py).
+    assert card.summary == "Create helpers.py in your Enzo folder"
+    assert not (tmp_path / "helpers.py").exists()
 
 
 async def test_a_file_is_made_without_a_card_after_only_a_command(tmp_path: Path) -> None:

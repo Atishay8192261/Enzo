@@ -40,6 +40,14 @@ Three ways text Enzo reads could act for its writer without a card:
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 
+6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
+   `conftest.py` only after remote content, so local content (a cloned README) or a plain request could still have
+   Enzo write `.git/config` (git runs `core.fsmonitor` on the next approved `git status`), a git hook, `.envrc`,
+   `.vscode/tasks.json` and the like. Now `create_file` and `edit_file` ask every time for a path in
+   `SETS_UP_FOLDERS` / `SETS_UP_FILES` (or a `.pth`), by the name given and where it really leads, in any case,
+   showing the content or the diff, with no session approval. Every other writer (saved documents, images,
+   recordings, reports) is refused such a path outright; delete and undo keep their own asks.
+
 ## Left out
 
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate
