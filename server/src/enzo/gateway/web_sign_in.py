@@ -18,10 +18,12 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, params
+from fastapi import APIRouter, Cookie, Header, HTTPException, params
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
@@ -36,10 +38,67 @@ SESSION_S = SESSION_DAYS * 86400.0
 #: Browsers signed in at once; the one that would end first goes when another signs in.
 MOST_SESSIONS = 20
 CODE_TTL_S = 60.0
+#: "Last seen" is written at most this often, so a busy browser does not rewrite the file on
+#: every request: the list shows it to within about ten minutes.
+SEEN_SAVE_S = 600.0
 
 
 class WebCode(BaseModel):
     code: str
+
+
+class WebSessionOut(BaseModel):
+    """A signed-in browser as Settings lists it. No address, no raw user agent."""
+
+    id: str
+    browser: str
+    os: str
+    started_at: datetime
+    last_seen_at: datetime
+    this_browser: bool
+
+
+@dataclass(slots=True)
+class _Session:
+    until: float
+    #: Opaque and random: it names the session without being, or leading to, its secret.
+    id: str
+    started: float
+    seen: float
+    browser: str = "Unknown browser"
+    os: str = "Unknown system"
+    saved_seen: float = 0.0
+
+
+#: Checked in order: Edge and Opera say "Chrome" too, and Chrome says "Safari".
+_BROWSERS = (
+    ("Edg/", "Edge"),
+    ("OPR/", "Opera"),
+    ("Firefox/", "Firefox"),
+    ("FxiOS/", "Firefox"),
+    ("CriOS/", "Chrome"),
+    ("Chrome/", "Chrome"),
+    ("Safari/", "Safari"),
+)
+_SYSTEMS = (
+    ("iPhone", "iOS"),
+    ("iPad", "iPadOS"),
+    ("Android", "Android"),
+    ("CrOS", "ChromeOS"),
+    ("Mac OS X", "macOS"),
+    ("Macintosh", "macOS"),
+    ("Windows", "Windows"),
+    ("Linux", "Linux"),
+)
+
+
+def device(user_agent: str | None) -> tuple[str, str]:
+    """The browser and system a user agent names, from a short fixed list: never the raw string,
+    which a page could have chosen and which fingerprints the browser."""
+    ua = user_agent or ""
+    browser = next((name for mark, name in _BROWSERS if mark in ua), "Unknown browser")
+    system = next((name for mark, name in _SYSTEMS if mark in ua), "Unknown system")
+    return browser, system
 
 
 class WebSessions:
@@ -58,16 +117,25 @@ class WebSessions:
         self._path = path
         self._clock = clock
         self._lock = threading.Lock()
-        self._until: dict[str, float] = self._load()
+        self._until: dict[str, _Session] = self._load()
 
-    def start(self) -> str:
+    def start(self, user_agent: str | None = None) -> str:
         secret = secrets.token_urlsafe(32)
+        browser, system = device(user_agent)
         with self._lock:
             now = self._clock()
             self._drop_ended(now)
             while len(self._until) >= MOST_SESSIONS:
-                del self._until[min(self._until, key=self._until.__getitem__)]
-            self._until[self._digest(secret)] = now + SESSION_S
+                del self._until[min(self._until, key=lambda d: self._until[d].until)]
+            self._until[self._digest(secret)] = _Session(
+                until=now + SESSION_S,
+                id=secrets.token_hex(8),
+                started=now,
+                seen=now,
+                browser=browser,
+                os=system,
+                saved_seen=now,
+            )
             self._save()
         return secret
 
@@ -79,17 +147,70 @@ class WebSessions:
         digest = self._digest(secret)
         with self._lock:
             now = self._clock()
-            until = self._until.get(digest)
-            if until is None or until <= now:
-                if until is not None:
+            session = self._until.get(digest)
+            if session is None or session.until <= now:
+                if session is not None:
                     del self._until[digest]
                     self._save()
                 return "no"
-            if until - now >= SESSION_S / 2:
+            session.seen = now
+            if session.until - now >= SESSION_S / 2:
+                if now - session.saved_seen >= SEEN_SAVE_S:
+                    self._save()
                 return "yes"
-            self._until[digest] = now + SESSION_S
+            session.until = now + SESSION_S
             self._save()
             return "renewed"
+
+    def listed(self, secret: str | None) -> list[WebSessionOut]:
+        """The browsers signed in now, the one that started last first; ``secret`` marks this
+        browser's own."""
+        mine = self._digest(secret) if secret else None
+        with self._lock:
+            now = self._clock()
+            alive = [(d, x) for d, x in self._until.items() if x.until > now]
+        alive.sort(key=lambda pair: pair[1].started, reverse=True)
+        return [
+            WebSessionOut(
+                id=x.id,
+                browser=x.browser,
+                os=x.os,
+                started_at=_when(x.started),
+                last_seen_at=_when(x.seen),
+                this_browser=d == mine,
+            )
+            for d, x in alive
+        ]
+
+    def end_id(self, session_id: str) -> bool:
+        """Ends the browser with that listed id; False when there is none."""
+        with self._lock:
+            digest = next(
+                (d for d, x in self._until.items() if secrets.compare_digest(x.id, session_id)),
+                None,
+            )
+            if digest is None:
+                return False
+            del self._until[digest]
+            self._save()
+            return True
+
+    def is_this(self, session_id: str, secret: str | None) -> bool:
+        if not secret:
+            return False
+        with self._lock:
+            session = self._until.get(self._digest(secret))
+            return session is not None and secrets.compare_digest(session.id, session_id)
+
+    def end_others(self, secret: str | None) -> int:
+        """Ends every browser but the one ``secret`` signs in; all of them without it."""
+        keep = self._digest(secret) if secret else None
+        with self._lock:
+            others = [d for d in self._until if d != keep]
+            for digest in others:
+                del self._until[digest]
+            self._save()
+        return len(others)
 
     def end(self, secret: str | None) -> None:
         if not secret:
@@ -109,28 +230,69 @@ class WebSessions:
         return hmac.new(self._key, secret.encode(), hashlib.sha256).hexdigest()
 
     def _drop_ended(self, now: float) -> None:
-        for digest in [d for d, until in self._until.items() if until <= now]:
+        for digest in [d for d, x in self._until.items() if x.until <= now]:
             del self._until[digest]
 
-    def _load(self) -> dict[str, float]:
+    def _load(self) -> dict[str, _Session]:
         if self._path is None:
             return {}
         with contextlib.suppress(OSError, ValueError):
             kept = json.loads(self._path.read_text(encoding="utf-8"))
             if isinstance(kept, dict):
-                return {
-                    d: float(u)
-                    for d, u in kept.items()
-                    if isinstance(d, str)
-                    and isinstance(u, int | float)
-                    and not isinstance(u, bool)
-                    and math.isfinite(u)
-                }
+                loaded = {d: _read(x) for d, x in kept.items() if isinstance(d, str)}
+                return {d: x for d, x in loaded.items() if x is not None}
         return {}  # missing or unreadable: everyone signs in again, nobody is let in
 
     def _save(self) -> None:
         if self._path is not None:
-            write_private(self._path, json.dumps(self._until))
+            for session in self._until.values():
+                session.saved_seen = session.seen
+            kept = {
+                d: {k: v for k, v in asdict(x).items() if k != "saved_seen"}
+                for d, x in self._until.items()
+            }
+            write_private(self._path, json.dumps(kept))
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _text(value: object, default: str) -> str:
+    return value[:40] if isinstance(value, str) and value else default
+
+
+def _read(kept: object) -> _Session | None:
+    """One saved session; a file from before the list (a bare end time) still loads."""
+    until = _number(kept)
+    if until is not None:
+        start = until - SESSION_S
+        return _Session(until=until, id=secrets.token_hex(8), started=start, seen=start)
+    if not isinstance(kept, dict):
+        return None
+    until = _number(kept.get("until"))
+    if until is None:
+        return None
+    started = _number(kept.get("started"))
+    started = until - SESSION_S if started is None else started
+    seen = _number(kept.get("seen"))
+    seen = started if seen is None else seen
+    session_id = kept.get("id")
+    return _Session(
+        until=until,
+        id=session_id if isinstance(session_id, str) and session_id else secrets.token_hex(8),
+        started=started,
+        seen=seen,
+        browser=_text(kept.get("browser"), "Unknown browser"),
+        os=_text(kept.get("os"), "Unknown system"),
+        saved_seen=seen,
+    )
+
+
+def _when(at: float) -> datetime:
+    return datetime.fromtimestamp(at, UTC)
 
 
 def set_session_cookie(response: Response, secret: str) -> None:
@@ -156,14 +318,14 @@ def web_sign_in_routes(
         return WebCode(code=code)
 
     @router.get("/web")
-    def web(code: str = "") -> Response:
+    def web(code: str = "", user_agent: str | None = Header(default=None)) -> Response:
         match = next((c for c in codes if secrets.compare_digest(c.encode(), code.encode())), None)
         if match is None or codes.pop(match) <= clock():  # single use, even when expired
             return PlainTextResponse(
                 "This link has expired. Run `enzo web` again.", status_code=401
             )
         reply = RedirectResponse("/", status_code=303)
-        set_session_cookie(reply, sessions.start())
+        set_session_cookie(reply, sessions.start(user_agent))
         reply.delete_cookie(OLD_COOKIE, path="/", httponly=True, samesite="strict")
         return reply
 
@@ -175,9 +337,32 @@ def web_sign_in_routes(
         reply.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
         return reply
 
+    @router.get("/web-sessions", dependencies=[auth])
+    def web_sessions(enzo_session: str | None = Cookie(default=None)) -> list[WebSessionOut]:
+        """The browsers signed in to the web app, so a lost or unknown one can be ended."""
+        return sessions.listed(enzo_session)
+
+    @router.delete("/web-sessions/{session_id}", status_code=204, dependencies=[auth])
+    def end_web_session(
+        session_id: str, enzo_session: str | None = Cookie(default=None)
+    ) -> Response:
+        """Ends one browser's session; ending this browser's own signs it out."""
+        this = sessions.is_this(session_id, enzo_session)
+        if not sessions.end_id(session_id):
+            raise HTTPException(404, "no browser is signed in with that id")
+        reply = Response(status_code=204)
+        if this:
+            reply.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+        return reply
+
     @router.delete("/web-sessions", dependencies=[auth])
-    def end_web_sessions() -> dict[str, int]:
-        """Signs every browser out, for when one was lost or the cookie may have leaked."""
+    def end_web_sessions(
+        keep_this: bool = False, enzo_session: str | None = Cookie(default=None)
+    ) -> dict[str, int]:
+        """Signs every browser out, for when one was lost or the cookie may have leaked; with
+        ``keep_this``, every browser but the one asking."""
+        if keep_this:
+            return {"ended": sessions.end_others(enzo_session)}
         return {"ended": sessions.end_all()}
 
     return router
