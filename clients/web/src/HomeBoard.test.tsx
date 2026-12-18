@@ -1139,3 +1139,52 @@ describe("the weather panel (ADR 0101)", () => {
     ]);
   });
 });
+
+describe("the calendar and inbox panels", () => {
+  it("ask to connect Google, which opens Settings → Accounts", async () => {
+    const onOpenSettings = vi.fn();
+    board(
+      fake(
+        homeOf({
+          panels: [
+            panelOf("calendar", "Calendar", { icon: "calendar", asks: "google" }),
+            panelOf("inbox", "Inbox", { icon: "mail", asks: "google" }),
+          ],
+        }),
+      ),
+      { onOpenSettings },
+    );
+    const calendar = await screen.findByRole("region", { name: "Calendar" });
+    expect(within(calendar).getByText("See today's events here.")).toBeTruthy();
+    const inbox = screen.getByRole("region", { name: "Inbox" });
+    expect(within(inbox).getByText("See your newest unread mail here.")).toBeTruthy();
+    expect(within(inbox).queryByText("No unread mail.")).toBeNull();
+    fireEvent.click(within(inbox).getByRole("button", { name: "Connect Google" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("Accounts");
+  });
+
+  it("show the rows, the unread count, and a plain line when there is nothing", async () => {
+    board(
+      fake(
+        homeOf({
+          panels: [
+            panelOf("calendar", "Calendar", { icon: "calendar" }),
+            panelOf("inbox", "Inbox", {
+              icon: "mail",
+              count: "20+",
+              blocks: [
+                { type: "list", rows: [{ title: "Lunch on Friday?", detail: "Bob", value: "" }] },
+              ],
+            }),
+          ],
+        }),
+      ),
+    );
+    const inbox = await screen.findByRole("region", { name: "Inbox" });
+    expect(within(inbox).getByText("Lunch on Friday?")).toBeTruthy();
+    expect(within(inbox).getByTitle("20+ unread")).toBeTruthy();
+    const calendar = screen.getByRole("region", { name: "Calendar" });
+    expect(within(calendar).getByText("Nothing on your calendar today.")).toBeTruthy();
+    expect(within(calendar).queryByRole("button", { name: "Connect Google" })).toBeNull();
+  });
+});

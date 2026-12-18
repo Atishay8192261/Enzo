@@ -1043,8 +1043,11 @@ export interface Panel {
    * null for the other panels (ADR 0102 #5). */
   items?: Automation[] | null;
   /** What the panel needs from the user first: "location" (the weather panel, until the user
-   * shares where they are with `shareLocation`). */
-  asks?: "location" | null;
+   * shares where they are with `shareLocation`) or "google" (the calendar and inbox panels,
+   * until Google is connected in Settings → Accounts). */
+  asks?: "location" | "google" | null;
+  /** The inbox panel: how many unread, "20+" when there may be more. */
+  count?: string | null;
 }
 
 /** One thing that runs on its own (ADR 0102 #5). */

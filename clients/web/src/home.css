@@ -192,6 +192,19 @@ button.wide-cell {
   flex: none;
   color: var(--ink-2);
 }
+.hcard.bpanel .count-pill {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .hcard.bpanel .stamp {
   flex: none;
   color: var(--ink-3);

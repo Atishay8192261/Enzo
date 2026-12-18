@@ -178,7 +178,7 @@ class Brief:
             return None
         return found
 
-    async def _calendar(self, today: date, timezone: str) -> Agenda:
+    async def _events(self, today: date, timezone: str) -> list[dict[str, Any]]:
         start = datetime.combine(today, time())
         args = {
             "startTime": start.isoformat(),
@@ -189,11 +189,37 @@ class Brief:
         events = listed(
             await self._reader.call("calendar_list_events", args, "Google Calendar"), "events"
         )
+        return [e for e in events if isinstance(e, dict) and e.get("status") != "cancelled"]
+
+    async def _threads(self) -> list[dict[str, Any]]:
+        result = await self._reader.call(
+            "gmail_search_threads", {"query": UNREAD, "pageSize": EMAILS_READ}, "Gmail"
+        )
+        return [t for t in listed(result, "threads", "Gmail") if isinstance(t, dict)]
+
+    async def agenda(self, timezone: str, *, limit: int = 60) -> list[tuple[str, str]]:
+        """Today's events for Home's calendar widget, in order: (when, title), the title as
+        data (one line, cut at ``limit``, inert). Read-only, like the brief."""
+        today = self._clock().astimezone(zone(timezone)).date()
+        found = []
+        for event in await self._events(today, timezone):
+            title = shown(event.get("summary") or "(untitled)", limit)
+            key, line = _event_line(event, title, today, timezone)
+            when = line.removesuffix(title).rstrip(": ").strip() or "All day"
+            found.append((key, when[:24], title))
+        return [(when, title) for _, when, title in sorted(found)]
+
+    async def unread(self, *, limit: int = 60) -> tuple[list[tuple[str, str]], int, bool]:
+        """Home's inbox widget: the newest unread threads as (subject, sender), how many are
+        unread, and whether there may be more than were read. Read-only, like the brief."""
+        threads = await self._threads()
+        rows = [row for t in threads[:EMAILS_SHOWN] if (row := _thread_row(t, limit))]
+        return rows, len(threads), len(threads) >= EMAILS_READ
+
+    async def _calendar(self, today: date, timezone: str) -> Agenda:
         found: list[tuple[str, str]] = []
         timed: list[_Timed] = []
-        for event in events:
-            if not isinstance(event, dict) or event.get("status") == "cancelled":
-                continue
+        for event in await self._events(today, timezone):
             title = shown(event.get("summary") or "(untitled)", 70)
             found.append(_event_line(event, title, today, timezone))
             if (span := _busy_span(event, timezone)) is not None:
@@ -201,10 +227,7 @@ class Brief:
         return Agenda([line for _, line in sorted(found)], _clashes(timed))
 
     async def _email(self) -> Inbox:
-        result = await self._reader.call(
-            "gmail_search_threads", {"query": UNREAD, "pageSize": EMAILS_READ}, "Gmail"
-        )
-        threads = [t for t in listed(result, "threads", "Gmail") if isinstance(t, dict)]
+        threads = await self._threads()
         lines = [line for t in threads[:EMAILS_SHOWN] if (line := _thread_line(t))]
         if len(threads) > EMAILS_SHOWN:
             lines.append(f"and {len(threads) - EMAILS_SHOWN} more")
@@ -299,7 +322,8 @@ def _due_soon(due: date | None, today: date) -> bool:
     return due is not None and due <= today + timedelta(days=GOALS_AHEAD)
 
 
-def _thread_line(thread: dict[str, Any]) -> str | None:
+def _thread_row(thread: dict[str, Any], limit: int = 70) -> tuple[str, str] | None:
+    """A thread's newest unread message: (subject, sender), both as data."""
     messages = [m for m in thread.get("messages") or [] if isinstance(m, dict)]
     if not messages:
         return None
@@ -307,8 +331,12 @@ def _thread_line(thread: dict[str, Any]) -> str | None:
     # reply, so the newest unread one (the labels missing: the newest).
     unread = [m for m in messages if "UNREAD" in (m.get("labelIds") or [])]
     newest = (unread or messages)[0]
-    subject = shown(newest.get("subject") or "(no subject)", 70)
-    return f"“{subject}” from {_sender(newest.get('sender'))}"
+    return shown(newest.get("subject") or "(no subject)", limit), _sender(newest.get("sender"))
+
+
+def _thread_line(thread: dict[str, Any]) -> str | None:
+    row = _thread_row(thread)
+    return None if row is None else f"“{row[0]}” from {row[1]}"
 
 
 def _sender(raw: object) -> str:

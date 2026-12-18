@@ -447,6 +447,18 @@ export function HomeBoard({
       {panel.key === "automations" && (
         <AutomationRows client={client} items={panel.items ?? []} onChange={request} />
       )}
+      {panel.asks === "google" && (
+        <div className="share-location">
+          <p className="pb pb-empty">
+            {panel.key === "calendar"
+              ? "See today's events here."
+              : "See your newest unread mail here."}
+          </p>
+          <button type="button" className="wide-cell" onClick={() => onOpenSettings("Accounts")}>
+            Connect Google
+          </button>
+        </div>
+      )}
       {panel.key === "weather" && panel.asks === "location" && (
         <ShareLocation client={client} onChange={request} />
       )}
@@ -747,6 +759,8 @@ const BUILT_IN_EMPTY: Record<string, ReactNode> = {
   saved: <p className="pb pb-empty">Nothing saved yet. Files Enzo makes for you land here.</p>,
   ideas: null,
   weather: <p className="pb pb-empty">Getting today's weather…</p>,
+  calendar: <p className="pb pb-empty">Nothing on your calendar today.</p>,
+  inbox: <p className="pb pb-empty">No unread mail.</p>,
   automations: (
     <p className="pb pb-empty">
       Nothing runs on its own yet. Ask for one, like “every Friday, remind me to file hours”.
