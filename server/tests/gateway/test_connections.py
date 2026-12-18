@@ -240,3 +240,20 @@ def test_a_broken_account_index_does_not_stop_enzo_starting(
     assert index.read_text() == "{not json"
     # Seen once through the handler and once more if propagation is on: a set either way.
     assert {r.message for r in caplog.records} == {"accounts.telegram_cleanup_failed"}
+
+
+def test_a_machine_with_no_keychain_can_still_connect_a_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found on Linux and WSL: connecting a model key failed with "set ENZO_VAULT_KEY". The
+    gateway now makes a private key file instead (ADR 0009)."""
+    import keyring  # noqa: PLC0415
+    import keyring.backends.fail  # noqa: PLC0415
+
+    from enzo.gateway.connections import build_accounts  # noqa: PLC0415
+
+    monkeypatch.setattr(keyring, "get_keyring", keyring.backends.fail.Keyring)
+    monkeypatch.delenv("ENZO_VAULT_KEY", raising=False)
+    accounts = build_accounts(Settings(config_dir=tmp_path), load_config())
+    assert accounts._store is not None  # the vault is open
+    assert (tmp_path / "vault.key").stat().st_mode & 0o777 == 0o600

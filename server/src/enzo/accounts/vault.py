@@ -5,6 +5,7 @@ import binascii
 import contextlib
 import fcntl
 import json
+import logging
 import os
 import secrets
 import tempfile
@@ -18,11 +19,21 @@ import keyring.backend
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from enzo.paths import private_dir
+
 SERVICE = "enzo"
 KEY_BYTES = 32
 #: The vault key of an always-on Enzo (``enzo deploy``, ADR 0034): a machine that starts Enzo at
 #: boot has no unlocked keychain, so the key lives in this owner-only file beside the vault.
 KEY_FILE = "vault.key"
+#: Said once when Enzo makes ``vault.key`` itself on a machine with no keychain (Linux, WSL).
+MADE_KEY_WARNING = (
+    "This computer has no system keychain, so Enzo made a key file, {path}, that only you can "
+    "read. Your saved keys are encrypted with it. This is less safe than a keychain: anyone who "
+    "can read your files can read your keys. Keep this file private and out of backups you share."
+)
+
+log = logging.getLogger("enzo.accounts.vault")
 
 
 _known: set[str] = set()
@@ -199,20 +210,58 @@ def generate_key() -> str:
     return _b64e(secrets.token_bytes(KEY_BYTES))
 
 
-def open_vault(config_dir: Path, vault_key: str | None) -> Vault:
-    """ENZO_VAULT_KEY → encrypted file; else the key file of an always-on Enzo → encrypted file;
-    else a real OS keychain; else refuse (no plaintext)."""
+def open_vault(config_dir: Path, vault_key: str | None, *, make_key: bool = False) -> Vault:
+    """ENZO_VAULT_KEY → encrypted file; else the key file ``vault.key`` → encrypted file; else a
+    real OS keychain; else, with ``make_key`` and nothing saved yet, a new ``vault.key`` (owner-
+    only, with a warning: a machine with no keychain, such as Linux or WSL); else refuse. Never
+    plaintext."""
     vault_key = vault_key or read_key_file(config_dir)
     if vault_key:
         return EncryptedFileVault(config_dir / "vault.json", parse_key(vault_key))
     backend = keyring.get_keyring()
     if _is_secure(backend):
         return KeyringVault(backend)
+    if make_key and not _saved_elsewhere(config_dir):
+        return EncryptedFileVault(config_dir / "vault.json", parse_key(_make_key(config_dir)))
     msg = (
         "no secure place for credentials: this machine has no OS keychain. "
         "Set ENZO_VAULT_KEY (generate one with: enzo-server --new-vault-key), keep it secret."
     )
+    if make_key:
+        msg += (
+            " Enzo did not make a key file itself because connections are already saved "
+            "somewhere it cannot open now (a keychain that is not running, or a vault.json "
+            "whose key is missing)."
+        )
     raise VaultUnavailableError(msg)
+
+
+def _saved_elsewhere(config_dir: Path) -> bool:
+    """Credentials Enzo saved before but cannot open now: a ``vault.json`` with no key, or a
+    connection list whose secrets are in a keychain that is not running. A new key would hide
+    them, so none is made."""
+    if (config_dir / "vault.json").exists():
+        return True
+    try:
+        index = json.loads((config_dir / "connections.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(index, dict) and bool(index)
+
+
+def _make_key(config_dir: Path) -> str:
+    """A new ``vault.key`` for a machine with no keychain, said once in the log. Two starts at
+    once share one key: the second reads the file the first made."""
+    private_dir(config_dir)
+    try:
+        path = create_key_file(config_dir)
+    except FileExistsError:
+        made = read_key_file(config_dir)
+        if made is None:
+            raise
+        return made
+    log.warning(MADE_KEY_WARNING.format(path=path))
+    return path.read_text(encoding="utf-8").strip()
 
 
 def parse_key(text: str) -> bytes:

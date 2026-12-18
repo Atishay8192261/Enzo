@@ -216,7 +216,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `pull_request_read` `get` returns REST-shaped JSON (`head.sha`), `get_diff` returns `{"diff": "..."}`.
 - GitHub MCP is hosted (`api.githubcopilot.com/mcp/`, blocked in cloud sessions unless allowed). The cloud
   proxy only allows repo-scoped `api.github.com` paths (`/user`, `/versions` are refused here).
-- Secrets: `enzo.accounts` vault (keychain or AES-GCM file with `ENZO_VAULT_KEY`), never plaintext (ADR 0009).
+- Secrets: `enzo.accounts` vault (keychain or AES-GCM file with `ENZO_VAULT_KEY` or `vault.key`; with no keychain and nothing saved, the gateway makes `vault.key` itself, with a warning), never plaintext (ADR 0009).
 - Sign in with ChatGPT (OpenAI SIWC "ChatGPT plan usage", read 2026-11-18): public `api.openai.com/v1`
   Responses with the OAuth token, never `chatgpt.com/backend-api`. First sign-in `client_id=dynamic_agent_client`,
   then the issued id; `ext_agent_host_id` per install. Plan route: `store:false`, `stream:true`, no
