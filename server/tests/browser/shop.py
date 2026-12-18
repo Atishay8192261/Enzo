@@ -162,6 +162,11 @@ class _Shop(BaseHTTPRequestHandler):
             return self._send(b"", 302, {"location": "/away"})
         if path == "/moved":  # a redirect within the shop only
             return self._send(b"", 301, {"location": "/product/kettle"})
+        if path == "/slow-moved":  # a redirect that answers late, after a click
+            time.sleep(1.0)
+            return self._send(b"", 302, {"location": "/product/toaster"})
+        if path == "/links":
+            return self._send(_page("Links", "<h1>Links</h1><a href='/slow-moved'>Slow link</a>"))
         if path == "/sneaky":
             # A page that reaches into other places on its own: an image from the attacker's
             # address and a script that sends the visitor elsewhere.

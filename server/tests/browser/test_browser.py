@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import io
 import json
+import socket
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -486,6 +487,38 @@ async def test_a_redirect_within_the_approved_sites_is_followed_once(
     assert not any("Blocked" in n for n in view.notes)
     assert shop.record.requests.count("GET /moved") == 1
     assert shop.record.requests.count("GET /product/kettle") == 1
+
+
+async def test_a_click_that_redirects_slowly_ends_on_the_new_page(
+    browsers: Browsers, shop: Running
+) -> None:
+    """Review of #257: the step waited for nothing and ended on the old page."""
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/links")
+    await session.act(lambda: session.page.get_by_role("link", name="Slow link").click(), "click")
+    view = await session.view()
+    assert view.url == f"{shop.url}/product/toaster"
+    assert shop.record.requests.count("GET /product/toaster") == 1
+
+
+async def test_a_redirect_left_from_one_step_is_not_followed_by_the_next(
+    browsers: Browsers, shop: Running
+) -> None:
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/")
+    # A hop a page left behind between steps (a timer, a late answer).
+    session._next_hops[session.page.main_frame] = (f"{shop.url}/product/toaster", 1)
+    await session.goto(f"{shop.url}/cart")
+    view = await session.view()
+    assert view.url == f"{shop.url}/cart"
+    assert "GET /product/toaster" not in shop.record.requests
+
+
+async def test_a_page_that_cannot_be_reached_says_why(browsers: Browsers, shop: Running) -> None:
+    with socket.socket() as probe:  # a port nothing listens on
+        probe.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    session = await browsers.start(chat(), "read", [shop.url, closed], f"{shop.url}/")
+    with pytest.raises(BrowserToolError, match="could not open"):
+        await session.goto(f"{closed}/")
 
 
 async def test_a_page_that_changes_between_the_check_and_the_step_refuses_the_step(

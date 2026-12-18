@@ -74,6 +74,14 @@ while anything irreversible still waits for the exact action.
     proxy looks names up. Not covered: a subresource's (image, script) redirects, whose answers
     a page cannot read across sites, and a name that answers differently to the browser than to
     this check (the browser looks names up itself).
+    **Follow-ups (review of #257):** a step waits for visits the guard is still fetching, so a
+    click whose redirect answers late ends on the new page; a hop is followed only in the step
+    that started it, and each frame keeps its own hop and count. A visit that cannot be reached
+    fails with Chrome's own reason (name not found, refused, timed out), and `browser_open`
+    reports it. A failed lookup blocks only that request ("Enzo could not find its address") and
+    is not kept. Visits go out through the guard's fetch, so the proxy in the environment
+    (`HTTPS_PROXY`, `NO_PROXY`) is passed to the browser at launch; a system PAC file is not
+    read.
 11. **Page tricks:** dialogs are answered "no" and reported; file pickers and downloads are
     refused and reported; a new tab becomes the page Enzo is on.
 12. **Lifetime and stop:** one browser task at a time (one profile). It ends when its turn ends,
