@@ -526,6 +526,42 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "Jump to the end" })).toBeNull();
   });
 
+  it("opens Home as the whole window on a wide screen, and Chat brings the column back", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: media === "(min-width: 1024px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      window.location.hash = "";
+    });
+    const { container } = render(<App client={fakeClient()} />);
+    await screen.findByRole("textbox", { name: "Message" });
+    const column = screen.getByRole("complementary", { name: "Home" });
+    expect(column.tagName).toBe("ASIDE");
+    fireEvent.click(screen.getByRole("button", { name: "Show Home full window" }));
+    await waitFor(() => expect(window.location.hash).toBe("#home"));
+    const page = await screen.findByRole("region", { name: "Home" });
+    expect(page.closest(".thread")).not.toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Home" })).toBeNull();
+    expect(container.firstElementChild?.classList.contains("home-full")).toBe(true);
+    // The places become Home, Chat and Projects, with Home current, and the message box stays.
+    const places = screen.getByRole("navigation", { name: "Places" });
+    expect(within(places).getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show Home full window" })).toBeNull();
+    fireEvent.click(within(places).getByRole("button", { name: "Chat" }));
+    await screen.findByRole("complementary", { name: "Home" });
+    expect(screen.queryByRole("region", { name: "Home" })).toBeNull();
+    expect(screen.getByRole("main")).toBeTruthy();
+  });
+
   it("connects, lists brains and streams a reply", async () => {
     const client = fakeClient({
       send: () =>
