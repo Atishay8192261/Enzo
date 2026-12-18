@@ -59,8 +59,7 @@ export function Phone({ client }: { client: QuietClient }) {
     <section className="settings phone" aria-label="Phone">
       <h2>Phone</h2>
       <p className="muted">
-        Pings on your phone through the ntfy app, with no content: “Enzo has a reminder”, “An
-        approval is waiting” or “Enzo has an update”. Open Enzo to see what.
+        Pings through the ntfy app. They only say something is waiting, never what.
       </p>
       {phone?.on && phone.topic && (
         <>

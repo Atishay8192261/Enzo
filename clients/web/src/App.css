@@ -2039,3 +2039,92 @@ button.danger,
   opacity: 0;
   pointer-events: none;
 }
+
+/* A service's mark: a small tile at the start of its row (BrandMark.tsx). */
+.brand-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--cell);
+  color: var(--ink);
+}
+.brand-letter {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+.popular-connector > .connector-name {
+  flex: 1;
+  min-width: 0;
+}
+.account .account-head > strong {
+  flex: 1;
+  min-width: 0;
+}
+.added-connector > .brand-mark {
+  align-self: flex-start;
+}
+
+/* Status at a glance: a colored dot before the word. Green works, red doesn't, orange is busy. */
+.pill.state::before,
+.state-word::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  vertical-align: 1px;
+}
+.account.on .pill.state::before,
+.state-word.working::before {
+  background: var(--good);
+}
+.state-word.failed::before {
+  background: var(--bad);
+}
+.state-word.checking::before {
+  background: var(--attention);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.state-word {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* Motion: cards and panels settle in once when they appear. Reduced motion turns it off (look.css). */
+.hcard,
+.panel,
+.settings-body > * {
+  animation: rise var(--t-move) var(--ease) both;
+}
+
+/* The capsule's current tab: a pill that slides between tabs (Shell.tsx useThumb). */
+.capsule-thumb {
+  position: absolute;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--solid);
+  transition:
+    left var(--t-move) var(--ease),
+    width var(--t-move) var(--ease);
+}
+.capsule.has-thumb > button {
+  position: relative;
+  transition: color var(--t-move) var(--ease);
+}
+.capsule.has-thumb > button[aria-current="page"] {
+  background: transparent;
+  color: var(--on-solid);
+}
+.settings .connection-tabs {
+  margin-bottom: 12px;
+}
+.connector-name > .connector-sub {
+  display: block;
+}
