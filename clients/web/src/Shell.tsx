@@ -64,7 +64,8 @@ export type IconName =
   | "info"
   | "down"
   | "up"
-  | "refresh";
+  | "refresh"
+  | "expand";
 
 /** 16px line icons, one stroke weight (ADR 0100). */
 const PATHS: Record<IconName, ReactNode> = {
@@ -87,6 +88,7 @@ const PATHS: Record<IconName, ReactNode> = {
   down: <path d="m4 6 4 4 4-4" />,
   up: <path d="M8 13V3.5M4 7.5l4-4 4 4" />,
   refresh: <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />,
+  expand: <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />,
   back: <path d="m10 3-5 5 5 5" />,
   forward: <path d="m6 3 5 5-5 5" />,
   plus: <path d="M8 3v10M3 8h10" />,
@@ -191,6 +193,7 @@ export function Controls({
   update,
   initials,
   onHome,
+  onFullHome,
   onPlace,
   onProjects,
   onSearch,
@@ -206,6 +209,8 @@ export function Controls({
   initials: string;
   /** `⌂` on a wide window: opens or closes the Home column. */
   onHome: () => void;
+  /** Beside an open Home column: Home takes the whole window. */
+  onFullHome?: () => void;
   onPlace: (place: PlaceName) => void;
   /** `≡`: back to the list of projects. */
   onProjects: () => void;
@@ -241,6 +246,17 @@ export function Controls({
           )
         ) : (
           search
+        )}
+        {wide && !inThread && homeOpen && onFullHome && (
+          <button
+            type="button"
+            className="round"
+            aria-label="Show Home full window"
+            title="Show Home full window"
+            onClick={onFullHome}
+          >
+            <Icon name="expand" />
+          </button>
         )}
       </div>
       <nav className="capsule" aria-label="Places">

@@ -635,3 +635,10 @@ button.row .icon:last-child {
   -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
   mask-image: linear-gradient(to bottom, #000 55%, transparent);
 }
+
+/* Home as the whole window on a wide screen (Hark's full-screen Home): the cards span the window
+   under the floating controls, and the message box stays at the foot. */
+.shell.is-wide .home-page {
+  max-width: 1600px;
+  padding: 76px 16px 24px;
+}
