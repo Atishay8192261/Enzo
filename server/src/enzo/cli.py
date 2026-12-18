@@ -325,9 +325,10 @@ def chat(
     """The terminal app: a new chat, or with ``last`` the chat used last (#57). Once Enzo is
     deployed (or with ``remote``), the always-on Enzo through SSH; ``local``: this computer's.
     ``setup``: the guided setup first, even when it was finished before (ADR 0048)."""
+    dep = _deployment(remote, local=local)  # not deployed, or not there: said before a download
     with httpx2.Client(timeout=httpx2.Timeout(30.0, connect=15.0)) as http:
         app = tui.ensure(data_dir(), http, progress=print)
-    with _gateway(_deployment(remote, local=local)) as gateway, _ignoring_interrupts():
+    with _gateway(dep) as gateway, _ignoring_interrupts():
         env = {**os.environ, "ENZO_GATEWAY_URL": gateway.url}
         if gateway.token:
             env["ENZO_API_TOKEN"] = gateway.token
