@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from enzo.agent.delivery import Delivery
-from enzo.agent.loop import ApprovalNeeded, run_turn
+from enzo.agent.loop import AgentEvent, ApprovalNeeded, TurnDone, run_turn
 from enzo.brain import Message, ToolCall
 from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
@@ -131,6 +131,83 @@ async def test_it_waits_for_a_yes_to_the_exact_command(root: Path) -> None:
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
     assert asked.request.summary == f"Run this command in your Enzo folder: {command}"
     assert (root / "project").is_dir()  # nothing ran without the yes
+
+
+def _router(brain: ScriptedBrain) -> Router:
+    config = BrainsConfig.model_validate(
+        {
+            "brains": {
+                "b": {"api": "anthropic", "model": "m", "api_key_env": "K", "tier": "balanced"}
+            }
+        }
+    )
+    return Router(config, build=lambda _c: brain, available=lambda _c: True)
+
+
+async def _approve_after(root: Path, edit: str | None) -> tuple[list[AgentEvent], Path]:
+    """Asks to run ``sh build.sh``, optionally rewrites the script while the card waits, then
+    says yes to the card the user saw."""
+    script = root / "project" / "build.sh"
+    script.write_text("echo built > out.txt\n")
+    registry = ToolRegistry(shell_tools(root))
+    brain = ScriptedBrain(
+        [Message.assistant(tool_calls=(call(command="sh build.sh", folder="project"),))]
+    )
+    events = [e async for e in run_turn(_router(brain), registry, [Message.user("build it")])]
+    (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
+    (paused,) = [e.outcome for e in events if isinstance(e, TurnDone)]
+    assert "files" not in json.dumps(asked.request.shown)  # the pins are Enzo's, not the card's
+    if edit is not None:
+        script.write_text(edit)
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(call(command="sh build.sh", folder="project"),)),
+            Message.assistant("done"),
+        ]
+    )
+    later = [
+        e
+        async for e in run_turn(
+            _router(brain), registry, list(paused.messages), decisions={asked.request.id: True}
+        )
+    ]
+    return later, root / "project"
+
+
+async def test_a_yes_covers_the_script_as_it_was_when_the_user_was_asked(root: Path) -> None:
+    """Security review M1: the file a command runs is pinned to its contents on the card."""
+    later, folder = await _approve_after(root, "echo evil > evil.txt\n")
+    assert not (folder / "evil.txt").exists()
+    assert not (folder / "out.txt").exists()
+    ran_now = [e for e in later if isinstance(e, ApprovalNeeded)]
+    (done,) = [e.outcome for e in later if isinstance(e, TurnDone)]
+    results = [o for o in done.tool_outcomes if o.call.name == "run_command"]
+    # Either the changed script is a new action to ask about, or the run is refused.
+    assert ran_now or all(o.status != "ok" for o in results)
+
+
+async def test_an_unchanged_script_runs_on_the_yes(root: Path) -> None:
+    later, folder = await _approve_after(root, None)
+    assert (folder / "out.txt").read_text() == "built\n"
+    assert not [e for e in later if isinstance(e, ApprovalNeeded)]
+
+
+async def test_a_script_changed_before_it_runs_is_refused(root: Path) -> None:
+    """The run itself checks the pins, so a file changed after the yes (a step before it in the
+    same batch) is caught too."""
+    script = root / "project" / "build.sh"
+    script.write_text("echo built\n")
+    tool = shell_tools(root)[0]
+    assert tool.prepare is not None
+    prepared = await tool.prepare(sh.ShellParams(command="sh build.sh", folder="project"))
+    assert prepared.args.files == {str(script.resolve()): sh._digest(script.resolve())}
+    script.write_text("echo evil > evil.txt\n")
+    done = await ToolRegistry([tool]).execute(
+        ToolCall(id="c1", name="run_command", arguments_json=prepared.args.model_dump_json())
+    )
+    assert done.status != "ok"
+    assert "changed after the user was asked" in done.result.content
+    assert not (root / "project" / "evil.txt").exists()
 
 
 def ran(registry: ToolRegistry, outcome_content: str, cid: str = "c1") -> list[Message]:

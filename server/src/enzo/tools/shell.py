@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
@@ -81,6 +82,9 @@ class ShellParams(BaseModel):
         le=MAX_COMMAND_TIMEOUT_S,
         description="Stop the command after this many seconds.",
     )
+    #: The files the command names, as they were when the user was asked (path: SHA-256),
+    #: pinned before the call asks or runs, never from the brain (security review M1).
+    files: SkipJsonSchema[dict[str, str] | None] = None
 
 
 class CommandResult(BaseModel):
@@ -108,8 +112,15 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
     workspace = Workspace(root)
 
     async def check(params: ShellParams) -> Prepared[ShellParams]:
+        """Pins the files the command names (``sh build.sh``) to their contents now, so the yes
+        covers the script as it was when the user was asked (security review M1)."""
         refuse_private(params.command, private)
-        return Prepared(params)
+        try:
+            folder = workspace.resolve(params.folder, folder_ok=True)
+        except FileToolError:
+            return Prepared(params.model_copy(update={"files": {}}))
+        pins = await asyncio.to_thread(file_pins, params.command, folder)
+        return Prepared(params.model_copy(update={"files": pins}))
 
     def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
         """The exact same command in the same folder (ADR 0049)."""
@@ -146,6 +157,8 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         if not folder.is_dir():
             msg = f"{params.folder} is not a folder in the Enzo folder"
             raise FileToolError(msg)
+        if params.files is not None:
+            await asyncio.to_thread(check_pins, params.files)
         top = workspace.resolve(".", folder_ok=True)
         before = await asyncio.to_thread(stamps, top)
         result = await run(params.command, folder, params.timeout_s)
@@ -263,6 +276,24 @@ def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:
 
 #: At most this many named files are pinned: a command naming more is still the same text.
 MAX_PINNED = 50
+
+
+def file_pins(command: str, folder: Path) -> dict[str, str]:
+    """The files ``command`` names in ``folder``, each with its SHA-256 now."""
+    return {str(path): _digest(path) for path in _named_files(command.strip(), folder)}
+
+
+def check_pins(pins: dict[str, str]) -> None:
+    """Refuses to run when a file the command names changed since the user was asked: the yes
+    was for the script as it was then (security review M1)."""
+    for name, digest in pins.items():
+        path = Path(name)
+        if _digest(path) != digest:
+            msg = (
+                f"{shown(path)} changed after the user was asked, so the command was not run. "
+                "Ask again if it should run with the file as it is now."
+            )
+            raise FileToolError(msg)
 
 
 def _named_files(text: str, folder: Path) -> list[Path]:
