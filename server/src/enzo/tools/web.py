@@ -142,6 +142,7 @@ def web_tools(*, tavily_key: KeyLookup, http: httpx2.AsyncClient) -> list[Tool[A
         # The address goes to the site: one that carries a private detail asks first.
         summary=lambda p: f"Open {plain_words(p.url, 200)} to read it",
         outbound=lambda p: [Outgoing(address_words(p.url), "address")],
+        address=lambda p: p.url,
     )
     async def read_page(params: ReadParams) -> Page:
         return await fetch_page(params, http=http)
