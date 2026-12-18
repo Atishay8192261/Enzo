@@ -1789,47 +1789,6 @@ button.danger,
   flex: 1 1 100%;
   order: 3;
 }
-.workspace .welcome {
-  margin: clamp(1rem, 6vh, 4rem) 0 2rem;
-  text-align: left;
-}
-.workspace .welcome h2 {
-  margin: 0;
-  color: var(--ink);
-  background: none;
-  font-size: clamp(2.25rem, 6vw, 4.5rem);
-}
-.workspace .suggestions {
-  margin: 0 0 1.25rem;
-  max-width: none;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.workspace .story,
-.workspace .suggestions button,
-.workspace .card,
-.workspace .connect-card {
-  background: var(--glass-strong);
-  border-color: var(--line);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.workspace .story.warn {
-  border-inline-start: 3px solid var(--attention);
-}
-.workspace .front {
-  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
-  margin-top: 1.5rem;
-}
-@media (max-width: 420px) {
-  .workspace .welcome {
-    margin-top: 0.75rem;
-  }
-  .workspace .suggestions button {
-    padding: 0.625rem 0.75rem;
-    font-size: 0.8125rem;
-  }
-}
 /* ---------- the sky (Sky.tsx) ---------- */
 .sky {
   position: fixed;
