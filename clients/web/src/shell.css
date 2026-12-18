@@ -141,14 +141,14 @@
 /* ---------- the clock (Home closed, wide) ---------- */
 .clock {
   position: fixed;
-  left: 32px;
+  /* Hark's measure (step_191 at 1440): 48px type, lines set solid, about 64px in. */
+  left: 64px;
   top: 50%;
   transform: translateY(-50%);
   margin: 0;
   display: grid;
-  gap: 4px;
-  font-size: 44px;
-  line-height: 1.1;
+  font-size: 48px;
+  line-height: 1;
   font-weight: 400;
   color: var(--ink);
   pointer-events: none;
