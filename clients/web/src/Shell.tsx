@@ -282,13 +282,18 @@ export function clockLines(now: Date): [string, string, string] {
   ];
 }
 
-/** The large clock, on three lines, kept right to the minute. */
+/** Milliseconds until the next minute starts. */
+export const toNextMinute = (now: Date): number =>
+  60_000 - (now.getSeconds() * 1000 + now.getMilliseconds());
+
+/** The large clock, on three lines. It turns over when the minute does, never up to a minute
+ * late. */
 export function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+    const timer = setTimeout(() => setNow(new Date()), toNextMinute(now));
+    return () => clearTimeout(timer);
+  }, [now]);
   const [day, date, time] = clockLines(now);
   return (
     <p className="clock" role="timer" aria-label="Time and date">

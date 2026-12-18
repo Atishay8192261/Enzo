@@ -1298,6 +1298,11 @@ export function App({
                     approval={a}
                     busy={deciding.includes(a.id)}
                     onDecide={(yes, session) => void decide(a.id, yes, session)}
+                    onEdit={(ask) => {
+                      // The edit goes once this reply ends (ADR 0060); this card gets its no.
+                      sendOrQueue({ text: ask, chosen: [], documents: [], images: [] });
+                      void decide(a.id, false);
+                    }}
                   />
                 ))}
 

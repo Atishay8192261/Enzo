@@ -1,14 +1,20 @@
 """What one check reads, with no model call: a page's part, new emails, calendar events, a pull
 request's checks and comments. Failures are plain words; a rate limit or refused sign-in says so."""
 
+import asyncio
 import ipaddress
+import time
+from collections.abc import Awaitable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx2
+import lxml.html
 import pytest
 
 from enzo.connectors.github import github_tools
+from enzo.hooks import sources
 from enzo.hooks.rules import seen
 from enzo.hooks.sources import (
     CalendarTarget,
@@ -240,3 +246,47 @@ async def test_pull_request_comments_across_pages_and_a_rate_limit() -> None:
     with pytest.raises(PollError) as limited:
         await sources.read(target, "UTC")
     assert limited.value.stop == "rate_limited"
+
+
+async def _ticks_while(work: Awaitable[object]) -> tuple[object, int]:
+    """What ``work`` gave, and how often the event loop ran other work meanwhile."""
+    ticks = 0
+    done = asyncio.Event()
+
+    async def tick() -> None:
+        nonlocal ticks
+        while not done.is_set():
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    ticker = asyncio.create_task(tick())
+    await asyncio.sleep(0)
+    try:
+        got = await work
+    finally:
+        done.set()
+        await ticker
+    return got, ticks
+
+
+async def test_a_watched_page_is_parsed_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A watch reading a big page leaves the gateway answering meanwhile (M15)."""
+    real_text, real_parse = w.main_text, lxml.html.document_fromstring
+
+    def slow_text(*args: Any) -> Any:
+        time.sleep(0.3)  # what a 3 MB page costs, shortened
+        return real_text(*args)
+
+    def slow_parse(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.3)
+        return real_parse(*args, **kwargs)
+
+    monkeypatch.setattr(sources, "main_text", slow_text)
+    monkeypatch.setattr(lxml.html, "document_fromstring", slow_parse)
+    read = Site({URL: (200, SHOP)}).sources().read
+    whole, ticks = await _ticks_while(read(PageTarget(url=URL), "UTC"))
+    assert "sturdy kettle" in whole.text  # type: ignore[attr-defined]
+    assert ticks >= 10
+    price, ticks = await _ticks_while(read(PageTarget(url=URL, selector=".price"), "UTC"))
+    assert price.text == "$59.99"  # type: ignore[attr-defined]
+    assert ticks >= 10

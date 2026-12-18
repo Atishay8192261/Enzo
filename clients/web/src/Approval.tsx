@@ -8,7 +8,7 @@ import {
   showExactly,
 } from "@enzo/chat";
 import type { SessionApproval } from "@enzo/sdk";
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 
 /** A text diff the user can read: one line each, added lines green, removed red (ADR 0041). */
 function Diff({ text }: { text: string }) {
@@ -80,19 +80,230 @@ export function SessionApprovals({
   );
 }
 
-/** The exact action waiting for a yes or no, with its exact details (spec §12.3). */
+/** An email Enzo asks to send, reply with or save as a draft, read from the card's exact
+ * arguments; null for any other action. */
+export interface EmailDraft {
+  kind: "send" | "reply" | "draft";
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  /** null for a reply, which keeps its thread's subject. */
+  subject: string | null;
+  body: string;
+}
+
+const EMAIL_TOOLS: Record<string, EmailDraft["kind"]> = {
+  gmail_send_message: "send",
+  gmail_reply: "reply",
+  gmail_create_draft: "draft",
+};
+
+const list = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+export function emailDraft(a: PendingApproval): EmailDraft | null {
+  const kind = EMAIL_TOOLS[a.tool];
+  const body = a.arguments.body;
+  if (!kind || typeof body !== "string") return null;
+  const subject = a.arguments.subject;
+  return {
+    kind,
+    to: list(a.arguments.to),
+    cc: list(a.arguments.cc),
+    bcc: list(a.arguments.bcc),
+    subject: typeof subject === "string" ? subject : kind === "reply" ? null : "",
+    body,
+  };
+}
+
+const ASK: Record<EmailDraft["kind"], string> = {
+  send: "Send this email?",
+  reply: "Send this reply?",
+  draft: "Save this draft in Gmail?",
+};
+const YES: Record<EmailDraft["kind"], string> = {
+  send: "Send",
+  reply: "Send",
+  draft: "Save draft",
+};
+const NO: Record<EmailDraft["kind"], string> = {
+  send: "Don't send",
+  reply: "Don't send",
+  draft: "Don't save",
+};
+
+const words = (all: string): string[] =>
+  all
+    .split(/[,;\n]/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+
+/**
+ * What the user asks for instead, in their own words: Enzo prepares it again and a new card shows
+ * its exact content for a yes. Editing never changes what the card in front of the user approves.
+ */
+export function editedAsk(d: EmailDraft): string {
+  const lead = {
+    send: "Don't send that email. Send this one instead:",
+    reply: "Don't send that reply. Reply with this instead:",
+    draft: "Don't save that draft. Save this one instead:",
+  }[d.kind];
+  const head = [
+    `To: ${d.to.join(", ")}`,
+    ...(d.cc.length ? [`Cc: ${d.cc.join(", ")}`] : []),
+    ...(d.bcc.length ? [`Bcc: ${d.bcc.join(", ")}`] : []),
+    ...(d.subject === null ? [] : [`Subject: ${d.subject}`]),
+  ];
+  return `${lead}\n${head.join("\n")}\n\n${d.body}`;
+}
+
+/** One line of the email's head: its label, and the exact value (security review L7). */
+function Head({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="draft-head">
+      <dt>{label}</dt>
+      <dd>{showExactly(value, Number.POSITIVE_INFINITY)}</dd>
+    </div>
+  );
+}
+
+/** An email waiting for a yes, laid out as the email: To, Subject and the body, each exactly as
+ * it would go. Edit turns it into fields; sending the edit asks Enzo for a new card. */
+function DraftCard({
+  approval: a,
+  draft: d,
+  busy,
+  onDecide,
+  onEdit,
+}: {
+  approval: PendingApproval;
+  draft: EmailDraft;
+  busy: boolean;
+  onDecide: (approved: boolean, session?: boolean) => void;
+  onEdit?: ((ask: string) => void) | undefined;
+}) {
+  const [editing, setEditing] = useState<EmailDraft | null>(null);
+  const id = useId();
+  const intro = a.detail?.split("\n")[0] ?? null;
+  if (editing && onEdit) {
+    const set = (change: Partial<EmailDraft>) => setEditing({ ...editing, ...change });
+    const done = (e: FormEvent) => {
+      e.preventDefault();
+      onEdit(editedAsk(editing));
+    };
+    return (
+      <form className="approval draft editing" aria-label="Edit the email" onSubmit={done}>
+        <h2 className="ask">Edit the email</h2>
+        <label htmlFor={`${id}-to`}>To</label>
+        <input
+          id={`${id}-to`}
+          value={editing.to.join(", ")}
+          onChange={(e) => set({ to: words(e.target.value) })}
+        />
+        <label htmlFor={`${id}-cc`}>Cc</label>
+        <input
+          id={`${id}-cc`}
+          value={editing.cc.join(", ")}
+          onChange={(e) => set({ cc: words(e.target.value) })}
+        />
+        {editing.subject !== null && (
+          <>
+            <label htmlFor={`${id}-subject`}>Subject</label>
+            <input
+              id={`${id}-subject`}
+              value={editing.subject}
+              onChange={(e) => set({ subject: e.target.value })}
+            />
+          </>
+        )}
+        <label htmlFor={`${id}-body`}>Message</label>
+        <textarea
+          id={`${id}-body`}
+          rows={8}
+          value={editing.body}
+          onChange={(e) => set({ body: e.target.value })}
+        />
+        <p className="session-note">
+          Enzo prepares it again and shows the new email here for your yes. Nothing goes until then.
+        </p>
+        <div className="buttons">
+          <button type="submit" className="keycap send" disabled={busy}>
+            Ask Enzo to change it
+          </button>
+          <button type="button" className="keycap" onClick={() => setEditing(null)}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <section className="approval draft" aria-label="Approval needed">
+      <h2 className="ask">{ASK[d.kind]}</h2>
+      {intro && <p className="draft-intro">{showExactly(intro)}</p>}
+      {a.privacy.length > 0 && (
+        <ul className="privacy" aria-label="Private details">
+          {a.privacy.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <article className="draft-mail" aria-label="The email">
+        <dl>
+          {d.to.length > 0 && <Head label="To" value={d.to.join(", ")} />}
+          {d.cc.length > 0 && <Head label="Cc" value={d.cc.join(", ")} />}
+          {d.bcc.length > 0 && <Head label="Bcc" value={d.bcc.join(", ")} />}
+          {d.subject !== null && <Head label="Subject" value={d.subject || "(no subject)"} />}
+        </dl>
+        <pre className="draft-body">{showExactly(d.body, Number.POSITIVE_INFINITY)}</pre>
+      </article>
+      <details className="approval-detail">
+        <summary>Exact details</summary>
+        <pre>{showExactly(JSON.stringify(a.arguments, null, 2), Number.POSITIVE_INFINITY)}</pre>
+      </details>
+      <div className="buttons">
+        <button
+          type="button"
+          className="keycap send"
+          disabled={busy}
+          onClick={() => onDecide(true)}
+        >
+          {YES[d.kind]}
+        </button>
+        {onEdit && (
+          <button type="button" className="keycap" disabled={busy} onClick={() => setEditing(d)}>
+            Edit
+          </button>
+        )}
+        <button type="button" className="keycap" disabled={busy} onClick={() => onDecide(false)}>
+          {NO[d.kind]}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The exact action waiting for a yes or no, with its exact details (spec §12.3). An email shows
+ * as the email, with an Edit that asks Enzo for a new card (never changes this one). */
 export function ApprovalCard({
   approval: a,
   busy = false,
   onDecide,
+  onEdit,
 }: {
   approval: PendingApproval;
   /** Its answer is on its way: the buttons wait (#139). */
   busy?: boolean;
   /** `session`: approved for this session too (ADR 0049). */
   onDecide: (approved: boolean, session?: boolean) => void;
+  /** An edited email, in the user's words: say no to this card and send them as a message. */
+  onEdit?: (ask: string) => void;
 }) {
+  const draft = emailDraft(a);
   const choice = sessionChoice(a);
+  // An email always asks again, so the card has no "for this session" (ADR 0049).
+  if (draft && !choice.enabled)
+    return <DraftCard approval={a} draft={draft} busy={busy} onDecide={onDecide} onEdit={onEdit} />;
   return (
     <section className="approval" aria-label="Approval needed">
       <h2 className="ask">

@@ -681,6 +681,55 @@ const ALL_BLOCKS: PanelBlock[] = [
 ];
 
 describe("Panels (ADR 0101 #4)", () => {
+  it("draws a row's sparkline and change, and moves as bars from the middle", async () => {
+    board(
+      fake(
+        homeOf({
+          panels: [
+            user("9", "Market", {
+              blocks: [
+                {
+                  type: "list",
+                  rows: [
+                    {
+                      title: "AAPL",
+                      detail: "Apple",
+                      value: "$332.67",
+                      spark: [340, 338, 333, 332.67],
+                      change: { direction: "down", text: "1.77%" },
+                    },
+                    { title: "Plain", detail: "", value: "1" },
+                  ],
+                },
+                {
+                  type: "moves",
+                  label: "Today's move",
+                  rows: [
+                    { label: "AAPL", value: -1.77, text: "-1.77%" },
+                    { label: "NVDA", value: 3.54, text: "+3.54%" },
+                  ],
+                },
+              ],
+            }),
+          ],
+        }),
+      ),
+    );
+    const card = await screen.findByRole("region", { name: "Market" });
+    const spark = within(card).getByRole("img", { name: "From 340 to 332.67" });
+    expect(spark.querySelector("polyline")?.getAttribute("points")?.split(" ")).toHaveLength(4);
+    expect(card.querySelectorAll(".spark")).toHaveLength(1); // the plain row has none
+    expect(within(card).getByText("1.77%").closest(".change")?.textContent).toContain("↓");
+    expect(within(card).getByText("Today's move")).toBeTruthy();
+    const fills = [...card.querySelectorAll<HTMLElement>(".pb-moves .fill")];
+    // NVDA is the largest: half the track, right of the middle; AAPL about a quarter, left of it.
+    expect(fills.map((f) => [f.style.left, f.style.width])).toEqual([
+      ["25%", "25%"],
+      ["50%", "50%"],
+    ]);
+    expect(within(card).getByText("+3.54%").textContent).toContain("up");
+  });
+
   it("draws each of the seven blocks as the design sizes it", async () => {
     board(fake(homeOf({ panels: [user("7", "Everything", { blocks: ALL_BLOCKS })] })));
     const card = await screen.findByRole("region", { name: "Everything" });
