@@ -8,7 +8,7 @@ enzo ask       one message from a shell or script: the reply on stdout, then exi
 enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
-enzo eval      measure Enzo on 20 fixed tasks with your models; --compare two runs
+enzo eval      measure Enzo on a fixed set of tasks with your models; --compare two runs
 enzo verify    run the build checklist (spec §17) end to end and write the evidence report
 enzo backup    copy chats, memories, files and settings into one file (never keys or sign-ins)
 enzo restore   put a backup back (--replace over an Enzo with chats; --trust for one made elsewhere)
@@ -134,13 +134,15 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     deploy_parser.add_argument(
         "--delete-data", action="store_true", help="remove: also delete Enzo's data there"
     )
-    deploy_parser.add_argument("-n", "--lines", type=int, default=40, help="logs: how many lines")
+    deploy_parser.add_argument(
+        "-n", "--lines", type=_count, default=40, help="logs: how many lines"
+    )
     deploy_parser.add_argument("-f", "--follow", action="store_true", help="logs: keep watching")
     deploy_parser.add_argument("--json", action="store_true", help="logs: the lines as written")
     commands.add_parser("doctor", help="check this installation and say how to fix problems")
     logs_parser = commands.add_parser("logs", help="show what Enzo did, from its log")
     logs_parser.add_argument(
-        "-n", "--lines", type=int, default=40, metavar="N", help="how many lines (default 40)"
+        "-n", "--lines", type=_count, default=40, metavar="N", help="how many lines (default 40)"
     )
     logs_parser.add_argument("-f", "--follow", action="store_true", help="keep showing new lines")
     logs_parser.add_argument("--json", action="store_true", help="the lines as written (JSON)")
@@ -154,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     trace_parser.add_argument("--full", action="store_true", help="whole arguments and results")
     trace_parser.add_argument("--json", action="store_true", help="the trace as JSON")
     trace_parser.add_argument("--log", type=Path, metavar="PATH", help="read this log file")
-    eval_parser = commands.add_parser("eval", help="measure Enzo on 20 fixed tasks")
+    eval_parser = commands.add_parser("eval", help="measure Enzo on a fixed set of tasks")
     eval_parser.add_argument(
         "--brain",
         action="append",
@@ -323,9 +325,10 @@ def chat(
     """The terminal app: a new chat, or with ``last`` the chat used last (#57). Once Enzo is
     deployed (or with ``remote``), the always-on Enzo through SSH; ``local``: this computer's.
     ``setup``: the guided setup first, even when it was finished before (ADR 0048)."""
+    dep = _deployment(remote, local=local)  # not deployed, or not there: said before a download
     with httpx2.Client(timeout=httpx2.Timeout(30.0, connect=15.0)) as http:
         app = tui.ensure(data_dir(), http, progress=print)
-    with _gateway(_deployment(remote, local=local)) as gateway, _ignoring_interrupts():
+    with _gateway(dep) as gateway, _ignoring_interrupts():
         env = {**os.environ, "ENZO_GATEWAY_URL": gateway.url}
         if gateway.token:
             env["ENZO_API_TOKEN"] = gateway.token
@@ -587,6 +590,18 @@ def log_file() -> Path:
     return logs.log_dir(state_dir()) / logs.LOG_FILE
 
 
+def _count(given: str) -> int:
+    """A number of lines: 0 or more (``-n -3`` would show nothing and say nothing)."""
+    try:
+        n = int(given)
+    except ValueError:
+        n = -1
+    if n < 0:
+        msg = f"{given!r} is not a number of lines: use 0 or more"
+        raise argparse.ArgumentTypeError(msg)
+    return n
+
+
 def show_logs(
     *, lines: int = 40, keep: bool = False, as_json: bool = False, path_only: bool = False
 ) -> int:
@@ -621,6 +636,9 @@ def show_trace(
     from enzo import bundled_db, tracing  # noqa: PLC0415
     from enzo.store.repository import Store  # noqa: PLC0415
 
+    if log is not None and not log.is_file():
+        print(f"{BAD} There is no log file at {shown(log)}. See where Enzo's is: enzo logs --path")
+        return 1
     url = bundled_db.url_for_command(data_dir(), create=False)
     if url is None:
         print(f"{NOTE} Nothing to trace yet: Enzo has no database until it first starts.")

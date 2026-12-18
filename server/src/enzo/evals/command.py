@@ -1,4 +1,4 @@
-"""`enzo eval`: run the 20 tasks on the user's connected models, save the results, compare runs.
+"""`enzo eval`: run the task suite on the user's connected models, save the results, compare runs.
 
     enzo eval                      each connected account's everyday model
     enzo eval --brain gpt-sol      one model (repeat --brain for more; --brain all for every one)
@@ -39,7 +39,7 @@ from enzo.evals.results import (
 )
 from enzo.evals.suite import CATEGORIES, EvalTask, select
 from enzo.gateway.connections import build_accounts
-from enzo.paths import data_dir
+from enzo.paths import data_dir, shown
 
 OK, BAD, NOTE = "✓", "✗", "·"
 #: Hosts the tasks that need the internet use: web search, and the page one task reads.
@@ -93,11 +93,11 @@ async def _run(
         providers = {c.provider_name for c in config.brains.values()} | {"tavily", "github"}
         secrets = [key for p in sorted(providers) if (key := accounts.api_key(p))]
         online = False if offline else await reachable(http)
-        shown = ", ".join(
+        which = ", ".join(
             f"{n} ({config.brains[n].provider_name}/{config.brains[n].model})" for n in names
         )
         where = "online" if online else "offline: the tasks that need the internet are skipped"
-        print(f"Running {len(tasks)} tasks on {shown} · {where}")
+        print(f"Running {len(tasks)} tasks on {which} · {where}")
         print(f"{NOTE} Throwaway workspace and database: your chats, memory and files are safe.")
         result = await run_suite(
             names,
@@ -115,7 +115,7 @@ async def _run(
     print()
     for brain in result.brains:
         print(summary_line(brain))
-    print(f"\nResults: {md_path}\n         {json_path}")
+    print(f"\nResults: {shown(md_path)}\n         {shown(json_path)}")
     print(f"Compare with an earlier run: enzo eval --compare previous {result.run_id}")
     return 0
 

@@ -101,7 +101,7 @@ describe("an email waiting for a yes", () => {
   });
 });
 
-describe("a one-time sign-in card (Hark gap 2)", () => {
+describe("a one-time sign-in card (reference-app gap 2)", () => {
   const card: PendingApproval = {
     id: "a7",
     tool: "browser_ask_sign_in",

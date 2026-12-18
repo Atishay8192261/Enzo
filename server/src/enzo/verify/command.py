@@ -35,7 +35,7 @@ from enzo.evals.command import choose, reachable
 from enzo.evals.harness import ToolsFactory, standard_tools, throwaway_database
 from enzo.evals.scripted import offline_http, tools_for
 from enzo.gateway.connections import build_accounts
-from enzo.paths import data_dir, private_dir
+from enzo.paths import data_dir, private_dir, shown
 from enzo.redact import redact
 from enzo.store.repository import Store
 from enzo.verify import tasks
@@ -123,10 +123,10 @@ async def _main(
 
             eval_tools = standard_tools(http, lambda: accounts.api_key("tavily"))
             online = await reachable(http)
-        shown = ", ".join(
+        which = ", ".join(
             f"{n} ({config.brains[n].provider_name}/{config.brains[n].model})" for n in names
         )
-        print(f"Verifying spec §17 on {shown}: {len(checks)} checks")
+        print(f"Verifying spec §17 on {which}: {len(checks)} checks")
         if offline:
             print(f"{NOTE} Scripted brains: this checks Enzo's own machinery, not a model.")
         print(f"{NOTE} Throwaway workspace and database: your chats, memory and files are safe.")
@@ -146,7 +146,7 @@ async def _main(
     print()
     for name, box, status in report.boxes():
         print(f"  {MARK[status]:<10} {name:<14} {box.split(':', 1)[0]}")
-    print(f"\nReport: {md_path}\n        {json_path}")
+    print(f"\nReport: {shown(md_path)}\n        {shown(json_path)}")
     if not report.ok:
         print(f"{BAD} Some checks failed: the report says why, with the evidence.")
         return 1

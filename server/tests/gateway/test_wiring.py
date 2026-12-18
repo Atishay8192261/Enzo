@@ -374,7 +374,7 @@ async def test_the_app_registers_the_core_tools(
         "save_action_items",
         "browser_start",
         "browser_sign_in",  # a saved password, every use (ADR 0093)
-        "browser_ask_sign_in",  # details typed on the card, every use (Hark gap 2)
+        "browser_ask_sign_in",  # details typed on the card, every use (gap 2)
         "browser_ask_control",  # the user drives; answered after hand back (ADR 0111)
         "computer_start",
         "remove_discretion_rule",  # lifting a privacy rule always asks (ADR 0029)

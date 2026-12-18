@@ -29,9 +29,11 @@ outside Enzo's control.
    over: listing, adding and removing say so (422) until the user fixes or moves it; the gateway still starts.
 4. **Transports:** streamable HTTP (`https://`, or `http://` only to this computer: 127.0.0.1, ::1, localhost, so a
    key never crosses a network in the clear); the key goes as `Authorization: Bearer <key>` or raw in the header
-   the user names. stdio: the command runs in the Enzo folder with `run_command`'s environment allowlist (never
-   `ENZO_*` or another provider's key) plus its own key in the variable the user names; a process per use, in its
-   own session; its stderr is not Enzo's log. A command with a key needs `--env` (it has no default place for one).
+   the user names. stdio: the command runs in its own private folder (never the Enzo folder, which the file tools write
+   without asking: `python -m` and `npx` run what they find in their working folder first; changed 2026-12-18)
+   with `run_command`'s environment allowlist (never `ENZO_*` or another provider's key) plus its own key in the
+   variable the user names; a process per use, in its own session; its stderr is not Enzo's log. A command with a key
+   needs `--env` (it has no default place for one).
 5. **Tools work like GitHub's (ADR 0012):** `<name>_<tool>`, one toolbox per server (loaded on demand,
    ADR 0040), strict arguments (nothing outside the schema rides along), outputs fenced as untrusted, every change
    asks with its exact arguments (three-choice approvals, ADR 0049).
