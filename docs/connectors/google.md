@@ -16,10 +16,30 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0026
   HTML email, or send a draft "as is" without showing it; share, trash, move or change a Drive
   file, or upload anything but text. Those are not offered at all.
 
-## Setup (one time, about 10 minutes)
+## Quick setup (one time, about 2 minutes)
 
 Enzo signs in to Google with an OAuth client that lives in **your own** Google Cloud project, so
-your Google access stays yours (ADR 0026 explains why, and the alternative).
+your Google access stays yours (ADR 0026 explains why, and the alternative). Google's own quick
+setup makes that client in one page: it turns on Gmail, Calendar, Drive and Google's MCP servers
+for them, and makes a Desktop app client that works only for your Google account.
+
+1. Open Google's quick setup with the Google account you want Enzo to use:
+   <https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true>
+2. Pick a project, or create one named "Enzo".
+3. Name the client "Enzo" and keep **Use this client for an AI-powered agent** ticked. No redirect
+   URL is needed: a Desktop app client signs in on any local port.
+4. Agree to Google's policy and press **Continue**. Copy the **Client ID** (it ends in
+   `.apps.googleusercontent.com`) and the **Client Secret** (new ones start with `GOCSPX-`).
+   If the secret is no longer shown, open the client under **Clients** and choose **Add secret**.
+5. Web app: **Accounts → Google → Continue with Google**, paste the ID and the secret in their
+   boxes, then **Connect**. Terminal: `/login google` or `enzo setup`, then paste the client ID
+   and then the secret at the hidden prompt (the downloaded client file works too).
+6. Continue from step 7 below.
+
+If the quick setup page is not open to your account (a work account's admin can block it), do
+it by hand:
+
+## Setup by hand (one time, about 10 minutes)
 
 1. Open <https://console.cloud.google.com/> with the Google account you want Enzo to use, and
    create a project (for example "Enzo").
@@ -30,8 +50,11 @@ your Google access stays yours (ADR 0026 explains why, and the alternative).
    with the link to enable it.
 3. **Google Auth platform → Branding:** app name "Enzo", your email as support and developer
    contact. **Audience:** External, then **Test users → Add users**: your own address.
+   **Data Access → Add or remove scopes → Manually add scopes:** paste the scopes in the table
+   below (the web app's setup has a Copy button for them), then **Update** and **Save**.
 4. **Clients → Create client → Application type: Desktop app**, name "Enzo", tick **Use this
-   client for an AI-powered agent**, then **Download JSON**. (A "Web application" client does not
+   client for an AI-powered agent**, then **Download JSON** (or copy the Client ID and Client
+   Secret). No redirect URL is needed. (A "Web application" client does not
    work: Enzo needs any local port. Without the tick, Google's MCP servers reject the sign-in; on
    a client you made before, open it under **Clients** and tick the box.)
 5. Optional but recommended: **Audience → Publish app** ("In production"). In "Testing", Google

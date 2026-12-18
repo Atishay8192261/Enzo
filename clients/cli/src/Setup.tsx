@@ -249,7 +249,9 @@ export function Setup({
     });
     if (result.needsClient) {
       setNote(null);
-      setHint(["Paste the whole client file you downloaded in step 4 (the .json file)."]);
+      setHint([
+        "Paste the client ID, then the client secret. The whole client file (.json) works too.",
+      ]);
       return setPhase({ kind: "key", provider: "google", google: access });
     }
     if (!result.ok) return failed("google", result.text);
@@ -566,7 +568,7 @@ export function Setup({
         <box flexShrink={0} marginTop={1}>
           <KeyPrompt
             provider={phase.provider}
-            what={phase.google ? "Google OAuth client file" : secretName(phase.provider)}
+            what={phase.google ? "client ID and secret" : secretName(phase.provider)}
             onSubmit={(value) => void submitKey(phase.provider, value, phase.google)}
             onCancel={() => {
               setHint([]);

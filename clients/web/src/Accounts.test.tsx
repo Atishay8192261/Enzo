@@ -306,7 +306,7 @@ describe("Accounts", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
     await screen.findByText("Google needs your own OAuth client first.");
     expect(open).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "Setup steps" }).getAttribute("href")).toContain(
+    expect(screen.getByRole("link", { name: "Full setup guide" }).getAttribute("href")).toContain(
       "docs/connectors/google.md",
     );
     const field = screen.getByLabelText("Google OAuth client file") as HTMLInputElement;
