@@ -508,6 +508,9 @@ button.row .icon:last-child {
 }
 .overlay.page {
   display: block;
+  /* .overlay centers with place-items; browsers that apply justify-items to block layout would
+     shrink the page column to its content, so put it back. */
+  place-items: normal;
   overflow-y: auto;
   max-width: none;
   margin: 0;
