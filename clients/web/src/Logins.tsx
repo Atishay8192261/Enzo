@@ -1,6 +1,16 @@
-import { LOGIN_METHODS, type LoginsClient, loginLine, MIN_PASSPHRASE, reasonOf } from "@enzo/chat";
+import { LOGIN_METHODS, type LoginsClient, MIN_PASSPHRASE, reasonOf } from "@enzo/chat";
 import type { LoginMethod, LoginVault } from "@enzo/sdk";
 import { type FormEvent, useEffect, useState } from "react";
+import { BrandMark } from "./BrandMark.tsx";
+
+/** "figma.com" from "https://www.figma.com/login": the site as people say it. */
+export function siteName(site: string): string {
+  try {
+    return new URL(site).hostname.replace(/^www\./, "");
+  } catch {
+    return site;
+  }
+}
 
 /**
  * Saved logins (ADR 0093): sign-in details Enzo can fill into a website in its own browser, on
@@ -15,6 +25,8 @@ export function Logins({ client }: { client: LoginsClient }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [method, setMethod] = useState<LoginMethod>("password");
+  /** The login whose Delete was pressed: it asks first, since a deleted login can't come back. */
+  const [forgetting, setForgetting] = useState<string | null>(null);
   const withPassword = method === "password";
 
   useEffect(() => {
@@ -65,9 +77,8 @@ export function Logins({ client }: { client: LoginsClient }) {
     <section className="settings logins" aria-label="Logins">
       <h2>Logins</h2>
       <p className="muted">
-        Save a sign-in so Enzo can fill it into a website in its own browser. It only fills the
-        exact site you saved it for, and asks you each time. The passphrase unlocks them; there is
-        no way to recover it. Enzo never sees a password, and it locks again after 15 idle minutes.
+        Enzo fills a saved sign-in only on its own site, and asks you first. It never sees the
+        password. A lost passphrase can't be recovered.
       </p>
       {vault && !vault.unlocked && (
         <form onSubmit={open} className="quiet-form">
@@ -91,8 +102,9 @@ export function Logins({ client }: { client: LoginsClient }) {
       )}
       {vault?.unlocked && (
         <>
-          <p>
-            Unlocked.{" "}
+          <p className="logins-open">
+            <span className="state-word working">Unlocked</span>
+            <small>Locks after 15 idle minutes.</small>
             <button
               type="button"
               className="ghost"
@@ -162,20 +174,50 @@ export function Logins({ client }: { client: LoginsClient }) {
         </>
       )}
       {vault && vault.logins.length > 0 && (
-        <ul aria-label="Saved logins">
-          {vault.logins.map((l) => (
-            <li key={l.id}>
-              {loginLine(l)}{" "}
-              <button
-                type="button"
-                className="ghost"
-                aria-label={`Delete ${l.username} on ${l.site}`}
-                onClick={() => void act(() => client.loginDelete(l.id))}
-              >
-                Delete
-              </button>
-            </li>
-          ))}
+        <ul aria-label="Saved logins" className="saved-logins">
+          {vault.logins.map((l) => {
+            const name = siteName(l.site);
+            const how = LOGIN_METHODS[l.method ?? "password"];
+            const question = `Delete the login for ${name}?`;
+            return (
+              <li key={l.id} className="saved-login">
+                <BrandMark name={name} label={name} />
+                <span className="saved-login-text">
+                  <strong title={l.site}>{name}</strong>
+                  <small title={`${l.username} · ${how}`}>
+                    {l.username} · {how}
+                  </small>
+                </span>
+                {forgetting === l.id ? (
+                  <fieldset className="confirm" aria-label={question}>
+                    <span>{question}</span>{" "}
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        setForgetting(null);
+                        void act(() => client.loginDelete(l.id));
+                      }}
+                    >
+                      Delete
+                    </button>
+                    <button type="button" onClick={() => setForgetting(null)}>
+                      Keep
+                    </button>
+                  </fieldset>
+                ) : (
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-label={`Delete ${l.username} on ${l.site}`}
+                    onClick={() => setForgetting(l.id)}
+                  >
+                    Delete
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {vault?.set_up && vault.logins.length === 0 && <p className="muted">No saved logins.</p>}
