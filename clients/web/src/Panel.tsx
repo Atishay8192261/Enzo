@@ -1,4 +1,4 @@
-import type { Panel, PanelBlock } from "@enzo/sdk";
+import type { Panel, PanelBlock, PanelRow } from "@enzo/sdk";
 import { type HTMLAttributes, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 /**
@@ -37,18 +37,48 @@ function Stat({ block }: { block: Extract<PanelBlock, { type: "stat" }> }) {
     <div className="pb pb-stat">
       <span className="value">{block.value}</span>
       <span className="label">{block.label}</span>
-      {change && (
-        <span className="change">
-          <span aria-hidden="true">{change.direction === "up" ? "↑" : "↓"}</span>
-          <span className="sr-only">{change.direction === "up" ? "Up " : "Down "}</span>
-          {change.text}
-        </span>
-      )}
+      {change && <Change change={change} />}
     </div>
   );
 }
 
-function ListBlock({ rows }: { rows: { title: string; detail: string; value: string }[] }) {
+function Change({ change }: { change: { direction: "up" | "down"; text: string } }) {
+  return (
+    <span className="change">
+      <span aria-hidden="true">{change.direction === "up" ? "↑" : "↓"}</span>
+      <span className="sr-only">{change.direction === "up" ? "Up " : "Down "}</span>
+      {change.text}
+    </span>
+  );
+}
+
+/** A small line through a row's numbers, with a dotted line at the first one (where it started). */
+export function Spark({ values }: { values: number[] }) {
+  const nums = values.filter(finite);
+  if (nums.length < 2) return null;
+  const low = Math.min(...nums);
+  const span = Math.max(...nums) - low || 1;
+  const [w, h, pad] = [64, 24, 2];
+  const y = (n: number) => pad + (1 - (n - low) / span) * (h - 2 * pad);
+  const points = nums.map((n, i) => `${(i / (nums.length - 1)) * w},${y(n).toFixed(1)}`).join(" ");
+  const first = nums[0] as number;
+  const last = nums[nums.length - 1] as number;
+  return (
+    <svg
+      className="spark"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      role="img"
+      aria-label={`From ${first} to ${last}`}
+    >
+      <line className="start" x1="0" x2={w} y1={y(first)} y2={y(first)} />
+      <polyline points={points} />
+    </svg>
+  );
+}
+
+function ListBlock({ rows }: { rows: PanelRow[] }) {
   return (
     <ul className="pb pb-list">
       {rows.map((row, i) => (
@@ -58,10 +88,48 @@ function ListBlock({ rows }: { rows: { title: string; detail: string; value: str
             <span className="title">{row.title}</span>
             {row.detail && <span className="detail">{row.detail}</span>}
           </span>
-          {row.value && <span className="value">{row.value}</span>}
+          {row.spark && <Spark values={row.spark} />}
+          {(row.value || row.change) && (
+            <span className="end">
+              {row.value && <span className="value">{row.value}</span>}
+              {row.change && <Change change={row.change} />}
+            </span>
+          )}
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Bars from the middle: right for up, left for down, each against the largest. No red or green. */
+function Moves({ block }: { block: Extract<PanelBlock, { type: "moves" }> }) {
+  const rows = block.rows.filter((r) => finite(r.value));
+  const top = Math.max(...rows.map((r) => Math.abs(r.value)), 0) || 1;
+  return (
+    <div className="pb pb-moves">
+      {block.label && <span className="label">{block.label}</span>}
+      <ul>
+        {rows.map((r, i) => {
+          const part = (Math.abs(r.value) / top) * 50;
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows of one fixed block
+            <li key={i} className="move">
+              <span className="name">{r.label}</span>
+              <span className="track" aria-hidden="true">
+                <span
+                  className="fill"
+                  style={{ left: `${r.value < 0 ? 50 - part : 50}%`, width: `${part}%` }}
+                />
+              </span>
+              <span className="amount">
+                {r.text || r.value}
+                <span className="sr-only">{r.value < 0 ? " down" : r.value > 0 ? " up" : ""}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -172,6 +240,8 @@ export function Block({ block }: { block: PanelBlock }) {
       return <Progress label={block.label} value={block.value} max={block.max} />;
     case "tiles":
       return <Tiles tiles={block.tiles} />;
+    case "moves":
+      return <Moves block={block} />;
     default:
       return null;
   }

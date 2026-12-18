@@ -952,11 +952,23 @@ export type PanelBlock =
       /** An arrow only: no red or green. */
       change: { direction: "up" | "down"; text: string } | null;
     }
-  | { type: "list"; rows: { title: string; detail: string; value: string }[] }
+  | { type: "list"; rows: PanelRow[] }
   | { type: "table"; columns: string[]; rows: string[][] }
   | { type: "bars"; values: number[]; first_label: string; last_label: string }
   | { type: "progress"; label: string; value: number; max: number }
-  | { type: "tiles"; tiles: { value: string; label: string }[] };
+  | { type: "tiles"; tiles: { value: string; label: string }[] }
+  /** Bars from the middle, right for up and left for down, drawn against the largest value. */
+  | { type: "moves"; label: string; rows: { label: string; value: number; text: string }[] };
+
+/** A list row. `spark` (2 to 24 numbers) draws a small line before the value; `change` an
+ * arrow and words under it. Both are left out when the row has none. */
+export interface PanelRow {
+  title: string;
+  detail: string;
+  value: string;
+  spark?: number[] | null;
+  change?: { direction: "up" | "down"; text: string } | null;
+}
 
 /** A panel on Home: Enzo's own (goals, ideas, saved) or one the user asked for (ADR 0101). */
 export interface Panel {
