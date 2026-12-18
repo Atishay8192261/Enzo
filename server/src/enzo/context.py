@@ -29,6 +29,9 @@ brain_var: ContextVar[str | None] = ContextVar("enzo_brain", default=None)
 #: None (the default) means no chat step is running it: background work (a watch, the brief). A
 #: service's own question is answered only for a True step (ADR 0026 #10).
 approved_var: ContextVar[bool | None] = ContextVar("enzo_approved", default=None)
+#: Set while a chat's step runs: the chat read outside content (ADR 0104), so work it hands on
+#: (a helper's brief) carries that mark.
+outside_var: ContextVar[bool] = ContextVar("enzo_outside", default=False)
 
 
 def new_turn_id() -> str:

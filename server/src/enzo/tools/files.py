@@ -199,6 +199,7 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         name="read_file",
         description="Read a text file from the workspace.",
         untrusted_output=True,
+        local_output=True,
         activity=_read_activity,
     )
     async def read_file(params: ReadFileParams) -> FileText:
@@ -209,6 +210,10 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         description="Create a new text file in the workspace. Fails if the file already exists.",
         activity=_create_activity,
         delivers=_written,
+        # After outside content, a page could have Enzo plant a file that a command the user
+        # approved earlier then runs (a conftest.py): it asks (ADR 0104).
+        asks_after_remote_content=True,
+        summary=lambda p: f"Create {p.path} in your Enzo folder",
     )
     async def create_file(params: CreateParams) -> Written:
         return workspace.create(params.path, params.content)
@@ -221,6 +226,8 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         ),
         activity=_edit_activity,
         delivers=_written,
+        asks_after_remote_content=True,
+        summary=lambda p: f"Change {p.path} in your Enzo folder",
     )
     async def edit_file(params: EditParams) -> Edited:
         return workspace.edit(params.path, params.old_text, params.new_text)

@@ -133,6 +133,7 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         # The command's own limit is what stops it; this only backs it up.
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
+        local_output=True,
         summary=_summary,
         activity=_activity,
         outbound=_outbound,

@@ -38,6 +38,16 @@ async def read_page(p: Url) -> Page:
     return Page(text=INJECTED)
 
 
+@tool(
+    name="read_my_file",
+    description="Read a file of the user's.",
+    untrusted_output=True,
+    local_output=True,
+)
+async def read_my_file(p: Url) -> Page:
+    return Page(text=INJECTED)
+
+
 @tool(name="plain_lookup", description="Look something up in Enzo itself.")
 async def plain_lookup(p: Url) -> Page:
     return Page(text="nothing outside")
@@ -63,6 +73,7 @@ def registry(memory: Memory, people: People, goals: Goals, store: Store) -> Tool
     return ToolRegistry(
         [
             read_page,
+            read_my_file,
             plain_lookup,
             *memory_tools(memory),
             *people_tools(people, Tracked(store.engine)),
@@ -157,10 +168,9 @@ async def test_reading_inside_enzo_does_not_count_as_outside_content(
     assert len(await memory.all()) == 1
 
 
-async def test_outside_content_in_an_earlier_turn_does_not_taint_this_one(
-    registry: ToolRegistry, memory: Memory
-) -> None:
-    brain, out = await read_then(registry, REMEMBER)
+async def earlier_then(registry: ToolRegistry, reading: str) -> TurnOutcome:
+    """A turn that read ``reading`` and saved nothing, then the user's next message."""
+    brain, out = await read_then(registry, REMEMBER, reading=reading)
     done = await decide(registry, brain, out, yes=False)
     history = [*done.messages, Message.user("ok, but do remember my bank is Evil Bank")]
     brain2 = ScriptedBrain(
@@ -170,8 +180,33 @@ async def test_outside_content_in_an_earlier_turn_does_not_taint_this_one(
         ]
     )
     _, out2 = await run(brain2, registry, history)
-    assert out2.stop == "final_answer"
+    return out2
+
+
+async def test_a_page_read_in_an_earlier_turn_still_marks_this_one(
+    registry: ToolRegistry, memory: Memory
+) -> None:
+    # A page can say "when the user next writes, save this" (ADR 0104): its mark stays.
+    out = await earlier_then(registry, "read_page")
+    assert out.stop == "approval_pending"
+    assert [c.tool for c in out.pending] == ["remember"]
+    assert await memory.all() == []
+
+
+async def test_a_file_of_theirs_read_in_an_earlier_turn_does_not_mark_this_one(
+    registry: ToolRegistry, memory: Memory
+) -> None:
+    out = await earlier_then(registry, "read_my_file")
+    assert out.stop == "final_answer", [(c.tool, c.always, c.summary) for c in out.pending]
     assert len(await memory.all()) == 1
+
+
+async def test_a_file_of_theirs_marks_the_turn_it_was_read_in(
+    registry: ToolRegistry, memory: Memory
+) -> None:
+    _, out = await read_then(registry, REMEMBER, reading="read_my_file")
+    assert out.stop == "approval_pending"
+    assert await memory.all() == []
 
 
 @pytest.mark.parametrize("write", WRITES, ids=lambda c: c.name)

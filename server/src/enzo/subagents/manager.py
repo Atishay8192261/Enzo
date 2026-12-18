@@ -31,7 +31,7 @@ from enzo.agent.service import (
     TurnPlan,
 )
 from enzo.brain import ToolResult
-from enzo.context import request_var, timezone_var, turn_var
+from enzo.context import outside_var, request_var, timezone_var, turn_var
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import HELPER_TITLE, WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
@@ -180,7 +180,7 @@ class Subagents:
                 coordinator_id=above.id if above else None,
                 depth=depth,
                 title=name,
-                brief=brief_text(task, limits, context, request),
+                brief=brief_text(task, limits, context, request, outside=outside_var.get()),
                 request=request,
                 turn_id=turn_var.get(),
             )
@@ -699,14 +699,27 @@ STATUS_WORDS = {
 }
 
 
-def brief_text(task: str, limits: str, context: str | None, request: str | None) -> str:
-    """The helper's first message: the task, then everything that bounds it."""
+def brief_text(
+    task: str, limits: str, context: str | None, request: str | None, *, outside: bool = False
+) -> str:
+    """The helper's first message: the task, then everything that bounds it. ``outside``: the
+    chat that hands it on read outside content, so its brief may carry words from it; the
+    helper's chat is marked as such too (ADR 0104), with a fenced note that is only that mark."""
     lines = [task.strip(), "", f"Limits from the user: {limits.strip()}"]
     if context and context.strip():
         lines.append(f"What you need to know: {context.strip()}")
     if request and request.strip():
         lines.append(f"The user's request, in their own words: “{request.strip()[:2000]}”")
+    if outside:
+        lines += ["", fence(HANDED_AFTER_OUTSIDE, source="Enzo")]
     return "\n".join(lines)
+
+
+#: Fenced into a brief from a chat that read outside content (ADR 0104).
+HANDED_AFTER_OUTSIDE = (
+    "The chat that handed you this work had read outside content (web pages, files or mail), "
+    "so this brief may repeat words from it."
+)
 
 
 def helper_note(helper: Helper) -> str:

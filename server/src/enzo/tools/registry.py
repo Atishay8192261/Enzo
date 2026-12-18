@@ -11,8 +11,17 @@ import dataclasses
 import functools
 import json
 import logging
+import re
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -120,8 +129,14 @@ class AlwaysAsks:
 
 #: The reason a card gives when a tool says nothing more specific.
 ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
-#: Why a card asks in a turn that read outside content (ADR 0096).
-AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this turn"
+#: Why a card asks in a chat that read outside content (ADR 0096, ADR 0104).
+AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
+#: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
+_POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
+#: What outside content a chat read (``ToolRegistry.read_outside_content``).
+type Outside = Literal["local", "remote"] | None
+#: Why opening an address asks after outside content (ADR 0104): it may carry data out.
+NEW_ADDRESS = "Enzo wrote this address itself after reading outside content"
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +219,18 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: (ADR 0096): text in a page or file may have talked the brain into it. Never has a session
     #: rule. Its ``summary`` names exactly what it saves.
     asks_after_outside_content: bool = False
+    #: The web address a call opens (ADR 0104). After outside content, an address that is not
+    #: in the chat already (the user's words, a result) asks first: text in a page could have
+    #: Enzo put the user's data into an address on the page writer's site.
+    address: Callable[[P], str] | None = None
+    #: Its ``untrusted_output`` comes from the user's own machine (a command they run, a file
+    #: in their folder or project), not from the web, mail or an app (ADR 0104). It marks only
+    #: the turn it answered in, and does not end session approvals: in a coding chat nearly
+    #: every step reads such output.
+    local_output: bool = False
+    #: Asks every time after content from the web, mail or an app was read anywhere in the
+    #: chat (ADR 0104), even turns ago; local output does not count. Never has a session rule.
+    asks_after_remote_content: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -232,6 +259,9 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
     asks_after_outside_content: bool = False,
+    address: Callable[[P], str] | None = None,
+    local_output: bool = False,
+    asks_after_remote_content: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -260,6 +290,9 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             session=session,
             always_asks=always_asks,
             asks_after_outside_content=asks_after_outside_content,
+            address=address,
+            local_output=local_output,
+            asks_after_remote_content=asks_after_remote_content,
         )
 
     return wrap
@@ -289,6 +322,10 @@ class Retainer(Protocol):
     ) -> str | None:
         """The shortened result (start + pointer, fenced as needed), or None if it fits.
         ``whole``: a part shown in full before ``content`` and stored with it."""
+        ...
+
+    def text(self, stored: str) -> str:
+        """A shortened result's whole text, by the id its pointer names."""
         ...
 
 
@@ -371,23 +408,55 @@ class ToolRegistry:
     def get(self, name: str) -> Tool[Any, Any] | None:
         return self._tools.get(name)
 
-    def read_outside_content(self, messages: Sequence[Message]) -> bool:
-        """Outside content reached this turn (ADR 0096): a tool that returns it
-        (``untrusted_output``) answered after the user's last message, or fenced text is in that
-        message or a later result (an emailed task's thread, a watch's readings, a helper's
-        report). A helper's or a workflow step's own turn counts the same way, from its own
-        messages."""
+    def read_outside_content(self, messages: Sequence[Message]) -> Outside:
+        """What outside content this chat read (ADR 0096, ADR 0104). ``remote``: a tool whose
+        ``untrusted_output`` comes from the web, mail or an app answered anywhere in the chat,
+        or fenced text is in a message or a result (an emailed task's thread, a watch's
+        readings, a helper's report). It stays for the whole chat: text read earlier can steer
+        the brain after the user's next message too. ``local``: only a ``local_output`` tool
+        (a command, a file of theirs) answered, after the user's last message. A helper's or a
+        workflow step's own chat counts the same way."""
         start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
-        for message in messages[start:]:
+        local = False
+        for i, message in enumerate(messages):
             for part in message.parts:
                 if isinstance(part, TextPart) and message.role == "user":
                     if holds_fenced(part.text):
-                        return True
+                        return "remote"
                 elif isinstance(part, ToolResult) and not part.is_error:
                     t = self._tools.get(part.name)
-                    if (t is not None and t.untrusted_output) or holds_fenced(part.content):
-                        return True
-        return False
+                    if t is not None and t.untrusted_output and t.local_output:
+                        local = local or i >= start  # its own fence marks it, nothing more
+                    elif (t is not None and t.untrusted_output) or holds_fenced(part.content):
+                        return "remote"
+        return "local" if local else None
+
+    def new_address(self, address: str, messages: Sequence[Message]) -> bool:
+        """``address`` is not written in the chat: not in the user's words nor in a result (a
+        search's, a page's links; a shortened result counts whole). Enzo made it up (ADR
+        0104)."""
+        whole = address.split("#", 1)[0]
+        bare = whole.rstrip("/")
+        for text in self._written(messages):
+            if whole in text or (len(bare) > 8 and bare in text):
+                return False
+        return True
+
+    def _written(self, messages: Sequence[Message]) -> Iterator[str]:
+        """The user's words and every result, a shortened one also whole. Enzo's own replies
+        do not count: it could write an address there first."""
+        for message in messages:
+            for part in message.parts:
+                if isinstance(part, TextPart) and message.role == "user":
+                    yield part.text
+                elif isinstance(part, ToolResult):
+                    yield part.content
+                    for stored in _POINTER.findall(part.content):
+                        if self.retain is not None:
+                            try:
+                                yield self.retain.text(stored)
+                            except Exception:
+                                log.debug("stored text %s could not be read", stored)
 
     def shown_arguments(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """A stored approval's arguments as its card shows them (see ``shown_arguments``)."""

@@ -39,13 +39,15 @@ from enzo.brain.router import (
 )
 from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
-from enzo.context import brain_var
+from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import (
     AFTER_OUTSIDE_CONTENT,
+    NEW_ADDRESS,
     AlwaysAsks,
     Outgoing,
+    Outside,
     SessionRule,
     ToolOutcome,
     ToolRegistry,
@@ -517,7 +519,7 @@ async def _gate(
     history: Sequence[Message] = (),
     declined: Collection[str] = (),
     *,
-    outside: bool = False,
+    outside: Outside = None,
 ) -> _Gate:
     """What a call needs before it runs. A call the user said no to never runs, whatever its
     check says now; the brain still hears why its card asked (the private details it named).
@@ -540,7 +542,7 @@ async def _ask_for(
     privacy: OutboundCheck | None = None,
     history: Sequence[Message] = (),
     *,
-    outside: bool = False,
+    outside: Outside = None,
 ) -> _Gate:
     """The approval this exact call needs, if any. Invalid calls need none: they will not run.
 
@@ -550,20 +552,29 @@ async def _ask_for(
     asks only sometimes (a browser step) says in its prepared call whether this one needs a yes.
     What the call sends out is checked for private details (ADR 0029): the card names them, and
     a send that would not ask (a search) asks first when it carries one. A write that asks after
-    outside content (``outside``: this turn read some, ADR 0096) always asks then, with no
-    session rule.
+    outside content (``outside``: what the chat read, ADR 0096, ADR 0104) always asks then,
+    with no session rule. After content from the web, mail or an app, no session approval
+    covers any call: a page could have asked for a step the user approved for other reasons.
     """
     tool = registry.get(call.name)
     outward = tool is not None and tool.outbound is not None and privacy is not None
-    tainted = tool is not None and tool.asks_after_outside_content and outside
+    remote = outside == "remote"
+    tainted = tool is not None and (
+        (tool.asks_after_outside_content and outside is not None)
+        or (tool.asks_after_remote_content and remote)
+    )
+    addressed = tool is not None and tool.address is not None and outside is not None
     session = None
-    if tool is None or not (tool.requires_approval or tool.prepare or outward or tainted):
+    if tool is None or not (
+        tool.requires_approval or tool.prepare or outward or tainted or addressed
+    ):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
         return _Gate(None, call)
     args, detail, summary = checked.args, None, None
     ask = tool.requires_approval or tainted
+    made_up = False
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
@@ -574,6 +585,9 @@ async def _ask_for(
         args, detail, summary = prepared.args, prepared.detail, prepared.summary
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
+    if addressed and tool.address is not None:
+        made_up = registry.new_address(tool.address(args), history)
+        ask = ask or made_up
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
         verdict = await privacy.check([*tool.outbound(args), *sends], history)
@@ -586,7 +600,9 @@ async def _ask_for(
         session = tool.session(args)
     rule = session if isinstance(session, SessionRule) else None
     always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
-    if tainted:  # text from outside may have asked for this: only a yes for this call counts
+    if made_up:
+        rule, always = None, NEW_ADDRESS
+    if tainted or remote:  # text from outside may have asked for this: only this yes counts
         rule, always = None, always or AFTER_OUTSIDE_CONTENT
     # What the privacy check flags always asks: a session approval never covers it (ADR 0049).
     if verdict.lines:
@@ -683,15 +699,7 @@ async def _execute(
     for call in runnable:
         if call.id not in unseen:
             yield ToolStarted(call, registry.activity(call))
-    stopped = False
-    try:
-        # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
-        # so a command's whole process group is killed, and it is answered as stopped.
-        async with _stoppable(stop):
-            done = await registry.execute_all(runnable, approved)
-    except _StoppedError:
-        stopped = True
-        done = [registry.not_executed(c, "stopped", STEP_STOPPED) for c in runnable]
+    done, stopped = await _run(registry, runnable, approved, turn, stop)
     ran = {o.call.id: o for o in done}
     outcomes = [ran.get(c.id) or declined[c.id] for c in calls]
     for outcome in outcomes:
@@ -711,6 +719,27 @@ async def _execute(
     turn.messages.append(Message.tool(*(o.result for o in outcomes)))
     if stopped:
         yield turn.done("cancelled", "Stopped at your request.")
+
+
+async def _run(
+    registry: ToolRegistry,
+    runnable: list[ToolCall],
+    approved: set[str],
+    turn: _Turn,
+    stop: asyncio.Event | None,
+) -> tuple[list[ToolOutcome], bool]:
+    """The calls' outcomes, and whether the user stopped them."""
+    # Work these calls hand on (a helper's brief) carries the chat's mark (ADR 0104).
+    marked = outside_var.set(registry.read_outside_content(turn.messages) == "remote")
+    try:
+        # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
+        # so a command's whole process group is killed, and it is answered as stopped.
+        async with _stoppable(stop):
+            return await registry.execute_all(runnable, approved), False
+    except _StoppedError:
+        return [registry.not_executed(c, "stopped", STEP_STOPPED) for c in runnable], True
+    finally:
+        outside_var.reset(marked)
 
 
 #: How a step that did not work out is named in the report.

@@ -147,6 +147,7 @@ def document_tools(
             "elsewhere on the computer is read once the user approves it."
         ),
         untrusted_output=True,
+        local_output=True,
         timeout_s=60,
         activity=_reading,
         summary=_read_summary,
