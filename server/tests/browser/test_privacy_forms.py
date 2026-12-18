@@ -60,7 +60,9 @@ async def test_a_booking_form_gets_the_name_but_a_private_reason_asks_first(
             Message.assistant("Requested a table for 2."),
         ]
     )
-    _, paused = await run(brain, registry, privacy=check)
+    # The name and the need are the user's words; the reason Enzo adds would ask anyway.
+    asked = [Message.user(f"Book a table for 2 as Sara Jain. {NEED}")]
+    _, paused = await run(brain, registry, asked, privacy=check)
     (task,) = paused.pending
     decided = {task.id: True}
     _, typed = await run(brain, registry, list(paused.messages), privacy=check, decisions=decided)

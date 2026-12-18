@@ -23,7 +23,9 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls
@@ -45,10 +47,12 @@ from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_refe
 from enzo.tools.registry import (
     AFTER_OUTSIDE_CONTENT,
     NEW_ADDRESS,
+    NEW_TEXT,
     AlwaysAsks,
     Outgoing,
     Outside,
     SessionRule,
+    Tool,
     ToolOutcome,
     ToolRegistry,
     plain_words,
@@ -571,18 +575,15 @@ async def _ask_for(
         (tool.asks_after_outside_content and outside is not None)
         or (tool.asks_after_remote_content and remote)
     )
-    addressed = tool is not None and tool.address is not None and outside is not None
+    wrote = tool is not None and outside is not None and (tool.address or tool.typed) is not None
     session = None
-    if tool is None or not (
-        tool.requires_approval or tool.prepare or outward or tainted or addressed
-    ):
+    if tool is None or not (tool.requires_approval or tool.prepare or outward or tainted or wrote):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
         return _Gate(None, call)
     args, detail, summary = checked.args, None, None
     ask = tool.requires_approval or tainted
-    made_up = False
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
@@ -593,11 +594,8 @@ async def _ask_for(
         args, detail, summary = prepared.args, prepared.detail, prepared.summary
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
-    if addressed and tool.address is not None:
-        found = tool.address(args)
-        addresses = (found,) if isinstance(found, str) else found
-        made_up = any(registry.new_address(a, history) for a in addresses)
-        ask = ask or made_up
+    own = _wrote_itself(registry, tool, args, history) if wrote else None
+    ask = ask or own is not None
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
         verdict = await privacy.check([*tool.outbound(args), *sends], history)
@@ -610,8 +608,8 @@ async def _ask_for(
         session = tool.session(args)
     rule = session if isinstance(session, SessionRule) else None
     always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
-    if made_up:
-        rule, always = None, NEW_ADDRESS
+    if own is not None:  # Enzo wrote it after outside content: only this yes counts
+        rule, always = None, always or own
     if tainted or remote:  # text from outside may have asked for this: only this yes counts
         rule, always = None, always or AFTER_OUTSIDE_CONTENT
     # What the privacy check flags always asks: a session approval never covers it (ADR 0049).
@@ -628,6 +626,21 @@ async def _ask_for(
         pin=tool.pin,
     )
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
+
+
+def _wrote_itself(
+    registry: ToolRegistry, tool: Tool[Any, Any], args: BaseModel, history: Sequence[Message]
+) -> str | None:
+    """Why the call asks because Enzo wrote part of it itself after outside content, or None:
+    an address no one wrote in the chat (ADR 0104), or text typed into a page (decision 9)."""
+    if tool.address is not None:
+        found = tool.address(args)
+        addresses = (found,) if isinstance(found, str) else found
+        if any(registry.new_address(a, history) for a in addresses):
+            return NEW_ADDRESS
+    if tool.typed is not None and registry.new_text(tool.typed(args), history):
+        return NEW_TEXT
+    return None
 
 
 def _declined_again(registry: ToolRegistry, call: ToolCall, history: Sequence[Message]) -> bool:

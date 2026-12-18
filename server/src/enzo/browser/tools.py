@@ -324,12 +324,16 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         name="browser_open",
         description=(
             "Open an address in the running browser task. A site outside the task's sites asks "
-            "the user first."
+            "the user first, and so does an address not written on a page or by the user: to "
+            "search a site, type into its search box."
         ),
         timeout_s=60,
         untrusted_output=True,
         activity=lambda a: f"Opening {page_name(a.url)}",
         prepare=prepare_open,
+        # After outside content, an address Enzo wrote itself asks, even on an approved site: a
+        # page could have it carry what Enzo knows there in coded form (ADR 0104, decision 9).
+        address=_own_address,
         # An address that carries a private detail asks first (§12.5, ADR 0029).
         summary=lambda a: plain_words(f"Open {a.url} in the browser", 200),
         outbound=lambda a: [Outgoing(address_words(a.url), "address")],
@@ -450,6 +454,9 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
             + (" and pressing Enter" if a.submit else "")
         ),
         prepare=prepare_type,
+        # After outside content, text Enzo wrote itself asks: the page reads it as it is typed,
+        # even unsubmitted (ADR 0104, decision 9).
+        typed=lambda a: a.text,
         # What is typed goes to the site: a private detail the field does not ask for asks
         # first (§12.5, ADR 0029). The card's words never spell out a secret.
         summary=lambda a: plain_words(
@@ -1004,6 +1011,21 @@ def _no_face_search(*addresses: str) -> None:
     """A hard boundary (ADR 0105): no approval opens or adds a face search engine."""
     if any(is_face_search_site(a) for a in addresses):
         raise BrowserToolError(FACE_REFUSAL)
+
+
+def _own_address(p: OpenParams) -> tuple[str, ...]:
+    """The part of an address the brain could have written itself: its path, query and fragment,
+    as a page's links name them (often without the site). A site's front page carries nothing,
+    so going there needs no card; one from another site asks anyway, as off-site."""
+    parts = urlsplit(p.url)
+    if parts.path in ("", "/") and not parts.query and not parts.fragment:
+        return ()
+    own = parts.path or "/"
+    if parts.query:
+        own += f"?{parts.query}"
+    if parts.fragment:
+        own += f"#{parts.fragment}"
+    return (own,)
 
 
 def _typed_words(element: Element, text: str) -> str:
