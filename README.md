@@ -7,6 +7,7 @@ Enzo keeps your workspace and memory on your machine, and Auto routing picks fro
 you connect. Review and approve actions such as sending email, running project commands, and
 merging pull requests.
 
+[![CI](https://github.com/Atishay8192261/Enzo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Atishay8192261/Enzo/actions/workflows/ci.yml) ·
 [Latest release](https://github.com/Atishay8192261/Enzo/releases/latest) ·
 [PyPI](https://pypi.org/project/enzo-agent/) ·
 [Verification](docs/verification.md)
