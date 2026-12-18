@@ -23,8 +23,12 @@ at the agent.
 3. **SSRF guard:** only `http`/`https`, no logins in URLs, and every address on every redirect hop
    must be public (`ipaddress.is_global`). This refuses localhost, private networks and cloud
    metadata addresses (169.254.169.254). Behind an HTTP proxy, the proxy resolves names, so only
-   IP literals and locally resolvable names are checked. DNS rebinding between the check and the
-   connection is a known residual risk; pinning the vetted IP would break proxied setups.
+   IP literals and locally resolvable names are checked. Without a proxy, the client for outside
+   pages (read_page, watches) connects through `enzo.tools.pinned`: it looks the name up once at
+   connect time, refuses it if any address is private, and connects to an address it just
+   checked, so a name cannot answer public to the check and private to the connect (DNS
+   rebinding, security review M2). TLS still names the host. A private page the user approved for
+   a watch is let through for that fetch only. Behind a proxy, rebinding stays a residual risk.
 4. **Files:** one user-visible folder (`ENZO_WORKSPACE_DIR`, default `~/Enzo`). Paths that leave
    it (`..`, absolute, `~`, symlinks out) are refused. Edits keep the previous version in the hidden
    `.enzo` folder, so they are reversible without approval. Delete needs approval (§12.3) and moves

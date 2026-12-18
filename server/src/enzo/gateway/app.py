@@ -138,6 +138,7 @@ from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.cards import card_tools
 from enzo.tools.chats import chat_tools
 from enzo.tools.focus import in_toolbox
+from enzo.tools.pinned import public_client
 from enzo.tools.registry import Tool, ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
@@ -332,6 +333,8 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     config = load_config(cfg.brains_config)
     # One client for tools and sign-in: no automatic redirects (read_page checks every hop).
     http = httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False)
+    # Outside pages (read_page, watches): connects go only to addresses just checked (M2).
+    web = public_client(20.0)
     # Images the user attaches, and screenshots, kept private with where each came from (ADR 0033).
     images = ImageStore(data_dir() / "images")
     acct, google, router = _accounts_and_brains(cfg, config, accounts, http, images)
@@ -362,7 +365,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             goals=goals,
             people=people,
             tracked=tracked,
-            http=http,
+            http=web,
             tavily_key=lambda: acct.api_key("tavily"),
             on_set=runner.poke,
             index=index,
@@ -401,7 +404,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     tools = ToolRegistry(every, retain=outputs, keep=kept_in_demo if cfg.demo else None)
     app.state.background, watcher = _background(
         store,
-        http,
+        web,
         tools,
         runner,
         cfg,
@@ -464,6 +467,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         await _close_apps(browsers, desktops)
         await connectors.close()
         await http.aclose()
+        await web.aclose()
         await store.close()
 
 
