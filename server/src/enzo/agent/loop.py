@@ -239,6 +239,10 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
         window,
     )
     decided = decisions or {}
+    # The calls the saved decisions answer: those this turn was waiting on when it resumed.
+    # A call the brain makes later never runs on an old yes, even with the same id and content
+    # (a brain whose call ids repeat): each decision answers its own call, once.
+    waiting = {c.id for c in open_calls(turn.messages)}
     while True:
         unanswered = open_calls(turn.messages)
         if unanswered:
@@ -252,9 +256,13 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             gates = dict(
                 zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
             )
-            asking = [
-                g.request for g in gates.values() if g.request and g.request.id not in decided
-            ]
+            known = {
+                g.request.id: decided[g.request.id]
+                for call_id, g in gates.items()
+                if g.request and call_id in waiting and g.request.id in decided
+            }
+            waiting = set()  # every call open now is answered below, so no decision counts twice
+            asking = [g.request for g in gates.values() if g.request and g.request.id not in known]
             covered, pending = _approval_queue(asking, granted)
             if pending:
                 for request in pending:
@@ -264,7 +272,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 return
             for request in covered:
                 yield SessionApproved(request)
-            yes = {**decided, **{r.id: True for r in covered}}
+            yes = {**known, **{r.id: True for r in covered}}
             async for event in _execute(offered, unanswered, gates, yes, turn, stop):
                 yield event
                 if isinstance(event, TurnDone):
