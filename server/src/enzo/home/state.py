@@ -5,8 +5,12 @@ It holds the cards the user dismissed, the built-in panels they hid, how they ar
 it was not connected (ADR 0102 #2). No secret.
 """
 
+import contextlib
 import json
-from collections.abc import Callable
+import os
+import tempfile
+import threading
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -28,11 +32,36 @@ def load(config_dir: Path) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+#: One change to ``home.json`` at a time in this process: Home's routes run in threads, and two
+#: at once (a drag and a hide, two tabs) would each write what they read, losing one change.
+_lock = threading.RLock()
+
+
 def save(config_dir: Path, record: dict[str, Any]) -> None:
-    path = private_dir(config_dir) / HOME_FILE
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    temp.replace(path)
+    """Write the whole record: to a temp file of its own, then moved over, so a reader never
+    sees half of it and two writers never share a temp file."""
+    folder = private_dir(config_dir)
+    with _lock:
+        fd, temp = tempfile.mkstemp(dir=folder, prefix=f".{HOME_FILE}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(json.dumps(record) + "\n")
+            Path(temp).replace(folder / HOME_FILE)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+
+
+@contextlib.contextmanager
+def editing(config_dir: Path) -> Iterator[dict[str, Any]]:
+    """The record, to change in place: written back when the block ends (only if it changed),
+    with no other change in between."""
+    with _lock:
+        record = load(config_dir)
+        before = json.dumps(record, sort_keys=True)
+        yield record
+        if json.dumps(record, sort_keys=True) != before:
+            save(config_dir, record)
 
 
 def read_choices(config_dir: Path) -> tuple[list[str], list[str]]:
@@ -48,21 +77,22 @@ def read_choices(config_dir: Path) -> tuple[list[str], list[str]]:
 
 
 def _write_choices(config_dir: Path, dismissed: list[str], hidden: list[str]) -> None:
-    record = load(config_dir)
-    record["dismissed"], record["hidden"] = dismissed[-MAX_DISMISSED:], hidden
-    save(config_dir, record)
+    with editing(config_dir) as record:
+        record["dismissed"], record["hidden"] = dismissed[-MAX_DISMISSED:], hidden
 
 
 def dismiss(config_dir: Path, key: str) -> None:
-    dismissed, hidden = read_choices(config_dir)
-    if key not in dismissed:
-        _write_choices(config_dir, [*dismissed, key], hidden)
+    with _lock:
+        dismissed, hidden = read_choices(config_dir)
+        if key not in dismissed:
+            _write_choices(config_dir, [*dismissed, key], hidden)
 
 
 def set_hidden(config_dir: Path, key: str, *, hide: bool) -> None:
-    dismissed, hidden = read_choices(config_dir)
-    wanted = [k for k in hidden if k != key] + ([key] if hide else [])
-    _write_choices(config_dir, dismissed, wanted)
+    with _lock:
+        dismissed, hidden = read_choices(config_dir)
+        wanted = [k for k in hidden if k != key] + ([key] if hide else [])
+        _write_choices(config_dir, dismissed, wanted)
 
 
 def read_layout(config_dir: Path) -> tuple[list[str], set[str]]:
@@ -79,10 +109,9 @@ def read_layout(config_dir: Path) -> tuple[list[str], set[str]]:
 
 
 def save_layout(config_dir: Path, order: list[str], wide: list[str]) -> None:
-    record = load(config_dir)
     order = list(dict.fromkeys(order))[:MAX_LAYOUT]
-    record["layout"] = {"order": order, "wide": [k for k in dict.fromkeys(wide) if k in order]}
-    save(config_dir, record)
+    with editing(config_dir) as record:
+        record["layout"] = {"order": order, "wide": [k for k in dict.fromkeys(wide) if k in order]}
 
 
 def arranged[T](items: list[T], key: Callable[[T], str], order: list[str]) -> list[T]:
