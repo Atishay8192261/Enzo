@@ -111,6 +111,14 @@ describe("the one view of what runs now", () => {
     expect(lines[0]?.detail).toBe("task · due soon");
   });
 
+  it("says a paused one is paused, not when it is due", () => {
+    const lines = runningNow(
+      { helpers: [], runs: [], scheduled: [due(1, { status: "paused" })] },
+      NOW,
+    );
+    expect(lines[0]?.detail).toBe("reminder · paused");
+  });
+
   it("has nothing to show when nothing runs", () => {
     expect(runningNow({ helpers: [], runs: [], scheduled: [] }, NOW)).toEqual([]);
     expect(NOTHING_RUNNING).toBe("Nothing is running.");

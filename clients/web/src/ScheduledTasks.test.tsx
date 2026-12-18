@@ -46,9 +46,17 @@ const run = (over: Partial<ScheduledNotice>): ScheduledNotice => ({
 });
 
 function client(items: Scheduled[], notices: ScheduledNotice[] = []) {
+  const set = (id: number, status: "active" | "paused") => {
+    const found = items.find((i) => i.id === id);
+    if (!found) throw new Error("There is no reminder or task to change.");
+    found.status = status;
+    return found;
+  };
   return {
-    scheduled: vi.fn(async () => items),
+    scheduled: vi.fn(async () => items.map((i) => ({ ...i }))),
     cancelScheduled: vi.fn(async () => {}),
+    pauseScheduled: vi.fn(async (id: number) => set(id, "paused")),
+    resumeScheduled: vi.fn(async (id: number) => set(id, "active")),
     conversationScheduled: vi.fn(async () => notices),
   };
 }
@@ -100,6 +108,40 @@ describe("Scheduled tasks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Yes, cancel it" }));
     await waitFor(() => expect(c.cancelScheduled).toHaveBeenCalledWith(8));
     expect(await screen.findByText("1 scheduled")).toBeTruthy();
+  });
+
+  it("pauses and resumes without asking, and says so in the list", async () => {
+    const c = client([{ ...task }, { ...reminder }]);
+    render(<ScheduledTasks client={c} onOpenChat={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Check the price of the blue kettle/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(c.pauseScheduled).toHaveBeenCalledWith(7));
+    expect(await screen.findByText("Paused: it runs nothing until you resume it")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "All scheduled tasks" }));
+    const row = (await screen.findByText("Task · every weekday at 09:00 · paused")).closest("li");
+    expect(row?.className).toBe("sched-item paused");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Check the price of the blue kettle/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(c.resumeScheduled).toHaveBeenCalledWith(7));
+    expect(await screen.findByText("Fri 19 Dec 09:00")).toBeTruthy();
+    expect(c.cancelScheduled).not.toHaveBeenCalled();
+  });
+
+  it("says why when a pause fails", async () => {
+    const c = client([{ ...task }]);
+    c.pauseScheduled.mockRejectedValueOnce(new Error("HTTP 404: already done"));
+    render(<ScheduledTasks client={c} onOpenChat={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Check the price of the blue kettle/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't pause “Check the price of the blue kettle”: HTTP 404: already done",
+    );
   });
 
   it("says when nothing is scheduled, and when one hasn't run yet", async () => {

@@ -4,8 +4,10 @@ import { Icon } from "./Shell.tsx";
 
 export type ScheduledTasksClient = Pick<
   GatewayClient,
-  "scheduled" | "cancelScheduled" | "conversationScheduled"
+  "scheduled" | "cancelScheduled" | "pauseScheduled" | "resumeScheduled" | "conversationScheduled"
 >;
+
+const paused = (item: Scheduled) => item.status === "paused";
 
 const KIND: Record<Scheduled["kind"], string> = {
   reminder: "Reminder",
@@ -60,7 +62,7 @@ export function pastRuns(item: Scheduled, notices: ScheduledNotice[]): Scheduled
 /**
  * Settings > Scheduled tasks (Hark's Scheduled Tasks): every reminder, task and daily brief still
  * to come, each opening a page with its schedule and past runs. Cancel asks first, as /cancel
- * does. There is no pause yet: a job is active, done or cancelled (ADR 0107).
+ * does. Pause and Resume do not ask: either is undone with one press (ADR 0108).
  */
 export function ScheduledTasks({
   client,
@@ -101,6 +103,18 @@ export function ScheduledTasks({
     }
   };
 
+  const hold = async (item: Scheduled) => {
+    const on = !paused(item);
+    try {
+      await (on ? client.pauseScheduled(item.id) : client.resumeScheduled(item.id));
+      setError(null);
+      await load();
+    } catch (e: unknown) {
+      const act = on ? "pause" : "resume";
+      setError(`Couldn't ${act} “${item.text}”: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
   const shown = items?.find((i) => i.id === open);
   if (shown)
     return (
@@ -111,6 +125,7 @@ export function ScheduledTasks({
         asking={asking === shown.id}
         onAsk={(on) => setAsking(on ? shown.id : null)}
         onCancel={() => cancel(shown)}
+        onHold={() => hold(shown)}
         onBack={() => {
           setAsking(null);
           setOpen(null);
@@ -133,13 +148,13 @@ export function ScheduledTasks({
       {items && items.length > 0 && (
         <ul className="sched-list">
           {items.map((item) => (
-            <li key={item.id} className="sched-item">
+            <li key={item.id} className={paused(item) ? "sched-item paused" : "sched-item"}>
               <button type="button" className="sched-open" onClick={() => setOpen(item.id)}>
                 <strong>{item.text}</strong>
                 <small>
                   {item.text === KIND[item.kind] ? "" : `${KIND[item.kind]} · `}
                   {item.schedule}
-                  {item.next ? ` · next ${item.next}` : ""}
+                  {paused(item) ? " · paused" : item.next ? ` · next ${item.next}` : ""}
                 </small>
               </button>
               {asking === item.id ? (
@@ -177,6 +192,7 @@ function ScheduledDetail({
   asking,
   onAsk,
   onCancel,
+  onHold,
   onBack,
   onOpenChat,
 }: {
@@ -186,6 +202,8 @@ function ScheduledDetail({
   asking: boolean;
   onAsk: (on: boolean) => void;
   onCancel: () => void;
+  /** Pause it, or resume it when paused. */
+  onHold: () => void;
   onBack: () => void;
   onOpenChat: (id: string) => void;
 }) {
@@ -231,7 +249,11 @@ function ScheduledDetail({
         </div>
         <div>
           <dt>Next</dt>
-          <dd>{item.next ?? "Not set"}</dd>
+          <dd>
+            {paused(item)
+              ? "Paused: it runs nothing until you resume it"
+              : (item.next ?? "Not set")}
+          </dd>
         </div>
         {item.stop_when && (
           <div>
@@ -250,6 +272,9 @@ function ScheduledDetail({
             Open its chat
           </button>
         )}
+        <button type="button" className="ghost" onClick={onHold}>
+          {paused(item) ? "Resume" : "Pause"}
+        </button>
         {asking ? (
           <>
             <button type="button" className="ghost" onClick={() => onAsk(false)}>

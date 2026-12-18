@@ -513,6 +513,10 @@ button.row .icon:last-child {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+/* Paused (ADR 0108): its name dims, so what still runs stands out in the list. */
+.sched-item.paused .sched-open > strong {
+  color: var(--ink-2);
+}
 .sched-ask {
   display: flex;
   gap: 6px;
