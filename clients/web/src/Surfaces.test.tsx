@@ -49,7 +49,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App.tsx";
-import { Cards } from "./Cards.tsx";
+import { Cards, dayTile } from "./Cards.tsx";
 import { Goals } from "./Goals.tsx";
 import type { HomeBoardClient } from "./HomeBoard.tsx";
 import { Library, parseCsv } from "./Library.tsx";
@@ -389,6 +389,63 @@ describe("cards (spec §10.3)", () => {
     expect(within(card).queryByRole("link")).toBeNull();
     fireEvent.click(within(card).getAllByRole("button", { name: "Choose" })[1] as HTMLElement);
     expect(chose).toHaveBeenCalledWith("I'll go with 2: Baixa Rooms");
+  });
+
+  it("draw an event with its day tile, trips to choose, and links as tiles", () => {
+    const chose = vi.fn();
+    const cards: Card[] = [
+      {
+        kind: "event",
+        title: "Dinner",
+        items: [
+          { title: "Dinner with Sam", when: "Fri, 19:00", date: "2026-12-18", where: "Left Bank" },
+        ],
+      },
+      {
+        kind: "trips",
+        title: "New York to Cancun",
+        items: [
+          {
+            title: "American",
+            depart: "07:27",
+            arrive: "12:37",
+            origin: "JFK",
+            destination: "CUN",
+            duration: "6h 10m",
+            stops: "1 stop, MIA",
+            price: "$598",
+          },
+        ],
+      },
+      {
+        kind: "links",
+        title: "Read before you go",
+        items: [
+          { title: "Visa rules", source: "https://www.gob.mx/visa", site: "gob.mx/visa" },
+          { title: "Bad", source: "javascript:alert(1)", site: "evil" },
+        ],
+      },
+    ];
+    render(<Cards cards={cards} onChoose={chose} />);
+    const event = screen.getByRole("region", { name: "Dinner" });
+    expect(event.querySelector(".day-tile")?.textContent).toBe("DEC18Fri");
+    const trips = screen.getByRole("region", { name: "New York to Cancun" });
+    expect(within(trips).getByText("6h 10m")).toBeTruthy();
+    expect(within(trips).getByText("1 stop, MIA")).toBeTruthy();
+    fireEvent.click(within(trips).getByRole("button", { name: "Choose" }));
+    expect(chose).toHaveBeenCalledWith("I'll go with 1: American, 07:27 JFK → 12:37 CUN");
+    const links = screen.getByRole("region", { name: "Read before you go" });
+    const [visa, ...rest] = within(links).getAllByRole("link");
+    expect(rest).toEqual([]);
+    expect(visa?.getAttribute("href")).toBe("https://www.gob.mx/visa");
+    expect(visa?.textContent).toBe("gob.mx/visaVisa rules");
+  });
+
+  it("put no day tile on an event whose date is not a real day", () => {
+    expect(dayTile("2026-12-18")).toEqual(["DEC", "18", "Fri"]);
+    expect(dayTile("Friday")).toBeNull();
+    expect(dayTile("2026-02-30")).toBeNull();
+    expect(dayTile(null)).toBeNull();
   });
 
   it("arrive with the reply, and a choice lands in the composer to send", async () => {

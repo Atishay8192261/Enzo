@@ -68,15 +68,30 @@ const CARD_MARK: Record<Card["kind"], string> = {
   list: "List",
   agenda: "Agenda",
   products: "Products",
+  event: "Event",
+  trips: "Trips",
+  links: "Links",
 };
+
+/** A trip's leg in one line: "07:27 JFK → 12:37 CUN". */
+export function tripLeg(item: Card["items"][number]): string {
+  return `${item.depart ?? ""} ${item.origin ?? ""} → ${item.arrive ?? ""} ${item.destination ?? ""}`
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /** A card as lines of text: its title, then each item; a source on its own line (#36). */
 export function cardLines(card: Card): CardLine[] {
   const lines: CardLine[] = [{ text: `${CARD_MARK[card.kind]}: ${card.title}`, tone: "title" }];
   card.items.forEach((item, i) => {
     const lead =
-      card.kind === "agenda" ? `${item.when ?? ""}  ` : card.kind === "list" ? "• " : `${i + 1}. `;
-    const extras = [item.where, item.price, item.note].filter(Boolean).join(" · ");
+      card.kind === "agenda" || card.kind === "event"
+        ? `${item.when ?? ""}  `
+        : card.kind === "list" || card.kind === "links"
+          ? "• "
+          : `${i + 1}. `;
+    const trip = card.kind === "trips" ? [tripLeg(item), item.duration, item.stops] : [];
+    const extras = [...trip, item.where, item.price, item.note].filter(Boolean).join(" · ");
     lines.push({ text: `${lead}${item.title}${extras ? ` · ${extras}` : ""}`, tone: "item" });
     if (item.detail) lines.push({ text: `   ${item.detail}`, tone: "detail" });
     if (item.source)
@@ -112,7 +127,9 @@ export function uncheckedWords(prices: readonly string[]): string {
 
 export function choiceText(card: Card, index: number): string {
   const item = card.items[index];
-  return item ? `I'll go with ${index + 1}: ${item.title}` : "";
+  if (!item) return "";
+  const leg = card.kind === "trips" ? `, ${tripLeg(item)}` : "";
+  return `I'll go with ${index + 1}: ${item.title}${leg}`;
 }
 
 /** Each kind of thing the Library holds, in words. */

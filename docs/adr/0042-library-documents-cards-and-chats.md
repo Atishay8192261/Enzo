@@ -32,6 +32,11 @@
    the cards a turn showed are read from its transcript (the tool's own result, kept whole) and go
    with its reply: `done.cards` live, `cards` on the reply in `GET …/messages`. No new storage.
    Web draws cards (an option's "Choose" button fills the composer); the terminal draws a block.
+   Three more kinds (Dec 2026, from the Hark reference): event (each needs `when`; an optional
+   `date`, a real day as YYYY-MM-DD, draws a date tile), trips (flights or trains; each needs
+   `depart`, `arrive`, `origin` and `destination`, with optional `duration` and `stops`, and can
+   be chosen like an option) and links (each needs `source`; the web draws a tile that opens it).
+   The new item fields are left out of a card that doesn't use them, so older cards read the same.
 5. **Citations:** search results and pages carry `cite`: `[site/path](exact address)`. The prompt
    says to cite each web fact after its sentence's punctuation. Both apps treat a link whose words
    are its own address's site and path as a citation: drawn small, and punctuation that a model

@@ -108,7 +108,8 @@ export interface Used {
   chats: (string | null)[];
 }
 
-/** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda or products. */
+/** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda, products, an event,
+ * trips or links. */
 /**
  * How full a chat's prompt is before its next message, in tokens (EZ-12): what Enzo counts
  * before every call. `percent` is of `compact_at`: at 100 the next message has older messages
@@ -132,7 +133,7 @@ export interface ContextUse {
 }
 
 export interface Card {
-  kind: "options" | "list" | "agenda" | "products";
+  kind: "options" | "list" | "agenda" | "products" | "event" | "trips" | "links";
   title: string;
   items: CardItem[];
 }
@@ -150,6 +151,16 @@ export interface CardItem {
   site?: string | null;
   /** A short tag: "Best value". */
   note?: string | null;
+  /** An event's day, YYYY-MM-DD, drawn as a date tile. */
+  date?: string | null;
+  /** A trip's leg: when it leaves and gets in ("07:27", "12:37 +1"), and from where to where. */
+  depart?: string | null;
+  arrive?: string | null;
+  origin?: string | null;
+  destination?: string | null;
+  /** A trip's length ("6h 10m") and its stops ("Nonstop", "1 stop, MIA"). */
+  duration?: string | null;
+  stops?: string | null;
 }
 
 /** A reply a fallback brain answered (spec §1.3.4): who answered, who failed, and why. */
