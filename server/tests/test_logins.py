@@ -341,7 +341,8 @@ async def test_the_endpoints_set_up_unlock_add_list_lock_and_delete(
         added = await c.post("/logins", json=item())
         assert added.status_code == 201
         login = added.json()
-        assert set(login) == {"id", "site", "username"}
+        assert set(login) == {"id", "site", "username", "method"}
+        assert login["method"] == "password"
         listed = await c.get("/logins")
         assert listed.json()["logins"] == [login]
         assert PASSWORD not in listed.text + added.text
@@ -403,3 +404,55 @@ def item() -> dict[str, str]:
 
 def test_the_login_vault_is_not_in_a_backup() -> None:
     assert FILE not in backup.CONFIG_PARTS
+
+
+def test_a_login_that_signs_in_another_way_keeps_no_password(tmp_path: Path) -> None:
+    """Hark gap 11: a Google, Microsoft or emailed-code login is saved without a password, and
+    there is never one to fill for it."""
+    v = ready(tmp_path)
+    google = v.add(SITE, "ada@gmail.com", "", "google")
+    assert google.method == "google"
+    assert [x.method for x in v.logins()] == ["google"]
+    saved = json.loads((tmp_path / "config" / FILE).read_text(encoding="utf-8"))["logins"][0]
+    assert saved["method"] == "google"
+    assert "data" not in saved  # nothing sealed
+    with pytest.raises(LoginsError, match="signs in with Google, so there is no password"):
+        v.reveal(google.id)
+    with pytest.raises(LoginsError, match="keeps no password"):
+        v.add(SITE, "ada@outlook.com", "secret-pw", "microsoft")
+    with pytest.raises(LoginsError, match="needs its password"):
+        v.add(SITE, "ada", "", "password")
+    with pytest.raises(LoginsError, match="sign-in method"):
+        v.add(SITE, "ada", "", "carrier-pigeon")  # type: ignore[arg-type]
+    # A vault written before methods existed reads every login as a password login.
+    plain = v.add(SITE, "ada", PASSWORD)
+    assert v.reveal(plain.id) == (plain, PASSWORD)
+
+
+def test_a_vault_with_an_unknown_method_is_damaged(tmp_path: Path) -> None:
+    v = ready(tmp_path)
+    v.add(SITE, "ada", "", "email_code")
+    path = tmp_path / "config" / FILE
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["logins"][0]["method"] = "anything"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(LoginsError, match="damaged"):
+        v.logins()
+
+
+async def test_the_endpoint_adds_a_login_by_method(tmp_path: Path) -> None:
+    async with app_with(tmp_path) as c:
+        await c.post("/logins/setup", json={"passphrase": PASSPHRASE})
+        google = {"site": SITE, "username": "ada@gmail.com", "method": "google"}
+        added = await c.post("/logins", json=google)
+        assert added.status_code == 201
+        assert added.json()["method"] == "google"
+        with_password = await c.post("/logins", json={**google, "password": "secret-pw"})
+        assert with_password.status_code == 422
+        assert "secret-pw" not in with_password.text
+        no_password = await c.post("/logins", json={"site": SITE, "username": "ada"})
+        assert no_password.status_code == 422
+        unknown = await c.post("/logins", json={**google, "method": "fax"})
+        assert unknown.status_code == 422
+        listed = (await c.get("/logins")).json()["logins"]
+        assert [x["method"] for x in listed] == ["google"]

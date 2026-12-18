@@ -69,6 +69,14 @@ What exists:
      asked for with hidden input, never in the command line) and `/logins delete <n>`.
    - Passphrases and passwords are never kept in client state after they are sent.
 
+7. **Sign-in method (Hark gap 11).** A login has a `method`: `password` (the default, and every login saved before
+   methods existed), `google`, `microsoft` or `email_code`.
+   - Only a `password` login seals a password. The others keep site and username only; adding one with a password,
+     or a `password` login without one, is refused (422).
+   - `browser_logins` shows the method. `browser_sign_in` and `reveal` refuse any other method: there is nothing to
+     fill, so the brain is told to use the site's own button, and that click asks the user as any agree-step does.
+   - An unknown method in the file reads as a damaged vault.
+
 ## Consequences
 
 - A sign-in needs the user twice: once to unlock (per gateway run or idle period) and once per use. That is the decision,

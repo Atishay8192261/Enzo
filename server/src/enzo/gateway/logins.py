@@ -7,13 +7,14 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException, Request, params
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.logins import MIN_PASSPHRASE, Login, LoginsError, LoginVault
+from enzo.logins import MIN_PASSPHRASE, Login, LoginsError, LoginVault, Method
 
 
 class LoginOut(BaseModel):
     id: str
     site: str
     username: str
+    method: Method
 
 
 class LoginsOut(BaseModel):
@@ -33,7 +34,9 @@ class LoginIn(BaseModel):
 
     site: str = Field(min_length=1, max_length=300)
     username: str = Field(min_length=1, max_length=300)
-    password: str = Field(min_length=1, max_length=1000)
+    #: Needed for "password", and refused for any other method: they keep no password.
+    password: str = Field(default="", max_length=1000)
+    method: Method = "password"
 
 
 def _vault(request: Request) -> LoginVault:
@@ -56,7 +59,7 @@ def _out(vault: LoginVault) -> LoginsOut:
 
 
 def _one(login: Login) -> LoginOut:
-    return LoginOut(id=login.id, site=login.site, username=login.username)
+    return LoginOut(id=login.id, site=login.site, username=login.username, method=login.method)
 
 
 def login_routes(auth: params.Depends) -> APIRouter:
@@ -89,7 +92,7 @@ def login_routes(auth: params.Depends) -> APIRouter:
     @router.post("", status_code=201)
     def add(body: LoginIn, request: Request) -> LoginOut:
         vault = _vault(request)
-        return _one(_do(vault.add, body.site, body.username, body.password))
+        return _one(_do(vault.add, body.site, body.username, body.password, body.method))
 
     @router.delete("/{login_id}")
     def delete(login_id: str, request: Request) -> LoginsOut:

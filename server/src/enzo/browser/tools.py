@@ -38,7 +38,7 @@ from enzo.browser.session import (
 from enzo.browser.sites import allowed, split_site
 from enzo.context import brain_var, conversation_var, current_conversation
 from enzo.images.store import ImageStore
-from enzo.logins import Login, LoginsError, LoginVault, origin_of
+from enzo.logins import Login, LoginsError, LoginVault, no_password, origin_of
 from enzo.memory.guard import secret_reason
 from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
 from enzo.tools.registry import (
@@ -186,6 +186,9 @@ class SavedLogin(BaseModel):
     id: str
     site: str
     username: str
+    #: "password" (browser_sign_in fills it), or "google", "microsoft", "email_code": the user
+    #: signs in with the site's own button or a code, never a filled password.
+    method: str = "password"
 
 
 class SavedLogins(BaseModel):
@@ -629,6 +632,8 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
         if login is None:
             msg = "there is no saved login with that id: list them with browser_logins"
             raise BrowserToolError(msg)
+        if login.method != "password":
+            raise refused(no_password(login))
         password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
         on_site(s, login)
         masked = await s.page.locator(f"aria-ref={args.password_ref}").evaluate(_MASKED_INPUT)
@@ -660,7 +665,9 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
         name="browser_logins",
         description=(
             "List the user's saved logins for the site the browser is on now (id, site, "
-            "username; never a password). Use browser_sign_in to fill one in."
+            "username, method; never a password). Use browser_sign_in to fill in a login whose "
+            "method is password. For google, microsoft or email_code, use the site's own "
+            "button for that way in instead."
         ),
         timeout_s=30,
         untrusted_output=True,  # a site and a username are the user's words, fenced like a page
@@ -669,7 +676,10 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
     async def browser_logins(_args: NoParams) -> SavedLogins:
         found = logins.for_site(origin_of(session().page.url))
         return SavedLogins(
-            logins=[SavedLogin(id=x.id, site=x.site, username=x.username) for x in found]
+            logins=[
+                SavedLogin(id=x.id, site=x.site, username=x.username, method=x.method)
+                for x in found
+            ]
         )
 
     @tool(
