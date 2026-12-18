@@ -1363,6 +1363,19 @@ describe("App", () => {
     expect(root.dataset.theme).toBe("dark");
   });
 
+  it("Escape in a Settings section goes back to the list, then closes Settings", async () => {
+    // Found live: Escape inside a section closed all of Settings.
+    render(<App client={fakeClient({})} />);
+    const panel = await walk.openSettings("Appearance");
+    within(panel).getByRole("group", { name: "Mode" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
+    expect(within(panel).queryByRole("group", { name: "Mode" })).toBeNull();
+    await within(panel).findByRole("button", { name: /Appearance/ });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+  });
+
   it("tells web users to open Settings, not to type /login (#25)", async () => {
     const client = fakeClient({
       send: () =>
