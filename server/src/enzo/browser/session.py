@@ -33,6 +33,7 @@ from playwright.async_api import (
     Dialog,
     Download,
     FileChooser,
+    Frame,
     Page,
     Playwright,
     Request,
@@ -70,6 +71,8 @@ IDLE_CLOSE_S = 600.0
 WAITING = "Enzo is waiting for your OK"
 ACTION_TIMEOUT_MS = 15_000
 NAVIGATION_TIMEOUT_MS = 30_000
+#: Redirects one visit may follow (browsers stop at 20; real sites need a handful).
+MAX_HOPS = 10
 #: After a step, wait this long at most for the page to finish loading what it started.
 SETTLE_MS = 2_000
 #: A ref that does not exist fails this fast, instead of after the action timeout.
@@ -191,6 +194,9 @@ class Session:
     #: Pins are hashed with this, so a pin never shows what a form holds.
     salt: bytes = field(default_factory=lambda: secrets.token_bytes(16))
     _private: dict[str, bool] = field(default_factory=dict)
+    #: A redirect the guard checked and left for ``settle`` to visit (frame, address, hops so far).
+    _next_hop: "tuple[Frame, str, int] | None" = None
+    _hops: int = 0
 
     @property
     def site(self) -> str:
@@ -281,6 +287,7 @@ class Session:
         await self.settle()
 
     async def settle(self) -> None:
+        await self._follow_hops()
         with contextlib.suppress(PlaywrightError):
             await self.page.wait_for_load_state("domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
         with contextlib.suppress(PlaywrightError):
@@ -413,9 +420,10 @@ class Session:
 
     async def _follow_by_hand(self, route: Route) -> None:
         """A page visit is fetched without following its redirects (security review M3): the
-        browser follows a redirect on its own, and this guard would see only the first address.
-        So each hop's target is checked here like a visit of its own; a hop that passes is given
-        to the browser, which asks for it again, through this guard."""
+        browser follows a redirect on its own, and its later hops never reach this guard (not even
+        when the redirect is handed to it from here). So each hop's target is checked here like a
+        visit of its own, and one that passes is left for ``settle`` to visit as a new navigation,
+        which comes through this guard again. Each address is asked for once."""
         request = route.request
         try:
             response = await route.fetch(max_redirects=0)
@@ -423,15 +431,35 @@ class Session:
             await _abort(route)
             return
         location = response.headers.get("location")
-        if 300 <= response.status < 400 and location:
-            target = urljoin(request.url, location)
-            why = await self._refused_hop(target, top=_top_navigation(request))
-            if why is not None:
-                self.note(f"Blocked a redirect to {host_words(target)}: {why}.")
-                await _abort(route)
-                return
+        if not (300 <= response.status < 400 and location):
+            self._hops = 0
+            with contextlib.suppress(PlaywrightError):
+                await route.fulfill(response=response)
+            return
+        target = urljoin(request.url, location)
+        why = await self._refused_hop(target, top=_top_navigation(request))
+        if why is None and response.status in (307, 308) and request.method not in ("GET", "HEAD"):
+            why = "it would send the form again, and Enzo follows only redirects to a page"
+        if why is None and self._hops >= MAX_HOPS:
+            why = f"the page redirected more than {MAX_HOPS} times"
+        if why is not None:
+            self._hops = 0
+            self.note(f"Blocked a redirect to {host_words(target)}: {why}.")
+            await _abort(route)
+            return
+        self._next_hop = (request.frame, target, self._hops + 1)
         with contextlib.suppress(PlaywrightError):
-            await route.fulfill(response=response)
+            await route.abort("aborted")  # the visit goes on at the checked address
+
+    async def _follow_hops(self) -> None:
+        """Visit the redirects the guard checked (``_follow_by_hand``), one after the other."""
+        while self._next_hop is not None and not self.closed:
+            frame, url, hops = self._next_hop
+            self._next_hop = None
+            self._hops = hops
+            with contextlib.suppress(PlaywrightError):
+                await frame.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        self._hops = 0
 
     async def _refused_hop(self, url: str, *, top: bool) -> str | None:
         """Why a redirect may not lead here, or None: the same rules as a visit."""

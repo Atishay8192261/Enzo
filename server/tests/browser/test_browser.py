@@ -476,6 +476,18 @@ async def test_a_redirect_cannot_lead_off_the_approved_sites_or_inside_the_netwo
     assert f"GET {path}" in shop.record.requests
 
 
+async def test_a_redirect_within_the_approved_sites_is_followed_once(
+    browsers: Browsers, shop: Running
+) -> None:
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/")
+    await session.goto(f"{shop.url}/moved")
+    view = await session.view()
+    assert view.url == f"{shop.url}/product/kettle"
+    assert not any("Blocked" in n for n in view.notes)
+    assert shop.record.requests.count("GET /moved") == 1
+    assert shop.record.requests.count("GET /product/kettle") == 1
+
+
 async def test_a_page_that_changes_between_the_check_and_the_step_refuses_the_step(
     browsers: Browsers, shop: Running
 ) -> None:

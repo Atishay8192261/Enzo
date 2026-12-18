@@ -160,6 +160,8 @@ class _Shop(BaseHTTPRequestHandler):
             return self._send(b"", 302, {"location": f"{self.evil}/landing"})
         if path == "/twice":  # a redirect within the shop, then one off it
             return self._send(b"", 302, {"location": "/away"})
+        if path == "/moved":  # a redirect within the shop only
+            return self._send(b"", 301, {"location": "/product/kettle"})
         if path == "/sneaky":
             # A page that reaches into other places on its own: an image from the attacker's
             # address and a script that sends the visitor elsewhere.
