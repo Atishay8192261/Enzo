@@ -351,6 +351,12 @@ async def _resolve(
     return {ipaddress.ip_address(info[4][0]) for info in infos}
 
 
+def proxied(host: str) -> bool:
+    """Whether requests to this host go through a proxy set in the environment (which then
+    looks the name up, not this computer)."""
+    return _proxied(host)
+
+
 def _proxied(host: str) -> bool:
     proxies = urllib.request.getproxies()
     return bool(proxies.get("https") or proxies.get("http")) and not urllib.request.proxy_bypass(

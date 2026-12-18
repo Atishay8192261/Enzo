@@ -25,7 +25,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import psutil
 from playwright.async_api import (
@@ -60,7 +60,7 @@ from enzo.context import BrowserInUse, notify
 from enzo.paths import private_dir
 from enzo.schedule.notify import Notify, silent
 from enzo.tools.registry import ToolStoppedError, plain_words
-from enzo.tools.web import private_addresses
+from enzo.tools.web import private_addresses, proxied
 
 log = logging.getLogger("enzo.browser")
 
@@ -405,8 +405,45 @@ class Session:
             self.note(f"Blocked a request to {host_words(url)}, inside a private network.")
             await _abort(route)
             return
+        if _navigation(request):
+            await self._follow_by_hand(route)
+            return
         with contextlib.suppress(PlaywrightError):
             await route.continue_()
+
+    async def _follow_by_hand(self, route: Route) -> None:
+        """A page visit is fetched without following its redirects (security review M3): the
+        browser follows a redirect on its own, and this guard would see only the first address.
+        So each hop's target is checked here like a visit of its own; a hop that passes is given
+        to the browser, which asks for it again, through this guard."""
+        request = route.request
+        try:
+            response = await route.fetch(max_redirects=0)
+        except PlaywrightError:
+            await _abort(route)
+            return
+        location = response.headers.get("location")
+        if 300 <= response.status < 400 and location:
+            target = urljoin(request.url, location)
+            why = await self._refused_hop(target, top=_top_navigation(request))
+            if why is not None:
+                self.note(f"Blocked a redirect to {host_words(target)}: {why}.")
+                await _abort(route)
+                return
+        with contextlib.suppress(PlaywrightError):
+            await route.fulfill(response=response)
+
+    async def _refused_hop(self, url: str, *, top: bool) -> str | None:
+        """Why a redirect may not lead here, or None: the same rules as a visit."""
+        if urlsplit(url).scheme not in ("http", "https"):
+            return "pages lead only to web addresses"
+        if await self._is_own_gateway(url):
+            return "pages never reach Enzo's own gateway"
+        if top and not allowed(url, self.sites):
+            return "it is not one of the sites approved for this task"
+        if not allowed(url, self.sites) and await self._is_private(url):
+            return "it is inside a private network"
+        return None
 
     async def guard_socket(self, socket: WebSocketRoute) -> None:
         """WebSockets get the same private-network guard as other requests."""
@@ -429,7 +466,11 @@ class Session:
         port = parts.port or (443 if parts.scheme in ("https", "wss") else 80)
         key = f"{host}:{port}"
         if key not in self._private:
-            self._private[key] = bool(await private_addresses(host, port))
+            private = await private_addresses(host, port)
+            # A name this computer cannot look up is refused (M3): the browser may still find it
+            # (a VPN's names, .local), and then nothing here checked where it leads. Behind a
+            # proxy the proxy looks names up, as for read_page (ADR 0011).
+            self._private[key] = (not proxied(host)) if private is None else bool(private)
         return self._private[key]
 
     async def _is_own_gateway(self, url: str) -> bool:
@@ -504,6 +545,14 @@ def _as_web(url: str) -> str:
     if url.startswith("wss://"):
         return f"https://{url[6:]}"
     return url
+
+
+def _navigation(request: Request) -> bool:
+    """A page or frame visit (the requests a redirect can turn into a visit elsewhere)."""
+    try:
+        return request.is_navigation_request()
+    except PlaywrightError:
+        return False
 
 
 def _top_navigation(request: Request) -> bool:

@@ -26,7 +26,8 @@ _VERBS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\b(buy|purchase|pay|checkout now|place (your |my )?order|order now|"
             r"complete (the |your )?(order|purchase|payment)|confirm (and pay|order|purchase|"
             r"payment|booking)|submit (order|payment)|book( now)?|reserve|rent|bid|donate|"
-            r"subscribe|start (free )?trial|upgrade|transfer|send money)\b",
+            r"subscribe|start (free )?trial|upgrade|transfer|send money|sell|withdraw|"
+            r"cash out|trade|swap|^\s*order\s*$)\b",
             re.IGNORECASE,
         ),
     ),
@@ -44,6 +45,15 @@ _VERBS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\b(delete|remove|erase|trash|discard|clear (all|history|data)|unsubscribe|"
             r"cancel (my |your |the )?(order|subscription|membership|account|booking|plan)|"
             r"close (my |your )?account|deactivate)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "gives access or agrees to something",
+        re.compile(
+            r"\b(authori[sz]e|allow|grant|approve|accept|consent|i agree|agree|"
+            r"(link|connect) (my |your |an |this )?account|e-?sign|"
+            r"sign (the )?(document|contract|agreement|form))\b",
             re.IGNORECASE,
         ),
     ),
