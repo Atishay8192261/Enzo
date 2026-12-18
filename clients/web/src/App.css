@@ -2225,3 +2225,45 @@ button.danger,
     visibility: visible;
   }
 }
+/* The one-time Google setup inside the Google card (GoogleSetup.tsx). */
+.google-setup ol {
+  margin: 8px 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  list-style: decimal;
+}
+.google-setup code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--cell);
+  font-family: var(--font-mono);
+}
+.google-setup .open-link {
+  font-weight: 600;
+}
+.google-setup .copy-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  vertical-align: 1px;
+}
+.google-setup form.google-client {
+  flex-wrap: wrap;
+}
+.google-setup form.google-client input {
+  min-width: 12rem;
+}
+.google-setup details {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.google-setup summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.accounts .google-setup [role="alert"] {
+  margin: 6px 0 0;
+}

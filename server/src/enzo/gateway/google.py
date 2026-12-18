@@ -88,9 +88,9 @@ def google_routes(auth: params.Depends, port: int) -> APIRouter:
                 needs_client=True,
                 # The link gets its own line: a terminal must never wrap it into other words.
                 message=(
-                    "Google needs your own OAuth client first: a one-time setup of about 10 "
-                    "minutes. Follow these steps, then paste the client file you downloaded "
-                    f"below.\n{SETUP_DOC}"
+                    "Google needs a sign-in app of your own first: a one-time setup of about 2 "
+                    "minutes. Follow the steps, then paste the client ID and secret, or the "
+                    f"client file.\n{SETUP_DOC}"
                 ),
             )
         return StartOut(login_id=attempt.id, url=f"{base}/auth/google/{attempt.id}")
