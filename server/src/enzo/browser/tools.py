@@ -798,7 +798,7 @@ def _ask_control_step(session: Callable[[], Session]) -> Tool[Any, Any]:
 
 def _ask_sign_in_step(session: Callable[[], Session], held: HeldSignIns) -> Tool[Any, Any]:
     """Sign in once with details the user types on the card: no saved login is needed, and the
-    details are never kept, shown to the brain or put in the chat (Hark gap 2)."""
+    details are never kept, shown to the brain or put in the chat (gap 2)."""
 
     async def prepare(args: AskSignInParams) -> Prepared[AskSignInParams]:
         s = session()

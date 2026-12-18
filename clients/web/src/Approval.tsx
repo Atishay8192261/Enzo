@@ -296,7 +296,7 @@ export function ApprovalCard({
   /** Its answer is on its way: the buttons wait (#139). */
   busy?: boolean;
   /** `session`: approved for this session too (ADR 0049). `typed`: a one-time sign-in card's
-   * username and password (Hark gap 2). */
+   * username and password (reference-app gap 2). */
   onDecide: (approved: boolean, session?: boolean, typed?: TypedSignIn) => void;
   /** An edited email, in the user's words: say no to this card and send them as a message. */
   onEdit?: (ask: string) => void;
@@ -366,7 +366,7 @@ export function siteName(site: string | null): string {
 }
 
 /**
- * A one-time sign-in card (Hark gap 2): no saved login fits, so the user types one here. It goes
+ * A one-time sign-in card (reference-app gap 2): no saved login fits, so the user types one here. It goes
  * to the gateway, which fills it once and keeps nothing; it never goes into the chat or to the
  * model. There is no "for this session": each sign-in asks.
  */
