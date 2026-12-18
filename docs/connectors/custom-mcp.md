@@ -43,8 +43,18 @@ copy); once you allow it, Enzo lists the tools and you confirm the reads as usua
   "sign in again". `/connectors check <name>` (web: **Check again**) signs in again.
 - Enzo never opens a browser by itself in the background.
 
-Web: Accounts → Connectors: a name, the address or command, the key if it needs one (or Sign in), then **Check**
-(or **Sign in**) and **Add**.
+Web: Settings → Connections → Connectors: a name, the address or command, the key if it needs one (or Sign in), then
+**Check** (or **Sign in**) and **Add**.
+
+## Popular services in one click (#230 D13)
+
+Settings → Connections lists **Notion**, **Linear**, **Atlassian** (Jira and Confluence) and **Sentry**, each with a
+**Connect** pill. Connect fills in the service's own hosted server (`https://mcp.notion.com/mcp`,
+`https://mcp.linear.app/mcp`, `https://mcp.atlassian.com/v2/mcp`, `https://mcp.sentry.dev/mcp`) and starts the sign-in
+above. You still see its tools and press **Add** before anything is saved. A service already added drops off the list.
+
+Slack, Asana and Home Assistant are not on it: their servers need a client registered by hand (Slack and Asana) or a
+client id document (Home Assistant), which Enzo does not do yet.
 
 ## Check, fix, remove
 

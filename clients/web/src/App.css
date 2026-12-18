@@ -776,6 +776,17 @@ button.link {
 .connector-list [role="note"] {
   overflow-wrap: anywhere;
 }
+/* One-click services (#230 D13): the name at the left, a small solid Connect pill at the right. */
+.popular-connector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.popular-connector > .pill-step.needs {
+  height: 32px;
+  flex: none;
+}
 .settings.connectors form input {
   flex-basis: 100%;
 }
