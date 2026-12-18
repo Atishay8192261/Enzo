@@ -301,7 +301,14 @@ def test_start_stop_and_remove_with_no_service_say_so_and_run_no_systemctl(
 
     ran: list[str] = []
     real = service.run
-    monkeypatch.setattr(service, "run", lambda args, **kw: ran.append(args[0]) or real(args, **kw))
+
+    def counted(
+        args: list[str], *, env: dict[str, str] | None = None, timeout: float = 60
+    ) -> subprocess.CompletedProcess[str]:
+        ran.append(args[0])
+        return real(args, env=env, timeout=timeout)
+
+    monkeypatch.setattr(service, "run", counted)
     monkeypatch.setattr(service, "manager", lambda: service.Systemd(machine["home"]))
     assert cli.run_service(action, port=None, as_json=False) == code
     out = capsys.readouterr().out
