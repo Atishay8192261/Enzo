@@ -33,6 +33,9 @@ button.wide-cell {
   font-weight: 500;
   text-align: center;
 }
+.share-location button.wide-cell {
+  margin-top: 12px;
+}
 .hcard .keycap,
 .hcard button.keycap {
   display: inline-block;

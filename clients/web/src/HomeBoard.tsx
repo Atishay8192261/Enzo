@@ -1224,13 +1224,11 @@ function ShareLocation({
     );
   };
   return (
-    <div className="more-below">
+    <div className="share-location">
       <p className="pb pb-empty">See today's weather where you are.</p>
-      <div className="buttons">
-        <button type="button" className="keycap" onClick={share} disabled={asking}>
-          {asking ? "Finding you…" : "Share your location"}
-        </button>
-      </div>
+      <button type="button" className="wide-cell" onClick={share} disabled={asking}>
+        {asking ? "Finding you…" : "Share your location"}
+      </button>
       {error && (
         <p className="pb pb-failed" role="alert">
           {error}
