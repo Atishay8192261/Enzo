@@ -31,6 +31,7 @@ import type {
   Conversation,
   FeedItem,
   FoundFile,
+  GatewayClient,
   GatewayEvent,
   Goal,
   Helper,
@@ -113,7 +114,8 @@ type Client = ChatClient &
   PreviewClient &
   RunningClient &
   VoiceClient &
-  UpdateClient;
+  UpdateClient &
+  Pick<GatewayClient, "finishSetup">;
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
@@ -329,6 +331,7 @@ function client(overrides: Partial<Client> = {}): Client {
     ),
     savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
     openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
+    finishSetup: vi.fn(async () => ({ done: true, finished_at: null, mac: false })),
     connectors: vi.fn(async () => []),
     checkConnector: vi.fn(),
     addConnector: vi.fn(),
@@ -1280,7 +1283,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(await within(panel).findByRole("region", { name: "Logins" })).toBeTruthy();
   });
 
-  it("always opens on the first page, and Connect an account lands on Accounts", async () => {
+  it("always opens on the first page, and Connect a model account lands on Accounts", async () => {
     const offline = [
       {
         name: "sonnet",
@@ -1299,7 +1302,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(within(again).queryByRole("region", { name: "Spending" })).toBeNull();
     expect(within(again).getByRole("button", { name: "Spending" })).toBeTruthy();
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect a model account" }));
     const connect = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(connect).getByRole("region", { name: "Accounts" })).toBeTruthy();
   });

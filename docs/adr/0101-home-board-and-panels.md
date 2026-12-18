@@ -1,6 +1,6 @@
 # ADR 0101 — Home is one board of cards, and Enzo builds panels for it
 
-- **Status:** Proposed (2026-12-17), Claude, at Atishay's request: "rather than having news feed and every other
+- **Status:** Accepted (2026-12-18, Atishay: "The scene and docs both are good"); proposed (2026-12-17), Claude, at Atishay's request: "rather than having news feed and every other
   tab … library, feed, ideas, goals … can we have it more like Hark, how [it] has widgets … and cards … people won't
   bother clicking and going there … try to mimic Hark and its flow and its card and its widgets, no matter how much
   revamp of backend and front end is needed."

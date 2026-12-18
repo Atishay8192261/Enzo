@@ -787,3 +787,18 @@ button.keycap:active:not(:disabled) {
 .bubble-row:has(+ .bubble-row > .tail) .bubble.table-card {
   padding-bottom: 20px;
 }
+
+/* First run (new look §6): Enzo's welcome bubbles, then one solid pill for the next step. */
+.first-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+.first-run-step {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}

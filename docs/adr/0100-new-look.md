@@ -1,6 +1,6 @@
 # ADR 0100 — A new look for the web app: three modes over a sky
 
-- **Status:** Proposed (2026-12-17), Claude, at Atishay's request ("a complete revamp of the UI, even the logo…
+- **Status:** Accepted (2026-12-18, Atishay: "The scene and docs both are good"); proposed (2026-12-17), Claude, at Atishay's request ("a complete revamp of the UI, even the logo…
   keep it as simple as Hark's UI/UX and don't overcomplicate it"). Supersedes the visual parts of ADR 0074 (settings
   layout), the theme and type presets of the Look panel, and Codex's Hark brief (`docs/research/hark/README.md`),
   which kept Enzo's old layout, type and colors.

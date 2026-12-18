@@ -30,6 +30,7 @@ import {
   type Brain,
   type Conversation,
   type FoundFile,
+  type GatewayClient,
   GatewayError,
   type GatewayEvent,
   type Idea,
@@ -141,7 +142,8 @@ type Client = ChatClient &
   PreviewClient &
   RunningClient &
   VoiceClient &
-  UpdateClient;
+  UpdateClient &
+  Pick<GatewayClient, "finishSetup">;
 
 /** An idea as the gateway sends it (ADR 0059). */
 const IDEA: Idea = {
@@ -249,6 +251,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     ),
     savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
     openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
+    finishSetup: vi.fn(async () => ({ done: true, finished_at: null, mac: false })),
     connectors: vi.fn(async () => []),
     checkConnector: vi.fn(),
     addConnector: vi.fn(),
@@ -1431,8 +1434,32 @@ describe("App", () => {
     cleanup();
     const offline = BRAINS.map((b) => ({ ...b, available: false }));
     render(<App client={fakeClient({ brains: async () => offline })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
+    // First run (new look §6): Enzo's bubbles, then one pill to the next step.
+    expect(await screen.findByText("Hi, I'm Enzo.")).toBeDefined();
+    expect(screen.getByText(/First I need a model account/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "What's in the news today?" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Connect a model account" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
+  });
+
+  it("offers Google next on first run, and Not now stops asking", async () => {
+    const finishSetup = vi.fn(async () => ({
+      done: true,
+      finished_at: "2026-12-18T00:00:00Z",
+      mac: false,
+    }));
+    const home = vi.fn(async () => ({
+      ...walk.EMPTY_HOME,
+      setup: { step: "google" as const, text: "Connect Google.", connect: [] },
+    }));
+    render(<App client={fakeClient({ home, finishSetup })} />);
+    expect(await screen.findByText(/sign in to Google so I can see/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Sign in to Google" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "What's in the news today?" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(finishSetup).toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "What's in the news today?" })).toBeDefined();
+    expect(screen.queryByText("Hi, I'm Enzo.")).toBeNull();
   });
 
   it("turns Send into Stop while Enzo writes, and keeps what arrived (#46)", async () => {

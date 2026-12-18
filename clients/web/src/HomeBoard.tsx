@@ -435,7 +435,7 @@ export function HomeBoard({
               <button
                 type="button"
                 className="wide-cell"
-                onClick={() => onOpenSettings(first.step === "model" ? "Accounts" : "Connections")}
+                onClick={() => onOpenSettings("Accounts")}
               >
                 {first.step === "model" ? "Connect a model account" : "Connect Google"}
               </button>

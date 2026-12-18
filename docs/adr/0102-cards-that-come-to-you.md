@@ -1,6 +1,6 @@
 # ADR 0102 — Home cards that come to you: patterns, connections, deadlines, automations
 
-- **Status:** Proposed (2026-12-17), Claude, at Atishay's request: "suggest connections, pattern suggestion cards, and
+- **Status:** Accepted (2026-12-18, Atishay: "The scene and docs both are good"); proposed (2026-12-17), Claude, at Atishay's request: "suggest connections, pattern suggestion cards, and
   etc. … do research on that and any other features, and implement those as well."
 - **Builds on:** ADR 0101 (Home is one board), 0050 (the coach notices repeated asks), 0059 (ideas), 0053 and 0085
   (the brief and its loose ends, read with no model call), 0022 (scheduled tasks), 0031 (watches), 0026 (Gmail and

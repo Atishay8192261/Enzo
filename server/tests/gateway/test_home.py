@@ -81,11 +81,11 @@ async def test_setup_asks_for_a_model_account_first_then_google(
         def connected(self, _provider: str) -> bool:
             return False
 
-    def client(*, models: bool) -> httpx2.AsyncClient:
+    def client(*, models: bool, demo: bool = False) -> httpx2.AsyncClient:
         router = Router(config(), build=lambda _c: None, available=lambda _c: models)  # type: ignore[arg-type,return-value]
         service = ConversationService(store, router, t.registry())
         app = create_app(
-            Settings(env="test", config_dir=tmp_path / "config"),
+            Settings(env="test", config_dir=tmp_path / "config", demo=demo),
             service=service,
             accounts=Accounts(),  # type: ignore[arg-type]
         )
@@ -95,6 +95,10 @@ async def test_setup_asks_for_a_model_account_first_then_google(
         assert (await home(c))["setup"]["step"] == "model"
     async with client(models=True) as c:
         assert (await home(c))["setup"]["step"] == "google"
+    async with client(models=True, demo=True) as c:
+        # The hosted demo has no Google sign-in, so it never asks for one.
+        assert (await home(c))["setup"] is None
+    async with client(models=True) as c:
         # Finishing the guided setup ends the card: Google stays optional.
         assert (await c.post("/setup/done")).status_code == 200
         assert (await home(c))["setup"] is None
