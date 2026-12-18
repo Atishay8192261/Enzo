@@ -9,7 +9,7 @@ const actions = {} as Parameters<typeof ProjectsPage>[0]["actions"];
 
 function page(
   chats: Parameters<typeof ProjectsPage>[0]["chats"],
-  reach?: Parameters<typeof ProjectsPage>[0]["reach"],
+  reach: Parameters<typeof ProjectsPage>[0]["reach"] = "ok",
 ) {
   return render(
     <ProjectsPage
