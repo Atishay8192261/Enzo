@@ -273,7 +273,7 @@ export function StepPill({ item }: { item: ChatItem }) {
       <span className="mark" aria-hidden="true">
         {status === "ok" ? "✓" : status === "failed" ? "✗" : status === "stopped" ? "■" : "–"}
       </span>{" "}
-      {stepLine(item)}
+      <span className="line">{stepLine(item)}</span>
     </span>
   );
 }

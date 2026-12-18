@@ -223,6 +223,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A flex container never draws an ellipsis itself: the words go in a box that does. */
+.pill-step .line,
+.pill-step .sweep {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .pill-step .mark {
   display: inline;
   width: auto;
