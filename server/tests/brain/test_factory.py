@@ -25,6 +25,13 @@ def test_builds_a_claude_brain_with_retries_off() -> None:
     )
 
 
+def test_tool_search_is_off_unless_configured() -> None:
+    cfg = CFG.brains["claude-opus"]
+    assert not build_brain(cfg, env={"ANTHROPIC_API_KEY": "k"}).capabilities.tool_search
+    on = cfg.model_copy(update={"tool_search": True})
+    assert build_brain(on, env={"ANTHROPIC_API_KEY": "k"}).capabilities.tool_search
+
+
 def test_openai_compatible_providers_keep_their_base_url_and_name() -> None:
     brain = build_brain(CFG.brains["grok"], env={"XAI_API_KEY": "k"})
     assert isinstance(brain, OpenAIBrain)

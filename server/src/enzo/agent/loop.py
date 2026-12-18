@@ -41,7 +41,7 @@ from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
-from enzo.tools.focus import focused, loaded_toolboxes
+from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
     AFTER_OUTSIDE_CONTENT,
     NEW_ADDRESS,
@@ -314,7 +314,7 @@ class _Ask:
     def offer(self, messages: Sequence[Message]) -> tuple[ToolRegistry, list[ToolSpec]]:
         """The tools offered with ``messages``: the core ones and the toolboxes they loaded."""
         view = focused(self.registry, loaded_toolboxes(messages))
-        return view, view.specs(vision=self.sees)
+        return view, offered_specs(self.registry, view, vision=self.sees)
 
     async def fit(self, messages: list[Message], specs: list[ToolSpec]) -> Fit:
         """Count first, and summarize older turns if over budget (spec §1.3.5, §5.2)."""
@@ -363,7 +363,7 @@ async def _ask_brain(
             turn.offered, specs = ask.offer(sent)
             async for event in ask.router.stream(
                 ask.task,
-                sent,
+                with_references(sent),
                 tools=specs,
                 max_output_tokens=ask.max_output_tokens,
                 override=ask.override,

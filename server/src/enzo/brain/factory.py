@@ -64,6 +64,7 @@ def build_brain(
             ),
             effort=cast("Effort | None", cfg.effort),
             forced_tool_choice=bool(cfg.forced_tool_choice),
+            tool_search=cfg.tool_search,
         )
     return OpenAIBrain(
         model=cfg.model,
