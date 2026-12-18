@@ -17,7 +17,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from enzo import cli, launcher
+from enzo import bundled_db, cli, launcher
 from enzo.accounts.vault import generate_key
 from enzo.config import Settings
 from enzo.gateway_token import known_token
@@ -33,7 +33,7 @@ def free_port() -> int:
 
 def postgres_running(data: Path) -> bool:
     found = subprocess.run(  # noqa: S603 - fixed command
-        ["pgrep", "-f", str(data / "postgres")],  # noqa: S607
+        ["pgrep", "-f", str(bundled_db.pgdata(data))],  # noqa: S607
         capture_output=True,
         check=False,
     )
@@ -271,9 +271,9 @@ def test_the_app_knows_when_a_start_is_the_first(
     if database_url:
         monkeypatch.setenv("ENZO_DATABASE_URL", database_url)
     if made is not None:
-        (data / "postgres").mkdir(parents=True)
+        bundled_db.pgdata(data).mkdir(parents=True)
         if made:
-            (data / "postgres" / made).write_text("16\n")
+            (bundled_db.pgdata(data) / made).write_text("16\n")
     seen: list[bool] = []
 
     def attach(_state: Path, port: int, *, first_start: bool) -> launcher.Gateway:

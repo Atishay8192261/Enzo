@@ -1,12 +1,15 @@
 """Secret storage. OS keychain when one exists, else an encrypted file; never plaintext (§11.2)."""
 
 import base64
+import binascii
 import contextlib
+import fcntl
 import json
 import os
 import secrets
 import tempfile
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -129,14 +132,16 @@ class EncryptedFileVault:
         _learn(value)
         nonce = secrets.token_bytes(12)
         data = self._aead.encrypt(nonce, value.encode(), name.encode())
-        entries = self._read()
-        entries[name] = {"nonce": _b64e(nonce), "data": _b64e(data)}
-        self._write(entries)
+        with locked(self._path):
+            entries = self._read()
+            entries[name] = {"nonce": _b64e(nonce), "data": _b64e(data)}
+            self._write(entries)
 
     def delete(self, name: str) -> None:
-        entries = self._read()
-        if entries.pop(name, None) is not None:
-            self._write(entries)
+        with locked(self._path):
+            entries = self._read()
+            if entries.pop(name, None) is not None:
+                self._write(entries)
 
     def _read(self) -> dict[str, dict[str, str]]:
         try:
@@ -148,6 +153,28 @@ class EncryptedFileVault:
 
     def _write(self, entries: dict[str, dict[str, str]]) -> None:
         write_private(self._path, json.dumps({"version": 1, "entries": entries}, indent=2))
+
+
+_in_process = threading.Lock()
+
+
+@contextlib.contextmanager
+def locked(path: Path) -> Iterator[None]:
+    """Only one writer at a time, across this process's threads and Enzo's other processes
+    (the gateway, ``enzo login``, a sign-in callback): a read, change and write of the whole
+    file is otherwise lost when two overlap (security review M12, a lost refresh token)."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with _in_process:
+        fd = os.open(path.with_name(f".{path.name}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            _lock_file(fd)
+            yield
+        finally:
+            os.close(fd)  # closing it lets the lock go
+
+
+def _lock_file(fd: int) -> None:
+    fcntl.flock(fd, fcntl.LOCK_EX)
 
 
 def write_private(path: Path, text: str) -> None:
@@ -177,7 +204,7 @@ def open_vault(config_dir: Path, vault_key: str | None) -> Vault:
     else a real OS keychain; else refuse (no plaintext)."""
     vault_key = vault_key or read_key_file(config_dir)
     if vault_key:
-        return EncryptedFileVault(config_dir / "vault.json", _b64d(vault_key))
+        return EncryptedFileVault(config_dir / "vault.json", parse_key(vault_key))
     backend = keyring.get_keyring()
     if _is_secure(backend):
         return KeyringVault(backend)
@@ -186,6 +213,22 @@ def open_vault(config_dir: Path, vault_key: str | None) -> Vault:
         "Set ENZO_VAULT_KEY (generate one with: enzo-server --new-vault-key), keep it secret."
     )
     raise VaultUnavailableError(msg)
+
+
+def parse_key(text: str) -> bytes:
+    """A vault key's bytes. A key that is not one (a typo, a cut-off paste) says so, rather than
+    stopping Enzo with a traceback."""
+    try:
+        key = base64.urlsafe_b64decode(text.strip().encode())
+    except (binascii.Error, ValueError):
+        key = b""
+    if len(key) != KEY_BYTES:
+        msg = (
+            "the vault key (ENZO_VAULT_KEY or vault.key) is not a valid key: it should be the "
+            f"{KEY_BYTES}-byte value that enzo-server --new-vault-key prints"
+        )
+        raise VaultUnavailableError(msg)
+    return key
 
 
 def read_key_file(config_dir: Path) -> str | None:

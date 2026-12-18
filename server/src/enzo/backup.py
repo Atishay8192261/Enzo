@@ -40,7 +40,7 @@ from sqlalchemy.pool import NullPool
 
 from enzo import __version__, launcher
 from enzo.config import Settings
-from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, tool
+from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, pg_env, tool
 from enzo.paths import private_dir, shown
 from enzo.redact import redact
 
@@ -487,6 +487,7 @@ def _dump(url: str, out: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
+        env=pg_env(url),
     )
     if done.returncode != 0:
         msg = f"Could not read Enzo's database: {done.stderr.strip()[-300:]}"
@@ -644,7 +645,7 @@ def _load(url: str, dump: Path) -> None:
     ]
     for step in steps:
         done = subprocess.run(  # noqa: S603 - Postgres's own tools, fixed arguments
-            step, capture_output=True, text=True, check=False
+            step, capture_output=True, text=True, check=False, env=pg_env(url)
         )
         if done.returncode != 0:
             msg = f"The backup's database could not be loaded: {done.stderr.strip()[-300:]}"

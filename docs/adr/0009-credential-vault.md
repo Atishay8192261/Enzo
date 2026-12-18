@@ -32,6 +32,11 @@ or transcripts". Enzo runs on laptops (which have an OS keychain) and on servers
    key change drops that provider's cached adapters at once (`Router.forget`).
 8. **Nothing echoes a key:** connection responses never include it; the gateway's 422 handler
    drops the submitted value from every validation error (FastAPI echoes it by default).
+9. **One writer at a time:** the encrypted file and the connections index are read, changed and
+   rewritten under an exclusive file lock (`.<name>.lock` beside each, mode 0600), so two Enzo
+   processes saving at once (the gateway and `enzo connect`) never drop each other's entry. A key
+   that is not valid base64 of the right length stops with a plain error naming
+   `ENZO_VAULT_KEY`/`vault.key`, not a traceback.
 
 ## Consequences
 
