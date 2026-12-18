@@ -882,6 +882,8 @@ def ask_once(
         print(f"Open chat {asked.chat_id} in Enzo to decide.", file=sys.stderr)
     elif asked.status != "done":
         print(f"{BAD} {asked.reply}", file=sys.stderr)
+        if asked.status == "not_connected":  # the reply's /login works only inside the app
+            print("From this shell, connect a model account with: enzo setup", file=sys.stderr)
     else:  # apart from the reply, so a pipe gets only the reply (ADR 0079, 0080)
         for line in ask.source_lines(asked.sources):
             print(line, file=sys.stderr)

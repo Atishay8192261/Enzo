@@ -301,6 +301,29 @@ async def test_no_account_is_its_own_ending(store: Store) -> None:
     assert (asked.status, ask.EXIT[asked.status]) == ("not_connected", 2)
 
 
+async def test_the_command_names_enzo_setup_when_no_account_is_connected(
+    store: Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    router = Router(config(), build=lambda _c: ScriptedBrain([]), available=lambda _c: False)
+    token = fake_key("github")
+    monkeypatch.setenv("ENZO_API_TOKEN", token)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: True)
+    async with gateway(ConversationService(store, router, t.registry()), SecretStr(token)) as url:
+
+        @contextlib.contextmanager
+        def here(_dep: object = None) -> Iterator[launcher.Gateway]:
+            yield launcher.Gateway(url, started=False, token=token)
+
+        monkeypatch.setattr(cli, "_gateway", here)
+        monkeypatch.setattr("sys.stdin", object())
+        code = await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "hi"])
+    shown = capsys.readouterr()
+    assert code == 2
+    assert "no model account is connected" in shown.err
+    assert "From this shell, connect a model account with: enzo setup" in shown.err
+    assert shown.out == ""
+
+
 class Piped:
     """stdin as a pipe holding ``data``."""
 
