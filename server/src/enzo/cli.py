@@ -8,7 +8,7 @@ enzo ask       one message from a shell or script: the reply on stdout, then exi
 enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
-enzo eval      measure Enzo on 20 fixed tasks with your models; --compare two runs
+enzo eval      measure Enzo on a fixed set of tasks with your models; --compare two runs
 enzo verify    run the build checklist (spec §17) end to end and write the evidence report
 enzo backup    copy chats, memories, files and settings into one file (never keys or sign-ins)
 enzo restore   put a backup back (--replace over an Enzo with chats; --trust for one made elsewhere)
@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     trace_parser.add_argument("--full", action="store_true", help="whole arguments and results")
     trace_parser.add_argument("--json", action="store_true", help="the trace as JSON")
     trace_parser.add_argument("--log", type=Path, metavar="PATH", help="read this log file")
-    eval_parser = commands.add_parser("eval", help="measure Enzo on 20 fixed tasks")
+    eval_parser = commands.add_parser("eval", help="measure Enzo on a fixed set of tasks")
     eval_parser.add_argument(
         "--brain",
         action="append",
