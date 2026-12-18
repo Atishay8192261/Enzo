@@ -1042,7 +1042,6 @@ export function App({
       className={[
         "app",
         "shell",
-        "workspace",
         wide && "is-wide",
         wide && homeOpen && "home-open",
         panel === "settings" && "covered",
