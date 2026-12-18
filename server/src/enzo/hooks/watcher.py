@@ -86,7 +86,8 @@ class Watcher:
             raise PollError(msg) from exc
         found = seen(reading, match)
         if needs_number(rule) and found.number is None:
-            msg = f"there is no number in what it reads now (“{plain_words(found.shown, 80)}”)"
+            # Not the text itself: an error goes back to Enzo unmarked, as if it were its own.
+            msg = "there is no number in what it reads now"
             raise PollError(msg)
         return found
 

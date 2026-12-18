@@ -35,10 +35,13 @@
    in the chat it was set in; `/enable` turns a stopped one on again after a new dry run.
 5. **Local pages:** a page on this computer or the LAN is read only when the card said so (`local`,
    computed before asking, never taken from the brain) and only that exact site; redirects elsewhere
-   get the normal SSRF guard; Enzo's own gateway port is never read.
+   get the normal SSRF guard; Enzo's own gateway port is never read. Such a page is **not** read
+   before the first yes (security review L5, 2026-12-18): its card says it is local and that turning
+   it on shows what it reads. Text Enzo read could otherwise ask for a watch only to learn what a
+   router's or a cloud server's own page says. An error never quotes what a page says.
 6. **Silence and delivery:** unchanged checks only log numbers. A wake's report and a stop go to
    the originating chat's timeline (`/conversations/{id}/scheduled`, kind `watch`), to open apps
-   (`/events`, event `watch`) and to the desktop. Readings reach the brain fenced as outside data.
+   (`/events`, event `watch`) and to the desktop. Readings reach the brain fenced as outside data: every watch tool's result is (`untrusted_output`).
 7. **Background:** the reminders runner drives watches as a worker on the same wall clock; the
    gateway stays on while a watch is on (`launcher.watching`), and `enzo doctor` counts them.
 8. **Logs:** `hook.set`, `hook.dry_run`, `hook.enabled`, `hook.poll` (ms, ok, changed, failures),
