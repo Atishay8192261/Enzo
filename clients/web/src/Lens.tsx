@@ -20,11 +20,13 @@ export interface Lens {
 }
 
 /**
- * The page Enzo's browser step is on, looked at every 2 seconds while `on` and the tab is shown. A busy step or a
- * 429 keeps the last picture; no browser task (null) hides it. Each picture is an object URL,
- * and the one it replaces is revoked.
+ * The page Enzo's browser step is on, looked at every 2 seconds while `on`, `shown` (the chat is
+ * on screen) and the tab is shown. Leaving the chat stops the looking but keeps the picture and
+ * the minimized or large state; coming back looks at once. A busy step or a 429 keeps the last
+ * picture; no browser task (null) hides it. Each picture is an object URL, and the one it
+ * replaces is revoked.
  */
-export function useLens(client: LensClient, chat: string, on: boolean): Lens {
+export function useLens(client: LensClient, chat: string, on: boolean, shown = true): Lens {
   const [url, setUrl] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
   const [large, setLarge] = useState(false);
@@ -37,7 +39,7 @@ export function useLens(client: LensClient, chat: string, on: boolean): Lens {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `show` only touches refs and state setters
   useEffect(() => {
     const preview = client.browserPreview?.bind(client);
-    if (!on || !chat || !preview) return;
+    if (!on || !shown || !chat || !preview) return;
     let live = true;
     let busy = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,11 +67,18 @@ export function useLens(client: LensClient, chat: string, on: boolean): Lens {
       live = false;
       document.removeEventListener("visibilitychange", back);
       clearTimeout(timer);
+    };
+  }, [client, chat, on, shown]);
+  // A new chat or the end of the browser task drops the picture and its state.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs its cleanup when the chat or task changes
+  useEffect(
+    () => () => {
       show(null);
       setMinimized(false);
       setLarge(false);
-    };
-  }, [client, chat, on]);
+    },
+    [chat, on],
+  );
   return { url, minimized, setMinimized, large, setLarge };
 }
 

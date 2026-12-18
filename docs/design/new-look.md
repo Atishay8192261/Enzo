@@ -227,8 +227,8 @@ color or bold.
 
 ### The browser lens (live browser preview, ADR 0099)
 - While a browser step runs, a 4:3 frame (the column's width, radius 24px, a 1px glass border with a soft inner glow)
-  shows in the thread, refreshed from `GET /conversations/{id}/browser/preview` every 2 seconds (not while the tab is hidden; it looks at once when the tab
-  comes back). Two 32px round
+  shows in the thread, refreshed from `GET /conversations/{id}/browser/preview` every 2 seconds (not while the tab is hidden or the chat is off screen, as in
+  Settings or the Projects list; it looks at once on return, still minimized or large if it was). Two 32px round
   buttons sit inside its bottom-right corner: **Minimize** and **Stop**. The running-step pill sits under it.
 - Minimized, it becomes a **46px round lens** to the left of the composer, showing the page small. When the task waits
   for the user (`card_open`, ADR 0051), the lens fills with `--attention` and shows a small white `△`. Clicking the

@@ -21,18 +21,20 @@ afterEach(() => {
 function Harness({
   preview,
   on = true,
+  shown = true,
   chat = "c1",
   attention = false,
   onStop = () => {},
 }: {
   preview: (id: string) => Promise<Blob | null>;
   on?: boolean;
+  shown?: boolean;
   chat?: string;
   attention?: boolean;
   onStop?: () => void;
 }) {
   const client = useMemo(() => ({ browserPreview: preview }), [preview]);
-  const lens = useLens(client, chat, on);
+  const lens = useLens(client, chat, on, shown);
   return (
     <>
       <LensFrame lens={lens} onStop={onStop} />
@@ -81,6 +83,21 @@ describe("the browser lens", () => {
     await tick(LENS_MS);
     expect(preview).toHaveBeenCalledTimes(3);
     hidden.mockRestore();
+  });
+
+  it("stops looking while the chat is off screen, keeps its state, and looks at once on return", async () => {
+    const preview = vi.fn(async () => png());
+    const { rerender } = render(<Harness preview={preview} />);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    rerender(<Harness preview={preview} shown={false} />);
+    await tick(LENS_MS * 5);
+    expect(preview).toHaveBeenCalledTimes(1);
+    rerender(<Harness preview={preview} />);
+    await tick(0);
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open the browser" })).toBeTruthy();
   });
 
   it("stops when the chat changes or the component unmounts", async () => {
