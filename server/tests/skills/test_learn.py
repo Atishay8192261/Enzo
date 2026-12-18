@@ -37,6 +37,16 @@ def test_similar_asks_share_most_of_their_words() -> None:
     assert not similar(a, words("what's the weather"))
 
 
+def test_how_to_answer_is_not_what_was_asked() -> None:
+    """Found live: three "In one short line: say hi" asks made a long web search a routine."""
+    search = words("Search the web: what is the latest stable version of Python? One short line.")
+    assert not similar(search, words("In one short line: say hi."))
+    assert not similar(search, words("briefly, in two sentences: say bye"))
+    # The same ask in another shape is still the same ask.
+    a = words("Summarize my zorbleflux invoices in one short line")
+    assert similar(a, words("summarize the zorbleflux invoices, in bullet points"))
+
+
 async def test_the_third_similar_ask_brings_a_playbook_suggestion(
     store: Store, tmp_path: Path
 ) -> None:
