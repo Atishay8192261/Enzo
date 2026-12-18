@@ -928,7 +928,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] New look step 6 (ADR 0100): first run is three Enzo bubbles over the sky (never saved or sent) and one solid
   pill, Connect a model account, then Sign in to Google with Not now (finishes setup); the demo never asks for Google;
   Home's Google and GitHub cards open Settings → Accounts, where those sign-ins live.
-- [ ] Next: the safety rule for addresses built after outside content, then the one-click connectors list (D13).
+- [x] The safety rule for addresses built after outside content (ADR 0104) and the one-click connectors list
+  (D13, above).
   Atishay's decisions and manual steps live in #230.
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
