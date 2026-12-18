@@ -731,9 +731,25 @@ button.link {
   margin: 0 0 8px;
 }
 .maker {
-  color: var(--ink-2);
-  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+.maker + .maker {
+  border-top: 1px solid var(--line);
+}
+.maker-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
   overflow-wrap: anywhere;
+}
+.maker-text small {
+  color: var(--ink-2);
+  font-size: 12px;
 }
 .project {
   display: flex;
@@ -2127,4 +2143,11 @@ button.danger,
 }
 .connector-name > .connector-sub {
   display: block;
+}
+.signed-in [role="alert"] {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--glass);
+  font-size: 14px;
+  color: var(--bad);
 }

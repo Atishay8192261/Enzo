@@ -1240,7 +1240,8 @@ export function App({
                 )}
                 {state.status === "offline" && (
                   <p className="banner error" role="alert">
-                    Gateway unreachable: {state.error}
+                    Can't reach Enzo right now. It keeps trying and picks up by itself.{" "}
+                    <small>{reasonOf(state.error)}</small>
                   </p>
                 )}
 
@@ -1542,17 +1543,19 @@ export function App({
                     value={text}
                     style={{ height: field.height }}
                     placeholder={
-                      state.status === "streaming"
-                        ? roomy
-                          ? "Enzo is working… a message now waits until it's done"
-                          : "Waits until Enzo is done"
-                        : busy
-                          ? "Enzo is working…"
-                          : hinting
-                            ? EXAMPLES[example]
-                            : roomy
-                              ? "Message Enzo, / for playbooks, @ for files"
-                              : "Message Enzo"
+                      state.status === "offline"
+                        ? "Waiting for Enzo to come back"
+                        : state.status === "streaming"
+                          ? roomy
+                            ? "Enzo is working… a message now waits until it's done"
+                            : "Waits until Enzo is done"
+                          : busy
+                            ? "Enzo is working…"
+                            : hinting
+                              ? EXAMPLES[example]
+                              : roomy
+                                ? "Message Enzo, / for playbooks, @ for files"
+                                : "Message Enzo"
                     }
                     onChange={(e) =>
                       setText(

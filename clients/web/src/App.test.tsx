@@ -1591,7 +1591,8 @@ describe("App", () => {
     render(
       <App client={fakeClient({ health: () => Promise.reject(new Error("ECONNREFUSED")) })} />,
     );
-    expect(await screen.findByText(/Gateway unreachable: ECONNREFUSED/)).toBeDefined();
+    expect(await screen.findByText(/Can't reach Enzo right now/)).toBeDefined();
+    expect(screen.getByText("ECONNREFUSED")).toBeDefined();
   });
 });
 

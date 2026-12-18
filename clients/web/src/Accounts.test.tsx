@@ -190,7 +190,7 @@ describe("Accounts", () => {
     render(<Accounts client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Check" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Couldn't load your accounts: /connections failed: HTTP 502",
+      "Couldn't load your accounts: Enzo isn't answering right now. Try again in a minute.",
     );
     // The list read before stays on screen; the next read that works clears the warning.
     fireEvent.click(screen.getByRole("button", { name: "Check" }));

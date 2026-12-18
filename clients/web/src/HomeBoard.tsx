@@ -8,6 +8,7 @@ import {
   type IdeasClient,
   type LibraryClient,
   type RunningClient,
+  reasonOf,
 } from "@enzo/chat";
 import type {
   Automation,
@@ -80,8 +81,7 @@ const EXAMPLES = [
   { word: "Stocks", words: "the ones I follow" },
 ] as const;
 
-const why = (e: unknown) =>
-  e instanceof Error ? e.message.replace(/^.*?HTTP \d+: /, "") : String(e);
+const why = reasonOf;
 
 /** A band: its cards, one under the other. Not drawn when it holds nothing. */
 function Band({ label, children }: { label: string; children: ReactNode }) {

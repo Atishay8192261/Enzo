@@ -6,9 +6,18 @@ export function briefBody(brief: { headline: string; text: string }): string {
     : brief.text;
   // Only the gateway's own hint lines (enzo.hooks.sources): an email subject or a reminder that
   // happens to say "/login google" is the user's text and stays as it is.
-  return body.replace(
-    /(is not connected \(or this access was not granted\)): \/login (google|github)\b/g,
-    (_m, said: string, service: string) =>
-      `${said}: connect ${service === "google" ? "Google" : "GitHub"} in Settings`,
-  );
+  return body
+    .replace(
+      // "- Calendar: Google Calendar is not connected (…): /login google" says the service twice
+      // and the hedge once more than a card needs: "- Calendar: connect Google in Settings".
+      /^- ([^:\n]+): [^:\n]+ is not connected \(or this access was not granted\): \/login (google|github)$/gm,
+      (_m, part: string, service: string) => `- ${part}: ${connectIn(service)}`,
+    )
+    .replace(
+      /(is not connected \(or this access was not granted\)): \/login (google|github)\b/g,
+      (_m, said: string, service: string) => `${said}: ${connectIn(service)}`,
+    );
 }
+
+const connectIn = (service: string) =>
+  `connect ${service === "google" ? "Google" : "GitHub"} in Settings`;

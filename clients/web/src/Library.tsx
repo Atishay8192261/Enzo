@@ -1,4 +1,4 @@
-import { KIND_WORDS, type LibraryClient, libraryFacts, libraryOrigin } from "@enzo/chat";
+import { KIND_WORDS, type LibraryClient, libraryFacts, libraryOrigin, reasonOf } from "@enzo/chat";
 import type { LibraryItem, LibraryKind, LibraryText } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 import { saveFile } from "./Files.tsx";
@@ -289,6 +289,4 @@ export function parseCsv(text: string, sep = ","): string[][] {
   return rows;
 }
 
-function message(e: unknown): string {
-  return e instanceof Error ? e.message.replace(/^.*?HTTP \d+: /, "") : String(e);
-}
+const message = reasonOf;
