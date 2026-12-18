@@ -96,9 +96,14 @@ async def test_the_users_own_clicks_stay_on_the_approved_sites(
     # A link the user follows to a site the task never approved is blocked like Enzo's own.
     await session.page.evaluate(f"location.href = '{attacker.url}/login'")
     await session.page.wait_for_timeout(500)
-    assert session.page.url.startswith(shop.url)
+    assert not session.page.url.startswith(attacker.url)  # Chrome shows its own error page
     assert not any("/login" in request for request in attacker.record.requests)
+    # Off the approved sites, only Back works, and it brings the user back to the shop.
     typed = {"control": control, "kind": "type", "text": "x"}
+    assert (await web.post(url(chat, "/input"), json=typed, headers=WEB)).status_code == 409
+    back = {"control": control, "kind": "back"}
+    assert (await web.post(url(chat, "/input"), json=back, headers=WEB)).status_code == 204
+    assert session.page.url.startswith(shop.url)
     assert (await web.post(url(chat, "/input"), json=typed, headers=WEB)).status_code == 204
 
 
