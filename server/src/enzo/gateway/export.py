@@ -16,11 +16,10 @@ from enzo.agent import export
 from enzo.agent.delivery import FileOut, cards_per_message, file_out
 from enzo.agent.service import ConversationService
 from enzo.brain.models import Message
-from enzo.gateway.conversations import ServiceDep
+from enzo.gateway.conversations import ServiceDep, step_words
 from enzo.gateway.library import _free, _library, safe_name
 from enzo.gateway.usage import per_turn
 from enzo.library import LibraryError
-from enzo.tools.focus import focused
 
 
 class ExportIn(BaseModel):
@@ -48,7 +47,7 @@ def export_routes(auth: params.Depends) -> APIRouter:
             history=history,
             times=await _times(s, conversation_id, history),
             origins=await s.store.origins(conversation_id),
-            label=focused(s.registry, list(s.registry.toolboxes())).activity,
+            label=step_words(s.registry, await s.store.tool_calls(conversation_id)),
             decisions={
                 a.call_id: export.Decision(a.approved, a.summary, a.scope)
                 for a in await s.store.approvals(conversation_id)

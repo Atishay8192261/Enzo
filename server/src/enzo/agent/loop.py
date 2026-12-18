@@ -701,7 +701,10 @@ async def _execute(
             yield ToolStarted(call, registry.activity(call))
     done, stopped = await _run(registry, runnable, approved, turn, stop)
     ran = {o.call.id: o for o in done}
-    outcomes = [ran.get(c.id) or declined[c.id] for c in calls]
+    outcomes = [
+        replace(o, label=registry.activity(o.call))
+        for o in (ran.get(c.id) or declined[c.id] for c in calls)
+    ]
     for outcome in outcomes:
         # What ran and how it went; never its arguments or result, which may be private (#48).
         log.info(
@@ -714,7 +717,7 @@ async def _execute(
             },
         )
         if outcome.call.id not in unseen:
-            yield ToolFinished(outcome, registry.activity(outcome.call))
+            yield ToolFinished(outcome, outcome.label or registry.activity(outcome.call))
     turn.tool_outcomes.extend(outcomes)
     turn.messages.append(Message.tool(*(o.result for o in outcomes)))
     if stopped:

@@ -180,6 +180,9 @@ class ToolCallRow(Base):
     is_error: Mapped[bool]
     result: Mapped[str] = mapped_column(Text)
     latency_ms: Mapped[float]
+    #: The step in plain words as it was shown live: a reopened chat says it after the tool is
+    #: gone (a connector removed). None for steps saved before it was kept.
+    label: Mapped[str | None] = mapped_column(Text)
     #: When the call started (rows are saved at the end of a turn, #43).
     created_at: Mapped[datetime] = _created_at()
     #: The run that made this call: the same id as its log lines (#48).

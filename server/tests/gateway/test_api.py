@@ -21,6 +21,7 @@ from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.schedule import Background
 from enzo.store.repository import Store
+from enzo.tools.registry import ToolRegistry
 from tests.agent import tools as t
 
 PRICED = {"source": "test", "rates": {"input": 1.0, "output": 2.0}}
@@ -235,6 +236,22 @@ async def test_each_step_reads_as_plain_words_live_and_after_reopening(store: St
         stored = (await c.get(f"/conversations/{cid}/messages")).json()
         calls = [p for m in stored for p in m["parts"] if p["type"] == "tool_call"]
         assert [(p["name"], p["label"]) for p in calls] == [("step", "Doing the plan")]
+
+
+async def test_a_step_keeps_its_words_after_its_tool_is_gone(store: Store) -> None:
+    """Found live: a reopened chat said "Working on a step" once its connector was removed.
+    The words the step was shown with are kept."""
+    step = ToolCall(id="c1", name="step", arguments_json='{"value": "the plan"}')
+    brain = ScriptedBrain([Message.assistant(tool_calls=(step,)), Message.assistant("done")])
+    svc = service(store, {"m-main": brain})
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "go"})
+        svc.registry = ToolRegistry([t.boom, t.send_email])  # the connector that had it is gone
+        stored = (await c.get(f"/conversations/{cid}/messages")).json()
+        calls = [p for m in stored for p in m["parts"] if p["type"] == "tool_call"]
+        assert [p["label"] for p in calls] == ["Doing the plan"]
+    assert [r.label for r in await store.tool_calls(uuid.UUID(cid))] == ["Doing the plan"]
 
 
 class Gated(ScriptedBrain):

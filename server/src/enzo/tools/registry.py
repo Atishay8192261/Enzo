@@ -312,6 +312,9 @@ class ToolOutcome:
     latency_ms: float
     #: When the call started, so the ledger keeps the real order and timing of steps (#43).
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    #: The step in plain words as the chat showed it live: kept, so a reopened chat still says it
+    #: after the tool is gone (a connector removed).
+    label: str | None = None
 
 
 class Retainer(Protocol):
