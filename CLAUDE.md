@@ -91,6 +91,13 @@ Read this first in every session. It carries the context from earlier sessions.
 - **Gateway Origin check: yes.** State-changing requests from another website are refused.
 - **Muse tabs:** build an Ideas view and one pinned main chat (Claude decides what Ideas holds).
 
+## Decisions from Atishay (2026-12-18)
+
+- **A hosted demo for recruiters, and the one-line install** ("Both"): a few visitors, mainly recruiters and
+  hiring managers, must be able to try Enzo with one link or one command. The demo is one whole private Enzo per
+  invite behind one front door, on a machine Atishay runs, with his key and a provider spending limit (ADR 0103,
+  `docs/ops/demo.md`). Amends 2026-11-18 for this demo only: Enzo stays single-user.
+
 ## Git and GitHub
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
@@ -962,4 +969,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   (migration 0039; a job kind kept out of `/scheduled` and the feed). `PanelRunner` is a `Runner` worker: a refresh is
   a turn in the panel's chat ended by `show_panel`; no good blocks keeps the old ones and sets `failed` with a reason.
   Tests: `tests/panels`, `tests/gateway/test_home.py`.
+- [x] Hosted demo (Atishay 2026-12-18, ADR 0103, `docs/ops/demo.md`): `enzo demo invite|list|revoke|serve`; the
+  door (`enzo.demo.door`) maps an invite cookie to that visitor's own `enzo serve --service` on 127.0.0.1, adds its
+  gateway token, drops cookies and `Origin`, streams the answer; `ENZO_DEMO=1` leaves out the browser, computer,
+  code and media toolboxes and `run_command` and refuses account and machine routes (`enzo.gateway.demo`). Tests:
+  `tests/demo`, `tests/gateway/test_demo.py`. Real Oracle VM and Funnel pending Atishay's sign-ups.
 - Then continue in the order of the spec §17 checklist.

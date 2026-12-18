@@ -230,6 +230,19 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "--delete-data", action="store_true", help="remove: also delete Enzo's data here"
     )
     service_parser.add_argument("--replace", action="store_true", help=argparse.SUPPRESS)
+    demo_parser = commands.add_parser(
+        "demo", help="run the hosted demo here: one private Enzo per invited visitor"
+    )
+    demo_parser.add_argument("action", choices=["serve", "invite", "list", "revoke"])
+    demo_parser.add_argument("name", nargs="?", help="invite, revoke: the visitor's name")
+    demo_parser.add_argument(
+        "--port", type=int, default=8800, help="serve: the front door's port on 127.0.0.1"
+    )
+    demo_parser.add_argument(
+        "--url",
+        default=os.environ.get("ENZO_DEMO_URL", ""),
+        help="invite, list: the demo's public address, for whole links (or ENZO_DEMO_URL)",
+    )
     args = parser.parse_args(argv)
     run: dict[str | None, Callable[[], int]] = {
         None: lambda: chat(last=args.last, remote=args.remote, local=args.local),
@@ -274,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             delete_data=args.delete_data,
             replace=args.replace,
         ),
+        "demo": lambda: run_demo(args.action, args.name, port=args.port, url=args.url),
     }
     try:
         return run[args.command]()
@@ -462,6 +476,41 @@ def _restart_on_new_code(log: logging.Logger) -> None:
     log.info("gateway.restart", extra={"version": __version__})
     atexit._run_exitfuncs()  # what a normal exit runs (logging's flush last), before the exec
     os.execv(sys.executable, [sys.executable, "-m", "enzo.cli", *sys.argv[1:]])  # noqa: S606
+
+
+def run_demo(action: str, name: str | None, *, port: int, url: str) -> int:
+    """`enzo demo`: the hosted demo on this machine (ADR 0103, docs/ops/demo.md)."""
+    from enzo.demo import invites  # noqa: PLC0415
+
+    root = data_dir() / "demo"
+    if action == "serve":
+        import uvicorn  # noqa: PLC0415
+
+        from enzo.demo.door import door  # noqa: PLC0415
+
+        logs.configure(file=log_file(), stream=sys.stderr)
+        uvicorn.run(door(root), host="127.0.0.1", port=port, log_config=None)
+        return 0
+    if action == "list":
+        for invite in invites.load(root).values():
+            print(f"{invite.name}  {url.rstrip('/')}/i/{invite.token}")
+        return 0
+    if not name:
+        print(f"{BAD} enzo demo {action} needs the visitor's name", file=sys.stderr)
+        return 2
+    try:
+        if action == "invite":
+            invite = invites.create(root, name)
+            print(f"{OK} Invited {name}. Their link: {url.rstrip('/')}/i/{invite.token}")
+            if not url:
+                print(f"{NOTE} Put the demo's public address in front (or set ENZO_DEMO_URL).")
+        else:
+            invites.remove(root, name)
+            print(f"{OK} {name}'s invite is gone: the demo stops their Enzo and deletes its data.")
+    except invites.InviteError as exc:
+        print(f"{BAD} {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def run_service(

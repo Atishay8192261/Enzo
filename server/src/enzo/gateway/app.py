@@ -61,6 +61,7 @@ from enzo.gateway.custom_connectors import (
     custom_connector_routes,
     mcp_sign_in_routes,
 )
+from enzo.gateway.demo import DemoLimits, demo_tools
 from enzo.gateway.drafts import draft_routes
 from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
@@ -201,6 +202,9 @@ def create_app(
             yield
 
     app = FastAPI(title="Enzo Gateway", version=__version__, lifespan=lifespan)
+    if cfg.demo:
+        # One visitor's Enzo in the hosted demo (ADR 0103): sees paths with /api stripped.
+        app.add_middleware(DemoLimits)
     # The web app calls /api/…: in development Vite strips the prefix, here the gateway does.
     app.add_middleware(StripApiPrefix)
     if service is not None:
@@ -342,53 +346,52 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     app.state.browsers = browsers = _browsers(cfg, here)
     # The user's own desktop apps, one approved task at a time (ADR 0035).
     desktops = _desktops(cfg, config, notify, here)
-    tools = ToolRegistry(
-        [
-            *core_tools(
-                workspace=cfg.workspace_dir,
-                memory=memory,
-                schedule=schedule,
-                finished=finished,
-                goals=goals,
-                people=people,
-                tracked=tracked,
-                http=http,
-                tavily_key=lambda: acct.api_key("tavily"),
+    every = [
+        *core_tools(
+            workspace=cfg.workspace_dir,
+            memory=memory,
+            schedule=schedule,
+            finished=finished,
+            goals=goals,
+            people=people,
+            tracked=tracked,
+            http=http,
+            tavily_key=lambda: acct.api_key("tavily"),
+            on_set=runner.poke,
+            index=index,
+            private=(cfg.config_dir,),
+        ),
+        *stored_tools(outputs),
+        *image_tools(images),
+        *_media_tools(app, store, config, acct, cfg, images),
+        # Recordings to transcripts and action items, with the same key (ADR 0078).
+        *in_toolbox(
+            "media",
+            recording_tools(
+                cfg.workspace_dir,
+                app.state.voice,
+                tracked,
+                schedule,
+                private=(cfg.config_dir,),
                 on_set=runner.poke,
-                index=index,
+                kept=Library(store.engine, cfg.workspace_dir).paths,
+            ),
+        ),
+        *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg))),
+        *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
+        *in_toolbox("privacy", privacy_tools(discretion.rules)),
+        # The user's own code projects, each folder granted once (ADR 0041).
+        *in_toolbox(
+            "code",
+            code_tools(
+                _projects(app, store, cfg),
+                changes=ProjectChanges(data_dir() / "projects"),
                 private=(cfg.config_dir,),
             ),
-            *stored_tools(outputs),
-            *image_tools(images),
-            *_media_tools(app, store, config, acct, cfg, images),
-            # Recordings to transcripts and action items, with the same key (ADR 0078).
-            *in_toolbox(
-                "media",
-                recording_tools(
-                    cfg.workspace_dir,
-                    app.state.voice,
-                    tracked,
-                    schedule,
-                    private=(cfg.config_dir,),
-                    on_set=runner.poke,
-                    kept=Library(store.engine, cfg.workspace_dir).paths,
-                ),
-            ),
-            *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg))),
-            *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
-            *in_toolbox("privacy", privacy_tools(discretion.rules)),
-            # The user's own code projects, each folder granted once (ADR 0041).
-            *in_toolbox(
-                "code",
-                code_tools(
-                    _projects(app, store, cfg),
-                    changes=ProjectChanges(data_dir() / "projects"),
-                    private=(cfg.config_dir,),
-                ),
-            ),
-        ],
-        retain=outputs,
-    )
+        ),
+    ]
+    # A visitor's Enzo in the hosted demo keeps to its own folders (ADR 0103).
+    tools = ToolRegistry(demo_tools(every) if cfg.demo else every, retain=outputs)
     app.state.background, watcher = _background(
         store,
         http,

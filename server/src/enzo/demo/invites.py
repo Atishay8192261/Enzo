@@ -1,0 +1,137 @@
+"""Who is invited to the hosted demo, and the folders of each visitor's own Enzo (ADR 0103).
+
+Everything lives under one folder (``~/.local/share/enzo/demo`` on the demo machine):
+``invites.json`` (owner-only: each invite's link token) and ``visitors/<name>/`` with that
+visitor's data, state, settings and workspace. Only the front door (:mod:`enzo.demo.door`)
+starts, stops and deletes visitors' Enzos; ``enzo demo revoke`` only removes the invite.
+"""
+
+import json
+import re
+import secrets
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from enzo import gateway_token
+from enzo.accounts.vault import create_key_file, write_private
+from enzo.gateway.firstrun import mark_finished
+from enzo.paths import private_dir
+
+INVITES = "invites.json"
+VISITORS = "visitors"
+#: Each visitor's Enzo listens on 127.0.0.1 from here up; only the front door is public.
+FIRST_PORT = 8801
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+#: Kept from the demo machine's environment for every visitor's Enzo: the model keys and what
+#: a process needs to run. Nothing else (no ENZO_* setting, no token) reaches a visitor's Enzo.
+PASSED_ON = (
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "SSL_CERT_FILE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
+class InviteError(Exception):
+    """An invite that cannot be made, in plain words."""
+
+
+@dataclass(frozen=True)
+class Invite:
+    name: str
+    token: str
+    port: int
+    created: str
+
+
+def load(root: Path) -> dict[str, Invite]:
+    """The invites, by name (none when the file is missing)."""
+    try:
+        raw = json.loads((root / INVITES).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    return {i["name"]: Invite(**i) for i in raw}
+
+
+def find(root: Path, token: str | None) -> Invite | None:
+    """The invite whose link carries ``token``."""
+    if not token:
+        return None
+    return next((i for i in load(root).values() if secrets.compare_digest(i.token, token)), None)
+
+
+def _save(root: Path, invites: dict[str, Invite]) -> None:
+    text = json.dumps([asdict(i) for i in invites.values()], indent=2) + "\n"
+    write_private(private_dir(root) / INVITES, text)
+
+
+def folder(root: Path, name: str) -> Path:
+    return root / VISITORS / name
+
+
+def create(root: Path, name: str) -> Invite:
+    """A new invite and its visitor's folders: setup already done (the demo's key is the model
+    account), a vault key of its own, and the gateway token the front door sends."""
+    if not NAME.fullmatch(name):
+        msg = f"{name!r} can't be an invite name: use lowercase letters, digits and dashes"
+        raise InviteError(msg)
+    invites = load(root)
+    if name in invites:
+        msg = f"{name} is invited already (enzo demo list shows the link)"
+        raise InviteError(msg)
+    used = {i.port for i in invites.values()}
+    port = next(p for p in range(FIRST_PORT, FIRST_PORT + 1000) if p not in used)
+    invite = Invite(name, secrets.token_urlsafe(24), port, datetime.now(UTC).isoformat())
+    # The record first: the front door deletes visitor folders that have no invite.
+    _save(root, {**invites, name: invite})
+    home = folder(root, name)
+    config = private_dir(home / "config")
+    create_key_file(config)
+    mark_finished(config)
+    gateway_token.local_token(private_dir(home / "state"))
+    # One copy of the search model for every visitor (83 MB), not one each.
+    (private_dir(home / "data") / "models").symlink_to(private_dir(root / "models"))
+    private_dir(home / "workspace")
+    return invite
+
+
+def remove(root: Path, name: str) -> None:
+    """Take the invite away; the front door then stops its Enzo and deletes its folders."""
+    invites = load(root)
+    if invites.pop(name, None) is None:
+        msg = f"No invite called {name}"
+        raise InviteError(msg)
+    _save(root, invites)
+
+
+def token_of(root: Path, name: str) -> str:
+    """The gateway token of the visitor's Enzo, which the front door sends for them."""
+    return (folder(root, name) / "state" / gateway_token.FILE).read_text(encoding="utf-8").strip()
+
+
+def environment(root: Path, invite: Invite, here: dict[str, str]) -> dict[str, str]:
+    """The environment of a visitor's Enzo: its own folders and port, the demo's limits, and
+    the demo machine's model key from ``here``."""
+    home = folder(root, invite.name)
+    kept = {k: here[k] for k in PASSED_ON if k in here}
+    return {
+        **kept,
+        "HOME": str(home),
+        "ENZO_DATA_DIR": str(home / "data"),
+        "ENZO_STATE_DIR": str(home / "state"),
+        "ENZO_CONFIG_DIR": str(home / "config"),
+        "ENZO_WORKSPACE_DIR": str(home / "workspace"),
+        "ENZO_HOST": "127.0.0.1",
+        "ENZO_PORT": str(invite.port),
+        "ENZO_DEMO": "1",
+        "ENZO_USE_ENV_KEYS": "1",
+        "ENZO_NOTIFY": "0",
+        "ENZO_DESKTOP": "0",
+    }

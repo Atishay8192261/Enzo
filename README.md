@@ -25,6 +25,9 @@ Python, and Enzo sets up bundled PostgreSQL and fetches the terminal app on firs
 Connect a [model account](docs/ops/provider-accounts.md) in guided setup and leave routing on
 **Auto** for everyday use. Connect Google or GitHub separately for tasks that need those accounts.
 
+Want to try it first? Ask Atishay for a link to the hosted demo, which runs Enzo for you
+([how the demo runs](docs/ops/demo.md)).
+
 | Command | What it does |
 | --- | --- |
 | `enzo web` | Open Enzo in the browser |
