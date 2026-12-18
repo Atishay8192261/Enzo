@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     #: Steps one helper's turn may take before it stops and reports what it has.
     helper_steps: int = Field(default=30, ge=1, le=200)
     #: Tokens (in + out) one helper may use before it stops (#92): a long task on an API key
-    #: costs real money. 0: no limit.
+    #: costs real money. The helpers it hands parts to share it (M6). 0: no limit.
     helper_tokens: int = Field(default=1_000_000, ge=0, le=50_000_000)
     #: One visitor's Enzo in the hosted demo (ADR 0103): tools and routes that reach past Enzo's
     #: own folders are left out. Set by ``enzo demo serve``, never by hand.

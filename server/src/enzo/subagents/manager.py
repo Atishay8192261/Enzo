@@ -31,7 +31,7 @@ from enzo.agent.service import (
     TurnPlan,
 )
 from enzo.brain import ToolResult
-from enzo.context import outside_var, request_var, timezone_var, turn_var
+from enzo.context import origin_var, outside_var, request_var, timezone_var, turn_var
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import HELPER_TITLE, WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
@@ -43,6 +43,9 @@ log = logging.getLogger("enzo.subagents")
 
 #: The user's chat hands work to helpers (level 1), which may hand parts to their own (level 2).
 MAX_DEPTH = 2
+#: Helpers one helper may hand work to over its whole life, not only at once: each report it
+#: reviews is a new turn that could hand on more (review of Dec 17, M6).
+MAX_HANDOFFS = 4
 #: Times a helper picks up again after Enzo stopped while it worked; then it is interrupted.
 MAX_RESTARTS = 2
 #: A turn that ended like this read what it carried: its reports are delivered.
@@ -159,10 +162,21 @@ class Subagents:
                 "and put it in your report."
             )
             raise HelperRefusedError(msg)
+        if above is None and origin_var.get() == "handoff":
+            # Reports came back on their own: a review that hands on more work, whose report
+            # is reviewed again, would spend without end with no word from the user.
+            log.info("child.refused", extra={"reason": "review"})
+            msg = (
+                "Reports came back without a new message from the user: tell the user what was "
+                "found, and hand on more work only when they ask for it."
+            )
+            raise HelperRefusedError(msg)
         request = above.request if above else (request_var.get() or await self._words(parent))
         name = plain_words(title, 60)
         # Counted and added as one step: several hand-offs in one reply run at the same time.
         async with self._starting:
+            if above is not None:
+                await self._may_hand_on(above)
             working = await self.store.working()
             if working >= self._max:
                 log.info("child.refused", extra={"reason": "cap", "working": working})
@@ -272,6 +286,44 @@ class Subagents:
             return
         await _drain(events)
 
+    async def _may_hand_on(self, above: Helper) -> None:
+        """A helper hands work on only while it and its helpers are under their shared token
+        limit, and at most ``MAX_HANDOFFS`` times."""
+        handed = await self.store.children(above.id)
+        if len(handed) >= MAX_HANDOFFS:
+            log.info("child.refused", extra={"reason": "handoffs", "handed": len(handed)})
+            msg = (
+                f"You have handed work to {len(handed)} helpers already, the most one helper "
+                "may: do the rest yourself and put it in your report."
+            )
+            raise HelperRefusedError(msg)
+        if self._tokens is not None:
+            used, _ = await self._family_used(above)
+            if used >= self._tokens:
+                log.info("child.refused", extra={"reason": "tokens", "tokens": used})
+                msg = (
+                    f"Your work and your helpers' have used {used:,} of {self._tokens:,} tokens, "
+                    "the limit: finish with what you have and put it in your report."
+                )
+                raise HelperRefusedError(msg)
+
+    async def _family_used(self, helper: Helper) -> tuple[int, int]:
+        """Tokens (in + out) used by the helper the user's chat started and every helper under
+        it, which share one limit (M6), and how many helpers that is."""
+        head = helper
+        while head.coordinator_id is not None:
+            up = await self.store.get(head.coordinator_id)
+            if up is None:
+                break
+            head = up
+        family = [head, *await self.store.children(head.id)]
+        used = 0
+        for member in family:
+            if member.chat_id is not None:
+                calls = await self.service.store.brain_calls(member.chat_id)
+                used += sum(c.input_tokens + c.output_tokens for c in calls)
+        return used, len(family)
+
     @property
     def token_limit(self) -> int | None:
         """Tokens (in + out) one helper may use before it stops (#92); None: no limit."""
@@ -326,12 +378,17 @@ class Subagents:
         results and its helpers' ``reports``. False: under the limit (or none is set)."""
         if self._tokens is None or helper.chat_id is None:
             return False
-        calls = await self.service.store.brain_calls(helper.chat_id)
-        used = sum(c.input_tokens + c.output_tokens for c in calls)
+        used, members = await self._family_used(helper)
         if used <= self._tokens:
             return False
         log.info("child.token_limit", extra={"helper": helper.id, "tokens": used})
-        why = f"it reached its token limit ({used:,} of {self._tokens:,} tokens)"
+        if members == 1:
+            why = f"it reached its token limit ({used:,} of {self._tokens:,} tokens)"
+        else:
+            why = (
+                f"its work and its helpers' reached their shared token limit ({used:,} of "
+                f"{self._tokens:,} tokens)"
+            )
         found = await self._found_so_far(helper.chat_id, reports)
         await self._stop(helper, "limit", why=why, found=found)
         return True
@@ -735,8 +792,9 @@ def helper_note(helper: Helper) -> str:
     )
     if helper.depth < MAX_DEPTH:
         return (
-            f"{note} You may hand parts of this work to helpers of your own with delegate; "
-            "their reports come back here, and they cannot hand work on."
+            f"{note} You may hand parts of this work to up to {MAX_HANDOFFS} helpers of your "
+            "own with delegate; they share your token limit, their reports come back here, and "
+            "they cannot hand work on."
         )
     return f"{note} You cannot hand work to other helpers: do it all yourself."
 

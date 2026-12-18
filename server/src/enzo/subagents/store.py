@@ -146,6 +146,10 @@ class HelperStore:
         """The helpers this one handed work to that are still at work."""
         return await self._where(HelperRow.coordinator_id == helper_id, HelperRow.status.in_(OPEN))
 
+    async def children(self, helper_id: int) -> list[Helper]:
+        """Every helper this one handed work to, at work or closed."""
+        return await self._where(HelperRow.coordinator_id == helper_id)
+
     async def open_for(self, parent_id: uuid.UUID) -> list[Helper]:
         """Helpers this chat handed work to that are still at work."""
         return await self._where(HelperRow.parent_id == parent_id, HelperRow.status.in_(OPEN))
