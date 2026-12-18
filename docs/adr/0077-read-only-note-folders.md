@@ -8,7 +8,7 @@ The existing local search index ranks chunks by meaning and by words. A note can
 
 Only Markdown and plain text up to 256 KB per file are scanned. Text can use UTF-8 or BOM-marked UTF-16. Hidden paths, credential filenames, links, protected folders and Enzo's own storage are excluded. The reader checks file stamps, hashes changed content, and verifies the live file again before returning a result. Removing a grant deletes its indexed copies and leaves the original files and prior chat history in place. The grant provides read-only search access.
 
-Enzo backups and deploy archives omit note folder grants, cached note text and the derived search index. Add any note folders again after a restore or move. Chat history can still contain excerpts already used in an answer.
+Enzo backups and deploy archives omit note folder grants, cached note text and the derived search index. Add any note folders again after a restore or move: `enzo backup` and `enzo restore` say how many were left out (a count in the manifest, never the folders). Chat history can still contain excerpts already used in an answer.
 
 ## Verify
 
