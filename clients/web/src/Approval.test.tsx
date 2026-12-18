@@ -1,7 +1,7 @@
 import type { PendingApproval } from "@enzo/chat";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApprovalCard, editedAsk, emailDraft } from "./Approval.tsx";
+import { ApprovalCard, editedAsk, emailDraft, siteName } from "./Approval.tsx";
 
 afterEach(cleanup);
 
@@ -98,5 +98,61 @@ describe("an email waiting for a yes", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
+  });
+});
+
+describe("a one-time sign-in card (Hark gap 2)", () => {
+  const card: PendingApproval = {
+    id: "a7",
+    tool: "browser_ask_sign_in",
+    arguments: { site: "https://www.example.com", seen: "e4" },
+    summary: "Sign in to example.com",
+    detail: null,
+    privacy: [],
+    session: null,
+    alwaysAsks: "signs in",
+    login: { site: "https://www.example.com", usernameHint: "atie@example.com" },
+  };
+
+  it("names the site, fills in the username hint and waits for a password", () => {
+    render(<ApprovalCard approval={card} onDecide={() => {}} />);
+    expect(screen.getByRole("heading").textContent).toBe("Sign in to example.com");
+    expect((screen.getByLabelText("Username or email") as HTMLInputElement).value).toBe(
+      "atie@example.com",
+    );
+    const password = screen.getByLabelText("Password") as HTMLInputElement;
+    expect(password.type).toBe("password");
+    expect((screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    // No "for this session": each sign-in asks.
+    expect(screen.queryByRole("button", { name: "Allow for this session" })).toBeNull();
+  });
+
+  it("sends what was typed with the yes, then clears the password", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard approval={card} onDecide={onDecide} />);
+    const password = screen.getByLabelText("Password") as HTMLInputElement;
+    fireEvent.change(password, { target: { value: "hunter2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(onDecide).toHaveBeenCalledWith(true, false, {
+      username: "atie@example.com",
+      password: "hunter2",
+    });
+    expect(password.value).toBe("");
+  });
+
+  it("Deny says no without sending anything typed", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard approval={card} onDecide={onDecide} />);
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "hunter2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(onDecide).toHaveBeenCalledWith(false);
+  });
+
+  it("reads the site as people do", () => {
+    expect(siteName("https://www.example.com")).toBe("example.com");
+    expect(siteName("https://app.example.com:8443")).toBe("app.example.com:8443");
+    expect(siteName(null)).toBe("this site");
   });
 });

@@ -47,6 +47,7 @@ from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, state_dir
+from enzo.store.reach import DatabaseUnreachableError
 from enzo.updates import INSTALL, installed_version
 
 if TYPE_CHECKING:
@@ -301,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         DeployError,
         SshError,
         TunnelError,
+        DatabaseUnreachableError,
     ) as exc:
         print(f"{BAD} {exc}", file=sys.stderr)
         return 1
@@ -882,6 +884,8 @@ def ask_once(
         print(f"Open chat {asked.chat_id} in Enzo to decide.", file=sys.stderr)
     elif asked.status != "done":
         print(f"{BAD} {asked.reply}", file=sys.stderr)
+        if asked.status == "not_connected":  # the reply's /login works only inside the app
+            print("From this shell, connect a model account with: enzo setup", file=sys.stderr)
     else:  # apart from the reply, so a pipe gets only the reply (ADR 0079, 0080)
         for line in ask.source_lines(asked.sources):
             print(line, file=sys.stderr)
@@ -1045,8 +1049,8 @@ def _check_database() -> tuple[str, str]:
     build (the wheel's own can crash Postgres on another processor; ADR 0016)."""
     from enzo import bundled_vector  # noqa: PLC0415
 
-    if os.environ.get("ENZO_DATABASE_URL"):
-        return OK, "Database: your own Postgres (ENZO_DATABASE_URL), with its own pgvector"
+    if url := os.environ.get("ENZO_DATABASE_URL"):
+        return _check_own_database(url)
     try:
         status = bundled_vector.inspect(bundled_vector.bundled())
     except bundled_vector.PgvectorError as exc:
@@ -1062,8 +1066,21 @@ def _check_database() -> tuple[str, str]:
     return BAD, f"{where} · pgvector off: {status.detail}"
 
 
+def _check_own_database(url: str) -> tuple[str, str]:
+    """The user's own Postgres: connect once and look for pgvector (changes nothing)."""
+    import asyncio  # noqa: PLC0415
+
+    from enzo.store import reach  # noqa: PLC0415
+
+    usable, words = asyncio.run(reach.check(url))
+    if not usable:
+        return BAD, f"Database: {words}"
+    return OK, f"Database: your own Postgres (ENZO_DATABASE_URL), {words}"
+
+
 def _check_search() -> tuple[str, str]:
     """Search by meaning (ADR 0030): the local model, and whether it can run here."""
+    from enzo.semantic.embedder import no_runtime_telemetry  # noqa: PLC0415
     from enzo.semantic.model import MINILM, installed  # noqa: PLC0415
 
     if Settings().embeddings == "off":
@@ -1077,6 +1094,7 @@ def _check_search() -> tuple[str, str]:
             "under Rosetta on this Apple Silicon Mac; Enzo finds things by their words. Fix: run "
             "`enzo update` (it moves Enzo to a native Apple Silicon Python; your data stays)"
         )
+    no_runtime_telemetry()
     try:
         import onnxruntime  # noqa: F401, PLC0415 - is there a build for this computer?
     except ImportError:

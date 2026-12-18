@@ -7,6 +7,7 @@ chats are being indexed.
 
 import asyncio
 import logging
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -58,9 +59,19 @@ class Embedder(Protocol):
         ...
 
 
+def no_runtime_telemetry() -> None:
+    """ONNX Runtime's Linux builds report usage to Microsoft (1DS); search by meaning sends nothing.
+
+    Set before the first import, because the runtime reads it when its environment starts.
+    """
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
+
 def _runtime() -> Any:  # noqa: ANN401 - onnxruntime ships no type information
+    no_runtime_telemetry()
     import onnxruntime  # noqa: PLC0415 - heavy, and only for search by meaning
 
+    onnxruntime.disable_telemetry_events()
     onnxruntime.set_default_logger_severity(3)
     return onnxruntime
 

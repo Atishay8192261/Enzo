@@ -97,3 +97,8 @@
   else, and not in the data folder (which would open `/root` and Enzo's data); one made there
   earlier is moved on the next start. Folders opened by an older Enzo stay open: close `/root`
   by hand (`chmod 700 /root`).
+- **Your own Postgres (`ENZO_DATABASE_URL`):** Enzo does not start or fix it, so when it cannot be
+  used, `enzo serve`, `ask`, `verify`, `eval`, `backup` and `restore` say why in one line (no such
+  database, user refused, nothing answering, no pgvector) with the fix, never the password, and not
+  a driver's traceback (`enzo.store.reach`). `enzo doctor` connects once to check it, and accepts a
+  database without pgvector when its role or database says `enzo.pgvector = 'off'`.
