@@ -165,7 +165,7 @@ export function PersonaPanel({
           {persona.words.problem && <p role="alert">Not used: {persona.words.problem}.</p>}
           <textarea
             aria-label="Your own words"
-            className="playbook-edit"
+            className="playbook-edit prose"
             value={words}
             maxLength={persona.words.limit}
             placeholder="e.g. Talk like a cheerful ship's cook: short sentences, the odd nautical word."

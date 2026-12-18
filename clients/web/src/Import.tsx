@@ -206,7 +206,7 @@ export function ImportMemories({ client }: { client: ImportClient }) {
           </select>
           <textarea
             aria-label="Their answer"
-            className="playbook-edit"
+            className="playbook-edit prose"
             placeholder="Paste the other assistant's answer here"
             value={paste}
             onChange={(e) => setPaste(e.target.value)}
