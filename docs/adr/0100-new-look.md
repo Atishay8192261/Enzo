@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-18, Atishay: "The scene and docs both are good"); proposed (2026-12-17), Claude, at Atishay's request ("a complete revamp of the UI, even the logo…
   keep it as simple as Hark's UI/UX and don't overcomplicate it"). Supersedes the visual parts of ADR 0074 (settings
-  layout), the theme and type presets of the Look panel, and Codex's Hark brief (`docs/research/hark/README.md`),
+  layout), the theme and type presets of the Look panel, and Codex's Hark brief (removed from the repository on 2026-12-18),
   which kept Enzo's old layout, type and colors.
 - **Design:** `docs/design/new-look.md`.
 - **Spec:** §9 (clients), §10.1 (seeing background work). No server change.
