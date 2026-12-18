@@ -489,7 +489,8 @@ def run_demo(action: str, name: str | None, *, port: int, url: str) -> int:
         from enzo.demo.door import door  # noqa: PLC0415
 
         logs.configure(file=log_file(), stream=sys.stderr)
-        uvicorn.run(door(root), host="127.0.0.1", port=port, log_config=None)
+        # No access log: an invite link's path is the visitor's key.
+        uvicorn.run(door(root), host="127.0.0.1", port=port, log_config=None, access_log=False)
         return 0
     if action == "list":
         for invite in invites.load(root).values():

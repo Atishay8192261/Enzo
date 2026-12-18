@@ -58,9 +58,10 @@ first time she opens it (a few seconds) and keeps her chats until you revoke the
 
 ## What a visitor can and can't do
 
-- Can: chat, memory, files and documents in her own Enzo folder, reminders and schedules, web search and reading.
+- Can: chat, memory, files and documents in their own Enzo folder, reminders and schedules, web search and reading.
 - Can't: connect accounts (Google, GitHub, other model accounts), add connectors, drive a browser or the desktop, run
   commands or code projects, make images or video. These answer "Not available in the demo" with the install link.
+  A watch also never reads a page on the machine or its network (the cloud's metadata address included).
 
 ## Check it
 
