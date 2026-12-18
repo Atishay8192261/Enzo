@@ -196,6 +196,18 @@ describe("Accounts", () => {
     expect(reads).toBe(3);
   });
 
+  it("says what a check found next to the account checked, not off-screen at the top", async () => {
+    const client = fake({}, [row("anthropic", true), row("xai", false), row("github", true)]);
+    render(<Accounts client={client} />);
+    const github = (await screen.findByText("GitHub")).closest("li");
+    if (!github) throw new Error("no GitHub row");
+    fireEvent.click(within(github).getByRole("button", { name: "Check" }));
+    expect((await within(github).findByRole("status")).textContent).toBe(
+      "GitHub: the connection works.",
+    );
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
   it("checks and disconnects a connected account", async () => {
     const checkConnection = vi.fn(async () => ({
       ok: false,
