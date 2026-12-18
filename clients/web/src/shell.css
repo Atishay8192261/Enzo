@@ -700,6 +700,21 @@ button.row .icon:last-child {
   flex: 1;
   min-width: 0;
 }
+/* What Enzo spent this week, under the version: it opens Spending (ADR 0110). */
+.settings-spent {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-spent:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
 .settings-search {
   display: flex;
   align-items: center;

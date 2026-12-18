@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from "react";
+import { localZone, type SpendingClient, spendWords } from "@enzo/chat";
+import { type ReactNode, useEffect, useState } from "react";
 import { Icon, type IconName } from "./Shell.tsx";
 
 /** The rows of Settings, in groups, in the order the first page shows them. */
@@ -94,6 +95,7 @@ export function Settings({
   version,
   update,
   content,
+  spending,
 }: {
   section: SettingsSection | null;
   onSection: (section: SettingsSection | null) => void;
@@ -103,6 +105,8 @@ export function Settings({
   update: ReactNode;
   /** The parts of one section, each shown in its own glass group. */
   content: (section: SettingsSection) => ReactNode[];
+  /** With it, the header says what Enzo spent this week and opens Spending (ADR 0110). */
+  spending?: SpendingClient;
 }) {
   if (section) {
     return (
@@ -127,18 +131,48 @@ export function Settings({
       </div>
     );
   }
-  return <SettingsHome onSection={onSection} version={version} update={update} />;
+  return (
+    <SettingsHome onSection={onSection} version={version} update={update} spending={spending} />
+  );
+}
+
+/**
+ * What Enzo spent in the last 7 days, read each time the first page opens: Hark keeps usage in
+ * the avatar menu, so the cost is one glance away, not three taps (ADR 0110). Null until read,
+ * and when it can't be (the Spending page says why).
+ */
+export function useWeekSpend(client?: SpendingClient): string | null {
+  const [words, setWords] = useState<string | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    client.spending(localZone() ?? "UTC").then(
+      (r) =>
+        live &&
+        setWords(
+          r.week.calls === 0 ? "Nothing spent this week" : `This week: ${spendWords(r.week)}`,
+        ),
+      () => live && setWords(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  return words;
 }
 
 function SettingsHome({
   onSection,
   version,
   update,
+  spending,
 }: {
   onSection: (section: SettingsSection) => void;
   version: string | null;
   update: ReactNode;
+  spending?: SpendingClient | undefined;
 }) {
+  const spent = useWeekSpend(spending);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const found = searchSettings(query);
@@ -167,6 +201,16 @@ function SettingsHome({
         <div className="settings-who">
           <h2 className="settings-title">Settings</h2>
           <p className="caption">{version ? `Enzo ${version}` : "Enzo"}</p>
+          {spent && (
+            <button
+              type="button"
+              className="caption settings-spent"
+              aria-label={`${spent}. Open Spending`}
+              onClick={() => onSection("Spending")}
+            >
+              {spent}
+            </button>
+          )}
         </div>
         {!searching && (
           <button

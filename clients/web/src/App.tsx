@@ -1143,6 +1143,7 @@ export function App({
             version={update.found?.current ?? null}
             update={<UpdateCard update={update} />}
             content={sectionParts}
+            spending={client}
           />
         </SidePanel>
       )}
