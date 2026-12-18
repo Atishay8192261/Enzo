@@ -11,6 +11,7 @@ import {
 } from "@enzo/chat";
 import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { BrandMark } from "./BrandMark.tsx";
 
 interface Notice {
   text: string;
@@ -39,6 +40,10 @@ const NAMES: Record<string, string> = {
 
 /** A provider as people know it: "xAI", not "xai". */
 const named = (provider: string) => NAMES[provider] ?? provider;
+
+/** How a connected account signs in, for the "Connected" pill's tooltip: "Google sign-in, ada@…". */
+const connectedHow = (c: ProviderConnection) =>
+  [methodName(c.method), c.label].filter(Boolean).join(", ");
 
 /** The gateway's message puts a link on its last line: show it as a link. */
 function withLink(text: string, label: string): Notice {
@@ -256,8 +261,7 @@ export function Accounts({
     <section className="accounts" aria-label="Accounts">
       <h2>Your accounts</h2>
       <p className="muted">
-        Enzo runs on your own model accounts: sign in with ChatGPT, or paste an API key. Keys are
-        checked, then kept in your computer's vault.
+        Sign in with ChatGPT, or paste an API key. Keys stay in your computer's vault.
       </p>
       {!inCard && noticeLine}
       {unread && <p role="alert">Couldn't load your accounts: {unread}</p>}
@@ -268,8 +272,11 @@ export function Accounts({
           {rows.map((c) => (
             <li key={c.provider} className={c.connected ? "account on" : "account"}>
               <div className="account-head">
+                <BrandMark name={c.provider} label={named(c.provider)} />
                 <strong>{named(c.provider)}</strong>
-                <span className="pill">{c.connected ? "Connected" : "Not connected"}</span>
+                <span className="pill state" title={c.connected ? connectedHow(c) : undefined}>
+                  {c.connected ? "Connected" : "Not connected"}
+                </span>
               </div>
               <small>{c.models.length > 0 ? c.models.join(", ") : c.purpose}</small>
               {c.methods.includes("github") && c.method !== "github" && (
@@ -284,10 +291,6 @@ export function Accounts({
               )}
               {c.connected ? (
                 <span className="account-state">
-                  {" "}
-                  Connected ({methodName(c.method)}
-                  {c.label ? `, ${c.label}` : ""}
-                  {c.connected_at ? `, since ${c.connected_at.slice(0, 10)}` : ""}){" "}
                   <button
                     type="button"
                     disabled={busy !== null}

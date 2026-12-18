@@ -15,6 +15,7 @@ import type {
   ProviderConnection,
 } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { BrandMark } from "./BrandMark.tsx";
 
 /** The words typed for where the server is: a URL, or a command line (split at spaces;
  * quotes keep a path with spaces in one piece). Throws when a quote is never closed. */
@@ -89,7 +90,7 @@ export function firstTab(connectors: Connector[], accounts: ProviderConnection[]
 }
 
 const STATE: Record<Connector["state"], string> = {
-  working: "✓ working",
+  working: "working",
   stopped: "stopped",
   failed: "not working",
   checking: "checking…",
@@ -233,8 +234,7 @@ export function Connectors({
     <section className="settings connectors" aria-label="Connectors">
       <h2>Connectors</h2>
       <p className="muted">
-        Connect a service in one click, or add your own MCP server. Keys stay in the vault, never in
-        a chat, and Enzo asks before anything that changes something.
+        Connect a service in one click, or add your own. Enzo asks before it changes anything.
       </p>
       {error && <p role="alert">{error}</p>}
       {done && <p role="status">{done}</p>}
@@ -267,9 +267,12 @@ export function Connectors({
         <ul className="connector-list" aria-label="Connected accounts">
           {accountRows(true).map((r) => (
             <li key={r.provider} className="popular-connector">
-              <span>
-                <strong>{r.label}</strong>{" "}
-                <span className="muted">· {connectedAccount(r.provider)?.label ?? r.what}</span>
+              <BrandMark name={r.provider} label={r.label} />
+              <span className="connector-name">
+                <strong>{r.label}</strong>
+                <span className="muted connector-sub">
+                  {connectedAccount(r.provider)?.label ?? r.what}
+                </span>
               </span>
               <button
                 type="button"
@@ -286,8 +289,10 @@ export function Connectors({
         <ul className="connector-list">
           {all.map((c) => (
             <li key={c.name} className="added-connector">
+              <BrandMark name={c.name} label={c.label} />
               <div className="added-connector-text">
-                <strong>{c.label}</strong> <span>{STATE[c.state]}</span>
+                <strong>{c.label}</strong>{" "}
+                <span className={`state-word ${c.state}`}>{STATE[c.state]}</span>
                 {c.state === "working" && (
                   <span className="muted"> · {toolsWord(c.tools.length)}</span>
                 )}
@@ -389,7 +394,8 @@ export function Connectors({
               <ul className="connector-list popular" aria-label="Accounts">
                 {accountRows(false).map((r) => (
                   <li key={r.provider} className="popular-connector">
-                    <span>
+                    <BrandMark name={r.provider} label={r.label} />
+                    <span className="connector-name">
                       <strong>{r.label}</strong> <span className="muted">· {r.what}</span>
                     </span>
                     <button
@@ -408,7 +414,8 @@ export function Connectors({
               <ul className="connector-list popular" aria-label="Popular connectors">
                 {POPULAR.filter((p) => !added(p)).map((p) => (
                   <li key={p.name} className="popular-connector">
-                    <span>
+                    <BrandMark name={p.name} label={p.label} />
+                    <span className="connector-name">
                       <strong>{p.label}</strong> <span className="muted">· {p.what}</span>
                     </span>
                     <button
