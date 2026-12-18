@@ -44,7 +44,7 @@ describe("Connections tabs (ADR 0109)", () => {
     );
     const connected = await screen.findByRole("list", { name: "Connected accounts" });
     expect(within(connected).getByText("Google")).toBeTruthy();
-    expect(within(connected).getByText("· atie@example.com")).toBeTruthy();
+    expect(within(connected).getByText("atie@example.com")).toBeTruthy();
     expect(within(connected).queryByText("GitHub")).toBeNull();
     fireEvent.click(within(connected).getByRole("button", { name: "Manage Google in Accounts" }));
     expect(onOpenAccounts).toHaveBeenCalledTimes(1);

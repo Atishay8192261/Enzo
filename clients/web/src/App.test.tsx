@@ -2343,7 +2343,7 @@ describe("Connectors (ADR 0062)", () => {
       "k-123",
       ["search_notes"],
     );
-    await within(panel).findByText("✓ working"); // Add shows it under Connected
+    await within(panel).findByText("working"); // Add shows it under Connected
     fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     expect(within(panel).getByLabelText<HTMLInputElement>("Key (optional)").value).toBe("");
   });

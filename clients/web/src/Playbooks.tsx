@@ -239,8 +239,7 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
     <section className="settings playbooks" aria-label="Playbooks">
       <h2>Playbooks</h2>
       <p className="muted">
-        The steps Enzo follows for kinds of tasks. Yours replace the built-in ones of the same name,
-        and Enzo offers to save one when you ask for the same thing again and again.
+        Steps Enzo follows for kinds of tasks. Yours replace built-in ones with the same name.
       </p>
       {done && <p role="status">{done}</p>}
       {error && <p role="alert">{error}</p>}

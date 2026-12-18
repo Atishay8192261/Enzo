@@ -1,15 +1,23 @@
-import {
-  inOrder,
-  QUIET_DAYS,
-  QUIET_KINDS,
-  type QuietClient,
-  quietWords,
-  reasonOf,
-} from "@enzo/chat";
+import { inOrder, QUIET_DAYS, QUIET_KINDS, type QuietClient, reasonOf } from "@enzo/chat";
 import type { QuietHours } from "@enzo/sdk";
 import { type FormEvent, useEffect, useState } from "react";
 
 const dayName = (day: string) => day.charAt(0).toUpperCase() + day.slice(1);
+
+/**
+ * One short line on what is set now. It names the hours only when they are on, so it never says
+ * "off" above a form that shows times (the form shows the hours you would turn on). Feed-only kinds
+ * are left out: their boxes below say it.
+ */
+export function quietLine(q: QuietHours): string {
+  const parts = [
+    q.start && q.end ? `${q.start}-${q.end}` : null,
+    q.days.length > 0 ? `on ${q.days.map(dayName).join(", ")}` : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return "Off: Enzo can notify you at any time.";
+  const waiting = q.held > 0 ? ` ${q.held} waiting for the morning.` : "";
+  return `Quiet ${parts.join(" and ")}: reports wait in the Feed, reminders still notify.${waiting}`;
+}
 
 /**
  * Quiet hours (ADR 0071) and nudge controls (ADR 0095): when Enzo's own reports make no
@@ -61,7 +69,7 @@ export function Quiet({ client }: { client: QuietClient }) {
   return (
     <section className="settings quiet" aria-label="Quiet hours">
       <h2>Quiet hours</h2>
-      {quiet && <p className="muted">{quietWords(quiet)}</p>}
+      {quiet && <p className="muted">{quietLine(quiet)}</p>}
       <form onSubmit={save} className="quiet-form">
         <label>
           From
@@ -72,7 +80,7 @@ export function Quiet({ client }: { client: QuietClient }) {
           <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} required />
         </label>
         <span className="quiet-actions">
-          <button type="submit">Save</button>
+          <button type="submit">{quiet && !quiet.start ? "Turn on" : "Save"}</button>
           {quiet && (quiet.start || quiet.days.length > 0 || quiet.feed_only.length > 0) && (
             <button
               type="button"

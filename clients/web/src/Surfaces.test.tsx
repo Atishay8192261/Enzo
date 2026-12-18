@@ -1462,7 +1462,7 @@ describe("quiet hours in the web app (ADR 0071)", () => {
       "Quiet hours need a start and an end that differ.",
     );
     fireEvent.click(within(quiet).getByRole("button", { name: "Turn off" }));
-    await within(quiet).findByText(/^No quiet hours/);
+    await within(quiet).findByText(/^Off: Enzo can notify you at any time\./);
     expect(quietOff).toHaveBeenCalled();
   });
 
