@@ -373,6 +373,7 @@ async def test_the_app_registers_the_core_tools(
         "browser_start",
         "browser_sign_in",  # a saved password, every use (ADR 0093)
         "computer_start",
+        "remove_discretion_rule",  # lifting a privacy rule always asks (ADR 0029)
         # A project folder, every change (with its diff), command and commit (ADR 0041).
         "grant_project",
         "edit_code",
