@@ -20,6 +20,12 @@ them apart is a losing game.
    folder: <exact command>". The approval covers the exact text and folder (ADR 0014): a changed
    command asks again. The command text is also checked like an outgoing message (ADR 0029), so a
    private detail in it is named on the card.
+   **Update (security review M1):** the yes also covers the files the command names
+   (`sh build.sh`, `python tool.py`, `--config=ci.toml`) as they were when the user was asked:
+   their SHA-256 is pinned before the card (a hidden `files` field, never from the brain) and
+   checked again just before the command runs. A script changed in between (by another step, a
+   helper or anything else) is not run; the brain is told to ask again. Files a program reads
+   without the command naming them (a `Makefile` for `make`) are not pinned.
 3. **Safe paths only:** it runs in the Enzo folder or a folder inside it, resolved like the file
    tools (no `..`, absolute paths, links out, or Enzo's hidden `.enzo`). That is where it starts;
    like any program the user runs, it can still reach other paths, which is why every command asks.
