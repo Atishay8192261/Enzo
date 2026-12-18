@@ -31,6 +31,8 @@ export type AgentEvent =
       session?: string | null;
       /** When `session` is null: why it always asks, in a few words ("deletes"). */
       always_asks?: string | null;
+      /** A one-time sign-in card (Hark gap 2): the site and a username hint. */
+      login?: { site: string | null; username_hint: string | null } | null;
     }
   /**
    * A step runs without a card: the user approved this kind of action for this session

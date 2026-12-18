@@ -6,6 +6,7 @@ import {
   type PendingApproval,
   sessionChoice,
   showExactly,
+  type TypedSignIn,
 } from "@enzo/chat";
 import type { SessionApproval } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
@@ -294,11 +295,13 @@ export function ApprovalCard({
   approval: PendingApproval;
   /** Its answer is on its way: the buttons wait (#139). */
   busy?: boolean;
-  /** `session`: approved for this session too (ADR 0049). */
-  onDecide: (approved: boolean, session?: boolean) => void;
+  /** `session`: approved for this session too (ADR 0049). `typed`: a one-time sign-in card's
+   * username and password (Hark gap 2). */
+  onDecide: (approved: boolean, session?: boolean, typed?: TypedSignIn) => void;
   /** An edited email, in the user's words: say no to this card and send them as a message. */
   onEdit?: (ask: string) => void;
 }) {
+  if (a.login) return <SignInCard approval={a} busy={busy} onDecide={onDecide} />;
   const draft = emailDraft(a);
   const choice = sessionChoice(a);
   // An email always asks again, so the card has no "for this session" (ADR 0049).
@@ -348,6 +351,85 @@ export function ApprovalCard({
           ? `For this session also approves ${a.session} in this chat, until Enzo restarts.`
           : `Not available for this session: this always asks (${a.alwaysAsks ?? "every time"}).`}
       </p>
+    </section>
+  );
+}
+
+/** The site a card is for, as people read it: "example.com", not "https://example.com". */
+export function siteName(site: string | null): string {
+  if (!site) return "this site";
+  try {
+    return new URL(site).host.replace(/^www\./, "");
+  } catch {
+    return site;
+  }
+}
+
+/**
+ * A one-time sign-in card (Hark gap 2): no saved login fits, so the user types one here. It goes
+ * to the gateway, which fills it once and keeps nothing; it never goes into the chat or to the
+ * model. There is no "for this session": each sign-in asks.
+ */
+function SignInCard({
+  approval: a,
+  busy,
+  onDecide,
+}: {
+  approval: PendingApproval;
+  busy: boolean;
+  onDecide: (approved: boolean, session?: boolean, typed?: TypedSignIn) => void;
+}) {
+  const id = useId();
+  const [username, setUsername] = useState(a.login?.usernameHint ?? "");
+  const [password, setPassword] = useState("");
+  const site = siteName(a.login?.site ?? null);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!password || busy) return;
+    onDecide(true, false, { username, password });
+    // Nothing typed stays on the page once it is sent.
+    setPassword("");
+  };
+  return (
+    <section className="approval sign-in-card" aria-label="Sign-in needed">
+      <h2 className="ask">
+        <span className="soft">Sign in to </span>
+        <span className="summary">{site}</span>
+      </h2>
+      <p className="muted">
+        Enzo fills this in once on {site}, then forgets it. It isn't saved, and Enzo never sees it.
+      </p>
+      <form onSubmit={submit}>
+        <label htmlFor={`${id}-user`}>Username or email</label>
+        <input
+          id={`${id}-user`}
+          autoComplete="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          disabled={busy}
+        />
+        <label htmlFor={`${id}-pass`}>Password</label>
+        <input
+          id={`${id}-pass`}
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          disabled={busy}
+        />
+        <div className="buttons">
+          <button type="submit" className="keycap" disabled={busy || !password}>
+            Sign in
+          </button>
+          <button type="button" className="keycap" disabled={busy} onClick={() => onDecide(false)}>
+            Deny
+          </button>
+        </div>
+      </form>
+      <details className="approval-detail">
+        <summary>Exact details</summary>
+        <pre>{showExactly(JSON.stringify(a.arguments, null, 2), Number.POSITIVE_INFINITY)}</pre>
+      </details>
     </section>
   );
 }

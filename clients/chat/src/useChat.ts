@@ -20,9 +20,11 @@ import {
   eventText,
   type HelpersClient,
   initialState,
+  loginOf,
   NO_USAGE,
   type PendingApproval,
   reduce,
+  type TypedSignIn,
   toItems,
   type WorkflowsClient,
 } from "./chat.ts";
@@ -128,7 +130,7 @@ async function load(
     items,
     // An approval left open when the app closed is shown again, so it can be answered (#39).
     approvals: (conversation.pending_approvals ?? []).map(
-      ({ id, tool, summary, detail, privacy, session, always_asks, ...rest }) => ({
+      ({ id, tool, summary, detail, privacy, session, always_asks, login, ...rest }) => ({
         id,
         tool,
         arguments: rest.arguments,
@@ -137,6 +139,7 @@ async function load(
         privacy: privacy ?? [],
         session: session ?? null,
         alwaysAsks: always_asks ?? null,
+        login: loginOf(login),
       }),
     ),
     running: conversation.running ?? false,
@@ -421,13 +424,16 @@ export function useChat(
   const [deciding, setDeciding] = useState<readonly string[]>([]);
   const sending = useRef(new Set<string>());
   const decide = useCallback(
-    async (approvalId: string, approved: boolean, session = false) => {
+    async (approvalId: string, approved: boolean, session = false, typed?: TypedSignIn) => {
       const id = state.conversationId;
       if (!id || sending.current.has(approvalId)) return;
       sending.current.add(approvalId);
       setDeciding([...sending.current]);
       try {
-        await client.decide(id, approvalId, approved, session);
+        // A one-time sign-in card is answered with what the user typed, never with a bare yes.
+        if (approved && typed && client.signInOnce)
+          await client.signInOnce(id, approvalId, typed.username, typed.password);
+        else await client.decide(id, approvalId, approved, session);
         dispatch({ type: "approval_decided", id: approvalId, approved, session });
         dispatch({ type: "resuming", at: Date.now() });
         await pump(() => client.resume(id), dispatch, { sending: false, chat: id });
@@ -641,7 +647,12 @@ export function useChat(
     openChat: (conversationId: string) => Promise<void>;
     send: (text: string, images?: string[]) => Promise<void>;
     resend: () => Promise<boolean>;
-    decide: (id: string, approved: boolean, session?: boolean) => Promise<void>;
+    decide: (
+      id: string,
+      approved: boolean,
+      session?: boolean,
+      typed?: TypedSignIn,
+    ) => Promise<void>;
     /** Cards whose answer is on its way. */
     deciding: readonly string[];
     chooseBrain: (brain: string | null) => Promise<void>;
