@@ -61,7 +61,7 @@ class Overlay:
     """The helper process, started on the first thing to show. Called from one thread."""
 
     def __init__(self, argv: Sequence[str] | None = None, answer_s: float = ANSWER_S) -> None:
-        self._argv = list(argv or [sys.executable, "-m", "enzo.desktop.overlay"])
+        self._argv = list(argv or [sys.executable, "-P", "-m", "enzo.desktop.overlay"])
         self._answer_s = answer_s
         self._proc: subprocess.Popen[bytes] | None = None
         self._broken = False

@@ -99,6 +99,14 @@ def attach(
                 say("Starting Enzo…")
             _start(state, port, FIRST_START_TIMEOUT_S if first_start else START_TIMEOUT_S)
             started = True
+        if not started and not listener_is_mine(port):
+            # Another user's program answers there like Enzo: it must not get the token, or the
+            # keys typed into the app.
+            msg = (
+                f"What answers on port {port} is not one of your programs, so Enzo won't use it. "
+                "Close it, or choose another port with ENZO_PORT=8788."
+            )
+            raise LauncherError(msg)
         (state / "clients" / str(os.getpid())).touch()
         (state / BACKGROUND).unlink(missing_ok=True)  # in use again: it stays while an app is open
     return Gateway(url_for(port), started)
@@ -239,7 +247,8 @@ def _start(state: Path, port: int, timeout_s: float = START_TIMEOUT_S) -> None:
     startup = logs / STARTUP_LOG
     with startup.open("wb") as out:
         process = subprocess.Popen(
-            [sys.executable, "-m", "enzo.cli", "serve", "--managed"],
+            # -P: nothing imported from the folder the user started Enzo in.
+            [sys.executable, "-P", "-m", "enzo.cli", "serve", "--managed"],
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,

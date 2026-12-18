@@ -198,6 +198,7 @@ def test_an_app_opening_again_keeps_it_from_stopping_itself(
     (state / launcher.BACKGROUND).touch()  # kept on for reminders after the last app closed
     monkeypatch.setattr(launcher, "health", lambda _p: {"status": "ok", "version": __version__})
     monkeypatch.setattr(launcher, "_gateway_pid", lambda _s: 4242)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _p: True)
     launcher.attach(state, 8787, say=lambda _m: None)
     assert not (state / launcher.BACKGROUND).exists()
     (state / "clients" / str(os.getpid())).unlink()  # the app closes again without releasing

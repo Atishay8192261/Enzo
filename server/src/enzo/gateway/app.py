@@ -201,7 +201,14 @@ def create_app(
         async with _running(app, cfg, accounts, on_idle):
             yield
 
-    app = FastAPI(title="Enzo Gateway", version=__version__, lifespan=lifespan)
+    # No /docs or /redoc: they load scripts from a CDN on the gateway's own address.
+    app = FastAPI(
+        title="Enzo Gateway",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
     if cfg.demo:
         # One visitor's Enzo in the hosted demo (ADR 0103): sees paths with /api stripped.
         app.add_middleware(DemoLimits)
