@@ -90,8 +90,17 @@ type Stop = Literal["rate_limited", "auth"]
 class ConnectorError(Exception):
     """A plain-language failure the brain can relay (§8.3)."""
 
-    def __init__(self, message: str, *, stop: Stop | None = None, sign_in: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        stop: Stop | None = None,
+        sign_in: bool = False,
+        outside_words: bool = False,
+    ) -> None:
         super().__init__(message)
+        #: The message carries the server's own words: fenced as outside data (§12.4).
+        self.outside_words = outside_words
         #: The server answered 401 and offers OAuth sign-in (ADR 0098).
         self.sign_in = sign_in
         #: The connector stopped over this: rate limited, or its sign-in was rejected. A watch
@@ -406,7 +415,9 @@ class McpConnector:
             if seen:
                 last = seen[-1]
                 msg = f"{self.server.label} refused the request (HTTP {last.status}): {last.text}"
-                raise ConnectorError(self._explained(msg, name, arguments), stop=stop) from exc
+                raise ConnectorError(
+                    self._explained(msg, name, arguments), stop=stop, outside_words=True
+                ) from exc
             msg = f"could not reach {self.server.label} ({type(exc).__name__})"
             raise ConnectorError(msg, stop=stop) from exc
         finally:
@@ -424,7 +435,9 @@ class McpConnector:
         if result.is_error:
             stop = self._notice_failure(text, seen)
             msg = f"{self.server.label} said: {text[:500]}"
-            raise ConnectorError(self._explained(msg, name, arguments), stop=stop)
+            raise ConnectorError(
+                self._explained(msg, name, arguments), stop=stop, outside_words=True
+            )
         data = result.structured_content
         if data is not None and _same_json(text, data):
             data = None  # GitHub sends its JSON twice: once is enough for the brain (#92)

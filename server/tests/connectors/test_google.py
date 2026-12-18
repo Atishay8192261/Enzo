@@ -469,8 +469,9 @@ async def test_a_rate_limit_stops_only_that_service_and_nothing_is_retried(tmp_p
     assert gmail is not None
     gmail._clock = clock
     fake.mode["gmail"] = "rate_limited"
-    with pytest.raises(ConnectorError, match=r"refused the request \(HTTP 429\)"):
+    with pytest.raises(ConnectorError, match=r"refused the request \(HTTP 429\)") as said:
         await gmail.call("search_threads", {})
+    assert said.value.outside_words  # Google's own words: fenced for the brain
     fake.mode["gmail"] = "ok"
     before = len(fake.requests)
     with pytest.raises(ConnectorStoppedError, match=r"paused for 15 minutes\. Nothing was retried"):
