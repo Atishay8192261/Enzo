@@ -715,7 +715,7 @@ export interface ApprovalCard {
   session?: string | null;
   /** When `session` is null: why it always asks ("deletes"). */
   always_asks?: string | null;
-  /** A one-time sign-in card (Hark gap 2): the app asks for a username and password and sends
+  /** A one-time sign-in card (reference-app gap 2): the app asks for a username and password and sends
    * them with `signInOnce`, never into the chat. Absent or null on every other card. */
   login?: { site: string | null; username_hint: string | null } | null;
 }
@@ -1941,7 +1941,7 @@ export class GatewayClient {
     );
   }
 
-  /** Answer a one-time sign-in card (Hark gap 2): the gateway holds the details in memory for
+  /** Answer a one-time sign-in card (reference-app gap 2): the gateway holds the details in memory for
    * the approved step, which fills them once. A plain `decide` yes on such a card is refused. */
   async signInOnce(
     id: string,

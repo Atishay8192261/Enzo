@@ -519,7 +519,7 @@ describe("chat reducer", () => {
     expect(s.approvals).toEqual([]);
   });
 
-  it("reads a one-time sign-in card's site and username hint (Hark gap 2)", () => {
+  it("reads a one-time sign-in card's site and username hint (reference-app gap 2)", () => {
     const s = reduce(ready, {
       type: "event",
       event: {
