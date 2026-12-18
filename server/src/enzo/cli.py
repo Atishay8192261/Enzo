@@ -233,8 +233,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     demo_parser = commands.add_parser(
         "demo", help="run the hosted demo here: one private Enzo per invited visitor"
     )
-    demo_parser.add_argument("action", choices=["serve", "invite", "list", "revoke"])
-    demo_parser.add_argument("name", nargs="?", help="invite, revoke: the visitor's name")
+    demo_parser.add_argument("action", choices=["serve", "invite", "list", "renew", "revoke"])
+    demo_parser.add_argument("name", nargs="?", help="invite, renew, revoke: the visitor's name")
     demo_parser.add_argument(
         "--port", type=int, default=8800, help="serve: the front door's port on 127.0.0.1"
     )
@@ -495,7 +495,8 @@ def run_demo(action: str, name: str | None, *, port: int, url: str) -> int:
         return 0
     if action == "list":
         for invite in invites.load(root).values():
-            print(f"{invite.name}  {url.rstrip('/')}/i/{invite.token}")
+            ends = "expired" if invite.expired() else f"works until {invite.expires[:10]}"
+            print(f"{invite.name}  {url.rstrip('/')}/i/{invite.token}  ({ends})")
         return 0
     if not name:
         print(f"{BAD} enzo demo {action} needs the visitor's name", file=sys.stderr)
@@ -504,8 +505,14 @@ def run_demo(action: str, name: str | None, *, port: int, url: str) -> int:
         if action == "invite":
             invite = invites.create(root, name)
             print(f"{OK} Invited {name}. Their link: {url.rstrip('/')}/i/{invite.token}")
+            print(
+                f"{NOTE} It works until {invite.expires[:10]} (enzo demo renew {name} extends it)."
+            )
             if not url:
                 print(f"{NOTE} Put the demo's public address in front (or set ENZO_DEMO_URL).")
+        elif action == "renew":
+            invite = invites.renew(root, name)
+            print(f"{OK} {name}'s link works again, until {invite.expires[:10]}.")
         else:
             invites.remove(root, name)
             print(f"{OK} {name}'s invite is gone: the demo stops their Enzo and deletes its data.")
