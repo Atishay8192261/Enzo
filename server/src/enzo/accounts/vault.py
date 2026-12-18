@@ -139,6 +139,16 @@ class EncryptedFileVault:
         _learn(value)
         return value
 
+    def unreadable(self) -> list[str]:
+        """The saved entries this key cannot open: a different key, or a modified file."""
+        bad = []
+        for name in self._read():
+            try:
+                self.get(name)
+            except VaultCorruptError:
+                bad.append(name)
+        return bad
+
     def set(self, name: str, value: str) -> None:
         _learn(value)
         nonce = secrets.token_bytes(12)

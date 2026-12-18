@@ -1103,6 +1103,14 @@ def _check_vault() -> tuple[str, str]:
         return BAD, f"Credential vault: {exc}"
     if not isinstance(vault, EncryptedFileVault):
         return OK, "Credential vault: system keychain"
+    if bad := vault.unreadable():
+        # Every account in it would fail: a new or lost key, not something to wait out.
+        given = "ENZO_VAULT_KEY" if key else "vault.key"
+        return BAD, (
+            f"Credential vault: this key can't open {len(bad)} saved "
+            f"credential{'s' * (len(bad) > 1)} ({', '.join(bad)}). Use the {given} they "
+            "were saved with, or connect those accounts again."
+        )
     if key is None:
         # The key is the file vault.key beside the vault: fine, but weaker than a keychain.
         return OK, "Credential vault: encrypted file, key in vault.key (less safe than a keychain)"
