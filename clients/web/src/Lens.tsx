@@ -20,7 +20,7 @@ export interface Lens {
 }
 
 /**
- * The page Enzo's browser step is on, looked at every 2 seconds while `on`. A busy step or a
+ * The page Enzo's browser step is on, looked at every 2 seconds while `on` and the tab is shown. A busy step or a
  * 429 keeps the last picture; no browser task (null) hides it. Each picture is an object URL,
  * and the one it replaces is revoked.
  */
@@ -39,19 +39,31 @@ export function useLens(client: LensClient, chat: string, on: boolean): Lens {
     const preview = client.browserPreview?.bind(client);
     if (!on || !chat || !preview) return;
     let live = true;
+    let busy = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
+      // A hidden tab asks for nothing; coming back looks at once (below).
+      if (document.hidden) return;
+      busy = true;
       try {
         const blob = await preview(chat);
         if (live) show(blob ? URL.createObjectURL(blob) : null);
       } catch {
         // busy or too soon: the last picture stays
       }
+      busy = false;
       if (live) timer = setTimeout(() => void look(), LENS_MS);
     };
+    const back = () => {
+      if (document.hidden || busy || !live) return;
+      clearTimeout(timer);
+      void look();
+    };
+    document.addEventListener("visibilitychange", back);
     void look();
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", back);
       clearTimeout(timer);
       show(null);
       setMinimized(false);

@@ -64,6 +64,25 @@ describe("the browser lens", () => {
     expect(preview).toHaveBeenCalledTimes(2);
   });
 
+  it("asks nothing while the tab is hidden, and looks at once when it is shown again", async () => {
+    const preview = vi.fn(async () => png());
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    render(<Harness preview={preview} />);
+    await tick(0);
+    expect(preview).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await tick(LENS_MS * 5);
+    expect(preview).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await tick(0);
+    expect(preview).toHaveBeenCalledTimes(2);
+    await tick(LENS_MS);
+    expect(preview).toHaveBeenCalledTimes(3);
+    hidden.mockRestore();
+  });
+
   it("stops when the chat changes or the component unmounts", async () => {
     const preview = vi.fn(async () => png());
     const { rerender, unmount } = render(<Harness preview={preview} />);
