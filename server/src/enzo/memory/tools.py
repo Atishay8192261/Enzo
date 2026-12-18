@@ -72,6 +72,8 @@ class Remembered(BaseModel):
     id: int
     text: str
     replaced: int | None
+    #: The first sensitive memory only (ADR 0089): what to tell the user. Left out otherwise.
+    notice: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ForgetParams(_Params):
@@ -173,7 +175,8 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             )
         except MemoryRefusedError as exc:
             raise ValueError(str(exc)) from None
-        return Remembered(id=fact.id, text=fact.text, replaced=p.replaces)
+        notice = memory.sensitive_notice(p.topic)
+        return Remembered(id=fact.id, text=fact.text, replaced=p.replaces, notice=notice)
 
     @tool(
         name="forget",

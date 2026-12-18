@@ -179,6 +179,10 @@ class Memory:
         (fact,) = await self._facts(MemoryRow.id == saved)
         return fact
 
+    def sensitive_notice(self, topic: Topic | None) -> str | None:
+        """After a memory about ``topic`` was kept: what to tell the user, the first time only."""
+        return None if self._keep_out is None else self._keep_out.first_notice(topic)
+
     async def forget(self, memory_id: int) -> Fact:
         """Delete a current memory and every version before it."""
         async with self._lock:
