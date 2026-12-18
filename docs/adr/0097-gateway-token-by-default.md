@@ -55,6 +55,11 @@ always-on machine's SSH forward.
    - A session ends after 30 days without use. A use past half its life starts it again and sends the cookie again.
      At most 20 browsers are signed in at once; the one that would end first goes.
    - `POST /auth/sign-out` ends this browser's session. `DELETE /auth/web-sessions` (with the token) ends them all.
+   - `GET /auth/web-sessions` lists the signed-in browsers: a random id, the browser and system from a short fixed list
+     (never the raw user agent), when it started and when it was last seen (written at most every 10 minutes), and
+     which one is asking. No address is kept. `DELETE /auth/web-sessions/{id}` ends one; ending this browser's own
+     signs it out. `DELETE /auth/web-sessions?keep_this=true` ends every browser but this one. Files written before
+     the list (only end times) still load: those browsers show as unknown.
    - `authorized()` accepts the bearer token or a live session. The token sent as a cookie no longer opens anything,
      so a browser signed in by an older Enzo shows "Open Enzo from your terminal: `enzo web`" once.
    - Still true: a program on another local port can get the session cookie if the browser visits it. The session

@@ -11,8 +11,10 @@ from enzo.gateway.web_sign_in import (
     COOKIE,
     MOST_SESSIONS,
     OLD_COOKIE,
+    SEEN_SAVE_S,
     SESSION_S,
     WebSessions,
+    device,
     web_sign_in_routes,
 )
 from tests.fakes import fake_key
@@ -150,3 +152,112 @@ def test_the_oldest_session_goes_when_too_many_browsers_sign_in() -> None:
         rest.append(sessions.start())
     assert sessions.check(first) == "no"
     assert all(sessions.check(s) == "yes" for s in rest)
+
+
+MAC_CHROME = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+IPHONE_SAFARI = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+)
+
+
+def test_a_browser_is_named_from_a_short_list_never_its_raw_user_agent() -> None:
+    assert device(MAC_CHROME) == ("Chrome", "macOS")
+    assert device(IPHONE_SAFARI) == ("Safari", "iOS")
+    edge = "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36 Edg/131.0"
+    assert device(edge) == ("Edge", "Windows")
+    assert device("<script>") == device(None) == ("Unknown browser", "Unknown system")
+
+
+async def test_the_signed_in_browsers_are_listed_with_this_one_marked() -> None:
+    now = [1_000.0]
+    sessions = WebSessions(TOKEN, clock=lambda: now[0])
+    phone = sessions.start(IPHONE_SAFARI)
+    now[0] = 2_000.0
+    laptop = sessions.start(MAC_CHROME)
+    now[0] = 3_000.0
+    assert sessions.check(phone) == "yes"
+    async with app_at(now, sessions) as c:
+        assert (await c.get("/auth/web-sessions")).status_code == 401
+        listed = (
+            await c.get("/auth/web-sessions", headers={**BEARER, "Cookie": f"{COOKIE}={laptop}"})
+        ).json()
+    assert [(x["browser"], x["os"], x["this_browser"]) for x in listed] == [
+        ("Chrome", "macOS", True),
+        ("Safari", "iOS", False),
+    ]
+    assert listed[1]["started_at"].startswith("1970-01-01T00:16:40")
+    assert listed[1]["last_seen_at"].startswith("1970-01-01T00:50:00")
+    text = str(listed)
+    assert phone not in text  # an id never is, or leads to, a secret
+    assert laptop not in text
+    assert "Mozilla" not in text
+
+
+async def test_one_browser_can_be_ended_by_its_id() -> None:
+    sessions = WebSessions(TOKEN, clock=lambda: 0.0)
+    mine, lost = sessions.start(MAC_CHROME), sessions.start(IPHONE_SAFARI)
+    me = {**BEARER, "Cookie": f"{COOKIE}={mine}"}
+    async with app_at([0.0], sessions) as c:
+        listed = (await c.get("/auth/web-sessions", headers=me)).json()
+        lost_id = next(x["id"] for x in listed if not x["this_browser"])
+        mine_id = next(x["id"] for x in listed if x["this_browser"])
+        assert (await c.delete(f"/auth/web-sessions/{lost_id}")).status_code == 401
+        reply = await c.delete(f"/auth/web-sessions/{lost_id}", headers=me)
+        assert reply.status_code == 204
+        assert "set-cookie" not in reply.headers  # this browser stays signed in
+        assert (await c.delete(f"/auth/web-sessions/{lost_id}", headers=me)).status_code == 404
+        assert sessions.check(lost) == "no"
+        assert sessions.check(mine) == "yes"
+        own = await c.delete(f"/auth/web-sessions/{mine_id}", headers=me)
+        assert own.status_code == 204
+        assert "max-age=0" in _cookie(own, COOKIE).lower()  # ending this one signs it out
+    assert sessions.check(mine) == "no"
+
+
+async def test_every_other_browser_can_be_ended_keeping_this_one() -> None:
+    sessions = WebSessions(TOKEN, clock=lambda: 0.0)
+    mine = sessions.start(MAC_CHROME)
+    others = [sessions.start(IPHONE_SAFARI) for _ in range(3)]
+    async with app_at([0.0], sessions) as c:
+        reply = await c.delete(
+            "/auth/web-sessions",
+            params={"keep_this": "true"},
+            headers={**BEARER, "Cookie": f"{COOKIE}={mine}"},
+        )
+        assert reply.json() == {"ended": 3}
+    assert sessions.check(mine) == "yes"
+    assert all(sessions.check(s) == "no" for s in others)
+
+
+def test_last_seen_is_saved_now_and_then_not_on_every_request(tmp_path: Path) -> None:
+    path = tmp_path / "web-sessions.json"
+    now = [0.0]
+    sessions = WebSessions(TOKEN, path, clock=lambda: now[0])
+    secret = sessions.start(MAC_CHROME)
+    now[0] = 60.0
+    sessions.check(secret)
+    before = path.read_text(encoding="utf-8")
+    assert '"seen": 0.0' in before  # a minute later: not written again
+    now[0] = SEEN_SAVE_S + 1
+    sessions.check(secret)
+    after = WebSessions(TOKEN, path, clock=lambda: now[0]).listed(secret)
+    assert after[0].last_seen_at.timestamp() == SEEN_SAVE_S + 1
+    assert after[0].browser == "Chrome"
+
+
+def test_a_sessions_file_from_before_the_list_still_signs_in(tmp_path: Path) -> None:
+    """Older versions kept only each session's end time: their browsers stay signed in."""
+    path = tmp_path / "web-sessions.json"
+    old = WebSessions(TOKEN, None, clock=lambda: 0.0)
+    secret = old.start()
+    digest = old._digest(secret)
+    path.write_text(f'{{"{digest}": {SESSION_S}}}', encoding="utf-8")
+    sessions = WebSessions(TOKEN, path, clock=lambda: 1.0)
+    assert sessions.check(secret) == "yes"
+    (listed,) = sessions.listed(secret)
+    assert listed.this_browser
+    assert listed.browser == "Unknown browser"
