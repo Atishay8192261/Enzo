@@ -831,7 +831,8 @@ async def test_a_tool_turned_off_is_never_offered_and_stays_off_after_a_check(
         on = await c.put("/connectors/notes/tools/add_note", json={"on": True})
         assert all(x["on"] for x in on.json()["tools"])
         assert "notes_add_note" in {x.name for x in custom._registry.all()}
-        assert json.loads(custom.servers.path.read_text())[0]["off"] == []
+        # Nothing off: the field is left out, so an older Enzo still reads the file.
+        assert "off" not in json.loads(custom.servers.path.read_text())[0]
 
 
 async def test_turning_a_tool_off_says_plainly_what_is_wrong(store: Store, tmp_path: Path) -> None:
@@ -848,7 +849,30 @@ async def test_turning_a_tool_off_says_plainly_what_is_wrong(store: Store, tmp_p
         down = await c.put("/connectors/notes/tools/add_note", json={"on": False})
         assert down.status_code == 422
         assert "check it first" in down.json()["detail"]
-    assert json.loads(custom.servers.path.read_text())[0]["off"] == []
+    assert "off" not in json.loads(custom.servers.path.read_text())[0]
+
+
+async def test_turning_a_tool_back_on_is_refused_plainly_when_its_name_was_taken(
+    store: Store, tmp_path: Path
+) -> None:
+    """While a tool is off its name is free; if another group took it, turning it on is a 422
+    and nothing changes: the file still has it off, the other tool stays, nothing breaks later."""
+    registry = ToolRegistry([])
+    custom = connectors(tmp_path, registry)
+    async with http_notes(Notes()) as url, app_with(service(store, {}), custom) as c:
+        await custom.add(ServerSpec(name="notes", url=url), None, reads=READS)
+        await custom.set_tool("notes", "add_note", on=False)
+        registry.replace_group("other", [dataclasses.replace(t.step, name="notes_add_note")])
+        on = await c.put("/connectors/notes/tools/add_note", json={"on": True})
+        assert on.status_code == 422
+        assert "clash" in on.json()["detail"]
+        assert json.loads(custom.servers.path.read_text())[0]["off"] == ["add_note"]
+        owners = {x.name: x.group for x in registry.all()}
+        assert owners["notes_add_note"] == "other"
+        assert owners["notes_search_notes"] == "notes"  # the rest of the server is untouched
+        # Turning another one off still works: the taken name stays off.
+        off = await c.put("/connectors/notes/tools/show_env", json={"on": False})
+        assert off.status_code == 200
 
 
 async def test_a_server_added_again_starts_with_every_tool_on(tmp_path: Path) -> None:

@@ -65,6 +65,8 @@ outside Enzo's control.
    the registry, so it is neither offered nor run, and it stays off after a check or a restart (the list is read
    again each time tools are installed). The listing still shows it, marked off. A name the server does not list,
    or a server that is not connected, is refused plainly. Removing and adding again starts with every tool on.
+   Turning one back on is checked for a name clash first (another group may have taken the name while it was off):
+   a clash is refused and nothing is saved. `off` is left out of the file while empty, so an older Enzo still reads it.
 
 ## Considered
 

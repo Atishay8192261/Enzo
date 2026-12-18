@@ -141,8 +141,9 @@ class Saved(ServerSpec):
     #: This installation: removed and added again under the same name, it is another, and an
     #: approval made for the old one does not carry over ("" for servers saved before this).
     installed: str = ""
-    #: Tools the user turned off: never offered to the model, whatever the server lists.
-    off: list[str] = Field(default_factory=list)
+    #: Tools the user turned off: never offered to the model, whatever the server lists. Left
+    #: out of the file while empty, so an Enzo from before this field still reads the file.
+    off: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 _SAVED: TypeAdapter[list[Saved]] = TypeAdapter(list[Saved])

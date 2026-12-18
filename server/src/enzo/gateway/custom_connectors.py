@@ -359,6 +359,9 @@ class UserConnectors:
             msg = f"{name} has no tool called “{tool}”"
             raise CustomError(msg)
         off = set(saved.off) - {tool} if on else {*saved.off, tool}
+        # While a tool was off another group could take its name: check before saving, so a
+        # clash is a plain refusal and the file never says on what the registry can't hold.
+        self._check_tools(name, [t for t in listed if short_name(t, name) not in off])
         updated = self.servers.set_off(name, sorted(off)) or saved
         self._install(name, connector, listed)
         return self.status(updated)
