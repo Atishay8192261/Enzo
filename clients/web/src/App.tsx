@@ -76,6 +76,7 @@ import { ContextMeter } from "./ContextMeter.tsx";
 import { type ControlClient, TakeControl } from "./Control.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { Files, saveFile } from "./Files.tsx";
+import { FirstRun, SignedOut } from "./FirstRun.tsx";
 import { Fork } from "./Fork.tsx";
 import { HomeBoard, type HomeBoardClient, useCardStates } from "./HomeBoard.tsx";
 import { ImportMemories, RememberedList, SensitiveTopics } from "./Import.tsx";
@@ -263,7 +264,8 @@ export function App({
     ControlClient &
     ScheduledTasksClient &
     SignedInClient &
-    Pick<GatewayClient, "finishSetup">;
+    Pick<GatewayClient, "finishSetup"> &
+    Partial<Pick<GatewayClient, "setup" | "callMe">>;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
   const [handoff] = useState(() => {
@@ -606,6 +608,27 @@ export function App({
       gone = true;
     };
   }, [client, welcoming]);
+  // The first run (onboarding) shows until setup is finished once. An SDK without /setup never
+  // shows it. Asked again when the gateway is back, so a browser that loaded offline still gets it.
+  const [firstRun, setFirstRun] = useState(false);
+  const online = state.status !== "offline" && state.status !== "connecting";
+  useEffect(() => {
+    if (!online || !client.setup) return;
+    let gone = false;
+    client.setup().then(
+      (s) => !gone && setFirstRun(!s.done),
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client, online]);
+  /** The first run's first ask: the main chat opens and sends it, as if typed there. */
+  const askFirst = (ask: string) => {
+    setFirstRun(false);
+    go("chat");
+    sendOrQueue({ text: ask, chosen: [], documents: [], images: [] });
+  };
   /** "Not now": setup counts as finished, so neither the welcome nor Home asks again. */
   const skipGoogle = () => {
     setGoogleNext(false);
@@ -899,11 +922,7 @@ export function App({
 
   // The gateway wants a token (ADR 0097): this browser has no sign-in cookie yet. `enzo web` gives it.
   if (state.status === "offline" && state.error?.includes("HTTP 401")) {
-    return (
-      <p className="center" role="alert">
-        Open Enzo from your terminal: <code>enzo web</code>
-      </p>
-    );
+    return <SignedOut />;
   }
 
   const lastUser = state.items.findLastIndex((x) => x.role === "user");
@@ -1089,6 +1108,18 @@ export function App({
       inert={panel !== null}
     >
       <Sky look={sky} />
+      {firstRun && (
+        <FirstRun
+          client={client}
+          modelReady={modelReady}
+          onSettings={openSettings}
+          onAsk={askFirst}
+          onDone={() => {
+            setFirstRun(false);
+            go("home");
+          }}
+        />
+      )}
       <Controls
         wide={wide && !onHomePage}
         where={where}
