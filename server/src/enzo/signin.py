@@ -3,7 +3,9 @@
 A turn that ends on "connect it first: /login google" (or GitHub) leaves the user's message
 waiting. When that sign-in completes, the same message runs once more in the same chat. Nothing
 here asks a model: the hint is the sign-in command inside the error of the turn's last tool call,
-and the rest is a few comparisons. Approvals are untouched: the turn is an ordinary one.
+and the rest is a few comparisons. Approvals are untouched: the turn is an ordinary one. The
+pictures the user attached go with the words again, by id; one gone since, or no brain that can see
+now, and the words run alone.
 """
 
 import logging
@@ -17,9 +19,12 @@ from enzo.agent.loop import TurnOutcome
 from enzo.agent.service import (
     ConversationNotFoundError,
     ConversationService,
+    ImageNotFoundError,
     TurnInProgressError,
     TurnMeta,
 )
+from enzo.brain import Message, TextPart
+from enzo.brain.router import CantSeeImagesError
 from enzo.schedule.bus import Bus, Event
 
 log = logging.getLogger("enzo.signin")
@@ -32,6 +37,10 @@ NOTE = (
     "The user asked this before and could not be helped because {name} was not connected. They "
     "have signed in now: do what they asked, using the tools as needed."
 )
+#: Added to the note when the pictures they attached could not go with the words again.
+NO_PICTURES = (
+    " The pictures they attached then are no longer available: say so if the request needs them."
+)
 _NAMES = {"google": "Google", "github": "GitHub"}
 
 
@@ -41,6 +50,8 @@ class Pending:
     text: str
     provider: str
     at: datetime
+    #: The kept images the user attached to the message, by id.
+    images: tuple[str, ...] = ()
 
 
 def hint_of(outcome: TurnOutcome) -> str | None:
@@ -51,6 +62,20 @@ def hint_of(outcome: TurnOutcome) -> str | None:
     last = outcome.tool_outcomes[-1]
     found = HINT.search(last.result.content) if last.status != "ok" else None
     return found.group(1) if found else None
+
+
+def images_of(outcome: TurnOutcome, text: str) -> tuple[str, ...]:
+    """The images the user attached to the message a turn answered: the last user message with
+    those words. Context notes ride after the words, so only the first part is compared."""
+    for message in reversed(outcome.messages):
+        if message.role == "user" and _words(message) == text:
+            return tuple(dict.fromkeys(i.id for i in message.images))
+    return ()
+
+
+def _words(message: Message) -> str:
+    first = message.parts[0]
+    return first.text if isinstance(first, TextPart) else ""
 
 
 class SignInResume:
@@ -74,9 +99,12 @@ class SignInResume:
     def record(self, chat: uuid.UUID, text: str, origin: str | None, outcome: TurnOutcome) -> None:
         """A turn ended. Only the user's own turns wait for a sign-in: a resumed turn that fails
         again, or a scheduled run, never arms another."""
-        provider = hint_of(outcome) if origin == "user" and text.strip() else None
+        if origin != "user":
+            return
+        images = images_of(outcome, text)
+        provider = hint_of(outcome) if text.strip() or images else None
         if provider is not None:
-            self._pending[chat] = Pending(chat, text, provider, self._clock())
+            self._pending[chat] = Pending(chat, text, provider, self._clock(), images)
 
     async def moved_on(self, conversation_id: uuid.UUID) -> None:
         """Any newer message in the chat cancels what waited there."""
@@ -100,11 +128,27 @@ class SignInResume:
             await self._run(max(fresh, key=lambda p: p.at))
 
     async def _run(self, p: Pending) -> None:
-        meta = TurnMeta(device="sign-in", note=NOTE.format(name=_NAMES[p.provider]))
+        note = NOTE.format(name=_NAMES[p.provider])
         try:
-            events = await self._service.send(
-                p.chat, p.text, meta, origin="signin", background=True
-            )
+            try:
+                events = await self._service.send(
+                    p.chat,
+                    p.text,
+                    TurnMeta(device="sign-in", note=note),
+                    origin="signin",
+                    background=True,
+                    images=p.images,
+                )
+            except (ImageNotFoundError, CantSeeImagesError):
+                # A picture deleted since, or no brain that can see now: the words go alone.
+                log.info("signin.without_images", extra={"provider": p.provider})
+                events = await self._service.send(
+                    p.chat,
+                    p.text,
+                    TurnMeta(device="sign-in", note=note + NO_PICTURES),
+                    origin="signin",
+                    background=True,
+                )
         except (TurnInProgressError, ConversationNotFoundError):
             log.info("signin.not_resumed", extra={"provider": p.provider})
             return

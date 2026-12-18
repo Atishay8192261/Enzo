@@ -5,22 +5,29 @@ import json
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from enzo.agent.loop import TurnOutcome
 from enzo.agent.service import ConversationService
-from enzo.brain import Message, ToolCall
+from enzo.brain import Message, TextPart, ToolCall
+from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.models import ImagePart
 from enzo.brain.router import Router
 from enzo.connectors.mcp import ConnectorError
 from enzo.gateway.app import Connectors
+from enzo.images.store import ImageStore
 from enzo.schedule.bus import Bus, Event
-from enzo.signin import RESUME_WINDOW, SignInResume
+from enzo.signin import NO_PICTURES, RESUME_WINDOW, SignInResume, images_of
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry, tool
 from tests.gateway.test_api import config
+from tests.gateway.test_images import config as seeing
+from tests.images.pictures import photo
 
 START = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
 ASKED = "Check my unread mail"
@@ -63,7 +70,13 @@ class Clock:
 
 
 class Harness:
-    def __init__(self, store: Store, brain: ScriptedBrain) -> None:
+    def __init__(
+        self,
+        store: Store,
+        brain: ScriptedBrain,
+        images: ImageStore | None = None,
+        brains: BrainsConfig | None = None,
+    ) -> None:
         self.account = Account()
         account = self.account
 
@@ -94,18 +107,24 @@ class Harness:
             account.sent.append(args.value)
             return Out(value="sent")
 
-        router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
+        router = Router(
+            brains or config(), build=lambda _c: brain, available=lambda _c: True, images=images
+        )
         self.store = store
         self.brain = brain
+        self.images = images
         self.service = ConversationService(
-            store, router, ToolRegistry([gmail, github, note_text, step, send_email])
+            store,
+            router,
+            ToolRegistry([gmail, github, note_text, step, send_email]),
+            images=images,
         )
         self.bus = Recorded()
         self.clock = Clock()
         self.resume = SignInResume(self.service, self.bus, clock=self.clock)
 
-    async def say(self, chat: uuid.UUID, text: str) -> None:
-        await _drain(await self.service.send(chat, text))
+    async def say(self, chat: uuid.UUID, text: str, images: tuple[str, ...] = ()) -> None:
+        await _drain(await self.service.send(chat, text, images=images))
         await self.service.wait_idle(chat)
 
     async def chat(self) -> uuid.UUID:
@@ -118,6 +137,14 @@ class Harness:
         return [
             (origins.get(i, "user"), m.parts[0].text)  # type: ignore[union-attr]
             for i, m in enumerate(history)
+            if m.role == "user"
+        ]
+
+    async def pictures(self, chat: uuid.UUID) -> list[tuple[str, ...]]:
+        """The images each user message holds, by id."""
+        return [
+            tuple(i.id for i in m.images)
+            for m in await self.store.history(chat)
             if m.role == "user"
         ]
 
@@ -378,3 +405,104 @@ async def test_a_completed_sign_in_tells_the_resume_once_its_tools_are_in() -> N
     accounts.on = True
     await connectors._changed("google")
     assert told == ["google"]
+
+
+@pytest.fixture
+def seen(store: Store, tmp_path: Path) -> Any:
+    """A harness whose brain can see images, with an image store."""
+
+    def build(*script: Message, sees: bool = True) -> Harness:
+        return Harness(store, ScriptedBrain(script), ImageStore(tmp_path), seeing(sees=sees))
+
+    return build
+
+
+def _said(h: Harness) -> str:
+    """Everything the brain was sent in its last call, as text."""
+    return json.dumps([p.model_dump() for m in h.brain.calls[-1].messages for p in m.parts])
+
+
+async def test_the_pictures_attached_go_with_the_request_again(seen: Any) -> None:
+    h: Harness = seen(*hint_turn(), Message.assistant("A receipt from the cafe."))
+    assert h.images is not None
+    kept = h.images.keep(photo(300, 200), source="file").id
+    chat = await h.chat()
+    await h.say(chat, "Find the mail about this receipt", (kept,))
+    h.account.google = True
+
+    await h.resume.signed_in("google")
+
+    assert await h.pictures(chat) == [(kept,), (kept,)]
+    sent = h.brain.calls[-1].messages[-1]
+    assert [p.id for p in sent.parts if isinstance(p, ImagePart)] == [kept]
+    assert NO_PICTURES not in _said(h)
+
+
+async def test_a_picture_deleted_since_leaves_the_words_to_run_alone(seen: Any) -> None:
+    h: Harness = seen(*hint_turn(), Message.assistant("I can't see the receipt now."))
+    assert h.images is not None
+    kept = h.images.keep(photo(300, 200), source="file").id
+    chat = await h.chat()
+    await h.say(chat, "Find the mail about this receipt", (kept,))
+    h.images.forget(kept)
+    h.account.google = True
+
+    await h.resume.signed_in("google")
+
+    assert await h.users(chat) == [
+        ("user", "Find the mail about this receipt"),
+        ("signin", "Find the mail about this receipt"),
+    ]
+    assert (await h.pictures(chat))[-1] == ()
+    assert NO_PICTURES.strip() in _said(h)
+
+
+async def test_a_picture_sent_alone_waits_for_the_sign_in_too(seen: Any) -> None:
+    h: Harness = seen(*hint_turn(), Message.assistant("Found it."))
+    assert h.images is not None
+    kept = h.images.keep(photo(300, 200), source="file").id
+    chat = await h.chat()
+    await h.say(chat, "", (kept,))
+    h.account.google = True
+
+    await h.resume.signed_in("google")
+
+    assert [o for o, _ in await h.users(chat)] == ["user", "signin"]
+    assert await h.pictures(chat) == [(kept,), (kept,)]
+
+
+def test_the_pictures_are_read_from_the_message_the_turn_answered() -> None:
+    def image(n: int) -> ImagePart:
+        return ImagePart(id=f"img_{n:016x}", media_type="image/png", width=1, height=1)
+
+    def asked(text: str, *parts: ImagePart) -> Message:
+        return Message(role="user", parts=(TextPart(text=text), *parts, TextPart(text="ctx")))
+
+    messages = (
+        asked("same", image(1)),
+        Message.assistant("ok"),
+        asked("same", image(2), image(2), image(3)),
+        asked("other", image(4)),
+        Message.assistant("done"),
+    )
+    outcome = TurnOutcome(stop="final_answer", text="done", messages=messages, steps=1)
+    assert images_of(outcome, "same") == (f"img_{2:016x}", f"img_{3:016x}")
+    assert images_of(outcome, "missing") == ()
+
+
+async def test_no_brain_that_can_see_now_still_saves_the_words(seen: Any) -> None:
+    """The request is not lost on the error: its words are saved and the turn ends as any turn
+    in a chat with pictures and no brain that can see does."""
+    h: Harness = seen(*hint_turn())
+    assert h.images is not None
+    kept = h.images.keep(photo(300, 200), source="file").id
+    chat = await h.chat()
+    await h.say(chat, "Find the mail about this receipt", (kept,))
+    h.service.router._config = seeing(sees=False)  # the seeing model was switched off since
+    h.account.google = True
+
+    await h.resume.signed_in("google")
+
+    assert [o for o, _ in await h.users(chat)] == ["user", "signin"]
+    assert (await h.pictures(chat))[-1] == ()
+    assert not h.service.running(chat)
