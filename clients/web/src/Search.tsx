@@ -62,13 +62,14 @@ export function SearchOverlay({
   onOpenChat: (id: string) => void;
   onClose: () => void;
 }) {
-  useDismiss(onClose);
   const [q, setQ] = useState("");
   const [chats, setChats] = useState<ChatFound[]>([]);
   const [saved, setSaved] = useState<LibraryItem[]>([]);
   const [asked, setAsked] = useState("");
   const [at, setAt] = useState(0);
   const [reading, setReading] = useState<LibraryItem | null>(null);
+  // Escape steps back out of an open file first, then closes the search.
+  useDismiss(() => (reading ? setReading(null) : onClose()));
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => box.current?.focus(), []);
 

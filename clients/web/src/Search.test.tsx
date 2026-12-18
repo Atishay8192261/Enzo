@@ -35,7 +35,12 @@ function setup(over: { chats?: ChatFound[]; saved?: LibraryItem[] } = {}) {
     searchConversations: vi.fn(async () => ({ results: over.chats ?? [], by_meaning: true })),
     library: vi.fn(async () => ({ items: over.saved ?? [], folder: "~/Enzo", by_meaning: true })),
     file: vi.fn(),
-    libraryText: vi.fn(),
+    libraryText: vi.fn(async () => ({
+      item: item(1, "Bike manual"),
+      text: "Lock code is in the drawer.",
+      truncated: false,
+      pages: null,
+    })),
   } as unknown as SearchClient & {
     searchConversations: ReturnType<typeof vi.fn>;
     library: ReturnType<typeof vi.fn>;
@@ -143,6 +148,21 @@ describe("the search overlay", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Close the search" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("Escape leaves an open file first, then closes the search", async () => {
+    const { type, onClose, box } = setup({ saved: [item(1, "Bike manual")] });
+    await type("bike");
+    fireEvent.click(screen.getByRole("option", { name: /Bike manual/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByRole("heading", { name: "Bike manual" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Bike manual" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Search" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(box).toBeTruthy();
   });
 });
 

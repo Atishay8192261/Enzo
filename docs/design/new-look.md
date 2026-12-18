@@ -227,7 +227,8 @@ color or bold.
 
 ### The browser lens (live browser preview, ADR 0099)
 - While a browser step runs, a 4:3 frame (the column's width, radius 24px, a 1px glass border with a soft inner glow)
-  shows in the thread, refreshed from `GET /conversations/{id}/browser/preview` every 2 seconds. Two 32px round
+  shows in the thread, refreshed from `GET /conversations/{id}/browser/preview` every 2 seconds (not while the tab is hidden; it looks at once when the tab
+  comes back). Two 32px round
   buttons sit inside its bottom-right corner: **Minimize** and **Stop**. The running-step pill sits under it.
 - Minimized, it becomes a **46px round lens** to the left of the composer, showing the page small. When the task waits
   for the user (`card_open`, ADR 0051), the lens fills with `--attention` and shows a small white `△`. Clicking the
@@ -298,6 +299,7 @@ color or bold.
   message's side (Enzo's left, the user's right) with the match in bold, and the day and a `›` at the right.
   Clicking opens the chat at that message. If the gateway's search finds chats rather than messages, each row is a chat instead (its name and the
   matching line), until message search exists.
+- A Saved file opens in the overlay. Escape there goes back to the results; a second Escape closes the search.
 
 ### Settings (*measured*)
 - A centered column, 540px wide, over the sky. `×` at the top right of the window closes it.
