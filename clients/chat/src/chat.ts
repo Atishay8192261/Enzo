@@ -37,7 +37,7 @@ export type ChatClient = Pick<
   | "usage"
   | "conversationScheduled"
 > &
-  /** Answering a one-time sign-in card (Hark gap 2); older surfaces leave it out. */
+  /** Answering a one-time sign-in card (reference-app gap 2); older surfaces leave it out. */
   Partial<Pick<GatewayClient, "signInOnce">>;
 
 /** The user's playbooks: list, show, edit (in the app or an editor), delete (ADR 0050). */
@@ -400,7 +400,7 @@ export interface PendingApproval {
   session?: string | null;
   /** Why it asks every time, when `session` is null: "deletes", "sends something". */
   alwaysAsks?: string | null;
-  /** A one-time sign-in card (Hark gap 2): the card asks for a username and password. */
+  /** A one-time sign-in card (reference-app gap 2): the card asks for a username and password. */
   login?: { site: string | null; usernameHint: string | null } | null;
 }
 

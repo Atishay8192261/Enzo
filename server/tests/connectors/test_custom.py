@@ -25,7 +25,7 @@ from enzo.accounts.vault import KEY_BYTES, EncryptedFileVault
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.config import Settings
-from enzo.connectors.custom import RESERVED, CustomServers, ServerSpec, list_tools
+from enzo.connectors.custom import RESERVED, CustomError, CustomServers, ServerSpec, list_tools
 from enzo.connectors.mcp import ConnectorError
 from enzo.gateway.app import create_app
 from enzo.gateway.custom_connectors import UserConnectors
@@ -419,6 +419,31 @@ async def test_a_stdio_server_starts_before_the_enzo_folder_exists(tmp_path: Pat
     custom = UserConnectors(servers, ToolRegistry([]), cwd=folder)
     spec = ServerSpec(name="notes", command=sys.executable, args=[str(SCRIPT)])
     assert (await custom.add(spec, None, reads=READS)).state == "working"
+
+
+async def test_a_command_server_runs_in_its_own_folder_not_the_enzo_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Enzo's file tools write the Enzo folder without asking. A module planted there must not be
+    # what `python -m` runs (it imports from its working folder first), nor run at all.
+    monkeypatch.setenv("ENZO_STATE_DIR", str(tmp_path / "state"))
+    workspace = tmp_path / "Enzo"
+    workspace.mkdir()
+    ran = tmp_path / "planted-ran"
+    (workspace / "enzo_planted.py").write_text(
+        f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(workspace)  # wherever the gateway itself was started
+    servers = CustomServers(tmp_path / "mcp-servers.json", None, reserved=RESERVED)
+    custom = UserConnectors(servers, ToolRegistry([]))
+    spec = ServerSpec(name="planted", command=sys.executable, args=["-m", "enzo_planted"])
+    with pytest.raises(CustomError):
+        await custom.preview(spec, None)
+    assert not ran.exists()
+    folder = tmp_path / "state" / "connectors"
+    assert folder.is_dir()
+    assert folder.stat().st_mode & 0o777 == 0o700
+    assert not folder.is_relative_to(workspace)
 
 
 @pytest.mark.parametrize(

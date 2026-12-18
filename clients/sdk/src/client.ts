@@ -741,7 +741,7 @@ export interface ApprovalCard {
   session?: string | null;
   /** When `session` is null: why it always asks ("deletes"). */
   always_asks?: string | null;
-  /** A one-time sign-in card (Hark gap 2): the app asks for a username and password and sends
+  /** A one-time sign-in card (reference-app gap 2): the app asks for a username and password and sends
    * them with `signInOnce`, never into the chat. Absent or null on every other card. */
   login?: { site: string | null; username_hint: string | null } | null;
 }
@@ -1262,12 +1262,18 @@ export interface PhonePings {
   subscribe: string | null;
 }
 
+/** How a saved login signs in (gap 11): only "password" keeps a password; the others use
+ * the site's own button for that account. */
+export type LoginMethod = "password" | "google" | "microsoft" | "email_code";
+
 /** One saved login (ADR 0093): where it signs in and as whom. There is no password here, ever. */
 export interface SavedLogin {
   id: string;
   /** The site's origin: scheme, host and port, e.g. "https://example.com". */
   site: string;
   username: string;
+  /** Absent from older gateways, where every login is a password one. */
+  method?: LoginMethod;
 }
 
 /** The login vault (ADR 0093): whether it exists, whether it is unlocked, and what it holds. */
@@ -1967,7 +1973,7 @@ export class GatewayClient {
     );
   }
 
-  /** Answer a one-time sign-in card (Hark gap 2): the gateway holds the details in memory for
+  /** Answer a one-time sign-in card (reference-app gap 2): the gateway holds the details in memory for
    * the approved step, which fills them once. A plain `decide` yes on such a card is refused. */
   async signInOnce(
     id: string,
@@ -2327,8 +2333,15 @@ export class GatewayClient {
   }
 
   /** Save a login (the vault must be unlocked: 423 otherwise). */
-  loginAdd(site: string, username: string, password: string): Promise<SavedLogin> {
-    return this.#json("POST", "/logins", { site, username, password }) as Promise<SavedLogin>;
+  loginAdd(
+    site: string,
+    username: string,
+    password: string,
+    method: LoginMethod = "password",
+  ): Promise<SavedLogin> {
+    // A password login is sent as before, so an older gateway still takes it.
+    const body = method === "password" ? { site, username, password } : { site, username, method };
+    return this.#json("POST", "/logins", body) as Promise<SavedLogin>;
   }
 
   /** Forget a login; works while the vault is locked. */

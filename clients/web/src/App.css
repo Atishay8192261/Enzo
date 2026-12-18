@@ -1977,7 +1977,7 @@ button.danger,
   flex: none;
   margin-left: auto;
 }
-/* A one-time sign-in card (Hark gap 2): two fields, then Sign in or Deny. */
+/* A one-time sign-in card (gap 2): two fields, then Sign in or Deny. */
 .sign-in-card form {
   display: grid;
   gap: 6px;
@@ -1998,6 +1998,46 @@ button.danger,
 }
 .sign-in-card > .approval-detail {
   margin-top: 10px;
+}
+/* Logins: how a saved login signs in (gap 11), as one row of choices. */
+.logins .login-method {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.logins .login-method legend {
+  width: 100%;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.logins .login-method > label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--cell);
+  font-size: 13px;
+  cursor: pointer;
+}
+.logins .login-method > label.on {
+  background: var(--solid);
+  color: var(--on-solid);
+  border-color: transparent;
+}
+.logins .login-method > label:has(input:focus-visible) {
+  outline: 2px solid var(--solid);
+  outline-offset: 2px;
+}
+.settings.logins .login-method input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* A service's mark: a small tile at the start of its row (BrandMark.tsx). */

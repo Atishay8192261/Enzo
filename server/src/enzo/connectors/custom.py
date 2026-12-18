@@ -9,7 +9,8 @@ stops that server (§8.3).
 What is kept: the config (name, URL or command, where the key goes) in ``mcp-servers.json`` in
 the settings folder, never the key, which lives in the vault (ADR 0009). A stdio server runs with
 the same small environment as ``run_command`` (never ``ENZO_*`` or another provider's key), plus
-its own key if it has one, in its own process group, stopped when each use ends.
+its own key if it has one, in its own process group and its own folder (never the Enzo folder,
+which Enzo's file tools write), stopped when each use ends.
 
 Only the user adds or removes a server, from the apps: no tool does it, so a page or a document
 cannot plant one.
@@ -42,6 +43,7 @@ from enzo.connectors.mcp import (
     McpServer,
     http_transport,
 )
+from enzo.paths import private_dir, state_dir
 from enzo.redact import redact
 from enzo.tools.focus import TOOLBOXES
 from enzo.tools.registry import Tool
@@ -293,6 +295,14 @@ def child_env(spec: ServerSpec, key: str | None) -> dict[str, str]:
     return env
 
 
+def run_folder() -> Path:
+    """Where a command server runs: a private folder of its own, outside the Enzo folder. Enzo's
+    file tools write the Enzo folder without asking, and a command reads its working folder on
+    its own (``python -m`` imports a module from there first, ``npx`` runs a ``node_modules`` one
+    first), so a file planted there must never decide what a server runs."""
+    return state_dir() / "connectors"
+
+
 def client_factory(
     spec: ServerSpec, key: str | None, *, cwd: Path | None = None, auth: httpx2.Auth | None = None
 ) -> ClientFactory:
@@ -313,8 +323,8 @@ def client_factory(
     )
 
     def connect() -> Client:
-        if cwd is not None:  # a fresh install has no Enzo folder until something is saved there
-            cwd.mkdir(parents=True, exist_ok=True)
+        if cwd is not None:  # made on first use, readable by the user only
+            private_dir(cwd)
         return Client(_stdio(params), client_info=info)
 
     return connect

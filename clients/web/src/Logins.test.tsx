@@ -1,5 +1,5 @@
 import type { LoginsClient } from "@enzo/chat";
-import type { LoginVault } from "@enzo/sdk";
+import type { LoginMethod, LoginVault } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logins } from "./Logins.tsx";
@@ -25,8 +25,8 @@ function fake(start: LoginVault) {
       return set({ unlocked: true });
     }),
     loginsLock: vi.fn(async () => set({ unlocked: false })),
-    loginAdd: vi.fn(async (site: string, username: string) => {
-      const added = { id: "l2", site, username };
+    loginAdd: vi.fn(async (site: string, username: string, _p: string, method?: LoginMethod) => {
+      const added = { id: "l2", site, username, method: method ?? "password" };
       set({ logins: [...vault.logins, added] });
       return added;
     }),
@@ -73,13 +73,21 @@ describe("the Logins panel (ADR 0093)", () => {
     await screen.findByRole("button", { name: "Lock now" });
     fireEvent.change(screen.getByLabelText("Site"), { target: { value: "https://bank.example" } });
     fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "bob" } });
-    const pw = screen.getByLabelText("Password");
+    const pw = screen.getByLabelText("Password", { selector: "input[type=password]" });
     expect((pw as HTMLInputElement).type).toBe("password");
     fireEvent.change(pw, { target: { value: ADA_WORD } });
     fireEvent.click(screen.getByRole("button", { name: "Save login" }));
     await screen.findByText(/bob on https:\/\/bank.example/);
-    expect(client.loginAdd).toHaveBeenCalledWith("https://bank.example", "bob", ADA_WORD);
-    expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+    expect(client.loginAdd).toHaveBeenCalledWith(
+      "https://bank.example",
+      "bob",
+      ADA_WORD,
+      "password",
+    );
+    expect(
+      (screen.getByLabelText("Password", { selector: "input[type=password]" }) as HTMLInputElement)
+        .value,
+    ).toBe("");
     expect(document.body.innerHTML).not.toContain(ADA_WORD);
 
     fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
@@ -92,6 +100,42 @@ describe("the Logins panel (ADR 0093)", () => {
     expect(client.loginDelete).toHaveBeenCalledWith("l1");
   });
 
+  it("saves a Google, Microsoft or emailed-code login with no password (gap 11)", async () => {
+    const client = fake({ set_up: true, unlocked: true, logins: [] });
+    render(<Logins client={client} />);
+    await screen.findByRole("button", { name: "Lock now" });
+    fireEvent.click(screen.getByRole("radio", { name: "Google" }));
+    expect(screen.queryByLabelText("Password", { selector: "input[type=password]" })).toBeNull();
+    expect(screen.getByText(/Sign in with Google/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Site"), { target: { value: "https://figma.com" } });
+    fireEvent.change(screen.getByLabelText("Google account email"), {
+      target: { value: "ada@gmail.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save login" }));
+    await screen.findByText(/ada@gmail.com on https:\/\/figma.com \(Google\)/);
+    expect(client.loginAdd).toHaveBeenCalledWith(
+      "https://figma.com",
+      "ada@gmail.com",
+      "",
+      "google",
+    );
+  });
+
+  it("drops a typed password when another way to sign in is picked", async () => {
+    const client = fake({ set_up: true, unlocked: true, logins: [] });
+    render(<Logins client={client} />);
+    await screen.findByRole("button", { name: "Lock now" });
+    fireEvent.change(screen.getByLabelText("Password", { selector: "input[type=password]" }), {
+      target: { value: ADA_WORD },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Emailed code" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Password" }));
+    expect(
+      (screen.getByLabelText("Password", { selector: "input[type=password]" }) as HTMLInputElement)
+        .value,
+    ).toBe("");
+  });
+
   it("shows why the gateway refused, and the password is cleared even then", async () => {
     const client = fake({ set_up: true, unlocked: true, logins: [] });
     client.loginAdd.mockRejectedValueOnce(new Error("HTTP 423: the login vault is locked"));
@@ -99,9 +143,14 @@ describe("the Logins panel (ADR 0093)", () => {
     await screen.findByRole("button", { name: "Lock now" });
     fireEvent.change(screen.getByLabelText("Site"), { target: { value: "https://a.example" } });
     fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "ada" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: ADA_WORD } });
+    fireEvent.change(screen.getByLabelText("Password", { selector: "input[type=password]" }), {
+      target: { value: ADA_WORD },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save login" }));
     expect((await screen.findByRole("alert")).textContent).toContain("locked");
-    expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+    expect(
+      (screen.getByLabelText("Password", { selector: "input[type=password]" }) as HTMLInputElement)
+        .value,
+    ).toBe("");
   });
 });

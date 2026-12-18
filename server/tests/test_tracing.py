@@ -17,6 +17,7 @@ from enzo.brain.fake import ScriptedBrain
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
 from enzo.logs import JsonLines
+from enzo.paths import shown
 from enzo.store.repository import Store
 from tests.agent import tools as t
 from tests.pg import TABLES
@@ -192,6 +193,17 @@ def test_enzo_trace_prints_it(
     assert "No model or tool call has turn id t_000000000000" in capsys.readouterr().out
     assert cli.main(["trace", "yesterday"]) == 1
     assert "is not a turn id" in capsys.readouterr().out
+
+
+def test_a_log_that_is_not_there_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = tmp_path / "gateway.log"
+    assert cli.main(["trace", "--log", str(gone)]) == 1
+    assert capsys.readouterr().out == (
+        f"✗ There is no log file at {shown(gone)}. See where Enzo's is: enzo logs --path\n"
+    )
+    assert cli.main(["trace", "--log", str(tmp_path)]) == 1  # a folder is not a log file
 
 
 def test_nothing_to_trace_says_so(
