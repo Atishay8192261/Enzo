@@ -189,8 +189,8 @@ async def test_a_tool_that_needed_a_sign_in_is_a_connection_card_until_it_is_dis
         (setup,) = [(await home(c))["setup"]]
         assert setup["step"] is None
         assert [(x["service"], x["text"], x["settings_section"]) for x in setup["connect"]] == [
-            ("google", "Connect Google so Enzo can see your calendar.", "connections"),
-            ("github", "Connect GitHub so Enzo can work with your GitHub.", "connections"),
+            ("google", "Connect Google so Enzo can see your calendar.", "accounts"),
+            ("github", "Connect GitHub so Enzo can work with your GitHub.", "accounts"),
         ]
 
         # Dismissed: gone, and it stays gone for 30 days even when it is needed again.

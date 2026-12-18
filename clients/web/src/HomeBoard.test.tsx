@@ -175,7 +175,8 @@ describe("Home's bands (ADR 0101)", () => {
       onOpenSettings,
     });
     fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
-    expect(onOpenSettings).toHaveBeenCalledWith("Connections");
+    // Google signs in under Accounts, like every sign-in.
+    expect(onOpenSettings).toHaveBeenCalledWith("Accounts");
   });
 
   it("Needs you: keycap cards open the chat at the approval, and a web address in a new tab", async () => {

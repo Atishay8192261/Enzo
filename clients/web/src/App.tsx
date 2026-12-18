@@ -46,6 +46,7 @@ import {
 import type {
   DeliveredFile,
   FoundFile,
+  GatewayClient,
   HomeOpens,
   ImageSource,
   Playbook,
@@ -139,6 +140,15 @@ const browserMemory: ConversationMemory = {
     }
   },
 };
+
+/** First run (new look §6): three short Enzo bubbles over the sky. Shown, never saved or sent. */
+const WELCOME = [
+  "Hi, I'm Enzo.",
+  "I can search and read the web, remember what matters to you, keep your files and run things on a schedule.",
+] as const;
+const NEEDS_MODEL =
+  "First I need a model account to think with. Your ChatGPT plan works, no key needed.";
+const NEEDS_GOOGLE = "Next, sign in to Google so I can see your mail and calendar.";
 
 /** Things a personal agent can do today, to start from. Each fills the composer; a label that
  * ends in "…" leaves the ask for the user to finish (which article, which repository). */
@@ -245,7 +255,8 @@ export function App({
     PreviewClient &
     VoiceClient &
     UpdateClient &
-    LensClient;
+    LensClient &
+    Pick<GatewayClient, "finishSetup">;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
   const [handoff] = useState(() => {
@@ -560,6 +571,27 @@ export function App({
   const busy = state.status !== "ready";
   const nothingConnected = state.brains.length > 0 && !state.brains.some((b) => b.available);
   const empty = state.items.length === 0 && !state.draft && state.approvals.length === 0;
+  const modelReady = state.brains.some((b) => b.available);
+  // First run (new look §6): with a model and no Google yet, the welcome offers Google next.
+  // Read from Home's setup step, again whenever Settings closes (a sign-in may have finished).
+  const [googleNext, setGoogleNext] = useState(false);
+  const welcoming = empty && modelReady && panel !== "settings";
+  useEffect(() => {
+    if (!welcoming) return;
+    let gone = false;
+    client.home(Intl.DateTimeFormat().resolvedOptions().timeZone).then(
+      (h) => !gone && setGoogleNext(h.setup?.step === "google"),
+      () => !gone && setGoogleNext(false),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client, welcoming]);
+  /** "Not now": setup counts as finished, so neither the welcome nor Home asks again. */
+  const skipGoogle = () => {
+    setGoogleNext(false);
+    void client.finishSetup().catch(() => undefined);
+  };
 
   useEffect(() => {
     const scroller = wide ? stage.current : document.scrollingElement;
@@ -1164,18 +1196,47 @@ export function App({
 
                 {empty && state.status !== "offline" && state.status !== "connecting" && (
                   <section className="welcome" aria-label="Welcome">
-                    {nothingConnected ? (
-                      <div className="connect-card">
-                        <p>
-                          Connect a model account to start. Your ChatGPT plan works, no key needed.
-                        </p>
-                        <button
-                          type="button"
-                          className="primary"
-                          onClick={() => openSettings("Accounts")}
-                        >
-                          Connect an account
-                        </button>
+                    {nothingConnected || googleNext ? (
+                      <div className="first-run">
+                        {WELCOME.map((line) => (
+                          <Bubble key={line} side="left" text={line} onMenu={setMenu}>
+                            {line}
+                          </Bubble>
+                        ))}
+                        {nothingConnected ? (
+                          <>
+                            <Bubble side="left" text={NEEDS_MODEL} onMenu={setMenu}>
+                              {NEEDS_MODEL}
+                            </Bubble>
+                            <div className="first-run-step">
+                              <button
+                                type="button"
+                                className="pill-step needs"
+                                onClick={() => openSettings("Accounts")}
+                              >
+                                Connect a model account
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <Bubble side="left" text={NEEDS_GOOGLE} onMenu={setMenu}>
+                              {NEEDS_GOOGLE}
+                            </Bubble>
+                            <div className="first-run-step">
+                              <button
+                                type="button"
+                                className="pill-step needs"
+                                onClick={() => openSettings("Accounts")}
+                              >
+                                Sign in to Google
+                              </button>
+                              <button type="button" className="link" onClick={skipGoogle}>
+                                Not now
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     ) : (
                       <ul className="suggestions">

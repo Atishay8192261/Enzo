@@ -17,8 +17,8 @@ from enzo.home.state import load, moment, save
 
 #: service: (its name for the user, the settings section that connects it)
 SERVICES = {
-    "google": ("Google", "connections"),
-    "github": ("GitHub", "connections"),
+    "google": ("Google", "accounts"),  # both sign in under Settings → Accounts
+    "github": ("GitHub", "accounts"),
     "model": ("a model account", "accounts"),
 }
 #: A card dismissed stays gone this long.

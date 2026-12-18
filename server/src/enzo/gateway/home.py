@@ -228,6 +228,7 @@ async def _setup(request: Request, s: ConversationService, cfg: Settings) -> Set
         step = SetupOut(step="model", text="Connect a model account so Enzo can answer.")
     elif (
         accounts is not None
+        and not cfg.demo  # the hosted demo has no Google sign-in (ADR 0103)
         and not accounts.connected("google")
         and await asyncio.to_thread(finished_at, cfg.config_dir) is None
     ):
