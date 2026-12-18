@@ -423,7 +423,10 @@ class ToolRegistry:
                 if isinstance(part, TextPart) and message.role == "user":
                     if holds_fenced(part.text):
                         return "remote"
-                elif isinstance(part, ToolResult) and not part.is_error:
+                elif isinstance(part, ToolResult) and part.is_error:
+                    if holds_fenced(part.content):  # a failure in the outside's own words
+                        return "remote"
+                elif isinstance(part, ToolResult):
                     t = self._tools.get(part.name)
                     if t is not None and t.untrusted_output and t.local_output:
                         local = local or i >= start  # its own fence marks it, nothing more
@@ -593,7 +596,11 @@ class ToolRegistry:
             said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
             return self._failed(call, said, str(exc), started, began)
         except Exception as exc:  # any tool bug becomes data for the brain (§4.2)
-            return self._failed(call, "failed", f"{type(exc).__name__}: {exc}", started, began)
+            # An error that quotes the outside (a server's own error text) is fenced like a
+            # result, and marks the chat as having read outside content (ADR 0104).
+            outside = getattr(exc, "outside_words", False) is True
+            message = f"{type(exc).__name__}: {exc}"
+            return self._failed(call, "failed", message, started, began, outside=outside)
         if not isinstance(value, t.returns):
             got = type(value).__name__
             msg = f"{call.name} returned {got}, expected {t.returns.__name__}"
@@ -644,8 +651,12 @@ class ToolRegistry:
         message: str,
         started: float,
         began: datetime | None = None,
+        *,
+        outside: bool = False,
     ) -> ToolOutcome:
         content = ToolError(error=kind, message=message).model_dump_json()
+        if outside:
+            content = fence(content, source=call.name)
         result = ToolResult(call_id=call.id, name=call.name, content=content, is_error=True)
         return ToolOutcome(
             call=call,
