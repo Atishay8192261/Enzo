@@ -54,20 +54,23 @@ export function ProjectsPage({
   return (
     <section className="projects-page" aria-label="Projects">
       <div className="projects-head">
-        <input
-          type="search"
-          className="field"
-          placeholder="Search chats"
-          aria-label="Search chats"
-          value={q}
-          maxLength={SEARCH_MOST}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape" || !q) return;
-            e.stopPropagation(); // Esc clears the words first
-            setQ("");
-          }}
-        />
+        {/* Before the first project there is nothing to search: the page is the explainer and +. */}
+        {(projects.length > 0 || q) && (
+          <input
+            type="search"
+            className="field"
+            placeholder="Search chats"
+            aria-label="Search chats"
+            value={q}
+            maxLength={SEARCH_MOST}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || !q) return;
+              e.stopPropagation(); // Esc clears the words first
+              setQ("");
+            }}
+          />
+        )}
         <button
           type="button"
           className="round"

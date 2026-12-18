@@ -265,6 +265,8 @@ section.page {
 }
 .explainer .first {
   font-family: var(--font-display);
+  /* Newsreader reads smaller than the body face at the same size. */
+  font-size: 1.12em;
 }
 .projects-page .list {
   list-style: none;
