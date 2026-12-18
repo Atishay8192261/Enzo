@@ -57,18 +57,20 @@ export interface KnownImage {
   bytes?: Uint8Array;
 }
 
-/** What the transcript needs to show images: the protocol, what was attached here, and a way to
- * fetch a file Enzo made. */
+/** What the transcript needs to show images: the protocol, what was attached here, a way to
+ * fetch a file Enzo made, and a way to fetch an image kept earlier (an old chat's). */
 export interface ImageSupport {
   protocol: ImageProtocol;
   known: Map<string, KnownImage>;
   load(path: string): Promise<Uint8Array>;
+  kept(id: string): Promise<Uint8Array>;
 }
 
 export const ImagesContext = createContext<ImageSupport>({
   protocol: "off",
   known: new Map(),
   load: () => Promise.reject(new Error("images are off")),
+  kept: () => Promise.reject(new Error("images are off")),
 });
 
 /** The kinds of file the renderer can decode. */

@@ -21,6 +21,7 @@ from enzo.images import ImageStore
 from enzo.store.repository import Store
 from tests.agent import tools as t
 from tests.gateway.test_api import client, events, new_conversation
+from tests.gateway.test_api import service as plain
 from tests.images.pictures import MAKER, photo
 
 VISION = {"max_edge": 1024, "patch": 32, "max_patches": 1024, "detail": "high", "source": "t"}
@@ -136,3 +137,38 @@ async def test_uploads_that_are_not_images_or_too_big_are_refused_plainly(
         big = await upload(c, b"\0" * (20 * 1024 * 1024 + 1))
         assert big.status_code == 413
     assert not os.listdir(tmp_path)  # nothing was kept
+
+
+async def test_a_kept_image_can_be_read_back_by_its_id(store: Store, tmp_path: Path) -> None:
+    """ADR 0033: an app opening an old chat can show its pictures; the bytes are the clean copy."""
+    images = ImageStore(tmp_path)
+    async with client(service(store, ScriptedBrain([]), images)) as c:
+        kept = (await upload(c, photo())).json()
+        r = await c.get(f"/images/{kept['id']}")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "image/jpeg"
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert "immutable" in r.headers["cache-control"]
+        assert r.headers["content-security-policy"] == "default-src 'none'; sandbox"
+        assert MAKER.encode() not in r.content  # the cleaned copy, never the upload
+        with Image.open(io.BytesIO(r.content)) as back:
+            assert back.size == (3000, 2000)
+        assert (await c.get("/images/img_0000000000000000")).status_code == 404
+        assert (await c.get("/images/..%2F..%2Fetc%2Fpasswd")).status_code == 404
+        assert (await c.get("/images/not-an-id")).status_code == 404
+        (tmp_path / f"{kept['id']}.jpg").unlink()  # its file is gone, its record not
+        assert (await c.get(f"/images/{kept['id']}")).status_code == 404
+
+
+async def test_no_image_store_means_no_image(store: Store) -> None:
+    async with client(plain(store, {})) as c:
+        assert (await c.get("/images/img_0000000000000000")).status_code == 404
+
+
+async def test_reading_an_image_needs_the_token(store: Store, tmp_path: Path) -> None:
+    images = ImageStore(tmp_path)
+    kept = images.keep(photo(), source="file")
+    async with client(service(store, ScriptedBrain([]), images), token="s3cret") as c:
+        assert (await c.get(f"/images/{kept.id}")).status_code == 401
+        ok = await c.get(f"/images/{kept.id}", headers={"Authorization": "Bearer s3cret"})
+        assert ok.status_code == 200
