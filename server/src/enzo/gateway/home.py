@@ -40,6 +40,7 @@ from enzo.home.state import (
     set_hidden,
 )
 from enzo.home.weather import Weather, WeatherError, forget_place, keep_place, read_place
+from enzo.hooks.sources import PollError
 from enzo.ideas import Idea
 from enzo.panels.blocks import MAX_BLOCKS, MAX_LIST_ROWS, Block, ListBlock, Progress, Row
 from enzo.panels.runner import PanelRunner
@@ -54,6 +55,8 @@ log = logging.getLogger("enzo.gateway.home")
 #: The panels Enzo draws from its own records, in this order.
 BUILT_IN = {
     "weather": "Weather",
+    "calendar": "Calendar",
+    "inbox": "Inbox",
     "goals": "Goals",
     "ideas": "Ideas",
     "saved": "Saved",
@@ -68,6 +71,10 @@ DRAFTS_FOR = timedelta(days=1)
 #: Approvals read across chats.
 APPROVALS_READ = 50
 SAVED_SHOWN = 5
+#: The calendar and inbox widgets read Google: Home waits this long, then says so.
+GOOGLE_WAIT_S = 6.0
+#: The built-in widgets that read the user's Google account (read-only, as the brief does).
+GOOGLE_PANELS = ("calendar", "inbox")
 #: A preview nobody added within this long no longer asks.
 PREVIEW_FOR = timedelta(days=3)
 #: Automations listed, and the longest line of each.
@@ -206,8 +213,11 @@ class PanelOut(BaseModel):
     #: The automations panel: the same rows as its list block, with what is needed to cancel each.
     items: list[AutomationOut] | None = None
     #: What the panel needs from the user before it can show anything: "location" (the
-    #: weather panel, until the user shares where they are).
-    asks: Literal["location"] | None = None
+    #: weather panel, until the user shares where they are) or "google" (the calendar and
+    #: inbox panels, until Google is connected).
+    asks: Literal["location", "google"] | None = None
+    #: The inbox panel: how many unread, "20+" when there may be more.
+    count: str | None = None
 
 
 class LayoutIn(BaseModel):
@@ -562,14 +572,34 @@ async def _built_in(s: ConversationService, key: str) -> list[Block]:
     return blocks
 
 
-async def _panels(request: Request, s: ConversationService, cfg: Settings) -> list[PanelOut]:
+async def _panels(
+    request: Request, s: ConversationService, cfg: Settings, timezone: str | None = None
+) -> list[PanelOut]:
     hidden = set(read_choices(cfg.config_dir)[1])
     runner: PanelRunner | None = getattr(request.app.state, "panels", None)
+    # The hosted demo has no Google sign-in (ADR 0103): no calendar or inbox there.
+    google = (
+        {}
+        if cfg.demo
+        else dict(
+            zip(
+                GOOGLE_PANELS,
+                await asyncio.gather(
+                    *(_google(request, k, timezone, hidden=k in hidden) for k in GOOGLE_PANELS)
+                ),
+                strict=True,
+            )
+        )
+    )
     built_in = []
     for key, title in BUILT_IN.items():
         if key == "weather":
             if not cfg.demo:  # a demo visitor's location is never asked for (ADR 0103)
                 built_in.append(await _weather(request, cfg, hidden=key in hidden))
+            continue
+        if key in GOOGLE_PANELS:
+            if key in google:
+                built_in.append(google[key])
             continue
         items = await _automations(request) if key == "automations" and key not in hidden else None
         rows = [Row(title=i.text, detail=i.kind, value=i.next or "") for i in items or []]
@@ -600,6 +630,43 @@ async def _panels(request: Request, s: ConversationService, cfg: Settings) -> li
     for p in panels:
         p.wide = p.key in wide
     return panels
+
+
+async def _google(request: Request, key: str, timezone: str | None, *, hidden: bool) -> PanelOut:
+    """Today's events or the newest unread mail, read through Google's read-only tools the
+    way the brief reads them (no model call). Titles, subjects and senders are shown as data:
+    one line, cut short, inert. Until Google is connected, the ask to connect it."""
+    icon = "calendar" if key == "calendar" else "mail"
+    out = PanelOut(key=key, builtin=True, title=BUILT_IN[key], icon=icon, blocks=[], hidden=hidden)
+    accounts = getattr(request.app.state, "accounts", None)
+    if accounts is None or not accounts.connected("google"):
+        out.asks = "google"
+        return out
+    bg: Background | None = getattr(request.app.state, "background", None)
+    if hidden or bg is None or bg.briefs is None:
+        return out
+    brief = bg.briefs.brief
+    try:
+        async with asyncio.timeout(GOOGLE_WAIT_S):
+            if key == "calendar":
+                events = await brief.agenda(zone(timezone).key)
+                rows = [Row(title=title, value=when) for when, title in events]
+            else:
+                mail, unread, more = await brief.unread()
+                rows = [Row(title=subject, detail=sender) for subject, sender in mail]
+                out.count = f"{unread}+" if more else str(unread)
+    except TimeoutError:
+        out.state, out.reason = "failed", "Google took too long to answer. Try again soon."
+        return out
+    except PollError as exc:
+        out.state, out.reason = "failed", plain_words(str(exc), 160)
+        return out
+    except Exception:
+        log.exception("home.google_failed", extra={"panel": key})
+        out.state, out.reason = "failed", "Enzo could not read it (see enzo logs)."
+        return out
+    out.blocks = [ListBlock(type="list", rows=rows[:MAX_LIST_ROWS])] if rows else []
+    return out
 
 
 async def _weather(request: Request, cfg: Settings, *, hidden: bool) -> PanelOut:
@@ -640,7 +707,7 @@ def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
                 today=await today,
                 happened=await _happened(request, s, cfg),
                 suggestions=await _suggestions(s, timezone),
-                panels=await _panels(request, s, cfg),
+                panels=await _panels(request, s, cfg, timezone),
             )
         finally:
             today.cancel()

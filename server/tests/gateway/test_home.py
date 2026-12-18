@@ -69,6 +69,8 @@ async def test_an_empty_home_has_no_bands_and_the_built_in_panels(rig: Rig) -> N
     )
     assert [(p["key"], p["builtin"], p["blocks"], p["hidden"]) for p in body["panels"]] == [
         ("weather", True, [], False),
+        ("calendar", True, [], False),
+        ("inbox", True, [], False),
         ("goals", True, [], False),
         ("ideas", True, [], False),
         ("saved", True, [], False),
@@ -331,6 +333,8 @@ async def test_a_built_in_panel_can_be_hidden_and_shown_again(rig: Rig) -> None:
         panels = {p["key"]: p["hidden"] for p in (await home(c))["panels"]}
         assert panels == {
             "weather": False,
+            "calendar": False,
+            "inbox": False,
             "goals": True,
             "ideas": False,
             "saved": False,
@@ -357,6 +361,8 @@ async def test_the_user_arranges_the_panels_and_home_keeps_their_order_and_sizes
             ("saved", False),
             ("goals", True),
             ("weather", False),
+            ("calendar", False),
+            ("inbox", False),
             ("ideas", False),
             ("automations", False),
         ]

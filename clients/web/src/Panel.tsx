@@ -465,6 +465,12 @@ export function PanelCard({
       <header>
         <PanelIcon name={panel.icon} />
         <h3>{panel.title}</h3>
+        {panel.count && panel.count !== "0" && (
+          <span className="count-pill" title={`${panel.count} unread`}>
+            {panel.count}
+            <span className="sr-only"> unread</span>
+          </span>
+        )}
         {panel.refreshing ? (
           <span className="stamp shimmer" role="status">
             Refreshing…
