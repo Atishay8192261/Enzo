@@ -326,7 +326,7 @@ def chat(
         if code == RESTART:
             # Updated from the app (ADR 0054): start again on the new code, which fetches the
             # new terminal app, in the last chat. Same pid: still one of the gateway's apps.
-            again = [sys.executable, "-m", "enzo.cli", "-c", *(["--local"] if local else [])]
+            again = [sys.executable, "-P", "-m", "enzo.cli", "-c", *(["--local"] if local else [])]
             os.execv(sys.executable, again)  # noqa: S606 - Enzo itself
         return code
 
@@ -475,7 +475,8 @@ def _restart_on_new_code(log: logging.Logger) -> None:
     atexit.unregister(launcher.forget_own_pid)
     log.info("gateway.restart", extra={"version": __version__})
     atexit._run_exitfuncs()  # what a normal exit runs (logging's flush last), before the exec
-    os.execv(sys.executable, [sys.executable, "-m", "enzo.cli", *sys.argv[1:]])  # noqa: S606
+    again = [sys.executable, "-P", "-m", "enzo.cli", *sys.argv[1:]]  # -P: not from its folder
+    os.execv(sys.executable, again)  # noqa: S606
 
 
 def run_demo(action: str, name: str | None, *, port: int, url: str) -> int:
@@ -901,6 +902,9 @@ def _gateway(dep: record.Deployment | None = None) -> Iterator[launcher.Gateway]
     if own is not None:
         if launcher.health(own) is None:
             msg = "Enzo's always-on service here isn't answering. Check it: enzo service status"
+            raise launcher.LauncherError(msg)
+        if not launcher.listener_is_mine(own):
+            msg = f"What answers on port {own} is not one of your programs; the token was not sent"
             raise launcher.LauncherError(msg)
         token = gateway_token.known_token(state)
         yield launcher.Gateway(launcher.url_for(own), started=False, token=token)

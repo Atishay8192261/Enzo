@@ -130,6 +130,7 @@ class RedactAuthQuery(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2]
-            if path.startswith("/auth/") and "?" in path:
+            # The web app's own path too: /api/auth/… (the prefix is stripped after logging).
+            if path.startswith(("/auth/", "/api/auth/")) and "?" in path:
                 record.args = (*args[:2], path.split("?", 1)[0] + "?[redacted]", *args[3:])
         return True

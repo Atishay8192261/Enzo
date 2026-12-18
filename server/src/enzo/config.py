@@ -10,7 +10,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Process-wide settings. Secrets never live here; they come from the vault layer."""
 
-    model_config = SettingsConfigDict(env_prefix="ENZO_", env_file=".env", extra="ignore")
+    #: No ``.env``: Enzo is started in whatever folder the user is in, and a downloaded folder's
+    #: ``.env`` would set its token, address or model server.
+    model_config = SettingsConfigDict(env_prefix="ENZO_", env_file=None, extra="ignore")
 
     env: Literal["dev", "test", "prod"] = "dev"
     host: str = "127.0.0.1"

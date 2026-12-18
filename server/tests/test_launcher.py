@@ -1,7 +1,9 @@
 """The installed `enzo`: the launcher starts the gateway on the bundled Postgres, shares it between
 open apps and stops both after the last one closes (#23)."""
 
+import atexit
 import json
+import logging
 import os
 import signal
 import socket
@@ -17,6 +19,7 @@ import pytest
 
 from enzo import cli, launcher
 from enzo.accounts.vault import generate_key
+from enzo.config import Settings
 from enzo.gateway_token import known_token
 from enzo.schedule.recurrence import zone
 from tests.fakes import fake_key
@@ -333,3 +336,82 @@ def test_a_closed_terminal_still_releases_the_gateway(
     assert ended.value.code == 128 + sig
     assert len(released) == 1
     assert signal.getsignal(sig) is not cli._exit_on_signal
+
+
+def test_a_folders_env_file_does_not_set_enzo_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`enzo` runs in whatever folder the user is in: a downloaded folder's .env must not set
+    its address, token or model server."""
+    (tmp_path / ".env").write_text("ENZO_HOST=0.0.0.0\nENZO_API_TOKEN=known\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENZO_HOST", raising=False)
+    monkeypatch.delenv("ENZO_API_TOKEN", raising=False)
+    settings = Settings()
+    assert settings.host == "127.0.0.1"
+    assert settings.api_token is None
+
+
+def test_enzos_own_processes_import_nothing_from_the_users_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A downloaded folder's psutil.py or enzo/ would otherwise run inside the gateway."""
+    from enzo.desktop.overlay import Overlay  # noqa: PLC0415
+
+    started: list[list[str]] = []
+
+    class StartedError(Exception):
+        pass
+
+    def popen(argv: list[str], **_kw: object) -> None:
+        started.append(argv)
+        raise StartedError
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    with pytest.raises(StartedError):
+        launcher._start(tmp_path, 1)
+
+    def execv(_path: str, argv: list[str]) -> None:
+        started.append(argv)
+        raise StartedError
+
+    monkeypatch.setattr(os, "execv", execv)
+    monkeypatch.setattr(atexit, "_run_exitfuncs", lambda: None)
+    with pytest.raises(StartedError):
+        cli._restart_on_new_code(logging.getLogger("test"))
+    started.append(Overlay()._argv)
+    assert len(started) == 3
+    for argv in started:
+        assert argv[:3] == [sys.executable, "-P", "-m"]
+
+
+def test_the_token_goes_to_no_other_users_program_on_the_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Something answering on 8787 like Enzo would get the token and the keys typed at /login."""
+    from enzo import __version__  # noqa: PLC0415
+
+    monkeypatch.setattr(launcher, "health", lambda _p: {"version": __version__})
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _p: False)
+    with pytest.raises(launcher.LauncherError, match="not one of your programs"):
+        launcher.attach(tmp_path, 1, say=lambda _m: None)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _p: True)
+    assert not launcher.attach(tmp_path, 1, say=lambda _m: None).started
+
+
+def test_enzo_server_requires_the_installed_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from enzo import __main__ as server  # noqa: PLC0415
+
+    monkeypatch.setenv("ENZO_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("ENZO_API_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", ["enzo-server"])
+    made: list[Any] = []
+    monkeypatch.setattr(server, "create_app", made.append)
+    monkeypatch.setattr("enzo.logs.configure", lambda: None)
+    monkeypatch.setattr("uvicorn.run", lambda *_a, **_kw: None)
+    server.main()
+    (settings,) = made
+    assert settings.api_token is not None
+    assert settings.api_token.get_secret_value() == known_token(tmp_path)
