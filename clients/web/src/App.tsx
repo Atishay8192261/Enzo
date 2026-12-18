@@ -1345,9 +1345,10 @@ export function App({
                 </button>
               </p>
             )}
-            {state.browser && !lens.url && (
+            {state.browser && !lens.url && !lens.loading && (
               // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
-              // Once the lens shows the page, its own Stop takes this sign's place.
+              // Once the lens frame is there (opening or showing the page), its own Stop takes
+              // this sign's place.
               <p className="banner browser" role="status">
                 {browserSign(state.browser)}
                 <button type="button" className="link" onClick={() => void stop()}>
