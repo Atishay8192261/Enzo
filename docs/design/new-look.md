@@ -4,10 +4,10 @@ Status: draft for Atishay's OK (2026-12-17). Decision records: ADR 0100, ADR 010
 panels, and ADR 0102 for the cards that come to you.
 
 This is the design for the web app (`clients/web`). It replaces the current look completely: the layout, the colors,
-the type, the themes and the logo. Its inspiration is the Hark workspace that Atishay shared: two written reference
+the type, the themes and the logo. Its inspiration is the reference workspace that Atishay shared: two written reference
 documents and 54 screenshots, kept outside the repo. Sizes marked *measured* below were taken from those screenshots
-at 1440×900. We take Hark's ideas: the calm single-thread layout, the sky behind everything, the frosted glass, the
-capsule, the solid action pills and the very small number of controls. We do not take Hark's name, logo, paid fonts,
+at 1440×900. We take the reference app's ideas: the calm single-thread layout, the sky behind everything, the frosted glass, the
+capsule, the solid action pills and the very small number of controls. We do not take the reference app's name, logo, paid fonts,
 code or image files. Everything here is Enzo's own, built from scratch.
 
 The first rule of this design is **simple**. When a choice comes up, the answer with fewer controls, fewer options
@@ -346,7 +346,7 @@ Every screen is checked at 1440×900, 768×1024 and 390×844, in light and dark.
 
 ## 9. What is deliberately left out
 
-These are in the Hark references and are **not** part of this design, to keep it simple: the WebGL weather sky, SVG
+These are in the reference designs and are **not** part of this design, to keep it simple: the WebGL weather sky, SVG
 squircle corners, panels as code the agent writes and the app runs (Enzo's panels are data, ADR 0101), a sign-in page and age gate
 (Enzo runs on the user's own computer), iMessage and SMS threads, a payment card and wallet, site hosting, font
 presets, 30 languages and the shared worker connection model.

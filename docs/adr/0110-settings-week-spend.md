@@ -1,7 +1,7 @@
 # ADR 0110 — This week's spend in the Settings header
 
 - **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("check for more n build n fill the gaps").
-  From the Hark audit's "better than Hark" list: keep usage in the avatar menu, not buried in a usage page.
+  From the reference-app audit's "better than the reference" list: keep usage in the avatar menu, not buried in a usage page.
 - **Builds on:** ADR 0055 (Spending), 0074 (Settings, one section at a time), the Settings header (PR 293).
 - **Spec:** §13. No spec change. No server change.
 

@@ -1,4 +1,4 @@
-"""A one-time sign-in (Hark gap 2), on real Chrome and the test shop's sign-in page: the user types
+"""A one-time sign-in (gap 2), on real Chrome and the test shop's sign-in page: the user types
 the details on the card, the step fills them once and keeps neither. The brain never sees them."""
 
 import uuid

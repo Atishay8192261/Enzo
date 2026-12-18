@@ -1,4 +1,4 @@
-"""A one-time sign-in card (Hark gap 2): the user types the details on the card, the gateway
+"""A one-time sign-in card (gap 2): the user types the details on the card, the gateway
 holds them in memory, and the approved step takes them once. They never enter the chat."""
 
 import uuid

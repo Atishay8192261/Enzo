@@ -72,7 +72,7 @@ def approval_routes(auth: params.Depends) -> APIRouter:
         s: ServiceDep,
         request: Request,
     ) -> None:
-        """Answer a one-time sign-in card (Hark gap 2): the details wait in memory for the step,
+        """Answer a one-time sign-in card (gap 2): the details wait in memory for the step,
         which fills them once. Never stored, logged or put in the chat."""
         await _require(s, conversation_id)
         arguments = await _login_card(s, conversation_id, approval_id)
