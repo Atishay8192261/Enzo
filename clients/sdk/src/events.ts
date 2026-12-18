@@ -106,6 +106,9 @@ export interface Source {
 export interface Used {
   memories: (string | null)[];
   chats: (string | null)[];
+  /** Each memory's number (`/forget 7`), beside `memories`; null for a forgotten one. Older
+   * servers leave it out. */
+  memory_numbers?: (number | null)[];
 }
 
 /** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda, products, an event,

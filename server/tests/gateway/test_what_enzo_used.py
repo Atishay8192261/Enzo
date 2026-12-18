@@ -79,6 +79,7 @@ async def test_the_memories_and_past_chats_in_the_prompt_are_shown_with_the_repl
         later = await new_conversation(c)
         done = await say(c, later, "Shrimp scampi ok? Which noodle soup spot did you suggest?")
         assert done["used"]["memories"] == ["Allergic to shellfish."]
+        assert done["used"]["memory_numbers"] == [1]  # what /forget takes
         # The chat that taught the memory is a past chat too.
         assert sorted(done["used"]["chats"]) == ["Find ramen near work", "I can't eat shellfish"]
         # Opened again, the same words are on the same reply.
@@ -104,6 +105,7 @@ async def test_a_memory_forgotten_since_reads_as_forgotten_never_its_old_words(
         await svc.memory.forget(1)
         (reply,) = await replies(c, later)
         assert reply["used"]["memories"] == [None]
+        assert reply["used"]["memory_numbers"] == [None]  # nothing left to act on
         assert "Allergic" not in json.dumps(reply["used"])
 
 

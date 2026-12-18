@@ -229,6 +229,26 @@ describe("cards and citations in the terminal (spec §10.3)", () => {
     expect(rows[at + 1]).toContain("Likes oolong tea");
     expect(rows[at + 2]).toContain("a memory you have since forgotten or changed");
     expect(rows[at + 3]).toContain("Trip to Lisbon");
+    expect(frame).not.toContain("/forget <number>"); // an older Enzo sends no numbers
+  });
+
+  it("numbers each memory it used, so one can be forgotten by its number", async () => {
+    const used = {
+      memories: ["Likes oolong tea", null],
+      memory_numbers: [7, null],
+      chats: ["Trip to Lisbon"],
+    };
+    const send = sender(() => events(done({ text: "Oolong it is.", used })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "tea?");
+    const frame = await until(s, "Used 2 memories, 1 past chat");
+    const rows = frame.split("\n");
+    const at = rows.findIndex((r) => r.includes("Used 2 memories, 1 past chat"));
+    expect(rows[at + 1]).toContain("#7 Likes oolong tea");
+    expect(rows[at + 2]).toContain("a memory you have since forgotten or changed");
+    expect(rows[at + 2]).not.toContain("#");
+    expect(rows[at + 3]).toContain("Trip to Lisbon");
+    expect(rows[at + 4]).toContain("Forget one with /forget <number>, or tell Enzo what changed.");
   });
 
   it("says nothing about it when nothing was recalled", async () => {

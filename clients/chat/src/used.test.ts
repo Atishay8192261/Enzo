@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FORGOTTEN_MEMORY, UNTITLED_CHAT, usedLines, usedWords } from "./used.ts";
+import { FORGOTTEN_MEMORY, UNTITLED_CHAT, usedLines, usedNumbered, usedWords } from "./used.ts";
 
 describe("what Enzo used, in words (ADR 0084)", () => {
   it("counts memories and past chats, singular and plural", () => {
@@ -24,5 +24,19 @@ describe("what Enzo used, in words (ADR 0084)", () => {
       UNTITLED_CHAT,
     ]);
     expect(FORGOTTEN_MEMORY).toBe("a memory you have since forgotten or changed");
+  });
+
+  it("numbers a standing memory only when asked, and never a forgotten one", () => {
+    const used = { memories: ["Likes oolong", null], memory_numbers: [7, 3], chats: ["Trip"] };
+    expect(usedLines(used)).toEqual(["Likes oolong", FORGOTTEN_MEMORY, "Trip"]); // the web's list
+    expect(usedLines(used, true)).toEqual(["#7 Likes oolong", FORGOTTEN_MEMORY, "Trip"]);
+    expect(usedNumbered(used)).toBe(true);
+    expect(usedNumbered({ memories: [null], memory_numbers: [3], chats: [] })).toBe(false);
+  });
+
+  it("lists words alone from an older Enzo that sends no numbers", () => {
+    const used = { memories: ["Likes oolong"], chats: [] };
+    expect(usedLines(used, true)).toEqual(["Likes oolong"]);
+    expect(usedNumbered(used)).toBe(false);
   });
 });
