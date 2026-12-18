@@ -23,15 +23,22 @@ const OUTCOME: Record<RunOutcome, string> = {
   stopped: "Stopped",
 };
 
-/** When a run was due, with its day: "Fri 19 Dec, 9:00 AM". */
-function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+/** When a run was due, in the item's own zone and the server's style ("Fri 19 Dec, 09:00"), so it
+ * reads like the schedule above it. */
+export function when(iso: string, timeZone: string): string {
+  const opts: Intl.DateTimeFormatOptions = {
     weekday: "short",
     day: "numeric",
     month: "short",
-    hour: "numeric",
+    hour: "2-digit",
     minute: "2-digit",
-  });
+    hourCycle: "h23",
+  };
+  try {
+    return new Date(iso).toLocaleString("en-GB", { ...opts, timeZone });
+  } catch {
+    return new Date(iso).toLocaleString("en-GB", opts); // an unknown zone: the device's own
+  }
 }
 
 /** How many past runs the detail page shows, newest first. */
@@ -130,7 +137,8 @@ export function ScheduledTasks({
               <button type="button" className="sched-open" onClick={() => setOpen(item.id)}>
                 <strong>{item.text}</strong>
                 <small>
-                  {KIND[item.kind]} · {item.schedule}
+                  {item.text === KIND[item.kind] ? "" : `${KIND[item.kind]} · `}
+                  {item.schedule}
                   {item.next ? ` · next ${item.next}` : ""}
                 </small>
               </button>
@@ -266,7 +274,7 @@ function ScheduledDetail({
           {runs.map((r) => (
             <li key={`${r.due_at}-${r.delivered_at}`} className="sched-run">
               <span className="sched-run-when">
-                {when(r.due_at)}
+                {when(r.due_at, item.timezone)}
                 {r.late ? " (late)" : ""}
               </span>
               <span className={`sched-run-outcome ${r.outcome}`}>{OUTCOME[r.outcome]}</span>

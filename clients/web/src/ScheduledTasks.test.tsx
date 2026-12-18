@@ -1,7 +1,7 @@
 import type { Scheduled, ScheduledNotice } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pastRuns, ScheduledTasks } from "./ScheduledTasks.tsx";
+import { pastRuns, ScheduledTasks, when } from "./ScheduledTasks.tsx";
 
 afterEach(cleanup);
 
@@ -118,5 +118,12 @@ describe("Scheduled tasks", () => {
       run({}),
     ]);
     expect(got).toHaveLength(1);
+  });
+});
+
+describe("a run's time", () => {
+  it("reads in the item's own zone, as its schedule does", () => {
+    expect(when("2026-12-18T17:00:00Z", "America/Los_Angeles")).toBe("Fri 18 Dec, 09:00");
+    expect(when("2026-12-18T17:00:00Z", "Not/AZone")).toMatch(/Dec/);
   });
 });

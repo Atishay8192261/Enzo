@@ -89,6 +89,7 @@ import { ProjectsPage } from "./Places.tsx";
 import { Playbooks } from "./Playbooks.tsx";
 import { Projects } from "./Projects.tsx";
 import { Quiet } from "./Quiet.tsx";
+import { ScheduledTasks } from "./ScheduledTasks.tsx";
 import { SearchOverlay, useSearchShortcut } from "./Search.tsx";
 import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
 import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
@@ -1032,6 +1033,16 @@ export function App({
       "Quiet hours": [<Quiet key="q" client={client} />],
       Spending: [<Spending key="s" client={client} />],
       "Images and videos": [<Media key="m" client={client} />],
+      "Scheduled tasks": [
+        <ScheduledTasks
+          key="s"
+          client={client}
+          onOpenChat={(id) => {
+            setPanel(null);
+            openThread(id);
+          }}
+        />,
+      ],
       "Code projects": [<Projects key="p" client={client} />],
       Playbooks: [<Playbooks key="p" client={client} />],
       Appearance: [<AppearancePanel key="a" value={mode} onChange={setMode} />],

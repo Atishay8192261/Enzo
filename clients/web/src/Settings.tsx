@@ -6,7 +6,7 @@ export const SETTINGS_GROUPS = [
   ["Accounts", "Connections", "Phone"],
   ["Enzo", "About you", "Memories"],
   ["Quiet hours", "Spending", "Images and videos"],
-  ["Code projects", "Playbooks"],
+  ["Scheduled tasks", "Code projects", "Playbooks"],
   ["Appearance", "About Enzo"],
 ] as const;
 export type SettingsSection = (typeof SETTINGS_GROUPS)[number][number];
@@ -21,6 +21,7 @@ const ICONS: Record<SettingsSection, IconName> = {
   "Quiet hours": "moon",
   Spending: "coin",
   "Images and videos": "image",
+  "Scheduled tasks": "clock",
   "Code projects": "code",
   Playbooks: "list",
   Appearance: "sun",
@@ -61,6 +62,7 @@ export const SETTINGS_WORDS: Record<SettingsSection, readonly string[]> = {
   "Quiet hours": ["do not disturb", "notifications", "night", "sleep"],
   Spending: ["cost", "usage", "budget", "price", "money", "limit"],
   "Images and videos": ["image", "picture", "video", "generate", "daily limit"],
+  "Scheduled tasks": ["reminder", "schedule", "recurring", "every day", "brief", "cancel", "runs"],
   "Code projects": ["code", "repository", "repo", "folder", "terminal"],
   Playbooks: ["skills", "shortcuts", "slash", "routine"],
   Appearance: ["theme", "dark mode", "light mode", "sky", "look"],

@@ -1321,6 +1321,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
       "Quiet hours",
       "Spending",
       "Images and videos",
+      "Scheduled tasks",
       "Code projects",
       "Playbooks",
       "Appearance",
