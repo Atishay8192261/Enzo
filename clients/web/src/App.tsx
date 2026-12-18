@@ -367,15 +367,16 @@ export function App({
   const [homeOpen, setHomeOpen] = useState(true);
   const wide = useWide();
   const asked = parseHash(hash);
-  // Wide windows show Home as a column beside Chat, so "home" there is Chat with the column open.
-  const where = wide && asked.place === "home" ? { place: "chat" as const, id: null } : asked;
+  // Wide windows show Home as a column beside Chat, or as the whole window when "home" is asked
+  // for (the column's Full window button, Back, or a typed address), as Hark's full-screen Home.
+  const where = asked;
   /** The place a chat is in: the main chat is Chat, every other one a project. */
   const placeOf = (id: string, main = chats.find((c) => c.id === id)?.pinned) =>
     main ? "chat" : hashOf("projects", id);
   // The chat on screen is shown in Chat, or as a project's thread. Home has its composer too on a
   // narrow window: a message sent there shows where it goes.
   const inChat = where.place === "chat" || (where.place === "projects" && where.id !== null);
-  const onHomePage = !wide && where.place === "home";
+  const onHomePage = where.place === "home";
   // The lens looks only while its chat's frame or button is on screen.
   const lens = useLens(client, here, state.browser !== null, inChat || onHomePage);
   // A new chat of any kind opens as a project, with the cursor in its message box.
@@ -1049,7 +1050,8 @@ export function App({
         "app",
         "shell",
         wide && "is-wide",
-        wide && homeOpen && "home-open",
+        wide && homeOpen && !onHomePage && "home-open",
+        wide && onHomePage && "home-full",
         panel === "settings" && "covered",
       ]
         .filter(Boolean)
@@ -1058,25 +1060,26 @@ export function App({
     >
       <Sky look={sky} />
       <Controls
-        wide={wide}
+        wide={wide && !onHomePage}
         where={where}
         homeOpen={homeOpen}
         news={unread}
         update={update.pending}
         initials="E"
         onHome={() => setHomeOpen((on) => !on)}
+        onFullHome={() => go("home")}
         onPlace={goPlace}
         onProjects={() => go("projects")}
         onSearch={showSearch}
         onSettings={() => openSettings()}
       />
-      {wide && homeOpen && (
+      {wide && homeOpen && !onHomePage && (
         <aside className="home-col" aria-label="Home">
           {cards}
         </aside>
       )}
-      {wide && !homeOpen && where.place !== "projects" && <Clock />}
-      {onHomePage && (
+      {wide && !homeOpen && where.place === "chat" && <Clock />}
+      {onHomePage && !wide && (
         <section className="page" aria-label="Home">
           {cards}
         </section>
@@ -1186,6 +1189,11 @@ export function App({
           )}
 
           <div ref={stage} className="thread">
+            {onHomePage && wide && (
+              <section className="page home-page" aria-label="Home">
+                {cards}
+              </section>
+            )}
             {inChat && (
               <main className="conversation">
                 {state.status === "connecting" && (
@@ -1345,9 +1353,10 @@ export function App({
                 </button>
               </p>
             )}
-            {state.browser && !lens.url && (
+            {state.browser && !lens.url && !lens.loading && (
               // While Enzo drives the browser for this chat (ADR 0027): where, and how to stop it.
-              // Once the lens shows the page, its own Stop takes this sign's place.
+              // Once the lens frame is there (opening or showing the page), its own Stop takes
+              // this sign's place.
               <p className="banner browser" role="status">
                 {browserSign(state.browser)}
                 <button type="button" className="link" onClick={() => void stop()}>

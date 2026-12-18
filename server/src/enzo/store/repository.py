@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import ColumnElement, delete, exists, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, Text, cast, delete, exists, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -23,6 +23,7 @@ from enzo.agent.history import NEVER_ANSWERED, close_open_calls
 from enzo.brain.models import Message, TextPart
 from enzo.brain.router import CallRecord
 from enzo.compaction import Compaction, Summary
+from enzo.images.store import named_in
 from enzo.store.schema import (
     ApprovalRow,
     Base,
@@ -33,6 +34,7 @@ from enzo.store.schema import (
     HelperRow,
     HookRow,
     JobRow,
+    MediaGenerationRow,
     MessageRow,
     PanelRow,
     ReplyRecallRow,
@@ -424,9 +426,13 @@ class Store:
         return found is not None
 
     async def delete_temporary(self, before: datetime) -> list[uuid.UUID]:
+        """``expire_temporary``'s chats, for callers that keep no images."""
+        return (await self.expire_temporary(before))[0]
+
+    async def expire_temporary(self, before: datetime) -> tuple[list[uuid.UUID], set[str]]:
         """Delete the temporary chats with nothing new since ``before`` (ADR 0065): their
         messages, steps, approvals, summaries and search chunks go with them; the spending
-        ledger keeps its rows with no chat. Returns their ids.
+        ledger keeps its rows with no chat. Returns their ids, and the images only they held.
 
         Nothing new: no message, and no turn started (``active_at``, set when the chat is made
         and when a turn is claimed). That one is on the row, so a turn that touches it while this
@@ -436,13 +442,40 @@ class Store:
             .where(MessageRow.conversation_id == Conversation.id)
             .scalar_subquery()
         )
+        due = (Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
         async with self._sessions.begin() as session:
-            gone = await session.scalars(
-                delete(Conversation)
-                .where(Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
-                .returning(Conversation.id)
+            # Read first: the delete takes the messages with it. A chat a turn keeps is left out
+            # below, so what it holds is never counted.
+            held = await session.execute(
+                select(MessageRow.conversation_id, MessageRow.body).where(
+                    MessageRow.conversation_id.in_(select(Conversation.id).where(*due)),
+                    cast(MessageRow.body, Text).contains('"type": "image"'),
+                )
             )
-            return list(gone)
+            named = [(chat, named_in(body)) for chat, body in held]
+            gone = list(
+                await session.scalars(delete(Conversation).where(*due).returning(Conversation.id))
+            )
+            mine = {i for chat, ids in named if chat in gone for i in ids}
+            loose = {i for i in sorted(mine) if not await self._image_held(session, i)}
+            return gone, loose
+
+    @staticmethod
+    async def _image_held(session: AsyncSession, found: str) -> bool:
+        """Whether a chat that stays still names this image: in its transcript, its summary, or
+        a picture Enzo made for it (ADR 0065). Matching the id as text keeps too much, never too
+        little."""
+        text = (cast(MessageRow.body, Text), cast(CompactionRow.summary, Text))
+        held = await session.scalar(
+            select(
+                or_(
+                    exists().where(text[0].contains(found, autoescape=True)),
+                    exists().where(text[1].contains(found, autoescape=True)),
+                    exists().where(MediaGenerationRow.image_id == found),
+                )
+            )
+        )
+        return bool(held)
 
     async def oldest_temporary(self) -> datetime | None:
         """When the temporary chat changed longest ago last changed; None: there is none."""

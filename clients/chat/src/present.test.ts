@@ -113,6 +113,43 @@ describe("cards as text (the terminal)", () => {
     expect(list[1]?.text).toBe("• Passport");
   });
 
+  it("writes an event, a trip and a link card as plain lines", () => {
+    const event = cardLines({
+      kind: "event",
+      title: "Dinner",
+      items: [
+        { title: "Dinner with Sam", when: "Fri 19:00", date: "2026-12-18", where: "Left Bank" },
+      ],
+    });
+    expect(event[1]?.text).toBe("Fri 19:00  Dinner with Sam · Left Bank");
+    const trip = {
+      kind: "trips" as const,
+      title: "New York to Cancun",
+      items: [
+        {
+          title: "American",
+          depart: "07:27",
+          arrive: "12:37",
+          origin: "JFK",
+          destination: "CUN",
+          duration: "6h 10m",
+          stops: "1 stop, MIA",
+          price: "$598",
+        },
+      ],
+    };
+    expect(cardLines(trip)[1]?.text).toBe(
+      "1. American · 07:27 JFK → 12:37 CUN · 6h 10m · 1 stop, MIA · $598",
+    );
+    expect(choiceText(trip, 0)).toBe("I'll go with 1: American, 07:27 JFK → 12:37 CUN");
+    const links = cardLines({
+      kind: "links",
+      title: "Read",
+      items: [{ title: "Visa rules", source: "https://www.gob.mx/visa", site: "gob.mx/visa" }],
+    });
+    expect(links.map((l) => l.text)).toEqual(["Links: Read", "• Visa rules", "   gob.mx/visa"]);
+  });
+
   it("words a picked option for the composer", () => {
     expect(choiceText(KETTLES, 1)).toBe("I'll go with 2: Glass kettle");
     expect(choiceText(KETTLES, 5)).toBe("");

@@ -160,4 +160,44 @@ describe("the browser lens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(onStop).toHaveBeenCalledTimes(1);
   });
+  it("shows the frame while the browser opens, then the first picture in its place", async () => {
+    let answer: (b: Blob | null) => void = () => {};
+    const preview = vi.fn(
+      () =>
+        new Promise<Blob | null>((done) => {
+          answer = done;
+        }),
+    );
+    const onStop = vi.fn();
+    render(<Harness preview={preview} onStop={onStop} />);
+    await tick(0);
+    expect(screen.getByRole("status").textContent).toBe("Opening the browser…");
+    expect(screen.queryByAltText("What the browser shows now")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+    // Minimized before the first picture: the dot brings the frame back, not a large view.
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the browser" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("status")).toBeTruthy();
+    await act(async () => answer(png()));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByAltText("What the browser shows now").getAttribute("src")).toBe(
+      "blob:page-1",
+    );
+  });
+
+  it("drops the opening frame when the gateway says there is no browser task", async () => {
+    render(<Harness preview={async () => null} />);
+    expect(screen.getByRole("status")).toBeTruthy();
+    await tick(0);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("figure")).toBeNull();
+  });
+
+  it("shows no opening frame when the step is not running", () => {
+    render(<Harness preview={async () => png()} on={false} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });
