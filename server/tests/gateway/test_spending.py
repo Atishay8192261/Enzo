@@ -29,6 +29,7 @@ def row(  # noqa: PLR0913 - one ledger row, every field a test may set
     api_cost: str | None = None,
     tokens: tuple[int, int] = (100, 10),
     chat: uuid.UUID | None = None,
+    outcome: str = "ok",
 ) -> BrainCallRow:
     return BrainCallRow(
         conversation_id=chat,
@@ -39,7 +40,7 @@ def row(  # noqa: PLR0913 - one ledger row, every field a test may set
         attempt=1,
         started_at=at,
         latency_ms=50.0,
-        outcome="ok",
+        outcome=outcome,
         input_tokens=tokens[0],
         output_tokens=tokens[1],
         cached_input_tokens=0,
@@ -66,7 +67,22 @@ def test_an_unknown_price_is_counted_apart_never_as_zero() -> None:
     assert out.cost_usd == 0.25  # only what a key paid at a published price
     assert out.unpriced == 1
     assert (out.plan_calls, out.plan_estimate_usd) == (2, 0.5)
+    assert out.plan_unestimated == 1
     assert (out.calls, out.input_tokens, out.output_tokens) == (4, 400, 40)
+
+
+def test_plan_calls_with_no_estimate_are_counted_apart() -> None:
+    """Found live: 243 plan calls over 30 days read "≈$0.139 on a key", the older ones counted as
+    $0. A call that answered with no estimate is counted apart; a failed one never had a cost."""
+    out = spend_of(
+        [
+            row(NOW, billing="plan", cost=None, api_cost="0.1"),
+            row(NOW, billing="plan", cost=None, api_cost=None),
+            row(NOW, billing="plan", cost=None, api_cost=None),
+            row(NOW, billing="plan", cost=None, api_cost=None, outcome="rate_limited"),
+        ]
+    )
+    assert (out.plan_calls, out.plan_estimate_usd, out.plan_unestimated) == (4, 0.1, 2)
 
 
 def test_days_end_at_the_users_midnight() -> None:

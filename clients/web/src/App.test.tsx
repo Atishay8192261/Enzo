@@ -162,6 +162,7 @@ const NOTHING = {
   unpriced: 0,
   plan_calls: 0,
   plan_estimate_usd: 0,
+  plan_unestimated: 0,
   calls: 0,
   input_tokens: 0,
   output_tokens: 0,

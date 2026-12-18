@@ -1200,6 +1200,8 @@ export interface Spend {
   plan_calls: number;
   /** What those would have cost on an API key, where a price is known (#92). */
   plan_estimate_usd: number;
+  /** Plan calls that answered with no estimate: left out of `plan_estimate_usd`. */
+  plan_unestimated: number;
   calls: number;
   input_tokens: number;
   output_tokens: number;

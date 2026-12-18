@@ -130,7 +130,8 @@ export function spentChatName(c: Spending["top_chats"][number]): string {
 }
 
 /** What some calls cost, in words (`GET /usage`): "$1.20", "$0.40 · 3 calls with no known
- * price", "18 calls on your ChatGPT plan (≈$0.90 on a key)". An unknown price is never $0. */
+ * price", "18 calls on your ChatGPT plan (≈$0.90 on a key)", "… (≈$0.139 on a key, not counting 203
+ * with no estimate)". An unknown price is never $0. */
 export function spendWords(s: Spend): string {
   if (s.calls === 0) return "nothing yet";
   const parts: string[] = [];
@@ -140,7 +141,12 @@ export function spendWords(s: Spend): string {
     parts.push(`${s.unpriced} ${s.unpriced === 1 ? "call" : "calls"} with no known price`);
   if (s.plan_calls > 0) {
     const on = `${s.plan_calls} ${s.plan_calls === 1 ? "call" : "calls"} on your ChatGPT plan`;
-    parts.push(s.plan_estimate_usd > 0 ? `${on} (${estimate(s.plan_estimate_usd)} on a key)` : on);
+    // Calls with no estimate are named, so the estimate never reads as the whole plan's (§1.3.5).
+    const missing =
+      s.plan_unestimated > 0 ? `, not counting ${s.plan_unestimated} with no estimate` : "";
+    parts.push(
+      s.plan_estimate_usd > 0 ? `${on} (${estimate(s.plan_estimate_usd)} on a key${missing})` : on,
+    );
   }
   return parts.join(" · ");
 }

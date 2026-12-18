@@ -35,6 +35,8 @@ class _Call(Protocol):
     def output_tokens(self) -> int: ...
     @property
     def cached_input_tokens(self) -> int: ...
+    @property
+    def outcome(self) -> str: ...
 
 
 class SpendOut(BaseModel):
@@ -49,6 +51,9 @@ class SpendOut(BaseModel):
     plan_calls: int = 0
     #: What those plan calls would have cost on an API key (#92), where a price is known.
     plan_estimate_usd: float = 0.0
+    #: Plan calls that answered but have no estimate (made before estimates were kept, or with
+    #: no published price): the estimate leaves them out, so it must never read as their total.
+    plan_unestimated: int = 0
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -112,6 +117,8 @@ def spend_of(calls: Iterable[_Call]) -> SpendOut:
             out.plan_calls += 1
             if c.api_cost_usd is not None:
                 out.plan_estimate_usd += float(c.api_cost_usd)
+            elif c.outcome == "ok":
+                out.plan_unestimated += 1
         elif c.cost_usd is None:
             out.unpriced += 1
         else:
