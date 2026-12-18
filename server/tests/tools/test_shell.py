@@ -183,12 +183,8 @@ async def _approve_after(root: Path, edit: str | None) -> tuple[list[AgentEvent]
     assert "files" not in json.dumps(asked.request.shown)  # the pins are Enzo's, not the card's
     if edit is not None:
         script.write_text(edit)
-    brain = ScriptedBrain(
-        [
-            Message.assistant(tool_calls=(call(command="sh build.sh", folder="project"),)),
-            Message.assistant("done"),
-        ]
-    )
+    # The yes runs the call that waited; the brain then only finishes the reply.
+    brain = ScriptedBrain([Message.assistant("done")])
     later = [
         e
         async for e in run_turn(
