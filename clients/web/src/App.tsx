@@ -286,7 +286,6 @@ export function App({
     handoff?.text ? { "": { ...BLANK, text: handoff.text } } : {},
   );
   const here = state.conversationId ?? "";
-  const lens = useLens(client, here, state.browser !== null);
   // What the last export did (EZ-03): saved where, or why not; shown only in its own chat.
   const [exported, setExported] = useState<{ chat: string; ok: boolean; text: string } | null>(
     null,
@@ -377,6 +376,8 @@ export function App({
   // narrow window: a message sent there shows where it goes.
   const inChat = where.place === "chat" || (where.place === "projects" && where.id !== null);
   const onHomePage = !wide && where.place === "home";
+  // The lens looks only while its chat's frame or button is on screen.
+  const lens = useLens(client, here, state.browser !== null, inChat || onHomePage);
   // A new chat of any kind opens as a project, with the cursor in its message box.
   const startChat = async (temporary: boolean) => {
     if (here && !blank) setTrail((left) => [...left, here]);
