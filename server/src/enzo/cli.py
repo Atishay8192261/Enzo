@@ -210,7 +210,10 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     restore_parser.add_argument(
         "--trust",
         action="store_true",
-        help="restore a backup this Enzo did not make (a new computer's first restore)",
+        help=(
+            "restore a backup this Enzo did not make (a new computer's first restore). "
+            "Only your own: a backup can run programs here"
+        ),
     )
     commands.add_parser("token", help="print the token your scripts send to Enzo's gateway")
     commands.add_parser("update", help="update Enzo to the latest release")
