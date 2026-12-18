@@ -39,7 +39,6 @@ Three ways text Enzo reads could act for its writer without a card:
    content". An address from a search result or a page's links opens as before.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
-
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
    `conftest.py` only after remote content, so local content (a cloned README) or a plain request could still have
    Enzo write `.git/config` (git runs `core.fsmonitor` on the next approved `git status`), a git hook, `.envrc`,
@@ -47,10 +46,12 @@ Three ways text Enzo reads could act for its writer without a card:
    `SETS_UP_FOLDERS` / `SETS_UP_FILES` (or a `.pth`), by the name given and where it really leads, in any case,
    showing the content or the diff, with no session approval. Every other writer (saved documents, images,
    recordings, reports) is refused such a path outright; delete and undo keep their own asks.
+7. **A workflow's inputs are fenced after outside content.** A workflow started from a chat that read outside content
+   gets its inputs fenced in every step's brief, so each step counts as having read outside content. A run the user
+   starts themselves does not.
 
 ## Left out
 
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate
   file writes after its turn. Its own turn still marks ADR 0096 writes.
 - `browser_open` keeps its own off-site ask; it does not use decision 4.
-- A workflow's inputs are not fenced yet.
