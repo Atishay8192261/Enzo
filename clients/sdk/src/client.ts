@@ -1222,12 +1222,18 @@ export interface PhonePings {
   subscribe: string | null;
 }
 
+/** How a saved login signs in (Hark gap 11): only "password" keeps a password; the others use
+ * the site's own button for that account. */
+export type LoginMethod = "password" | "google" | "microsoft" | "email_code";
+
 /** One saved login (ADR 0093): where it signs in and as whom. There is no password here, ever. */
 export interface SavedLogin {
   id: string;
   /** The site's origin: scheme, host and port, e.g. "https://example.com". */
   site: string;
   username: string;
+  /** Absent from older gateways, where every login is a password one. */
+  method?: LoginMethod;
 }
 
 /** The login vault (ADR 0093): whether it exists, whether it is unlocked, and what it holds. */
@@ -2255,8 +2261,15 @@ export class GatewayClient {
   }
 
   /** Save a login (the vault must be unlocked: 423 otherwise). */
-  loginAdd(site: string, username: string, password: string): Promise<SavedLogin> {
-    return this.#json("POST", "/logins", { site, username, password }) as Promise<SavedLogin>;
+  loginAdd(
+    site: string,
+    username: string,
+    password: string,
+    method: LoginMethod = "password",
+  ): Promise<SavedLogin> {
+    // A password login is sent as before, so an older gateway still takes it.
+    const body = method === "password" ? { site, username, password } : { site, username, method };
+    return this.#json("POST", "/logins", body) as Promise<SavedLogin>;
   }
 
   /** Forget a login; works while the vault is locked. */

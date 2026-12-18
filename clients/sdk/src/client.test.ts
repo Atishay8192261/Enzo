@@ -269,6 +269,7 @@ describe("GatewayClient", () => {
     await client.loginsUnlock("a passphrase!");
     await client.loginAdd("https://example.com", "ada", "pw-secret");
     await client.loginsLock();
+    await client.loginAdd("https://figma.com", "ada@gmail.com", "", "google");
     await client.loginDelete("a/b");
     expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
       "GET http://enzo/logins",
@@ -276,6 +277,7 @@ describe("GatewayClient", () => {
       "POST http://enzo/logins/unlock",
       "POST http://enzo/logins",
       "POST http://enzo/logins/lock",
+      "POST http://enzo/logins",
       "DELETE http://enzo/logins/a%2Fb",
     ]);
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ passphrase: "a passphrase!" });
@@ -283,6 +285,12 @@ describe("GatewayClient", () => {
       site: "https://example.com",
       username: "ada",
       password: "pw-secret",
+    });
+    // Another way to sign in sends its method and no password at all (Hark gap 11).
+    expect(JSON.parse(String(seen[5]?.init.body))).toEqual({
+      site: "https://figma.com",
+      username: "ada@gmail.com",
+      method: "google",
     });
   });
 
