@@ -1,4 +1,4 @@
-import type { FilesClient, GoalsClient } from "@enzo/chat";
+import { type FilesClient, type GoalsClient, reasonOf } from "@enzo/chat";
 import type { Goal } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 import { Files } from "./Files.tsx";
@@ -27,7 +27,7 @@ export function Goals({ client }: { client: GoalsClient & FilesClient }) {
         setError(null);
       })
       .catch((e: unknown) => {
-        if (live) setError(`Couldn't load your goals: ${e instanceof Error ? e.message : e}`);
+        if (live) setError(`Couldn't load your goals: ${reasonOf(e)}`);
       });
     return () => {
       live = false;

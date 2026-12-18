@@ -1,3 +1,4 @@
+import { reasonOf } from "@enzo/chat";
 import type { GatewayClient, WebSession } from "@enzo/sdk";
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "./Shell.tsx";
@@ -52,8 +53,7 @@ export function SignedIn({
   useEffect(() => {
     let live = true;
     load().catch((e: unknown) => {
-      if (live)
-        setError(`Couldn't load the signed-in browsers: ${e instanceof Error ? e.message : e}`);
+      if (live) setError(`Couldn't load the signed-in browsers: ${reasonOf(e)}`);
     });
     return () => {
       live = false;
@@ -74,7 +74,7 @@ export function SignedIn({
       setNotice(`Signed out ${name(s)}.`);
       await load();
     } catch (e: unknown) {
-      setError(`Couldn't sign out ${name(s)}: ${e instanceof Error ? e.message : e}`);
+      setError(`Couldn't sign out ${name(s)}: ${reasonOf(e)}`);
     }
   };
 
@@ -86,7 +86,7 @@ export function SignedIn({
       setNotice(n === 1 ? "Signed out 1 other browser." : `Signed out ${n} other browsers.`);
       await load();
     } catch (e: unknown) {
-      setError(`Couldn't sign out the other browsers: ${e instanceof Error ? e.message : e}`);
+      setError(`Couldn't sign out the other browsers: ${reasonOf(e)}`);
     }
   };
 

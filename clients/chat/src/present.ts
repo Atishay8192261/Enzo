@@ -236,7 +236,19 @@ export function limitAsks(current: number | null, next: number | null): boolean 
  * ("/projects failed: HTTP 422: Enzo never works in your home folder" → the reason). */
 export function reasonOf(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
+  // No reason from the gateway, only the request and its code: say what the code means.
+  const bare = /^\S+ failed: HTTP (\d+)$/.exec(text);
+  if (bare) return codeWords(Number(bare[1]));
   return text.replace(/^.*?HTTP \d+: /, "");
+}
+
+/** What an HTTP code with no reason means to the user. */
+function codeWords(code: number): string {
+  if (code === 502 || code === 503 || code === 504)
+    return "Enzo isn't answering right now. Try again in a minute.";
+  if (code === 401) return "You're signed out. Run enzo web to sign in again.";
+  if (code >= 500) return "Enzo hit an error. Try again.";
+  return `Something went wrong (error ${code}). Try again.`;
 }
 
 /** "1 tool", "3 tools". */

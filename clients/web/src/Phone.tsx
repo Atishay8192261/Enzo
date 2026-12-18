@@ -81,7 +81,7 @@ export function Phone({ client }: { client: QuietClient }) {
       )}
       <form onSubmit={on} className="quiet-form">
         <label>
-          Your own ntfy server (optional)
+          Server (optional)
           <input
             type="url"
             placeholder="https://ntfy.sh"

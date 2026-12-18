@@ -1625,7 +1625,7 @@ describe("phone pings in the web app (ADR 0083)", () => {
     expect(link.getAttribute("href")).toBe("https://ntfy.sh/t0p1c");
     fireEvent.click(within(phone).getByRole("button", { name: "Send a test ping" }));
     await within(phone).findByText(/^Test ping sent/);
-    const server = within(phone).getByLabelText("Your own ntfy server (optional)");
+    const server = within(phone).getByLabelText("Server (optional)");
     fireEvent.change(server, { target: { value: "http://ntfy.example.com" } });
     fireEvent.click(within(phone).getByRole("button", { name: "Save" }));
     expect((await within(phone).findByRole("alert")).textContent).toBe(
@@ -2298,7 +2298,7 @@ describe("Settings when Enzo does not answer", () => {
     const panel = await openSettings(client({ connections: down() }), "Accounts");
     const section = within(panel).getByRole("region", { name: "Accounts" });
     expect((await within(section).findByRole("alert")).textContent).toBe(
-      "Couldn't load your accounts: /x failed: HTTP 502",
+      "Couldn't load your accounts: Enzo isn't answering right now. Try again in a minute.",
     );
     expect(within(section).queryByText("Loading accounts…")).toBeNull();
   });
@@ -2306,12 +2306,12 @@ describe("Settings when Enzo does not answer", () => {
   it("Connectors and Memories say what they couldn't load, like every other tab", async () => {
     let panel = await openSettings(client({ connectors: down() }), "Connectors");
     expect((await within(panel).findByRole("alert")).textContent).toBe(
-      "Couldn't load your connectors: /x failed: HTTP 502",
+      "Couldn't load your connectors: Enzo isn't answering right now. Try again in a minute.",
     );
     cleanup();
     panel = await openSettings(client({ importPrompt: down() }), "Memories");
     expect((await within(panel).findByRole("alert")).textContent).toBe(
-      "Couldn't load the words to ask with: /x failed: HTTP 502",
+      "Couldn't load the words to ask with: Enzo isn't answering right now. Try again in a minute.",
     );
   });
 });
@@ -2602,12 +2602,9 @@ describe("Home, as bands (ADR 0101)", () => {
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
     expect(card.textContent).toContain("Not included");
-    expect(card.textContent).toContain(
-      "Calendar: Google Calendar is not connected (or this access was not granted): connect Google in Settings",
-    );
-    expect(card.textContent).toContain(
-      "Pull requests: GitHub is not connected (or this access was not granted): connect GitHub in Settings",
-    );
+    expect(card.textContent).toContain("Calendar: connect Google in Settings");
+    expect(card.textContent).toContain("Pull requests: connect GitHub in Settings");
+    expect(card.textContent).not.toContain("not granted");
     expect(card.textContent).not.toContain("/login");
   });
 
@@ -2625,7 +2622,7 @@ describe("Home, as bands (ADR 0101)", () => {
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent).toContain("Ana: Setup: /login google read");
     expect(card.textContent).toContain("Ask why it says: /login github");
-    expect(card.textContent).toContain("not granted): connect Google in Settings");
+    expect(card.textContent).toContain("Calendar: connect Google in Settings");
   });
 
   it("names smart routing in a word the menu shows whole, and says what it does", async () => {

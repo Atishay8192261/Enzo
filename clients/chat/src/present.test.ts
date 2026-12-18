@@ -235,6 +235,16 @@ describe("approval details and limits", () => {
       "Not your home folder.",
     );
     expect(reasonOf("offline")).toBe("offline");
+    expect(reasonOf(new Error("/home?timezone=UTC failed: HTTP 502"))).toBe(
+      "Enzo isn't answering right now. Try again in a minute.",
+    );
+    expect(reasonOf(new Error("/brains failed: HTTP 500"))).toBe("Enzo hit an error. Try again.");
+    expect(reasonOf(new Error("/brains failed: HTTP 401"))).toBe(
+      "You're signed out. Run enzo web to sign in again.",
+    );
+    expect(reasonOf(new Error("/brains failed: HTTP 418"))).toBe(
+      "Something went wrong (error 418). Try again.",
+    );
     expect(dollarWords(0.053)).toBe("$0.053");
     expect(dollarWords(2)).toBe("$2.00");
   });

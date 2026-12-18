@@ -1,4 +1,10 @@
-import { NOTHING_RUNNING, type RunningClient, type RunningLine, runningNow } from "@enzo/chat";
+import {
+  NOTHING_RUNNING,
+  type RunningClient,
+  type RunningLine,
+  reasonOf,
+  runningNow,
+} from "@enzo/chat";
 import { useCallback, useEffect, useState } from "react";
 
 /**
@@ -23,7 +29,7 @@ export function RunningNow({ client }: { client: RunningClient }) {
   useEffect(() => {
     let live = true;
     load().catch((e: unknown) => {
-      if (live) setError(`Couldn't load what is running: ${e instanceof Error ? e.message : e}`);
+      if (live) setError(`Couldn't load what is running: ${reasonOf(e)}`);
     });
     return () => {
       live = false;
@@ -39,7 +45,7 @@ export function RunningNow({ client }: { client: RunningClient }) {
       setError(null);
       await load();
     } catch (e: unknown) {
-      setError(`Couldn't ${line.action.toLowerCase()} it: ${e instanceof Error ? e.message : e}`);
+      setError(`Couldn't ${line.action.toLowerCase()} it: ${reasonOf(e)}`);
     }
   };
 

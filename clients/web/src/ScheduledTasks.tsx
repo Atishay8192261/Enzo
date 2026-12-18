@@ -1,3 +1,4 @@
+import { reasonOf } from "@enzo/chat";
 import type { GatewayClient, RunOutcome, Scheduled, ScheduledNotice } from "@enzo/sdk";
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "./Shell.tsx";
@@ -84,7 +85,7 @@ export function ScheduledTasks({
   useEffect(() => {
     let live = true;
     load().catch((e: unknown) => {
-      if (live) setError(`Couldn't load what is scheduled: ${e instanceof Error ? e.message : e}`);
+      if (live) setError(`Couldn't load what is scheduled: ${reasonOf(e)}`);
     });
     return () => {
       live = false;
@@ -99,7 +100,7 @@ export function ScheduledTasks({
       setOpen(null);
       await load();
     } catch (e: unknown) {
-      setError(`Couldn't cancel “${item.text}”: ${e instanceof Error ? e.message : e}`);
+      setError(`Couldn't cancel “${item.text}”: ${reasonOf(e)}`);
     }
   };
 
@@ -111,7 +112,7 @@ export function ScheduledTasks({
       await load();
     } catch (e: unknown) {
       const act = on ? "pause" : "resume";
-      setError(`Couldn't ${act} “${item.text}”: ${e instanceof Error ? e.message : e}`);
+      setError(`Couldn't ${act} “${item.text}”: ${reasonOf(e)}`);
     }
   };
 
@@ -223,7 +224,7 @@ function ScheduledDetail({
         if (live) setRuns(pastRuns(item, all));
       })
       .catch((e: unknown) => {
-        if (live) setRunsError(`Couldn't load its runs: ${e instanceof Error ? e.message : e}`);
+        if (live) setRunsError(`Couldn't load its runs: ${reasonOf(e)}`);
       });
     return () => {
       live = false;

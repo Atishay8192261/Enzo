@@ -7,7 +7,10 @@ afterEach(cleanup);
 const noop = () => {};
 const actions = {} as Parameters<typeof ProjectsPage>[0]["actions"];
 
-function page(chats: Parameters<typeof ProjectsPage>[0]["chats"]) {
+function page(
+  chats: Parameters<typeof ProjectsPage>[0]["chats"],
+  reach: Parameters<typeof ProjectsPage>[0]["reach"] = "ok",
+) {
   return render(
     <ProjectsPage
       chats={chats}
@@ -22,6 +25,7 @@ function page(chats: Parameters<typeof ProjectsPage>[0]["chats"]) {
       onTemporary={noop}
       actions={actions}
       search={async () => ({ results: [], by_meaning: false })}
+      reach={reach}
     />,
   );
 }
@@ -32,5 +36,15 @@ describe("Projects", () => {
     expect(screen.getByText(/are a space for longer work/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "New chat" })).toBeTruthy();
     expect(screen.queryByRole("searchbox", { name: "Search chats" })).toBeNull();
+  });
+
+  it("doesn't say there are no projects before Enzo answers", () => {
+    page([], "connecting");
+    expect(screen.getByRole("status").textContent).toBe("Loading…");
+    expect(screen.queryByText(/are a space for longer work/)).toBeNull();
+    cleanup();
+    page([], "offline");
+    expect(screen.getByRole("alert").textContent).toMatch(/Can't reach Enzo right now/);
+    expect(screen.queryByText(/are a space for longer work/)).toBeNull();
   });
 });

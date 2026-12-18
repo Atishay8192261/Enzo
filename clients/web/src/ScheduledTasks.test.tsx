@@ -140,7 +140,7 @@ describe("Scheduled tasks", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Couldn't pause “Check the price of the blue kettle”: HTTP 404: already done",
+      "Couldn't pause “Check the price of the blue kettle”: already done",
     );
   });
 
