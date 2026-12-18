@@ -266,6 +266,13 @@ def watch_out(h: Hook) -> WatchOut:
     )
 
 
+#: A local page's card: nothing is read before the yes (security review L5).
+LOCAL_UNREAD = (
+    "This page is on your computer or your home network, so Enzo reads it only after you say "
+    "yes. Turning the watch on shows what it reads."
+)
+
+
 def watch_tools(
     watcher: Watcher, *, on_set: Callable[[], None] = lambda: None
 ) -> list[Tool[Any, Any]]:
@@ -279,6 +286,11 @@ def watch_tools(
         if isinstance(target, PageTarget) and watcher.sources.own_site(target.url):
             msg = "that is Enzo's own address, which a watch never reads"
             raise ValueError(msg)
+        if local:
+            # A page on this computer or the home network (a router, a printer, a cloud
+            # server's metadata) is read only after the yes: text Enzo read could have asked
+            # for this watch to learn what such a page says.
+            return Prepared(exact, detail=LOCAL_UNREAD)
         try:
             found = await watcher.read_now(target, user_zone(), p.rule, p.match)
         except PollError as exc:
@@ -301,6 +313,7 @@ def watch_tools(
         activity=lambda p: f"Setting up a watch: {plain_words(p.what, ACTIVITY_CHARS)}",
         prepare=prepare_watch,
         timeout_s=90,
+        untrusted_output=True,  # what it reads now: the page's own words
     )
     async def watch(p: WatchParams) -> Created:
         tz = user_zone()
@@ -366,6 +379,7 @@ def watch_tools(
         activity=lambda p: f"Turning on watch #{p.id}",
         prepare=prepare_enable,
         timeout_s=90,
+        untrusted_output=True,
     )
     async def enable_watch(p: EnableParams) -> WatchOut:
         try:
@@ -391,6 +405,7 @@ def watch_tools(
         name="cancel_watch",
         description="Cancel a watch the user no longer wants. Find its number first.",
         activity=lambda _p: "Cancelling a watch",
+        untrusted_output=True,
     )
     async def cancel_watch(p: CancelParams) -> WatchOut:
         try:

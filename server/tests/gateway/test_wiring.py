@@ -416,7 +416,10 @@ async def test_the_app_registers_the_core_tools(
         "git_status",
         "git_diff",
         "git_log",
-        "list_watches",  # what a watch last read is outside content
+        "watch",  # what a watch reads is outside content (review L5)
+        "enable_watch",
+        "list_watches",
+        "cancel_watch",
         "show_brief",  # email subjects and event titles are outside content (ADR 0053)
         "search_notes",
         "read_document",  # a document's text is outside content (ADR 0042)
