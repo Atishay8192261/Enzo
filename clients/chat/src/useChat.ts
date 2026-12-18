@@ -262,6 +262,15 @@ export function queuedText(queued: Queued): string {
     .join("\n\n");
 }
 
+/** The gateway could not be used: unreachable, or it refused this app's token (401). */
+function offline(e: unknown): ChatAction {
+  return {
+    type: "offline",
+    error: message(e),
+    refused: e instanceof GatewayError && e.status === 401,
+  };
+}
+
 export function useChat(
   client: ChatClient,
   memory: ConversationMemory,
@@ -279,7 +288,7 @@ export function useChat(
         if (!cancelled) dispatch({ type: "connected", ...c });
       },
       (e: unknown) => {
-        if (!cancelled) dispatch({ type: "offline", error: message(e) });
+        if (!cancelled) dispatch(offline(e));
       },
     );
     return () => {
@@ -304,7 +313,7 @@ export function useChat(
           },
           () => dispatch({ type: "gateway", online: false }),
         )
-        .catch((e: unknown) => dispatch({ type: "offline", error: message(e) }))
+        .catch((e: unknown) => dispatch(offline(e)))
         .finally(() => {
           checking.current = false;
         });
