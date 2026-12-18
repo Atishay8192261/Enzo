@@ -2094,6 +2094,58 @@ describe("Connectors", () => {
     );
   });
 
+  it("connects a popular service in one click, and hides what is already added (#230 D13)", async () => {
+    const linear = {
+      name: "linear",
+      label: "Linear",
+      transport: "http" as const,
+      where: "https://mcp.linear.app/mcp",
+      has_key: false,
+      sign_in: true,
+      state: "working" as const,
+      detail: null,
+      tools: [],
+    };
+    const preview = {
+      name: "notion",
+      label: "Notion",
+      tools: [{ name: "search", title: "Search pages.", changes: false }],
+    };
+    const startConnectorSignIn = vi.fn(async () => ({ login_id: "l1", url: "http://x/auth" }));
+    const connectorSignIn = vi.fn(async () => ({
+      status: "connected" as const,
+      message: null,
+      preview,
+    }));
+    const addConnector = vi.fn(async () => ({ ...linear, name: "notion", label: "Notion" }));
+    const panel = await openSettings(
+      client({
+        connectors: vi.fn(async () => [linear]),
+        startConnectorSignIn,
+        connectorSignIn,
+        addConnector,
+      }),
+      "Connectors",
+    );
+    const popular = await within(panel).findByRole("list", { name: "Popular connectors" });
+    expect(within(popular).queryByRole("button", { name: "Connect Linear" })).toBeNull();
+    fireEvent.click(within(popular).getByRole("button", { name: "Connect Notion" }));
+    expect(startConnectorSignIn).toHaveBeenCalledWith({
+      name: "notion",
+      url: "https://mcp.notion.com/mcp",
+      sign_in: true,
+    });
+    // The same preview as typing it in: nothing is saved until Add.
+    fireEvent.click(await within(panel).findByRole("button", { name: "Add Notion" }));
+    await waitFor(() =>
+      expect(addConnector).toHaveBeenCalledWith(
+        { name: "notion", url: "https://mcp.notion.com/mcp", sign_in: true, login_id: "l1" },
+        null,
+        ["search"],
+      ),
+    );
+  });
+
   it("cannot be kept once the removal has started", async () => {
     const notes = {
       name: "notes",

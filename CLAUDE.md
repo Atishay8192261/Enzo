@@ -882,6 +882,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - [x] Sign in to MCP servers (ADR 0098, Atishay 2026-12-17): `/connectors add <name> <url> --sign-in` (web "Sign in"):
   the SDK's OAuth provider, attempt like Google's (`/connectors/sign-in`, `/auth/mcp/`), tokens only in the vault entry
   `connector:<name>`; a refused refresh stops it with "sign in again", and `/connectors check` signs in again.
+- [x] One-click connectors (#230 D13): Settings → Connections lists Notion, Linear, Atlassian and Sentry with a
+  Connect pill that signs in to the service's own server (ADR 0098) and shows the usual preview before Add. Slack,
+  Asana and Home Assistant wait for hand-registered clients or client id documents.
 - [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
   0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_token` cookie. Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code

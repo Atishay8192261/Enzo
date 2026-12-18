@@ -30,6 +30,38 @@ export function specOf(name: string, where: string, keyGoes: string): ConnectorS
 
 export const UNCLOSED = "A quote is not closed: close it, or remove it.";
 
+/**
+ * Popular services that sign in with one click (#230 D13, ADR 0098): each runs its own hosted MCP
+ * server with dynamic client registration, so Connect is the whole setup. Slack, Asana and Home
+ * Assistant need a client registered by hand, which Enzo does not do yet.
+ */
+export const POPULAR = [
+  {
+    name: "notion",
+    label: "Notion",
+    url: "https://mcp.notion.com/mcp",
+    what: "pages and databases",
+  },
+  {
+    name: "linear",
+    label: "Linear",
+    url: "https://mcp.linear.app/mcp",
+    what: "issues and projects",
+  },
+  {
+    name: "atlassian",
+    label: "Atlassian",
+    url: "https://mcp.atlassian.com/v2/mcp",
+    what: "Jira and Confluence",
+  },
+  {
+    name: "sentry",
+    label: "Sentry",
+    url: "https://mcp.sentry.dev/mcp",
+    what: "errors in your apps",
+  },
+] as const;
+
 const STATE: Record<Connector["state"], string> = {
   working: "✓ working",
   stopped: "paused",
@@ -91,6 +123,22 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     if (!result.ok) throw new Error(result.text);
     return result;
   };
+  /** One click: the service's own server, signed in to, then the same preview as typing it. */
+  const connectPopular = (p: (typeof POPULAR)[number]) => {
+    setName(p.name);
+    setWhere(p.url);
+    setSignIn(true);
+    void act(async () => {
+      const signed = await waitForSignIn(() =>
+        client.startConnectorSignIn({ name: p.name, url: p.url, sign_in: true }),
+      );
+      setLoginId(signed.loginId);
+      setPreview(signed.preview);
+      return null;
+    });
+  };
+  const added = (p: (typeof POPULAR)[number]) =>
+    all?.some((c) => c.name === p.name || c.where === p.url) ?? false;
   const check = (e: FormEvent) => {
     e.preventDefault();
     void act(async () => {
@@ -129,9 +177,9 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     <section className="settings connectors" aria-label="Connectors">
       <h2>Connectors</h2>
       <p className="muted">
-        Add an MCP server (a team tool, a database, one on this computer) by its address or a
-        command. Its key goes to the vault, never to a chat. Enzo asks before anything that changes
-        something.
+        Connect a popular service in one click, or add an MCP server (a team tool, a database, one
+        on this computer) by its address or a command. Its key goes to the vault, never to a chat.
+        Enzo asks before anything that changes something.
       </p>
       {error && <p role="alert">{error}</p>}
       {done && <p role="status">{done}</p>}
@@ -230,55 +278,77 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           </div>
         </section>
       ) : (
-        <form onSubmit={check}>
-          <input
-            aria-label="Connector name"
-            placeholder="name, e.g. notion"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={busy}
-          />
-          <input
-            aria-label="Address or command"
-            placeholder="https://… or a command, e.g. npx -y some-mcp-server"
-            value={where}
-            onChange={(e) => setWhere(e.target.value)}
-            disabled={busy}
-          />
-          <label>
-            <input
-              type="checkbox"
-              checked={signIn}
-              onChange={(e) => setSignIn(e.target.checked)}
-              disabled={busy || !/^https?:\/\//.test(where.trim())}
-            />{" "}
-            Sign in to it instead of using a key
-          </label>
-          {!signIn && (
-            <>
-              <input
-                type="password"
-                aria-label="Key (optional)"
-                placeholder="key, if it needs one (optional)"
-                autoComplete="off"
-                spellCheck={false}
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                disabled={busy}
-              />
-              <input
-                aria-label="Where the key goes (optional)"
-                placeholder="header or variable for the key (optional)"
-                value={keyGoes}
-                onChange={(e) => setKeyGoes(e.target.value)}
-                disabled={busy}
-              />
-            </>
+        <>
+          {POPULAR.some((p) => !added(p)) && (
+            <ul className="connector-list popular" aria-label="Popular connectors">
+              {POPULAR.filter((p) => !added(p)).map((p) => (
+                <li key={p.name} className="popular-connector">
+                  <span>
+                    <strong>{p.label}</strong> <span className="muted">· {p.what}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="pill-step needs"
+                    aria-label={`Connect ${p.label}`}
+                    disabled={busy}
+                    onClick={() => connectPopular(p)}
+                  >
+                    Connect
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-          <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
-            {signIn ? "Sign in" : "Check"}
-          </button>
-        </form>
+          <form onSubmit={check}>
+            <input
+              aria-label="Connector name"
+              placeholder="name, e.g. notion"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={busy}
+            />
+            <input
+              aria-label="Address or command"
+              placeholder="https://… or a command, e.g. npx -y some-mcp-server"
+              value={where}
+              onChange={(e) => setWhere(e.target.value)}
+              disabled={busy}
+            />
+            <label>
+              <input
+                type="checkbox"
+                checked={signIn}
+                onChange={(e) => setSignIn(e.target.checked)}
+                disabled={busy || !/^https?:\/\//.test(where.trim())}
+              />{" "}
+              Sign in to it instead of using a key
+            </label>
+            {!signIn && (
+              <>
+                <input
+                  type="password"
+                  aria-label="Key (optional)"
+                  placeholder="key, if it needs one (optional)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                  disabled={busy}
+                />
+                <input
+                  aria-label="Where the key goes (optional)"
+                  placeholder="header or variable for the key (optional)"
+                  value={keyGoes}
+                  onChange={(e) => setKeyGoes(e.target.value)}
+                  disabled={busy}
+                />
+              </>
+            )}
+            <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
+              {signIn ? "Sign in" : "Check"}
+            </button>
+          </form>
+        </>
       )}
     </section>
   );
