@@ -1036,6 +1036,8 @@ export interface Panel {
   /** A run is filling it now. */
   refreshing: boolean;
   hidden: boolean;
+  /** The user made it span the whole row of Home's grid (`saveHomeLayout`). */
+  wide?: boolean;
   /** The Automations panel: one entry per thing that runs on its own, with what cancels it
    * (`task`/`reminder`: `cancelScheduled`, `watch`: `cancelWatch`, `panel`: `deletePanel`);
    * null for the other panels (ADR 0102 #5). */
@@ -2251,6 +2253,12 @@ export class GatewayClient {
   /** Show a hidden panel again. */
   async showPanel(key: string): Promise<void> {
     await this.#json("POST", `/home/panels/${enc(key)}/show`);
+  }
+
+  /** How the user arranged Home's panels: every panel's key in the order shown, and the keys of
+   * the ones shown wide. Home lists the panels in this order from then on, in every app. */
+  async saveHomeLayout(order: string[], wide: string[]): Promise<void> {
+    await this.#json("PUT", "/home/layout", { order, wide });
   }
 
   /** Where the user is, for Home's weather panel: send it only when they press Share (Enzo

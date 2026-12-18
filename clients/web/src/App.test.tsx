@@ -370,7 +370,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     showPanel: vi.fn(async () => {}),
     addPanel: vi.fn(),
     refreshPanel: vi.fn(),
-    movePanel: vi.fn(),
+    saveHomeLayout: vi.fn(async () => {}),
     deletePanel: vi.fn(async () => {}),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),

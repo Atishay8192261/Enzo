@@ -18,6 +18,7 @@ from enzo.brief import Briefs
 from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.goals import Goals
+from enzo.home.state import arranged, read_layout, save
 from enzo.ideas import Ideas
 from enzo.library import Library
 from enzo.panels.blocks import validate_blocks
@@ -339,6 +340,53 @@ async def test_a_built_in_panel_can_be_hidden_and_shown_again(rig: Rig) -> None:
         assert {p["hidden"] for p in (await home(c))["panels"]} == {False}
         assert (await c.post("/home/panels/nope/hide")).status_code == 404
     assert json.loads((rig.config_dir / "home.json").read_text())["hidden"] == []
+
+
+async def test_the_user_arranges_the_panels_and_home_keeps_their_order_and_sizes(
+    rig: Rig,
+) -> None:
+    async with rig.client() as c:
+        r = await c.put(
+            "/home/layout", json={"order": ["saved", "goals", "gone"], "wide": ["goals", "nope"]}
+        )
+        assert r.status_code == 204
+        panels = (await home(c))["panels"]
+        # Their order first, then the rest in Home's own order; a key no panel has changes
+        # nothing, and a wide key outside the order is dropped.
+        assert [(p["key"], p["wide"]) for p in panels] == [
+            ("saved", False),
+            ("goals", True),
+            ("weather", False),
+            ("ideas", False),
+            ("automations", False),
+        ]
+        kept = json.loads((rig.config_dir / "home.json").read_text())["layout"]
+        assert kept == {"order": ["saved", "goals", "gone"], "wide": ["goals"]}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"order": [""]},
+        {"order": ["x" * 201]},
+        {"order": [f"p{i}" for i in range(201)]},
+        {"order": ["goals"], "wide": ["goals"], "extra": 1},
+        {"wide": ["goals"]},
+    ],
+)
+async def test_a_layout_out_of_bounds_is_refused(rig: Rig, body: dict[str, Any]) -> None:
+    async with rig.client() as c:
+        assert (await c.put("/home/layout", json=body)).status_code == 422
+    assert not (rig.config_dir / "home.json").exists()
+
+
+def test_a_layout_that_cannot_be_read_is_home_s_own_order(tmp_path: Path) -> None:
+    for layout in ["nope", {"order": "goals"}, {"order": [1, "goals", "goals"], "wide": [2]}]:
+        save(tmp_path, {"layout": layout})
+        order, wide = read_layout(tmp_path)
+        assert order in ([], ["goals"])
+        assert wide == set()
+    assert arranged(["a", "b", "c"], str, ["c", "x", "a"]) == ["c", "a", "b"]
 
 
 async def test_home_needs_the_token_and_keeps_no_secret(rig: Rig) -> None:

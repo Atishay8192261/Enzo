@@ -140,6 +140,7 @@ describe("GatewayClient", () => {
     await client.dismissConnect("google");
     await client.hidePanel("goals");
     await client.showPanel("goals");
+    await client.saveHomeLayout(["saved", "goals"], ["goals"]);
     expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "GET http://enzo/home?timezone=Europe%2FParis",
       "GET http://enzo/home",
@@ -148,6 +149,7 @@ describe("GatewayClient", () => {
       "POST http://enzo/home/connect/google/dismiss",
       "POST http://enzo/home/panels/goals/hide",
       "POST http://enzo/home/panels/goals/show",
+      "PUT http://enzo/home/layout",
     ]);
   });
 

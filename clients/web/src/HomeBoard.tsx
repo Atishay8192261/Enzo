@@ -41,6 +41,7 @@ import { Markdown, safeUrl } from "./Markdown.tsx";
 import { type PanelActions, PanelCard } from "./Panel.tsx";
 import { RunningNow } from "./Running.tsx";
 import { LONG_PRESS_MS, type MenuTarget } from "./Thread.tsx";
+import { WidgetGrid } from "./WidgetGrid.tsx";
 
 export type HomeBoardClient = Pick<
   GatewayClient,
@@ -51,7 +52,7 @@ export type HomeBoardClient = Pick<
   | "hidePanel"
   | "showPanel"
   | "refreshPanel"
-  | "movePanel"
+  | "saveHomeLayout"
   | "deletePanel"
   | "keepInLibrary"
   | "shareLocation"
@@ -276,6 +277,8 @@ export function HomeBoard({
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Arrange mode: the widgets show grips, a size switch and Hide.
+  const [arranging, setArranging] = useState(false);
   const last = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reading = useRef(0);
@@ -364,8 +367,7 @@ export function HomeBoard({
       </p>
     );
 
-  const mine = home.panels.filter((p) => !p.builtin && !p.hidden);
-  const builtIns = home.panels.filter((p) => p.builtin && !p.hidden);
+  const onHome = home.panels.filter((p) => !p.hidden);
   const hidden = home.panels.filter((p) => p.hidden);
   const act = async (what: () => Promise<unknown>, failed: string) => {
     try {
@@ -377,24 +379,105 @@ export function HomeBoard({
     request();
   };
 
+  // The user's arrangement: onHome at once, then kept for every app (hidden panels keep their place).
+  const arrange = (order: string[], wide: string[]) => {
+    const byKey = new Map(home.panels.map((p) => [p.key, p]));
+    const all = [...order, ...home.panels.map((p) => p.key).filter((k) => !order.includes(k))];
+    const wideSet = new Set(wide);
+    setHome({
+      ...home,
+      panels: all.flatMap((k) => {
+        const p = byKey.get(k);
+        return p ? [{ ...p, wide: wideSet.has(k) }] : [];
+      }),
+    });
+    void act(() => client.saveHomeLayout(all, wide), "Couldn't keep that layout");
+  };
+  const wideKeys = () => onHome.filter((p) => p.wide).map((p) => p.key);
+  const hide = (key: string) => {
+    setHome({
+      ...home,
+      panels: home.panels.map((p) => (p.key === key ? { ...p, hidden: true } : p)),
+    });
+    void act(() => client.hidePanel(key), "Couldn't hide it");
+  };
+
   const panelActions = (panel: Panel): PanelActions => {
+    const at = onHome.indexOf(panel);
+    const keys = onHome.map((p) => p.key);
+    const move = {
+      onMove: (to: "up" | "down") => {
+        const next = keys.filter((k) => k !== panel.key);
+        next.splice(at + (to === "up" ? -1 : 1), 0, panel.key);
+        arrange(next, wideKeys());
+      },
+      canUp: at > 0,
+      canDown: at < onHome.length - 1,
+    };
     if (panel.builtin)
       return {
         ...(panel.key === "weather" && !panel.asks
           ? { onForget: () => void act(() => client.forgetLocation(), "Couldn't forget it") }
           : {}),
-        onHide: () => void act(() => client.hidePanel(panel.key), "Couldn't hide it"),
+        ...move,
+        onHide: () => hide(panel.key),
       };
-    const at = mine.indexOf(panel);
     const id = Number(panel.key);
     return {
       onRefresh: () => void act(() => client.refreshPanel(id), "Couldn't refresh it"),
       ...(panel.chat_id ? { onEdit: () => onOpenChat(panel.chat_id as string) } : {}),
-      onMove: (to) => void act(() => client.movePanel(id, to), "Couldn't move it"),
-      canUp: at > 0,
-      canDown: at < mine.length - 1,
+      ...move,
       onRemove: () => void act(() => client.deletePanel(id), "Couldn't remove it"),
     };
+  };
+
+  const builtInCard = (panel: Panel) => (
+    <PanelCard
+      panel={panel.key === "automations" && panel.items?.length ? { ...panel, blocks: [] } : panel}
+      actions={panelActions(panel)}
+      empty={
+        (panel.key === "automations" && panel.items?.length) ||
+        panel.asks ||
+        panel.state === "failed"
+          ? null
+          : BUILT_IN_EMPTY[panel.key]
+      }
+      menu={menu()}
+    >
+      {panel.key === "automations" && (
+        <AutomationRows client={client} items={panel.items ?? []} onChange={request} />
+      )}
+      {panel.key === "weather" && panel.asks === "location" && (
+        <ShareLocation client={client} onChange={request} />
+      )}
+      {panel.key === "goals" && <GoalsMore client={client} />}
+      {panel.key === "ideas" && (
+        <OwnIdeas
+          client={client}
+          onStart={onStartIdea}
+          again={refresh}
+          onChange={() => {
+            onIdeasChange();
+            request();
+          }}
+        />
+      )}
+      {panel.key === "saved" && <SavedMore client={client} onChange={request} />}
+    </PanelCard>
+  );
+  const card = (key: string) => {
+    const panel = onHome.find((p) => p.key === key);
+    if (!panel) return null;
+    return panel.builtin ? (
+      builtInCard(panel)
+    ) : (
+      <PanelCard
+        panel={panel}
+        actions={panelActions(panel)}
+        empty={panel.refreshing ? <p className="pb shimmer">Filling it in…</p> : undefined}
+        menu={menu()}
+      />
+    );
   };
 
   const dismiss = async (item: HomeHappened) => {
@@ -608,55 +691,29 @@ export function HomeBoard({
         </Band>
       )}
       <Band label="Panels">
-        {builtIns.map((panel) => (
-          <PanelCard
-            key={panel.key}
-            panel={
-              panel.key === "automations" && panel.items?.length ? { ...panel, blocks: [] } : panel
-            }
-            actions={panelActions(panel)}
-            empty={
-              (panel.key === "automations" && panel.items?.length) ||
-              panel.asks ||
-              panel.state === "failed"
-                ? null
-                : BUILT_IN_EMPTY[panel.key]
-            }
-            menu={menu()}
-          >
-            {panel.key === "automations" && (
-              <AutomationRows client={client} items={panel.items ?? []} onChange={request} />
-            )}
-            {panel.key === "weather" && panel.asks === "location" && (
-              <ShareLocation client={client} onChange={request} />
-            )}
-            {panel.key === "goals" && <GoalsMore client={client} />}
-            {panel.key === "ideas" && (
-              <OwnIdeas
-                client={client}
-                onStart={onStartIdea}
-                again={refresh}
-                onChange={() => {
-                  onIdeasChange();
-                  request();
-                }}
-              />
-            )}
-            {panel.key === "saved" && <SavedMore client={client} onChange={request} />}
-          </PanelCard>
-        ))}
-        {mine.map((panel) => (
-          <PanelCard
-            key={panel.key}
-            panel={panel}
-            actions={panelActions(panel)}
-            empty={panel.refreshing ? <p className="pb shimmer">Filling it in…</p> : undefined}
-            menu={menu()}
-          />
-        ))}
+        {onHome.length > 0 && (
+          <div className="widgets-head">
+            <h2>Widgets</h2>
+            <button
+              type="button"
+              className={arranging ? "ghost arrange on" : "ghost arrange"}
+              aria-pressed={arranging}
+              onClick={() => setArranging((on) => !on)}
+            >
+              {arranging ? "Done" : "Arrange"}
+            </button>
+          </div>
+        )}
+        <WidgetGrid
+          widgets={onHome.map((p) => ({ key: p.key, title: p.title, wide: Boolean(p.wide) }))}
+          editing={arranging}
+          render={card}
+          onArrange={arrange}
+          onHide={hide}
+        />
         {hidden.length > 0 && (
           <p className="hidden-panels">
-            Hidden:{" "}
+            {arranging ? "Add back:" : "Hidden:"}{" "}
             {hidden.map((p) => (
               <button
                 key={p.key}
@@ -664,7 +721,7 @@ export function HomeBoard({
                 className="link"
                 onClick={() => void act(() => client.showPanel(p.key), "Couldn't show it")}
               >
-                Show {p.title}
+                {arranging ? `+ ${p.title}` : `Show ${p.title}`}
               </button>
             ))}
           </p>

@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request, params, status
 from fastapi import Path as PathParam
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.agent.service import ConversationService
 from enzo.brief.drafts import DraftReplies
@@ -30,7 +30,15 @@ from enzo.gateway.ideas import IdeaOut, idea_out
 from enzo.gateway.scheduled import BriefOut
 from enzo.home import connect, patterns
 from enzo.home.deadlines import Deadlines
-from enzo.home.state import dismiss, read_choices, set_hidden
+from enzo.home.state import (
+    MAX_LAYOUT,
+    arranged,
+    dismiss,
+    read_choices,
+    read_layout,
+    save_layout,
+    set_hidden,
+)
 from enzo.home.weather import Weather, WeatherError, forget_place, keep_place, read_place
 from enzo.ideas import Idea
 from enzo.panels.blocks import MAX_BLOCKS, MAX_LIST_ROWS, Block, ListBlock, Progress, Row
@@ -193,11 +201,24 @@ class PanelOut(BaseModel):
     #: A run is filling it now.
     refreshing: bool = False
     hidden: bool = False
+    #: The user made it span the whole row of Home's grid.
+    wide: bool = False
     #: The automations panel: the same rows as its list block, with what is needed to cancel each.
     items: list[AutomationOut] | None = None
     #: What the panel needs from the user before it can show anything: "location" (the
     #: weather panel, until the user shares where they are).
     asks: Literal["location"] | None = None
+
+
+class LayoutIn(BaseModel):
+    """How the user arranged Home's panels: every key in the order shown, and the wide ones."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    order: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(max_length=MAX_LAYOUT)
+    wide: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default=[], max_length=MAX_LAYOUT
+    )
 
 
 class HomeOut(BaseModel):
@@ -569,10 +590,16 @@ async def _panels(request: Request, s: ConversationService, cfg: Settings) -> li
                 items=items,
             )
         )
-    if runner is None:
-        return built_in
-    own = [panel_out(p, refreshing=runner.running(p.id)) for p in await runner.panels.listed()]
-    return built_in + own
+    own = (
+        [panel_out(p, refreshing=runner.running(p.id)) for p in await runner.panels.listed()]
+        if runner is not None
+        else []
+    )
+    order, wide = await asyncio.to_thread(read_layout, cfg.config_dir)
+    panels = arranged(built_in + own, lambda p: p.key, order)
+    for p in panels:
+        p.wide = p.key in wide
+    return panels
 
 
 async def _weather(request: Request, cfg: Settings, *, hidden: bool) -> PanelOut:
@@ -642,6 +669,11 @@ def home_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
     @router.delete("/weather/location", status_code=status.HTTP_204_NO_CONTENT)
     async def forget_location() -> None:
         await asyncio.to_thread(forget_place, cfg.config_dir)
+
+    @router.put("/layout", status_code=status.HTTP_204_NO_CONTENT)
+    async def arrange(body: LayoutIn) -> None:
+        """The user dragged a panel or changed its size: kept for every app that shows Home."""
+        await asyncio.to_thread(save_layout, cfg.config_dir, body.order, body.wide)
 
     @router.post("/panels/{key}/hide", status_code=status.HTTP_204_NO_CONTENT)
     async def hide(request: Request, key: Key) -> None:
