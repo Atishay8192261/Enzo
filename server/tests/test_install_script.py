@@ -2,6 +2,8 @@
 Intel (x86_64) Python is on PATH or the shell runs under Rosetta (#84). The tools are faked on
 PATH, and the fake uv records what it was asked."""
 
+import hashlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -66,4 +68,106 @@ def test_other_computers_get_any_python_3_13(
     tmp_path: Path, os_name: str, arch: str, arm64: str
 ) -> None:
     asked = install(tmp_path, os_name=os_name, arch=arch, arm64=arm64)
+    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+
+
+# curl that saves a canned file for `-o PATH URL` and logs the URL.
+FAKE_CURL = r"""#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac
+  shift
+done
+echo "$url" >> "$FAKE_CURL_LOG"
+case "$url" in
+  *uv-installer.sh) printf '%s' "$FAKE_INSTALLER" > "$out" ;;
+  *) echo "anyio==4.0.0" > "$out" ;;
+esac
+"""
+# What the fake uv installer does: put a fake uv where install.sh looks for it.
+INSTALLER = 'mkdir -p "$HOME/.local/bin" && cp "$FAKE_UV_SOURCE" "$HOME/.local/bin/uv"\n'
+
+
+def run_script(
+    tmp_path: Path, script: str, *, with_uv: bool = True, **env: str
+) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fakes = {"uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL, "curl": FAKE_CURL}
+    if with_uv:
+        fakes["uv"] = FAKE_UV
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    source = tmp_path / "uv-source"
+    source.write_text(FAKE_UV)
+    source.chmod(0o755)
+    path = tmp_path / "install.sh"
+    path.write_text(script)
+    log, curl_log = tmp_path / "uv.log", tmp_path / "curl.log"
+    done = subprocess.run(  # noqa: S603 - our own script, fixed arguments
+        [SH, str(path)],
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "FAKE_LOG": str(log),
+            "FAKE_CURL_LOG": str(curl_log),
+            "FAKE_OS": "Linux",
+            "FAKE_ARCH": "x86_64",
+            "FAKE_INSTALLER": INSTALLER,
+            "FAKE_UV_SOURCE": str(source),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    asked = log.read_text().splitlines() if log.exists() else []
+    fetched = curl_log.read_text().splitlines() if curl_log.exists() else []
+    return done, [a for a in asked if a.startswith("tool install")], fetched
+
+
+def stamped(version: str) -> str:
+    return SCRIPT.read_text().replace('RELEASE=""', f'RELEASE="{version}"', 1)
+
+
+def test_a_release_installs_its_own_version_with_its_tested_dependencies(tmp_path: Path) -> None:
+    """Security review M16: users got whatever dependency versions were newest that day."""
+    done, asked, fetched = run_script(tmp_path, stamped("9.8.7"))
+    assert done.returncode == 0, done.stderr
+    assert fetched == [
+        "https://github.com/Atishay8192261/Enzo/releases/download/v9.8.7/enzo-constraints.txt"
+    ]
+    assert len(asked) == 1
+    assert asked[0].startswith("tool install --upgrade --python 3.13 --constraints ")
+    assert asked[0].endswith(" enzo-agent==9.8.7")
+
+
+def test_a_named_constraints_file_is_used_as_is(tmp_path: Path) -> None:
+    done, asked, fetched = run_script(
+        tmp_path, stamped("9.8.7"), ENZO_PACKAGE="/w/enzo.whl", ENZO_CONSTRAINTS="/w/c.txt"
+    )
+    assert done.returncode == 0, done.stderr
+    assert fetched == []
+    assert asked == ["tool install --upgrade --python 3.13 --constraints /w/c.txt /w/enzo.whl"]
+
+
+def test_an_installer_that_is_not_the_pinned_one_is_not_run(tmp_path: Path) -> None:
+    """Security review: uv's installer was piped from the web unpinned, unchecked."""
+    done, asked, fetched = run_script(tmp_path, SCRIPT.read_text(), with_uv=False)
+    assert done.returncode != 0
+    assert "SHA-256 differs" in done.stderr
+    assert fetched == ["https://github.com/astral-sh/uv/releases/download/0.11.32/uv-installer.sh"]
+    assert not (tmp_path / ".local" / "bin" / "uv").exists()
+    assert asked == []
+
+
+def test_the_pinned_installer_runs_and_enzo_installs(tmp_path: Path) -> None:
+    digest = hashlib.sha256(INSTALLER.encode()).hexdigest()
+    script = re.sub(
+        r'UV_INSTALLER_SHA256="[0-9a-f]+"', f'UV_INSTALLER_SHA256="{digest}"', SCRIPT.read_text()
+    )
+    done, asked, _ = run_script(tmp_path, script, with_uv=False)
+    assert done.returncode == 0, done.stderr
     assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]

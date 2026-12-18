@@ -226,7 +226,7 @@ Once a release exists (`https://github.com/Atishay8192261/Enzo/releases`), test 
 a fresh account or after `uv tool uninstall enzo-agent`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 ```
 
 - Expect it to work with nothing pre-installed except curl. Note the time it took, and anything

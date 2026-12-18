@@ -58,6 +58,7 @@ def test_the_unit_restarts_on_failure_starts_at_boot_and_quotes_its_command() ->
     assert "WantedBy=default.target" in unit
     assert "Environment=ENZO_PORT=8789" in unit
     assert "KillMode=mixed" in unit  # the gateway stops its own database
+    assert "NoNewPrivileges=yes" in unit  # no sudo from a command a page slipped in
     odd = service.systemd_unit(Path("/home/x/100%$HOME/enzo"), 8789)
     assert 'ExecStart="/home/x/100%%$$HOME/enzo"' in odd  # no specifier or variable expansion
 

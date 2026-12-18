@@ -133,6 +133,15 @@ def test_a_download_that_does_not_match_the_pin_is_refused_and_nothing_is_kept(
     assert list((tmp_path / spec.name).iterdir()) == []
 
 
+def test_a_download_larger_than_the_pin_stops_before_the_hash(tmp_path: Path) -> None:
+    """Security review: a huge reply filled the disk first, the hash said no only after."""
+    spec = spec_for(archive(FILES))
+    http, _ = serving(archive(FILES) + b"\0" * 1_000_000)
+    with pytest.raises(ModelError, match="larger than the pinned model"):
+        fetch(tmp_path, spec, http)
+    assert list((tmp_path / spec.name).iterdir()) == []
+
+
 def test_a_file_inside_the_archive_is_checked_too(tmp_path: Path) -> None:
     body = archive({**FILES, "onnx/model.onnx": b"other weights"})
     spec = replace(spec_for(body), files=spec_for(archive(FILES)).files)  # archive pin matches

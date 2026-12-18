@@ -8,8 +8,13 @@
 ## Decision
 
 1. **Install:**
-   - `curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh` installs
-     uv (Astral's official installer) if it is missing, then runs `uv tool install --upgrade enzo-agent`.
+   - `curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh` installs
+     uv (Astral's official installer, a pinned version, run only if its SHA-256 matches the one
+     install.sh pins) if it is missing, then runs `uv tool install --upgrade` for that release's
+     version with `--constraints` set to the dependency versions the release was tested with
+     (`enzo-constraints.txt`, exported from `uv.lock`). The script comes from the latest release,
+     where the release stamps its version in, not from `main`, so a commit to `main` changes
+     nothing users run until it is released. Updating uv's pin means updating both values.
    - Or `uv tool install enzo-agent`.
    - uv brings Python 3.13. There is no sudo and no system packages; the same command updates.
 2. **One command:**

@@ -69,6 +69,17 @@ def test_a_download_that_does_not_match_the_release_is_refused(tmp_path: Path) -
 
 
 @pytest.mark.usefixtures("released")
+def test_a_download_larger_than_the_release_stops_before_the_hash(tmp_path: Path) -> None:
+    """Security review: a huge reply filled the disk first, the hash said no only after."""
+    with (
+        github(BINARY + b"\0" * 100_000, []) as http,
+        pytest.raises(tui.TuiError, match="larger than this release's terminal app"),
+    ):
+        tui.ensure(tmp_path, http)
+    assert not list((tmp_path / "bin").iterdir())
+
+
+@pytest.mark.usefixtures("released")
 def test_a_tampered_copy_on_disk_is_replaced(tmp_path: Path) -> None:
     target = tui.path(tmp_path)
     target.parent.mkdir(parents=True)

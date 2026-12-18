@@ -145,6 +145,9 @@ RestartSec=5
 KillMode=mixed
 TimeoutStopSec=30
 UMask=0077
+# Nothing Enzo runs gains privileges (no sudo, no setuid programs): on a server with
+# password-free sudo, a command slipped into a page could otherwise run as root.
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=default.target

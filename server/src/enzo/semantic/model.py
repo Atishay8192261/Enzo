@@ -187,7 +187,12 @@ def _fetch_from(url: str, models: Path, spec: ModelSpec, http: httpx2.Client) ->
             if reply.status_code != httpx2.codes.OK:
                 msg = f"the download failed ({reply.status_code} from {_host(url)})"
                 raise ModelError(msg)
+            size = 0
             for block in reply.iter_bytes():
+                size += len(block)
+                if size > spec.size:  # never fill the disk before the hash can say no
+                    msg = "the download is larger than the pinned model, so it stopped"
+                    raise ModelError(msg)
                 digest.update(block)
                 out.write(block)
         if digest.hexdigest() != spec.sha256:

@@ -8,7 +8,7 @@ keeps your data on your machine. It chats, searches the web, reads pages, works 
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 ```
 
 Or, if you already use [uv](https://docs.astral.sh/uv/):

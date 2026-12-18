@@ -124,7 +124,12 @@ def _download(http: httpx2.Client, url: str, asset: Asset, target: Path) -> None
             if reply.status_code != httpx2.codes.OK:
                 msg = f"Could not download the terminal app ({reply.status_code} from GitHub)."
                 raise TuiError(msg)
+            size = 0
             for chunk in reply.iter_bytes():
+                size += len(chunk)
+                if size > asset.size:  # never fill the disk before the hash can say no
+                    msg = "The download is larger than this release's terminal app, so it stopped."
+                    raise TuiError(msg)
                 digest.update(chunk)
                 out.write(chunk)
         if digest.hexdigest() != asset.sha256:

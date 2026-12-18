@@ -15,7 +15,7 @@ with your model key. Decisions: ADR 0103. For everyone else, the one-line instal
 ## Set up (on the machine)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up
 tailscale funnel --bg 8800          # prints the public address, e.g. https://demo.tail1234.ts.net
 ```
