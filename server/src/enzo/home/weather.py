@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 import httpx2
 
-from enzo.home.state import load, save
+from enzo.home.state import editing, load
 from enzo.panels.blocks import Block, Summary, Tile, Tiles
 
 log = logging.getLogger("enzo.home.weather")
@@ -90,16 +90,14 @@ def read_place(config_dir: Path) -> Place | None:
 
 def keep_place(config_dir: Path, latitude: float, longitude: float, unit: Unit) -> Place:
     place = Place(round(latitude, PLACES), round(longitude, PLACES), unit)
-    record = load(config_dir)
-    record["weather"] = {"latitude": place.latitude, "longitude": place.longitude, "unit": unit}
-    save(config_dir, record)
+    with editing(config_dir) as record:
+        record["weather"] = {"latitude": place.latitude, "longitude": place.longitude, "unit": unit}
     return place
 
 
 def forget_place(config_dir: Path) -> None:
-    record = load(config_dir)
-    if record.pop("weather", None) is not None:
-        save(config_dir, record)
+    with editing(config_dir) as record:
+        record.pop("weather", None)
 
 
 class Weather:

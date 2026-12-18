@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from enzo.agent.loop import TurnOutcome
-from enzo.home.state import load, moment, save
+from enzo.home.state import editing, load, moment
 
 #: service: (its name for the user, the settings section that connects it)
 SERVICES = {
@@ -44,16 +44,16 @@ _BY_TOOL = (
 def record(config_dir: Path, service: str, reason: str, now: datetime | None = None) -> None:
     """Note that ``reason`` (what Enzo would have done) was not possible for ``service``."""
     now = now or datetime.now(UTC)
-    found = load(config_dir)
-    events = found.get("connect")
-    events = events if isinstance(events, dict) else {}
-    old = events.get(service)
-    old = old if isinstance(old, dict) else {}
-    seen = moment(old.get("at"))
-    if old.get("reason") == reason and seen is not None and now - seen < REFRESH_AFTER:
-        return  # no write on every check
-    events[service] = {**old, "reason": reason, "at": now.isoformat()}
-    save(config_dir, {**found, "connect": events})
+    with editing(config_dir) as found:
+        events = found.get("connect")
+        events = events if isinstance(events, dict) else {}
+        old = events.get(service)
+        old = old if isinstance(old, dict) else {}
+        seen = moment(old.get("at"))
+        if old.get("reason") == reason and seen is not None and now - seen < REFRESH_AFTER:
+            return  # no write on every check
+        events[service] = {**old, "reason": reason, "at": now.isoformat()}
+        found["connect"] = events
 
 
 def missing_read(config_dir: Path, label: str) -> None:
@@ -82,13 +82,13 @@ def pending(config_dir: Path, now: datetime | None = None) -> list[tuple[str, st
 
 
 def dismiss(config_dir: Path, service: str, now: datetime | None = None) -> None:
-    found = load(config_dir)
-    events = found.get("connect")
-    events = events if isinstance(events, dict) else {}
-    old = events.get(service)
-    kept = old if isinstance(old, dict) else {}
-    events[service] = {**kept, "dismissed_at": (now or datetime.now(UTC)).isoformat()}
-    save(config_dir, {**found, "connect": events})
+    with editing(config_dir) as found:
+        events = found.get("connect")
+        events = events if isinstance(events, dict) else {}
+        old = events.get(service)
+        kept = old if isinstance(old, dict) else {}
+        events[service] = {**kept, "dismissed_at": (now or datetime.now(UTC)).isoformat()}
+        found["connect"] = events
 
 
 class ConnectNotes:
