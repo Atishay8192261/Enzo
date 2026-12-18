@@ -35,6 +35,7 @@ from starlette.routing import Route
 
 from enzo.demo import invites
 from enzo.demo.invites import Invite
+from enzo.gateway.headers import SecurityHeaders
 from enzo.gateway.origin import CHANGES
 
 log = logging.getLogger("enzo.demo")
@@ -443,5 +444,7 @@ def door(
         Route("/{path:path}", routes_for.forward, methods=every),
     ]
     app = Starlette(routes=routes, lifespan=lifespan)
+    # The door's own pages too; a visitor's Enzo sets the same headers on what it sends.
+    app.add_middleware(SecurityHeaders)
     app.state.visitors = visitors
     return app
