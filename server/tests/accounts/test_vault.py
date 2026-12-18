@@ -61,6 +61,38 @@ def test_a_wrong_key_fails_loudly(tmp_path: Path) -> None:
         EncryptedFileVault(path, key()).get("provider:x")
 
 
+def test_unreadable_lists_only_the_entries_this_key_cannot_open(tmp_path: Path) -> None:
+    path = tmp_path / "vault.json"
+    EncryptedFileVault(path, key()).set("provider:old", SECRET)
+    vault = EncryptedFileVault(path, key())
+    assert vault.unreadable() == ["provider:old"]
+    vault.set("provider:new", SECRET)
+    assert vault.unreadable() == ["provider:old"]
+
+
+def test_doctor_says_when_the_vault_key_cannot_open_saved_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from enzo import cli  # noqa: PLC0415
+
+    saved_with = generate_key()
+    EncryptedFileVault(tmp_path / "vault.json", v.parse_key(saved_with)).set("provider:x", SECRET)
+    monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("ENZO_VAULT_KEY", saved_with)
+    assert cli._check_vault() == ("✓", "Credential vault: encrypted file")
+    monkeypatch.setenv("ENZO_VAULT_KEY", generate_key())
+    assert cli._check_vault() == (
+        "✗",
+        "Credential vault: this key can't open 1 saved credential (provider:x). Use the "
+        "ENZO_VAULT_KEY they were saved with, or connect those accounts again.",
+    )
+    monkeypatch.delenv("ENZO_VAULT_KEY")
+    v.write_private(tmp_path / "vault.key", generate_key() + "\n")
+    mark, line = cli._check_vault()
+    assert mark == "✗"
+    assert "Use the vault.key they were saved with" in line
+
+
 def test_a_modified_file_fails_loudly(tmp_path: Path) -> None:
     path = tmp_path / "vault.json"
     vault = EncryptedFileVault(path, key())
