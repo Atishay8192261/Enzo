@@ -357,7 +357,12 @@ export function HomeBoard({
       <p className="hcard muted" role="alert">
         {error}
       </p>
-    ) : null;
+    ) : (
+      // Shown only if the read takes a while, so a quick load doesn't flash it.
+      <p className="hcard muted home-loading" role="status">
+        Loading Home…
+      </p>
+    );
 
   const mine = home.panels.filter((p) => !p.builtin && !p.hidden);
   const builtIns = home.panels.filter((p) => p.builtin && !p.hidden);

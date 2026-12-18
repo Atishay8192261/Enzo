@@ -31,6 +31,7 @@ export function ProjectsPage({
   onTemporary,
   actions,
   search,
+  reach = "ok",
 }: {
   chats: ChatSummary[];
   here: string;
@@ -47,6 +48,8 @@ export function ProjectsPage({
   actions: ChatActions;
   /** Finds chats by words and meaning. */
   search: (q: string) => Promise<ChatSearch>;
+  /** Whether Enzo answers yet: no list, while connecting or offline, is not "no projects". */
+  reach?: "connecting" | "offline" | "ok";
 }) {
   const [q, setQ] = useState("");
   const found = useChatSearch(search, q);
@@ -119,7 +122,17 @@ export function ProjectsPage({
       ) : (
         <div className="list">
           {projects.length === 0 ? (
-            !temporary && <Explainer />
+            reach === "connecting" ? (
+              <p className="muted note" role="status">
+                Loading…
+              </p>
+            ) : reach === "offline" ? (
+              <p className="muted note" role="alert">
+                Can't reach Enzo right now. It keeps trying and picks up by itself.
+              </p>
+            ) : (
+              !temporary && <Explainer />
+            )
           ) : (
             <ul>
               {projects.map((c) => (

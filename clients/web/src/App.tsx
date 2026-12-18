@@ -1131,6 +1131,13 @@ export function App({
             }
             actions={actions}
             search={searchChats}
+            reach={
+              state.status === "connecting"
+                ? "connecting"
+                : state.status === "offline"
+                  ? "offline"
+                  : "ok"
+            }
           />
         </div>
       )}
@@ -1244,8 +1251,11 @@ export function App({
                 )}
                 {state.status === "offline" && (
                   <p className="banner error" role="alert">
-                    Can't reach Enzo right now. It keeps trying and picks up by itself.{" "}
-                    <small>{reasonOf(state.error)}</small>
+                    Can't reach Enzo right now. It keeps trying and picks up by itself.
+                    {/* A bare HTTP code says nothing more; a reason (a wrong address) does. */}
+                    {!/failed: HTTP \d+$/.test(state.error ?? "") && (
+                      <small> {reasonOf(state.error)}</small>
+                    )}
                   </p>
                 )}
 
@@ -1552,17 +1562,19 @@ export function App({
                     placeholder={
                       state.status === "offline"
                         ? "Waiting for Enzo to come back"
-                        : state.status === "streaming"
-                          ? roomy
-                            ? "Enzo is working… a message now waits until it's done"
-                            : "Waits until Enzo is done"
-                          : busy
-                            ? "Enzo is working…"
-                            : hinting
-                              ? EXAMPLES[example]
-                              : roomy
-                                ? "Message Enzo, / for playbooks, @ for files"
-                                : "Message Enzo"
+                        : state.status === "connecting"
+                          ? "Connecting…"
+                          : state.status === "streaming"
+                            ? roomy
+                              ? "Enzo is working… a message now waits until it's done"
+                              : "Waits until Enzo is done"
+                            : busy
+                              ? "Enzo is working…"
+                              : hinting
+                                ? EXAMPLES[example]
+                                : roomy
+                                  ? "Message Enzo, / for playbooks, @ for files"
+                                  : "Message Enzo"
                     }
                     onChange={(e) =>
                       setText(
