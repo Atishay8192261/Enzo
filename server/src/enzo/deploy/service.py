@@ -568,6 +568,14 @@ def _vault_kind(config: Path) -> str:
     return "encrypted file" if key or Settings().vault_key else "keychain"
 
 
+NOT_HERE = "Enzo isn't set up as a service here (`enzo deploy` does it from your computer)."
+
+
+def installed(*, mgr: Manager | None = None) -> bool:
+    """Whether Enzo is set up as a service on this machine (its unit or agent file is there)."""
+    return (mgr or manager()).status().installed
+
+
 def stop(*, mgr: Manager | None = None) -> None:
     (mgr or manager()).stop()
 
@@ -629,7 +637,7 @@ def to_json(value: Status | Installed) -> str:
 def describe(found: Status) -> str:
     """The status as lines for a person: ✓ fine, · worth knowing, ✗ a problem."""
     if not found.installed:
-        return "· Enzo isn't set up as a service here (`enzo deploy` does it from your computer)."
+        return f"· {NOT_HERE}"
     lines = []
     if found.state == "running" and found.gateway:
         restarts = f" · restarted {found.restarts} times" if found.restarts else ""

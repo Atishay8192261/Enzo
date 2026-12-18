@@ -569,6 +569,21 @@ def run_service(
         moved = move.restore(sys.stdin.buffer, replace=replace)
         print(moved.to_json() if as_json else moved.words())
         return 0 if moved.ok else 1
+    return _switch_service(action, delete_data=delete_data)
+
+
+def _switch_service(action: str, *, delete_data: bool) -> int:
+    """`enzo service start`, `stop` or `remove`. With no service here they say so: systemctl
+    would fail on a unit that isn't there, and "Removed" would be untrue."""
+    from enzo.deploy import service  # noqa: PLC0415
+
+    if not delete_data and not service.installed():
+        if action == "start":
+            print(f"{BAD} {service.NOT_HERE}")
+            return 1
+        service.record_path().unlink(missing_ok=True)
+        print(f"{NOTE} {service.NOT_HERE[:-1]}, so there is nothing to {action}.")
+        return 0
     if action == "start":
         up = service.start()
         print(f"{OK} Enzo is on." if up else f"{BAD} Enzo did not start: `enzo service status`.")
