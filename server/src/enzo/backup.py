@@ -100,6 +100,8 @@ class Made:
     #: Settings left out because they look like they hold a key.
     left_out: list[str] = field(default_factory=list)
     removed: list[Path] = field(default_factory=list)
+    #: Notes folders Enzo could search: never in a backup (ADR 0077), so the user is told.
+    notes: int = 0
     #: The drive shows the file as readable by others and ignored making it owner-only (a FAT32
     #: or exFAT stick mounted for everyone).
     shared: bool = False
@@ -117,6 +119,8 @@ class Made:
         lines += [f"Left out {name}: it looks like it holds a key." for name in self.left_out]
         if self.removed:
             lines.append(f"Removed {_n(len(self.removed), 'older backup')}.")
+        if self.notes:
+            lines.append(_notes_note(self.notes, after_restore=True))
         lines.append(ACCOUNTS_NOTE)
         return lines
 
@@ -126,13 +130,27 @@ class Restored:
     counts: Counts
     files: int
     safety: Path | None
+    #: Notes folders the backup's Enzo could search, left out of it (ADR 0077).
+    notes: int = 0
 
     def words(self) -> list[str]:
         lines = [f"Restored {self.counts.words()}, and {_n(self.files, 'file')}."]
         if self.safety is not None:
             lines.append(f"What was here before is in {shown(self.safety)}.")
+        if self.notes:
+            lines.append(_notes_note(self.notes, after_restore=False))
         lines.append("Sign in to your accounts again: enzo, then /login (or Accounts on the web).")
         return lines
+
+
+def _notes_note(count: int, *, after_restore: bool) -> str:
+    """Notes folders stay on the machine that granted them: say so, and how to add them back."""
+    them = "it" if count == 1 else "them"
+    when = " after a restore" if after_restore else ""
+    return (
+        f"Notes folders are not in a backup: add the {_n(count, 'folder')} again{when} "
+        f"if you want Enzo to search {them} (enzo notes add FOLDER)."
+    )
 
 
 def default_folder() -> Path:
@@ -154,8 +172,9 @@ def make(
         msg = "--keep needs at least 1: it would remove the backup just made."
         raise BackupError(msg)
     migration = _migration(url)
+    notes = _notes(url)
     for _ in range(TRIES):
-        packed = _pack(url, folders, target, migration)
+        packed = _pack(url, folders, target, migration, notes)
         if packed is not None:
             break
     else:
@@ -172,6 +191,7 @@ def make(
                 counts=counts(url),
                 files=len(files) - 1,
                 left_out=left_out,
+                notes=notes,
                 shared=bool(path.stat().st_mode & 0o077),
             )
             if keep is not None:
@@ -194,7 +214,7 @@ def _locked(folder: Path) -> Iterator[None]:
 
 
 def _pack(
-    url: str, folders: Folders, target: Path, migration: str | None
+    url: str, folders: Folders, target: Path, migration: str | None, notes: int = 0
 ) -> tuple[Path, dict[str, dict[str, str | int]], list[str]] | None:
     """One try: the files are listed before the dump and again after packing; None when any
     changed meanwhile (a Library item moved while its row was dumped), so the dump and the
@@ -219,6 +239,7 @@ def _pack(
                     "migration": migration,
                     "made_at": datetime.now(UTC).isoformat(),
                     "files": files,
+                    "notes_folders": notes,  # a count only: the folders stay here (ADR 0077)
                 }
                 manifest["mark"] = _mark(_key(folders), manifest)
                 _add_bytes(tar, MANIFEST, json.dumps(manifest, indent=2).encode())
@@ -299,7 +320,9 @@ def restore(
         _load(url, root / DUMP)
         upgrade(url)
         files = _put_back(root, folders, manifest)
-        return Restored(counts=counts(url), files=files, safety=safety)
+        notes = manifest.get("notes_folders")
+        notes = notes if type(notes) is int and notes > 0 else 0
+        return Restored(counts=counts(url), files=files, safety=safety, notes=notes)
 
 
 _NOT_OURS = (
@@ -495,6 +518,23 @@ def _dump(url: str, out: Path) -> None:
     if done.returncode != 0:
         msg = f"Could not read Enzo's database: {done.stderr.strip()[-300:]}"
         raise BackupError(msg)
+
+
+def _notes(url: str) -> int:
+    """How many notes folders this Enzo can search (none before migration 0034)."""
+
+    async def read() -> int:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                found = await conn.scalar(text("SELECT to_regclass('public.note_folders')"))
+                if found is None:
+                    return 0
+                return int(await conn.scalar(text("SELECT count(*) FROM note_folders")) or 0)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
 
 
 def _migration(url: str) -> str | None:
