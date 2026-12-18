@@ -1,0 +1,485 @@
+/* ---------- the first run (FirstRun.tsx) ----------
+   Night to day as the steps go by: the sky layers cross-fade, the stars fade out and the sun's
+   glow rises. Each step's words come in one after another. With reduced motion (look.css) every
+   animation and transition is off and each thing simply shows in its place. */
+.first-run {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  color: #fff;
+  overflow: hidden auto;
+}
+.fr-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.fr-sky-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.6s var(--ease);
+}
+.fr-sky-layer.night {
+  opacity: 1;
+  background: radial-gradient(
+    120% 60% at 50% 112%,
+    #f6a86a 0%,
+    #c76b7c 20%,
+    #3a3f78 50%,
+    #0f1433 82%
+  );
+}
+.fr-sky-layer.dawn {
+  background: radial-gradient(
+    130% 72% at 50% 104%,
+    #ffd59a 0%,
+    #f2a07b 24%,
+    #7d79b5 55%,
+    #2a3570 88%
+  );
+}
+.fr-sky-layer.day {
+  background: linear-gradient(#5b8bd0, #b8d0ee 68%, #eef3fb);
+}
+.first-run[data-step="1"] .fr-sky-layer.dawn,
+.first-run[data-step="2"] .fr-sky-layer.dawn {
+  opacity: 1;
+}
+.first-run[data-step="2"] .fr-sky-layer.day {
+  opacity: 0.55;
+}
+.first-run[data-step="3"] .fr-sky-layer.day,
+.first-run[data-step="4"] .fr-sky-layer.day {
+  opacity: 1;
+}
+.fr-stars {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(1px 1px at 20% 15%, #fff, transparent),
+    radial-gradient(1px 1px at 70% 8%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 45% 28%, #fff, transparent),
+    radial-gradient(1px 1px at 85% 32%, #fffa, transparent),
+    radial-gradient(1px 1px at 10% 40%, #fff8, transparent),
+    radial-gradient(1px 1px at 60% 44%, #fff9, transparent),
+    radial-gradient(1.5px 1.5px at 32% 6%, #fffc, transparent),
+    radial-gradient(1px 1px at 92% 18%, #fff9, transparent);
+  animation: fr-twinkle 4s ease-in-out infinite alternate;
+  transition: opacity 1.4s var(--ease);
+}
+.first-run[data-step="1"] .fr-stars {
+  opacity: 0.35;
+}
+.first-run:not([data-step="0"]):not([data-step="1"]) .fr-stars {
+  opacity: 0;
+}
+.fr-glow {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  bottom: -160px;
+  height: 300px;
+  border-radius: 50%;
+  background: #ffcf8a;
+  filter: blur(60px);
+  opacity: 0.55;
+  transform: translateY(var(--fr-rise, 0));
+  transition:
+    transform 1.8s var(--ease),
+    opacity 1.8s var(--ease);
+  animation: fr-dawn 2.4s var(--ease) backwards;
+}
+.first-run[data-step="1"] .fr-glow {
+  --fr-rise: -60px;
+  opacity: 0.65;
+}
+.first-run[data-step="2"] .fr-glow {
+  --fr-rise: -110px;
+  opacity: 0.35;
+}
+.first-run[data-step="3"] .fr-glow,
+.first-run[data-step="4"] .fr-glow {
+  --fr-rise: -140px;
+  opacity: 0;
+}
+/* From day on, the words turn dark on the light sky. */
+.first-run[data-step="3"],
+.first-run[data-step="4"] {
+  color: #1d1d1f;
+}
+
+.fr-top {
+  display: flex;
+  justify-content: space-between;
+  padding: 16px 20px;
+  min-height: 24px;
+}
+.fr-skip {
+  margin-left: auto;
+}
+.fr-page {
+  align-self: center;
+  justify-self: center;
+  width: min(420px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 8px 0 24px;
+}
+.fr-page p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  opacity: 0.92;
+}
+.fr-page h2 {
+  font: 500 30px / 1.15 var(--font-display);
+  margin: 0 0 4px;
+  outline: none;
+}
+.fr-title {
+  font: 500 56px / 1 var(--font-display);
+  letter-spacing: -0.5px;
+  margin: 14px 0 4px;
+}
+.fr-lede {
+  font: italic 300 20px var(--font-display);
+}
+.fr-page .fr-small {
+  font-size: 13px;
+  opacity: 0.75;
+  max-width: 26em;
+}
+.fr-mark {
+  color: #fff;
+  overflow: visible;
+}
+.fr-sun {
+  animation: fr-sunrise 2.2s var(--ease) 0.2s backwards;
+}
+.signed-out .fr-sun {
+  animation-duration: 0s;
+}
+
+/* The words of each step, one after another. */
+.fr-in {
+  animation: fr-up 0.55s var(--ease) backwards;
+}
+.fr-page > :nth-child(2),
+.fr-form > :nth-child(2),
+.fr-rows > :nth-child(1),
+.fr-chips > :nth-child(1) {
+  animation-delay: 0.08s;
+}
+.fr-page > :nth-child(3),
+.fr-form > :nth-child(3),
+.fr-rows > :nth-child(2),
+.fr-chips > :nth-child(2) {
+  animation-delay: 0.16s;
+}
+.fr-page > :nth-child(4),
+.fr-form > :nth-child(4),
+.fr-rows > :nth-child(3),
+.fr-chips > :nth-child(3) {
+  animation-delay: 0.24s;
+}
+.fr-page > :nth-child(n + 5),
+.fr-form > :nth-child(n + 5) {
+  animation-delay: 0.32s;
+}
+/* Hello waits for the sun. */
+[data-step-name="hello"] > .fr-in {
+  animation-delay: 0.9s;
+}
+[data-step-name="hello"] > .fr-in ~ .fr-in {
+  animation-delay: 1.15s;
+}
+[data-step-name="hello"] > .fr-go {
+  animation-delay: 1.5s;
+}
+
+.fr-form {
+  display: contents;
+}
+.fr-field {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid #ffffff60;
+  background: #ffffffd0;
+  color: #1d1d1f;
+  font: inherit;
+  font-size: 17px;
+  text-align: center;
+}
+.fr-field:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.fr-go {
+  margin-top: 18px;
+  min-width: 180px;
+  padding: 13px 26px;
+  border: 0;
+  border-radius: 9999px;
+  background: #fff;
+  color: #111;
+  font: 600 15px var(--font-ui, inherit);
+  cursor: pointer;
+  transition:
+    transform 0.15s var(--ease),
+    box-shadow 0.2s var(--ease);
+  box-shadow: 0 6px 20px #0002;
+}
+.fr-go:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px #0003;
+}
+.fr-go:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.fr-go:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.fr-go.dark {
+  background: #111;
+  color: #fff;
+}
+.fr-waiting {
+  animation: fr-breathe 1.6s ease-in-out infinite;
+}
+.fr-link {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  opacity: 0.85;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 6px 4px;
+}
+.fr-link:hover {
+  opacity: 1;
+}
+.fr-page .fr-note,
+.fr-page .fr-error,
+.fr-page .fr-ok {
+  font-size: 14px;
+}
+.fr-note a {
+  color: inherit;
+}
+.fr-error {
+  color: #ffd6d6;
+}
+.first-run[data-step="3"] .fr-error,
+.first-run[data-step="4"] .fr-error,
+.first-run[data-step="2"] .fr-error {
+  color: #b3261e;
+}
+.fr-page .fr-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.fr-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #2e9d5b;
+  position: relative;
+  animation: fr-pop 0.4s var(--ease) backwards;
+}
+.fr-check::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 3px;
+  width: 5px;
+  height: 10px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.fr-rows,
+.fr-chips {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  width: 100%;
+}
+.fr-rows li + li {
+  margin-top: 8px;
+}
+.fr-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #ffffff80;
+  border-radius: 18px;
+  background: #ffffffc0;
+  backdrop-filter: blur(10px);
+  color: #1d1d1f;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.15s var(--ease),
+    background 0.2s var(--ease);
+}
+.fr-row:hover {
+  background: #ffffffe6;
+  transform: translateY(-1px);
+}
+.fr-row .brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 3px #0002;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.fr-bell::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3a1.5 1.5 0 0 0-3 0v1.16A7 7 0 0 0 5 11v5l-2 2v1h18v-1z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3a1.5 1.5 0 0 0-3 0v1.16A7 7 0 0 0 5 11v5l-2 2v1h18v-1z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.fr-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fr-row-text small {
+  color: #555;
+  font-size: 12px;
+}
+.fr-row-go {
+  margin-left: auto;
+  font-size: 13px;
+  color: #444;
+}
+.fr-page .fr-promise {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #ffffff80;
+  font-size: 13px;
+}
+.fr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.fr-chips button {
+  border: 1px solid #ffffff90;
+  border-radius: 9999px;
+  padding: 9px 14px;
+  background: #ffffffd8;
+  color: #1d1d1f;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    transform 0.15s var(--ease),
+    background 0.2s var(--ease);
+}
+.fr-chips button:hover {
+  background: #fff;
+  transform: translateY(-1px);
+}
+.fr-dots {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 24px;
+}
+.fr-dots li {
+  width: 6px;
+  height: 6px;
+  border-radius: 9px;
+  background: currentColor;
+  opacity: 0.35;
+  transition:
+    width 0.35s var(--ease),
+    opacity 0.35s var(--ease);
+}
+.fr-dots li[data-on="true"] {
+  width: 18px;
+  opacity: 1;
+}
+.fr-command {
+  margin-top: 8px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #ffffff20;
+  border: 1px solid #ffffff40;
+  font-size: 15px;
+}
+.signed-out {
+  grid-template-rows: 1fr;
+}
+.signed-out .fr-page {
+  gap: 8px;
+}
+
+@keyframes fr-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes fr-sunrise {
+  from {
+    transform: translateY(30px);
+  }
+}
+@keyframes fr-dawn {
+  from {
+    transform: translateY(60px);
+    opacity: 0;
+  }
+}
+@keyframes fr-twinkle {
+  to {
+    filter: brightness(0.6);
+  }
+}
+@keyframes fr-breathe {
+  50% {
+    box-shadow: 0 0 0 8px #ffffff30;
+  }
+}
+@keyframes fr-pop {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
