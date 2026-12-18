@@ -251,7 +251,7 @@ section.page {
   color: var(--ink-2);
 }
 .explainer {
-  margin: 8vh 0 0;
+  margin: 8vh 0 24px;
   text-align: center;
   font-size: 32px;
   line-height: 1.2;
