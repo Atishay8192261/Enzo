@@ -122,6 +122,17 @@ def test_a_missing_pgvector_deep_in_a_chain_is_found() -> None:
     assert words.startswith("pgvector is not installed")
 
 
+def test_every_address_refusing_counts_as_nothing_answering() -> None:
+    both = OSError(
+        "Multiple exceptions: [Errno 111] Connect call failed ('::1', 1, 0, 0), "
+        "[Errno 111] Connect call failed ('127.0.0.1', 1)"
+    )
+    words = reach.why(both, _url(port=1))
+    assert words is not None
+    assert words.startswith("Nothing answers at ")
+    assert reach.why(OSError("disk full"), _url()) is None
+
+
 def test_other_errors_are_not_explained() -> None:
     assert reach.why(ValueError("unrelated"), _url()) is None
     assert reach.why(ConnectionRefusedError(), "::not a url::") is None
