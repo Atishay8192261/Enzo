@@ -16,6 +16,7 @@ from playwright.async_api import Locator
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo.browser.held import ASK_TOOL, HeldSignIns, held_key
 from enzo.browser.rules import (
     ELEMENT_JS,
     Element,
@@ -163,6 +164,24 @@ class SignInParams(_Params):
     username: SkipJsonSchema[str | None] = None
 
 
+class AskSignInParams(_Params):
+    password_ref: str = Field(pattern=_REF, description="The ref of the page's password field.")
+    username_ref: str | None = Field(
+        default=None,
+        pattern=_REF,
+        description="The ref of the page's username or email field; leave out if it is filled.",
+    )
+    username_hint: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The username or email the user is likely to use here, if you know it.",
+    )
+    #: Pinned by prepare: the two fields as they were checked, and the page's site.
+    seen: SkipJsonSchema[str | None] = None
+    seen_user: SkipJsonSchema[str | None] = None
+    site: SkipJsonSchema[str | None] = None
+
+
 class SavedLogin(BaseModel):
     id: str
     site: str
@@ -189,11 +208,15 @@ class Screenshot(ImageResult):
 
 
 def browser_tools(  # noqa: PLR0915 - one closure per tool
-    browsers: Browsers, images: ImageStore | None = None, logins: LoginVault | None = None
+    browsers: Browsers,
+    images: ImageStore | None = None,
+    logins: LoginVault | None = None,
+    held: HeldSignIns | None = None,
 ) -> list[Tool[Any, Any]]:
     """The browser steps, bound to this gateway's browser. With ``images``, also a screenshot
     step, offered only to brains that can see (ADR 0027 left it out until images existed). With
-    ``logins``, also the steps that sign in from the user's login vault (ADR 0093)."""
+    ``logins``, also the steps that sign in from the user's login vault (ADR 0093). With
+    ``held``, also the step that asks the user to sign in once on a card (Hark gap 2)."""
 
     def session() -> Session:
         return browsers.get(current_conversation())
@@ -537,6 +560,8 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
     ]
     if logins is not None:
         steps += _sign_in_steps(session, logins)
+    if held is not None:
+        steps.append(_ask_sign_in_step(session, held))
     if images is None:
         return steps
 
@@ -691,6 +716,136 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
             )
 
     return [browser_logins, browser_sign_in]
+
+
+def _ask_sign_in_step(session: Callable[[], Session], held: HeldSignIns) -> Tool[Any, Any]:
+    """Sign in once with details the user types on the card: no saved login is needed, and the
+    details are never kept, shown to the brain or put in the chat (Hark gap 2)."""
+
+    async def prepare(args: AskSignInParams) -> Prepared[AskSignInParams]:
+        s = session()
+        password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
+        site = origin_of(s.page.url)
+        if site is None:
+            msg = "this page is not an http or https site, so Enzo does not sign in on it"
+            raise BrowserToolError(msg)
+        masked = await s.page.locator(f"aria-ref={args.password_ref}").evaluate(_MASKED_INPUT)
+        if password.field is None or not masked:
+            msg = f"{args.password_ref} is not a password field with its value hidden"
+            raise BrowserToolError(msg)
+        seen_user = None
+        if args.username_ref is not None:
+            user = await s.inspect(args.username_ref)
+            if user.field is None and not user.editable:
+                msg = f"{args.username_ref} is not a field that takes text"
+                raise BrowserToolError(msg)
+            seen_user = s.pin(user, form=False)
+        hint = plain_words(args.username_hint, 200) if args.username_hint else None
+        pinned = args.model_copy(
+            update={
+                "seen": s.pin(password, form=False),
+                "seen_user": seen_user,
+                "site": site,
+                "username_hint": hint,
+            }
+        )
+        return Prepared(
+            pinned,
+            summary=plain_words(f"Sign in to {site} with details you type once", 200),
+            detail=(
+                "You type the username and password on this card. Enzo fills them into this "
+                "page once and keeps neither. It does not press Enter or click sign in."
+            ),
+        )
+
+    @tool(
+        name=ASK_TOOL,
+        description=(
+            "When no saved login fits (see browser_logins), ask the user to type a username and "
+            "password for the current page on a card. Enzo fills the two fields by their refs "
+            "once and keeps neither; you never see them. It never presses Enter: click the "
+            "form's sign-in button next. Needs a hidden password field on the page."
+        ),
+        requires_approval=True,
+        always_asks="the user types a password for it",
+        timeout_s=60,
+        untrusted_output=True,
+        summary=lambda a: plain_words(f"Sign in to {a.site} with details you type once", 200),
+        activity=lambda a: f"Signing in to {a.site or 'the page'}",
+        prepare=prepare,
+    )
+    async def browser_ask_sign_in(args: AskSignInParams) -> PageView:
+        s = session()
+        chat = current_conversation()
+        key = held_key(str(chat), args.model_dump()) if chat is not None else None
+        typed = held.take(key) if key is not None else None
+        if typed is None:
+            msg = (
+                "the sign-in details were not received or were not kept (they last two "
+                "minutes and a restart drops them): ask the user again"
+            )
+            raise BrowserToolError(msg)
+        username, password = typed
+        async with s.lock:
+            await s.check_pin(args.password_ref, args.seen, lambda e: s.pin(e, form=False))
+            if args.username_ref is not None:
+                await s.check_pin(args.username_ref, args.seen_user, lambda e: s.pin(e, form=False))
+            if origin_of(s.page.url) != args.site:
+                msg = f"this page is no longer {args.site}, so the details were not filled"
+                raise BrowserToolError(msg)
+            if args.username_ref is not None and username:
+                user = s.page.locator(f"aria-ref={args.username_ref}")
+                await _fill(s, user, username, "could not fill in the username", password)
+            await _fill_typed_password(s, args, password)
+            view = await s.view()
+            return view.model_copy(
+                update={
+                    "page": _hide_typed(view.page, username, password),
+                    "title": _hide_typed(view.title, username, password),
+                    "url": _hide_typed(view.url, username, password),
+                    "notes": [_hide_typed(note, username, password) for note in view.notes],
+                }
+            )
+
+    return browser_ask_sign_in
+
+
+async def _fill_typed_password(s: Session, args: AskSignInParams, password: str) -> None:
+    """Fill the approved password field, checked again on the element itself just before."""
+    try:
+        locator = s.page.locator(f"aria-ref={args.password_ref}")
+        handle = await locator.element_handle(timeout=5000)
+        try:
+            target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
+            if (
+                target.field is None
+                or not await handle.evaluate(_MASKED_INPUT)
+                or origin_of(target.page_url) != args.site
+                or s.pin(target, form=False) != args.seen
+            ):
+                msg = "the password field changed since it was approved, so it was not filled"
+                raise BrowserToolError(msg)
+            try:
+                await s.act(
+                    lambda: handle.fill(password, timeout=5000), "could not fill in the password"
+                )
+            except BrowserToolError:
+                msg = "the password could not be filled safely; check the page and try again"
+                raise BrowserToolError(msg) from None
+        finally:
+            await handle.dispose()
+    except PlaywrightError:
+        msg = "the approved password field is no longer available, so it was not filled"
+        raise BrowserToolError(msg) from None
+
+
+def _hide_typed(value: str, username: str, password: str) -> str:
+    """The page with what the user typed on the card taken out: the brain never sees either.
+    A username shorter than four characters is left, since it would blank out ordinary words."""
+    value = _hide_password(value, password)
+    if len(username) >= 4:
+        value = value.replace(username, "(username)")
+    return value
 
 
 async def _fill_saved_password(

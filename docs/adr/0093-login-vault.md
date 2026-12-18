@@ -77,3 +77,20 @@ What exists:
   judgement. A page that is the real site but compromised still can: the same limit as any password manager.
 - Losing the passphrase loses the logins: there is no recovery by design.
 - Two-factor codes are not stored; the user types them in the browser window, as today.
+
+## Addendum: sign in once without saving (Hark gap 2)
+
+When no saved login fits, `browser_ask_sign_in(password_ref, username_ref?, username_hint?)` asks the user on its card.
+
+- `prepare` checks the page's origin and that the password ref is a hidden password field, and pins both fields and
+  the site. The card says "Sign in to <site> with details you type once". It has `always_asks`, so every use asks.
+- Pending cards for this tool carry `login: {site, username_hint}` in the SSE `approval_needed` event and in
+  `pending_approvals`. The hint is the brain's guess, shown as plain words; the user may change it.
+- The app answers with `POST /conversations/{id}/approvals/{aid}/login {username, password}`. The gateway holds the
+  two in memory only, keyed by chat, site and pinned field, for at most 2 minutes, then approves the card. A plain
+  `approved: true` on such a card is refused (409): it would give the step nothing to fill. Declining uses the usual
+  route and holds nothing.
+- On resume the step takes the details once, checks the pins and origin again, fills both fields with `locator.fill`
+  and does not press Enter. The page it returns has the password and the username (4+ characters) taken out.
+- Nothing is written to disk, the vault, the chat, logs or the brain's context. A restart or a 2-minute wait drops
+  the details, and the step tells the brain to ask again.

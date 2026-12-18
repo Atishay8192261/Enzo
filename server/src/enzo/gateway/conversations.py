@@ -40,6 +40,7 @@ from enzo.agent.used import Used
 from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
 from enzo.brain.router import CantSeeImagesError
+from enzo.browser.held import login_card
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
@@ -119,6 +120,12 @@ class ChatOut(BaseModel):
     pinned: bool = False
 
 
+class LoginCardOut(BaseModel):
+    #: The page's origin: "https://example.com".
+    site: str | None
+    username_hint: str | None
+
+
 class ApprovalOut(BaseModel):
     """An approval card, as the live ``approval_needed`` event shows it."""
 
@@ -134,6 +141,9 @@ class ApprovalOut(BaseModel):
     session: str | None = None
     #: When ``session`` is null: why this action asks every time, e.g. "deletes".
     always_asks: str | None = None
+    #: A one-time sign-in card (Hark gap 2): the site and a username hint. The app asks for a
+    #: username and password and sends them to ``…/approvals/{id}/login``, never into the chat.
+    login: LoginCardOut | None = None
 
 
 class ConversationOut(BaseModel):
@@ -277,6 +287,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                     privacy=r.privacy or [],
                     session=(r.session or {}).get("words"),
                     always_asks=(r.session or {}).get("always"),
+                    login=_login_card(r.tool, r.arguments),
                 )
                 for r in pending
             ],
@@ -476,6 +487,11 @@ def _fork(router: APIRouter) -> None:
         return ForkOut(id=forked, title=info.title)
 
 
+def _login_card(tool: str, arguments: dict[str, Any]) -> LoginCardOut | None:
+    card = login_card(tool, arguments)
+    return None if card is None else LoginCardOut(**card)
+
+
 async def _require(s: ConversationService, conversation_id: uuid.UUID) -> ConversationInfo:
     try:
         return await s.require(conversation_id)
@@ -668,6 +684,7 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 "privacy": list(r.privacy),
                 "session": r.session.words if r.session else None,
                 "always_asks": r.always,
+                "login": login_card(r.tool, r.arguments),
             }
             return ServerSentEvent(event="approval_needed", data=data)
         case SessionApproved(request=r):

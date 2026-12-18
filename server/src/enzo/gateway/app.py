@@ -35,6 +35,7 @@ from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
+from enzo.browser.held import HeldSignIns
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import ProjectChanges, Projects, code_tools
@@ -222,6 +223,8 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
     app.add_middleware(SameUserSignIns)
     # The web app calls /api/…: in development Vite strips the prefix, here the gateway does.
     app.add_middleware(StripApiPrefix)
+    # Details typed on a one-time sign-in card wait here for the browser step (Hark gap 2).
+    app.state.held_sign_ins = HeldSignIns()
     if service is not None:
         app.state.service = service  # available even when the ASGI server skips lifespan
     if background is not None:
@@ -298,6 +301,13 @@ def _logins(app: FastAPI, cfg: Settings) -> LoginVault:
     """Sign-in details under the user's own passphrase, locked after every start (ADR 0093)."""
     app.state.logins = vault = LoginVault(cfg.config_dir / LOGINS_FILE)
     return vault
+
+
+def _held(app: FastAPI) -> HeldSignIns:
+    """Details typed on a one-time sign-in card, in memory until the step uses them: the same
+    place the card's login answer puts them (set in ``create_app``)."""
+    held: HeldSignIns = app.state.held_sign_ins
+    return held
 
 
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
@@ -410,7 +420,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
                 kept=Library(store.engine, cfg.workspace_dir).paths,
             ),
         ),
-        *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg))),
+        *in_toolbox("browser", browser_tools(browsers, images, _logins(app, cfg), _held(app))),
         *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
         *in_toolbox("privacy", privacy_tools(discretion.rules)),
         # The user's own code projects, each folder granted once (ADR 0041).
