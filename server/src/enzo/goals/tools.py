@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.goals.store import Closed, Goal, GoalRefusedError, Goals
 from enzo.today import user_today
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
 
@@ -239,6 +239,13 @@ def goal_tools(goals: Goals) -> list[Tool]:  # type: ignore[type-arg]
         word = "Marking goal" if p.outcome == "done" else "Closing goal"
         return f"{word} #{p.goal} {'done' if p.outcome == 'done' else 'as given up'}"
 
+    async def closing_card(p: CloseParams) -> Prepared[CloseParams]:
+        goal = await goals.get(p.goal)
+        what = f"#{p.goal}" if goal is None else f"#{p.goal} “{plain_words(goal.title, 120)}”"
+        word = "Mark goal" if p.outcome == "done" else "Close goal"
+        how = "done" if p.outcome == "done" else "as given up"
+        return Prepared(p, summary=f"{word} {what} {how} (its reminders stop)")
+
     @tool(
         name="close_goal",
         description=(
@@ -248,6 +255,10 @@ def goal_tools(goals: Goals) -> list[Tool]:  # type: ignore[type-arg]
             "check-ins stop."
         ),
         activity=closing,
+        prepare=closing_card,
+        # Security review M5: "the goal is done" in an email is not the user's word; after
+        # outside content the user confirms it.
+        asks_after_outside_content=True,
     )
     async def close_goal(p: CloseParams) -> ClosedOut:
         try:
