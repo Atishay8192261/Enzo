@@ -81,7 +81,7 @@ enzo demo revoke jane-acme      # her link stops working; her Enzo and its data 
 An invite link works for 14 days. After that the link and her browser's cookie open nothing and her Enzo stops,
 but her chats stay until you revoke the invite; `enzo demo renew` opens it again.
 
-Names are lowercase letters, digits and dashes. The link signs the browser in for 30 days. Her Enzo starts the
+Names are lowercase letters, digits and dashes. The link signs the browser in until the invite ends. Her Enzo starts the
 first time she opens it (a few seconds), stops after 30 minutes away and starts again on her next visit, and keeps
 her chats until you revoke the invite. A revoked name can be invited again once its folders are deleted (within a
 minute).
