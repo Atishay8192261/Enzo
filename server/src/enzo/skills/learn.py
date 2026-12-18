@@ -41,7 +41,10 @@ _STOP_WORDS = """a an the and or but if then so to of in on at by for with from 
     those there here what which who whom whose when where why how all any each every some no not
     please thanks thank just also too very really again now today tomorrow tonight like want need
     help let make get give tell show send me hi hey ok okay enzo"""
-_STOP = frozenset(_STOP_WORDS.split())
+#: How the user wants the answer shaped, not what they ask for: "in one short line" is no ask.
+_FORMAT_WORDS = """one two three short shorter brief briefly quick quickly line lines sentence
+    sentences word words bullet bullets point points paragraph paragraphs"""
+_STOP = frozenset(_STOP_WORDS.split()) | frozenset(_FORMAT_WORDS.split())
 
 
 def words(text: str) -> frozenset[str]:
