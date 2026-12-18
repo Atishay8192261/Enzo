@@ -803,7 +803,7 @@ button.link {
   padding-left: 0;
   overflow-wrap: anywhere;
 }
-/* Hark's Connected / Suggested tabs (ADR 0109): the two halves of one pill, across the section. */
+/* The reference app's Connected / Suggested tabs (ADR 0109): the two halves of one pill, across the section. */
 .connection-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;

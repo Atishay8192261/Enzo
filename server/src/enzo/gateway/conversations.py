@@ -141,7 +141,7 @@ class ApprovalOut(BaseModel):
     session: str | None = None
     #: When ``session`` is null: why this action asks every time, e.g. "deletes".
     always_asks: str | None = None
-    #: A one-time sign-in card (Hark gap 2): the site and a username hint. The app asks for a
+    #: A one-time sign-in card (gap 2): the site and a username hint. The app asks for a
     #: username and password and sends them to ``…/approvals/{id}/login``, never into the chat.
     login: LoginCardOut | None = None
 

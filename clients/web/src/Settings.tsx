@@ -29,7 +29,7 @@ const ICONS: Record<SettingsSection, IconName> = {
   "About Enzo": "info",
 };
 
-/** Other words people use for what each section holds, so a search finds it (Hark's Search settings). */
+/** Other words people use for what each section holds, so a search finds it (the reference app's Search settings). */
 export const SETTINGS_WORDS: Record<SettingsSection, readonly string[]> = {
   Accounts: [
     "model",
@@ -137,7 +137,7 @@ export function Settings({
 }
 
 /**
- * What Enzo spent in the last 7 days, read each time the first page opens: Hark keeps usage in
+ * What Enzo spent in the last 7 days, read each time the first page opens: the reference app keeps usage in
  * the avatar menu, so the cost is one glance away, not three taps (ADR 0110). Null until read,
  * and when it can't be (the Spending page says why).
  */

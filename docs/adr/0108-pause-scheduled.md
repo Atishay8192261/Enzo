@@ -1,13 +1,13 @@
 # ADR 0108 — Pause and resume a reminder or scheduled task
 
-- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" Hark gaps; this finishes gap 12,
-  the Status toggle on Hark's Scheduled Tasks page).
+- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" reference-app gaps; this finishes gap 12,
+  the Status toggle on the reference app's Scheduled Tasks page).
 - **Builds on:** ADR 0053 (reminders and tasks), 0107 (Settings > Scheduled tasks).
 - **Spec:** §9.3. No spec change.
 
 ## Context
 
-Hark's scheduled task page has a Status toggle. ADR 0107 left it out: a job was `active`, `done` or `cancelled`
+The reference app's scheduled task page has a Status toggle. ADR 0107 left it out: a job was `active`, `done` or `cancelled`
 (a database check), so holding one meant cancelling it and asking Enzo to set it again.
 
 ## Decision

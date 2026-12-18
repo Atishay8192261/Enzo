@@ -1,13 +1,13 @@
 # ADR 0107 — Settings > Scheduled tasks
 
-- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" Hark gaps; this is gap 12,
-  Hark's Scheduled Tasks).
+- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" reference-app gaps; this is gap 12,
+  the reference app's Scheduled Tasks).
 - **Builds on:** ADR 0053 (reminders and tasks), 0074 (Settings), R2-06 (Running now).
 - **Spec:** §9.3. No spec change.
 
 ## Context
 
-Hark has Settings > Scheduled Tasks: a list (name, "Every Fri at 5:00 PM", open, delete) and a page per task with a
+The reference app has Settings > Scheduled Tasks: a list (name, "Every Fri at 5:00 PM", open, delete) and a page per task with a
 Status toggle, the schedule and "Previous runs". Enzo had reminders, tasks and the daily brief, but showed only the
 next five in Home's Running now, with no way to see one task's past runs.
 

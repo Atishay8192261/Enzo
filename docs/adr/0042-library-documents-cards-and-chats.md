@@ -32,7 +32,7 @@
    the cards a turn showed are read from its transcript (the tool's own result, kept whole) and go
    with its reply: `done.cards` live, `cards` on the reply in `GET …/messages`. No new storage.
    Web draws cards (an option's "Choose" button fills the composer); the terminal draws a block.
-   Three more kinds (Dec 2026, from the Hark reference): event (each needs `when`; an optional
+   Three more kinds (Dec 2026, from the reference designs): event (each needs `when`; an optional
    `date`, a real day as YYYY-MM-DD, draws a date tile), trips (flights or trains; each needs
    `depart`, `arrive`, `origin` and `destination`, with optional `duration` and `stops`, and can
    be chosen like an option) and links (each needs `source`; the web draws a tile that opens it).

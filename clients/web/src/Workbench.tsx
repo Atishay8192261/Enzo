@@ -4,7 +4,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 /** Room for the Home column beside the chat; narrower, Home is a place of its own. */
 export const WIDE = "(min-width: 1024px)";
-/** A tablet (768 to 1023px): the same two columns, Home and Chat half and half, as Hark's. */
+/** A tablet (768 to 1023px): the same two columns, Home and Chat half and half, as the reference app's. */
 export const SPLIT = "(min-width: 768px)";
 
 /** Whether the window matches a media query, following it as it resizes. */

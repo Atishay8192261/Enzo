@@ -1,4 +1,4 @@
-"""Sign-in details typed on a one-time card (Hark gap 2): held in memory until the step uses them.
+"""Sign-in details typed on a one-time card (gap 2): held in memory until the step uses them.
 
 When no saved login fits, ``browser_ask_sign_in`` asks the user on its approval card. The app
 sends the username and password to the gateway, not into the chat. They wait here, in memory

@@ -141,7 +141,7 @@
 /* ---------- the clock (Home closed, wide) ---------- */
 .clock {
   position: fixed;
-  /* Hark's measure (step_191 at 1440): 48px type, lines set solid, about 64px in. */
+  /* The reference app's measure (step_191 at 1440): 48px type, lines set solid, about 64px in. */
   left: 64px;
   top: 50%;
   transform: translateY(-50%);
@@ -683,7 +683,7 @@ button.row .icon:last-child {
 .settings-head.first {
   padding: 0 4px;
 }
-/* The first page's header, as Hark's: a mark, who this Enzo is, and Search settings at the end. */
+/* The first page's header, as the reference app's: a mark, who this Enzo is, and Search settings at the end. */
 .settings-mark {
   display: inline-grid;
   place-items: center;
@@ -794,7 +794,7 @@ button.row .icon:last-child {
   color: var(--on-solid);
 }
 
-/* A tablet (768 to 1023px), as Hark's: Home and Chat take half the window each, the clock (no room
+/* A tablet (768 to 1023px), as the reference app's: Home and Chat take half the window each, the clock (no room
    for it) stays hidden, and the chat's ••• drops below Search and Settings, out of the capsule. */
 @media (max-width: 1023px) {
   .shell.is-wide.home-open {
@@ -880,7 +880,7 @@ button.row .icon:last-child {
   opacity: 0.88;
 }
 
-/* Home as the whole window on a wide screen (Hark's full-screen Home): the cards span the window
+/* Home as the whole window on a wide screen (the reference app's full-screen Home): the cards span the window
    under the floating controls, and the message box stays at the foot. */
 .shell.is-wide .home-page {
   max-width: 1600px;

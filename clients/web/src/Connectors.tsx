@@ -69,7 +69,7 @@ export const POPULAR = [
 ] as const;
 
 /**
- * The accounts Hark lists beside its services (ADR 0109). Enzo connects them in Settings > Accounts,
+ * The accounts the reference app lists beside its services (ADR 0109). Enzo connects them in Settings > Accounts,
  * with their own sign-ins, so a row here says whether one is connected and opens Accounts.
  * Microsoft 365 and Slack are not here: Enzo cannot connect them yet.
  */
@@ -112,7 +112,7 @@ export function Connectors({
   const [all, setAll] = useState<Connector[] | null>(null);
   /** Accounts (Google, GitHub): null until read, [] when they can't be. */
   const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null);
-  /** Hark's two tabs: what is connected, and what could be. Chosen once both lists are in. */
+  /** The reference app's two tabs: what is connected, and what could be. Chosen once both lists are in. */
   const [tab, setTab] = useState<ConnectionsTab | null>(null);
   const [name, setName] = useState("");
   const [where, setWhere] = useState("");

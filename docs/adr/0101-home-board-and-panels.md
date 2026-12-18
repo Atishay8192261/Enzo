@@ -1,8 +1,8 @@
 # ADR 0101 — Home is one board of cards, and Enzo builds panels for it
 
 - **Status:** Accepted (2026-12-18, Atishay: "The scene and docs both are good"); proposed (2026-12-17), Claude, at Atishay's request: "rather than having news feed and every other
-  tab … library, feed, ideas, goals … can we have it more like Hark, how [it] has widgets … and cards … people won't
-  bother clicking and going there … try to mimic Hark and its flow and its card and its widgets, no matter how much
+  tab … library, feed, ideas, goals … can we have it more like the reference app, how [it] has widgets … and cards … people won't
+  bother clicking and going there … try to mimic [the reference app] and its flow and its card and its widgets, no matter how much
   revamp of backend and front end is needed."
 - **Builds on:** ADR 0100 (the new look), 0051 (feed), 0053 (daily brief), 0059 (ideas and the main chat), 0031
   (watches: a dry run and a yes before anything runs on its own), 0021/0022 (the runner and `/events`).
@@ -13,12 +13,12 @@
 ## Context
 
 The web app has a separate page for each thing Enzo keeps: Feed, Ideas, Goals, Library, Running now. Each one waits
-for the user to open it, and Atishay's point is that nobody will. Hark puts everything on one Home column instead:
+for the user to open it, and Atishay's point is that nobody will. The reference app puts everything on one Home column instead:
 cards that say what needs you and what happened, then widgets ("panels") that show live numbers, and a "Create a new
 panel" card where the user asks for a new one in words. ADR 0100 already made Home a column of cards, but it still
 treated Feed, Ideas and Goals as cards holding the old lists, and left generated panels out.
 
-Hark's panels are code the agent writes and the app runs in a sandbox. Enzo runs on the user's own computer with
+The reference app's panels are code the agent writes and the app runs in a sandbox. Enzo runs on the user's own computer with
 their accounts signed in, so running model-written code in the page is a risk we do not need: almost every panel in
 the references is a number, a list, a small table or a short summary.
 
@@ -47,13 +47,13 @@ the references is a number, a list, a small table or a short summary.
    - `stat`: a big value, a label, and an optional change with an up or down arrow (no red or green; arrows only).
    - `list`: up to 8 rows of title, detail and a right-hand value. A row may also carry `spark` (2 to 24 numbers,
      drawn as a small line with a dotted line at the first one) and a `change` (an arrow and words under the value),
-     as in the Hark market panel (added Dec 2026).
+     as in the reference app's market panel (added Dec 2026).
    - `table`: up to 4 columns and 8 rows.
    - `bars`: up to 24 numbers drawn as a small bar line, with a first and last label.
    - `progress`: a label, a value and a maximum.
    - `tiles`: up to 4 small tiles, each a value and a label.
    - `moves`: an optional label and up to 8 rows of label, number and words, each drawn as a bar from the middle
-     (right for up, left for down, against the largest), like Hark's "Today's move" (added Dec 2026).
+     (right for up, left for down, against the largest), like the reference app's "Today's move" (added Dec 2026).
    Every string is shown as plain text, cut to a length the block sets. Links are only the panel's own `Open` (its
    chat). The server validates blocks with a schema and refuses anything else; the app never runs anything a panel
    holds.
@@ -71,7 +71,7 @@ the references is a number, a list, a small table or a short summary.
 7. **Built-in panels are drawn from Enzo's records,** with no model call: Goals (open goals with their steps as
    progress), Ideas (the user's own), Weather (8), Saved (the last files kept in the library, and `Add`). They can be hidden, not
    deleted.
-8. **The Weather panel** (added Dec 2026, from the Hark reference) is built in too, and first. Until the user
+8. **The Weather panel** (added Dec 2026, from the reference designs) is built in too, and first. Until the user
    presses `Share your location` it shows only that button, and nothing about where they are leaves the browser.
    The press asks the browser for its location; the app sends the coordinates to the user's own Enzo
    (`POST /home/weather/location`), which rounds them to two decimals (about a kilometre) and keeps them in
@@ -84,7 +84,7 @@ the references is a number, a list, a small table or a short summary.
 9. **Panel menu:** `Refresh`, `Edit` (opens its chat with the prompt), `Move up`, `Move down`, `Remove`. No drag and
    drop in the first version.
 10. **Home as the whole window (wide screens):** beside the open Home column, a second round button, `Show Home full
-    window`, opens Home across the whole window, as Hark's full-screen Home. The address is `#home`, so Back returns.
+    window`, opens Home across the whole window, as the reference app's full-screen Home. The address is `#home`, so Back returns.
     The controls become the phone's: search on the left and `Home | Chat | Projects` with Home current; the message
     box stays at the foot. `Chat` brings back the column beside the chat.
 

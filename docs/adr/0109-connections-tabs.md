@@ -1,13 +1,13 @@
 # ADR 0109 — Connections: Connected and Suggested tabs
 
-- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" Hark gaps; this is gap 10,
-  Hark's Connected / Suggested connections).
+- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" reference-app gaps; this is gap 10,
+  the reference app's Connected / Suggested connections).
 - **Builds on:** ADR 0074 (Settings), 0098 (sign in to a connector), the popular connectors list.
 - **Spec:** §9.3. No spec change.
 
 ## Context
 
-Hark's Connections page has two tabs: what is connected, and what you could connect next. Enzo's page was one long
+The reference app's Connections page has two tabs: what is connected, and what you could connect next. Enzo's page was one long
 list: connectors, then popular services, then the add form, and it never showed the Google or GitHub accounts that
 live in Settings > Accounts, so "is my Gmail connected?" had no answer on the Connections page.
 

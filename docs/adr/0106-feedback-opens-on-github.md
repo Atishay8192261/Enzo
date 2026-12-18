@@ -1,13 +1,13 @@
 # ADR 0106 — Send feedback opens a GitHub issue that the user posts
 
-- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" Hark gaps; this is gap 14,
-  Hark's Submit Feedback).
+- **Status:** Accepted (2026-12-18), Claude, at Atishay's request ("build all 15" reference-app gaps; this is gap 14,
+  the reference app's Submit Feedback).
 - **Builds on:** ADR 0074 (Settings), 0100 (the new look).
 - **Spec:** no spec change.
 
 ## Context
 
-Hark has Settings > Submit Feedback: Bug or Other, a text box, an attachment and Submit. Enzo runs on the user's own
+The reference app has Settings > Submit Feedback: Bug or Other, a text box, an attachment and Submit. Enzo runs on the user's own
 computer and has no Enzo-run server to send reports to. Posting for the user (a token, a bot account) would make a
 public post in their name without their look, and would put a write token in the client.
 
