@@ -380,6 +380,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="computer_click",
+        acts=True,  # every STEP_CAP-th such step after outside content asks (ADR 0104)
         description=(
             "Click an element of the app by its ref, or a point on the latest screenshot. "
             f"{STEP_NOTE}"
@@ -466,6 +467,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="computer_type",
+        acts=True,
         description=(
             "Type text in the app: into the field `ref` (clicked first), or where the keyboard "
             "is. Never type a password or card number unless the user gave it in their "
@@ -543,6 +545,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="computer_press",
+        acts=True,
         description=(
             "Press a key or shortcut in the app: enter, tab, escape, arrows, cmd+s (ctrl+s on "
             f"Linux). {STEP_NOTE}"

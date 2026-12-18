@@ -20,6 +20,7 @@ from enzo.memory.importing import (
     candidates,
 )
 from enzo.memory.sensitive import KeepOut
+from enzo.memory.store import MAX_USER_NAME
 from enzo.paths import shown
 from enzo.people.records import PeopleRefusedError
 from enzo.people.store import NewFact
@@ -59,7 +60,6 @@ class NameOut(BaseModel):
 
 
 #: A first name or a nickname, not a sentence.
-MAX_USER_NAME = 40
 
 
 class QuietIn(BaseModel):
