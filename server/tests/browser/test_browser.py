@@ -46,6 +46,11 @@ def chat() -> uuid.UUID:
     return conversation
 
 
+#: What the user asked for: what Enzo types comes from here. Text it wrote itself after reading a
+#: page would ask first (ADR 0104, decision 9).
+ASKED = [Message.user("Buy the blue kettle for Ada Lovelace, to 1 Main St.")]
+
+
 def start(shop: Running, path: str = "/product/kettle", cid: str = "s1") -> Message:
     return calls(
         call(
@@ -64,7 +69,7 @@ async def approve_start(
     """Ask for a task, check its one card, approve it, and run the steps after it."""
     registry = ToolRegistry(browser_tools(browsers))
     brain = PageBrain([start(shop, path), *steps])
-    events, paused = await run(brain, registry)
+    events, paused = await run(brain, registry, list(ASKED))
     assert paused.stop == "approval_pending"
     (card,) = paused.pending
     events2, out = await run(brain, registry, list(paused.messages), decisions={card.id: True})
@@ -101,7 +106,7 @@ async def test_one_approval_for_the_task_then_steps_run_without_more_cards(
             Message.assistant("The kettle is in the cart and the address is filled in."),
         ]
     )
-    events, paused = await run(brain, registry)
+    events, paused = await run(brain, registry, list(ASKED))
     assert paused.stop == "approval_pending"
     (card,) = paused.pending
     # The one card: what Enzo will do, on exactly which sites, and what still asks.

@@ -55,8 +55,27 @@ Three ways text Enzo reads could act for its writer without a card:
    Its `address=` now names every picture address (a tool may name several), so decision 4 applies to each, and
    each address's path and query is checked for private details like a page Enzo reads.
 
+9. **On an approved site too, what Enzo wrote itself asks (Dec 2026, owner's call).** A browser task runs on the
+   sites the user approved for it, and `browser_open` and `browser_type` there ran without a card. The privacy
+   check (ADR 0029) finds only details written out plainly, so a hostile page on an approved site (or text someone
+   put on it: a comment, a review, a listing) could have Enzo send what it knows to that site in coded form:
+   `/collect?d=bXkgYmFuayBpcy4uLg==`, or typed into a search box, which the page reads as it is typed. Now, after
+   outside content (which every browser task has once a page is read):
+   - `browser_open` names its address's own part (path, query, fragment, `address=`), so decision 4 applies: an
+     address whose part is not in the chat already (the user's words, a result, a page's links as the page shows
+     them) asks first. A site's front page carries nothing and needs no card.
+   - `browser_type` names its text (`typed=`): text that is not in the chat already (ignoring case and spacing)
+     asks first, "Enzo wrote this text itself after reading outside content", with no session approval. What the
+     user asked to search for or fill in is in their words, so it types without a card.
+   - Clicking a page's own link or option needs no card: the page chose it, not Enzo.
+   - So cards stay few: a search the user asked for is typed into the site's search box (free) rather than built
+     into an address (`/search?q=…` asks, since that query is not written anywhere yet).
+
 ## Left out
 
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate
   file writes after its turn. Its own turn still marks ADR 0096 writes.
-- `browser_open` keeps its own off-site ask; it does not use decision 4.
+- `browser_open` keeps its own off-site ask too; decision 9 adds the check above on approved sites.
+- A run of tiny steps can still spell something out: a page could offer links named `/a`, `/b`, … or have Enzo
+  type one letter at a time, each of them written on the page. That takes dozens of steps the user watches in the
+  browser, and is left open: closing it would ask before every click.

@@ -137,6 +137,8 @@ _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
 type Outside = Literal["local", "remote"] | None
 #: Why opening an address asks after outside content (ADR 0104): it may carry data out.
 NEW_ADDRESS = "Enzo wrote this address itself after reading outside content"
+#: Why typing into a page asks after outside content: the page reads it as it is typed.
+NEW_TEXT = "Enzo wrote this text itself after reading outside content"
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +234,10 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: Asks every time after content from the web, mail or an app was read anywhere in the
     #: chat (ADR 0104), even turns ago; local output does not count. Never has a session rule.
     asks_after_remote_content: bool = False
+    #: The text a call types into a page, which the page can read as it is typed. After outside
+    #: content, text that is not in the chat already (the user's words, a result) asks first:
+    #: a page could have Enzo type what it knows, in coded form, into a field on its own site.
+    typed: Callable[[P], str] | None = None
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -263,6 +269,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     address: Callable[[P], str | Sequence[str]] | None = None,
     local_output: bool = False,
     asks_after_remote_content: bool = False,
+    typed: Callable[[P], str] | None = None,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -294,6 +301,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             address=address,
             local_output=local_output,
             asks_after_remote_content=asks_after_remote_content,
+            typed=typed,
         )
 
     return wrap
@@ -451,6 +459,14 @@ class ToolRegistry:
             if whole in text or (len(bare) > 8 and bare in text):
                 return False
         return True
+
+    def new_text(self, text: str, messages: Sequence[Message]) -> bool:
+        """``text`` is not written in the chat (the user's words, a result), ignoring case and
+        spacing: Enzo composed it. Empty text is never new."""
+        wanted = " ".join(text.split()).casefold()
+        if not wanted:
+            return False
+        return not any(wanted in " ".join(t.split()).casefold() for t in self._written(messages))
 
     def _written(self, messages: Sequence[Message]) -> Iterator[str]:
         """The user's words and every result, a shortened one also whole. Enzo's own replies
