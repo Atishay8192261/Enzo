@@ -15,15 +15,17 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.documents.make import Cell, sheet_csv, web_page
+from enzo.documents.make import Cell, page_images, sheet_csv, web_page
 from enzo.documents.read import READERS, DocumentError, document_text
 from enzo.library import Library
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import Prepared, SessionRule, Tool, plain_words, tool
+from enzo.tools.registry import Outgoing, Prepared, SessionRule, Tool, plain_words, tool
+from enzo.tools.web import address_words
 
 MAX_COLUMNS = 50
 MAX_ROWS = 5_000
@@ -199,6 +201,11 @@ def document_tools(
         ),
         activity=_making_page,
         delivers=_page_path,
+        summary=_page_summary,
+        # Its pictures from the web load as the page opens: an address Enzo made up after
+        # outside content asks first, as does one that carries a private detail (ADR 0104).
+        address=_page_images,
+        outbound=_page_sends,
     )
     async def create_web_page(p: WebPageParams) -> Made:
         return _made(files, p.path, web_page(p.title, p.markdown))
@@ -244,6 +251,21 @@ def _making_page(p: WebPageParams) -> str:
 
 def _page_path(p: WebPageParams) -> str:
     return p.path
+
+
+def _page_images(p: WebPageParams) -> list[str]:
+    return page_images(p.markdown)
+
+
+def _page_sends(p: WebPageParams) -> list[Outgoing]:
+    """What the page tells the sites its pictures come from: each address's path and query."""
+    return [Outgoing(address_words(url), "address") for url in page_images(p.markdown)]
+
+
+def _page_summary(p: WebPageParams) -> str:
+    sites = list(dict.fromkeys(urlsplit(u).hostname or u for u in page_images(p.markdown)))
+    where = f", with pictures from {', '.join(sites)}" if sites else ""
+    return plain_words(f"Make the page {_name(p.path)}{where}", 200)
 
 
 def _keeping(p: KeepParams) -> str:
