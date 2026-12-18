@@ -141,7 +141,9 @@ async def on_private_network(url: str) -> bool:
 
 class Sources:
     """Reads a watch's value. ``tools`` finds a connected account's tool by name (connectors
-    come and go with their accounts); ``own_port`` is the gateway's, never readable."""
+    come and go with their accounts); ``own_port`` is the gateway's, never readable;
+    ``local_ok`` false: no page on this computer or its network, even one the user named (the
+    hosted demo, ADR 0103, where the computer is not the visitor's)."""
 
     def __init__(
         self,
@@ -149,6 +151,7 @@ class Sources:
         http: httpx2.AsyncClient,
         tools: Callable[[str], Tool[Any, Any] | None],
         own_port: int | None = None,
+        local_ok: bool = True,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         on_missing: Callable[[str], None] = lambda _service: None,
     ) -> None:
@@ -157,6 +160,7 @@ class Sources:
         #: Told the service (``"Gmail"``) when a read found no connected tool for it (ADR 0102).
         self._on_missing = on_missing
         self._own_port = own_port
+        self._local_ok = local_ok
         self._clock = clock
 
     async def read(self, target: Target, timezone: str) -> Reading:
@@ -202,7 +206,7 @@ class Sources:
                 same = site_of(url) == approved
             except SiteError:
                 return False
-            return target.local and same and not self.own_site(url)
+            return self._local_ok and target.local and same and not self.own_site(url)
 
         try:
             got = await fetch_body(target.url, http=self._http, private_ok=private_ok)

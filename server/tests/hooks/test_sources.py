@@ -60,12 +60,13 @@ class Site:
             return httpx2.Response(status, headers={"location": body})
         return httpx2.Response(status, text=body, headers={"content-type": "text/html"})
 
-    def sources(self, registry: ToolRegistry | None = None) -> Sources:
+    def sources(self, registry: ToolRegistry | None = None, *, local_ok: bool = True) -> Sources:
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(self.handler))
         return Sources(
             http=http,
             tools=(registry or ToolRegistry()).get,
             own_port=OWN_PORT,
+            local_ok=local_ok,
             clock=lambda: datetime(2026, 11, 27, 9, 0, tzinfo=UTC),
         )
 
@@ -120,6 +121,18 @@ async def test_private_pages_need_the_users_ok_and_never_enzos_own_port() -> Non
         await read(PageTarget(url=f"http://localhost:{OWN_PORT}/healthz", local=True), "UTC")
     assert f"http://localhost:{OWN_PORT}/healthz" not in site.asked
     assert "http://router.home/admin" not in site.asked
+
+
+async def test_the_hosted_demo_never_reads_a_page_on_its_own_computer_or_network() -> None:
+    # The visitor said yes to it, but the computer is not theirs (ADR 0103): the cloud's own
+    # address for its secrets included.
+    pages = ["http://localhost:8891/price", "http://169.254.169.254/opc/v2/instance/"]
+    site = Site(dict.fromkeys(pages, (200, SHOP)))
+    read = site.sources(local_ok=False).read
+    for page in pages:
+        with pytest.raises(PollError, match="private network"):
+            await read(PageTarget(url=page, local=True), "UTC")
+    assert site.asked == []
 
 
 def test_scopes_and_words() -> None:

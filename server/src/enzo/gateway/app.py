@@ -722,6 +722,7 @@ def _watcher(
         http=http,
         tools=tools.get,
         own_port=cfg.port,
+        local_ok=not cfg.demo,  # the demo's computer is not the visitor's (ADR 0103)
         on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
     )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)

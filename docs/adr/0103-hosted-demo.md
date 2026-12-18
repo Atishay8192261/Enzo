@@ -29,7 +29,7 @@ and drive the browser and desktop. Sharing one Enzo between visitors would mix t
    cookie; it goes to that visitor's Enzo with its gateway token added, its cookies, `Origin` and `Referer` left
    out, the path and query passed exactly and the answer streamed back (chat events included). A change sent by a
    page on another site is refused at the door, as the gateway does for itself (`SameSiteOnly`). A request with no
-   invite reaches no Enzo.
+   invite reaches no Enzo. The door keeps no access log, since an invite link's path is the visitor's key.
 3. **Started on first use, removed with the invite.** A visitor's Enzo starts on their first request (the door
    shows "Starting your own Enzo" and reloads; a few seconds). `enzo demo revoke NAME` only removes the invite; the
    door stops that Enzo within 30 seconds and deletes its folder. Only the door starts, stops and deletes visitors'
@@ -40,7 +40,9 @@ and drive the browser and desktop. Sharing one Enzo between visitors would mix t
 5. **A demo Enzo keeps to its own folders** (`ENZO_DEMO=1`, `enzo.gateway.demo`): the `browser`, `computer`, `code`
    and `media` toolboxes and `run_command` are not registered, and changes to connections, connectors, logins, note
    folders, code projects, updates, phone pings, voice notes, media limits and anything that opens a file on the
-   machine answer 403 "Not available in the demo" with the install link. Chat, memory, files in its own workspace,
+   machine answer 403 "Not available in the demo" with the install link. A watch never reads a page on the
+   machine or its network, even one the visitor approves (`Sources(local_ok=False)`): the machine is not theirs,
+   and its cloud metadata address holds its own secrets. Chat, memory, files in its own workspace,
    documents, reminders, schedules, goals and web search and reading stay.
 6. **Spending is capped at the provider.** The demo key gets a monthly limit in the provider's console (Anthropic
    workspace or OpenAI project spend limit). Enzo adds no meter of its own for this.
