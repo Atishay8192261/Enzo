@@ -3,7 +3,8 @@ with a fixed brief, a fixed set of tools and its own approvals, in a fixed order
 
 - A step's brief is a template: ``{input.pages}`` (what the user gave), ``{item}`` (one item of a
   fan-out step, which runs once per item of a list input) and ``{steps.read}`` (an earlier step's
-  output, fenced as data). Nothing else is filled in, and filled-in text is never read again as a
+  output, fenced as data; the inputs and the item too when the run started after outside content,
+  ADR 0104). Nothing else is filled in, and filled-in text is never read again as a
   template, so a page or an input cannot add a placeholder.
 - The definition is checked when it is made: names, placeholders, the order of steps, tools.
 - Its ``fingerprint`` is a hash of the whole definition, stored with every run. Changing a
@@ -211,18 +212,21 @@ def render(
     inputs: Mapping[str, str | list[str]],
     item: str | None = None,
     outputs: Mapping[str, Sequence[Output]] | None = None,
+    fenced: bool = False,
 ) -> str:
-    """Fill in a template in one pass: what is filled in is never read as a template again."""
+    """Fill in a template in one pass: what is filled in is never read as a template again.
+    ``fenced``: the inputs and the item are fenced as data (the run read outside content)."""
     done = outputs or {}
 
     def fill(match: re.Match[str]) -> str:
         slot = match.group(1)
         if slot == "item":
-            return item or ""
+            return fence(item or "", source="workflow item") if fenced else (item or "")
         kind, _, name = slot.partition(".")
         if kind == "input":
             value = inputs[name]
-            return "\n".join(f"- {v}" for v in value) if isinstance(value, list) else value
+            text = "\n".join(f"- {v}" for v in value) if isinstance(value, list) else value
+            return fence(text, source=f"workflow input {name}") if fenced else text
         step = next(s for s in flow.steps if s.name == name)
         return _outputs(name, step.each is not None, done.get(name, ()))
 

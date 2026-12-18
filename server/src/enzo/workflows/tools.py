@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.context import current_conversation, job_var
+from enzo.context import current_conversation, job_var, outside_var
 from enzo.schedule.store import Schedule
 from enzo.tools.registry import Prepared, Tool, tool
 from enzo.workflows.definition import Workflow, WorkflowInputError
@@ -130,6 +130,7 @@ def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> li
                 p.inputs,
                 chat=chat,
                 started_by="schedule" if job is not None else "enzo",
+                outside=outside_var.get(),
             )
         except WorkflowRefusedError as exc:
             raise ValueError(str(exc)) from None

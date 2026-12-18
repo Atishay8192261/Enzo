@@ -141,10 +141,12 @@ class Workflows:
         chat: uuid.UUID | None,
         started_by: StartedBy,
         text: str | None = None,
+        outside: bool = False,
     ) -> Run:
         """Start a run: its steps start at once in the background. ``given``: the inputs by
         name; ``text``: or all of them on one line (a command's). Refused, with the reason in
-        plain words, for an unknown workflow, a missing account or wrong inputs."""
+        plain words, for an unknown workflow, a missing account or wrong inputs. ``outside``: the
+        chat that starts it read outside content, so its inputs are fenced in every brief."""
         flow = self.get(name)
         if flow is None:
             names = ", ".join(self.catalog)
@@ -168,6 +170,7 @@ class Workflows:
             conversation_id=chat,
             started_by=started_by,
             turn_id=turn_var.get(),
+            outside=outside,
         )
         steps = await self.store.steps(run.id)
         self._zones[run.id] = timezone_var.get()
@@ -248,7 +251,14 @@ class Workflows:
         outputs: Mapping[str, Sequence[Output]],
     ) -> bool:
         """Start one step's helper. False: too many helpers work; it starts when one ends."""
-        brief = render(step.brief, flow=flow, inputs=run.inputs, item=row.item, outputs=outputs)
+        brief = render(
+            step.brief,
+            flow=flow,
+            inputs=run.inputs,
+            item=row.item,
+            outputs=outputs,
+            fenced=run.outside,
+        )
         await self.store.set_input(row.id, brief)
         try:
             helper = await self.helpers.start_step(

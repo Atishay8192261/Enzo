@@ -39,10 +39,12 @@ Three ways text Enzo reads could act for its writer without a card:
    content". An address from a search result or a page's links opens as before.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
+6. **A workflow's inputs are fenced after outside content.** A workflow started from a chat that read outside content
+   gets its inputs fenced in every step's brief, so each step counts as having read outside content. A run the user
+   starts themselves does not.
 
 ## Left out
 
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate
   file writes after its turn. Its own turn still marks ADR 0096 writes.
 - `browser_open` keeps its own off-site ask; it does not use decision 4.
-- A workflow's inputs are not fenced yet.
