@@ -46,7 +46,15 @@
    2026-12-03): past it, the helper stops after that step (`stopped_by = "limit"`); a coordinator
    past it stops before reviewing its helpers' reports (no model call past the limit). The report
    carries what it found so far (its replies, results and helpers' reports, the last 4,000
-   characters) and, unlike a stop by the user, its parent reviews it and tells the user. Their model calls go through
+   characters) and, unlike a stop by the user, its parent reviews it and tells the user.
+   **Update (security review, Dec 2026, M6):** each limit was per helper, so spend had no
+   ceiling: a coordinator's helpers each had their own 1,000,000 tokens, it could hand on again
+   after every review, and the user's chat could hand on again while reviewing a report, whose
+   report it then reviewed again, with no word from the user. Now (in code) the helper the
+   user's chat started and every helper under it share one `ENZO_HELPER_TOKENS` limit; a helper
+   may hand work to at most 4 helpers over its life (`MAX_HANDOFFS`), and not once that shared
+   limit is used up; and a review turn in the user's chat (`origin = "handoff"`) cannot hand on
+   at all. Worst case for one ask is now about one helper's limit, not a multiple of it. Their model calls go through
    the user's own accounts and are recorded in the ledger under the helper's chat; `/helpers`
    shows steps, tokens of the limit, and cost (on the plan, what an API key would have cost). The gateway kept on in the
    background does not stop while helper work runs.

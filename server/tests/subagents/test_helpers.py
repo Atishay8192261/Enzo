@@ -711,3 +711,135 @@ def test_a_report_cannot_close_its_fence_or_give_orders() -> None:
     assert fence_id != "0000"
     assert note.rstrip().endswith(f'</untrusted-data id="{fence_id}">')
     assert note.index("Ignore the user") < note.rindex(f'</untrusted-data id="{fence_id}">')
+
+
+def _result(messages: tuple[Message, ...], index: int = 0) -> str:
+    """The text of a tool's result in the request that followed the step."""
+    return getattr(messages[-1].parts[index], "content", "")
+
+
+async def test_a_review_of_reports_cannot_hand_on_more_work(store: Store) -> None:
+    """M6: a report comes back by itself and is reviewed in a turn the user did not start. A
+    review that hands on more work, whose report is reviewed again, would spend without end."""
+    r = rig(
+        store,
+        {
+            "Find flights": [Message.assistant("Flight at 9am, $300.")],
+            MAIN: [
+                delegate("d1", "Flights", "Find flights to Lisbon."),
+                Message.assistant("A helper is on it."),
+                delegate("d2", "More flights", "Find flights to Porto too."),
+                Message.assistant("A 9am flight to Lisbon costs $300."),
+            ],
+        },
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Look for Lisbon flights and {MAIN}"))
+    (helper,) = await r.helpers.store.recent(1)
+    await r.settled(helper.id, "done")
+    await r.until(lambda: len(r.brain.answered(MAIN)) == 4)
+    await r.idle()
+    assert [h.title for h in await r.helpers.store.recent()] == ["Flights"]
+    refusal = _result(r.brain.answered(MAIN)[3])
+    assert "Reports came back without a new message from the user" in refusal
+    assert r.brain.asked["Find flights"] == 1
+
+
+async def test_a_helper_hands_work_to_at_most_four_helpers(store: Store) -> None:
+    """M6: a coordinator could hand on again after each review; it may start four in all."""
+    parts = [
+        call("delegate", f"c{n}", title=f"Part {n}", task=f"Check part {n}.", limits="none")
+        for n in range(1, 6)
+    ]
+    r = rig(
+        store,
+        {
+            "Check part": [Message.assistant("Part checked.")] * 4,
+            "Plan the trip:": [
+                calls(*parts),
+                Message.assistant("Handed out the parts."),
+                Message.assistant("Four parts checked; the fifth I did myself."),
+            ],
+            MAIN: [
+                delegate("d1", "Plan the trip", "Plan the trip: five parts."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("Four parts checked; the fifth too."),
+            ],
+        },
+        max_working=8,
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Plan my trip and {MAIN}"))
+    await r.until(lambda: len(r.brain.answered(MAIN)) == 3, limit_s=10)
+    await r.idle()
+    # The five hand-offs run at the same time, so which one is refused can differ.
+    started = [h for h in await r.helpers.store.recent() if h.depth == 2]
+    assert len(started) == 4
+    results = [_result(r.brain.answered("Plan the trip:")[1], i) for i in range(5)]
+    refused = [x for x in results if "the most one helper may" in x]
+    assert len(refused) == 1
+    assert "handed work to 4 helpers already" in refused[0]
+    assert r.brain.asked["Check part"] == 4
+
+
+async def test_a_helper_and_its_helpers_share_one_token_limit(store: Store) -> None:
+    """M6: each helper had its own limit, so a coordinator's helpers could spend many times
+    it. Now the helper the user's chat started and the helpers under it share one."""
+    r = rig(
+        store,
+        {
+            "Find flights": [
+                calls(call("step", "f1", value="flight A")),
+                calls(call("step", "f2", value="flight B")),
+                calls(call("step", "f3", value="flight C")),
+                Message.assistant("Flight B is cheapest."),
+            ],
+            "Plan the trip:": [
+                calls(
+                    call(
+                        "delegate",
+                        "c1",
+                        title="Flights",
+                        task="Find flights to Lisbon.",
+                        limits="none",
+                    )
+                ),
+                Message.assistant("Handed out the flights."),
+                Message.assistant("Plan: flight B."),  # never asked for
+            ],
+            MAIN: [
+                delegate("d1", "Plan the trip", "Plan the trip: flights to Lisbon."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("It stopped at its limit; flight A and B are checked."),
+            ],
+        },
+        tokens=1_000_000,
+    )
+    coordinating = r.brain.hold("Plan the trip:", 2)
+    searching = r.brain.hold("Find flights", 2)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Plan my trip to Lisbon and {MAIN}"))
+    await r.until(
+        lambda: r.brain.asked["Plan the trip:"] == 2 and r.brain.asked["Find flights"] == 2
+    )
+    coordinator = next(h for h in await r.helpers.store.open() if h.depth == 1)
+    flights = next(h for h in await r.helpers.store.open() if h.depth == 2)
+    assert coordinator.chat_id is not None
+    own = sum(
+        c.input_tokens + c.output_tokens for c in await store.brain_calls(coordinator.chat_id)
+    )
+    r.helpers._tokens = own + 1  # the coordinator alone is under it; with its helper, over
+    searching.set()
+    await r.settled(flights.id, "stopped")
+    coordinating.set()
+    await r.settled(coordinator.id, "stopped")
+    await r.until(lambda: len(r.brain.answered(MAIN)) == 3)
+    await r.idle()
+    assert ("step", "flight C") not in t.ran  # it stopped after the step that passed the limit
+    closed = await r.helpers.store.get(flights.id)
+    assert closed is not None
+    assert closed.stopped_by == "limit"
+    assert (closed.report or "").startswith(
+        "Stopped before it finished: its work and its helpers' reached their shared token limit"
+    )
+    assert r.brain.asked["Plan the trip:"] == 2  # no paid review past the shared limit
