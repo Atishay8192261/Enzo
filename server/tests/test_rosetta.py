@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from enzo import cli, rosetta
+from enzo import cli, rosetta, updates
 from enzo.semantic.index import IndexStatus, status_line
 
 
@@ -80,17 +80,19 @@ def test_search_status_says_why_and_how_to_fix_under_rosetta(
     assert "by their words" in words
 
 
-def updating(monkeypatch: pytest.MonkeyPatch, *, translated: bool) -> list[list[str]]:
-    ran: list[list[str]] = []
+def updating(monkeypatch: pytest.MonkeyPatch, *, translated: bool) -> list[tuple[str, bool]]:
+    ran: list[tuple[str, bool]] = []
 
-    def call(argv: list[str]) -> int:
-        ran.append(argv)
-        return 0
+    def upgrade(version: str, *, move_to_arm64: bool = False) -> updates.Upgraded:
+        ran.append((version, move_to_arm64))
+        return updates.Upgraded(ok=True, version=version, output="")
 
     monkeypatch.setattr(shutil, "which", lambda _name: "/fake/uv")
     monkeypatch.setattr(sys, "prefix", "/home/me/.local/share/uv/tools/enzo-agent")
-    monkeypatch.setattr(subprocess, "call", call)
-    monkeypatch.setattr(cli, "installed_version", lambda: "9.9.9")
+    monkeypatch.setattr(
+        updates, "newest_release", lambda _http: cli.__version__ if translated else "9.9.9"
+    )
+    monkeypatch.setattr(updates, "upgrade", upgrade)
     monkeypatch.setattr(rosetta, "under_rosetta", lambda: translated)
     assert cli.update() == 0
     return ran
@@ -100,24 +102,12 @@ def test_update_moves_enzo_to_a_native_python_under_rosetta(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ran = updating(monkeypatch, translated=True)
-    assert ran == [
-        [
-            "/fake/uv",
-            "tool",
-            "install",
-            "--upgrade",
-            "--python",
-            rosetta.ARM64_PYTHON,
-            "enzo-agent",
-        ]
-    ]
+    assert ran == [(cli.__version__, True)]
     assert "native Apple Silicon Python" in capsys.readouterr().out
 
 
 def test_update_elsewhere_upgrades_in_place(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert updating(monkeypatch, translated=False) == [
-        ["/fake/uv", "tool", "upgrade", "enzo-agent"]
-    ]
+    assert updating(monkeypatch, translated=False) == [("9.9.9", False)]
 
 
 def test_the_arm64_request_is_one_uv_understands() -> None:
