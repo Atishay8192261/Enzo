@@ -14,10 +14,14 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LoginsClient,
   MediaClient,
+  MemoryClient,
+  PersonaClient,
   PlaybooksClient,
   ProjectsClient,
   QuietClient,
+  RunningClient,
   SpendingClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
@@ -26,10 +30,12 @@ import {
   type Brain,
   type Conversation,
   type FoundFile,
+  type GatewayClient,
   GatewayError,
   type GatewayEvent,
   type Idea,
   type ImportRow,
+  type PersonaEdit,
   type Playbook,
   type StoredMessage,
 } from "@enzo/sdk";
@@ -39,15 +45,17 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { App, CANT_SEE } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
 import { Files } from "./Files.tsx";
-import type { HomeClient } from "./Home.tsx";
-import { place } from "./places.testing.ts";
+import type { HomeBoardClient } from "./HomeBoard.tsx";
+import type { PreviewClient } from "./PanelPreview.tsx";
+import { personaOf } from "./persona.testing.ts";
+import * as walk from "./places.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
-import type { BoardClient } from "./Workbench.tsx";
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  window.history.replaceState(null, "", "/"); // each test starts at no place
 });
 
 const BRAINS: Brain[] = [
@@ -76,6 +84,8 @@ const CONVERSATION: Conversation = { id: "c1", kind: "main", title: null, brain:
 
 /** A live event stream with nothing to say: it opens (as the SDK says) and stays open until
  * the app closes it. */
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
 async function* quiet(signal?: AbortSignal, opened?: () => void): AsyncGenerator<GatewayEvent> {
   opened?.();
   await new Promise<void>((resolve) => {
@@ -107,11 +117,14 @@ type Client = ChatClient &
   SpendingClient &
   ContextClient &
   QuietClient &
+  LoginsClient &
+  PersonaClient &
   MediaClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
   ImportClient &
+  MemoryClient &
   FeedClient &
   IdeasClient &
   Pick<
@@ -125,10 +138,20 @@ type Client = ChatClient &
     | "deleteConversation"
     | "pinConversation"
   > &
-  HomeClient &
-  BoardClient &
+  HomeBoardClient &
+  PreviewClient &
+  RunningClient &
   VoiceClient &
-  UpdateClient;
+  UpdateClient &
+  Pick<
+    GatewayClient,
+    | "finishSetup"
+    | "pauseScheduled"
+    | "resumeScheduled"
+    | "webSessions"
+    | "endWebSession"
+    | "endOtherWebSessions"
+  >;
 
 /** An idea as the gateway sends it (ADR 0059). */
 const IDEA: Idea = {
@@ -147,6 +170,7 @@ const NOTHING = {
   unpriced: 0,
   plan_calls: 0,
   plan_estimate_usd: 0,
+  plan_unestimated: 0,
   calls: 0,
   input_tokens: 0,
   output_tokens: 0,
@@ -183,9 +207,36 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     media: vi.fn(async () => MEDIA),
     spending: vi.fn(async () => NO_SPENDING),
     context: vi.fn(async () => null),
-    quiet: vi.fn(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: vi.fn(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: vi.fn(async () => ({ start: null, end: null, held: 0 })),
+    quiet: vi.fn(async () => QUIET_OFF),
+    setQuiet: vi.fn(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: vi.fn(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: vi.fn(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: vi.fn(async () => QUIET_OFF),
+    phone: vi.fn(async () => ({
+      on: false,
+      server: "https://ntfy.sh",
+      topic: null,
+      subscribe: null,
+    })),
+    phoneOn: vi.fn(async () => ({
+      on: false,
+      server: "https://ntfy.sh",
+      topic: null,
+      subscribe: null,
+    })),
+    phoneOff: vi.fn(async () => ({
+      on: false,
+      server: "https://ntfy.sh",
+      topic: null,
+      subscribe: null,
+    })),
+    phoneTest: vi.fn(async () => false),
+    logins: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsSetup: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsUnlock: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsLock: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginDelete: vi.fn(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginAdd: vi.fn(async () => ({ id: "x", site: "", username: "" })),
     setMediaLimit: vi.fn(async () => MEDIA),
     playbooks: vi.fn(async () => ({ folder: "~/.config/enzo/skills", playbooks: [] })),
     about: vi.fn(async () => ({
@@ -203,12 +254,27 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       limit: 3000,
     })),
     openAbout: vi.fn(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
+    persona: vi.fn(async () => personaOf()),
+    choosePersona: vi.fn(async (edit: PersonaEdit) =>
+      personaOf(edit.name?.trim() || "Enzo", edit.preset ?? "friend"),
+    ),
+    savePersonaWords: vi.fn(async (text: string) => personaOf("Enzo", "friend", text)),
+    openPersona: vi.fn(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
+    finishSetup: vi.fn(async () => ({ done: true, finished_at: null, mac: false })),
     connectors: vi.fn(async () => []),
     checkConnector: vi.fn(),
     addConnector: vi.fn(),
     recheckConnector: vi.fn(),
     removeConnector: vi.fn(async () => {}),
+    startConnectorSignIn: vi.fn(),
+    signInAgainConnector: vi.fn(),
+    connectorSignIn: vi.fn(),
     importPrompt: vi.fn(async () => "List everything you remember about me"),
+    sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
+    setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
+    memories: vi.fn(async () => ({ memories: [], file: null })),
+    forgetMemory: vi.fn(),
+    setMemoryQuiet: vi.fn(),
     readImport: vi.fn(async () => []),
     saveImport: vi.fn(async () => ({ memories: 0, people: 0, skipped: [] })),
     playbook: vi.fn(),
@@ -251,6 +317,15 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     googleSignIn: async () => ({ status: "pending" as const, message: null }),
     setGoogleClient: vi.fn(async () => {}),
+    startGitHubSignIn: async () => ({
+      login_id: "gh1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 5,
+      expires_in: 900,
+    }),
+    gitHubSignIn: async () => ({ status: "pending" as const, message: null }),
+    cancelGitHubSignIn: vi.fn(async () => ({ status: "failed" as const, message: null })),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,
@@ -285,6 +360,18 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     goals: vi.fn(async () => ({ goals: [], file: null })),
+    home: vi.fn(async () => walk.EMPTY_HOME),
+    dismissHappened: vi.fn(async () => {}),
+    dismissConnect: vi.fn(async () => {}),
+    cancelWatch: vi.fn(async () => {}),
+    hidePanel: vi.fn(async () => {}),
+    shareLocation: vi.fn(async () => {}),
+    forgetLocation: vi.fn(async () => {}),
+    showPanel: vi.fn(async () => {}),
+    addPanel: vi.fn(),
+    refreshPanel: vi.fn(),
+    saveHomeLayout: vi.fn(async () => {}),
+    deletePanel: vi.fn(async () => {}),
     feed: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     feedSeen: vi.fn(async () => ({ items: [], unread: 0, seen_at: null })),
     ideas: vi.fn(async () => []),
@@ -309,13 +396,21 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     renameConversation: vi.fn(async () => {}),
     deleteConversation: vi.fn(async () => {}),
     pinConversation: vi.fn(async () => {}),
-    // No brief here: an older gateway, or Google not connected (the front page leaves it out).
-    brief: vi.fn(async () => {
-      throw new Error("HTTP 503: the brief is not running");
-    }),
     scheduled: vi.fn(async () => []),
+    cancelScheduled: vi.fn(async () => {}),
+    pauseScheduled: vi.fn(),
+    resumeScheduled: vi.fn(),
+    webSessions: vi.fn(async () => []),
+    endWebSession: vi.fn(),
+    endOtherWebSessions: vi.fn(async () => 0),
     helpers: vi.fn(async () => []),
-    watches: vi.fn(async () => []),
+    stopHelper: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
+    workflowRuns: vi.fn(async () => []),
+    stopWorkflowRun: vi.fn(async () => {
+      throw new Error("not in this test");
+    }),
     update: vi.fn(async () => ({
       current: "1",
       latest: "1",
@@ -344,6 +439,7 @@ describe("App", () => {
         <App client={fakeClient({ createConversation })} />
       </StrictMode>,
     );
+    await walk.openMenu();
     await screen.findByRole("option", { name: /claude-opus/ });
     expect(createConversation).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem("enzo.conversation")).toBe("c1");
@@ -351,8 +447,15 @@ describe("App", () => {
 
   it("keeps the message box hint to one line on a phone", async () => {
     const hint = async () => {
-      render(<App client={fakeClient()} />);
-      await screen.findByRole("option", { name: /claude-opus/ });
+      localStorage.setItem("enzo.conversation", "c1");
+      render(
+        <App
+          client={fakeClient({
+            messages: async () => [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
+          })}
+        />,
+      );
+      await screen.findByText("hi");
       const box = screen.getByRole("textbox", { name: "Message" });
       const said = box.getAttribute("placeholder");
       cleanup();
@@ -372,6 +475,105 @@ describe("App", () => {
       vi.unstubAllGlobals();
     });
     expect(await hint()).toBe("Message Enzo, / for playbooks, @ for files");
+  });
+
+  it.each([true, false])("keeps the reader’s place during a reply (wide: %s)", async (wide) => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: wide && media === "(min-width: 1024px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    let finish!: () => void;
+    const next = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const send = async function* (): AsyncGenerator<AgentEvent> {
+      yield { type: "text", text: "Half the reply." };
+      await next;
+      yield { type: "text", text: " The next part." };
+    };
+    const phoneScroll = document.createElement("div");
+    const originalScroller = Object.getOwnPropertyDescriptor(document, "scrollingElement");
+    if (!wide) {
+      Object.defineProperty(document, "scrollingElement", {
+        value: phoneScroll,
+        configurable: true,
+      });
+      onTestFinished(() => {
+        if (originalScroller) Object.defineProperty(document, "scrollingElement", originalScroller);
+        else Reflect.deleteProperty(document, "scrollingElement");
+      });
+    }
+    render(<App client={fakeClient({ send })} />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    await walk.openMenu();
+    await screen.findByRole("option", { name: /claude-opus/ });
+    const main = screen.getByRole("main");
+    const stage = wide ? main.parentElement : phoneScroll;
+    const end = main.querySelector(".end");
+    if (!stage || !end) throw new Error("Missing conversation scroll containers");
+    const scroll = vi.fn();
+    Object.defineProperty(end, "scrollIntoView", { value: scroll });
+    Object.defineProperties(stage, {
+      scrollHeight: { value: 1600 },
+      clientHeight: { value: 500 },
+      scrollTop: { value: 100, writable: true },
+    });
+    fireEvent.change(box, { target: { value: "Tell me more" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Half the reply.");
+    expect(scroll).toHaveBeenCalled();
+    scroll.mockClear();
+    fireEvent.scroll(wide ? stage : window);
+    const latest = screen.getByRole("button", { name: "Jump to the end" });
+    await act(async () => finish());
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(latest);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByRole("button", { name: "Jump to the end" })).toBeNull();
+  });
+
+  it("opens Home as the whole window on a wide screen, and Chat brings the column back", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: media === "(min-width: 1024px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      window.location.hash = "";
+    });
+    const { container } = render(<App client={fakeClient()} />);
+    await screen.findByRole("textbox", { name: "Message" });
+    const column = screen.getByRole("complementary", { name: "Home" });
+    expect(column.tagName).toBe("ASIDE");
+    fireEvent.click(screen.getByRole("button", { name: "Show Home full window" }));
+    await waitFor(() => expect(window.location.hash).toBe("#home"));
+    const page = await screen.findByRole("region", { name: "Home" });
+    expect(page.closest(".thread")).not.toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Home" })).toBeNull();
+    expect(container.firstElementChild?.classList.contains("home-full")).toBe(true);
+    // The places become Home, Chat and Projects, with Home current, and the message box stays.
+    const places = screen.getByRole("navigation", { name: "Places" });
+    expect(within(places).getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show Home full window" })).toBeNull();
+    fireEvent.click(within(places).getByRole("button", { name: "Chat" }));
+    await screen.findByRole("complementary", { name: "Home" });
+    expect(screen.queryByRole("region", { name: "Home" })).toBeNull();
+    expect(screen.getByRole("main")).toBeTruthy();
   });
 
   it("connects, lists brains and streams a reply", async () => {
@@ -395,6 +597,7 @@ describe("App", () => {
     });
     render(<App client={client} />);
     const input = await screen.findByLabelText("Message");
+    await walk.openMenu();
     // grouped by tier; a model without a connected account is listed but cannot be picked
     const grok = screen.getByRole<HTMLOptionElement>("option", {
       name: "★ grok · grok-4.7 · cost unknown · connect xai",
@@ -443,6 +646,7 @@ describe("App", () => {
     });
     localStorage.setItem("enzo.conversation", "c1");
     render(<App client={client} />);
+    await walk.openMenu();
     const meter = await screen.findByRole("meter", { name: "Context" });
     const box = meter.parentElement as HTMLElement;
     expect(meter.getAttribute("value")).toBe("12");
@@ -700,7 +904,7 @@ describe("App", () => {
     // What private detail it sends, said plainly (ADR 0029).
     const details = within(card).getByRole("list", { name: "Private details" });
     expect(details.textContent).toBe("This includes a health detail: “my wife is pregnant”");
-    fireEvent.click(screen.getByRole("button", { name: "Approve once" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     expect(await screen.findByText("Sent.")).toBeDefined();
     expect(decide).toHaveBeenCalledWith("c1", "appr_1", true, false);
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
@@ -729,10 +933,10 @@ describe("App", () => {
     const decide = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
     const resume = vi.fn(() => events());
     render(<App client={waitingOn({ decide, resume })} />);
-    const yes = await screen.findByRole("button", { name: "Approve once" });
+    const yes = await screen.findByRole("button", { name: "Allow" });
     fireEvent.click(yes);
     fireEvent.click(yes);
-    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     const card = screen.getByRole("region", { name: "Approval needed" });
     for (const b of within(card).getAllByRole("button")) {
       expect((b as HTMLButtonElement).disabled).toBe(true);
@@ -761,7 +965,7 @@ describe("App", () => {
         answered ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
     });
     render(<App client={client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect(await screen.findByText("Made notes.md.")).toBeDefined();
     expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -790,7 +994,7 @@ describe("App", () => {
         settled() ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
     });
     render(<App client={client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect(await screen.findByText("Made notes.md.", {}, { timeout: 8000 })).toBeDefined();
     const card = await screen.findByRole("region", { name: "Approval needed" });
     expect(card.textContent).toContain("Create more.md"); // the card that turn paused on
@@ -803,12 +1007,12 @@ describe("App", () => {
       throw new GatewayError("this action asks every time", 409);
     });
     render(<App client={waitingOn({ decide })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect((await screen.findByRole("alert")).textContent).toContain("asks every time");
     const card = screen.getByRole("region", { name: "Approval needed" });
-    expect(
-      (within(card).getByRole("button", { name: "Decline" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect((within(card).getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it("shows a code change's diff as a readable diff, added and removed lines marked", async () => {
@@ -946,7 +1150,7 @@ describe("App", () => {
     expect(await reply("second answer")).toBe("claude-sonnet-5-5");
   });
 
-  it("shows the glass mark in the header, beside each reply, and as the tab's icon", async () => {
+  it("shows the glass mark as the tab's icon, and none beside a reply", async () => {
     const client = fakeClient({
       messages: async () => [
         { role: "user", parts: [{ type: "text", text: "hi" }] },
@@ -957,9 +1161,8 @@ describe("App", () => {
     await screen.findByText("hello");
     const marks = (selector: string) =>
       [...container.querySelectorAll<HTMLImageElement>(selector)].map((i) => i.getAttribute("src"));
-    expect(marks(".topbar img.logo")).toEqual(["/enzo.svg"]);
-    expect(marks("li.assistant img.avatar")).toEqual(["/enzo.svg"]);
-    expect(container.querySelector(".topbar .mark")).toBeNull();
+    expect(marks("li.assistant img.avatar")).toEqual([]); // the new look: bubbles, no avatar
+    expect(container.querySelector(".face")).toBeNull();
     const page = readFileSync(`${process.cwd()}/index.html`, "utf8");
     expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/enzo.svg" />');
     const svg = new DOMParser().parseFromString(
@@ -974,6 +1177,7 @@ describe("App", () => {
     const chooseBrain = vi.fn(async () => {});
     render(<App client={fakeClient({ chooseBrain })} />);
     await screen.findByLabelText("Message");
+    await walk.openMenu();
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "claude-opus" } });
     await waitFor(() => expect(chooseBrain).toHaveBeenCalledWith("c1", "claude-opus"));
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "powerful" } });
@@ -998,7 +1202,7 @@ describe("App", () => {
       },
     ];
     render(<App client={fakeClient({ brains, connections })} />);
-    fireEvent.click(await place("Settings"));
+    await walk.openSettings("Accounts");
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
@@ -1007,43 +1211,182 @@ describe("App", () => {
     await waitFor(() => expect(brains).toHaveBeenCalledTimes(2)); // startup + after connecting
   });
 
-  it("changes how it looks from Look, and keeps it on this device (ADR 0067)", async () => {
+  it("groups a long run of successful tool steps and leaves failures visible", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Check the plan" }] },
+      {
+        role: "assistant",
+        parts: [
+          { type: "tool_call", id: "failed", label: "Opening unavailable plan" },
+          ...[1, 2, 3, 4].map((n) => ({
+            type: "tool_call",
+            id: `step-${n}`,
+            label: `Reading note ${n}`,
+          })),
+        ],
+      },
+      {
+        role: "tool",
+        parts: [
+          { type: "tool_result", call_id: "failed", is_error: true },
+          ...[1, 2, 3, 4].map((n) => ({ type: "tool_result", call_id: `step-${n}` })),
+        ],
+      },
+      { role: "assistant", parts: [{ type: "text", text: "The notes are ready." }] },
+    ];
+    render(<App client={fakeClient({ messages: async () => messages })} />);
+    const summary = await screen.findByText("Used 4 tools");
+    const details = summary.closest("details");
+    expect(details?.open).toBe(false);
+    expect(screen.getByText(/Opening unavailable plan/).closest("details")).toBeNull();
+    expect(screen.getByText(/Reading note 1/).closest("details")).toBe(details);
+    expect(screen.getByText("The notes are ready.").closest("details")).toBeNull();
+    fireEvent.click(summary);
+    expect(details?.open).toBe(true);
+  });
+
+  it("draws a make_panel result as a preview card whose Add to Home sends the token, never shows it", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const TOKEN = ["tok", "made", "for", "the", "test"].join("_");
+    const fenced = `<untrusted-data source="make_panel" id="00ff00ff00ff00ff">\n${JSON.stringify({
+      panel: 31,
+      state: "preview",
+      reason: null,
+      title: "Packages",
+      refreshes: "every day",
+      blocks: [{ type: "summary", text: "**2 parcels** are on the way." }],
+      token: TOKEN,
+      note: "Show the user the preview card.",
+    })}\n</untrusted-data id="00ff00ff00ff00ff">`;
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Make a panel: my packages" }] },
+      {
+        role: "assistant",
+        parts: [
+          { type: "tool_call", id: "mk", name: "make_panel", label: "Making a panel: Packages" },
+        ],
+      },
+      {
+        role: "tool",
+        parts: [{ type: "tool_result", call_id: "mk", name: "make_panel", content: fenced }],
+      },
+      { role: "assistant", parts: [{ type: "text", text: "Here is a preview." }] },
+    ];
+    const addPanel = vi.fn(async () => ({}) as never);
+    const client = fakeClient({ messages: async () => messages, addPanel });
+    render(<App client={client} />);
+    const card = await screen.findByRole("region", { name: "Packages" });
+    expect(within(card).getByText("Refreshes daily")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Add to Home" }));
+    await waitFor(() => expect(addPanel).toHaveBeenCalledWith(31, TOKEN));
+    expect(await within(card).findByText("Added")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain(TOKEN);
+  });
+
+  it('sends the New panel card\'s words to the main chat as "Make a panel: …" and shows Chat', async () => {
+    const send = vi.fn((_id: string, _text: string) =>
+      events({
+        type: "done",
+        stop: "final_answer",
+        text: "Here is a preview.",
+        steps: 0,
+        cost_usd: null,
+        brain: null,
+        model: null,
+        failure: null,
+        plan: false,
+        usage: NO_USAGE,
+      }),
+    );
+    const conversation = vi.fn(async (id: string) => ({
+      id,
+      kind: "main" as const,
+      title: null,
+      brain: null,
+      pinned: id === "main-chat",
+    }));
+    const client = fakeClient({
+      send,
+      conversation,
+      mainChat: vi.fn(async () => "main-chat"),
+    });
+    render(<App client={client} />);
+    const home = await walk.homeCard("New panel");
+    const box = within(home).getByLabelText("What should this panel show?");
+    fireEvent.change(box, { target: { value: "my packages: what is coming and when" } });
+    fireEvent.click(within(home).getByRole("button", { name: "Make" }));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0]?.slice(0, 2)).toEqual([
+      "main-chat",
+      "Make a panel: my packages: what is coming and when",
+    ]);
+    expect(await screen.findByText("Here is a preview.")).toBeTruthy();
+  });
+
+  it("leaves a short run of successful tool steps inline", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Check my note" }] },
+      {
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "read", label: "Reading the note" }],
+      },
+      { role: "tool", parts: [{ type: "tool_result", call_id: "read" }] },
+      { role: "assistant", parts: [{ type: "text", text: "The note is ready." }] },
+    ];
+    render(<App client={fakeClient({ messages: async () => messages })} />);
+    const step = await screen.findByText(/Reading the note/);
+    expect(step.closest("details")).toBeNull();
+  });
+
+  it("opens Code projects from its row in Settings without submitting a message", async () => {
+    const send = vi.fn(() => events());
+    const client = fakeClient({ send });
+    render(<App client={client} />);
+    const panel = await walk.openSettings("Code projects");
+    await within(panel).findAllByRole("heading", { name: "Code projects" });
+    await waitFor(() => expect(client.projects).toHaveBeenCalled());
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("changes how it looks from Appearance, and keeps it on this device (ADR 0100)", async () => {
     const root = document.documentElement;
     render(<App client={fakeClient({})} />);
-    fireEvent.click(await place("Look"));
-    const panel = screen.getByRole("dialog", { name: "Appearance" });
-    // Every theme is a preview in its own colours.
-    const themes = within(panel).getByRole("group", { name: "Theme" });
-    expect(within(themes).getAllByRole("button")).toHaveLength(12);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Mint:/ }));
-    expect(root.dataset.theme).toBe("mint");
-    expect(
-      within(themes)
-        .getByRole("button", { name: /^Mint:/ })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-    const orbit = within(panel).getByRole("button", { name: /Orbit/ });
-    orbit.focus();
-    fireEvent.click(orbit);
-    // A choice never sends the keyboard back to Close: the next one is a Tab away.
-    expect(document.activeElement).toBe(orbit);
-    expect([root.dataset.theme, root.dataset.type, root.style.colorScheme]).toEqual([
-      "mint",
-      "orbit",
-      "light",
-    ]);
-    fireEvent.click(within(themes).getByRole("button", { name: /^Aurora:/ }));
-    expect(root.style.colorScheme).toBe("dark");
-    expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({
-      theme: "aurora",
-      type: "orbit",
-    });
-    // Another open tab picks Abyss: this one follows, and keeps its typeface.
-    localStorage.setItem("enzo.appearance", JSON.stringify({ theme: "abyss", type: "orbit" }));
+    const panel = await walk.openSettings("Appearance");
+    const modes = within(panel).getByRole("group", { name: "Mode" });
+    expect(within(modes).getByRole("button", { name: "Auto" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    const dark = within(modes).getByRole("button", { name: "Dark" });
+    dark.focus();
+    fireEvent.click(dark);
+    // A choice never sends the keyboard back to ×: the next one is a Tab away.
+    expect(document.activeElement).toBe(dark);
+    expect([root.dataset.theme, root.style.colorScheme]).toEqual(["dark", "dark"]);
+    expect(JSON.parse(localStorage.getItem("enzo.appearance") ?? "{}")).toEqual({ mode: "dark" });
+    expect(document.querySelector(".sky-look.night")?.getAttribute("data-on")).toBe("true");
+    fireEvent.click(within(modes).getByRole("button", { name: "Light" }));
+    expect([root.dataset.theme, root.style.colorScheme]).toEqual(["light", "light"]);
+    // Another open tab picks Dark: this one follows.
+    localStorage.setItem("enzo.appearance", JSON.stringify({ mode: "dark" }));
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: "enzo.appearance" }));
     });
-    expect(root.dataset.theme).toBe("abyss");
+    expect(root.dataset.theme).toBe("dark");
+  });
+
+  it("Escape in a Settings section goes back to the list, then closes Settings", async () => {
+    // Found live: Escape inside a section closed all of Settings.
+    render(<App client={fakeClient({})} />);
+    const panel = await walk.openSettings("Appearance");
+    within(panel).getByRole("group", { name: "Mode" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
+    expect(within(panel).queryByRole("group", { name: "Mode" })).toBeNull();
+    await within(panel).findByRole("button", { name: /Appearance/ });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
   it("tells web users to open Settings, not to type /login (#25)", async () => {
@@ -1095,7 +1438,7 @@ describe("App", () => {
     ];
     render(<App client={fakeClient({ createConversation, messages })} />);
     expect(await screen.findByText("earlier question")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await walk.newChat();
     await waitFor(() => expect(screen.queryByText("earlier question")).toBeNull());
     expect(await screen.findByRole("region", { name: "Welcome" })).toBeDefined();
     expect(createConversation).toHaveBeenCalled();
@@ -1121,8 +1464,8 @@ describe("App", () => {
     render(<App client={fakeClient({ createConversation, keepConversation, uploadDocument })} />);
     await screen.findByRole("region", { name: "Welcome" });
     expect(screen.queryByText(/Enzo won't remember it/)).toBeNull();
-    fireEvent.click(await place("Temporary chat"));
-    // With the composer, so an empty chat's front page never pushes it out of sight.
+    await walk.startTemporary();
+    // With the composer, so nothing in an empty chat pushes it out of sight.
     expect(
       (await screen.findByText(/Temporary chat: Enzo won't remember it/)).closest(".dock"),
     ).not.toBeNull();
@@ -1156,8 +1499,32 @@ describe("App", () => {
     cleanup();
     const offline = BRAINS.map((b) => ({ ...b, available: false }));
     render(<App client={fakeClient({ brains: async () => offline })} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Connect an account" }));
+    // First run (new look §6): Enzo's bubbles, then one pill to the next step.
+    expect(await screen.findByText("Hi, I'm Enzo.")).toBeDefined();
+    expect(screen.getByText(/First I need a model account/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "What's in the news today?" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Connect a model account" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
+  });
+
+  it("offers Google next on first run, and Not now stops asking", async () => {
+    const finishSetup = vi.fn(async () => ({
+      done: true,
+      finished_at: "2026-12-18T00:00:00Z",
+      mac: false,
+    }));
+    const home = vi.fn(async () => ({
+      ...walk.EMPTY_HOME,
+      setup: { step: "google" as const, text: "Connect Google.", connect: [] },
+    }));
+    render(<App client={fakeClient({ home, finishSetup })} />);
+    expect(await screen.findByText(/sign in to Google so I can see/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Sign in to Google" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "What's in the news today?" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(finishSetup).toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "What's in the news today?" })).toBeDefined();
+    expect(screen.queryByText("Hi, I'm Enzo.")).toBeNull();
   });
 
   it("turns Send into Stop while Enzo writes, and keeps what arrived (#46)", async () => {
@@ -1212,11 +1579,20 @@ describe("App", () => {
     expect(stop).toHaveBeenCalledWith("c1");
   });
 
+  it("tells a browser that is not signed in to open Enzo with `enzo web` (ADR 0097)", async () => {
+    const refused = new GatewayError("/brains failed: HTTP 401: missing or wrong token", 401);
+    render(<App client={fakeClient({ brains: () => Promise.reject(refused) })} />);
+    expect(await screen.findByText(/Open Enzo from your terminal/)).toBeDefined();
+    expect(screen.getByText("enzo web")).toBeDefined();
+    expect(screen.queryByLabelText("Message")).toBeNull();
+  });
+
   it("says plainly when the gateway is down", async () => {
     render(
       <App client={fakeClient({ health: () => Promise.reject(new Error("ECONNREFUSED")) })} />,
     );
-    expect(await screen.findByText(/Gateway unreachable: ECONNREFUSED/)).toBeDefined();
+    expect(await screen.findByText(/Can't reach Enzo right now/)).toBeDefined();
+    expect(screen.getByText("ECONNREFUSED")).toBeDefined();
   });
 });
 
@@ -1239,27 +1615,28 @@ describe("images in the web app (#53, ADR 0033)", () => {
       }),
     );
     render(<App client={fakeClient({ createConversation, brains: async () => seeing })} />);
+    await walk.openMenu();
     await screen.findByRole("option", { name: /claude-opus/ });
     const file = () => screen.getByLabelText("Image or document file");
-    const newChat = () => fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    const newChat = () => walk.newChat();
     // A picture waiting to be sent is something: it stays with its chat, for Back.
     fireEvent.change(file(), { target: { files: [png()] } });
     await screen.findByRole("img", { name: "shot.png" });
-    newChat();
+    await newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(2));
     // So is a document.
     fireEvent.change(file(), {
       target: { files: [new File(["%PDF"], "lease.pdf", { type: "application/pdf" })] },
     });
     await screen.findByText("lease.pdf");
-    newChat();
+    await newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(3));
     // A blank temporary chat: New chat leaves it for an ordinary one.
-    fireEvent.click(await place("Temporary chat"));
+    await walk.startTemporary();
     await waitFor(() =>
       expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, true),
     );
-    newChat();
+    await newChat();
     await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(5));
     expect(createConversation).toHaveBeenLastCalledWith("main", undefined, null, false);
   });
@@ -1270,6 +1647,7 @@ describe("images in the web app (#53, ADR 0033)", () => {
     const send = vi.fn(() => events({ type: "error", message: "x" }));
     const client = fakeClient({ send, brains: async () => seeing });
     render(<App client={client} />);
+    await walk.openMenu();
     await screen.findByRole("option", { name: /claude-opus/ });
     fireEvent.change(screen.getByLabelText("Image or document file"), {
       target: { files: [png()] },
@@ -1302,6 +1680,7 @@ describe("images in the web app (#53, ADR 0033)", () => {
     URL.createObjectURL = vi.fn(() => "blob:preview");
     const client = fakeClient(); // no model that sees
     render(<App client={client} />);
+    await walk.openMenu();
     await screen.findByRole("option", { name: /claude-opus/ });
     fireEvent.paste(screen.getByLabelText("Message"), { clipboardData: { files: [png()] } });
     await screen.findByRole("img", { name: "shot.png" });
@@ -1325,6 +1704,7 @@ describe("images in the web app (#53, ADR 0033)", () => {
       );
     });
     render(<App client={fakeClient({ uploadImage })} />);
+    await walk.openMenu();
     await screen.findByRole("option", { name: /claude-opus/ });
     fireEvent.change(screen.getByLabelText("Image or document file"), {
       target: { files: [png()] },
@@ -1380,22 +1760,23 @@ describe("images in the web app (#53, ADR 0033)", () => {
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "test it" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByRole("region", { name: "Approval needed" });
-    const session = screen.getByRole("button", { name: "Approve for this session" });
+    const session = screen.getByRole("button", { name: "Allow for this session" });
     expect((session as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText(/also approves pytest in ~\/Enzo/)).toBeDefined();
     fireEvent.click(session);
     expect(await screen.findByText("Tests pass.")).toBeDefined();
     expect(decide).toHaveBeenCalledWith("c1", "a1", true, true);
-    const list = await screen.findByRole("region", { name: "Approved for this session" });
-    expect(list.textContent).toContain("pytest in ~/Enzo");
-
     // A risky action: the choice is there but disabled, with the reason.
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "push it" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText(/always asks \(pushes\)/);
-    const off = screen.getByRole("button", { name: "Approve for this session" });
+    const off = screen.getByRole("button", { name: "Allow for this session" });
     expect((off as HTMLButtonElement).disabled).toBe(true);
 
+    // What was approved is listed on Home, with a button that makes Enzo ask again.
+    await walk.openHome();
+    const list = await screen.findByRole("region", { name: "Approved for this session" });
+    expect(list.textContent).toContain("pytest in ~/Enzo");
     fireEvent.click(within(list).getByRole("button", { name: "Ask again" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Approved for this session" })).toBeNull(),
@@ -1420,7 +1801,7 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
   /** The first reply streams a word and waits for `release`; later ones answer at once. */
   function held() {
     let release: (text: string) => void = () => {};
-    const send = vi.fn((_id: string, text: string) =>
+    const send = vi.fn((_id: string, text: string, _context?: unknown) =>
       (async function* (): AsyncGenerator<AgentEvent> {
         if (send.mock.calls.length > 1) return yield finished(`Done: ${text}`);
         yield { type: "text", text: "Working on it" };
@@ -1475,6 +1856,86 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(stop).toHaveBeenCalledWith("c1");
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]?.[1]).toBe("shorter please!");
+  });
+
+  it("restores editable @ references without an attachment line", async () => {
+    const { send, release } = held();
+    const path = "notes/plan.md";
+    const findFiles = vi.fn(async () => [{ path, where: "Enzo folder" }]);
+    render(<App client={fakeClient({ send, findFiles })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "read @pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(box.value).toBe(`read @${path}`);
+    await typeAndEnter("read instead");
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("read instead");
+  });
+
+  it("does not attach an identical hand-typed mention when the picked occurrence is removed", async () => {
+    const { send, release } = held();
+    const path = "notes/plan.md";
+    const findFiles = vi.fn(async (query: string) =>
+      query === "pl" ? [{ path, where: "Enzo folder" }] : [],
+    );
+    render(<App client={fakeClient({ send, findFiles })} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "picked @pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
+    fireEvent.keyDown(box, { key: "Enter" });
+    const manual = `manual @${path}`;
+    await typeAndEnter(manual);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(box.value).toBe(`picked @${path}\n\n${manual}`);
+    fireEvent.change(box, { target: { value: manual, selectionStart: 0, selectionEnd: 0 } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe(manual);
+  });
+
+  it("keeps uploaded images and dropped documents when editing the waiting message", async () => {
+    const { send, release } = held();
+    const client = fakeClient({ send });
+    URL.createObjectURL = vi.fn(() => "blob:waiting");
+    URL.revokeObjectURL = vi.fn();
+    render(<App client={client} />);
+    await typeAndEnter("first");
+    await screen.findByText("Working on it");
+    fireEvent.change(screen.getByLabelText("Image or document file"), {
+      target: {
+        files: [
+          new File(["image"], "shot.png", { type: "image/png" }),
+          new File(["document"], "record.pdf", { type: "application/pdf" }),
+        ],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "shot.png" }).closest("li")?.className).toBe("");
+      expect(
+        screen.getByRole("button", { name: "Remove record.pdf" }).closest("li")?.className,
+      ).toBe("");
+    });
+    await typeAndEnter("compare");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    expect(box.value).toBe("compare");
+    expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
+    await typeAndEnter("compare closely");
+    release("First done.");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[1]).toBe("compare closely\n\nAttached: Documents/record.pdf");
+    expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_0123456789abcdef"] });
+    expect(client.uploadImage).toHaveBeenCalledTimes(1);
+    expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
 
   it("lists playbooks for /, Tab completes one, and it is sent as typed", async () => {
@@ -1579,6 +2040,78 @@ describe("@ file references (EZ-08, ADR 0076)", () => {
     );
   });
 
+  it("replaces a file pick with a longer path at the same spot", async () => {
+    const paths = ["plan.md", "plan.md review.md"];
+    const findFiles = vi.fn(async () => paths.map((path) => ({ path, where: "Enzo folder" })));
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ findFiles, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "@pl" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^@plan.md Enzo folder$/ }));
+    fireEvent.change(box, { target: { value: "@plan.md" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@plan.md review.md Enzo folder$/ }),
+    );
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe("@plan.md review.md\n\nAttached: plan.md review.md");
+  });
+
+  it("restores only a picked mention after undoing an edit inside it", async () => {
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(<App client={fakeClient({ findFiles: async () => PLAN, send })} />);
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    const [file] = PLAN;
+    if (!file) throw new Error("Missing test file");
+    const text = `plain @${file.path} picked @${file.path} `;
+    const edited = text.replace(/docx $/, "doc ");
+    fireEvent.change(box, { target: { value: `plain @${file.path} picked @pl` } });
+    fireEvent.click(await screen.findByRole("button", { name: /^@Documents/ }));
+    fireEvent.input(box, { target: { value: edited, selectionStart: edited.length - 1 } });
+    fireEvent.input(box, { inputType: "historyUndo", target: { value: text } });
+    fireEvent.input(box, { inputType: "historyRedo", target: { value: edited } });
+    fireEvent.input(box, { inputType: "historyUndo", target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(`${text.trim()}\n\nAttached: ${file.path}`);
+  });
+
+  it("does not revive a file pick from an intermediate edit on grouped redo", async () => {
+    const path = "plan.md";
+    const send = vi.fn((_id: string, _text: string) =>
+      (async function* (): AsyncGenerator<AgentEvent> {
+        yield finished("Read it.");
+      })(),
+    );
+    render(
+      <App
+        client={fakeClient({ findFiles: async () => [{ path, where: "Enzo folder" }], send })}
+      />,
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    const change = (value: string, selectionStart: number, inputType = "insertText") =>
+      fireEvent.input(box, { inputType, target: { value, selectionStart } });
+    change(" @pl", 4);
+    fireEvent.click(await screen.findByRole("button", { name: /^@plan.md/ }));
+    const typed = `@${path} `;
+    change(typed, 0, "deleteContentForward");
+    change(`${path} `, 0, "deleteContentForward");
+    change(typed, 1);
+    change(` ${typed}`, 0, "historyUndo");
+    change(typed, 1, "historyRedo");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("Read it.");
+    expect(send.mock.calls[0]?.[1]).toBe(typed.trim());
+  });
+
   it("never shows the list for older words while newer ones are searched", async () => {
     const findFiles = vi.fn((q: string) =>
       q === "pl" ? Promise.resolve(PLAN) : new Promise<FoundFile[]>(() => {}),
@@ -1625,8 +2158,7 @@ describe("About you (ADR 0061)", () => {
       return { ...shown, text, seen: "h1" };
     });
     render(<App client={fakeClient({ about, saveAbout })} />);
-    fireEvent.click(await place("Settings"));
-    fireEvent.click(screen.getByRole("tab", { name: "About you" }));
+    await walk.openSettings("About you");
     const panel = await screen.findByRole("region", { name: "About you" });
     const box = await within(panel).findByLabelText<HTMLTextAreaElement>("About you");
     expect(box.value).toBe("Short answers.");
@@ -1642,6 +2174,102 @@ describe("About you (ADR 0061)", () => {
     fireEvent.click(save);
     await within(panel).findByText(/Saved\. Enzo keeps it in mind/);
     expect(saveAbout).toHaveBeenLastCalledWith("Short answers. Metric units.", "h0");
+  });
+});
+
+describe("Connectors: signing in (ADR 0098)", () => {
+  const tools = [
+    { name: "search_notes", title: "Find notes.", changes: false },
+    { name: "add_note", title: "Add a note.", changes: true },
+  ];
+  const saved = {
+    name: "notes",
+    label: "Notes",
+    transport: "http" as const,
+    where: "https://n.example/mcp",
+    has_key: false,
+    sign_in: true,
+    state: "working" as const,
+    detail: null,
+    tools,
+  };
+
+  it("offers Sign in instead of a key, shows the tools after it, and adds with the attempt", async () => {
+    const startConnectorSignIn = vi.fn(async () => ({
+      login_id: "l1",
+      url: "http://127.0.0.1:8787/auth/mcp/l1",
+    }));
+    const connectorSignIn = vi.fn(async () => ({
+      status: "connected" as const,
+      message: null,
+      preview: { name: "notes", label: "Notes", tools },
+    }));
+    const checkConnector = vi.fn();
+    const addConnector = vi.fn(async () => saved);
+    render(
+      <App
+        client={fakeClient({ startConnectorSignIn, connectorSignIn, checkConnector, addConnector })}
+      />,
+    );
+    await walk.openSettings("Connections");
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.change(await within(panel).findByLabelText("Connector name"), {
+      target: { value: "notes" },
+    });
+    fireEvent.change(within(panel).getByLabelText("Address or command"), {
+      target: { value: "https://n.example/mcp" },
+    });
+    fireEvent.click(within(panel).getByLabelText(/Sign in to it instead of using a key/));
+    expect(within(panel).queryByLabelText("Key (optional)")).toBeNull(); // no key to paste
+    fireEvent.click(within(panel).getByRole("button", { name: "Sign in" }));
+    const shown = await within(panel).findByRole("region", { name: "New connector" });
+    expect(startConnectorSignIn).toHaveBeenCalledWith({
+      name: "notes",
+      url: "https://n.example/mcp",
+      sign_in: true,
+    });
+    expect(checkConnector).not.toHaveBeenCalled();
+    expect(addConnector).not.toHaveBeenCalled(); // nothing is added by signing in
+    fireEvent.click(within(shown).getByRole("button", { name: "Add Notes" }));
+    await within(panel).findByText(/Added Notes: 2 tools/);
+    expect(addConnector).toHaveBeenCalledWith(
+      { name: "notes", url: "https://n.example/mcp", sign_in: true, login_id: "l1" },
+      null,
+      ["search_notes"],
+    );
+  });
+
+  it("shows the link to copy while the user signs in, and checks by signing in again", async () => {
+    let finish: (() => void) | undefined;
+    const signInAgainConnector = vi.fn(async () => ({
+      login_id: "l2",
+      url: "http://127.0.0.1:8787/auth/mcp/l2",
+    }));
+    const connectorSignIn = vi.fn(
+      () =>
+        new Promise<{ status: "connected"; message: null; preview: null }>((done) => {
+          finish = () => done({ status: "connected", message: null, preview: null });
+        }),
+    );
+    const recheckConnector = vi.fn(async () => saved);
+    render(
+      <App
+        client={fakeClient({
+          connectors: vi.fn(async () => [saved]),
+          signInAgainConnector,
+          connectorSignIn,
+          recheckConnector,
+        })}
+      />,
+    );
+    await walk.openSettings("Connections");
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Check Notes again" }));
+    await within(panel).findByText("http://127.0.0.1:8787/auth/mcp/l2");
+    expect(signInAgainConnector).toHaveBeenCalledWith("notes");
+    finish?.();
+    await within(panel).findByText("Notes works.");
+    expect(recheckConnector).toHaveBeenCalledWith("notes");
   });
 });
 
@@ -1686,6 +2314,7 @@ describe("Connectors (ADR 0062)", () => {
       transport: "http" as const,
       where: "https://n.example/mcp",
       has_key: true,
+      sign_in: false,
       state: "working" as const,
       detail: null,
       tools,
@@ -1698,10 +2327,9 @@ describe("Connectors (ADR 0062)", () => {
       return added;
     });
     render(<App client={fakeClient({ connectors, checkConnector, addConnector })} />);
-    fireEvent.click(await place("Settings"));
-    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
-    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+    fireEvent.change(await within(panel).findByLabelText("Connector name"), {
       target: { value: "notes" },
     });
     fireEvent.change(within(panel).getByLabelText("Address or command"), {
@@ -1727,7 +2355,8 @@ describe("Connectors (ADR 0062)", () => {
       "k-123",
       ["search_notes"],
     );
-    await within(panel).findByText("✓ working");
+    await within(panel).findByText("working"); // Add shows it under Connected
+    fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     expect(within(panel).getByLabelText<HTMLInputElement>("Key (optional)").value).toBe("");
   });
 
@@ -1739,10 +2368,9 @@ describe("Connectors (ADR 0062)", () => {
     });
     const addConnector = vi.fn();
     render(<App client={fakeClient({ checkConnector, addConnector })} />);
-    fireEvent.click(await place("Settings"));
-    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
-    fireEvent.change(within(panel).getByLabelText("Connector name"), {
+    fireEvent.change(await within(panel).findByLabelText("Connector name"), {
       target: { value: "notes" },
     });
     fireEvent.change(within(panel).getByLabelText("Address or command"), {
@@ -1815,8 +2443,7 @@ describe("Import memories (ADR 0064)", () => {
       skipped: ["line 2: Enzo already has this (#4)"],
     }));
     render(<App client={fakeClient({ readImport, saveImport })} />);
-    fireEvent.click(await place("Settings"));
-    fireEvent.click(screen.getByRole("tab", { name: "Memories" }));
+    await walk.openSettings("Memories");
     const panel = await screen.findByRole("region", { name: "Import memories" });
     await within(panel).findByText("List everything you remember about me");
     fireEvent.change(within(panel).getByLabelText("From"), { target: { value: "Claude" } });
@@ -1841,5 +2468,447 @@ describe("Import memories (ADR 0064)", () => {
     expect(readImport).toHaveBeenCalledWith("Claude", "- Likes tea\n- Has a cat");
     expect(saveImport).toHaveBeenCalledWith("Claude", "- Likes tea\n- Has a cat", [1, 2]);
     expect(within(panel).queryByRole("list", { name: "Lines to import" })).toBeNull();
+  });
+});
+
+describe("Persona (ADR 0081)", () => {
+  it("Enzo picks a preset and renames, keeping the other", async () => {
+    const saved = { name: "Enzo", preset: "friend" };
+    const choosePersona = vi.fn(async (edit: PersonaEdit) => {
+      saved.name = edit.name === undefined ? saved.name : edit.name.trim() || "Enzo";
+      saved.preset = edit.preset ?? saved.preset;
+      return personaOf(saved.name, saved.preset);
+    });
+    render(<App client={fakeClient({ choosePersona })} />);
+    await walk.openSettings("Enzo");
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    fireEvent.click(await within(panel).findByRole("radio", { name: /Aide/ }));
+    await within(panel).findByText("Aide. From your next message.");
+    expect(choosePersona).toHaveBeenLastCalledWith({ preset: "aide" }); // the name stays
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: " Jarvis " } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save name" }));
+    await within(panel).findByText("From your next message. Enzo goes by Jarvis.");
+    expect(choosePersona).toHaveBeenLastCalledWith({ name: " Jarvis " }); // the preset stays
+    expect(within(panel).getByRole("radio", { name: /Aide/ })).toHaveProperty("checked", true);
+    // The field shows the name as saved.
+    expect((within(panel).getByLabelText("Name") as HTMLInputElement).value).toBe("Jarvis");
+  });
+
+  it("own words are written first, then used", async () => {
+    const savePersonaWords = vi.fn(async (text: string) => personaOf("Enzo", "friend", text));
+    const choosePersona = vi.fn(async (edit: PersonaEdit) =>
+      personaOf("Enzo", edit.preset, "Talk like a ship's cook."),
+    );
+    render(<App client={fakeClient({ savePersonaWords, choosePersona })} />);
+    await walk.openSettings("Enzo");
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    fireEvent.click(await within(panel).findByRole("radio", { name: /Your own/ }));
+    expect(choosePersona).not.toHaveBeenCalled(); // nothing to use yet
+    const use = within(panel).getByRole("button", { name: "Use these words" });
+    expect((use as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(panel).getByLabelText("Your own words"), {
+      target: { value: "Talk like a ship's cook." },
+    });
+    fireEvent.click(use);
+    await within(panel).findByText("Your own words. From your next message.");
+    expect(savePersonaWords).toHaveBeenCalledWith("Talk like a ship's cook.", null);
+    expect(choosePersona).toHaveBeenCalledWith({ preset: "own" });
+  });
+
+  it("saving one field keeps unsaved typing in the other, in either order", async () => {
+    const saved = { name: "Enzo", text: "Old words." };
+    const persona = vi.fn(async () => personaOf(saved.name, "own", saved.text));
+    const choosePersona = vi.fn(async (edit: PersonaEdit) => {
+      saved.name = edit.name ?? saved.name;
+      return personaOf(saved.name, "own", saved.text);
+    });
+    const savePersonaWords = vi.fn(async (text: string) => {
+      saved.text = text;
+      return personaOf(saved.name, "own", text);
+    });
+    const open = async () => {
+      await walk.openSettings("Enzo");
+      const panel = await screen.findByRole("region", { name: "Persona" });
+      const nameField = (await within(panel).findByLabelText("Name")) as HTMLInputElement;
+      const wordsField = within(panel).getByLabelText("Your own words") as HTMLTextAreaElement;
+      return { panel, nameField, wordsField };
+    };
+    const first = render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    let ui = await open();
+    fireEvent.change(ui.wordsField, { target: { value: "New words." } });
+    fireEvent.change(ui.nameField, { target: { value: "Jarvis" } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save name" }));
+    await within(ui.panel).findByText("From your next message. Enzo goes by Jarvis.");
+    expect(ui.wordsField.value).toBe("New words."); // still there to save
+    first.unmount();
+
+    render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    ui = await open();
+    fireEvent.change(ui.nameField, { target: { value: "Friday" } });
+    fireEvent.change(ui.wordsField, { target: { value: "Newer words." } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await within(ui.panel).findByText("Saved. From your next message.");
+    expect(savePersonaWords).toHaveBeenLastCalledWith("Newer words.", "w1");
+    expect(ui.nameField.value).toBe("Friday"); // still there to save
+  });
+
+  it("words changed elsewhere are never overwritten by a draft, even after a rename", async () => {
+    const version = (text: string, seen: string, name = "Enzo") => {
+      const p = personaOf(name, "own", text);
+      return { ...p, words: { ...p.words, seen } };
+    };
+    const persona = vi.fn(async () => version("Be brief.", "w1"));
+    // Meanwhile the user saved other words in their editor: the rename returns them.
+    const choosePersona = vi.fn(async (edit: PersonaEdit) =>
+      version("Use formal language.", "w2", edit.name),
+    );
+    const savePersonaWords = vi.fn(async (text: string) => version(text, "w3", "Jarvis"));
+    const open = async () => {
+      await walk.openSettings("Enzo");
+      const panel = await screen.findByRole("region", { name: "Persona" });
+      const nameField = (await within(panel).findByLabelText("Name")) as HTMLInputElement;
+      const wordsField = within(panel).getByLabelText("Your own words") as HTMLTextAreaElement;
+      return { panel, nameField, wordsField };
+    };
+    const first = render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    let ui = await open();
+    fireEvent.change(ui.wordsField, { target: { value: "Be playful." } });
+    fireEvent.change(ui.nameField, { target: { value: "Jarvis" } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save name" }));
+    await within(ui.panel).findByText("From your next message. Enzo goes by Jarvis.");
+    expect(ui.wordsField.value).toBe("Be playful.");
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await within(ui.panel).findByText("Saved. From your next message.");
+    // The draft's own version goes along, so the gateway refuses it (409) if it is stale.
+    expect(savePersonaWords).toHaveBeenLastCalledWith("Be playful.", "w1");
+    fireEvent.change(ui.wordsField, { target: { value: "Be bold." } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savePersonaWords).toHaveBeenLastCalledWith("Be bold.", "w3"));
+    first.unmount();
+
+    render(<App client={fakeClient({ persona, choosePersona, savePersonaWords })} />);
+    ui = await open();
+    fireEvent.change(ui.nameField, { target: { value: "Jarvis" } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save name" }));
+    await within(ui.panel).findByText("From your next message. Enzo goes by Jarvis.");
+    // Nothing typed in the words: they show the newer ones, with their version.
+    expect(ui.wordsField.value).toBe("Use formal language.");
+    fireEvent.change(ui.wordsField, { target: { value: "Be terse." } });
+    fireEvent.click(within(ui.panel).getByRole("button", { name: "Save" }));
+    await within(ui.panel).findByText("Saved. From your next message.");
+    expect(savePersonaWords).toHaveBeenLastCalledWith("Be terse.", "w2");
+  });
+
+  it("picking a character shows words saved elsewhere when none are typed", async () => {
+    const persona = vi.fn(async () => personaOf("Enzo", "own", "Be brief."));
+    const choosePersona = vi.fn(async () => personaOf("Enzo", "own", "Use formal language."));
+    render(<App client={fakeClient({ persona, choosePersona })} />);
+    await walk.openSettings("Enzo");
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    fireEvent.click(await within(panel).findByRole("radio", { name: /Aide/ }));
+    await within(panel).findByText("Aide. From your next message.");
+    const words = within(panel).getByLabelText("Your own words") as HTMLTextAreaElement;
+    expect(words.value).toBe("Use formal language.");
+  });
+
+  it("says why a change was refused, and what is not used", async () => {
+    const choosePersona = vi.fn(async () => {
+      throw new Error("That name can't be used: up to 24 letters or digits");
+    });
+    const persona = vi.fn(async () => ({
+      ...personaOf(),
+      problem: "Unknown preset 'grumpy' in persona.json",
+    }));
+    render(<App client={fakeClient({ persona, choosePersona })} />);
+    await walk.openSettings("Enzo");
+    const panel = await screen.findByRole("region", { name: "Persona" });
+    await within(panel).findByText("Not used: Unknown preset 'grumpy' in persona.json.");
+    fireEvent.change(within(panel).getByLabelText("Name"), { target: { value: "Jar:vis" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save name" }));
+    expect(
+      await within(panel).findByText("That name can't be used: up to 24 letters or digits"),
+    ).toBeDefined();
+  });
+});
+
+describe("the chat's new look (step 3)", () => {
+  const chatWith = (messages: StoredMessage[], more: Partial<Client> = {}) => {
+    localStorage.setItem("enzo.conversation", "c1");
+    return fakeClient({ messages: async () => messages, ...more });
+  };
+  const said = (text: string): StoredMessage[] => [
+    { role: "user", parts: [{ type: "text", text: "hi" }] },
+    { role: "assistant", parts: [{ type: "text", text }] },
+  ];
+
+  it("Copy and Reply sit in a menu on a bubble: Copy writes the words, Escape closes it", async () => {
+    const write = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: write } });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    render(<App client={chatWith(said("Here is a plan."))} />);
+    const bubble = (await screen.findByText("Here is a plan.")).closest(".bubble") as HTMLElement;
+    fireEvent.contextMenu(bubble);
+    const menu = screen.getByRole("group", { name: "Message menu" });
+    expect(within(menu).getByRole("button", { name: "Reply" })).toBeDefined();
+    fireEvent.click(within(menu).getByRole("button", { name: "Copy" }));
+    expect(write).toHaveBeenCalledWith("Here is a plan.");
+    expect(screen.queryByRole("group", { name: "Message menu" })).toBeNull();
+    fireEvent.contextMenu(bubble);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Message menu" })).toBeNull();
+    expect(document.activeElement).toBe(bubble); // focus goes back
+  });
+
+  it("Reply puts a quote above the box, and the message sent carries it", async () => {
+    const send = vi.fn(() => events());
+    render(<App client={chatWith(said("Here is a plan."), { send })} />);
+    const bubble = (await screen.findByText("Here is a plan.")).closest(".bubble") as HTMLElement;
+    fireEvent.contextMenu(bubble);
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByRole("button", { name: "Cancel the reply" })).toBeDefined();
+    const box = screen.getByLabelText("Message");
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    fireEvent.change(box, { target: { value: "Shorter please" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect((send.mock.calls[0] as unknown[] | undefined)?.[1]).toBe(
+      "> Here is a plan.\n\nShorter please",
+    );
+    // The sent message shows the quote with its corner mark, and the chip is gone.
+    expect(screen.queryByRole("button", { name: "Cancel the reply" })).toBeNull();
+    const quoted = document.querySelector(".quoted");
+    expect(quoted?.textContent).toBe("Here is a plan.");
+    expect(screen.getByText("Shorter please")).toBeDefined();
+  });
+
+  it("Reply on a Home card quotes the card above the box", async () => {
+    const send = vi.fn(() => events());
+    const happened = {
+      kind: "reminder",
+      outcome: "delivered",
+      task: null,
+      text: "Water the plants",
+      late: false,
+      due: null,
+      at: new Date().toISOString(),
+      conversation_id: "c-home",
+      chat_title: "Home",
+      chat_id: null,
+      needs_you: false,
+      new: false,
+      key: "reminder:c-home:0",
+      running: false,
+    } as const;
+    const client = chatWith(said("Hi."), {
+      send,
+      home: vi.fn(async () => walk.homeOf({ happened: [happened] })),
+    });
+    render(<App client={client} />);
+    const home = await walk.homeCard("Happened");
+    fireEvent.contextMenu(within(home).getByText("Reminder: Water the plants"));
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    expect(
+      (await screen.findByRole("button", { name: "Cancel the reply" })).parentElement?.textContent,
+    ).toContain("Reminder: Water the plants");
+  });
+
+  it("a long reply is a report card: opening shows the reader, and Escape closes it", async () => {
+    const long = `# The plan\n\n${Array.from({ length: 450 }, (_, i) => `word${i}`).join(" ")}`;
+    render(<App client={chatWith(said(long))} />);
+    const card = await screen.findByRole("button", { name: "Open the report: The plan" });
+    expect(card.textContent).toContain("The plan");
+    fireEvent.click(card);
+    const reader = screen.getByRole("dialog", { name: "Summary" });
+    expect(within(reader).getByRole("heading", { name: "Summary" })).toBeDefined();
+    expect(within(reader).getByText(/word449/)).toBeDefined();
+    fireEvent.click(within(reader).getByRole("button", { name: "More" }));
+    for (const name of ["Reply", "Copy", "Download"])
+      expect(within(reader).getByRole("button", { name })).toBeDefined();
+    fireEvent.click(within(reader).getByRole("button", { name: "Collapse" }));
+    expect(screen.queryByRole("dialog", { name: "Summary" })).toBeNull();
+    expect(document.activeElement).toBe(card);
+    fireEvent.click(card);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Summary" })).toBeNull();
+  });
+
+  it("downloads a report as a .md file", async () => {
+    const long = `# The plan\n\n${Array.from({ length: 450 }, (_, i) => `w${i}`).join(" ")}`;
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => clicked.mockRestore());
+    const link = vi.spyOn(document, "createElement");
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:r", revokeObjectURL: vi.fn() }),
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    render(<App client={chatWith(said(long))} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Open the report/ }));
+    const reader = screen.getByRole("dialog", { name: "Summary" });
+    fireEvent.click(within(reader).getByRole("button", { name: "More" }));
+    fireEvent.click(within(reader).getByRole("button", { name: "Download" }));
+    const made = link.mock.results
+      .map((r) => r.value)
+      .find((el) => el instanceof HTMLAnchorElement);
+    expect((made as HTMLAnchorElement).download).toBe("the-plan.md");
+    expect(clicked).toHaveBeenCalled();
+  });
+
+  it("done steps are pills; four or more fold into 'Used N tools'", async () => {
+    const steps = (n: number): StoredMessage[] => [
+      { role: "user", parts: [{ type: "text", text: "go" }] },
+      {
+        role: "assistant",
+        parts: Array.from({ length: n }, (_, i) => ({
+          type: "tool_call",
+          id: `s${i}`,
+          label: `Found page ${i}`,
+        })),
+      },
+      {
+        role: "tool",
+        parts: Array.from({ length: n }, (_, i) => ({ type: "tool_result", call_id: `s${i}` })),
+      },
+      { role: "assistant", parts: [{ type: "text", text: "Done." }] },
+    ];
+    render(<App client={chatWith(steps(2))} />);
+    const pill = (await screen.findByText(/Found page 0/)).closest(".pill-step");
+    expect(pill?.textContent).toContain("✓");
+    expect(screen.queryByText(/Used \d tools/)).toBeNull();
+    cleanup();
+    render(<App client={chatWith(steps(5))} />);
+    const caption = await screen.findByText("Used 5 tools");
+    expect(caption.closest("details")?.open).toBe(false);
+    fireEvent.click(caption);
+    expect(screen.getAllByText(/Found page/)).toHaveLength(5);
+  });
+
+  it("shows 'Read' under the user's latest message once Enzo has started", async () => {
+    render(<App client={chatWith(said("Hello."))} />);
+    expect(await screen.findByText("Read")).toBeDefined();
+    cleanup();
+    render(
+      <App
+        client={chatWith([{ role: "user", parts: [{ type: "text", text: "anyone there?" }] }])}
+      />,
+    );
+    await screen.findByText("anyone there?");
+    expect(screen.queryByText("Read")).toBeNull();
+  });
+
+  it("an approval shows a 'Needs you' pill that scrolls to its card, with Allow and Deny keycaps", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollIntoView"));
+    const card = {
+      id: "appr_1",
+      tool: "create_file",
+      summary: "Create notes.md",
+      detail: null,
+      arguments: { path: "notes.md" },
+    };
+    const client = fakeClient({
+      conversation: async () => ({ ...CONVERSATION, pending_approvals: [card] }),
+    });
+    render(<App client={{ ...client, createConversation: () => client.conversation("c1") }} />);
+    const pill = await screen.findByRole("button", { name: /Needs you/ });
+    scroll.mockClear();
+    fireEvent.click(pill);
+    expect(scroll).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Allow" }).className).toContain("keycap");
+    expect(screen.getByRole("button", { name: "Deny" }).className).toContain("keycap");
+  });
+
+  it("an image is a 288x160 thumbnail: clicking opens a lightbox that Escape closes", async () => {
+    const file = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => clicked.mockRestore());
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:fox", revokeObjectURL: vi.fn() }),
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "draw a fox" }] },
+      {
+        role: "assistant",
+        parts: [{ type: "text", text: "Here it is." }],
+        files: [
+          {
+            path: "Images/fox.png",
+            name: "fox.png",
+            location: "~/Enzo/Images/fox.png",
+            bytes: 2048,
+            media_type: "image/png",
+          },
+        ],
+      },
+    ];
+    render(<App client={chatWith(messages, { file })} />);
+    const thumb = await screen.findByRole("button", { name: "Open fox.png" });
+    fireEvent.click(thumb);
+    const box = screen.getByRole("dialog", { name: "Image" });
+    expect(within(box).getByText("fox.png")).toBeDefined();
+    fireEvent.click(within(box).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(box).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Image" })).toBeNull();
+    expect(document.activeElement).toBe(thumb);
+    fireEvent.click(thumb);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Image" })).toBeNull();
+  });
+
+  it("a table is its own card, apart from the words around it", async () => {
+    const text = "Prices:\n\n| Store | Price |\n| --- | --- |\n| A | 3 |\n\nThat is it.";
+    render(<App client={chatWith(said(text))} />);
+    const cell = await screen.findByText("Store");
+    expect(cell.closest(".bubble")?.className).toContain("table-card");
+    expect(screen.getByText("Prices:").closest(".bubble")?.className).not.toContain("table-card");
+    expect(screen.getByText("That is it.").closest(".bubble")?.className).toContain("tail");
+  });
+
+  it("rotates three example hints every 4 seconds in an empty chat; the round button shows the next", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => void vi.useRealTimers());
+    render(<App client={fakeClient()} />);
+    const box = await screen.findByLabelText("Message");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDefined());
+    const hint = () => box.getAttribute("placeholder");
+    const first = hint();
+    expect(first).toContain("Message Enzo");
+    await act(async () => void vi.advanceTimersByTime(4100));
+    const second = hint();
+    expect(second).not.toBe(first);
+    fireEvent.click(screen.getByRole("button", { name: "Show another example" }));
+    const third = hint();
+    expect(new Set([first, second, third]).size).toBe(3);
+    await act(async () => void vi.advanceTimersByTime(4100));
+    expect(hint()).toBe(first); // three, round and round
+    fireEvent.change(box, { target: { value: "hello" } });
+    expect(screen.queryByRole("button", { name: "Show another example" })).toBeNull();
+  });
+
+  it("the send arrow takes the microphone's place once there is text", async () => {
+    render(<App client={fakeClient()} />);
+    const box = await screen.findByLabelText("Message");
+    const form = box.closest("form") as HTMLElement;
+    expect(form.dataset.filled).toBe("false");
+    fireEvent.change(box, { target: { value: "hello" } });
+    expect(form.dataset.filled).toBe("true");
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    fireEvent.change(box, { target: { value: "" } });
+    expect(form.dataset.filled).toBe("false");
+  });
+
+  it("Enter sends the message", async () => {
+    const send = vi.fn(() => events());
+    render(<App client={fakeClient({ send })} />);
+    const box = await screen.findByLabelText("Message");
+    fireEvent.change(box, { target: { value: "one" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   });
 });

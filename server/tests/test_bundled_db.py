@@ -5,10 +5,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import psutil
+import pytest
+
+from enzo import bundled_db
 
 # One process using the bundled server: `forget` drops dead users first, `crash` ends without
 # exit hooks (as SIGKILL or a power cut does), otherwise it exits normally.
@@ -69,3 +73,97 @@ def test_postgres_stops_after_a_crashed_user_once_the_last_one_exits(tmp_path: P
     finally:
         if postgres_running(pgdata):
             os.kill(int((pgdata / "postmaster.pid").read_text().split()[0]), 15)
+
+
+# A server whose data folder is too long for a socket path: pgserver puts the socket in its
+# runtime folder instead, which Enzo makes the user's own.
+LONG = """
+import sys
+from pathlib import Path
+from pixeltable_pgserver.postgres_server import PostgresServer, get_server
+from enzo import bundled_db
+bundled_db.keep_private(PostgresServer, bundled_db.runtime_dir())
+server = get_server(Path(sys.argv[1]), cleanup_mode="stop")
+print(PostgresServer.runtime_path)
+print(PostgresServer.lock_path)
+print(len(list(PostgresServer.runtime_path.glob("*/.s.PGSQL.5432"))))
+"""
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root's database folder is short (pgdata)")
+def test_a_socket_moved_out_of_a_long_data_folder_stays_private(tmp_path: Path) -> None:
+    pgdata = tmp_path / ("d" * 60) / ("e" * 60) / "postgres"
+    pgdata.parent.mkdir(parents=True)
+    temp = tmp_path / "t"
+    temp.mkdir(mode=0o777)
+    env = {**os.environ, "TMPDIR": str(temp)}
+    env.pop("XDG_RUNTIME_DIR", None)
+    done = subprocess.run(  # noqa: S603 - this test's own script
+        [sys.executable, "-c", LONG, str(pgdata)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    runtime_line, lock_line, sockets = done.stdout.split()
+    runtime, lock = Path(runtime_line), Path(lock_line)
+    assert runtime == temp / f"enzo-{os.getuid()}"
+    assert lock == runtime / ".lockfile"
+    assert runtime.stat().st_mode & 0o777 == 0o700  # no other user reaches the socket
+    assert sockets == "1", "the socket went somewhere else"
+    assert not (temp / ".lockfile").exists()
+    assert stopped(pgdata)
+
+
+def test_runtime_dir_refuses_a_link_or_a_shared_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))  # open to all: not used
+    tmp_path.chmod(0o755)
+    made = bundled_db.runtime_dir()
+    assert made == tmp_path / f"enzo-{os.getuid()}"
+    made.chmod(0o755)
+    assert bundled_db.runtime_dir().stat().st_mode & 0o777 == 0o700  # closed again
+    made.rmdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    made.symlink_to(elsewhere)
+    with pytest.raises(RuntimeError, match="not a folder of this user's own"):
+        bundled_db.runtime_dir()
+
+
+def test_root_keeps_its_database_out_of_the_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pgserver opens every folder above the database to all users when run as root.
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(bundled_db, "ROOT_DATABASES", tmp_path / "dbs")
+    data = tmp_path / "home" / "enzo"
+    target = bundled_db.pgdata(data)
+    assert target.is_relative_to(tmp_path / "dbs")
+    assert not target.is_relative_to(data)
+    assert bundled_db.pgdata(tmp_path / "other") != target
+
+    old = data / "postgres"
+    old.mkdir(parents=True)
+    (old / "PG_VERSION").write_text("16\n")
+    (old / "postmaster.pid").write_text(f"{os.getpid()}\n")  # still in use: left alone
+    bundled_db._move_old(data, target)
+    assert old.is_dir()
+    assert not target.exists()
+    assert not bundled_db.set_up(data)
+
+    (old / "postmaster.pid").write_text("999999999\n")  # a crash's leftover
+    bundled_db._move_old(data, target)
+    assert not old.exists()
+    assert (target / "PG_VERSION").read_text() == "16\n"
+    assert bundled_db.set_up(data)
+
+
+def test_a_normal_user_keeps_its_database_in_the_data_folder(tmp_path: Path) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("runs as root")
+    assert bundled_db.pgdata(tmp_path) == tmp_path / "postgres"

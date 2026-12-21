@@ -15,6 +15,7 @@ import {
   pageName,
   placeCitations,
   reasonOf,
+  sourcesByService,
   toolsWord,
   uncheckedWords,
   withAttached,
@@ -77,6 +78,18 @@ describe("prices nothing Enzo read (ADR 0079)", () => {
   });
 });
 
+describe("sources of unkept results (ADR 0080)", () => {
+  it("are grouped by service in the order each first appears", () => {
+    const a = { service: "Google Maps", title: "A", url: "https://maps.google.com/a" };
+    const b = { service: "Other", title: "B", url: "https://other.example/b" };
+    const c = { service: "Google Maps", title: "C", url: "https://maps.google.com/c" };
+    expect(sourcesByService([a, b, c])).toEqual([
+      ["Google Maps", [a, c]],
+      ["Other", [b]],
+    ]);
+  });
+});
+
 describe("cards as text (the terminal)", () => {
   it("draws a title, numbered items, details and each source on its own line", () => {
     expect(cardLines(KETTLES)).toEqual([
@@ -98,6 +111,43 @@ describe("cards as text (the terminal)", () => {
     expect(agenda[1]?.text).toBe("09:00  Dentist · High St");
     const list = cardLines({ kind: "list", title: "Pack", items: [{ title: "Passport" }] });
     expect(list[1]?.text).toBe("• Passport");
+  });
+
+  it("writes an event, a trip and a link card as plain lines", () => {
+    const event = cardLines({
+      kind: "event",
+      title: "Dinner",
+      items: [
+        { title: "Dinner with Sam", when: "Fri 19:00", date: "2026-12-18", where: "Left Bank" },
+      ],
+    });
+    expect(event[1]?.text).toBe("Fri 19:00  Dinner with Sam · Left Bank");
+    const trip = {
+      kind: "trips" as const,
+      title: "New York to Cancun",
+      items: [
+        {
+          title: "American",
+          depart: "07:27",
+          arrive: "12:37",
+          origin: "JFK",
+          destination: "CUN",
+          duration: "6h 10m",
+          stops: "1 stop, MIA",
+          price: "$598",
+        },
+      ],
+    };
+    expect(cardLines(trip)[1]?.text).toBe(
+      "1. American · 07:27 JFK → 12:37 CUN · 6h 10m · 1 stop, MIA · $598",
+    );
+    expect(choiceText(trip, 0)).toBe("I'll go with 1: American, 07:27 JFK → 12:37 CUN");
+    const links = cardLines({
+      kind: "links",
+      title: "Read",
+      items: [{ title: "Visa rules", source: "https://www.gob.mx/visa", site: "gob.mx/visa" }],
+    });
+    expect(links.map((l) => l.text)).toEqual(["Links: Read", "• Visa rules", "   gob.mx/visa"]);
   });
 
   it("words a picked option for the composer", () => {
@@ -185,6 +235,16 @@ describe("approval details and limits", () => {
       "Not your home folder.",
     );
     expect(reasonOf("offline")).toBe("offline");
+    expect(reasonOf(new Error("/home?timezone=UTC failed: HTTP 502"))).toBe(
+      "Enzo isn't answering right now. Try again in a minute.",
+    );
+    expect(reasonOf(new Error("/brains failed: HTTP 500"))).toBe("Enzo hit an error. Try again.");
+    expect(reasonOf(new Error("/brains failed: HTTP 401"))).toBe(
+      "You're signed out. Run enzo web to sign in again.",
+    );
+    expect(reasonOf(new Error("/brains failed: HTTP 418"))).toBe(
+      "Something went wrong (error 418). Try again.",
+    );
     expect(dollarWords(0.053)).toBe("$0.053");
     expect(dollarWords(2)).toBe("$2.00");
   });

@@ -44,6 +44,19 @@ def test_default_config_holds_no_secrets() -> None:
         (config(brains={"a": {**BRAIN, "effort": "turbo"}}), "anthropic effort"),
         (config(brains={"a": {**BRAIN, "api_key_env": "sk-123"}}), "api_key_env"),
         (config(brains={"a": {**BRAIN, "api_key": "sk-123"}}), "api_key"),
+        (
+            config(
+                brains={
+                    "a": {
+                        **BRAIN,
+                        "api": "openai-responses",
+                        "provider": "xai",
+                        "tool_search": True,
+                    }
+                }
+            ),
+            "tool_search",
+        ),
     ],
 )
 def test_invalid_configuration_fails_loudly(data: dict[str, Any], error: str) -> None:

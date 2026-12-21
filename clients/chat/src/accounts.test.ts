@@ -1,6 +1,12 @@
 import { type ChatGPTSignInStatus, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { describeConnection, signInWithChatGPT, signInWithGoogle } from "./accounts.ts";
+import {
+  describeConnection,
+  signInWithChatGPT,
+  signInWithGitHub,
+  signInWithGoogle,
+} from "./accounts.ts";
+import { signInToConnector } from "./chat.ts";
 
 const base: ProviderConnection = {
   provider: "anthropic",
@@ -258,5 +264,165 @@ describe("Google accounts", () => {
       { open: () => {}, ...instant },
     );
     expect(expired.text).toBe("That Google sign-in expired. Start again: /login google");
+  });
+});
+
+const GITHUB_STARTED = {
+  login_id: "gh1",
+  verification_url: "https://github.com/login/device",
+  user_code: "ABCD-1234",
+  interval: 5,
+  expires_in: 900,
+};
+
+describe("GitHub accounts", () => {
+  it("names browser sign-in and token fallback only when OAuth is configured", () => {
+    const fallbackOnly = {
+      ...base,
+      provider: "github",
+      methods: ["api_key"],
+      models: [],
+      tools: ["github"],
+      purpose: "repositories, pull requests and issues",
+    };
+    expect(describeConnection(fallbackOnly)).toBe(
+      "github: not connected: /login github · repositories, pull requests and issues",
+    );
+    const oauthReady = { ...fallbackOnly, methods: ["github", "api_key"] };
+    expect(describeConnection(oauthReady)).toBe(
+      "github: not connected: /login github (or /login github token) · repositories, pull requests and issues",
+    );
+    const signedIn = { ...oauthReady, connected: true, method: "github", label: "octocat" };
+    expect(describeConnection(signedIn)).toBe(
+      "github: connected (GitHub sign-in, octocat) · repositories, pull requests and issues",
+    );
+    const unusable = { ...signedIn, problem: "Set ENZO_GITHUB_CLIENT_ID and restart Enzo." };
+    expect(describeConnection(unusable)).toBe(
+      "github: connected (GitHub sign-in, octocat) · repositories, pull requests and issues\n" +
+        "  Set ENZO_GITHUB_CLIENT_ID and restart Enzo.",
+    );
+  });
+
+  it("displays code and link before opening browser, respects server interval, and polls", async () => {
+    const order: string[] = [];
+    const replies = [
+      { status: "pending" as const, message: null },
+      { status: "connected" as const, message: "Connected GitHub as octocat." },
+    ];
+    const sleep = vi.fn(async () => {});
+    const result = await signInWithGitHub(
+      {
+        startGitHubSignIn: async () => GITHUB_STARTED,
+        gitHubSignIn: async () => replies.shift() ?? { status: "pending", message: null },
+      },
+      {
+        waiting: (started) => {
+          order.push(`wait:${started.user_code}:${started.verification_url}`);
+        },
+        open: (url) => {
+          order.push(`open:${url}`);
+        },
+        sleep,
+      },
+    );
+    expect(order).toEqual([
+      "wait:ABCD-1234:https://github.com/login/device",
+      "open:https://github.com/login/device",
+    ]);
+    expect(sleep).toHaveBeenCalledWith(5000);
+    expect(result).toEqual({ ok: true, text: "Connected GitHub as octocat." });
+  });
+
+  it("reports failed, expired, timed out or cancelled sign-in", async () => {
+    const failed = await signInWithGitHub(
+      {
+        startGitHubSignIn: async () => GITHUB_STARTED,
+        gitHubSignIn: async () => ({ status: "failed", message: "Access denied." }),
+      },
+      { ...instant },
+    );
+    expect(failed).toEqual({ ok: false, text: "Access denied." });
+
+    const expired = await signInWithGitHub(
+      {
+        startGitHubSignIn: async () => GITHUB_STARTED,
+        gitHubSignIn: async () => {
+          throw new GatewayError("gone", 404);
+        },
+      },
+      { ...instant },
+    );
+    expect(expired.text).toBe("That GitHub sign-in expired. Start again: /login github");
+
+    const slow = await signInWithGitHub(
+      {
+        startGitHubSignIn: async () => GITHUB_STARTED,
+        gitHubSignIn: async () => ({ status: "pending", message: null }),
+      },
+      { timeoutMs: 0, ...instant },
+    );
+    expect(slow.text).toBe("The GitHub sign-in timed out. Start again: /login github");
+
+    const stop = new AbortController();
+    stop.abort();
+    const cancelled = await signInWithGitHub(
+      {
+        startGitHubSignIn: async () => GITHUB_STARTED,
+        gitHubSignIn: async () => ({ status: "pending", message: null }),
+      },
+      { signal: stop.signal, ...instant },
+    );
+    expect(cancelled.text).toBe("GitHub sign-in cancelled.");
+  });
+});
+
+describe("signing in to an MCP server (ADR 0098)", () => {
+  const started = { login_id: "l1", url: "http://127.0.0.1:8787/auth/mcp/l1" };
+  const preview = { name: "notes", label: "Notes", tools: [] };
+
+  it("opens the link, waits, and hands back the attempt with the tools it found", async () => {
+    const replies = [
+      { status: "pending" as const, message: null, preview: null },
+      { status: "connected" as const, message: null, preview },
+    ];
+    const open = vi.fn();
+    const waiting = vi.fn();
+    const result = await signInToConnector(
+      {
+        connectorSignIn: async () =>
+          replies.shift() ?? { status: "pending", message: null, preview: null },
+      },
+      async () => started,
+      { open, waiting, ...instant },
+    );
+    expect(open).toHaveBeenCalledWith(started.url);
+    expect(waiting).toHaveBeenCalledWith(started.url);
+    expect(result).toEqual({ ok: true, loginId: "l1", preview });
+  });
+
+  it("says why it did not connect, and never throws", async () => {
+    const failed = await signInToConnector(
+      {
+        connectorSignIn: async () => ({
+          status: "failed",
+          message: "This server needs a client registered by hand; use a key for now",
+          preview: null,
+        }),
+      },
+      async () => started,
+      instant,
+    );
+    expect(failed).toEqual({
+      ok: false,
+      text: "This server needs a client registered by hand; use a key for now",
+    });
+    const refused = await signInToConnector(
+      { connectorSignIn: async () => ({ status: "pending", message: null, preview: null }) },
+      async () => {
+        throw new GatewayError("sign in first", 422);
+      },
+      instant,
+    );
+    expect(refused).toEqual({ ok: false, text: "sign in first" });
   });
 });

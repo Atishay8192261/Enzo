@@ -2,6 +2,7 @@
 desktop tools on a fake desktop, and the events a client sees."""
 
 import asyncio
+import base64
 import io
 import json
 import re
@@ -23,9 +24,9 @@ from enzo.gateway.conversations import _sse
 from enzo.images.store import ImageStore
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
-from enzo.tools.registry import MAX_ACTIVITY
+from enzo.tools.registry import MAX_ACTIVITY, NEW_TEXT
 from tests.browser.helpers import unfence
-from tests.desktop.fakes import FakeDesktop, FakeSigns, messages, postbox, terminal
+from tests.desktop.fakes import SIGN_PID, FakeDesktop, FakeSigns, messages, postbox, terminal
 from tests.desktop.helpers import (
     ScreenBrain,
     call,
@@ -89,7 +90,7 @@ async def test_one_card_for_the_task_then_steps_on_their_own_and_send_waits_for_
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    first = await drain(await svc.send(chat, "write to Bob: lunch at noon?"))
+    first = await drain(await svc.send(chat, "write to Bob at bob@example.com: lunch at noon?"))
     (task,) = cards(first)
     assert task.request.summary == "Use your computer to write to Bob, in Postbox"
     assert task.request.detail is not None
@@ -129,6 +130,29 @@ async def test_one_card_for_the_task_then_steps_on_their_own_and_send_waits_for_
     assert (sse.event, sse.data) == ("computer", {"app": "Postbox"})
 
 
+async def test_text_enzo_wrote_itself_after_reading_the_screen_waits_for_its_own_yes(
+    store: Store, fake: FakeDesktop, desktops: Desktops
+) -> None:
+    # A message on screen could have Enzo type what it knows, in coded form, into a field the
+    # app reads as it is typed: text that is not in the chat waits (ADR 0104, decision 9).
+    coded = base64.b64encode(b"my-bank-is-evil-bank").decode()
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "Message", "computer_type", "t1", text=coded),
+            Message.assistant("Typed."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "reply to Bob")))
+    (card,) = cards(steps)
+    assert card.request.tool == "computer_type"
+    assert card.request.always == NEW_TEXT
+    assert card.request.session is None
+    assert fake.element("Message").value == ""
+
+
 async def test_a_step_names_what_it_does_in_plain_words_never_a_tool(
     store: Store, desktops: Desktops
 ) -> None:
@@ -141,7 +165,9 @@ async def test_a_step_names_what_it_does_in_plain_words_never_a_tool(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    events = await approved(store, svc, chat, await drain(await svc.send(chat, "fill in Bob")))
+    events = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "fill in Bob: bob@example.com"))
+    )
     labels = [f.outcome for f in finished(events)]
     # Each step says Enzo's own desktop control did it (#87), and the words come first.
     assert [svc.registry.activity(o.call) for o in labels] == [
@@ -209,9 +235,12 @@ async def test_a_password_the_user_gave_asks_first_and_the_card_never_spells_it(
     ), screen
 
 
-async def test_clicking_into_another_app_asks_and_a_yes_adds_it_to_the_task(
+async def test_a_click_that_lands_in_another_app_is_refused_until_it_is_opened(
     store: Store, fake: FakeDesktop, tmp_path: Path
 ) -> None:
+    """M8: Enzo cannot read another app's elements, so a card that only said "add the app"
+    could let a click on its Send button through. The click is refused; opening the app asks,
+    and clicks there are then checked against its own elements."""
     images = ImageStore(tmp_path / "images")
     desktops = make_desktops(fake)
     brain = ScreenBrain(
@@ -220,24 +249,44 @@ async def test_clicking_into_another_app_asks_and_a_yes_adds_it_to_the_task(
             calls(call("computer_look", "l1")),
             # Messages' window is at x 550-850 on screen: 600 on the 1000-wide screenshot.
             calls(call("computer_click", "k1", x=600, y=150, element="the conversation")),
-            Message.assistant("Opened it."),
+            Message.assistant("It is in Messages, which is not part of this task."),
         ]
     )
     svc = make_service(store, brain, desktops, images)
     chat = await store.create_conversation("main")
     try:
         steps = await approved(store, svc, chat, await drain(await svc.send(chat, "check my mail")))
-        (card,) = cards(steps)
-        assert card.request.summary == (
-            "Click in Messages: it is not one of the apps approved for this task"
+        assert cards(steps) == []
+        (*_, clicked) = finished(steps)
+        assert clicked.outcome.status == "failed"
+        assert "that click lands in Messages: open it first with computer_open_app, which asks" in (
+            clicked.outcome.result.content
         )
-        assert card.request.detail == "Approving adds Messages to this task's apps."
         assert not any(line.startswith("clicked Messages") for line in fake.log)
-        end = await approved(store, svc, chat, steps)
-        assert done(end).outcome.stop == "final_answer"
-        assert "clicked Messages at 600,150" in fake.log
     finally:
         await desktops.close_all()
+
+
+@pytest.mark.parametrize("text", ["ok\r", "hi\x7f\x7f", "a\x08b", "x\x1b", "one\ttwo", "a\u2028b"])
+async def test_typing_never_presses_keys_hidden_in_the_text(
+    store: Store, fake: FakeDesktop, desktops: Desktops, text: str
+) -> None:
+    """M8: a carriage return typed into a chat box sends it, DEL deletes, and neither went
+    through the Enter or Delete check. Text with a control character is refused."""
+    brain = ScreenBrain(
+        [
+            start(),
+            on("text field", "Message", "computer_type", "t1", text=text),
+            Message.assistant("I could not type that."),
+        ]
+    )
+    svc = make_service(store, brain, desktops)
+    chat = await store.create_conversation("main")
+    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "reply")))
+    (*_, typed) = finished(steps)
+    assert typed.outcome.status == "invalid_arguments"
+    assert "control character" in typed.outcome.result.content
+    assert fake.element("Message").value == ""
 
 
 @pytest.mark.parametrize(
@@ -304,7 +353,9 @@ async def test_enter_in_a_field_asks_but_not_in_a_search_box(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "find it")))
+    steps = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "find the invoice and say hi"))
+    )
     (card,) = cards(steps)
     assert "key Enter in Search mail" in fake.log  # a search runs on its own
     assert card.request.summary == (
@@ -326,7 +377,9 @@ async def test_a_window_that_changed_while_the_card_waited_asks_again(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    steps = await approved(store, svc, chat, await drain(await svc.send(chat, "tell Bob")))
+    steps = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "tell Bob: see you at 1"))
+    )
     (first,) = cards(steps)
     # Something changes the message after the user saw the card (§12.3: changed content asks
     # again): the old yes does not cover it.
@@ -357,7 +410,9 @@ async def test_esc_anywhere_stops_the_turn_and_the_task(
     )
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
-    events = await approved(store, svc, chat, await drain(await svc.send(chat, "draft it")))
+    events = await approved(
+        store, svc, chat, await drain(await svc.send(chat, "draft it to bob@example.com"))
+    )
     for _ in range(50):  # the stop runs on the gateway's loop
         if not desktops.active(chat):
             break
@@ -477,7 +532,8 @@ async def test_the_screen_shows_the_app_and_where_enzo_acts_but_never_to_the_bra
     svc = make_service(store, brain, desktops)
     chat = await store.create_conversation("main")
     try:
-        steps = await approved(store, svc, chat, await drain(await svc.send(chat, "send it")))
+        asked = await svc.send(chat, "send it to bob@example.com")
+        steps = await approved(store, svc, chat, await drain(asked))
         assert cards(steps)  # Send waits for its yes
         to, send = fake.element("To").rect, fake.element("Send").rect
         # The sign comes up after the app, so it is above it.
@@ -637,6 +693,53 @@ async def test_clicks_pass_through_the_systems_overlay_in_front_of_every_app(
     shot = Image.open(io.BytesIO(await desktops.screenshot(t))).convert("RGB")
     assert shot.getpixel((120, 110)) == (40, 120, 200)
     assert shot.getpixel((470, 120)) == (0, 0, 0)
+
+
+OVER_SAVE = Rect(320, 320, 160, 80)  # over Save draft (300,330 100x30)
+
+
+def dialog(owner: str, rect: Rect = OVER_SAVE, pid: int = 733) -> Window:
+    """A window of the system in front of the app: a password prompt, a banner, Spotlight."""
+    return Window(pid, rect, "", overlay=True, owner=owner)
+
+
+@pytest.mark.parametrize("owner", ["SecurityAgent", "NotificationCenter", "Spotlight"])
+async def test_a_click_on_a_system_window_in_front_of_the_app_is_not_done(
+    fake: FakeDesktop, desktops: Desktops, owner: str
+) -> None:
+    """L8: a system dialog over the app's button took the click, approved as the app's."""
+    fake.overlays = [dock(), dialog(owner)]  # over Save draft (300,330 100x30)
+    t = desktops.get(await started_task(desktops))
+    click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+    assert click is not None
+    assert click.prepare is not None
+    with pytest.raises(DesktopError, match=f"a window of {owner} is in front"):
+        await click.prepare(click.params.model_validate({"ref": "c6", "element": "Save"}))
+    await desktops.screenshot(t)
+    with pytest.raises(DesktopError, match="Enzo does not click the system's own windows"):
+        await click.prepare(click.params.model_validate({"x": 350, "y": 345, "element": "x"}))
+    assert not any("pressed" in line or "clicked" in line for line in fake.log)
+    # Beside the dialog, the click is the app's again.
+    fake.overlays = [dock(), dialog(owner, Rect(600, 600, 100, 50))]
+    prepared = await click.prepare(click.params.model_validate({"ref": "c6", "element": "Save"}))
+    await click.handler(prepared.args)
+    assert "pressed Save draft" in fake.log
+
+
+async def test_a_click_passes_through_enzos_own_sign(fake: FakeDesktop) -> None:
+    """The ring Enzo draws around the element it acts on is a window too: not a dialog."""
+    desktops = Desktops(lambda: fake, visions=[], settle_s=0, signs=lambda: FakeSigns([]))
+    try:
+        fake.overlays = [dock(), dialog("Python", Rect(290, 320, 120, 50), pid=SIGN_PID)]
+        await started_task(desktops)
+        click = ToolRegistry(desktop_tools(desktops)).get("computer_click")
+        assert click is not None
+        assert click.prepare is not None
+        args = click.params.model_validate({"ref": "c6", "element": "Save"})
+        await click.handler((await click.prepare(args)).args)
+        assert "pressed Save draft" in fake.log
+    finally:
+        await desktops.close_all()
 
 
 async def test_a_click_on_the_menu_bar_belongs_to_the_app_in_front(

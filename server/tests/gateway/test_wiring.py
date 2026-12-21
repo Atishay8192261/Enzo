@@ -2,7 +2,10 @@
 
 import json
 import os
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -17,12 +20,17 @@ from enzo.brain.router import NoBrainAvailableError, Router
 from enzo.brain.tokens import estimate_tokens
 from enzo.config import Settings
 from enzo.connectors.custom import RESERVED
+from enzo.connectors.maps import maps_tools
 from enzo.evals.scripted import _load_first, call
 from enzo.gateway.app import create_app
+from enzo.gateway.connections import SERVICES
 from enzo.library import KeepDelivered
+from enzo.schedule.notify import WAITING_TITLE
+from enzo.signin import SignInResume
 from enzo.tools.focus import focused
 from enzo.workflows.research import Research
 from tests.accounts.vaults import file_store
+from tests.connectors.fake_maps import client_for, fake_maps
 from tests.fakes import fake_key
 
 
@@ -34,6 +42,15 @@ def anthropic_key(router: Router) -> str | None:
     brain = router.brain("claude-opus")
     assert isinstance(brain, AnthropicBrain)
     return brain._client.api_key
+
+
+async def test_a_sign_in_picks_up_the_request_that_waited(database_url: str) -> None:
+    """The gateway listens for turns that end on a sign-in hint and for the sign-in itself."""
+    app = create_app(Settings(env="test", database_url=database_url))
+    async with app.router.lifespan_context(app):
+        service = app.state.service
+        (resume,) = [h for h in service._hooks if isinstance(h, SignInResume)]
+        assert resume.record in service._finished
 
 
 async def test_brains_follow_the_connected_account(
@@ -88,6 +105,45 @@ async def test_opted_in_shell_keys_are_used_and_shown(
         status = {s.provider: s for s in app.state.accounts.status()}
         assert (status["openai"].connected, status["openai"].method) == (True, "environment")
         assert not status["anthropic"].connected  # what the app says matches what it uses
+
+
+async def test_reminders_and_waiting_reports_ping_the_phone_with_fixed_words(
+    database_url: str, tmp_path: Path
+) -> None:
+    """ADR 0083: the runner's reminders and the reports' gate both ping the phone, once on."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    pinged: list[str] = []
+
+    def relay(request: httpx2.Request) -> httpx2.Response:
+        pinged.append(request.content.decode())
+        return httpx2.Response(200)
+
+    async with app.router.lifespan_context(app):
+        phone = app.state.phone
+        phone._http = httpx2.AsyncClient(transport=httpx2.MockTransport(relay))
+        await app.state.background.runner._notify("Enzo reminder", "Call Dana")
+        assert pinged == []  # off until the user turns it on
+        phone.turn_on()
+        await app.state.background.runner._notify("Enzo reminder", "Call Dana")
+        await app.state.helpers._notify(WAITING_TITLE, "Helper #1 waits for your approval")
+        await app.state.helpers._notify("Enzo: helper", "Helper #1 finished")
+    assert pinged == ["Enzo has a reminder", "An approval is waiting", "Enzo has an update"]
+
+
+async def test_draft_replies_are_off_and_follow_the_brief(
+    database_url: str, tmp_path: Path
+) -> None:
+    """ADR 0082: off until the user turns them on; then they follow the brief, and the run's
+    result lists the drafts really saved."""
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        assert app.state.drafts.on() is False
+        assert "draft-replies" in app.state.workflows.finishers
+        assert app.state.background.briefs._after
 
 
 async def test_the_app_registers_the_core_tools(
@@ -152,6 +208,10 @@ async def test_the_app_registers_the_core_tools(
             "browser_back",
             "browser_read",
             "browser_close",
+            "browser_logins",
+            "browser_sign_in",
+            "browser_ask_sign_in",
+            "browser_ask_control",
             "browser_screenshot",
             "computer_start",
             "computer_read",
@@ -184,8 +244,6 @@ async def test_the_app_registers_the_core_tools(
             "cancel_watch",
             "set_daily_brief",
             "show_brief",
-            "enable_brief_drafts",
-            "disable_brief_drafts",
             "search_notes",
             "save_playbook",
             "keep_idea",
@@ -208,6 +266,10 @@ async def test_the_app_registers_the_core_tools(
             "stop_helper",
             "run_workflow",
             "stop_workflow",
+            "set_draft_replies",
+            "save_reply_draft",
+            "make_panel",
+            "show_panel",
         ]
         # Each brain call offers only the core; the rest load by toolbox (spec §3 step 2, ADR
         # 0040). A new tool lands in a toolbox unless it truly belongs in every call.
@@ -229,11 +291,11 @@ async def test_the_app_registers_the_core_tools(
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
         assert {b: len(n) for b, n in registry.toolboxes().items()} == {
             "files": 7,
-            "schedule": 7,  # the daily brief and its draft controls (ADR 0053)
+            "schedule": 7,  # with the daily brief (ADR 0053) and draft replies (ADR 0082)
             "goals": 4,
             "people": 7,
             "media": 6,
-            "browser": 10,
+            "browser": 14,
             "computer": 9,
             "privacy": 2,
             "code": 14,
@@ -245,6 +307,7 @@ async def test_the_app_registers_the_core_tools(
             "cards": 1,
             "helpers": 2,
             "workflows": 2,
+            "panels": 2,
         }
         # Tools that show the brain an image are left out for a brain that cannot see.
         blind = [s.name for s in registry.specs(vision=False)]
@@ -266,7 +329,7 @@ async def test_the_app_registers_the_core_tools(
         assert index.embedder.state == "off"  # tests never download the model
         assert app.state.background.runner is not None  # reminders are delivered
         # The browser lives as long as a turn: the service tells it when turns end (ADR 0027).
-        (browsers, desktops, keep, helpers) = app.state.service._hooks
+        (browsers, desktops, keep, helpers, *_) = app.state.service._hooks
         # What a reply delivers joins the Library when its turn ends (ADR 0042).
         assert isinstance(keep, KeepDelivered)
         assert keep._library is app.state.service.library is not None
@@ -285,10 +348,14 @@ async def test_the_app_registers_the_core_tools(
         assert flows in helpers._listeners
         # A research report cites only pages its own steps read, checked in code (ADR 0066).
         assert (list(flows.catalog), type(flows.finishers["deep-research"])) == (
-            ["compare-products", "inbox-digest", "check-my-prs", "deep-research"],
+            ["compare-products", "inbox-digest", "check-my-prs", "deep-research", "draft-replies"],
             Research,
         )
-        assert app.state.service._note_sources == (flows.note,)
+        # What the user is called rides with every message; then a workflow's own note.
+        assert app.state.service._note_sources == (
+            app.state.service.memory.name_note,
+            flows.note,
+        )
         # Watches check on the runner's clock and never read Enzo's own port (ADR 0031).
         watcher = app.state.background.watcher
         assert watcher in app.state.background.runner._workers
@@ -302,13 +369,19 @@ async def test_the_app_registers_the_core_tools(
     # Setting up a watch and turning it on are two separate yeses (spec §9.4, §12.4).
     assert gated == [
         "delete_file",
+        "forget",  # deleting memory for good (ADR 0096)
         "schedule_task",
+        "forget_person",
         "run_command",  # every command asks with its exact text (ADR 0039)
         # A recording's length and cost first; action items as they will be saved (ADR 0078).
         "transcribe_recording",
         "save_action_items",
         "browser_start",
+        "browser_sign_in",  # a saved password, every use (ADR 0093)
+        "browser_ask_sign_in",  # details typed on the card, every use (gap 2)
+        "browser_ask_control",  # the user drives; answered after hand back (ADR 0111)
         "computer_start",
+        "remove_discretion_rule",  # lifting a privacy rule always asks (ADR 0029)
         # A project folder, every change (with its diff), command and commit (ADR 0041).
         "grant_project",
         "edit_code",
@@ -319,8 +392,6 @@ async def test_the_app_registers_the_core_tools(
         "watch",
         "enable_watch",
         "set_daily_brief",  # it reads the user's email on its own after (ADR 0053)
-        "enable_brief_drafts",
-        "disable_brief_drafts",
         "save_playbook",  # the exact file on a card, never for the session (ADR 0050)
     ]
     # Everything that sends text to a third party is checked first (§12.5, ADR 0029).
@@ -335,6 +406,8 @@ async def test_the_app_registers_the_core_tools(
         "browser_type",
         "computer_type",
         "run_in_project",
+        "create_web_page",  # its pictures load from the web as it opens (ADR 0104)
+        "save_reply_draft",  # a draft sits in the user's Gmail (ADR 0082)
     ]
     assert fenced == [
         "web_search",
@@ -353,12 +426,16 @@ async def test_the_app_registers_the_core_tools(
         "git_status",
         "git_diff",
         "git_log",
-        "list_watches",  # what a watch last read is outside content
+        "watch",  # what a watch reads is outside content (review L5)
+        "enable_watch",
+        "list_watches",
+        "cancel_watch",
         "show_brief",  # email subjects and event titles are outside content (ADR 0053)
         "search_notes",
         "read_document",  # a document's text is outside content (ADR 0042)
         "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
+        "make_panel",  # its preview holds what the run read on the web or in mail
     ]
 
 
@@ -403,3 +480,28 @@ async def test_compare_these_links_goes_to_the_compare_products_workflow(
         assert "instead of doing its steps yourself" in about
         assert "- compare-products: Reads each product page you give it" in about
         assert "for “compare these: <links>”" in about
+
+
+async def test_a_connected_maps_key_gives_maps_tools_from_the_start(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0080: Maps is listed at start, like GitHub, in its own "maps" toolbox."""
+    server, _ = fake_maps()
+
+    async def check(_key: str) -> None:
+        return None
+
+    async def tools_with_fake(key: Callable[[], str | None]) -> list[Any]:
+        return await maps_tools(key, connect=lambda: client_for(server))
+
+    monkeypatch.setattr("enzo.gateway.app.maps_tools", tools_with_fake)
+    services = {"maps": replace(SERVICES["maps"], check=check)}
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept, services=services)
+    await accounts.connect_api_key("maps", fake_key("maps"))
+    settings = Settings(env="test", database_url=database_url, workspace_dir=tmp_path / "Enzo")
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        found = app.state.service.registry.get("maps_search_places")
+    assert found is not None
+    assert found.toolbox == "maps"
+    assert found.unstored == "Google Maps"

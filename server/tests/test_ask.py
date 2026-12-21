@@ -31,6 +31,7 @@ from enzo.tools import ToolRegistry
 from enzo.tools.shell import shell_tools
 from tests.agent import tools as t
 from tests.agent.strict import StrictBrain
+from tests.agent.test_unstored import SOURCE, find_place
 from tests.fakes import fake_key
 from tests.gateway.test_api import config, events
 from tests.gateway.test_files import service as file_service
@@ -142,6 +143,7 @@ async def test_a_reply_prints_and_json_says_what_happened(store: Store) -> None:
         "plan": False,
         "files": [],
         "unchecked": [],
+        "sources": [],
     }
     assert asked.chat_id is not None
     history = await store.history(uuid.UUID(asked.chat_id))
@@ -299,6 +301,29 @@ async def test_no_account_is_its_own_ending(store: Store) -> None:
     assert (asked.status, ask.EXIT[asked.status]) == ("not_connected", 2)
 
 
+async def test_the_command_names_enzo_setup_when_no_account_is_connected(
+    store: Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    router = Router(config(), build=lambda _c: ScriptedBrain([]), available=lambda _c: False)
+    token = fake_key("github")
+    monkeypatch.setenv("ENZO_API_TOKEN", token)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: True)
+    async with gateway(ConversationService(store, router, t.registry()), SecretStr(token)) as url:
+
+        @contextlib.contextmanager
+        def here(_dep: object = None) -> Iterator[launcher.Gateway]:
+            yield launcher.Gateway(url, started=False, token=token)
+
+        monkeypatch.setattr(cli, "_gateway", here)
+        monkeypatch.setattr("sys.stdin", object())
+        code = await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "hi"])
+    shown = capsys.readouterr()
+    assert code == 2
+    assert "no model account is connected" in shown.err
+    assert "From this shell, connect a model account with: enzo setup" in shown.err
+    assert shown.out == ""
+
+
 class Piped:
     """stdin as a pipe holding ``data``."""
 
@@ -314,7 +339,7 @@ def test_token_is_kept_local_when_listener_is_unverified(
 ) -> None:
     @contextlib.contextmanager
     def here(_dep: object = None) -> Iterator[launcher.Gateway]:
-        yield launcher.Gateway("http://127.0.0.1:60432", started=False)
+        yield launcher.Gateway("http://127.0.0.1:60432", started=False, token="t")
 
     checked: list[int] = []
 
@@ -353,7 +378,7 @@ async def test_the_command_prints_and_exits_as_scripts_expect(
         @contextlib.contextmanager
         def here(_dep: object = None) -> Iterator[launcher.Gateway]:
             print("Starting Enzo…")
-            yield launcher.Gateway(url, started=False)
+            yield launcher.Gateway(url, started=False, token=token)
 
         monkeypatch.setattr(cli, "_gateway", here)
         monkeypatch.setattr("sys.stdin", Piped(b"buy milk\n"))
@@ -399,3 +424,28 @@ async def test_prices_nothing_enzo_read_are_named_apart_from_the_reply(
         shown = capsys.readouterr()
         assert shown.out == "A copper kettle is about £59.\n"
         assert "Not checked live: £59. Ask Enzo to check before you rely on it." in shown.err
+
+
+async def test_where_unkept_results_came_from_follows_the_reply(
+    store: Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Google Maps' sources (ADR 0080): in JSON as ``sources``; in text right after the reply,
+    on stderr, so a pipe gets only the reply."""
+    look = ToolCall(id="p1", name="find_place", arguments_json='{"q": "coffee"}')
+    script = [Message.assistant(tool_calls=(look,)), Message.assistant("Blue Bottle opens at 7.")]
+    brain = ScriptedBrain(script * 2)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _port: True)
+    async with gateway(service(store, brain, ToolRegistry([find_place]))) as url:
+
+        @contextlib.contextmanager
+        def here(_dep: object = None) -> Iterator[launcher.Gateway]:
+            yield launcher.Gateway(url, started=False)
+
+        monkeypatch.setattr(cli, "_gateway", here)
+        monkeypatch.setattr("sys.stdin", object())
+        assert await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "--json", "coffee?"]) == 0
+        assert json.loads(capsys.readouterr().out)["sources"] == [SOURCE]
+        assert await asyncio.to_thread(cli.main, ["ask", "--no-stdin", "coffee?"]) == 0
+        shown = capsys.readouterr()
+        assert shown.out == "Blue Bottle opens at 7.\n"
+        assert "Google Maps: Blue Bottle https://maps.google.com/?cid=1" in shown.err

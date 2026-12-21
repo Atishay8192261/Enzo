@@ -4,6 +4,7 @@ import { NO_USAGE } from "./chat.ts";
 import {
   describeStats,
   describeTotals,
+  fallbackWords,
   formatClock,
   formatDuration,
   formatSpend,
@@ -109,6 +110,7 @@ describe("spendWords", () => {
     unpriced: 0,
     plan_calls: 0,
     plan_estimate_usd: 0,
+    plan_unestimated: 0,
     calls: 0,
     input_tokens: 0,
     output_tokens: 0,
@@ -127,6 +129,16 @@ describe("spendWords", () => {
       "18 calls on your ChatGPT plan (≈$0.90 on a key)",
     );
     expect(spendWords({ ...none, calls: 1, plan_calls: 1 })).toBe("1 call on your ChatGPT plan");
+    // Found live: older plan calls kept no estimate, and 243 calls read as ≈$0.139 in all.
+    expect(
+      spendWords({
+        ...none,
+        calls: 243,
+        plan_calls: 243,
+        plan_estimate_usd: 0.139,
+        plan_unestimated: 203,
+      }),
+    ).toBe("243 calls on your ChatGPT plan (≈$0.139 on a key, not counting 203 with no estimate)");
     // A charge too small to show in tenths of a cent is never read as free.
     expect(spendWords({ ...none, calls: 1, cost_usd: 0.0004 })).toBe("under $0.001");
     expect(spendWords({ ...none, calls: 1, plan_calls: 1, plan_estimate_usd: 0.0002 })).toBe(
@@ -135,5 +147,30 @@ describe("spendWords", () => {
     expect(spendTokens({ ...none, input_tokens: 30_000, output_tokens: 4_100 })).toBe(
       "34.1k tokens",
     );
+  });
+});
+
+describe("a fallback brain's answer is never passed off as the first choice (spec §1.3.4)", () => {
+  const fallback = { answered: "gpt-6.2-sol", failed: "claude-sonnet-5-5", reason: "rate_limit" };
+
+  it("says who answered, who was unavailable and why", () => {
+    expect(fallbackWords({ ...used, fallback })).toBe(
+      "Answered by gpt-6.2-sol — claude-sonnet-5-5 was unavailable (rate limit).",
+    );
+    expect(fallbackWords({ ...used, fallback: { ...fallback, reason: "server_error" } })).toContain(
+      "(server error)",
+    );
+    expect(fallbackWords({ ...used, fallback: { ...fallback, reason: "timeout" } })).toContain(
+      "(timeout)",
+    );
+    expect(fallbackWords({ ...used, fallback: { ...fallback, reason: "connection" } })).toContain(
+      "(connection failed)",
+    );
+  });
+
+  it("says nothing when no fallback answered", () => {
+    expect(fallbackWords(used)).toBeNull();
+    expect(fallbackWords({ ...used, fallback: null })).toBeNull();
+    expect(fallbackWords(undefined)).toBeNull();
   });
 });

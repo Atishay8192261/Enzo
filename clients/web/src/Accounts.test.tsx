@@ -90,6 +90,26 @@ function fake(
       };
     },
     setGoogleClient: vi.fn(async () => {}),
+    startGitHubSignIn: vi.fn(async () => ({
+      login_id: "gh1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 0.001,
+      expires_in: 900,
+    })),
+    gitHubSignIn: async () => {
+      rows = rows.map((r) =>
+        r.provider === "github" ? { ...r, connected: true, method: "github", label: "octocat" } : r,
+      );
+      return {
+        status: "connected" as const,
+        message: "Connected GitHub as octocat.",
+      };
+    },
+    cancelGitHubSignIn: vi.fn(async () => ({
+      status: "failed" as const,
+      message: "GitHub sign-in cancelled.",
+    })),
     ...overrides,
   };
 }
@@ -118,7 +138,9 @@ describe("Accounts", () => {
     });
     await screen.findByText(/You're using your ChatGPT plan/, {}, { timeout: 3000 });
     await waitFor(() =>
-      expect(document.body.textContent).toContain("Connected (ChatGPT plan, ada@example.com"),
+      expect(
+        document.querySelector('.pill.state[title^="ChatGPT plan, ada@example.com"]'),
+      ).toBeTruthy(),
     );
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Manage usage" }).getAttribute("href")).toBe(
@@ -168,12 +190,24 @@ describe("Accounts", () => {
     render(<Accounts client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Check" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Couldn't load your accounts: /connections failed: HTTP 502",
+      "Couldn't load your accounts: Enzo isn't answering right now. Try again in a minute.",
     );
     // The list read before stays on screen; the next read that works clears the warning.
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(reads).toBe(3);
+  });
+
+  it("says what a check found next to the account checked, not off-screen at the top", async () => {
+    const client = fake({}, [row("anthropic", true), row("xai", false), row("github", true)]);
+    render(<Accounts client={client} />);
+    const github = (await screen.findByText("GitHub")).closest("li");
+    if (!github) throw new Error("no GitHub row");
+    fireEvent.click(within(github).getByRole("button", { name: "Check" }));
+    expect((await within(github).findByRole("status")).textContent).toBe(
+      "GitHub: the connection works.",
+    );
+    expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
   it("checks and disconnects a connected account", async () => {
@@ -183,7 +217,9 @@ describe("Accounts", () => {
     }));
     const client = fake({ checkConnection });
     render(<Accounts client={client} />);
-    await screen.findByText(/Connected \(API key, since 2026-11-17\)/);
+    await waitFor(() =>
+      expect(document.querySelector('.pill.state[title^="API key"]')).toBeTruthy(),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Anthropic: anthropic rejected this key",
@@ -293,8 +329,157 @@ describe("Accounts", () => {
     consented = true;
     await screen.findByText(/Connected Google as ada@example.com/, {}, { timeout: 3000 });
     await waitFor(() =>
-      expect(document.body.textContent).toContain("Connected (Google sign-in, ada@example.com"),
+      expect(
+        document.querySelector('.pill.state[title^="Google sign-in, ada@example.com"]'),
+      ).toBeTruthy(),
     );
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+  });
+
+  it("shows code and link without an eager popup for GitHub sign-in, keeps PAT fallback, and signs out honestly", async () => {
+    const open = vi.spyOn(window, "open");
+    let resolvePoll: (v: {
+      status: "pending" | "connected" | "failed";
+      message: string | null;
+    }) => void = () => {};
+    const ghRow: ProviderConnection = {
+      ...row("github", false),
+      methods: ["github", "api_key"],
+      models: [],
+      tools: ["github"],
+      purpose: "repositories, pull requests and issues",
+    };
+    let rows: ProviderConnection[] = [ghRow];
+    const gitHubSignIn = vi.fn(
+      () =>
+        new Promise<{ status: "pending" | "connected" | "failed"; message: string | null }>(
+          (resolve) => {
+            resolvePoll = resolve;
+          },
+        ),
+    );
+    const disconnect = vi.fn(async () => {
+      rows = [{ ...ghRow, connected: false, method: null, label: null }];
+      return {
+        method: "github",
+        label: "octocat",
+        remote_sign_out: "not_confirmed" as const,
+        remote_failure: null,
+      };
+    });
+    const client = fake(
+      {
+        connections: async () => rows,
+        gitHubSignIn,
+        disconnect,
+      },
+      rows,
+    );
+    render(<Accounts client={client} />);
+    const pat = (await screen.findByLabelText("GitHub personal access token")) as HTMLInputElement;
+    expect(pat.type).toBe("password");
+    expect(pat.autocomplete).toBe("off");
+    fireEvent.click(screen.getByRole("button", { name: "Continue with GitHub" }));
+    expect(open).not.toHaveBeenCalled(); // user chooses browser rather than eager popup
+    await screen.findByText("ABCD-1234");
+    const link = screen.getByRole("link", { name: "https://github.com/login/device" });
+    expect(link.getAttribute("href")).toBe("https://github.com/login/device");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+
+    rows = [{ ...ghRow, connected: true, method: "github", label: "octocat" }];
+    resolvePoll({ status: "connected", message: "Connected GitHub as octocat." });
+    await screen.findByText("Connected GitHub as octocat.", {}, { timeout: 3000 });
+    await waitFor(() =>
+      expect(document.querySelector('.pill.state[title^="GitHub sign-in, octocat"]')).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    const confirm = screen.getByRole("group", { name: "Sign out of GitHub?" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Sign out" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Signed out of GitHub (octocat) on this computer, but GitHub did not confirm the sign-in ended",
+    );
+    expect(
+      screen.getByRole("link", { name: "GitHub Settings → Applications" }).getAttribute("href"),
+    ).toBe("https://github.com/settings/applications");
+    open.mockRestore();
+  });
+
+  it("omits Continue with GitHub when only api_key fallback is configured and supports cancel", async () => {
+    const fallbackOnly: ProviderConnection = {
+      ...row("github", false),
+      methods: ["api_key"],
+      models: [],
+      tools: ["github"],
+    };
+    const { rerender } = render(<Accounts client={fake({}, [fallbackOnly])} />);
+    await screen.findByLabelText("GitHub personal access token");
+    expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
+
+    const oauthReady: ProviderConnection = { ...fallbackOnly, methods: ["github", "api_key"] };
+    const cancelGitHubSignIn = vi.fn(async () => ({
+      status: "failed" as const,
+      message: "GitHub sign-in cancelled.",
+    }));
+    const cancellable = fake(
+      {
+        startGitHubSignIn: async () => ({
+          login_id: "gh2",
+          verification_url: "https://github.com/login/device",
+          user_code: "WXYZ-5678",
+          interval: 30,
+          expires_in: 900,
+        }),
+        gitHubSignIn: async () => ({ status: "pending", message: null }),
+        cancelGitHubSignIn,
+      },
+      [{ ...oauthReady, connected: true, method: "api_key" }],
+    );
+    rerender(<Accounts client={cancellable} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with GitHub" }));
+    await screen.findByText("WXYZ-5678");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByText("GitHub sign-in cancelled.");
+    expect(cancelGitHubSignIn).toHaveBeenCalledWith("gh2");
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("refreshes the connected GitHub account when sign-in completes before cancellation", async () => {
+    const github = {
+      ...row("github", true),
+      methods: ["github", "api_key"],
+      models: [],
+      tools: ["github"],
+    };
+    let rows: ProviderConnection[] = [github];
+    const onChange = vi.fn();
+    const client = fake({
+      connections: async () => rows,
+      startGitHubSignIn: async () => ({
+        login_id: "gh3",
+        verification_url: "https://github.com/login/device",
+        user_code: "JKLM-7890",
+        interval: 30,
+        expires_in: 900,
+      }),
+      cancelGitHubSignIn: async () => {
+        rows = [{ ...github, method: "github", label: "octocat" }];
+        return { status: "connected" as const, message: "Signed in to GitHub as octocat." };
+      },
+    });
+    render(<Accounts client={client} onChange={onChange} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with GitHub" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await screen.findByText("Signed in to GitHub as octocat.");
+    await waitFor(() =>
+      expect(document.querySelector('.pill.state[title^="GitHub sign-in, octocat"]')).toBeTruthy(),
+    );
+    expect(screen.queryByText("GitHub sign-in cancelled.")).toBeNull();
+    expect(onChange).toHaveBeenCalledOnce();
   });
 });

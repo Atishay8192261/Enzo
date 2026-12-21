@@ -16,7 +16,7 @@ from enzo.agent.loop import TurnDone, TurnOutcome
 from enzo.agent.service import ConversationService, TurnFailed, TurnInProgressError, TurnMeta
 from enzo.context import job_var
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import TASK_TITLE, Notify, silent
 from enzo.schedule.recurrence import zone
 from enzo.schedule.store import Job, Outcome, Schedule, TaskEnd, TaskStart
 from enzo.schedule.tools import FinishedTasks
@@ -133,7 +133,7 @@ class TaskRunner:
             )
         )
         if end.outcome != "quiet":  # "not yet" is not worth interrupting anyone for
-            await self._notify("Enzo: scheduled task", words)
+            await self._notify(TASK_TITLE, words)
 
 
 def judge(job: Job, done: TurnOutcome | None, finished: str | None) -> tuple[Outcome, str]:

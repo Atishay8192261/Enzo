@@ -5,11 +5,26 @@ only on a Unix socket inside the data folder (no network port), and the folder i
 It stops when the gateway that started it exits; a stale lock from a crash is cleaned on the next
 start. Its pgvector library is swapped for Enzo's portable build before it starts
 (``enzo.bundled_vector``): the wheel's own can crash Postgres on another processor.
+
+Postgres here lets in anyone who reaches its socket (no password), so the socket must never sit
+where another local user can reach it. pgserver moves it out of the data folder when that path is
+too long for a socket, to its runtime folder, which is the shared temp folder when
+``XDG_RUNTIME_DIR`` is unset; it keeps its start lock there too, one file for every user. Enzo
+points both at a folder of the user's own (``runtime_dir``) before pgserver starts anything.
+
+Run as root, pgserver runs Postgres as a ``pgserver`` user and opens every folder above the data
+folder to all local users so that user can reach it: ``/root`` and Enzo's own data folder
+included. So as root the database lives under ``/var/lib/enzo-db`` instead (``pgdata``), where
+the folders above it hold nothing else; one made earlier in the data folder is moved there.
 """
 
+import hashlib
 import json
 import logging
 import os
+import shutil
+import stat
+import tempfile
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,12 +40,39 @@ if TYPE_CHECKING:
 
 DATABASE = "enzo"
 
+#: Where root's databases go (one folder per data folder), see the module's docstring.
+ROOT_DATABASES = Path("/var/lib/enzo-db")
+
 log = logging.getLogger("enzo.database")
 
 
 def set_up(data: Path) -> bool:
     """The database exists already: a start takes seconds, not the first start's minute (#56)."""
-    return (data / "postgres" / "PG_VERSION").is_file()
+    return (pgdata(data) / "PG_VERSION").is_file()
+
+
+def pgdata(data: Path) -> Path:
+    """The database's folder for Enzo's data folder ``data``: inside it, or for root (whose
+    Postgres runs as another user) under ``ROOT_DATABASES``, named by the data folder's path."""
+    inside = data / "postgres"
+    if os.geteuid() != 0:
+        return inside
+    name = hashlib.sha256(str(data.expanduser().resolve()).encode()).hexdigest()[:12]
+    return ROOT_DATABASES / name / "postgres"
+
+
+def _move_old(data: Path, target: Path) -> None:
+    """Move a database made in the data folder before ``pgdata`` changed, unless one is already
+    at ``target`` or the old one may still be running (it is then moved on a later start)."""
+    old = data / "postgres"
+    if old == target or target.exists() or not (old / "PG_VERSION").is_file():
+        return
+    if _still_running(old):
+        log.warning("database.not_moved", extra={"reason": "a server may still use it"})
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(old, target)
+    log.info("database.moved", extra={"to": str(target)})
 
 
 def url_for_command(data: Path, *, create: bool) -> str | None:
@@ -50,10 +92,19 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
     with warnings.catch_warnings():
         # platformdirs warns when XDG_RUNTIME_DIR is unset (it then uses a temp dir): harmless.
         warnings.simplefilter("ignore")
-        from pixeltable_pgserver.postgres_server import get_server  # noqa: PLC0415 - heavy
+        from pixeltable_pgserver.postgres_server import (  # noqa: PLC0415 - heavy
+            PostgresServer,
+            get_server,
+        )
 
+    keep_private(PostgresServer, runtime_dir())
+    private_dir(data)
+    folder = pgdata(data)
+    with PostgresServer._lock:
+        _move_old(data, folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
     server = get_server(
-        private_dir(data) / "postgres",
+        folder,
         cleanup_mode="stop",
         postgres_version=bundled_vector.POSTGRES,  # the version Enzo's pgvector is built for
     )
@@ -65,6 +116,49 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
         server.psql("CREATE DATABASE enzo;")
     url: str = server.get_uri(database=DATABASE, driver="asyncpg")
     return url
+
+
+def runtime_dir() -> Path:
+    """A short folder that only this user can open, for the socket and the start lock: the
+    session's own runtime folder when the system gives one, else ``enzo-<uid>`` in the temp
+    folder, checked to be this user's real folder (not a link or another user's) every time."""
+    own = os.environ.get("XDG_RUNTIME_DIR")
+    if own and _private(Path(own)):
+        base = Path(own) / "enzo"
+    else:
+        base = Path(tempfile.gettempdir()) / f"enzo-{os.getuid()}"
+    base.mkdir(mode=0o700, exist_ok=True)
+    if not _private(base, exact=False):
+        msg = (
+            f"{base} is not a folder of this user's own, so Enzo will not put its database "
+            "socket there; remove it or set XDG_RUNTIME_DIR to a private folder"
+        )
+        raise RuntimeError(msg)
+    base.chmod(0o700)
+    return base
+
+
+def _private(path: Path, *, exact: bool = True) -> bool:
+    """A real folder (not a link) of this user's, closed to others (``exact``) or closable."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        return False
+    return not exact or info.st_mode & 0o077 == 0
+
+
+def keep_private(server_class: "type[PostgresServer]", folder: Path) -> None:
+    """Point pgserver's runtime folder (socket fallback) and its start lock at ``folder``. The
+    lock is pgserver's own kind (an inter-process file lock), so all of this user's Enzos still
+    take turns starting it."""
+    if server_class.runtime_path == folder:
+        return
+    lock = folder / ".lockfile"
+    server_class.runtime_path = folder
+    server_class.lock_path = lock
+    server_class._lock = type(server_class._lock)(lock)
 
 
 def forget_dead_users(server: "PostgresServer") -> None:
@@ -81,6 +175,15 @@ def forget_dead_users(server: "PostgresServer") -> None:
         if alive != listed:
             pids.write_text(json.dumps(alive), encoding="utf-8")
             log.info("database.forgot_dead", extra={"pids": len(listed) - len(alive)})
+
+
+def _still_running(folder: Path) -> bool:
+    """A Postgres may still run on ``folder``: its ``postmaster.pid`` names a live process."""
+    try:
+        first = (folder / "postmaster.pid").read_text(encoding="utf-8").split()[0]
+    except (OSError, IndexError):
+        return False
+    return not first.isdigit() or _running(int(first))
 
 
 def _running(pid: int) -> bool:

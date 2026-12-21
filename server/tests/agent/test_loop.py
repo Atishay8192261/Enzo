@@ -202,6 +202,28 @@ async def test_an_earlier_yes_never_approves_the_same_action_requested_again() -
     assert t.ran == []
 
 
+async def test_a_yes_answers_its_own_call_once_even_if_the_brain_repeats_its_id() -> None:
+    email = call("send_email", "hello bob", "c1")
+    request = approval_request(email, Args(value="hello bob"))
+    # After the approved call runs, the brain asks for the very same call, id and all.
+    brain = ScriptedBrain([calls(email), calls(email), Message.assistant("sent twice?")])
+    registry = t.registry()
+    _, paused = await run(brain, registry)
+    assert paused.stop == "approval_pending"
+    _, out = await run(brain, registry, list(paused.messages), decisions={request.id: True})
+    assert t.ran == [("send_email", "hello bob")]  # once, on the user's yes
+    assert out.stop == "approval_pending"  # the repeat waits for a card of its own
+
+
+async def test_a_saved_yes_never_runs_a_call_of_a_new_turn() -> None:
+    email = call("send_email", "hello bob", "c1")
+    request = approval_request(email, Args(value="hello bob"))
+    brain = ScriptedBrain([calls(email), Message.assistant("x")])
+    _, out = await run(brain, t.registry(), decisions={request.id: True})
+    assert out.stop == "approval_pending"  # last turn's yes, same id: asked again
+    assert t.ran == []
+
+
 async def test_an_approval_for_other_content_does_not_unlock_a_call() -> None:
     old = approval_request(call("send_email", "draft 1"), Args(value="draft 1"))
     brain = ScriptedBrain([calls(call("send_email", "draft 2")), Message.assistant("x")])
@@ -214,7 +236,9 @@ async def test_a_declined_action_is_reported_to_the_brain_not_run() -> None:
     email = call("send_email", "hi")
     request = approval_request(email, Args(value="hi"))
     brain = ScriptedBrain([calls(email), Message.assistant("ok, not sending")])
-    _, out = await run(brain, t.registry(), decisions={request.id: False})
+    registry = t.registry()
+    _, paused = await run(brain, registry)
+    _, out = await run(brain, registry, list(paused.messages), decisions={request.id: False})
     assert t.ran == []
     assert out.tool_outcomes[0].status == "declined"
     assert out.text == "ok, not sending"

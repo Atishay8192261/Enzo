@@ -21,7 +21,7 @@ import httpx2
 import psutil
 
 from enzo import __version__
-from enzo.config import Settings
+from enzo.gateway_token import known_token
 from enzo.logs import LOG_FILE, STARTUP_LOG, log_dir
 from enzo.paths import private_dir
 from enzo.quiet import QuietError, Window
@@ -46,6 +46,8 @@ class Gateway:
     url: str
     #: Started for this app (False: it was already running).
     started: bool
+    #: What to send it as the bearer token, when it requires one (ADR 0097).
+    token: str | None = None
 
 
 def url_for(port: int) -> str:
@@ -97,6 +99,14 @@ def attach(
                 say("Starting Enzo…")
             _start(state, port, FIRST_START_TIMEOUT_S if first_start else START_TIMEOUT_S)
             started = True
+        if not started and not listener_is_mine(port):
+            # Another user's program answers there like Enzo: it must not get the token, or the
+            # keys typed into the app.
+            msg = (
+                f"What answers on port {port} is not one of your programs, so Enzo won't use it. "
+                "Close it, or choose another port with ENZO_PORT=8788."
+            )
+            raise LauncherError(msg)
         (state / "clients" / str(os.getpid())).touch()
         (state / BACKGROUND).unlink(missing_ok=True)  # in use again: it stays while an app is open
     return Gateway(url_for(port), started)
@@ -113,7 +123,7 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         pid = _gateway_pid(state)
         if pid is None:
             return
-        headers = _probe_headers(port) if port is not None else {}
+        headers = auth_headers(state, port) if port is not None else {}
         waiting = upcoming(port, headers) if port is not None else None
         watches = watching(port, headers) if port is not None else 0
         held = quiet_held(port, headers) if port is not None else None
@@ -141,14 +151,14 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         _stop(state, pid)
 
 
-def _probe_headers(port: int) -> dict[str, str]:
-    """The gateway token for the questions ``release`` asks, when one is set: a gateway that
+def auth_headers(state: Path, port: int) -> dict[str, str]:
+    """The gateway token for the questions ``release`` asks, when there is one: a gateway that
     requires it answers 401 to a bare question, which would read as "nothing left to do" and
     stop it early. Sent only to a listener of this user (/healthz answers anyone)."""
-    token = Settings().api_token
+    token = known_token(state)
     if token is None or not listener_is_mine(port):
         return {}
-    return {"Authorization": f"Bearer {token.get_secret_value()}"}
+    return {"Authorization": f"Bearer {token}"}
 
 
 def upcoming(port: int, headers: dict[str, str] | None = None) -> tuple[int, str] | None:
@@ -237,7 +247,8 @@ def _start(state: Path, port: int, timeout_s: float = START_TIMEOUT_S) -> None:
     startup = logs / STARTUP_LOG
     with startup.open("wb") as out:
         process = subprocess.Popen(
-            [sys.executable, "-m", "enzo.cli", "serve", "--managed"],
+            # -P: nothing imported from the folder the user started Enzo in.
+            [sys.executable, "-P", "-m", "enzo.cli", "serve", "--managed"],
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,

@@ -6,35 +6,43 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ConnectorToolsClient,
   type ContextClient,
   commandWords,
   contextLines,
+  DEFAULT_NAME,
   dayWords,
   describeCatalog,
   describeChoice,
   describeConnection,
   dollarWords,
+  FACE,
   type FeedClient,
   formatDuration,
   formatMoney,
   formatTokens,
+  GITHUB_APPLICATIONS_URL,
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
   type IdeasClient,
   type ImportClient,
   type LibraryClient,
+  type LoginsClient,
   localZone,
+  loginsWords,
   type MediaClient,
   type MemoryClient,
+  MIN_PASSPHRASE,
   offerWords,
   type PeopleClient,
+  type PersonaClient,
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  phoneWords,
   type QuietClient,
-  quietRange,
-  quietWords,
+  quietCommand,
   reasonOf,
   resolveChoice,
   type ScheduleClient,
@@ -42,6 +50,7 @@ import {
   spendTokens,
   spendWords,
   spentChatName,
+  type TrashClient,
   toolsWord,
   type WorkflowsClient,
 } from "@enzo/chat";
@@ -62,6 +71,7 @@ import type {
   MemoryList,
   PeopleList,
   Person,
+  Persona,
   PlaybookList,
   PrivacyRule,
   Project,
@@ -83,6 +93,7 @@ import type {
  * What a command shows, as a card under its own echo: plain text, text marked as an error, or
  * two columns (a wrapped description stays under its own column, #36). `null` shows nothing.
  */
+export type ErrorReply = { text: string; error: true };
 export type Reply = string | { text: string; error: true } | { rows: [string, string][] } | null;
 
 /** The pickers a command can open instead of asking for an argument. */
@@ -100,6 +111,7 @@ export type PickerKind =
   | "lift"
   | "helpers"
   | "stophelper"
+  | "running"
   | "watches"
   | "enable"
   | "runs"
@@ -123,6 +135,7 @@ export interface CommandContext {
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ConnectorToolsClient &
     ImportClient &
     AccountsClient &
     MemoryClient &
@@ -137,10 +150,13 @@ export interface CommandContext {
     LibraryClient &
     FeedClient &
     ChatsClient &
+    TrashClient &
     IdeasClient &
     SpendingClient &
     ContextClient &
-    QuietClient;
+    QuietClient &
+    LoginsClient &
+    PersonaClient;
   /** The conversation's current choice: a model, a tier, or null for smart routing. */
   current: string | null;
   /** This chat's id; null while it is fresh (created by its first message). */
@@ -153,13 +169,20 @@ export interface CommandContext {
   temporary: boolean;
   /** Make this temporary chat an ordinary one. */
   keepChat(): Promise<Reply>;
+  /** The persona changed (ADR 0081): the header shows the new name. */
+  personaChanged(persona: Persona): void;
   /** Open the hidden key prompt for a provider. */
   startLogin(provider: string): void;
+  /** Read a secret at a hidden prompt (a passphrase, a password) and hand it to `submit` once;
+   * it is never shown, kept in state or put in the chat. `submit`'s words show on the card. */
+  askSecret(what: string, submit: (secret: string) => Promise<string | ErrorReply>): void;
   /** Sign in with ChatGPT in the browser. Shows progress itself; resolves with the outcome. */
   signInWithChatGPT(newAccount: boolean): Promise<Reply>;
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
    * file first when none is set up. Shows progress itself; resolves with the outcome. */
   signInWithGoogle(access: GoogleAccess): Promise<Reply>;
+  /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
+  signInWithGitHub(): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
   pick(kind: PickerKind): void;
   /** Copy the last reply, or its last code block, to the clipboard. */
@@ -205,6 +228,8 @@ export interface CommandContext {
   keepRule(): void;
   /** The helpers to open (all) or stop (those at work), or why there is none. */
   pickHelper(stop: boolean): Promise<Reply>;
+  /** Helpers and runs at work and the next scheduled items, to stop or cancel one. */
+  pickRunning(): Promise<Reply>;
   /** Ask before cancelling this watch. */
   askCancelWatch(id: number): Promise<Reply>;
   /** The watches that are off or stopped, to turn one on, or why there is none. */
@@ -228,6 +253,8 @@ export interface CommandContext {
   /** Check a server the user is adding (asking for its key first, hidden, when it needs one),
    * show its tools and ask whether to add it. */
   addConnector(spec: ConnectorSpec, needsKey: boolean): Promise<Reply>;
+  /** Sign in to a saved server again (ADR 0098): the link, the wait, then its state. */
+  signInAgainConnector(name: string): Promise<Reply>;
   /** Add the server the user just confirmed; null: none was being asked about. */
   confirmConnector(): Promise<Reply>;
   /** The user did not add it: nothing is saved. */
@@ -344,6 +371,38 @@ const chats: Command = {
   },
 };
 
+const trash: Command = {
+  usage: "/trash [restore <number>]",
+  summary: "chats you deleted: list them, or bring one back",
+  args: 1,
+  optional: true,
+  rest: true,
+  async run(ctx, arg) {
+    const words = arg.split(/\s+/).filter(Boolean);
+    const listed = await ctx.client.trashedConversations();
+    if (words.length === 0) return trashReply(listed);
+    const [verb, n] = words;
+    const at = Number(n);
+    if (verb !== "restore" || words.length !== 2 || !Number.isInteger(at) || at < 1)
+      return error(`Usage: ${trash.usage}`);
+    const chat = listed[at - 1];
+    if (!chat) return error(`There is no chat ${at} in the trash: see /trash.`);
+    await ctx.client.restoreConversation(chat.id);
+    return `Brought back “${chat.title ?? "Untitled chat"}”: it's in /chats again.`;
+  },
+};
+
+/** The trash as a numbered list, most recently deleted first. */
+export function trashReply(chats: readonly { title: string | null }[]): Reply {
+  if (chats.length === 0) return "The trash is empty.";
+  const lines = chats.map((c, i) => `  ${i + 1}. ${c.title ?? "Untitled chat"}`);
+  return [
+    "Chats you deleted, newest first:",
+    ...lines,
+    "Bring one back with /trash restore <number>.",
+  ].join("\n");
+}
+
 /** Who ends a sign-in, and where the user can end it by hand when that was not confirmed. */
 const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual: string }> = {
   chatgpt: {
@@ -357,6 +416,12 @@ const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual
     by: "Google",
     ended: "Google removed Enzo's access to Gmail and Calendar",
     manual: `To be sure, remove Enzo in your Google Account:\n${GOOGLE_PERMISSIONS_URL}`,
+  },
+  github: {
+    name: "GitHub",
+    by: "GitHub",
+    ended: "GitHub removed Enzo's access",
+    manual: `To be sure, remove Enzo in your GitHub Settings → Applications:\n${GITHUB_APPLICATIONS_URL}`,
   },
 };
 
@@ -388,7 +453,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read"],
+    also: ["chatgpt new", "google read", "github token"],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -403,7 +468,24 @@ export const COMMANDS: Record<string, Command> = {
       if (provider === "google" || provider === "google read") {
         return ctx.signInWithGoogle(provider === "google read" ? "read" : "full");
       }
-      const known = (await ctx.client.connections()).map((c) => c.provider);
+      const connections = await ctx.client.connections();
+      if (provider === "github" || provider === "github token") {
+        const github = connections.find((c) => c.provider === "github");
+        if (!github) {
+          return error(
+            `Unknown provider: github. Providers: ${connections.map((c) => c.provider).join(", ")}`,
+          );
+        }
+        if (provider === "github" && github.methods.includes("github")) {
+          return ctx.signInWithGitHub();
+        }
+        ctx.startLogin("github");
+        const oauth = github.methods.includes("github")
+          ? " (or sign in in your browser instead: /login github)"
+          : "";
+        return `Connecting github. Paste your personal access token below; it is never shown or saved in chats.${oauth}`;
+      }
+      const known = connections.map((c) => c.provider);
       if (!known.includes(provider)) {
         return error(`Unknown provider: ${provider}. Providers: ${known.join(", ")}`);
       }
@@ -541,6 +623,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/chats": chats,
+  "/trash": trash,
   "/resume": { ...chats, usage: "/resume [words]", hidden: true },
   "/open": {
     usage: "/open <chat>",
@@ -573,8 +656,9 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory [import]",
-    summary: "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini)",
+    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n>]",
+    summary:
+      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up)",
     args: 1,
     optional: true,
     rest: true,
@@ -582,8 +666,29 @@ export const COMMANDS: Record<string, Command> = {
     echoWords: 2, // "/memory import ChatGPT", never the pasted answer
     async run(ctx, arg) {
       if (!arg) return memoryReply(await ctx.client.memories());
+      const sensitive = /^sensitive(?:\s+(on|off))?$/.exec(arg);
+      if (sensitive) {
+        const [, choice] = sensitive;
+        // Typing it is the user's own yes (ADR 0089): the brain cannot turn it on or off.
+        const state = choice
+          ? await ctx.client.setSensitiveTopics(choice === "on")
+          : await ctx.client.sensitiveTopics();
+        return state.words;
+      }
+      const quiet = /^(quiet|unquiet)(?:\s+(\S+))?$/.exec(arg);
+      if (quiet) {
+        const [, verb, number] = quiet;
+        if (!number || !/^\d+$/.test(number) || Number(number) < 1) {
+          return error("Usage: /memory quiet <number> or /memory unquiet <number>");
+        }
+        // Typing it is the user's own choice (ADR 0094): the brain cannot make one quiet or loud.
+        await ctx.client.setMemoryQuiet(Number(number), verb === "quiet");
+        return verb === "quiet"
+          ? `Memory #${number} is quiet: Enzo keeps it but will not bring it up. /memory unquiet ${number} undoes it.`
+          : `Memory #${number} is not quiet: Enzo may bring it up again.`;
+      }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
-      if (!found) return error("Usage: /memory, or /memory import");
+      if (!found) return error("Usage: /memory, /memory import, or /memory sensitive on|off");
       const [, word = "", rest = ""] = found;
       if (!word) return importHow(await ctx.client.importPrompt());
       if (word === "confirm" && !rest) return ctx.saveImport();
@@ -682,6 +787,39 @@ export const COMMANDS: Record<string, Command> = {
       return aboutReply(await ctx.client.about());
     },
   },
+  "/persona": {
+    usage: "/persona [friend | aide | playful | plain | own | name <name> | edit]",
+    summary: "Enzo's character and the name you call it",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [verb = "", ...more] = arg.trim().split(/\s+/);
+      const now = await ctx.client.persona();
+      if (!verb) return personaReply(now);
+      if (verb === "edit" && !more.length) {
+        const opened = await ctx.client.openPersona();
+        const where = opened.opened ? "Opened in your editor" : "Edit it in any text editor";
+        return `${where}:\n${opened.location}\nThen pick it with /persona own.`;
+      }
+      if (verb === "name") {
+        const chosen = await ctx.client.choosePersona({ name: more.join(" ") });
+        ctx.personaChanged(chosen);
+        return chosen.name === DEFAULT_NAME
+          ? "Back to Enzo, from your next message."
+          : `From your next message, Enzo goes by ${chosen.name}.`;
+      }
+      const preset = now.presets.find((p) => p.id === verb);
+      if (!preset || more.length) {
+        return error(
+          "Usage: /persona [friend | aide | playful | plain | own | name <name> | edit]",
+        );
+      }
+      const chosen = await ctx.client.choosePersona({ preset: preset.id });
+      ctx.personaChanged(chosen);
+      return `${preset.label}: ${preset.blurb} From your next message.`;
+    },
+  },
   "/playbooks": {
     usage: "/playbooks [show <name> | edit <name> | delete <name>]",
     summary: "the steps Enzo follows for kinds of tasks: yours and the built-in ones",
@@ -754,21 +892,107 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/quiet": {
-    usage: "/quiet [22:00-07:30 | off]",
-    summary: "hours when Enzo's own reports make no notification (reminders still do)",
+    usage:
+      "/quiet [22:00-07:30 | days sat,sun | weekends | days none | feed-only <kind> | notify <kind> | off]",
+    summary:
+      "hours and days when Enzo's own reports make no notification (reminders still do), and kinds of report that never do",
     args: 1,
     optional: true,
     rest: true,
     async run(ctx, arg) {
-      if (!arg) return quietWords(await ctx.client.quiet());
-      if (arg === "off") {
-        await ctx.client.quietOff();
-        return "Quiet hours are off: Enzo's reports notify at any time.";
-      }
-      const range = quietRange(arg);
-      if (!range) return error("Usage: /quiet 22:00-07:30, or /quiet off");
+      const reply = await quietCommand(ctx.client, arg ?? "");
+      return reply.error ? error(reply.text) : reply.text;
+    },
+  },
+  "/logins": {
+    usage: "/logins [unlock | lock | add <site> <username> | delete <n>]",
+    summary: "logins Enzo can fill into a site's sign-in form, after you approve each use",
+    args: 1,
+    optional: true,
+    rest: true,
+    // The passphrase and the password are only ever read at the hidden prompt.
+    async run(ctx, arg) {
+      const [word, site, username, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      const usage =
+        "Usage: /logins, /logins unlock, /logins lock, /logins add <site> <username>, or /logins delete <n>";
       try {
-        return quietWords(await ctx.client.setQuiet(...range));
+        if (!word) return loginsWords(await ctx.client.logins());
+        if (word === "lock" && site === undefined) {
+          await ctx.client.loginsLock();
+          return "The login vault is locked.";
+        }
+        if (word === "unlock" && site === undefined) {
+          const vault = await ctx.client.logins();
+          const first = !vault.set_up;
+          ctx.askSecret(
+            first ? `new vault passphrase (${MIN_PASSPHRASE}+ characters)` : "vault passphrase",
+            async (secret) => {
+              try {
+                await (first ? ctx.client.loginsSetup(secret) : ctx.client.loginsUnlock(secret));
+                return first
+                  ? "The login vault is set up and unlocked. There is no way to recover the passphrase."
+                  : "The login vault is unlocked. It locks again after 15 idle minutes.";
+              } catch (e) {
+                return { text: reasonOf(e), error: true };
+              }
+            },
+          );
+          return first
+            ? "Choose a passphrase for a new login vault. It is never shown or saved."
+            : "Type the vault passphrase below. It is never shown or saved.";
+        }
+        if (word === "add" && site !== undefined && username !== undefined && extra.length === 0) {
+          ctx.askSecret(`password for ${username} on ${site}`, async (secret) => {
+            try {
+              const saved = await ctx.client.loginAdd(site, username, secret);
+              return `Saved the login for ${saved.username} on ${saved.site}. Enzo never sees the password.`;
+            } catch (e) {
+              return { text: reasonOf(e), error: true };
+            }
+          });
+          return `Type the password for ${username} on ${site} below. It is never shown or saved in chats.`;
+        }
+        if (word === "delete" && site !== undefined && username === undefined) {
+          const found = (await ctx.client.logins()).logins[Number(site) - 1];
+          if (!found) return error(`There is no login number ${site}. /logins lists them.`);
+          await ctx.client.loginDelete(found.id);
+          return `Forgot the login for ${found.username} on ${found.site}.`;
+        }
+        return error(usage);
+      } catch (e) {
+        return error(reasonOf(e));
+      }
+    },
+  },
+  "/phone": {
+    usage: "/phone [on [server] | off | test]",
+    summary:
+      "pings on your phone through ntfy, with no content: Enzo has a reminder, an approval is waiting",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, server, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      const usage = "Usage: /phone, /phone on [your ntfy server], /phone off, or /phone test";
+      if (!word) return phoneWords(await ctx.client.phone());
+      if (extra.length > 0 || (server !== undefined && word !== "on")) return error(usage);
+      if (word === "off") {
+        await ctx.client.phoneOff();
+        return "Phone pings are off: the topic is forgotten. Remove it from the ntfy app too.";
+      }
+      if (word === "test") {
+        try {
+          const sent = await ctx.client.phoneTest();
+          return sent
+            ? "Test ping sent: it should show on your phone now."
+            : error("The test ping did not go out: check the ntfy server, then try again.");
+        } catch (e) {
+          return error(reasonOf(e));
+        }
+      }
+      if (word !== "on") return error(usage);
+      try {
+        return phoneWords(await ctx.client.phoneOn(server));
       } catch (e) {
         return error(reasonOf(e));
       }
@@ -828,14 +1052,21 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/brief": {
-    usage: "/brief [drafts on|drafts off]",
-    summary: "your day now: calendar, unread email, what is due, goals, birthdays",
-    args: 0,
-    also: ["drafts off"],
+    usage: "/brief [drafts [on|off]]",
+    summary:
+      "your day now: calendar, unread email, what is due, goals, birthdays (drafts: reply drafts after it)",
+    args: 1,
+    optional: true,
+    rest: true,
     async run(ctx, arg) {
-      if (arg === "drafts off") {
-        await ctx.client.disableBriefDrafts();
-        return "Gmail drafts are off. Your daily brief still runs.";
+      const [word, choice, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      if (word) {
+        const usage = "Usage: /brief, /brief drafts, or /brief drafts on|off";
+        if (word !== "drafts" || extra.length > 0) return error(usage);
+        if (choice === undefined) return (await ctx.client.draftReplies()).words;
+        if (choice !== "on" && choice !== "off") return error(usage);
+        // Typing it is the user's own yes, like the card's in a chat (ADR 0082).
+        return (await ctx.client.setDraftReplies(choice === "on")).words;
       }
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const now = await ctx.client.brief(zone);
@@ -891,6 +1122,13 @@ export const COMMANDS: Record<string, Command> = {
     also: ["stop"],
     run: (ctx, arg) => ctx.pickHelper(arg === "stop"),
   },
+  "/running": {
+    usage: "/running",
+    summary:
+      "everything running now: helpers, workflow runs, what is scheduled next; pick one to stop",
+    args: 0,
+    run: (ctx) => ctx.pickRunning(),
+  },
   "/update": {
     usage: "/update [later]",
     summary: "install the newer Enzo and restart on it (later: hide the line for now)",
@@ -927,8 +1165,8 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/connectors": {
-    usage: "/connectors [add <name> … | check <name> | remove <name>]",
-    summary: "MCP servers you add yourself: list, add, check or remove one",
+    usage: "/connectors [add <name> … | check <name> | remove <name> | on|off <name> <tool>]",
+    summary: "MCP servers you add yourself: list, add, check or remove one, or turn a tool off",
     args: 1,
     optional: true,
     rest: true,
@@ -948,7 +1186,22 @@ export const COMMANDS: Record<string, Command> = {
       }
       const [name] = rest;
       if (verb === "check" && name && rest.length === 1) {
+        // A signed-in server checks by signing in again, not by reconnecting (ADR 0098).
+        const mine = (await ctx.client.connectors()).find((c) => c.name === name);
+        if (mine?.sign_in) return ctx.signInAgainConnector(name);
         return connectorLine(await ctx.client.recheckConnector(name));
+      }
+      const [, tool] = rest;
+      if ((verb === "on" || verb === "off") && name && tool && rest.length === 2) {
+        const c = await ctx.client.setConnectorTool(name, tool, verb === "on");
+        const said =
+          verb === "on"
+            ? `Turned on ${name} ${tool}.`
+            : `Turned off ${name} ${tool}: Enzo won't use it.`;
+        const line = connectorLine(c);
+        return [said, typeof line === "string" ? line : line && "text" in line ? line.text : ""]
+          .filter(Boolean)
+          .join("\n");
       }
       if (verb === "remove" && name && rest.length === 1) {
         await ctx.client.removeConnector(name);
@@ -1238,7 +1491,7 @@ async function safely(run: () => Reply | Promise<Reply>): Promise<Reply> {
 }
 
 const ADD_CONNECTOR =
-  "Usage: /connectors add <name> <url> [--key] [--header <name>]\n" +
+  "Usage: /connectors add <name> <url> [--sign-in | --key] [--header <name>]\n" +
   "   or: /connectors add <name> [--key] [--env <VARIABLE>] <command> [arguments …]";
 
 /** `/connectors add` words: a name, then a URL or a command; `--key` (or a header or a
@@ -1255,7 +1508,8 @@ export function parseConnector(
     const word = rest[i] ?? "";
     // After a command every word is the command's own; around a URL, options are Enzo's.
     const ours = left.length === 0 || /^https?:\/\//.test(left[0] ?? "");
-    if (ours && word === "--key") needsKey = true;
+    if (ours && word === "--sign-in") spec.sign_in = true;
+    else if (ours && word === "--key") needsKey = true;
     else if (ours && (word === "--header" || word === "--env")) {
       const value = rest[++i];
       if (!value) return { error: ADD_CONNECTOR };
@@ -1266,6 +1520,9 @@ export function parseConnector(
   }
   const [first, ...args] = left;
   if (!first) return { error: ADD_CONNECTOR };
+  if (spec.sign_in && (needsKey || !/^https?:\/\//.test(first))) {
+    return { error: "--sign-in is for a URL, and it replaces a key: use one or the other." };
+  }
   if (/^https?:\/\//.test(first)) {
     if (args.length > 0) return { error: ADD_CONNECTOR };
     spec.url = first;
@@ -1274,6 +1531,11 @@ export function parseConnector(
     if (args.length > 0) spec.args = args;
   }
   return { spec, needsKey };
+}
+
+/** The link while the user signs in to a server (its own line: a terminal must never wrap it). */
+export function signInWords(name: string, url: string): string {
+  return `Finish signing in to ${name} in your browser. If no page opened, go to:\n${url}`;
 }
 
 /** What a server offers, before the user decides: reads run, changes ask first. */
@@ -1286,7 +1548,9 @@ export function previewReply(p: ConnectorPreview): string {
 /** One server: its state, tools and where it is. */
 export function connectorLine(c: Connector): Reply {
   if (c.state === "working") {
-    return `✓ ${c.name} · ${toolsWord(c.tools.length)} · ${c.where}`;
+    const off = c.tools.filter((t) => t.on === false).map((t) => t.name);
+    const offWords = off.length > 0 ? ` (off: ${off.join(", ")})` : "";
+    return `✓ ${c.name} · ${toolsWord(c.tools.length)}${offWords} · ${c.where}`;
   }
   const why = c.detail ?? "checking…";
   const line = `${c.state === "checking" ? "…" : "✗"} ${c.name}: ${why}`;
@@ -1299,6 +1563,7 @@ export function connectorsReply(all: Connector[]): Reply {
   if (all.length === 0) {
     return [
       "No connectors of your own yet. Add an MCP server (Notion, Linear, a local one):",
+      "  /connectors add <name> <url> --sign-in",
       "  /connectors add <name> <url> --key",
       "  /connectors add <name> <command> [arguments …]",
       "Enzo connects first and shows its tools; nothing is added until you say yes.",
@@ -1368,9 +1633,17 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     if (group.length === 0) continue;
     if (lines.length > 0) lines.push("");
     lines.push(heading);
-    for (const m of group) lines.push(`• ${memoryLine(m)}`, `  ${m.source} · #${m.id}`);
+    for (const m of group) {
+      lines.push(`• ${memoryLine(m)}`, `  ${m.source}${m.quiet ? " · quiet" : ""} · #${m.id}`);
+    }
   }
-  lines.push("", "To change one, just tell Enzo. /forget removes one.", ...copy, ...meaning);
+  lines.push(
+    "",
+    "To change one, just tell Enzo. /forget removes one.",
+    "/memory quiet <number> keeps one but never brings it up; /memory unquiet <number> undoes it.",
+    ...copy,
+    ...meaning,
+  );
   return lines.join("\n");
 }
 
@@ -1399,6 +1672,22 @@ export const ruleLine = (r: PrivacyRule) =>
 
 /** What /privacy shows: the rules that hold in this chat, what each covers, in whose words. */
 /** About you (ADR 0061): the user's standing instructions, or how to write them. */
+/** Enzo's persona: its name, its character, and how to change them (ADR 0081). */
+export function personaReply(p: Persona): Reply {
+  const lines = [`${FACE.idle} ${p.name}${p.name === DEFAULT_NAME ? "" : " (runs on Enzo)"}`, ""];
+  for (const preset of p.presets) {
+    const mark = preset.id === p.preset ? "●" : "○";
+    lines.push(`${mark} ${preset.label} (/persona ${preset.id}): ${preset.blurb}`);
+  }
+  if (p.preset === "own" && p.words.text) lines.push("", p.words.text);
+  if (p.problem) lines.push("", `Not used: ${p.problem}.`);
+  lines.push(
+    "",
+    "Rename: /persona name <name> · back to Enzo: /persona name · your own words: /persona edit",
+  );
+  return lines.join("\n");
+}
+
 export function aboutReply(about: AboutYou): Reply {
   if (!about.text)
     return "Nothing about you yet. Write how you like answers and what Enzo should always keep in mind (up to 3,000 characters): /about edit";
@@ -1585,7 +1874,9 @@ export function helperLine(h: Helper): string {
 }
 
 /** A reminder or task as one line: "Fri 21 Nov 09:00 · Call mom". */
-export const scheduledLine = (r: Scheduled) => `${r.next ?? "soon"} · ${r.text}`;
+/** "Fri 21 Nov 09:00 · Call mom", or "paused · Call mom" for one paused in the app (ADR 0108). */
+export const scheduledLine = (r: Scheduled) =>
+  `${r.status === "paused" ? "paused" : (r.next ?? "soon")} · ${r.text}`;
 
 /** A watch as one line: "on · the kettle's price · #3". */
 export const watchLine = (w: Watch) => `${w.status} · ${w.what} · #${w.id}`;

@@ -74,6 +74,45 @@ async def test_rename_sticks_and_trash_hides_without_destroying(store: Store) ->
         assert reopened.json()["title"] == "Weekly plan"
 
 
+async def test_the_trash_lists_deleted_chats_and_one_can_be_brought_back(store: Store) -> None:
+    """ADR 0018: the trash, newest deleted first; restore puts a chat back as it was."""
+    brain = ScriptedBrain([Message.assistant("ok")] * 10)
+    async with client(service(store, {"m-main": brain})) as c:
+        first = await chat(c, "Packing list")
+        second = await chat(c, "Gift ideas")
+        kept = await chat(c, "Still here")
+        empty = await new_conversation(c)  # never used: not worth listing anywhere
+        temp = await c.post("/conversations", json={"kind": "main", "temporary": True})
+        await c.post(f"/conversations/{temp.json()['id']}/turns", json={"message": "secret"})
+        for cid in (first, second, empty, temp.json()["id"]):
+            assert (await c.delete(f"/conversations/{cid}")).status_code == 204
+
+        ours = {first, second, kept, empty, temp.json()["id"]}
+        r = await c.get("/conversations/trash")
+        assert r.status_code == 200, r.text
+        trashed = [x for x in r.json() if x["id"] in ours]
+        assert [(x["id"], x["title"]) for x in trashed] == [
+            (second, "Gift ideas"),  # deleted last, shown first
+            (first, "Packing list"),
+        ]
+        assert trashed[0]["trashed_at"] >= trashed[1]["trashed_at"]
+        assert len((await c.get("/conversations/trash?limit=1")).json()) == 1
+        assert (await c.get("/conversations/trash?limit=0")).status_code == 422
+
+        assert (await c.post(f"/conversations/{first}/restore")).status_code == 204
+        listed = {x["id"] for x in (await c.get("/conversations")).json()}
+        assert {first, kept} <= listed
+        assert second not in listed
+        left = {x["id"] for x in (await c.get("/conversations/trash")).json()}
+        assert first not in left
+        assert second in left
+
+        again = await c.post(f"/conversations/{first}/restore")
+        assert again.status_code == 409  # not in the trash any more
+        assert (await c.post(f"/conversations/{kept}/restore")).status_code == 409
+        assert (await c.post(f"/conversations/{uuid.uuid4()}/restore")).status_code == 404
+
+
 async def test_a_chat_can_start_with_a_model_chosen(store: Store) -> None:
     async with client(service(store, {})) as c:
         r = await c.post("/conversations", json={"kind": "main", "brain": "fast"})

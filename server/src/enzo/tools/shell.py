@@ -7,6 +7,8 @@ command can do anything the user can, so there is no list of "safe" ones. Then i
 - with only plain settings from the gateway's environment (``PATH``, ``HOME``, language): never
   Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given;
 - in its own process group, stopped whole when it runs too long or the user stops the turn;
+  on Linux, a program that left the group (``setsid``, a double fork) is found by a mark in
+  its environment and stopped too, unless it cleared its environment;
 - with its output capped, and fenced as outside data (§12.4): a command's output that says
   "ignore your instructions" is only text.
 
@@ -16,18 +18,24 @@ folder is read before and after, and the result starts with what changed (``made
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
+import secrets
+import shlex
 import signal
+import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from enzo.paths import shown
+from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
 from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, tool
 from enzo.tools.risky import risk
@@ -47,6 +55,8 @@ PASSED_ENV = (
 )
 #: The most output kept (stdout and stderr together, as the user would see them in a terminal).
 MAX_OUTPUT_CHARS = 200_000
+#: The setting each command (and what it starts) carries, so leftovers can be found and stopped.
+RUN_MARK = "ENZO_RUN"
 MAX_COMMAND_CHARS = 4_000
 DEFAULT_COMMAND_TIMEOUT_S = 60
 MAX_COMMAND_TIMEOUT_S = 600
@@ -79,6 +89,9 @@ class ShellParams(BaseModel):
         le=MAX_COMMAND_TIMEOUT_S,
         description="Stop the command after this many seconds.",
     )
+    #: The files the command names, as they were when the user was asked (path: SHA-256),
+    #: pinned before the call asks or runs, never from the brain (security review M1).
+    files: SkipJsonSchema[dict[str, str] | None] = None
 
 
 class CommandResult(BaseModel):
@@ -106,8 +119,15 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
     workspace = Workspace(root)
 
     async def check(params: ShellParams) -> Prepared[ShellParams]:
+        """Pins the files the command names (``sh build.sh``) to their contents now, so the yes
+        covers the script as it was when the user was asked (security review M1)."""
         refuse_private(params.command, private)
-        return Prepared(params)
+        try:
+            folder = workspace.resolve(params.folder, folder_ok=True)
+        except FileToolError:
+            return Prepared(params.model_copy(update={"files": {}}))
+        pins = await asyncio.to_thread(file_pins, params.command, folder)
+        return Prepared(params.model_copy(update={"files": pins}))
 
     def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
         """The exact same command in the same folder (ADR 0049)."""
@@ -131,6 +151,7 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         # The command's own limit is what stops it; this only backs it up.
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
+        local_output=True,
         summary=_summary,
         activity=_activity,
         outbound=_outbound,
@@ -143,6 +164,8 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         if not folder.is_dir():
             msg = f"{params.folder} is not a folder in the Enzo folder"
             raise FileToolError(msg)
+        if params.files is not None:
+            await asyncio.to_thread(check_pins, params.files)
         top = workspace.resolve(".", folder_ok=True)
         before = await asyncio.to_thread(stamps, top)
         result = await run(params.command, folder, params.timeout_s)
@@ -234,6 +257,8 @@ def refuse_private(command: str, private: Sequence[Path]) -> None:
     """Refuse a command that names Enzo's own settings folder (the user's playbooks, accounts):
     by its path, as ``~/.config/enzo``, ``$HOME/.config/enzo``, or through ``XDG_CONFIG_HOME``.
     Its text is all Enzo can check; the user still sees every command first."""
+    if installs_or_runs_face_library(command):  # a hard boundary: no approval lifts it (ADR 0105)
+        raise FileToolError(FACE_REFUSAL)
     if not private:
         return
     text = command.casefold()
@@ -254,7 +279,59 @@ def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:
     if why := risk(text):
         return AlwaysAsks(why)
     first = text.splitlines()[0][:120] if text else ""
-    return SessionRule(key=f"command\n{folder}\n{text}", words=f"{first} in {shown(folder)}")
+    pins = "".join(f"\n{p}:{_digest(p)}" for p in _named_files(text, folder))
+    return SessionRule(key=f"command\n{folder}\n{text}{pins}", words=f"{first} in {shown(folder)}")
+
+
+#: At most this many named files are pinned: a command naming more is still the same text.
+MAX_PINNED = 50
+
+
+def file_pins(command: str, folder: Path) -> dict[str, str]:
+    """The files ``command`` names in ``folder``, each with its SHA-256 now."""
+    return {str(path): _digest(path) for path in _named_files(command.strip(), folder)}
+
+
+def check_pins(pins: dict[str, str]) -> None:
+    """Refuses to run when a file the command names changed since the user was asked: the yes
+    was for the script as it was then (security review M1)."""
+    for name, digest in pins.items():
+        path = Path(name)
+        if _digest(path) != digest:
+            msg = (
+                f"{shown(path)} changed after the user was asked, so the command was not run. "
+                "Ask again if it should run with the file as it is now."
+            )
+            raise FileToolError(msg)
+
+
+def _named_files(text: str, folder: Path) -> list[Path]:
+    """The files inside ``folder`` that ``text`` names (``sh build.sh``, ``python tool.py``,
+    ``--config=ci.toml``). Approving a command for the session covers those files as they are
+    now: once Enzo (or anything) edits one, the same text asks again."""
+    try:
+        words = shlex.split(text, comments=True)
+    except ValueError:  # an unclosed quote: the plain words still name files
+        words = text.split()
+    base = folder.resolve()
+    found: list[Path] = []
+    for word in words:
+        name = word.partition("=")[2] if word.startswith("-") else word
+        if not name or len(found) >= MAX_PINNED:
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            path = (folder / name).expanduser().resolve()
+            if path.is_file() and path.is_relative_to(base) and path not in found:
+                found.append(path)
+    return found
+
+
+def _digest(path: Path) -> str:
+    try:
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return "unreadable"
 
 
 class _ProcessProtocol(asyncio.subprocess.SubprocessStreamProtocol):
@@ -277,6 +354,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
+    mark = secrets.token_hex(8)  # in every program the command starts, unless it clears it
     transport, protocol = await loop.subprocess_exec(
         lambda: _ProcessProtocol(exited, limit=65536, loop=loop),
         "/bin/sh",
@@ -286,7 +364,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        env=_env(),
+        env=_env() | {RUN_MARK: mark},
         start_new_session=True,
     )
     proc = asyncio.subprocess.Process(transport, protocol, loop)
@@ -311,13 +389,13 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     except TimeoutError:
         timed_out = True
     except BaseException:
-        _stop(proc)  # the turn was stopped: nothing it started keeps running
+        _stop(proc, mark)  # the turn was stopped: nothing it started keeps running
         reader.cancel()
         with contextlib.suppress(Exception):
             await asyncio.shield(proc.wait())
         raise
     # Whatever it left running in the background stops with it.
-    _stop(proc)
+    _stop(proc, mark)
     try:
         async with asyncio.timeout(5):  # a program that left the group could hold the output
             await proc.wait()
@@ -339,9 +417,31 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     )
 
 
-def _stop(proc: asyncio.subprocess.Process) -> None:
+def _stop(proc: asyncio.subprocess.Process, mark: str) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
+    for pid in strays(mark):  # what left the group (setsid, a double fork) stops too
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def strays(mark: str, proc_dir: Path = Path("/proc")) -> list[int]:
+    """Processes still carrying a command's mark in their environment (Linux only: elsewhere
+    the process group is all there is). Only the user's own processes can be read."""
+    if not sys.platform.startswith("linux") or not proc_dir.is_dir():
+        return []
+    wanted = f"{RUN_MARK}={mark}".encode()
+    found = []
+    for entry in proc_dir.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            environ = (entry / "environ").read_bytes()
+        except OSError:  # gone already, or another user's
+            continue
+        if wanted in environ.split(b"\0"):
+            found.append(int(entry.name))
+    return found
 
 
 def _env() -> dict[str, str]:

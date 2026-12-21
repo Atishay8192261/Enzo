@@ -3,8 +3,10 @@ import {
   type Card,
   type ContextUse,
   type DeliveredFile,
+  type Source,
   toAgentEvent,
   type Usage,
+  type Used,
 } from "./events.ts";
 import { parseSse } from "./sse.ts";
 
@@ -77,6 +79,11 @@ export interface ChatSummary {
   pinned?: boolean;
 }
 
+/** A chat in the trash (ADR 0018): kept, so it can be brought back. */
+export interface TrashedChat extends ChatSummary {
+  trashed_at: string;
+}
+
 /** A chat found by the user's own search (EZ-10, ADR 0070): each chat once, at its best exchange. */
 export interface ChatFound {
   id: string;
@@ -129,6 +136,8 @@ export interface Remembered {
   conversation_id: string | null;
   /** All of it in words: "you said, 20 Nov 2026, in “Trip to NYC”". */
   source: string;
+  /** The user asked Enzo not to bring it up unasked (ADR 0094). */
+  quiet: boolean;
 }
 
 export interface MemoryList {
@@ -171,6 +180,43 @@ export interface BriefNow {
   text: string;
 }
 
+/** The user's control of the chat's browser (ADR 0111). `control` is a secret: memory only. */
+export interface BrowserControl {
+  control: string;
+  site: string;
+  /** Control ends after this many seconds with no input. */
+  idle_s: number;
+  /** Control ends after this many seconds in all. */
+  max_s: number;
+}
+
+export interface BrowserControlState {
+  active: boolean;
+  site?: string | null;
+  started_at?: string | null;
+  idle_s: number;
+  max_s: number;
+}
+
+/** What the user sends while in control: points are the frame's CSS pixels. */
+export type BrowserInput =
+  | { kind: "click"; x: number; y: number; count?: 1 | 2 }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; x: number; y: number; dx: number; dy: number }
+  | { kind: "back" };
+
+/** A browser signed in to the web app (gap 13). Names come from a short fixed list, never
+ * the raw user agent, and there is no address. */
+export interface WebSession {
+  id: string;
+  browser: string;
+  os: string;
+  started_at: string;
+  last_seen_at: string;
+  this_browser: boolean;
+}
+
 /** A reminder, scheduled task or daily brief still to come (spec §9.3, ADR 0053). */
 export interface Scheduled {
   id: number;
@@ -183,6 +229,9 @@ export interface Scheduled {
   /** "every weekday at 09:00, until 1 Dec 2026". */
   schedule: string;
   timezone: string;
+  /** Paused (ADR 0108): it keeps its schedule and runs nothing until resumed. Older gateways
+   * leave it out: active. */
+  status?: "active" | "paused";
   repeat: "once" | "hourly" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
   ends_on: string | null;
   runs: number;
@@ -602,6 +651,12 @@ export interface WorkflowNotice {
 /** Something that happened while no turn of this app was running. */
 export type GatewayEvent =
   | {
+      /** A panel was filled or could not be (ADR 0101): redraw Home. */
+      kind: "panel";
+      panel: number;
+      state: "preview" | "on" | "failed";
+    }
+  | {
       kind: "reminder";
       reminder: number;
       text: string;
@@ -686,6 +741,9 @@ export interface ApprovalCard {
   session?: string | null;
   /** When `session` is null: why it always asks ("deletes"). */
   always_asks?: string | null;
+  /** A one-time sign-in card (reference-app gap 2): the app asks for a username and password and sends
+   * them with `signInOnce`, never into the chat. Absent or null on every other card. */
+  login?: { site: string | null; username_hint: string | null } | null;
 }
 
 /** One of the playbooks Enzo follows (ADR 0050): the user's own file, or a built-in default. */
@@ -729,6 +787,34 @@ export interface AboutYou {
   limit: number;
 }
 
+/** A character Enzo can have (ADR 0081): one line for the picker. */
+export interface PersonaPreset {
+  id: "friend" | "aide" | "playful" | "plain" | "own" | (string & {});
+  label: string;
+  blurb: string;
+}
+
+/** Enzo's persona (ADR 0081): the name the user gave it and its character. */
+export interface Persona {
+  /** "Enzo" unless the user renamed it. */
+  name: string;
+  preset: string;
+  /** Why a part of the choice is not used (a bad hand edit, own words missing); null when all is. */
+  problem: string | null;
+  presets: PersonaPreset[];
+  /** The user's own words (`persona.md`), kept like About you. */
+  words: AboutYou;
+  /** The longest name. */
+  name_limit: number;
+}
+
+/** A change to the persona: what is left out stays, so a rename never picks the character
+ * again and a pick never renames. An empty name is Enzo. */
+export interface PersonaEdit {
+  name?: string;
+  preset?: string;
+}
+
 /** An MCP server the user adds (ADR 0062): a URL, or a command with its arguments. */
 export interface ConnectorSpec {
   /** 2-31 lowercase letters, digits or dashes: it names the server's tools and toolbox. */
@@ -740,6 +826,24 @@ export interface ConnectorSpec {
   header?: string;
   /** A command's environment variable for the key. */
   env?: string;
+  /** A URL: sign in to the server (OAuth) instead of pasting a key (ADR 0098). */
+  sign_in?: boolean;
+  /** Only when adding a signed-in server: the finished sign-in attempt that gave its tokens. */
+  login_id?: string;
+}
+
+/** A sign-in to an MCP server (ADR 0098): open `url` in the browser, then poll by `login_id`. */
+export interface ConnectorSignInStart {
+  login_id: string;
+  /** A local address on the gateway that forwards to the server's sign-in page. */
+  url: string;
+}
+
+export interface ConnectorSignInStatus {
+  status: "pending" | "connected" | "failed";
+  message: string | null;
+  /** Once connected (a new server): its tools, for the user to confirm the reads. */
+  preview: ConnectorPreview | null;
 }
 
 /** One of a server's tools, as the user is shown it. */
@@ -748,6 +852,8 @@ export interface ConnectorTool {
   title: string;
   /** It changes something, so it asks first; otherwise it only reads. */
   changes: boolean;
+  /** Offered to Enzo; false once the user turned it off (absent from older gateways: on). */
+  on?: boolean;
 }
 
 /** What a server offers, before it is saved. */
@@ -765,6 +871,8 @@ export interface Connector {
   /** The URL or the command line (never a key). */
   where: string;
   has_key: boolean;
+  /** Signed in to rather than given a key (ADR 0098). */
+  sign_in: boolean;
   state: "working" | "stopped" | "failed" | "checking";
   /** Why it is stopped or failed. */
   detail: string | null;
@@ -817,9 +925,10 @@ export interface StoredMessage {
   /**
    * Who wrote it, when not the user: "schedule" (a scheduled task's run), "watch" (a watch
    * saw a change), "brief" (the work a helper was given, in its own chat), "handoff"
-   * (helpers' reports, for Enzo to review).
+   * (helpers' reports, for Enzo to review), "signin" (the user's own message, run again after
+   * the sign-in it waited for).
    */
-  origin?: "schedule" | "watch" | "brief" | "handoff";
+  origin?: "schedule" | "watch" | "brief" | "handoff" | "signin";
   /** Older messages were summarized just before this one (how many turns the summary covers). */
   summarized?: number;
   /** Files the turn made, on its reply (ADR 0038). */
@@ -828,6 +937,10 @@ export interface StoredMessage {
   cards?: Card[];
   /** Prices the reply gave that nothing Enzo read holds, on its reply (ADR 0079). */
   unchecked?: string[];
+  /** Where results Enzo never keeps came from, on its reply (ADR 0080). */
+  sources?: Source[];
+  /** The memories and past chats its prompt held, on its reply (ADR 0084). */
+  used?: Used;
 }
 
 /** One thing Enzo did on its own, in the chat it arrived in (spec §10.1). */
@@ -852,8 +965,13 @@ export interface FeedItem {
   chat_title: string | null;
   /** A task's, watch's or helper's own chat, where the whole run can be read. */
   chat_id: string | null;
-  /** Something waits for the user's approval. */
+  /** It asked for the user's approval when it arrived (history: it stays true). */
   needs_you: boolean;
+  /**
+   * Its card is still open now, in `chat_id ?? conversation_id`. Missing from gateways
+   * before 0.3.0: look the chat up there instead.
+   */
+  card_open?: boolean;
   /** It arrived after the user last looked at the feed. */
   new: boolean;
 }
@@ -864,6 +982,172 @@ export interface Feed {
   /** How many of these are new. */
   unread: number;
   seen_at: string | null;
+}
+
+/** One block of a panel: data the apps draw, never code (ADR 0101 #4). Every string is plain
+ * text; only `**bold**` is markup. */
+export type PanelBlock =
+  | { type: "summary"; text: string }
+  | {
+      type: "stat";
+      value: string;
+      label: string;
+      /** An arrow only: no red or green. */
+      change: { direction: "up" | "down"; text: string } | null;
+    }
+  | { type: "list"; rows: PanelRow[] }
+  | { type: "table"; columns: string[]; rows: string[][] }
+  | { type: "bars"; values: number[]; first_label: string; last_label: string }
+  | { type: "progress"; label: string; value: number; max: number }
+  | { type: "tiles"; tiles: { value: string; label: string }[] }
+  /** Bars from the middle, right for up and left for down, drawn against the largest value. */
+  | { type: "moves"; label: string; rows: { label: string; value: number; text: string }[] };
+
+/** A list row. `spark` (2 to 24 numbers) draws a small line before the value; `change` an
+ * arrow and words under it. Both are left out when the row has none. */
+export interface PanelRow {
+  title: string;
+  detail: string;
+  value: string;
+  spark?: number[] | null;
+  change?: { direction: "up" | "down"; text: string } | null;
+}
+
+/** A panel on Home: Enzo's own (goals, ideas, saved) or one the user asked for (ADR 0101). */
+export interface Panel {
+  /** "weather", "goals", "ideas", "saved" or "automations"; a panel the user asked for has its
+   * number. */
+  key: string;
+  builtin: boolean;
+  title: string;
+  /** A short word to draw as a 16px icon. */
+  icon: string;
+  blocks: PanelBlock[];
+  /** When it was last filled. */
+  refreshed_at: string | null;
+  /** preview: shown in a chat, waiting for its yes. on: refreshes on its schedule. failed: the
+   * last refresh did not work (the blocks are the last good ones; `reason` says why). */
+  state: "preview" | "on" | "failed";
+  reason: string | null;
+  /** hourly, daily, weekdays or weekly. */
+  every: string | null;
+  /** A panel the user asked for: its own chat, where its prompt and runs are. */
+  chat_id: string | null;
+  /** A run is filling it now. */
+  refreshing: boolean;
+  hidden: boolean;
+  /** The user made it span the whole row of Home's grid (`saveHomeLayout`). */
+  wide?: boolean;
+  /** The Automations panel: one entry per thing that runs on its own, with what cancels it
+   * (`task`/`reminder`: `cancelScheduled`, `watch`: `cancelWatch`, `panel`: `deletePanel`);
+   * null for the other panels (ADR 0102 #5). */
+  items?: Automation[] | null;
+  /** What the panel needs from the user first: "location" (the weather panel, until the user
+   * shares where they are with `shareLocation`) or "google" (the calendar and inbox panels,
+   * until Google is connected in Settings → Accounts). */
+  asks?: "location" | "google" | null;
+  /** The inbox panel: how many unread, "20+" when there may be more. */
+  count?: string | null;
+}
+
+/** One thing that runs on its own (ADR 0102 #5). */
+export interface Automation {
+  kind: "task" | "reminder" | "watch" | "panel";
+  id: number;
+  text: string;
+  /** When it runs next, in the user's words; null when it has none. */
+  next: string | null;
+}
+
+/** A service Enzo needed and could not use because it is not connected (ADR 0102 #2). */
+export interface HomeConnect {
+  service: "google" | "github" | "model";
+  /** "Google": draw it strong. */
+  label: string;
+  /** What Enzo would have done, in the user's words: "read your email". */
+  reason: string;
+  /** The whole sentence: "Connect Google so Enzo can read your email." */
+  text: string;
+  /** Where Connect goes in Settings: "connections" or "accounts". */
+  settings_section: string;
+}
+
+/** The next thing to connect (ADR 0101 #2.1), and the connection cards (ADR 0102 #2).
+ * `step` and `text` are null when only `connect` has cards. */
+export interface HomeSetup {
+  step: "model" | "google" | null;
+  text: string | null;
+  connect: HomeConnect[];
+}
+
+/** A repeated ask's rhythm (ADR 0102 #1): the weekday, or the time of day (24-hour "09:00"). */
+export interface HomeRoutine {
+  weekday: string | null;
+  time: string | null;
+}
+
+/** Enzo's open idea on Home. A repeated ask the coach noticed is `kind: "pattern"`. */
+export interface HomeSuggestion extends Idea {
+  kind: "idea" | "pattern";
+  /** pattern: what the user keeps asking, in their words. */
+  ask: string | null;
+  routine: HomeRoutine | null;
+  /** pattern: "You ask for **the sales numbers** on **Mondays**", in parts. */
+  parts: { text: string; strong: boolean }[];
+  /** pattern with a routine: "Every Monday at 09:00: <ask>", typed into a chat for the user. */
+  schedule_text: string | null;
+}
+
+/** An email from the last week that usually carries a date to act on (ADR 0102 #3). */
+export interface HomeDeadline {
+  /** Names the card for `dismissHappened`. */
+  key: string;
+  kind: "bill" | "renewal" | "travel" | "invite" | "delivery";
+  /** Outside words, cleaned: draw as text. */
+  sender: string;
+  subject: string;
+  at: string | null;
+  gmail_url: string;
+}
+
+/** What opening a card opens: a chat (at its approval), a watch, or a web address. */
+export interface HomeOpens {
+  kind: "chat" | "watch" | "url";
+  conversation_id: string | null;
+  approval_id: string | null;
+  watch_id: number | null;
+  url: string | null;
+}
+
+/** Something that needs the user: an open approval, reply drafts to review, a watch waiting
+ * for its yes. */
+export interface HomeNeed {
+  kind: "approval" | "drafts" | "watch" | "panel" | "deadline";
+  text: string;
+  at: string | null;
+  opens: HomeOpens;
+  /** A deadline card (it opens in Gmail). */
+  deadline?: HomeDeadline | null;
+}
+
+/** A feed item on Home, or work still going (`running`). */
+export interface HomeHappened extends FeedItem {
+  /** Names the card for `dismissHappened`. */
+  key: string;
+  running: boolean;
+}
+
+/** Everything Home draws, in one response (ADR 0101 #3): an empty band is `[]` or null. */
+export interface Home {
+  setup: HomeSetup | null;
+  needs_you: HomeNeed[];
+  today: BriefNow | null;
+  /** Work still going first, then what arrived since the user last looked. */
+  happened: HomeHappened[];
+  /** Enzo's open ideas; repeated asks are pattern cards. */
+  suggestions: HomeSuggestion[];
+  /** Built-in panels first, then the user's in their order. */
+  panels: Panel[];
 }
 
 /** Whether voice notes work here, with whose account and at what price (ADR 0052). */
@@ -964,19 +1248,71 @@ export interface Spend {
   plan_calls: number;
   /** What those would have cost on an API key, where a price is known (#92). */
   plan_estimate_usd: number;
+  /** Plan calls that answered with no estimate: left out of `plan_estimate_usd`. */
+  plan_unestimated: number;
   calls: number;
   input_tokens: number;
   output_tokens: number;
   cached_input_tokens: number;
 }
 
+/** Phone pings (ADR 0083): the phone hears that Enzo has something, never what. */
+export interface PhonePings {
+  on: boolean;
+  /** "https://ntfy.sh", or the user's own ntfy server. */
+  server: string;
+  /** The secret topic to subscribe to in the ntfy app; null while off. */
+  topic: string | null;
+  /** The subscribe link (server and topic); null while off. */
+  subscribe: string | null;
+}
+
+/** How a saved login signs in (gap 11): only "password" keeps a password; the others use
+ * the site's own button for that account. */
+export type LoginMethod = "password" | "google" | "microsoft" | "email_code";
+
+/** One saved login (ADR 0093): where it signs in and as whom. There is no password here, ever. */
+export interface SavedLogin {
+  id: string;
+  /** The site's origin: scheme, host and port, e.g. "https://example.com". */
+  site: string;
+  username: string;
+  /** Absent from older gateways, where every login is a password one. */
+  method?: LoginMethod;
+}
+
+/** The login vault (ADR 0093): whether it exists, whether it is unlocked, and what it holds. */
+export interface LoginVault {
+  set_up: boolean;
+  unlocked: boolean;
+  logins: SavedLogin[];
+}
+
+/** Draft replies ahead (ADR 0082): reply drafts saved in Gmail after the brief, never sent. */
+export interface DraftReplies {
+  on: boolean;
+  /** What to know now, in plain words: it needs a daily brief, or Gmail, first. */
+  words: string;
+}
+
+/** Keep sensitive topics out of memory (ADR 0089): the user's switch, off until they turn it on. */
+export interface SensitiveTopics {
+  on: boolean;
+  /** What it means now, in plain words. */
+  words: string;
+}
+
 /** What Enzo spent on models across every chat, in the user's time zone. */
-/** Quiet hours (ADR 0071): when reports Enzo makes on its own make no notification. */
+/** Quiet hours (ADR 0071) and nudge controls (ADR 0095): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
   /** "22:00" and "07:30" on the user's clock; null when there are none. */
   start: string | null;
   end: string | null;
-  /** Reports that waited during this window: told in one note when it ends. */
+  /** Quiet days of the week ("mon" … "sun"), in week order. */
+  days: string[];
+  /** Kinds of report that never notify, at any hour ("brief", "watch", "email", "helper", "workflow", "task"). */
+  feed_only: string[];
+  /** Reports that waited during this quiet: told in one note when it ends. */
   held: number;
 }
 
@@ -1055,6 +1391,8 @@ export interface ProviderConnection {
   purpose: string | null;
   /** Tells accounts apart, e.g. the email of the ChatGPT account that is signed in. */
   label: string | null;
+  /** Why a saved account cannot be used now, and how to fix it (issue #233). */
+  problem?: string | null;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */
@@ -1090,9 +1428,23 @@ export interface GoogleSignInStatus {
   message: string | null;
 }
 
+/** A GitHub browser sign-in attempt (device flow): show `user_code` and `verification_url`, then poll by `login_id`. */
+export interface GitHubSignInStart {
+  login_id: string;
+  verification_url: string;
+  user_code: string;
+  interval: number;
+  expires_in: number;
+}
+
+export interface GitHubSignInStatus {
+  status: "pending" | "connected" | "failed";
+  message: string | null;
+}
+
 /** What disconnecting did, as facts: each app words it for its own screen. */
 export interface Disconnected {
-  /** How the account was connected ("api_key", "chatgpt", "google"); null: it was not. */
+  /** How the account was connected ("api_key", "chatgpt", "google", "github"); null: it was not. */
   method: string | null;
   /** The signed-in account, e.g. its email. */
   label: string | null;
@@ -1257,6 +1609,16 @@ export class GatewayClient {
     await this.#json("DELETE", `/conversations/${enc(id)}`);
   }
 
+  /** Chats in the trash, most recently deleted first (ADR 0018). */
+  trashedConversations(limit = 30): Promise<TrashedChat[]> {
+    return this.#json("GET", `/conversations/trash?limit=${limit}`) as Promise<TrashedChat[]>;
+  }
+
+  /** Takes a chat out of the trash, back in the list as it was. */
+  async restoreConversation(id: string): Promise<void> {
+    await this.#json("POST", `/conversations/${enc(id)}/restore`);
+  }
+
   /** Reminders and scheduled tasks still to come, soonest first. */
   /** The daily brief, put together now in the user's zone (ADR 0053). */
   brief(timezone?: string): Promise<BriefNow> {
@@ -1264,8 +1626,14 @@ export class GatewayClient {
     return this.#json("GET", `/brief${query}`) as Promise<BriefNow>;
   }
 
-  async disableBriefDrafts(): Promise<void> {
-    await this.#json("DELETE", "/brief/drafts");
+  /** Draft replies ahead (ADR 0082): whether they are on, and what they need. */
+  draftReplies(): Promise<DraftReplies> {
+    return this.#json("GET", "/brief/drafts") as Promise<DraftReplies>;
+  }
+
+  /** Turn draft replies on or off: the user's own action, like the card's yes in a chat. */
+  setDraftReplies(on: boolean): Promise<DraftReplies> {
+    return this.#json("PUT", "/brief/drafts", { on }) as Promise<DraftReplies>;
   }
 
   async scheduled(): Promise<Scheduled[]> {
@@ -1275,6 +1643,34 @@ export class GatewayClient {
 
   async cancelScheduled(id: number): Promise<void> {
     await this.#json("DELETE", `/scheduled/${id}`);
+  }
+
+  /** The browsers signed in to the web app, the newest first. */
+  webSessions(): Promise<WebSession[]> {
+    return this.#json("GET", "/auth/web-sessions") as Promise<WebSession[]>;
+  }
+
+  /** Sign one browser out; ending this browser's own signs it out here too. */
+  async endWebSession(id: string): Promise<void> {
+    await this.#json("DELETE", `/auth/web-sessions/${encodeURIComponent(id)}`);
+  }
+
+  /** Sign out every other browser, keeping this one; returns how many ended. */
+  async endOtherWebSessions(): Promise<number> {
+    const body = (await this.#json("DELETE", "/auth/web-sessions?keep_this=true")) as {
+      ended: number;
+    };
+    return body.ended;
+  }
+
+  /** Hold a reminder or task (ADR 0108): it runs nothing until `resumeScheduled`. */
+  pauseScheduled(id: number): Promise<Scheduled> {
+    return this.#json("POST", `/scheduled/${id}/pause`) as Promise<Scheduled>;
+  }
+
+  /** Put a paused one back on its schedule; times that went by while paused are skipped. */
+  resumeScheduled(id: number): Promise<Scheduled> {
+    return this.#json("POST", `/scheduled/${id}/resume`) as Promise<Scheduled>;
   }
 
   /** Watches that are on, off or stopped, newest first. */
@@ -1311,7 +1707,11 @@ export class GatewayClient {
     if (!res.body) throw new GatewayError("event stream has no body", res.status);
     opened?.();
     for await (const message of parseSse(res.body)) {
-      if (!["reminder", "task", "helper", "watch", "workflow", "brief"].includes(message.event))
+      if (
+        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel"].includes(
+          message.event,
+        )
+      )
         continue;
       try {
         yield { kind: message.event, ...JSON.parse(message.data) } as GatewayEvent;
@@ -1397,6 +1797,16 @@ export class GatewayClient {
   }
 
   /** What to ask another assistant (ChatGPT, Claude, Gemini) so its answer can be imported. */
+  /** Whether sensitive topics (health, beliefs, politics, sexuality, money owed) are kept out of memory. */
+  sensitiveTopics(): Promise<SensitiveTopics> {
+    return this.#json("GET", "/memory/sensitive") as Promise<SensitiveTopics>;
+  }
+
+  /** Turn that on or off: the user's own action in an app, never the brain's. */
+  setSensitiveTopics(on: boolean): Promise<SensitiveTopics> {
+    return this.#json("PUT", "/memory/sensitive", { on }) as Promise<SensitiveTopics>;
+  }
+
   async importPrompt(): Promise<string> {
     const { prompt } = (await this.#json("GET", "/memory/import")) as { prompt: string };
     return prompt;
@@ -1417,6 +1827,26 @@ export class GatewayClient {
       paste,
       picked,
     }) as Promise<Imported>;
+  }
+
+  /** Makes a memory quiet (kept, never brought up unasked) or loud again: the user's own action. */
+  setMemoryQuiet(id: number, quiet: boolean): Promise<Remembered> {
+    return this.#json("PUT", `/memory/${id}/quiet`, { quiet }) as Promise<Remembered>;
+  }
+
+  /** The memory that says what the user is called, or null when they haven't said. */
+  async name(): Promise<Remembered | null> {
+    const { memory } = (await this.#json("GET", "/memory/name")) as { memory: Remembered | null };
+    return memory;
+  }
+
+  /** Keeps what the user is called as a memory (in place of an older one): they see it in
+   * Memory and can forget it. Refused (422) for anything but a name. */
+  async callMe(name: string): Promise<Remembered> {
+    const { memory } = (await this.#json("PUT", "/memory/name", { name })) as {
+      memory: Remembered;
+    };
+    return memory;
   }
 
   /** Forgets a memory for good, with its earlier versions. */
@@ -1563,6 +1993,20 @@ export class GatewayClient {
     );
   }
 
+  /** Answer a one-time sign-in card (reference-app gap 2): the gateway holds the details in memory for
+   * the approved step, which fills them once. A plain `decide` yes on such a card is refused. */
+  async signInOnce(
+    id: string,
+    approvalId: string,
+    username: string,
+    password: string,
+  ): Promise<void> {
+    await this.#json("POST", `/conversations/${enc(id)}/approvals/${enc(approvalId)}/login`, {
+      username,
+      password,
+    });
+  }
+
   /** About you: the user's standing instructions (ADR 0061). */
   about(): Promise<AboutYou> {
     return this.#json("GET", "/about") as Promise<AboutYou>;
@@ -1577,6 +2021,28 @@ export class GatewayClient {
   /** The file, opened in the computer's editor when there is one. */
   openAbout(): Promise<{ location: string; opened: boolean }> {
     return this.#json("POST", "/about/open") as Promise<{ location: string; opened: boolean }>;
+  }
+
+  /** Enzo's persona: its name and character (ADR 0081). */
+  persona(): Promise<Persona> {
+    return this.#json("GET", "/persona") as Promise<Persona>;
+  }
+
+  /** Save a new name, a new preset, or both. Refused (422) with a reason: a name that can't be
+   * used, an unknown preset, or "own" picked while the user's words are missing. */
+  choosePersona(edit: PersonaEdit): Promise<Persona> {
+    return this.#json("PUT", "/persona", edit) as Promise<Persona>;
+  }
+
+  /** Save the user's own words for Enzo's character (empty removes them); refused like
+   * `saveAbout` (409 changed since `seen`, 422 a secret or too long). */
+  savePersonaWords(text: string, seen: string | null): Promise<Persona> {
+    return this.#json("PUT", "/persona/words", { text, seen }) as Promise<Persona>;
+  }
+
+  /** The words' file, opened in the computer's editor when there is one. */
+  openPersona(): Promise<{ location: string; opened: boolean }> {
+    return this.#json("POST", "/persona/open") as Promise<{ location: string; opened: boolean }>;
   }
 
   /** The MCP servers the user added (ADR 0062). */
@@ -1603,7 +2069,31 @@ export class GatewayClient {
     return this.#json("POST", `/connectors/${enc(name)}/check`) as Promise<Connector>;
   }
 
+  /** Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. */
+  startConnectorSignIn(spec: ConnectorSpec): Promise<ConnectorSignInStart> {
+    return this.#json("POST", "/connectors/sign-in", spec) as Promise<ConnectorSignInStart>;
+  }
+
+  /** Sign in again to a saved server whose sign-in ran out (what `/connectors check` does). */
+  signInAgainConnector(name: string): Promise<ConnectorSignInStart> {
+    return this.#json("POST", `/connectors/${enc(name)}/sign-in`) as Promise<ConnectorSignInStart>;
+  }
+
+  connectorSignIn(loginId: string): Promise<ConnectorSignInStatus> {
+    return this.#json(
+      "GET",
+      `/connectors/sign-in/${enc(loginId)}`,
+    ) as Promise<ConnectorSignInStatus>;
+  }
+
   /** Remove a server, its key and its tools. */
+  /** Turn one of a server's tools on or off: an off tool is never offered to the model. */
+  setConnectorTool(name: string, tool: string, on: boolean): Promise<Connector> {
+    return this.#json("PUT", `/connectors/${enc(name)}/tools/${enc(tool)}`, {
+      on,
+    }) as Promise<Connector>;
+  }
+
   async removeConnector(name: string): Promise<void> {
     await this.#json("DELETE", `/connectors/${enc(name)}`);
   }
@@ -1699,6 +2189,25 @@ export class GatewayClient {
     await this.#json("PUT", "/connections/google/client", { client });
   }
 
+  /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */
+  startGitHubSignIn(): Promise<GitHubSignInStart> {
+    return this.#json("POST", "/connections/github/sign-in") as Promise<GitHubSignInStart>;
+  }
+
+  gitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
+    return this.#json(
+      "POST",
+      `/connections/github/sign-in/${enc(loginId)}`,
+    ) as Promise<GitHubSignInStatus>;
+  }
+
+  cancelGitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
+    return this.#json(
+      "DELETE",
+      `/connections/github/sign-in/${enc(loginId)}`,
+    ) as Promise<GitHubSignInStatus>;
+  }
+
   /**
    * Keep an image for a message: the gateway reads its real type from the bytes, strips its
    * metadata (camera, GPS) and answers with the id to send. The name never goes in the URL.
@@ -1738,8 +2247,134 @@ export class GatewayClient {
     return this.#json("GET", `/feed${limit ? `?limit=${limit}` : ""}`) as Promise<Feed>;
   }
 
+  /** Everything Home draws, in one request (ADR 0101). `timezone`: the app's zone, for the brief. */
+  home(timezone?: string): Promise<Home> {
+    const query = timezone ? `?timezone=${enc(timezone)}` : "";
+    return this.#json("GET", `/home${query}`) as Promise<Home>;
+  }
+
+  /** Take a card off Home's "Happened" band, for good. */
+  async dismissHappened(key: string): Promise<void> {
+    await this.#json("POST", `/home/happened/${enc(key)}/dismiss`);
+  }
+
+  /** Take a connection card off Home for 30 days (`service`: google, github or model). */
+  async dismissConnect(service: string): Promise<void> {
+    await this.#json("POST", `/home/connect/${enc(service)}/dismiss`);
+  }
+
+  /** Hide a panel from Home: a built-in one (goals, ideas, saved, automations) or one the user made (its number). */
+  async hidePanel(key: string): Promise<void> {
+    await this.#json("POST", `/home/panels/${enc(key)}/hide`);
+  }
+
+  /** Show a hidden panel again. */
+  async showPanel(key: string): Promise<void> {
+    await this.#json("POST", `/home/panels/${enc(key)}/show`);
+  }
+
+  /** How the user arranged Home's panels: every panel's key in the order shown, and the keys of
+   * the ones shown wide. Home lists the panels in this order from then on, in every app. */
+  async saveHomeLayout(order: string[], wide: string[]): Promise<void> {
+    await this.#json("PUT", "/home/layout", { order, wide });
+  }
+
+  /** Where the user is, for Home's weather panel: send it only when they press Share (Enzo
+   * rounds it to about a kilometre and asks Open-Meteo for the weather there). */
+  async shareLocation(
+    latitude: number,
+    longitude: number,
+    unit: "fahrenheit" | "celsius" = "fahrenheit",
+  ): Promise<void> {
+    await this.#json("POST", "/home/weather/location", { latitude, longitude, unit });
+  }
+
+  /** Forget the shared location: the weather panel asks again. */
+  async forgetLocation(): Promise<void> {
+    await this.#json("DELETE", "/home/weather/location");
+  }
+
+  /** The user's yes to a panel preview: only the preview's own token turns it on (ADR 0101 #6). */
+  addPanel(id: number, token: string): Promise<Panel> {
+    return this.#json("POST", `/panels/${id}/add`, { token }) as Promise<Panel>;
+  }
+
+  /** Run a panel now, in the background: Home redraws on its `panel` event. */
+  refreshPanel(id: number): Promise<Panel> {
+    return this.#json("POST", `/panels/${id}/refresh`) as Promise<Panel>;
+  }
+
+  /** Move a panel one place up or down among the user's own. */
+  movePanel(id: number, move: "up" | "down"): Promise<Panel> {
+    return this.#json("PATCH", `/panels/${id}`, { move }) as Promise<Panel>;
+  }
+
+  /** Take a panel off Home and stop its refreshes; its chat stays. */
+  async deletePanel(id: number): Promise<void> {
+    await this.#json("DELETE", `/panels/${id}`);
+  }
+
   /** What Enzo spent on models across every chat over `days` days (spec §13); days end at
    * midnight in `zone`. */
+  /** Phone pings through ntfy (ADR 0083): whether they are on, and the topic to subscribe to. */
+  phone(): Promise<PhonePings> {
+    return this.#json("GET", "/phone") as Promise<PhonePings>;
+  }
+
+  /** Turn phone pings on, with the user's own ntfy server or the one set before; a server that
+   * is not https:// (or this computer) is refused (422) with a reason. */
+  phoneOn(server?: string): Promise<PhonePings> {
+    return this.#json("PUT", "/phone", server ? { server } : {}) as Promise<PhonePings>;
+  }
+
+  /** Turn phone pings off: the topic is forgotten. */
+  phoneOff(): Promise<PhonePings> {
+    return this.#json("DELETE", "/phone") as Promise<PhonePings>;
+  }
+
+  /** Send "Enzo test ping" to the phone. */
+  async phoneTest(): Promise<boolean> {
+    const body = (await this.#json("POST", "/phone/test")) as { sent: boolean };
+    return body.sent;
+  }
+
+  /** The login vault (ADR 0093): set up or not, locked or not, and the logins (no passwords). */
+  logins(): Promise<LoginVault> {
+    return this.#json("GET", "/logins") as Promise<LoginVault>;
+  }
+
+  /** Create the vault, once, with a passphrase of at least 12 characters (422 otherwise). */
+  loginsSetup(passphrase: string): Promise<LoginVault> {
+    return this.#json("POST", "/logins/setup", { passphrase }) as Promise<LoginVault>;
+  }
+
+  /** Unlock with the passphrase; five wrong ones in a row are refused for a minute (429). */
+  loginsUnlock(passphrase: string): Promise<LoginVault> {
+    return this.#json("POST", "/logins/unlock", { passphrase }) as Promise<LoginVault>;
+  }
+
+  /** Lock the vault now: the key is forgotten. */
+  loginsLock(): Promise<LoginVault> {
+    return this.#json("POST", "/logins/lock") as Promise<LoginVault>;
+  }
+
+  /** Save a login (the vault must be unlocked: 423 otherwise). */
+  loginAdd(
+    site: string,
+    username: string,
+    password: string,
+    method: LoginMethod = "password",
+  ): Promise<SavedLogin> {
+    // A password login is sent as before, so an older gateway still takes it.
+    const body = method === "password" ? { site, username, password } : { site, username, method };
+    return this.#json("POST", "/logins", body) as Promise<SavedLogin>;
+  }
+
+  /** Forget a login; works while the vault is locked. */
+  loginDelete(id: string): Promise<LoginVault> {
+    return this.#json("DELETE", `/logins/${encodeURIComponent(id)}`) as Promise<LoginVault>;
+  }
+
   /** Quiet hours (ADR 0071). */
   quiet(): Promise<QuietHours> {
     return this.#json("GET", "/quiet") as Promise<QuietHours>;
@@ -1750,7 +2385,17 @@ export class GatewayClient {
     return this.#json("PUT", "/quiet", { start, end }) as Promise<QuietHours>;
   }
 
-  /** No quiet hours from now on. */
+  /** Set the quiet days ("sat", "sun"; none is []); the window and kinds stay. */
+  setQuietDays(days: string[]): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { days }) as Promise<QuietHours>;
+  }
+
+  /** Set which kinds of report are Feed only; the window and days stay. */
+  setQuietFeedOnly(kinds: string[]): Promise<QuietHours> {
+    return this.#json("PUT", "/quiet", { feed_only: kinds }) as Promise<QuietHours>;
+  }
+
+  /** No quiet hours, quiet days or Feed-only kinds from now on. */
   quietOff(): Promise<QuietHours> {
     return this.#json("DELETE", "/quiet") as Promise<QuietHours>;
   }
@@ -1823,10 +2468,83 @@ export class GatewayClient {
   }
 
   /** A file from the user's Enzo folder that a reply made (ADR 0038), to save. */
+  /** An image kept with `uploadImage`, by its id: the clean copy, for showing an old chat. */
+  async image(id: string): Promise<Blob> {
+    const res = await this.#request("GET", `/images/${enc(id)}`);
+    return res.blob();
+  }
+
   async file(path: string): Promise<Blob> {
     const where = path.split("/").map(enc).join("/");
     const res = await this.#request("GET", `/files/${where}`);
     return res.blob();
+  }
+
+  /**
+   * The page of the chat's browser task as it is now, a PNG (ADR 0099), or null when the chat has
+   * no browser task. A busy step, a page outside the approved sites or asking too fast throws.
+   */
+  async browserPreview(conversationId: string): Promise<Blob | null> {
+    const id = encodeURIComponent(conversationId);
+    try {
+      const res = await this.#request("GET", `/conversations/${id}/browser/preview`);
+      return await res.blob();
+    } catch (err) {
+      if (err instanceof GatewayError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /**
+   * Take control of the chat's browser for a step only the user can do (ADR 0111). Works only from
+   * the web app (the browser sends its Origin). Keep `control` in memory: every frame, input and
+   * hand back needs it. 409: someone has control already, or Enzo is mid-step.
+   */
+  takeBrowserControl(conversationId: string): Promise<BrowserControl> {
+    const id = encodeURIComponent(conversationId);
+    return this.#json("POST", `/conversations/${id}/browser/control`) as Promise<BrowserControl>;
+  }
+
+  /** Whether someone has control of the chat's browser now; never the control id. */
+  browserControlState(conversationId: string): Promise<BrowserControlState> {
+    const id = encodeURIComponent(conversationId);
+    return this.#json(
+      "GET",
+      `/conversations/${id}/browser/control`,
+    ) as Promise<BrowserControlState>;
+  }
+
+  /**
+   * The page while the user has control, a PNG in CSS pixels with password, card and code boxes
+   * blacked out. 409: the page is off the approved sites, or control has ended. 429: too soon.
+   */
+  async browserControlFrame(conversationId: string, control: string): Promise<Blob> {
+    const id = encodeURIComponent(conversationId);
+    const q = new URLSearchParams({ control });
+    const res = await this.#request("GET", `/conversations/${id}/browser/control/frame?${q}`);
+    return res.blob();
+  }
+
+  /** One click, key, piece of text, scroll or Back, in the frame's CSS pixels. */
+  async browserControlInput(
+    conversationId: string,
+    control: string,
+    input: BrowserInput,
+  ): Promise<void> {
+    const id = encodeURIComponent(conversationId);
+    await this.#json("POST", `/conversations/${id}/browser/control/input`, { ...input, control });
+  }
+
+  /** Hand the browser back to Enzo. False when nobody had control (it had already ended). */
+  async handBackBrowser(conversationId: string): Promise<boolean> {
+    const id = encodeURIComponent(conversationId);
+    try {
+      await this.#json("DELETE", `/conversations/${id}/browser/control`);
+      return true;
+    } catch (err) {
+      if (err instanceof GatewayError && err.status === 404) return false;
+      throw err;
+    }
   }
 
   async *#stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AgentEvent> {

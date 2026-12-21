@@ -14,6 +14,7 @@ const SEATS: Remembered = {
   chat: "Trip to NYC",
   conversation_id: "c-trip",
   source: "you said, 20 Nov 2026, in “Trip to NYC”",
+  quiet: false,
 };
 const SISTER: Remembered = {
   ...SEATS,
@@ -112,5 +113,62 @@ describe("/forget", () => {
     const frame = await settle(s, 200);
     expect(frame).not.toContain("/forget confirm");
     expect(forgetMemory).not.toHaveBeenCalled();
+  });
+});
+
+describe("/memory sensitive (ADR 0089)", () => {
+  it("shows the switch, and on or off sets it", async () => {
+    const sensitiveTopics = mock(async () => ({
+      on: false,
+      words: "Enzo remembers sensitive topics like any other.",
+    }));
+    const setSensitiveTopics = mock(async (on: boolean) => ({
+      on,
+      words: on ? "Enzo keeps sensitive topics out of memory." : "Enzo remembers them again.",
+    }));
+    await using s = await screen(fakeClient({ sensitiveTopics, setSensitiveTopics }), {
+      height: 40,
+    });
+    await enter(s, "/memory sensitive");
+    await until(s, "Enzo remembers sensitive topics like any other.");
+    expect(setSensitiveTopics).not.toHaveBeenCalled();
+    await enter(s, "/memory sensitive on");
+    await until(s, "Enzo keeps sensitive topics out of memory.");
+    expect(setSensitiveTopics).toHaveBeenCalledWith(true);
+    await enter(s, "/memory sensitive off");
+    await until(s, "Enzo remembers them again.");
+    expect(setSensitiveTopics).toHaveBeenLastCalledWith(false);
+    await enter(s, "/memory sensitive maybe");
+    await until(s, "Usage: /memory, /memory import, or /memory sensitive on|off");
+    expect(setSensitiveTopics).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("/memory quiet and unquiet (ADR 0094)", () => {
+  it("marks quiet memories in the list", async () => {
+    const quietSister = { ...SISTER, quiet: true };
+    await using s = await screen(
+      fakeClient({ memories: async () => ({ ...KNOWN, memories: [SEATS, quietSister] }) }),
+      { height: 40 },
+    );
+    await enter(s, "/memory");
+    const card = await until(s, "Preferences");
+    expect(card).toContain("Enzo inferred, 20 Nov 2026 · quiet · #3");
+    expect(card).toContain("you said, 20 Nov 2026, in “Trip to NYC” · #2");
+    expect(card).toContain("/memory quiet <number>");
+  });
+
+  it("turns one off and on by its number, and says what it did", async () => {
+    const setMemoryQuiet = mock(async (id: number, quiet: boolean) => ({ ...SISTER, id, quiet }));
+    await using s = await screen(fakeClient({ setMemoryQuiet }), { height: 40 });
+    await enter(s, "/memory quiet 3");
+    await until(s, "Enzo keeps it but will not bring it up");
+    expect(setMemoryQuiet).toHaveBeenLastCalledWith(3, true);
+    await enter(s, "/memory unquiet 3");
+    await until(s, "Enzo may bring it up again");
+    expect(setMemoryQuiet).toHaveBeenLastCalledWith(3, false);
+    await enter(s, "/memory quiet abc");
+    await until(s, "Usage: /memory quiet <number> or /memory unquiet <number>");
+    expect(setMemoryQuiet).toHaveBeenCalledTimes(2);
   });
 });

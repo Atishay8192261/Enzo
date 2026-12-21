@@ -1,6 +1,7 @@
 """Canonical, provider-neutral types for every brain (spec §1.3.1, §1.3.2, §7.2.1)."""
 
 import json
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -76,6 +77,13 @@ class ToolResult(_Frozen):
     is_error: bool = False
     #: Images the result shows the brain (a browser screenshot), after ``content``.
     images: tuple[ImagePart, ...] = ()
+    #: Content that may never be kept, not even in a provider's prompt cache (Google Maps,
+    #: ADR 0080): only ever held in memory, so a stored dump never carries the mark.
+    unstored: bool = Field(default=False, exclude_if=lambda v: not v)
+    #: Tools this result loads (``load_tools``, ADR 0040). A brain with tool search is sent
+    #: them as references to its deferred tools; any other brain reads ``content``. Set just
+    #: before the call, never stored.
+    references: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 type Part = Annotated[
@@ -147,12 +155,24 @@ class Message(_Frozen):
         )
 
 
+def cacheable(messages: Sequence[Message]) -> bool:
+    """Whether a provider may keep this prompt in its cache: never while it holds a result
+    marked ``unstored`` (ADR 0080)."""
+    return not any(isinstance(p, ToolResult) and p.unstored for m in messages for p in m.parts)
+
+
 class ToolSpec(_Frozen):
     """What the brain sees of a tool. Adapters translate this into each provider's format."""
 
     name: str = Field(pattern=TOOL_NAME_PATTERN)
     description: str = Field(min_length=1)
     parameters: dict[str, Any]
+    #: A toolbox tool (ADR 0040): whether the chat loaded its toolbox. None: a core tool, always
+    #: offered. False: offered only to a brain with tool search, deferred until a result loads it.
+    loaded: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: Its result loads toolbox tools, naming them in ``ToolResult.references`` (``load_tools``):
+    #: a brain whose tool search is a tool of its own (OpenAI's) sends it as that tool.
+    loads: bool = Field(default=False, exclude_if=lambda v: not v)
 
     @classmethod
     def from_model(cls, name: str, description: str, params: type[BaseModel]) -> Self:
@@ -243,3 +263,11 @@ class Capabilities(_Frozen):
     #: "unsupported": the route has no counting endpoint (a ChatGPT plan sign-in).
     token_counting: Literal["exact", "estimate", "unsupported"]
     embeddings: bool
+    #: Toolbox tools can be sent deferred and loaded by reference (Claude's tool search, ADR
+    #: 0040 #7): the tool list then never changes when a toolbox loads.
+    tool_search: bool = False
+
+
+def offered_to(brain_can_search: bool, tools: Sequence[ToolSpec]) -> list[ToolSpec]:
+    """The tools one brain is sent: a brain without tool search never gets one not loaded."""
+    return list(tools) if brain_can_search else [t for t in tools if t.loaded is not False]

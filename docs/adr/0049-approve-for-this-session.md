@@ -47,8 +47,20 @@
    `a:y|s|n:<approval id>:<chat>` (64 bytes) when a rule is offered, else two and the reason in the card; the draft
    says "(approved for this session)"; `/approvals` lists them with "Stop" buttons (`r:<rule id>:<chat>`).
 
+Retrying the same card with the same decision and scope returns success. Enzo keeps the recorded
+decision and leaves revoked session rules revoked. A different decision or scope is a conflict.
+
 ## Consequences
 
 - A command's text decides; a script it runs can still do anything. The first run always shows the exact text.
 - Reopened chats do not show the "approved for this session" step lines (they come from the live stream); the
   approvals table has each one.
+
+## Note (2026-12-17, spec audit)
+
+"A script it runs can still do anything" left one gap: Enzo edits files in its folder without asking, so after the
+user approved `sh build.sh` for the session, Enzo could rewrite `build.sh` and run it again unasked. A command's
+session rule now also covers the files inside its folder that the command names (`build.sh`, `tool.py`,
+`--config=ci.toml`), by their contents (SHA-256) at the time of each call. Once one changes, the same text asks again.
+Files outside the folder are not read for this. A file the command only reaches indirectly (a module a script
+imports) is still not covered.

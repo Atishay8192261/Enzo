@@ -1,0 +1,151 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from enzo.brief.drafts import DRAFTS_FILE, DraftRefusedError, DraftReplies, Target
+
+
+async def test_uncertain_attempts_are_persisted_and_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    drafts.set(True)
+    calls: list[str] = []
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "to@example.com", "Re: hello")
+
+    async def timeout(name: str, **kwargs: object) -> dict[str, Any]:
+        assert name == "gmail_create_draft"
+        calls.append(str(kwargs["replyToMessageId"]))
+        state = json.loads((tmp_path / DRAFTS_FILE).read_text())
+        assert state["drafted"][-1]["confirmed"] is False
+        raise TimeoutError
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", timeout)
+    for i in range(1, 4):
+        with pytest.raises(DraftRefusedError, match="did not confirm"):
+            await drafts.save(f"m{i}", "Hello")
+    assert drafts.drafted(now - timedelta(seconds=1)) == []
+    restarted = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    with pytest.raises(DraftRefusedError, match="check Gmail Drafts"):
+        await restarted.save("m1", "Hello")
+    with pytest.raises(DraftRefusedError, match="saved or attempted"):
+        await restarted.save("m4", "Hello")
+    assert calls == ["m1", "m2", "m3"]
+
+
+async def test_legacy_and_confirmed_records_are_visible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    state = {
+        "drafts": True,
+        "drafted": [{"id": "old", "at": now.isoformat(), "to": "a@example.com", "subject": "Hi"}],
+    }
+    (tmp_path / DRAFTS_FILE).write_text(json.dumps(state))
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "b@example.com", "Re: hello")
+
+    async def create(name: str, **kwargs: object) -> dict[str, Any]:
+        assert name == "gmail_create_draft"
+        return {"id": "remote"}
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", create)
+    saved = await drafts.save("new", "Hello")
+    assert saved.confirmed is True
+    visible = drafts.drafted(now - timedelta(seconds=1))
+    assert [d.message_id for d in visible] == ["old", "new"]
+    assert all(d.confirmed for d in visible)
+    state = json.loads((tmp_path / DRAFTS_FILE).read_text())
+    assert state["drafted"][-1]["confirmed"] is True
+
+
+async def test_cancellation_leaves_a_pending_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    drafts.set(True)
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "a@example.com", "Re: hello")
+
+    async def cancel(name: str, **kwargs: object) -> dict[str, Any]:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await drafts.save("m1", "Hello")
+    assert drafts.drafted(now - timedelta(seconds=1)) == []
+    restarted = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    with pytest.raises(DraftRefusedError, match="check Gmail Drafts"):
+        await restarted.save("m1", "Hello")
+
+
+async def test_storage_failure_prevents_remote_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drafts = DraftReplies(tmp_path, lambda name: None)
+    drafts.set(True)
+    calls: list[str] = []
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "a@example.com", "Re: hello")
+
+    async def create(name: str, **kwargs: object) -> dict[str, Any]:
+        calls.append(name)
+        return {"id": "remote"}
+
+    def fail_write(*args: object) -> None:
+        raise OSError("disk failed")
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", create)
+    monkeypatch.setattr(drafts, "_write", fail_write)
+    with pytest.raises(OSError, match="disk failed"):
+        await drafts.save("m1", "Hello")
+    assert calls == []
+
+
+async def test_record_failure_after_create_stays_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    drafts.set(True)
+    original_write = drafts._write
+    calls: list[str] = []
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "a@example.com", "Re: hello")
+
+    async def create(name: str, **kwargs: object) -> dict[str, Any]:
+        calls.append(name)
+        return {"id": "remote"}
+
+    def fail_confirmation(on: bool, made: Any) -> None:
+        if any(d.confirmed for d in made):
+            raise OSError("disk failed")
+        original_write(on, made)
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", create)
+    monkeypatch.setattr(drafts, "_write", fail_confirmation)
+    with pytest.raises(DraftRefusedError, match="could not record it"):
+        await drafts.save("m1", "Hello")
+    assert calls == ["gmail_create_draft"]
+    assert drafts.drafted(now - timedelta(seconds=1)) == []
+    restarted = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    with pytest.raises(DraftRefusedError, match="check Gmail Drafts"):
+        await restarted.save("m1", "Hello")

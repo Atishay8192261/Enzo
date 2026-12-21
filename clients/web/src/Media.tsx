@@ -1,6 +1,7 @@
 import { dollarWords, limitAsks, type MediaClient, reasonOf } from "@enzo/chat";
 import type { MediaOverview } from "@enzo/sdk";
 import { type FormEvent, useEffect, useState } from "react";
+import { BrandMark } from "./BrandMark.tsx";
 
 /** The most a day can be set to, as the gateway allows. */
 const MAX_USD = 1000;
@@ -80,8 +81,19 @@ export function Media({ client }: { client: MediaClient }) {
             <ul className="makers">
               {media.makers.map((m) => (
                 <li key={m.name} className="maker">
-                  {m.kind === "image" ? "Images" : "Videos"} · {m.account} {m.model} ·{" "}
-                  {!m.available ? "not available" : m.connected ? "ready" : "not connected"}
+                  <BrandMark name={m.provider} label={m.account} />
+                  <span className="maker-text">
+                    <strong>{m.model}</strong>
+                    <small>
+                      {m.kind === "image" ? "Images" : "Videos"} · {m.account}
+                    </small>
+                  </span>
+                  <span
+                    className={m.available && m.connected ? "state-word working" : "state-word"}
+                    title={m.note ?? undefined}
+                  >
+                    {!m.available ? "Not available" : m.connected ? "Ready" : "Not connected"}
+                  </span>
                 </li>
               ))}
             </ul>

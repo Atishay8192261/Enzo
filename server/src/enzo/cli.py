@@ -8,10 +8,10 @@ enzo ask       one message from a shell or script: the reply on stdout, then exi
 enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
-enzo eval      measure Enzo on 20 fixed tasks with your models; --compare two runs
+enzo eval      measure Enzo on a fixed set of tasks with your models; --compare two runs
 enzo verify    run the build checklist (spec §17) end to end and write the evidence report
 enzo backup    copy chats, memories, files and settings into one file (never keys or sign-ins)
-enzo restore   put a backup back (--replace over an Enzo that already has chats)
+enzo restore   put a backup back (--replace over an Enzo with chats; --trust for one made elsewhere)
 enzo update    update to the latest release
 enzo stop      stop Enzo running in the background for reminders
 enzo serve     run the gateway in the foreground
@@ -21,6 +21,7 @@ enzo service   keep Enzo on at all times on this machine (what `enzo deploy` set
 import argparse
 import atexit
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -38,14 +39,15 @@ from urllib.parse import urlsplit
 
 import httpx2
 
-from enzo import __version__, launcher, logs, rosetta, tui, updates
+from enzo import __version__, gateway_token, launcher, logs, rosetta, tui, updates
 from enzo.config import Settings
 from enzo.deploy import record
 from enzo.deploy.remote import DeployError
 from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
-from enzo.paths import data_dir, private_dir, state_dir
+from enzo.paths import data_dir, private_dir, shown, state_dir
+from enzo.store.reach import DatabaseUnreachableError
 from enzo.updates import INSTALL, installed_version
 
 if TYPE_CHECKING:
@@ -96,12 +98,17 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     ask_chat.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="continue your last chat"
     )
-    notes_parser = commands.add_parser("notes", help="manage folders Enzo can search read-only")
+    notes_parser = commands.add_parser(
+        "notes",
+        help="manage folders Enzo can search read-only",
+        description="Folders Enzo can search read-only. With no action, lists them.",
+    )
     notes_actions = notes_parser.add_subparsers(dest="notes_action")
+    notes_actions.add_parser("list", help="show the folders and their numbers")
     notes_add = notes_actions.add_parser("add", help="grant a folder for read-only note search")
     notes_add.add_argument("folder", metavar="FOLDER")
     notes_remove = notes_actions.add_parser("remove", help="revoke access to a folder")
-    notes_remove.add_argument("folder_id", type=int, metavar="ID")
+    notes_remove.add_argument("folder", metavar="NUMBER_OR_FOLDER")
     deploy_parser = commands.add_parser(
         "deploy",
         help="keep Enzo working while this computer sleeps: run it on a machine you own (SSH)",
@@ -127,13 +134,15 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     deploy_parser.add_argument(
         "--delete-data", action="store_true", help="remove: also delete Enzo's data there"
     )
-    deploy_parser.add_argument("-n", "--lines", type=int, default=40, help="logs: how many lines")
+    deploy_parser.add_argument(
+        "-n", "--lines", type=_count, default=40, help="logs: how many lines"
+    )
     deploy_parser.add_argument("-f", "--follow", action="store_true", help="logs: keep watching")
     deploy_parser.add_argument("--json", action="store_true", help="logs: the lines as written")
     commands.add_parser("doctor", help="check this installation and say how to fix problems")
     logs_parser = commands.add_parser("logs", help="show what Enzo did, from its log")
     logs_parser.add_argument(
-        "-n", "--lines", type=int, default=40, metavar="N", help="how many lines (default 40)"
+        "-n", "--lines", type=_count, default=40, metavar="N", help="how many lines (default 40)"
     )
     logs_parser.add_argument("-f", "--follow", action="store_true", help="keep showing new lines")
     logs_parser.add_argument("--json", action="store_true", help="the lines as written (JSON)")
@@ -147,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     trace_parser.add_argument("--full", action="store_true", help="whole arguments and results")
     trace_parser.add_argument("--json", action="store_true", help="the trace as JSON")
     trace_parser.add_argument("--log", type=Path, metavar="PATH", help="read this log file")
-    eval_parser = commands.add_parser("eval", help="measure Enzo on 20 fixed tasks")
+    eval_parser = commands.add_parser("eval", help="measure Enzo on a fixed set of tasks")
     eval_parser.add_argument(
         "--brain",
         action="append",
@@ -206,6 +215,15 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         action="store_true",
         help="replace what this Enzo has now (it is backed up first)",
     )
+    restore_parser.add_argument(
+        "--trust",
+        action="store_true",
+        help=(
+            "restore a backup this Enzo did not make (a new computer's first restore). "
+            "Only your own: a backup can run programs here"
+        ),
+    )
+    commands.add_parser("token", help="print the token your scripts send to Enzo's gateway")
     commands.add_parser("update", help="update Enzo to the latest release")
     commands.add_parser("stop", help="stop Enzo running in the background (for reminders)")
     serve = commands.add_parser("serve", help="run the gateway in the foreground")
@@ -223,6 +241,19 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "--delete-data", action="store_true", help="remove: also delete Enzo's data here"
     )
     service_parser.add_argument("--replace", action="store_true", help=argparse.SUPPRESS)
+    demo_parser = commands.add_parser(
+        "demo", help="run the hosted demo here: one private Enzo per invited visitor"
+    )
+    demo_parser.add_argument("action", choices=["serve", "invite", "list", "renew", "revoke"])
+    demo_parser.add_argument("name", nargs="?", help="invite, renew, revoke: the visitor's name")
+    demo_parser.add_argument(
+        "--port", type=int, default=8800, help="serve: the front door's port on 127.0.0.1"
+    )
+    demo_parser.add_argument(
+        "--url",
+        default=os.environ.get("ENZO_DEMO_URL", ""),
+        help="invite, list: the demo's public address, for whole links (or ENZO_DEMO_URL)",
+    )
     args = parser.parse_args(argv)
     run: dict[str | None, Callable[[], int]] = {
         None: lambda: chat(last=args.last, remote=args.remote, local=args.local),
@@ -255,7 +286,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         ),
         "verify": lambda: verify(brains=args.brain, checks=args.check, offline=args.offline),
         "backup": lambda: backup(to=args.to, keep=args.keep),
-        "restore": lambda: restore(args.file, replace=args.replace),
+        "restore": lambda: restore(args.file, replace=args.replace, trust=args.trust),
+        "token": show_token,
         "update": update,
         "stop": stop,
         "serve": lambda: serve_gateway(managed=args.managed, service=args.service),
@@ -266,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             delete_data=args.delete_data,
             replace=args.replace,
         ),
+        "demo": lambda: run_demo(args.action, args.name, port=args.port, url=args.url),
     }
     try:
         return run[args.command]()
@@ -276,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         DeployError,
         SshError,
         TunnelError,
+        DatabaseUnreachableError,
     ) as exc:
         print(f"{BAD} {exc}", file=sys.stderr)
         return 1
@@ -291,10 +325,13 @@ def chat(
     """The terminal app: a new chat, or with ``last`` the chat used last (#57). Once Enzo is
     deployed (or with ``remote``), the always-on Enzo through SSH; ``local``: this computer's.
     ``setup``: the guided setup first, even when it was finished before (ADR 0048)."""
+    dep = _deployment(remote, local=local)  # not deployed, or not there: said before a download
     with httpx2.Client(timeout=httpx2.Timeout(30.0, connect=15.0)) as http:
         app = tui.ensure(data_dir(), http, progress=print)
-    with _gateway(_deployment(remote, local=local)) as gateway, _ignoring_interrupts():
+    with _gateway(dep) as gateway, _ignoring_interrupts():
         env = {**os.environ, "ENZO_GATEWAY_URL": gateway.url}
+        if gateway.token:
+            env["ENZO_API_TOKEN"] = gateway.token
         argv = [str(app), "--continue"] if last else [str(app)]
         if setup:
             argv.append("--setup")
@@ -302,7 +339,7 @@ def chat(
         if code == RESTART:
             # Updated from the app (ADR 0054): start again on the new code, which fetches the
             # new terminal app, in the last chat. Same pid: still one of the gateway's apps.
-            again = [sys.executable, "-m", "enzo.cli", "-c", *(["--local"] if local else [])]
+            again = [sys.executable, "-P", "-m", "enzo.cli", "-c", *(["--local"] if local else [])]
             os.execv(sys.executable, again)  # noqa: S606 - Enzo itself
         return code
 
@@ -363,10 +400,25 @@ def web(*, remote: str | None = None, local: bool = False) -> int:
         return 1
     with _gateway(dep) as gateway:
         print(f"Enzo is open at {gateway.url}  (Ctrl+C here stops it)")
-        webbrowser.open(gateway.url)
+        webbrowser.open(_web_address(gateway))
         with contextlib.suppress(KeyboardInterrupt):
             while True:
                 time.sleep(3600)
+    return 0
+
+
+def _web_address(gateway: launcher.Gateway) -> str:
+    """Where to open the browser: a link that signs it in with a one-time code (ADR 0097)."""
+    if not gateway.token:
+        return gateway.url
+    with _gateway_client(gateway) as http:
+        code = http.post("/auth/web-code").raise_for_status().json()["code"]
+    return f"{gateway.url}/auth/web?code={code}"
+
+
+def show_token() -> int:
+    """`enzo token`: this installation's gateway token, for the user's own scripts."""
+    print(gateway_token.serving_token(state_dir()).get_secret_value())
     return 0
 
 
@@ -396,7 +448,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         url = bundled_db.start(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
     upgrade(url)  # every start: `enzo update` needs no separate migration step
-    settings = Settings(database_url=url)
+    settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
     if managed:
         launcher.write_own_pid(state_dir())
         atexit.register(launcher.forget_own_pid, state_dir())
@@ -406,7 +458,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     )
     # Kept on for reminders after the last app closed: stop once none is left (spec §9.2).
     on_idle = (lambda: _stop_if_idle(state_dir())) if managed else None
-    app = create_app(settings, on_idle=on_idle)
+    app = create_app(settings, on_idle=on_idle, web_sessions=state_dir() / "web-sessions.json")
     # log_config=None: uvicorn keeps the logging set up above instead of installing its own.
     # A stream an app keeps open (/events) would hold a stop forever: close it after 5 s.
     config = uvicorn.Config(
@@ -436,7 +488,51 @@ def _restart_on_new_code(log: logging.Logger) -> None:
     atexit.unregister(launcher.forget_own_pid)
     log.info("gateway.restart", extra={"version": __version__})
     atexit._run_exitfuncs()  # what a normal exit runs (logging's flush last), before the exec
-    os.execv(sys.executable, [sys.executable, "-m", "enzo.cli", *sys.argv[1:]])  # noqa: S606
+    again = [sys.executable, "-P", "-m", "enzo.cli", *sys.argv[1:]]  # -P: not from its folder
+    os.execv(sys.executable, again)  # noqa: S606
+
+
+def run_demo(action: str, name: str | None, *, port: int, url: str) -> int:
+    """`enzo demo`: the hosted demo on this machine (ADR 0103, docs/ops/demo.md)."""
+    from enzo.demo import invites  # noqa: PLC0415
+
+    root = data_dir() / "demo"
+    if action == "serve":
+        import uvicorn  # noqa: PLC0415
+
+        from enzo.demo.door import door  # noqa: PLC0415
+
+        logs.configure(file=log_file(), stream=sys.stderr)
+        # No access log: an invite link's path is the visitor's key.
+        uvicorn.run(door(root), host="127.0.0.1", port=port, log_config=None, access_log=False)
+        return 0
+    if action == "list":
+        for invite in invites.load(root).values():
+            ends = "expired" if invite.expired() else f"works until {invite.expires[:10]}"
+            print(f"{invite.name}  {url.rstrip('/')}/i/{invite.token}  ({ends})")
+        return 0
+    if not name:
+        print(f"{BAD} enzo demo {action} needs the visitor's name", file=sys.stderr)
+        return 2
+    try:
+        if action == "invite":
+            invite = invites.create(root, name)
+            print(f"{OK} Invited {name}. Their link: {url.rstrip('/')}/i/{invite.token}")
+            print(
+                f"{NOTE} It works until {invite.expires[:10]} (enzo demo renew {name} extends it)."
+            )
+            if not url:
+                print(f"{NOTE} Put the demo's public address in front (or set ENZO_DEMO_URL).")
+        elif action == "renew":
+            invite = invites.renew(root, name)
+            print(f"{OK} {name}'s link works again, until {invite.expires[:10]}.")
+        else:
+            invites.remove(root, name)
+            print(f"{OK} {name}'s invite is gone: the demo stops their Enzo and deletes its data.")
+    except invites.InviteError as exc:
+        print(f"{BAD} {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def run_service(
@@ -473,6 +569,21 @@ def run_service(
         moved = move.restore(sys.stdin.buffer, replace=replace)
         print(moved.to_json() if as_json else moved.words())
         return 0 if moved.ok else 1
+    return _switch_service(action, delete_data=delete_data)
+
+
+def _switch_service(action: str, *, delete_data: bool) -> int:
+    """`enzo service start`, `stop` or `remove`. With no service here they say so: systemctl
+    would fail on a unit that isn't there, and "Removed" would be untrue."""
+    from enzo.deploy import service  # noqa: PLC0415
+
+    if not delete_data and not service.installed():
+        if action == "start":
+            print(f"{BAD} {service.NOT_HERE}")
+            return 1
+        service.record_path().unlink(missing_ok=True)
+        print(f"{NOTE} {service.NOT_HERE[:-1]}, so there is nothing to {action}.")
+        return 0
     if action == "start":
         up = service.start()
         print(f"{OK} Enzo is on." if up else f"{BAD} Enzo did not start: `enzo service status`.")
@@ -492,6 +603,18 @@ def _ms_since(began: float) -> int:
 
 def log_file() -> Path:
     return logs.log_dir(state_dir()) / logs.LOG_FILE
+
+
+def _count(given: str) -> int:
+    """A number of lines: 0 or more (``-n -3`` would show nothing and say nothing)."""
+    try:
+        n = int(given)
+    except ValueError:
+        n = -1
+    if n < 0:
+        msg = f"{given!r} is not a number of lines: use 0 or more"
+        raise argparse.ArgumentTypeError(msg)
+    return n
 
 
 def show_logs(
@@ -528,6 +651,9 @@ def show_trace(
     from enzo import bundled_db, tracing  # noqa: PLC0415
     from enzo.store.repository import Store  # noqa: PLC0415
 
+    if log is not None and not log.is_file():
+        print(f"{BAD} There is no log file at {shown(log)}. See where Enzo's is: enzo logs --path")
+        return 1
     url = bundled_db.url_for_command(data_dir(), create=False)
     if url is None:
         print(f"{NOTE} Nothing to trace yet: Enzo has no database until it first starts.")
@@ -630,7 +756,7 @@ def backup(*, to: Path | None = None, keep: int | None = None) -> int:
     return 0
 
 
-def restore(file: Path, *, replace: bool = False) -> int:
+def restore(file: Path, *, replace: bool = False, trust: bool = False) -> int:
     """`enzo restore FILE`: checked whole before anything changes."""
     from enzo import backup as backups  # noqa: PLC0415
     from enzo.deploy import move  # noqa: PLC0415
@@ -638,7 +764,9 @@ def restore(file: Path, *, replace: bool = False) -> int:
     try:
         url = move.database_url(create=True)
         assert url is not None  # noqa: S101 - create=True always gives one
-        done = backups.restore(file.expanduser(), url, _backup_folders(), replace=replace)
+        done = backups.restore(
+            file.expanduser(), url, _backup_folders(), replace=replace, trust=trust
+        )
     except backups.BackupError as e:
         print(f"{BAD} {e}", file=sys.stderr)
         return 1
@@ -697,12 +825,12 @@ def update() -> int:
 
 @contextlib.contextmanager
 def _gateway_client(gateway: launcher.Gateway) -> Iterator[httpx2.Client]:
-    token = Settings().api_token
+    token = gateway.token
     port = urlsplit(gateway.url).port
     if token and (port is None or not launcher.listener_is_mine(port)):
         msg = "Enzo could not verify who owns the gateway listener. The token was not sent."
         raise launcher.LauncherError(msg)
-    headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     with httpx2.Client(
         base_url=gateway.url,
         headers=headers,
@@ -713,18 +841,30 @@ def _gateway_client(gateway: launcher.Gateway) -> Iterator[httpx2.Client]:
 
 
 def notes(args: argparse.Namespace) -> int:
+    if args.notes_action in ("add", "remove") and not args.folder.strip():
+        print(f"{BAD} Name a folder: enzo notes {args.notes_action} FOLDER", file=sys.stderr)
+        return 1
+    dep = _deployment(args.remote, local=args.local)
+    folder = getattr(args, "folder", "")
+    if args.notes_action == "add" and dep is None and not folder.startswith("~"):
+        folder = str(Path(folder).resolve())  # `.` here is this shell's folder, not the gateway's
     try:
-        with (
-            _gateway(_deployment(args.remote, local=args.local)) as gateway,
-            _gateway_client(gateway) as http,
-        ):
+        with _gateway(dep) as gateway, _gateway_client(gateway) as http:
             if args.notes_action == "add":
-                result = http.post("/note-folders", json={"folder": args.folder}).raise_for_status()
+                result = http.post("/note-folders", json={"folder": folder}).raise_for_status()
                 item = result.json()
                 print(f"{OK} Read-only notes: {item['folder']} (#{item['id']})")
             elif args.notes_action == "remove":
-                http.delete(f"/note-folders/{args.folder_id}").raise_for_status()
-                print(f"{OK} Removed access to that notes folder.")
+                items = http.get("/note-folders").raise_for_status().json()
+                item = _note_folder(items, args.folder)
+                if item is None:
+                    print(
+                        f"{BAD} No notes folder {args.folder}. See them with: enzo notes",
+                        file=sys.stderr,
+                    )
+                    return 1
+                http.delete(f"/note-folders/{item['id']}").raise_for_status()
+                print(f"{OK} Enzo can no longer search {item['folder']}.")
             else:
                 items = http.get("/note-folders").raise_for_status().json()
                 for item in items:
@@ -735,6 +875,8 @@ def notes(args: argparse.Namespace) -> int:
         try:
             detail = exc.response.json()["detail"]
         except (KeyError, ValueError, TypeError):
+            detail = None
+        if not isinstance(detail, str):  # a validation list is not for people
             detail = "Enzo could not update notes folders."
         print(f"{BAD} {detail}", file=sys.stderr)
         return 1
@@ -742,6 +884,15 @@ def notes(args: argparse.Namespace) -> int:
         print(f"{BAD} Could not reach Enzo.", file=sys.stderr)
         return 1
     return 0
+
+
+def _note_folder(items: list[dict[str, object]], given: str) -> dict[str, object] | None:
+    """The granted folder the user named, by its number (``3`` or ``#3``) or its path."""
+    number = given.removeprefix("#")
+    if number.isdigit():
+        return next((i for i in items if i["id"] == int(number)), None)
+    names = {given, shown(Path(given).expanduser().resolve())}
+    return next((i for i in items if i["folder"] in names), None)
 
 
 def ask_once(
@@ -794,8 +945,13 @@ def ask_once(
         print(f"Open chat {asked.chat_id} in Enzo to decide.", file=sys.stderr)
     elif asked.status != "done":
         print(f"{BAD} {asked.reply}", file=sys.stderr)
-    elif asked.unchecked:  # apart from the reply, so a pipe gets only the reply (ADR 0079)
-        print(ask.unchecked_words(asked.unchecked), file=sys.stderr)
+        if asked.status == "not_connected":  # the reply's /login works only inside the app
+            print("From this shell, connect a model account with: enzo setup", file=sys.stderr)
+    else:  # apart from the reply, so a pipe gets only the reply (ADR 0079, 0080)
+        for line in ask.source_lines(asked.sources):
+            print(line, file=sys.stderr)
+        if asked.unchecked:
+            print(ask.unchecked_words(asked.unchecked), file=sys.stderr)
     return ask.EXIT[asked.status]
 
 
@@ -822,10 +978,15 @@ def _gateway(dep: record.Deployment | None = None) -> Iterator[launcher.Gateway]
         if launcher.health(own) is None:
             msg = "Enzo's always-on service here isn't answering. Check it: enzo service status"
             raise launcher.LauncherError(msg)
-        yield launcher.Gateway(launcher.url_for(own), started=False)
+        if not launcher.listener_is_mine(own):
+            msg = f"What answers on port {own} is not one of your programs; the token was not sent"
+            raise launcher.LauncherError(msg)
+        token = gateway_token.known_token(state)
+        yield launcher.Gateway(launcher.url_for(own), started=False, token=token)
         return
     first = "ENZO_DATABASE_URL" not in os.environ and not bundled_db.set_up(data_dir())
     gateway = launcher.attach(state, Settings().port, first_start=first)
+    gateway = dataclasses.replace(gateway, token=gateway_token.known_token(state))
     previous = {sig: signal.signal(sig, _exit_on_signal) for sig in (signal.SIGHUP, signal.SIGTERM)}
     try:
         yield gateway
@@ -854,12 +1015,26 @@ def _through_ssh(state: Path, dep: record.Deployment) -> Iterator[launcher.Gatew
             fix = "enzo deploy update" if theirs and theirs < __version__ else "enzo update"
             msg = f"Enzo on {dep.name} runs {theirs} and this computer {__version__}. Run: {fix}"
             raise launcher.LauncherError(msg)
+        token = _remote_token(dep)
         with tunnel.Keeper(state, dep):
-            yield launcher.Gateway(launcher.url_for(tunnel.local_port(dep)), started=False)
+            url = launcher.url_for(tunnel.local_port(dep))
+            yield launcher.Gateway(url, started=False, token=token)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         tunnel.release(state)
+
+
+def _remote_token(dep: record.Deployment) -> str:
+    """The always-on machine's gateway token, asked over SSH and kept in memory only (ADR 0097)."""
+    from enzo.deploy.ssh import Remote  # noqa: PLC0415
+
+    done = Remote(dep.destination).run([dep.enzo, "token"], timeout=30)
+    token = done.out.strip()
+    if done.code != 0 or not token:
+        msg = f"Could not read the gateway token on {dep.name}. Try: enzo deploy update"
+        raise launcher.LauncherError(msg)
+    return token
 
 
 def _exit_on_signal(signum: int, _frame: object) -> None:
@@ -926,8 +1101,12 @@ def _check_vault() -> tuple[str, str]:
         vault = open_vault(cfg.config_dir, key)
     except VaultUnavailableError as exc:
         return BAD, f"Credential vault: {exc}"
-    kind = "encrypted file" if isinstance(vault, EncryptedFileVault) else "system keychain"
-    return OK, f"Credential vault: {kind}"
+    if not isinstance(vault, EncryptedFileVault):
+        return OK, "Credential vault: system keychain"
+    if key is None:
+        # The key is the file vault.key beside the vault: fine, but weaker than a keychain.
+        return OK, "Credential vault: encrypted file, key in vault.key (less safe than a keychain)"
+    return OK, "Credential vault: encrypted file"
 
 
 def _check_database() -> tuple[str, str]:
@@ -935,8 +1114,8 @@ def _check_database() -> tuple[str, str]:
     build (the wheel's own can crash Postgres on another processor; ADR 0016)."""
     from enzo import bundled_vector  # noqa: PLC0415
 
-    if os.environ.get("ENZO_DATABASE_URL"):
-        return OK, "Database: your own Postgres (ENZO_DATABASE_URL), with its own pgvector"
+    if url := os.environ.get("ENZO_DATABASE_URL"):
+        return _check_own_database(url)
     try:
         status = bundled_vector.inspect(bundled_vector.bundled())
     except bundled_vector.PgvectorError as exc:
@@ -952,8 +1131,21 @@ def _check_database() -> tuple[str, str]:
     return BAD, f"{where} · pgvector off: {status.detail}"
 
 
+def _check_own_database(url: str) -> tuple[str, str]:
+    """The user's own Postgres: connect once and look for pgvector (changes nothing)."""
+    import asyncio  # noqa: PLC0415
+
+    from enzo.store import reach  # noqa: PLC0415
+
+    usable, words = asyncio.run(reach.check(url))
+    if not usable:
+        return BAD, f"Database: {words}"
+    return OK, f"Database: your own Postgres (ENZO_DATABASE_URL), {words}"
+
+
 def _check_search() -> tuple[str, str]:
     """Search by meaning (ADR 0030): the local model, and whether it can run here."""
+    from enzo.semantic.embedder import no_runtime_telemetry  # noqa: PLC0415
     from enzo.semantic.model import MINILM, installed  # noqa: PLC0415
 
     if Settings().embeddings == "off":
@@ -967,6 +1159,7 @@ def _check_search() -> tuple[str, str]:
             "under Rosetta on this Apple Silicon Mac; Enzo finds things by their words. Fix: run "
             "`enzo update` (it moves Enzo to a native Apple Silicon Python; your data stays)"
         )
+    no_runtime_telemetry()
     try:
         import onnxruntime  # noqa: F401, PLC0415 - is there a build for this computer?
     except ImportError:
@@ -992,18 +1185,21 @@ def _check_gateway() -> tuple[str, str]:
         if launcher.port_taken(port):
             return BAD, f"Port {port} is used by another program: close it or set ENZO_PORT."
         return NOTE, "Gateway: not running (it starts with `enzo` or `enzo web`)"
+    headers = launcher.auth_headers(state_dir(), port)
     try:
-        rows = httpx2.get(f"{launcher.url_for(port)}/connections", timeout=2.0).json()
+        rows = httpx2.get(
+            f"{launcher.url_for(port)}/connections", headers=headers, timeout=2.0
+        ).json()
         connected = [r["provider"] for r in rows if r.get("connected")]
     except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         connected = []
     accounts = ", ".join(connected) if connected else "none yet (/login chatgpt in the app)"
     where = f"{info.get('version')} at {launcher.url_for(port)}"
-    waiting = launcher.upcoming(port)
+    waiting = launcher.upcoming(port, headers)
     scheduled = f" · scheduled: {waiting[0]}, next {waiting[1]}" if waiting else ""
-    if watches := launcher.watching(port):
+    if watches := launcher.watching(port, headers):
         scheduled += f" · watches on: {watches}"
-    if held := launcher.quiet_held(port):
+    if held := launcher.quiet_held(port, headers):
         scheduled += f" · quiet digest: {held[0]} at {held[1]}"
     return OK, f"Gateway: running {where} · accounts: {accounts}{scheduled}"
 
@@ -1014,11 +1210,10 @@ def _check_connectors() -> list[tuple[str, str]]:
     if launcher.health(cfg.port) is None:
         return []
     base = launcher.url_for(cfg.port)
-    token = cfg.api_token.get_secret_value() if cfg.api_token else None
-    if token and not launcher.listener_is_mine(cfg.port):
+    headers = launcher.auth_headers(state_dir(), cfg.port)
+    if gateway_token.known_token(state_dir()) and not headers:
         why = f"what answers on port {cfg.port} is not one of your programs; the token was not sent"
         return [(BAD, f"Connectors: not checked ({why})")]
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         listed = httpx2.get(f"{base}/connectors", headers=headers, timeout=2.0)
         if listed.status_code != httpx2.codes.OK:

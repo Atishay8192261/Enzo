@@ -1,5 +1,5 @@
-"""``/scheduled`` (list, cancel) for reminders, tasks and the daily brief, each chat's scheduled
-notices, ``/brief`` (the brief now) and ``/events`` for open apps."""
+"""``/scheduled`` (list, pause, resume, cancel) for reminders, tasks and the daily brief, each
+chat's scheduled notices, ``/brief`` (the brief now) and ``/events`` for open apps."""
 
 import uuid
 from collections.abc import AsyncIterator
@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, params, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
-from enzo.brief.draft_store import DraftStore
 from enzo.schedule import Background, Job, ScheduleRefusedError
 from enzo.schedule.recurrence import zone
 
@@ -26,6 +25,8 @@ class ScheduledOut(BaseModel):
     #: "every weekday at 09:00, until 1 Dec 2026".
     schedule: str
     timezone: str
+    #: active, or paused (ADR 0108): a paused one keeps ``next_at`` but runs nothing.
+    status: str = "active"
     repeat: str
     ends_on: date | None
     runs: int
@@ -83,7 +84,24 @@ def scheduled_routes(auth: params.Depends) -> APIRouter:
 
     @router.get("/scheduled")
     async def list_scheduled(bg: BackgroundDep) -> ScheduledListOut:
-        return ScheduledListOut(scheduled=[_out(j) for j in await bg.schedule.active()])
+        return ScheduledListOut(scheduled=[_out(j) for j in await bg.schedule.listed()])
+
+    @router.post("/scheduled/{job_id}/pause")
+    async def pause(job_id: int, bg: BackgroundDep) -> ScheduledOut:
+        """The user's own act in the app (ADR 0108): nothing runs until they resume it."""
+        try:
+            return _out(await bg.schedule.pause(job_id))
+        except ScheduleRefusedError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+
+    @router.post("/scheduled/{job_id}/resume")
+    async def resume(job_id: int, bg: BackgroundDep) -> ScheduledOut:
+        try:
+            found = _out(await bg.schedule.resume(job_id, now=bg.runner.clock()))
+        except ScheduleRefusedError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        bg.runner.poke()  # one whose time went by comes now, not at the next tick
+        return found
 
     @router.delete("/scheduled/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def cancel(job_id: int, bg: BackgroundDep) -> None:
@@ -135,13 +153,6 @@ def scheduled_routes(auth: params.Depends) -> APIRouter:
         made = await bg.briefs.brief.compose(zone(timezone).key)
         return BriefOut(headline=made.headline, text=made.text)
 
-    @router.delete("/brief/drafts", status_code=status.HTTP_204_NO_CONTENT)
-    async def disable_drafts(request: Request) -> None:
-        consent: DraftStore | None = getattr(request.app.state, "brief_drafts", None)
-        if consent is None:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the brief is not running")
-        await consent.disable()
-
     @router.get("/events", response_class=EventSourceResponse)
     async def events(bg: BackgroundDep) -> AsyncIterator[ServerSentEvent]:
         """Live events for open apps: a reminder or a task report as it arrives."""
@@ -160,6 +171,7 @@ def _out(j: Job) -> ScheduledOut:
         next=j.next_words,
         schedule=j.schedule,
         timezone=j.timezone,
+        status=j.status,
         repeat=j.repeat,
         ends_on=j.ends_on,
         runs=j.runs,

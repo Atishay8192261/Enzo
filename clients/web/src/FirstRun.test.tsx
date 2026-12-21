@@ -1,0 +1,145 @@
+import { GatewayError } from "@enzo/sdk";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FIRST_ASKS, FirstRun, type FirstRunClient, SignedOut } from "./FirstRun.tsx";
+
+afterEach(cleanup);
+
+const setupDone = { done: true, finished_at: "2026-12-18T00:00:00Z", mac: false };
+
+function fake(over: Partial<FirstRunClient> = {}): FirstRunClient {
+  return {
+    finishSetup: vi.fn(async () => setupDone),
+    callMe: vi.fn(async (name: string) => ({
+      id: 1,
+      text: `Goes by ${name}.`,
+      kind: "about" as const,
+      about: "name",
+      said_by: "user" as const,
+      happened_on: null,
+      learned_at: "2026-12-18T00:00:00Z",
+      chat: null,
+      conversation_id: null,
+      source: "you said",
+      quiet: false,
+    })),
+    startChatGPTSignIn: vi.fn(async () => ({ login_id: "l1", url: "https://auth.example/x" })),
+    chatGPTSignIn: vi.fn(async () => ({ status: "connected" as const, first_time: false })),
+    ...over,
+  } as FirstRunClient;
+}
+
+function run(client = fake(), modelReady = true) {
+  const onSettings = vi.fn();
+  const onAsk = vi.fn();
+  const onDone = vi.fn();
+  render(
+    <FirstRun
+      client={client}
+      modelReady={modelReady}
+      onSettings={onSettings}
+      onAsk={onAsk}
+      onDone={onDone}
+    />,
+  );
+  return { client, onSettings, onAsk, onDone };
+}
+
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+describe("FirstRun", () => {
+  it("walks from hello to a first ask, keeping the name in memory", async () => {
+    const { client, onAsk } = run();
+    expect(screen.getByRole("heading", { name: "Enzo" })).toBeDefined();
+    expect(screen.getByRole("list", { name: "Step 1 of 5" })).toBeDefined();
+    press("Wake Enzo up");
+    fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
+      target: { value: "  Atie " },
+    });
+    press("Next");
+    await screen.findByRole("heading", { name: "Give Enzo a brain" });
+    expect(client.callMe).toHaveBeenCalledWith("Atie");
+    expect(screen.getByRole("status").textContent).toContain("A model account is connected.");
+    press("Next");
+    expect(screen.getByRole("heading", { name: "Make Enzo yours" })).toBeDefined();
+    press("Next");
+    expect(screen.getByRole("heading", { name: "Hi Atie. I'm awake." })).toBeDefined();
+    press(FIRST_ASKS[0]);
+    expect(client.finishSetup).toHaveBeenCalled();
+    expect(onAsk).toHaveBeenCalledWith(FIRST_ASKS[0]);
+  });
+
+  it("skips the name when none is typed, and says why a name was refused", async () => {
+    const callMe = vi.fn(async () => {
+      throw new GatewayError("PUT /memory/name failed: HTTP 422: That name can't be used", 422);
+    });
+    const { client } = run(fake({ callMe }));
+    press("Wake Enzo up");
+    fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
+      target: { value: "<b>" },
+    });
+    press("Next");
+    expect((await screen.findByRole("alert")).textContent).toBe("That name can't be used");
+    fireEvent.change(screen.getByRole("textbox", { name: "Your name" }), {
+      target: { value: "" },
+    });
+    press("Skip");
+    expect(screen.getByRole("heading", { name: "Give Enzo a brain" })).toBeDefined();
+    expect(client.callMe).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs in with ChatGPT on the brain step, or opens Accounts for another account", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue({ location: {} } as Window);
+    const { client, onSettings } = run(fake(), false);
+    press("Wake Enzo up");
+    press("Skip");
+    press("Use another account or an API key");
+    expect(onSettings).toHaveBeenCalledWith("Accounts");
+    press("Continue with ChatGPT");
+    expect(open).toHaveBeenCalled();
+    await screen.findByRole("heading", { name: "Make Enzo yours" }, { timeout: 3000 });
+    expect(client.chatGPTSignIn).toHaveBeenCalledWith("l1");
+    open.mockRestore();
+  });
+
+  it("opens the place to connect each service", () => {
+    const { onSettings } = run();
+    press("Wake Enzo up");
+    press("Skip");
+    press("Next");
+    press(/Google/);
+    press(/GitHub/);
+    press(/Phone pings/);
+    expect(onSettings.mock.calls).toEqual([["Accounts"], ["Accounts"], ["Phone"]]);
+  });
+
+  it("has no asks to try without a model, and Go to Home finishes setup", () => {
+    const { client, onDone } = run(fake(), false);
+    press("Wake Enzo up");
+    press("Skip");
+    press("Later");
+    press("Next");
+    expect(screen.getByText("Connect a model account and I can start helping.")).toBeDefined();
+    expect(screen.queryByRole("button", { name: FIRST_ASKS[0] })).toBeNull();
+    press("Go to Home");
+    expect(client.finishSetup).toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalled();
+  });
+
+  it("can be skipped from any step, and goes back a step", () => {
+    const { client, onDone } = run();
+    press("Wake Enzo up");
+    press("Back");
+    expect(screen.getByRole("button", { name: "Wake Enzo up" })).toBeDefined();
+    press("Skip setup");
+    expect(client.finishSetup).toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalled();
+  });
+});
+
+describe("SignedOut", () => {
+  it("gives the one command that signs this browser in", async () => {
+    render(<SignedOut />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("enzo web"));
+  });
+});

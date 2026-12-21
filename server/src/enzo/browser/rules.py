@@ -18,23 +18,48 @@ from pydantic import BaseModel, ConfigDict
 
 type SecretKind = Literal["password", "card", "code"]
 
-#: Steps whose label says they buy, send, delete or sign up: each asks first.
+#: Steps whose label says they buy, send, delete or sign up: each asks first. Each kind has
+#: its English words and the most common ones in Spanish, Portuguese, French, German, Italian,
+#: Japanese and Chinese (a site in another language is no way around a card). Words written
+#: without spaces (Japanese, Chinese) match anywhere in the label.
 _VERBS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "changes how the account is protected",
+        re.compile(
+            r"\b(change (my |your |the )?(password|email|e-mail|phone number)|"
+            r"(reset|update) (my |your |the )?password|"
+            r"(turn off|disable|remove) (two|2)[- ]?(factor|step)|"
+            r"(turn off|disable) (2fa|mfa|passkeys?|security keys?))\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "buys or pays for something",
         re.compile(
             r"\b(buy|purchase|pay|checkout now|place (your |my )?order|order now|"
             r"complete (the |your )?(order|purchase|payment)|confirm (and pay|order|purchase|"
             r"payment|booking)|submit (order|payment)|book( now)?|reserve|rent|bid|donate|"
-            r"subscribe|start (free )?trial|upgrade|transfer|send money)\b",
+            r"subscribe|start (free )?trial|upgrade|transfer|send money|sell|withdraw|"
+            r"cash out|trade|swap|pre-?order|renew|top up|add funds|redeem|enroll|apply now|"
+            r"^\s*order\s*$|"
+            r"comprar|pagar|reservar|kaufen|bezahlen|bestellen|buchen|acheter|payer|commander|"
+            r"r\u00e9server|acquista|paga|ordina|prenota)\b"
+            r"|\u8cfc\u5165|\u652f\u6255|\u6ce8\u6587\u3092\u78ba\u5b9a|"
+            r"\u8d2d\u4e70|\u652f\u4ed8|\u4e0b\u5355",
             re.IGNORECASE,
         ),
     ),
     (
         "sends or posts something",
         re.compile(
-            r"\b(send|post|publish|share|tweet|reply|comment|submit|sign up|register|"
-            r"create (an |my )?account|invite)\b",
+            r"\b(send|post|publish|share|tweet|retweet|repost|reply|comment|submit|"
+            r"(?<!fast )(?<!skip )forward|"
+            r"upload|sign up|register|create (an |my )?account|invite|follow(?!-)|join|rsvp|"
+            r"report (spam|abuse|this|user|post)|"
+            r"enviar|publicar|compartir|compartilhar|responder|envoyer|publier|partager|"
+            r"r\u00e9pondre|senden|absenden|ver\u00f6ffentlichen|teilen|antworten|invia|"
+            r"pubblica|condividi|rispondi)\b"
+            r"|\u9001\u4fe1|\u6295\u7a3f|\u516c\u958b|\u53d1\u9001|\u53d1\u5e03|\u5206\u4eab",
             re.IGNORECASE,
         ),
     ),
@@ -43,7 +68,27 @@ _VERBS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(delete|remove|erase|trash|discard|clear (all|history|data)|unsubscribe|"
             r"cancel (my |your |the )?(order|subscription|membership|account|booking|plan)|"
-            r"close (my |your )?account|deactivate)\b",
+            r"close (my |your )?account|deactivate|uninstall|unfollow|revoke|disconnect|wipe|"
+            r"block (this |the )?(user|person|contact|number|account|sender)|empty (the )?trash|"
+            r"(factory )?reset (all|everything|settings|data|account|device|to factory)|"
+            r"factory reset|mark as spam|"
+            r"leave (the |this )?(group|channel|chat|team|conversation|server|meeting)|"
+            r"eliminar|borrar|excluir|apagar|supprimer|effacer|l\u00f6schen|entfernen|"
+            r"elimina|cancella|k\u00fcndigen)\b"
+            r"|\u524a\u9664|\u5220\u9664|\u89e3\u7d04|\u9000\u4f1a",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "gives access or agrees to something",
+        re.compile(
+            r"\b(authori[sz]e|allow|grant|approve|accept|consent|i agree|agree|"
+            r"(link|connect) (my |your |an |this )?account|e-?sign|"
+            r"sign (the )?(document|contract|agreement|form)|"
+            r"(continue|sign in|log in) with (google|apple|microsoft|facebook|github|x)|"
+            r"autorizar|permitir|aceptar|aceitar|autoriser|accepter|"
+            r"zulassen|erlauben|akzeptieren|zustimmen|autorizza|consenti|accetta)\b"
+            r"|\u8a31\u53ef|\u540c\u610f|\u5141\u8bb8|\u6388\u6743",
             re.IGNORECASE,
         ),
     ),

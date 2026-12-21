@@ -2,6 +2,7 @@
 
 import base64
 import json
+import multiprocessing
 import os
 import stat
 from pathlib import Path
@@ -184,3 +185,124 @@ def test_generated_keys_are_32_random_bytes() -> None:
     a, b = generate_key(), generate_key()
     assert a != b
     assert len(base64.urlsafe_b64decode(a)) == v.KEY_BYTES
+
+
+WRITES = 100
+
+
+def _write_many(path: str, key_text: str, who: int, go: Any) -> None:
+    vault = EncryptedFileVault(Path(path), base64.urlsafe_b64decode(key_text))
+    go.wait(30)  # all start together
+    for i in range(WRITES):
+        vault.set(f"record:{who}-{i}", f"value {who}-{i}")
+
+
+def test_writes_from_several_processes_at_once_are_all_kept(tmp_path: Path) -> None:
+    """Security review M12: 169 of 400 writes were lost when processes wrote together (the
+    gateway renewing a token while ``enzo login`` saves a key)."""
+    path, key_text = tmp_path / "vault.json", generate_key()
+    ctx = multiprocessing.get_context("spawn")
+    go = ctx.Event()
+    workers = [ctx.Process(target=_write_many, args=(str(path), key_text, w, go)) for w in range(4)]
+    for w in workers:
+        w.start()
+    go.set()
+    for w in workers:
+        w.join(60)
+        assert w.exitcode == 0
+    vault = EncryptedFileVault(path, base64.urlsafe_b64decode(key_text))
+    for who in range(4):
+        for i in range(WRITES):
+            assert vault.get(f"record:{who}-{i}") == f"value {who}-{i}"
+
+
+@pytest.mark.parametrize("bad", ["not base64 at all!", generate_key()[:20], "  "])
+def test_a_key_that_is_not_one_says_so(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(VaultUnavailableError, match="not a valid key"):
+        open_vault(tmp_path, bad.strip() or "x")
+
+
+def no_keychain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(keyring, "get_keyring", keyring.backends.fail.Keyring)
+
+
+def test_no_keychain_makes_a_private_key_file_once_and_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Linux or WSL with no keychain: connecting a key works, with a key file only the user can
+    read, and a warning that it is less safe than a keychain."""
+    no_keychain(monkeypatch)
+    config = tmp_path / "config"
+    vault = open_vault(config, None, make_key=True)
+    assert isinstance(vault, EncryptedFileVault)
+    made = config / v.KEY_FILE
+    assert mode(made) == 0o600
+    assert mode(config) == 0o700
+    assert "less safe than a keychain" in caplog.text
+    assert made.read_text().strip() not in caplog.text
+    vault.set("anthropic", SECRET)
+
+    # The next start uses the same file, quietly.
+    caplog.clear()
+    again = open_vault(config, None, make_key=True)
+    assert again.get("anthropic") == SECRET
+    assert caplog.text == ""
+    assert SECRET not in (config / "vault.json").read_text()
+
+
+def test_no_key_file_is_made_without_asking_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``enzo doctor`` and other readers never make one: only the gateway's start does."""
+    no_keychain(monkeypatch)
+    with pytest.raises(VaultUnavailableError, match="no OS keychain"):
+        open_vault(tmp_path, None)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [("vault.json", "{}"), ("connections.json", '{"anthropic": {"method": "api_key"}}')],
+    ids=["a vault whose key is missing", "connections kept in a keychain"],
+)
+def test_no_key_file_is_made_over_credentials_saved_elsewhere(
+    name: str, text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new key would hide what was saved before (a lost key, a keychain that is not running)."""
+    no_keychain(monkeypatch)
+    (tmp_path / name).write_text(text)
+    with pytest.raises(VaultUnavailableError, match="did not make a key file"):
+        open_vault(tmp_path, None, make_key=True)
+    assert not (tmp_path / v.KEY_FILE).exists()
+
+
+def test_an_empty_connection_list_still_gets_a_key_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_keychain(monkeypatch)
+    (tmp_path / "connections.json").write_text("{}")
+    assert isinstance(open_vault(tmp_path, None, make_key=True), EncryptedFileVault)
+
+
+def test_two_starts_at_once_share_one_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    no_keychain(monkeypatch)
+    first = generate_key()
+    real = v.create_key_file
+
+    def raced(config: Path) -> Path:
+        write_private(config / v.KEY_FILE, first + "\n")  # another start won the race
+        return real(config)
+
+    monkeypatch.setattr(v, "create_key_file", raced)
+    vault = open_vault(tmp_path, None, make_key=True)
+    vault.set("anthropic", SECRET)
+    assert open_vault(tmp_path, first).get("anthropic") == SECRET
+
+
+def test_a_real_keychain_is_used_before_making_a_key_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = MemoryKeychain()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: chain)
+    assert isinstance(open_vault(tmp_path, None, make_key=True), KeyringVault)
+    assert not (tmp_path / v.KEY_FILE).exists()

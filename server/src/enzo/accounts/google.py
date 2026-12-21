@@ -1,4 +1,4 @@
-"""Sign in with Google, for Gmail and Google Calendar (ADR 0026).
+"""Sign in with Google, for Gmail, Google Calendar and Google Drive (ADR 0026).
 
 OAuth 2.0 for installed apps, as Google documents it for desktop programs:
 
@@ -68,18 +68,31 @@ CALENDAR_LIST = _AUTH + "calendar.calendarlist.readonly"
 CALENDAR_FREEBUSY = _AUTH + "calendar.events.freebusy"
 #: Create, change, delete and answer events (Google's MCP server accepts no narrower scope).
 CALENDAR_WRITE = _AUTH + "calendar.events"
+#: Find and read Drive files (Drive's reads accept it; per-tool metadata, 2026-12-15).
+DRIVE_READ = _AUTH + "drive.readonly"
+#: Make new files; change only files Enzo made (Drive's narrowest write scope).
+DRIVE_FILE = _AUTH + "drive.file"
 #: Only to name the account ("Connected as ada@example.com").
 IDENTITY = ("openid", "email")
 
 type Access = Literal["full", "read"]
 #: What each choice asks Google for: the least each set of features needs.
 ACCESS: dict[Access, tuple[str, ...]] = {
-    "read": (*IDENTITY, GMAIL_READ, CALENDAR_READ, CALENDAR_LIST, CALENDAR_FREEBUSY),
-    "full": (*IDENTITY, GMAIL_READ, GMAIL_SEND, GMAIL_DRAFT, CALENDAR_WRITE, CALENDAR_LIST),
+    "read": (*IDENTITY, GMAIL_READ, CALENDAR_READ, CALENDAR_LIST, CALENDAR_FREEBUSY, DRIVE_READ),
+    "full": (
+        *IDENTITY,
+        GMAIL_READ,
+        GMAIL_SEND,
+        GMAIL_DRAFT,
+        CALENDAR_WRITE,
+        CALENDAR_LIST,
+        DRIVE_READ,
+        DRIVE_FILE,
+    ),
 }
 SERVICE_SCOPES = frozenset(
     {GMAIL_READ, GMAIL_SEND, GMAIL_DRAFT, CALENDAR_READ, CALENDAR_LIST, CALENDAR_FREEBUSY}
-    | {CALENDAR_WRITE}
+    | {CALENDAR_WRITE, DRIVE_READ, DRIVE_FILE}
 )
 
 #: Set this when Enzo ships its own verified OAuth client (Atishay's decision, ADR 0026).
@@ -166,12 +179,20 @@ def describe_access(scopes: frozenset[str] | set[str] | tuple[str, ...]) -> str:
         calendar.append("read")
     if CALENDAR_WRITE in granted:
         calendar.append("edit")
+    drive = [
+        word
+        for scope, word in ((DRIVE_READ, "read"), (DRIVE_FILE, "save new files"))
+        if scope in granted
+    ]
     parts = []
     if gmail:
         parts.append(f"Gmail ({', '.join(gmail)})")
     if calendar:
         parts.append(f"Google Calendar ({', '.join(calendar)})")
-    return " and ".join(parts) or "nothing yet"
+    if drive:
+        parts.append(f"Google Drive ({', '.join(drive)})")
+    *rest, last = parts or ["nothing yet"]
+    return f"{', '.join(rest)} and {last}" if rest else last
 
 
 @dataclass
@@ -319,8 +340,8 @@ class GoogleSignIn:
         services = granted & SERVICE_SCOPES
         if not services:
             msg = (
-                "You signed in, but did not allow Enzo to use Gmail or Calendar, so nothing was "
-                "connected. Sign in again and tick the boxes: /login google"
+                "You signed in, but did not allow Enzo to use Gmail, Calendar or Drive, so "
+                "nothing was connected. Sign in again and tick the boxes: /login google"
             )
             raise SignInError(msg)
         email = claims.get("email") if isinstance(claims.get("email"), str) else None
@@ -334,7 +355,10 @@ class GoogleSignIn:
             expires_at=self._now() + timedelta(seconds=int(tokens["expires_in"])),
         )
         label = email or "your Google account"
-        self._store.connect(PROVIDER, credential, label=label, scopes=sorted(services))
+        # Under the renewal lock: a renewal in flight would otherwise store the old account's
+        # token over this sign-in, or end it, when its answer comes back.
+        async with self._renewing:
+            self._store.connect(PROVIDER, credential, label=label, scopes=sorted(services))
         self._on_change()
         asked = set(ACCESS[attempt.access]) & SERVICE_SCOPES
         note = ""
@@ -412,7 +436,9 @@ class GoogleSignIn:
             log.warning("google id token rejected", extra={"reason": type(exc).__name__})
             msg = "Could not read who signed in to Google, so nothing was connected."
             raise SignInError(msg) from exc
-        if not secrets.compare_digest(str(claims.get("nonce", "")), attempt.nonce):
+        if not secrets.compare_digest(
+            str(claims.get("nonce", "")).encode(), attempt.nonce.encode()
+        ):
             msg = "The Google sign-in did not match this attempt, so nothing was connected."
             raise SignInError(msg)
         if not isinstance(claims.get("sub"), str) or not claims["sub"]:
@@ -423,7 +449,7 @@ class GoogleSignIn:
     def _pending_for(self, state: str) -> Attempt | None:
         self._forget_stale()
         for attempt in self._attempts.values():
-            if attempt.state and secrets.compare_digest(attempt.state, state):
+            if attempt.state and secrets.compare_digest(attempt.state.encode(), state.encode()):
                 attempt.state = ""  # single use, from the first moment: a replay finds nothing
                 return attempt
         return None
@@ -446,7 +472,7 @@ class GoogleSignIn:
             return frozenset()
         return frozenset(connection.scopes or ())
 
-    async def access_token(self, *, renew: bool = False, subject: str | None = None) -> str:
+    async def access_token(self, *, renew: bool = False) -> str:
         """A valid access token, renewed shortly before it expires (or now, with ``renew``: a
         status check proves the grant is still alive). One renewal at a time."""
         async with self._renewing:
@@ -455,8 +481,6 @@ class GoogleSignIn:
                 raise AuthError(
                     "Google is not connected: /login google", provider=PROVIDER, model=""
                 )
-            if subject is not None and credential.subject != subject:
-                raise AuthError("The Google account changed.", provider=PROVIDER, model="")
             if not renew and credential.expires_at - self._now() > REFRESH_MARGIN:
                 return credential.access_token.get_secret_value()
             renewed = await self._renew(credential)

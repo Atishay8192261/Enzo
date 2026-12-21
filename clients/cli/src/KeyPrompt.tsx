@@ -9,12 +9,15 @@ import { useRef, useState } from "react";
 export function KeyPrompt({
   provider,
   what,
+  exact,
   onSubmit,
   onCancel,
 }: {
   provider: string;
   /** What is pasted, e.g. "Google OAuth client file"; an API key by default. */
   what?: string;
+  /** Keep spaces as typed, ends included (a passphrase or password), where a key is trimmed. */
+  exact?: boolean;
   onSubmit: (key: string) => void;
   onCancel: () => void;
 }) {
@@ -28,7 +31,7 @@ export function KeyPrompt({
   useKeyboard((e) => {
     if (e.name === "escape" || (e.ctrl && e.name === "c")) return onCancel();
     if (e.name === "return" || e.name === "enter" || e.name === "linefeed") {
-      const value = key.current.trim();
+      const value = exact ? key.current : key.current.trim();
       update("");
       if (value) onSubmit(value);
       return;
@@ -39,7 +42,10 @@ export function KeyPrompt({
       update(key.current + e.sequence);
     }
   });
-  usePaste((e) => update(key.current + decodePasteBytes(e.bytes).replace(/\s+/g, "")));
+  usePaste((e) => {
+    const pasted = decodePasteBytes(e.bytes);
+    update(key.current + (exact ? pasted.replace(/\r?\n$/, "") : pasted.replace(/\s+/g, "")));
+  });
 
   return (
     <box

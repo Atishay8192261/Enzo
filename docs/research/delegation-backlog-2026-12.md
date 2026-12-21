@@ -94,7 +94,7 @@ Effort:
 | ID | Feature | Pri | Effort | Area | Needs Atishay? |
 | -- | ------- | --- | ------ | ---- | -------------- |
 | EZ-01 | Add your own MCP servers (connectors you choose) (**done**, ADR 0062) | P1 | L | server + apps | No |
-| EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) | P1 | M | server CLI | No |
+| EZ-02 | Backup and restore (`enzo backup` / `enzo restore`) (**done**, ADR 0068) | P1 | M | server CLI | No |
 | EZ-03 | Export a chat as Markdown (`/export`, web download) (**done**, ADR 0069) | P1 | S | server + apps | No |
 | EZ-04 | About you: standing instructions read every message (**done**, ADR 0061) | P1 | S | server + apps | No (persona stays separate) |
 | EZ-05 | Quiet hours: notices wait in the Feed overnight (**done**, ADR 0071) | P1 | M | server + apps | No |
@@ -106,13 +106,13 @@ Effort:
 | EZ-11 | Project instruction files (AGENTS.md, CLAUDE.md) read for code projects (**done**, ADR 0041 #6) | P2 | S | server | No |
 | EZ-12 | Context meter and `/context` (**done**, ADR 0024 #16) | P2 | S | server + apps | No |
 | EZ-13 | `/fork`: continue a chat in a new one from a chosen message (**done**, ADR 0063) | P2 | M | server + apps | No |
-| EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves | P2 | M | server CLI | No |
+| EZ-14 | `enzo ask "…"`: one-shot, scriptable, never auto-approves (**done**, ADR 0075) | P2 | M | server CLI | No |
 | EZ-15 | Local models (Ollama, LM Studio) as a provider | Declined | — | brain | Decided 2026-12-14 |
 | EZ-16 | Recordings to notes: transcript, summary, action items (**done**, ADR 0078) | P2 | M | voice + documents | No |
-| EZ-17 | Draft replies ahead (Gmail drafts, never sent) | P3 | M | brief + connectors | Yes: on by default? |
+| EZ-17 | Draft replies ahead (Gmail drafts, never sent) (**done**, ADR 0082: off by default) | P3 | M | brief + connectors | Decided 2026-12-16 |
 | EZ-18 | Notes folder (e.g. an Obsidian vault) in search by meaning (**done**, ADR 0077) | P3 | M | library | No |
 | EZ-19 | Undo for code project edits (**done**, ADR 0056 #10) | P3 | S | coding | No |
-| EZ-20 | Phone notifications (ntfy) and an installable web app | P3 | M | server + web | **Yes:** privacy of the relay |
+| EZ-20 | Phone pings (ntfy, no private text) and an installable web app (**done**, ADR 0083) | P3 | M | server + web | Decided 2026-12-16: (a) |
 
 **Taken by Claude (the main Enzo session), do not start these:** EZ-01 (done: ADR 0062), EZ-04 (done: ADR 0061), EZ-07 (done: ADR 0064), EZ-09 (done: ADR 0065),
 EZ-13 (done: ADR 0063). They need the deepest knowledge of the loop, the prompt and the safety gates. Every other brief is open to
@@ -370,8 +370,8 @@ real public read-only MCP server if the network allows; otherwise the stdio test
 
 ### EZ-06 Deep research: a cited report
 
-**Done** (ADR 0066), except the `research.cited` eval task (the eval harness has no workflows yet). Kept here
-as the record of what was asked.
+**Done** (ADR 0066), including the `research.cited` eval task (suite v7). Kept here as the record of what was
+asked.
 
 **Why:**
 - The most used "agent" feature in consumer assistants: ChatGPT, Gemini and Perplexity deep research.
@@ -416,7 +416,7 @@ as the record of what was asked.
 - [ ] Stop mid-run gives a partial report marked partial.
 - [ ] A restart resumes or reports interrupted (as workflows do).
 - [ ] The plan card shows before any search runs.
-- [ ] Eval: add a `research.cited` task to the suite (bump `VERSION` and `FINGERPRINT`).
+- [x] Eval: add a `research.cited` task to the suite (bump `VERSION` and `FINGERPRINT`).
 
 **ADR:** 0066 (landed). Spec §7.2.3, §9.5, §9.6, §10.3 (citations).
 
@@ -720,11 +720,11 @@ account, so turning it on is one approval card naming exactly that.
 - Outbound privacy check on the draft text (ADR 0029), even though it is not sent.
 
 **Acceptance:**
-- [ ] With the fake Google server, a run creates drafts only for chosen threads and calls `send_message` zero times
+- [x] With the fake Google server, a run creates drafts only for chosen threads and calls `send_message` zero times
   (assert).
-- [ ] Off by default; turning it on shows the card.
+- [x] Off by default; turning it on shows the card.
 
-**ADR:** amend ADR 0053. Spec §8, §12.3.
+**ADR:** 0082 (built; amends ADR 0053). Spec §8, §12.3.
 
 ---
 
@@ -774,7 +774,7 @@ is refused if the file changed since.
 
 ---
 
-### EZ-20 Phone notifications and an installable web app (needs Atishay)
+### EZ-20 Phone notifications and an installable web app (**done**, ADR 0083)
 
 **Why:**
 - With Telegram removed (ADR 0057), Enzo cannot reach the user's phone.
@@ -788,7 +788,10 @@ is refused if the file changed since.
 - (b) full text only to a self-hosted ntfy;
 - (c) skip.
 
-**Build notes (if approved):**
+**Decided (Atishay 2026-12-16):** (a). The phone gets one of three fixed phrases ("Enzo has a reminder", "An
+approval is waiting", "Enzo has an update"); the text itself stays in the web app.
+
+**Build notes:**
 - The topic name is a secret: random 32+ characters, stored in the vault.
 - Opt-in in setup; respects quiet hours (EZ-05).
 - The PWA needs HTTPS or localhost; it waits for the Tailscale decision.

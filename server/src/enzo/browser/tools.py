@@ -7,13 +7,19 @@ own yes with the exact action (§12.3). Everything read from a page is fenced as
 """
 
 import dataclasses
+from collections.abc import Callable
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo.browser.control import ASK_TOOL as ASK_CONTROL
+from enzo.browser.held import ASK_TOOL, HeldSignIns, held_key
 from enzo.browser.rules import (
+    ELEMENT_JS,
     Element,
     click_risk,
     form_lines,
@@ -33,7 +39,9 @@ from enzo.browser.session import (
 from enzo.browser.sites import allowed, split_site
 from enzo.context import brain_var, conversation_var, current_conversation
 from enzo.images.store import ImageStore
+from enzo.logins import Login, LoginsError, LoginVault, no_password, origin_of
 from enzo.memory.guard import secret_reason
+from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
 from enzo.tools.registry import (
     AlwaysAsks,
     ImageResult,
@@ -139,6 +147,66 @@ class NoParams(_Params):
     pass
 
 
+class SignInParams(_Params):
+    login: str = Field(
+        min_length=1, max_length=64, description="The login's id, from browser_logins."
+    )
+    password_ref: str = Field(pattern=_REF, description="The ref of the page's password field.")
+    username_ref: str | None = Field(
+        default=None,
+        pattern=_REF,
+        description="The ref of the page's username or email field; leave out if it is filled.",
+    )
+    #: Pinned by prepare: the password field, and the username field, as they were checked.
+    seen: SkipJsonSchema[str | None] = None
+    seen_user: SkipJsonSchema[str | None] = None
+    #: Pinned by prepare: whom it signs in as and where, for the card's words.
+    site: SkipJsonSchema[str | None] = None
+    username: SkipJsonSchema[str | None] = None
+
+
+class AskSignInParams(_Params):
+    password_ref: str = Field(pattern=_REF, description="The ref of the page's password field.")
+    username_ref: str | None = Field(
+        default=None,
+        pattern=_REF,
+        description="The ref of the page's username or email field; leave out if it is filled.",
+    )
+    username_hint: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The username or email the user is likely to use here, if you know it.",
+    )
+    #: Pinned by prepare: the two fields as they were checked, and the page's site.
+    seen: SkipJsonSchema[str | None] = None
+    seen_user: SkipJsonSchema[str | None] = None
+    site: SkipJsonSchema[str | None] = None
+
+
+class AskControlParams(_Params):
+    reason: str = Field(
+        min_length=1,
+        max_length=200,
+        description=(
+            "What the user needs to do on the page themselves, in a few plain words: "
+            "'solve the check that asks if you are a person', 'sign in with your phone'."
+        ),
+    )
+
+
+class SavedLogin(BaseModel):
+    id: str
+    site: str
+    username: str
+    #: "password" (browser_sign_in fills it), or "google", "microsoft", "email_code": the user
+    #: signs in with the site's own button or a code, never a filled password.
+    method: str = "password"
+
+
+class SavedLogins(BaseModel):
+    logins: list[SavedLogin]
+
+
 class Closed(BaseModel):
     closed: bool
 
@@ -155,16 +223,25 @@ class Screenshot(ImageResult):
 
 
 def browser_tools(  # noqa: PLR0915 - one closure per tool
-    browsers: Browsers, images: ImageStore | None = None
+    browsers: Browsers,
+    images: ImageStore | None = None,
+    logins: LoginVault | None = None,
+    held: HeldSignIns | None = None,
+    *,
+    control: bool = True,
 ) -> list[Tool[Any, Any]]:
     """The browser steps, bound to this gateway's browser. With ``images``, also a screenshot
-    step, offered only to brains that can see (ADR 0027 left it out until images existed)."""
+    step, offered only to brains that can see (ADR 0027 left it out until images existed). With
+    ``logins``, also the steps that sign in from the user's login vault (ADR 0093). With
+    ``held``, also the step that asks the user to sign in once on a card (one-time sign-in). With
+    ``control``, also the step that asks the user to take control for one step (ADR 0111)."""
 
     def session() -> Session:
         return browsers.get(current_conversation())
 
     async def prepare_start(args: StartParams) -> Prepared[StartParams]:
         sites = list(dict.fromkeys(site_or_error(s) for s in args.sites))
+        _no_face_search(*sites, args.url)
         if urlsplit(args.url).scheme not in ("http", "https") or not allowed(args.url, sites):
             msg = "the first page must be an http(s) address on one of the task's sites"
             raise BrowserToolError(msg)
@@ -223,6 +300,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         if urlsplit(args.url).scheme not in ("http", "https"):
             msg = "only http and https addresses can be opened"
             raise BrowserToolError(msg)
+        _no_face_search(args.url)
         site = site_or_error(args.url)
         if allowed(args.url, s.sites):
             return Prepared(args.model_copy(update={"add_site": None}))
@@ -244,14 +322,19 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_open",
+        acts=True,  # every STEP_CAP-th such step after outside content asks (ADR 0104)
         description=(
             "Open an address in the running browser task. A site outside the task's sites asks "
-            "the user first."
+            "the user first, and so does an address not written on a page or by the user: to "
+            "search a site, type into its search box."
         ),
         timeout_s=60,
         untrusted_output=True,
         activity=lambda a: f"Opening {page_name(a.url)}",
         prepare=prepare_open,
+        # After outside content, an address Enzo wrote itself asks, even on an approved site: a
+        # page could have it carry what Enzo knows there in coded form (ADR 0104, decision 9).
+        address=_own_address,
         # An address that carries a private detail asks first (§12.5, ADR 0029).
         summary=lambda a: plain_words(f"Open {a.url} in the browser", 200),
         outbound=lambda a: [Outgoing(address_words(a.url), "address")],
@@ -304,6 +387,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_click",
+        acts=True,
         description=f"Click an element of the page by its ref. {STEP_NOTE}",
         timeout_s=60,
         untrusted_output=True,
@@ -360,6 +444,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_type",
+        acts=True,
         description=(
             "Type into a field of the page by its ref (replacing what is there); submit presses "
             "Enter. Give a site only what it needs for the task. Never ask the user for a "
@@ -372,6 +457,9 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
             + (" and pressing Enter" if a.submit else "")
         ),
         prepare=prepare_type,
+        # After outside content, text Enzo wrote itself asks: the page reads it as it is typed,
+        # even unsubmitted (ADR 0104, decision 9).
+        typed=lambda a: a.text,
         # What is typed goes to the site: a private detail the field does not ask for asks
         # first (§12.5, ADR 0029). The card's words never spell out a secret.
         summary=lambda a: plain_words(
@@ -409,6 +497,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="browser_select",
+        acts=True,
         description=f"Choose an option in a drop-down list of the page by its ref. {STEP_NOTE}",
         timeout_s=60,
         untrusted_output=True,
@@ -498,6 +587,12 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         browser_read,
         browser_close,
     ]
+    if logins is not None:
+        steps += _sign_in_steps(session, logins)
+    if held is not None:
+        steps.append(_ask_sign_in_step(session, held))
+    if control:
+        steps.append(_ask_control_step(session))
     if images is None:
         return steps
 
@@ -541,6 +636,363 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
     return [*viewed, dataclasses.replace(browser_screenshot, needs_vision=True, observes="browser")]
 
 
+_MASKED_INPUT = "(field) => field instanceof HTMLInputElement && field.type === 'password'"
+
+
+def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[Tool[Any, Any]]:
+    """Sign-in steps: the brain names a saved login and two fields; code types the password."""
+
+    def refused(exc: LoginsError) -> BrowserToolError:
+        return BrowserToolError(str(exc))
+
+    def on_site(s: Session, login: Login) -> None:
+        # The origin must be the same: a subdomain, another port or http for https is another site.
+        if origin_of(s.page.url) != login.site:
+            msg = f"this page is not {login.site}: a saved login is only used on its own site"
+            raise BrowserToolError(msg)
+
+    async def prepare_sign_in(args: SignInParams) -> Prepared[SignInParams]:
+        s = session()
+        if not logins.unlocked:
+            msg = "the login vault is locked: ask the user to unlock it in Enzo's settings first"
+            raise BrowserToolError(msg)
+        login = next((x for x in logins.logins() if x.id == args.login), None)
+        if login is None:
+            msg = "there is no saved login with that id: list them with browser_logins"
+            raise BrowserToolError(msg)
+        if login.method != "password":
+            raise refused(no_password(login))
+        password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
+        on_site(s, login)
+        masked = await s.page.locator(f"aria-ref={args.password_ref}").evaluate(_MASKED_INPUT)
+        if password.field is None or not masked:
+            msg = f"{args.password_ref} is not a password field with its value hidden"
+            raise BrowserToolError(msg)
+        seen_user = None
+        if args.username_ref is not None:
+            user = await s.inspect(args.username_ref)
+            if user.field is None and not user.editable:
+                msg = f"{args.username_ref} is not a field that takes text"
+                raise BrowserToolError(msg)
+            seen_user = s.pin(user, form=False)
+        pinned = args.model_copy(
+            update={
+                "seen": s.pin(password, form=False),
+                "seen_user": seen_user,
+                "site": login.site,
+                "username": login.username,
+            }
+        )
+        return Prepared(
+            pinned,
+            summary=plain_words(f"Sign in to {login.site} as {login.username}", 200),
+            detail="Enzo fills in the saved password. It does not press Enter or click sign in.",
+        )
+
+    @tool(
+        name="browser_logins",
+        description=(
+            "List the user's saved logins for the site the browser is on now (id, site, "
+            "username, method; never a password). Use browser_sign_in to fill in a login whose "
+            "method is password. For google, microsoft or email_code, use the site's own "
+            "button for that way in instead."
+        ),
+        timeout_s=30,
+        untrusted_output=True,  # a site and a username are the user's words, fenced like a page
+        activity=lambda _a: "Looking for saved logins",
+    )
+    async def browser_logins(_args: NoParams) -> SavedLogins:
+        found = logins.for_site(origin_of(session().page.url))
+        return SavedLogins(
+            logins=[
+                SavedLogin(id=x.id, site=x.site, username=x.username, method=x.method)
+                for x in found
+            ]
+        )
+
+    @tool(
+        name="browser_sign_in",
+        description=(
+            "Fill in the sign-in form of the current page with one of the user's saved logins: "
+            "the username and password go into the two fields by their refs. It never presses "
+            "Enter: click the form's sign-in button next. You never see the password. The user "
+            "approves each use on a card. Needs the vault unlocked and the page on the login's "
+            "own site."
+        ),
+        requires_approval=True,
+        always_asks="it signs in with a saved password",
+        timeout_s=60,
+        untrusted_output=True,
+        summary=lambda a: plain_words(f"Sign in to {a.site} as {a.username}", 200),
+        activity=lambda a: f"Signing in to {a.site or 'the page'}",
+        prepare=prepare_sign_in,
+    )
+    async def browser_sign_in(args: SignInParams) -> PageView:
+        s = session()
+        async with s.lock:
+            await s.check_pin(args.password_ref, args.seen, lambda e: s.pin(e, form=False))
+            if args.username_ref is not None:
+                await s.check_pin(args.username_ref, args.seen_user, lambda e: s.pin(e, form=False))
+            try:
+                login, password = logins.reveal(args.login)
+            except LoginsError as exc:
+                raise refused(exc) from exc
+            on_site(s, login)
+            if args.username_ref is not None:
+                user = s.page.locator(f"aria-ref={args.username_ref}")
+                await _fill(s, user, login.username, "could not fill in the username", password)
+            on_site(s, login)
+            await _fill_saved_password(s, logins, args, login, password)
+            view = await s.view()
+            return view.model_copy(
+                update={
+                    "page": _hide_password(view.page, password),
+                    "title": _hide_password(view.title, password),
+                    "url": _hide_password(view.url, password),
+                    "notes": [_hide_password(note, password) for note in view.notes],
+                }
+            )
+
+    return [browser_logins, browser_sign_in]
+
+
+def _ask_control_step(session: Callable[[], Session]) -> Tool[Any, Any]:
+    """Ask the user, on a card, to take control of the browser for a step only they can do
+    (ADR 0111, question 4). The card grants nothing: the user starts control themselves, and the
+    step runs once they answer, with the page as it is after they hand back."""
+
+    async def prepare(args: AskControlParams) -> Prepared[AskControlParams]:
+        s = session()
+        s.require_open()
+        reason = plain_words(args.reason, 200)
+        # The site is read from the page, not the brain: the card says where control would be.
+        where = s.site if s.on_allowed_page() else "this page"
+        return Prepared(
+            args.model_copy(update={"reason": reason}),
+            summary=plain_words(f"Take control of the browser on {where}: {reason}", 260),
+            detail=(
+                "Press Take control on the browser view, do the step yourself, then hand back. "
+                "Enzo sees only when you had control, not what you saw or typed. Answer this "
+                "card after you hand back."
+            ),
+        )
+
+    @tool(
+        name=ASK_CONTROL,
+        description=(
+            "Ask the user to take control of the browser for a step only they can do: a check "
+            "that asks if they are a person, a sign-in on their phone, a code sent to them. The "
+            "user takes control and hands it back; you then get the page as it is. Never use it "
+            "for a password: see browser_ask_sign_in."
+        ),
+        requires_approval=True,
+        always_asks="the user does this step themselves",
+        timeout_s=60,
+        untrusted_output=True,
+        summary=lambda a: plain_words(f"Take control of the browser: {a.reason}", 260),
+        activity=lambda _a: "Waiting for you to hand the browser back",
+        prepare=prepare,
+    )
+    async def browser_ask_control(_args: AskControlParams) -> PageView:
+        s = session()  # refused while the user still has control
+        async with s.lock:
+            view = await s.view()
+        if not any(note.startswith("The user had control") for note in view.notes):
+            view.notes.append(
+                "The user answered the card but did not take control since the last look at the "
+                "page. Look at the page: the step may be done, or ask them again."
+            )
+        return view
+
+    return browser_ask_control
+
+
+def _ask_sign_in_step(session: Callable[[], Session], held: HeldSignIns) -> Tool[Any, Any]:
+    """Sign in once with details the user types on the card: no saved login is needed, and the
+    details are never kept, shown to the brain or put in the chat (gap 2)."""
+
+    async def prepare(args: AskSignInParams) -> Prepared[AskSignInParams]:
+        s = session()
+        password = await s.inspect(args.password_ref)  # refuses a page outside the task's sites
+        site = origin_of(s.page.url)
+        if site is None:
+            msg = "this page is not an http or https site, so Enzo does not sign in on it"
+            raise BrowserToolError(msg)
+        masked = await s.page.locator(f"aria-ref={args.password_ref}").evaluate(_MASKED_INPUT)
+        if password.field is None or not masked:
+            msg = f"{args.password_ref} is not a password field with its value hidden"
+            raise BrowserToolError(msg)
+        seen_user = None
+        if args.username_ref is not None:
+            user = await s.inspect(args.username_ref)
+            if user.field is None and not user.editable:
+                msg = f"{args.username_ref} is not a field that takes text"
+                raise BrowserToolError(msg)
+            seen_user = s.pin(user, form=False)
+        hint = plain_words(args.username_hint, 200) if args.username_hint else None
+        pinned = args.model_copy(
+            update={
+                "seen": s.pin(password, form=False),
+                "seen_user": seen_user,
+                "site": site,
+                "username_hint": hint,
+            }
+        )
+        return Prepared(
+            pinned,
+            summary=plain_words(f"Sign in to {site} with details you type once", 200),
+            detail=(
+                "You type the username and password on this card. Enzo fills them into this "
+                "page once and keeps neither. It does not press Enter or click sign in."
+            ),
+        )
+
+    @tool(
+        name=ASK_TOOL,
+        description=(
+            "When no saved login fits (see browser_logins), ask the user to type a username and "
+            "password for the current page on a card. Enzo fills the two fields by their refs "
+            "once and keeps neither; you never see them. It never presses Enter: click the "
+            "form's sign-in button next. Needs a hidden password field on the page."
+        ),
+        requires_approval=True,
+        always_asks="the user types a password for it",
+        timeout_s=60,
+        untrusted_output=True,
+        summary=lambda a: plain_words(f"Sign in to {a.site} with details you type once", 200),
+        activity=lambda a: f"Signing in to {a.site or 'the page'}",
+        prepare=prepare,
+    )
+    async def browser_ask_sign_in(args: AskSignInParams) -> PageView:
+        s = session()
+        chat = current_conversation()
+        key = held_key(str(chat), args.model_dump()) if chat is not None else None
+        typed = held.take(key) if key is not None else None
+        if typed is None:
+            msg = (
+                "the sign-in details were not received or were not kept (they last two "
+                "minutes and a restart drops them): ask the user again"
+            )
+            raise BrowserToolError(msg)
+        username, password = typed
+        async with s.lock:
+            await s.check_pin(args.password_ref, args.seen, lambda e: s.pin(e, form=False))
+            if args.username_ref is not None:
+                await s.check_pin(args.username_ref, args.seen_user, lambda e: s.pin(e, form=False))
+            if origin_of(s.page.url) != args.site:
+                msg = f"this page is no longer {args.site}, so the details were not filled"
+                raise BrowserToolError(msg)
+            if args.username_ref is not None and username:
+                user = s.page.locator(f"aria-ref={args.username_ref}")
+                await _fill(s, user, username, "could not fill in the username", password)
+            await _fill_typed_password(s, args, password)
+            view = await s.view()
+            return view.model_copy(
+                update={
+                    "page": _hide_typed(view.page, username, password),
+                    "title": _hide_typed(view.title, username, password),
+                    "url": _hide_typed(view.url, username, password),
+                    "notes": [_hide_typed(note, username, password) for note in view.notes],
+                }
+            )
+
+    return browser_ask_sign_in
+
+
+async def _fill_typed_password(s: Session, args: AskSignInParams, password: str) -> None:
+    """Fill the approved password field, checked again on the element itself just before."""
+    try:
+        locator = s.page.locator(f"aria-ref={args.password_ref}")
+        handle = await locator.element_handle(timeout=5000)
+        try:
+            target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
+            if (
+                target.field is None
+                or not await handle.evaluate(_MASKED_INPUT)
+                or origin_of(target.page_url) != args.site
+                or s.pin(target, form=False) != args.seen
+            ):
+                msg = "the password field changed since it was approved, so it was not filled"
+                raise BrowserToolError(msg)
+            try:
+                await s.act(
+                    lambda: handle.fill(password, timeout=5000), "could not fill in the password"
+                )
+            except BrowserToolError:
+                msg = "the password could not be filled safely; check the page and try again"
+                raise BrowserToolError(msg) from None
+        finally:
+            await handle.dispose()
+    except PlaywrightError:
+        msg = "the approved password field is no longer available, so it was not filled"
+        raise BrowserToolError(msg) from None
+
+
+def _hide_typed(value: str, username: str, password: str) -> str:
+    """The page with what the user typed on the card taken out: the brain never sees either.
+    A username shorter than four characters is left, since it would blank out ordinary words."""
+    value = _hide_password(value, password)
+    if len(username) >= 4:
+        value = value.replace(username, "(username)")
+    return value
+
+
+async def _fill_saved_password(
+    s: Session, logins: LoginVault, args: SignInParams, login: Login, password: str
+) -> None:
+    try:
+        locator = s.page.locator(f"aria-ref={args.password_ref}")
+        handle = await locator.element_handle(timeout=5000)
+        try:
+            target = Element.model_validate(await handle.evaluate(ELEMENT_JS))
+            if (
+                target.field is None
+                or not await handle.evaluate(_MASKED_INPUT)
+                or origin_of(target.page_url) != login.site
+                or s.pin(target, form=False) != args.seen
+            ):
+                msg = "the password field changed since it was approved, so it was not filled"
+                raise BrowserToolError(msg)
+            try:
+                current_login, current_password = logins.reveal(login.id)
+            except LoginsError as exc:
+                raise BrowserToolError(str(exc)) from exc
+            if current_login != login or current_password != password:
+                msg = "the saved login changed after approval, so it was not filled"
+                raise BrowserToolError(msg)
+            # The handle cannot retarget a field in a replacement document.
+            try:
+                await s.act(
+                    lambda: handle.fill(current_password, timeout=5000),
+                    "could not fill in the password",
+                )
+            except BrowserToolError:
+                msg = "the saved password could not be filled safely; check the page and try again"
+                raise BrowserToolError(msg) from None
+        finally:
+            await handle.dispose()
+    except PlaywrightError:
+        msg = "the approved password field is no longer available, so it was not filled"
+        raise BrowserToolError(msg) from None
+
+
+def _hide_password(value: str, password: str) -> str:
+    if not password:
+        return value
+    forms = {password, quote(password, safe=""), quote_plus(password)}
+    for form in sorted(forms, key=len, reverse=True):
+        value = value.replace(form, "(password)")
+    return value
+
+
+async def _fill(s: Session, locator: Locator, text: str, what: str, password: str) -> None:
+    """Fill a field; a failure never repeats the password back."""
+    try:
+        await s.act(lambda: locator.fill(text), what)
+    except BrowserToolError as exc:
+        raise BrowserToolError(str(exc).replace(password, "(password)")) from exc
+
+
 def _scrolling(args: ScrollParams) -> str:
     return f"Scrolling {args.direction}"
 
@@ -555,7 +1007,29 @@ def _leaves(element: Element, s: Session) -> str | None:
     href = element.href
     if not href or urlsplit(href).scheme not in ("http", "https") or allowed(href, s.sites):
         return None
+    _no_face_search(href)
     return site_or_error(href)
+
+
+def _no_face_search(*addresses: str) -> None:
+    """A hard boundary (ADR 0105): no approval opens or adds a face search engine."""
+    if any(is_face_search_site(a) for a in addresses):
+        raise BrowserToolError(FACE_REFUSAL)
+
+
+def _own_address(p: OpenParams) -> tuple[str, ...]:
+    """The part of an address the brain could have written itself: its path, query and fragment,
+    as a page's links name them (often without the site). A site's front page carries nothing,
+    so going there needs no card; one from another site asks anyway, as off-site."""
+    parts = urlsplit(p.url)
+    if parts.path in ("", "/") and not parts.query and not parts.fragment:
+        return ()
+    own = parts.path or "/"
+    if parts.query:
+        own += f"?{parts.query}"
+    if parts.fragment:
+        own += f"#{parts.fragment}"
+    return (own,)
 
 
 def _typed_words(element: Element, text: str) -> str:

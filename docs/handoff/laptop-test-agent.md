@@ -38,8 +38,8 @@ Enzo is a personal AI agent with a swappable model "brain". There are three runn
 | Piece | What it is | Start it with |
 | --- | --- | --- |
 | Gateway | Python server: conversations, routing, accounts | `cd server && uv run enzo-server` (port 8787) |
-| Terminal app | OpenTUI chat on Bun | `pnpm --filter @enzo/cli start` |
-| Web app | React chat in the browser | `pnpm --filter @enzo/web dev`, then open the URL Vite prints |
+| Terminal app | OpenTUI chat on Bun | `ENZO_API_TOKEN="$(cd server && uv run enzo token)" pnpm --filter @enzo/cli start` |
+| Web app | React chat in the browser | `scripts/dev.sh web`, then open the sign-in link it prints |
 
 **Works now:**
 
@@ -226,7 +226,7 @@ Once a release exists (`https://github.com/Atishay8192261/Enzo/releases`), test 
 a fresh account or after `uv tool uninstall enzo-agent`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 ```
 
 - Expect it to work with nothing pre-installed except curl. Note the time it took, and anything
@@ -281,8 +281,10 @@ git pull && scripts/dev.sh
   that is an issue to file.
 - Gateway log: `.dev/gateway.log` in the repo. It is your first evidence for any bug.
 - If you must run pieces by hand: `cd server && uv run enzo-server`, then
-  `pnpm --filter @enzo/cli start` or `pnpm --filter @enzo/web dev`. The terminal app uses
-  `ENZO_GATEWAY_URL` (default `http://127.0.0.1:8787`); the web app proxies `/api` to the same.
+  `ENZO_API_TOKEN="$(cd server && uv run enzo token)" pnpm --filter @enzo/cli start`. The gateway
+  refuses any program without its token (ADR 0097), so the web app is easiest from `scripts/dev.sh web`,
+  which prints a one-time sign-in link. The terminal app uses `ENZO_GATEWAY_URL` (default
+  `http://127.0.0.1:8787`); the web app proxies `/api` to the same.
 - Before testing a new version, also run both check commands in `CLAUDE.md`; a failure there is the
   first issue to file.
 
@@ -441,6 +443,10 @@ For each journey:
       must not bring memories up.
     - Change one in plain words ("actually I eat fish now"). Ask again: only the new value is
       used, and `/memory` shows the new one, not both.
+    - A stale note (§14, ADR 0020 #11): add "Prefers window seats on flights." to `~/Enzo/Memory.md` by hand and save;
+      a minute later add "Prefers aisle seats on flights now." and save again (two notes, neither replacing the
+      other). In a new chat, "which seat should I pick?": Enzo picks the aisle. The chat's stored message
+      (`GET /conversations/<id>/messages`) holds the window line ending "outranked by #N, about the same thing". Once Atishay says which holds, the other goes from `/memory`.
     - `/memory`: each memory under its kind, with "you said, <date>, in “<chat>”". `~/Enzo/Memory.md`
       shows the same. `/forget` asks first ("No, keep it" is first) and then it is gone from both.
     - Ask "what do you remember about me?" and "forget that I'm vegetarian": both work in chat.
@@ -825,6 +831,19 @@ check the colored diff at phone width.
   through the end (it comes within a minute of waking). File an issue for any notification at night other than a
   reminder, or a missing morning note.
 
+### Nudge controls (ADR 0095)
+
+- `/quiet days sat,sun` (or `/quiet weekends`; `/quiet days none` undoes it). Web: Settings → Quiet hours → Quiet days.
+  On a quiet day a watch report or task result makes no notification and no phone ping, all day; a reminder still
+  notifies. With a night window that runs into the weekend, one "While you were away" note comes when the weekend and
+  the window are both over (Monday morning), not on Saturday. Try it by making today a quiet day.
+- `/quiet feed-only watch` (undo with `/quiet notify watch`; kinds: brief, watch, email, helper, workflow, task). Web: one
+  toggle per kind under Feed only. A watch report then reaches its chat and the Feed but never notifies, at any hour, and
+  is not counted in the morning note. A reminder and "waiting for you" cards still notify. `/quiet` shows all of it;
+  `/quiet off` clears the window, days and kinds.
+- Not checked in tests: macOS notifications and a phone ping on a real weekend. File an issue for a notification on a
+  quiet day, or for a Feed-only kind that notified.
+
 ### Themes and typefaces (ADR 0067)
 
 - Web: **Look** in the top bar (◐ on a phone). Click every theme: the whole app changes (chat, panels, cards, the
@@ -917,3 +936,50 @@ check the colored diff at phone width.
 - `enzo ask "price of a Kindle Paperwhite?"` prints only the reply to stdout. If the reply carries the line, it goes
   to stderr. `--json` has it as `unchecked`.
 - File an issue if a price Enzo plainly just read gets flagged, or if a reply's normal numbers (counts, years) do.
+
+### Google's own confirmations (ADR 0026 #10)
+
+- In Google Cloud, open the Enzo OAuth client (Google Auth platform → Clients) and check that "Use this client for
+  an AI-powered agent" is ticked. Note whether it was ticked already. If it was not, record what `/check google` said
+  before you ticked it.
+- "Send an email to <your own address> with subject Enzo confirm test saying hello". Enzo's card comes first. If
+  Google wants its own confirmation, a second card follows, with "Gmail asks you to confirm this too. Gmail says:" and
+  Google's words. Approve both: the email arrives once. Decline the second card: nothing arrives.
+- Record which actions brought Google's question (send, reply, a calendar invite to someone else, reads) and paste
+  Google's exact words into the issue. File a `user-testing` issue if a send fails with "requires user confirmation".
+
+### Google Drive (ADR 0026 #11)
+
+- Enable "Google Drive API" and "Drive MCP" in the Enzo Google Cloud project, then `/login google` again: the consent
+  screen now lists Drive (see and download files; files made with this app). `/connections` shows "Google Drive (read,
+  save new files)" and `/check google` ends with "Google Drive works."
+- "What is my most recent Drive file about?": a short summary with its title and link, no tool names.
+- "Save a Drive file called Enzo test with the text hello": the card shows the title, "In My Drive: only you can open
+  it. Nothing is shared." and the text. Decline: nothing appears in Drive. Approve: the file appears once.
+- Ask to save it in a folder shared with someone: the card names the folder and says anyone who can open it can open
+  the file. File an issue if Google's own confirmation card appears for a Drive read.
+
+### Google Maps, never kept (ADR 0080, `docs/connectors/maps.md`)
+
+- In a Google Cloud project with billing on, enable "Maps Experience agent tools" and make an API key restricted to it.
+  `/login maps` with the key: it is checked first. Try a wrong key once and record the words.
+- "Find a quiet café near <a real place> open now": a reply with places, then "Sources: Google Maps" and each place's
+  title and link right under it (terminal) or a "Google Maps: …" line with links (web). The links open Google Maps.
+- "How long to walk from <A> to <B>?": record whether the reply warns that walking routes are in beta.
+- Close and reopen the chat: the reply and its sources are still there. Then ask "what were its hours again?": Enzo
+  looks it up again (a new Maps step) instead of remembering.
+- `enzo ask "weather in Lisbon tomorrow"`: the reply on stdout, then a `Google Maps: …` line on stderr.
+- Check nothing was kept: right after a Maps reply, run `enzo trace last --full`. Each Maps step's result must start
+  with `[not kept] Google Maps results are used only for the reply …` and hold only titles and links, never hours,
+  addresses or ratings. File a `user-testing` issue if Google's result text is there.
+- Signed in with ChatGPT (and again with an OpenAI key), ask a Maps question: the reply must come back. Enzo sends
+  `prompt_cache_options` with `mode: "explicit"` on those requests (ADR 0080 #9); a 400 naming that field means the
+  route refuses it: file a `user-testing` issue with the words.
+- Points you type are yours (#172): "I'm at 37.3349, -122.0090. What's the weather here?" must show a card naming
+  "where you live" with the point before anything reaches Google; "weather at Apple Park" must not ask.
+- Persona (ADR 0081): `/persona` lists the five characters with the one in use marked. `/persona aide`, then ask
+  anything: the reply is calm and tidy; `/persona playful` makes the next one wittier. `/persona name Jarvis`: the
+  header reads `JARVIS`, each reply's lead `◆ jarvis`, and "what are you?" says Jarvis, running on Enzo, built by
+  Atishay Jain. "Enzo is using your computer" signs keep the name Enzo. In the web app, Look → Persona does the same,
+  and the face in the top bar turns to "waiting for you" while a card is open. File a `user-testing` issue if a
+  persona ever skips an approval card.

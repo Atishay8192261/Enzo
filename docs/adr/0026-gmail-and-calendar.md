@@ -81,6 +81,55 @@
    It names what failed and never says "works" for what it could not check.
 9. **§12.5:** the prompt says to share only what the receiver needs and never to pass on other
    emails, events or memories unasked.
+10. **Google's own confirmations (added 2026-12-15).** Google's Workspace MCP servers (docs
+    updated 2026-12-11) now ask the user to confirm sensitive actions themselves, with MCP
+    2026-07-28 stateless form elicitation: the call returns `resultType: "input_required"` with
+    one form question (`approval_choice`: ALLOW_ONCE, DENY_ONCE and "always" choices) and a
+    `requestState`; the client calls again with the same arguments plus `inputResponses` and that
+    state. A client that does not declare form elicitation gets JSON-RPC -32021 ("requires user
+    confirmation, which this client does not support") and the action fails. Checked live from
+    the cloud container: plain `initialize` still works, the SDK's `2026-07-28` mode lists Gmail's
+    tools, and it stamps `_meta` and the `Mcp-Method` header that the new requests need.
+    - Enzo connects in `2026-07-28` mode and declares form elicitation. The SDK's callback is
+      never used: `McpServer.confirms` makes `McpConnector` take the question back as a result.
+    - A question ends the step as **not run** (`ToolNotRunError`, not a failure, so the repeat
+      guard of ADR 0004 #6 lets it run again) and is kept for that exact call (name + arguments).
+      The step tells the model to call the same tool again with the same arguments.
+    - On that second call the gate's `prepare` finds the question and asks with "Gmail asks you
+      to confirm this too. Gmail says: …" (Google's words, made printable) above Enzo's own
+      detail, so a terminal card that cuts a long email short never cuts Google's question. Only
+      a yes to that card answers Google, with ALLOW_ONCE, once, for that call: the loop marks the
+      steps whose card the user approved (`approved_var`), and nothing else answers. The question is
+      never answered unseen, never for other arguments, and no "always" choice is ever sent:
+      the card offers no "for this session" either (`AlwaysAsks`), since Google asks every time.
+    - A no sends nothing to Google (the question expires there after 7 days).
+    - Background callers (daily brief, watches) cannot show a card: they get "asks you to
+      confirm this first, in a chat with Enzo", and `/check google` counts a question as working.
+      A background read of the same thing while a card shows Google's question is not the
+      user's yes: it never answers Google.
+    - Known costs: a write Google confirms shows two cards (Enzo's, then Enzo's with Google's
+      words); a read Google confirms inside a card's `prepare` (a reply's lookup) fails the gate
+      with that sentence. The OAuth client must have "Use this client for an AI-powered agent"
+      ticked, or Google rejects the token. Unverified with a real account until the laptop test.
+11. **Google Drive (added 2026-12-15; spec §2.3 and §8 name Drive with Gmail and Calendar).**
+    Google's Drive MCP server (`drivemcp.googleapis.com/mcp/v1`, tools and per-tool scopes read
+    from the cloud container) through the same sign-in and the same `McpConnector`.
+    - **Scopes:** `drive.readonly` with either access (find and read), and `drive.file` with full
+      access only (make new files; change only files Enzo made). `drive` (every file, every
+      change) is never asked for.
+    - **Allowlist:** `search_files`, `list_recent_files`, `get_file_metadata`,
+      `read_file_content` (reads, fenced as outside text), and `create_file`. Sharing, trashing,
+      changing or copying a file, comments and binary downloads are not offered: a new file is
+      the one write a card shows whole.
+    - **create_file** keeps only `title`, `textContent`, `contentMimeType`, `parentId` and
+      `disableConversionToGoogleType` (strict schema): encoded content, app properties and
+      preset ids could carry what the card does not show. The card shows the title, type, whole
+      text and where it goes. In a folder, Enzo reads the folder's name first (a folder it cannot
+      read means no card and nothing saved) and says anyone who can open the folder can open the
+      file; then the title and text go through the privacy check (`Ready(sends=…)`). In My Drive
+      the file reaches no one, so nothing is checked, like a draft.
+    - People signed in before this keep their grant and see no Drive tools until they sign in
+      again; `/connections` says what is allowed.
 
 ## Decision for Atishay: whose OAuth client
 
@@ -104,8 +153,8 @@ Gemini extension, is ruled out: it is an Enzo-run server.)
 
 - Gmail and Calendar are configuration plus card wording, like GitHub.
 - Unverified until the laptop test: that Google lists the send tools to a user's own client; that
-  the Gmail/Calendar **MCP** APIs must be enabled in the project (and whether the client must be
-  marked "agentic"); that `reply` works with `gmail.send` plus `gmail.messages.readonly`.
+  the Gmail/Calendar **MCP** APIs must be enabled in the project (Google now documents that the
+  client must be marked "Use this client for an AI-powered agent", decision 10); that `reply` works with `gmail.send` plus `gmail.messages.readonly`.
   If sending is not offered, drafts still work and the fallback is two hand-built REST tools
   (ADR 0012 decision 7).
 - Recipients come from the email's sender, not its Reply-To header (the MCP server does not

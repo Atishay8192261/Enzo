@@ -7,7 +7,8 @@ name: Release
 #      against the hashes Enzo pins (ADR 0048);
 #   3. the Python package `enzo-agent` is built with the web app inside and the SHA-256 of every
 #      terminal-app and pgvector build pinned in it, then installed and checked on Linux and macOS;
-#   4. a GitHub release gets the terminal-app and pgvector builds, the model and install.sh;
+#   4. a GitHub release gets the terminal-app and pgvector builds, the model, install.sh (stamped
+#      with this version) and the dependency versions this release was tested with;
 #   5. the package is published to PyPI by trusted publishing (no API token).
 # On pull requests that touch the release, steps 1-3 run as a rehearsal: nothing is published.
 
@@ -309,8 +310,12 @@ jobs:
         with:
           name: model
           path: mirror/v${{ needs.version.outputs.version }}
-      - name: Install with install.sh, as a user would (from the built wheel)
-        run: ENZO_PACKAGE="$(ls "$PWD"/dist/python/enzo_agent-*.whl)" sh install.sh
+      - name: Install with install.sh, as a user would (the built wheel, the tested dependency versions)
+        run: |
+          (cd server && uv export --frozen --no-dev --no-hashes --no-emit-project --no-header \
+            --format requirements.txt) > "$RUNNER_TEMP/enzo-constraints.txt"
+          ENZO_PACKAGE="$(ls "$PWD"/dist/python/enzo_agent-*.whl)" \
+            ENZO_CONSTRAINTS="$RUNNER_TEMP/enzo-constraints.txt" sh install.sh
       - name: A throwaway vault key for this rehearsal (the same for every start below)
         run: |
           key=$("$(uv tool dir --bin)/enzo-server" --new-vault-key)
@@ -391,13 +396,21 @@ jobs:
         with:
           name: model
           path: dist/model
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: The install script for this release, and the dependency versions it was tested with
+        run: |
+          mkdir -p dist/install
+          sed "s/^RELEASE=\"\"\$/RELEASE=\"$VERSION\"/" install.sh > dist/install/install.sh
+          grep -qx "RELEASE=\"$VERSION\"" dist/install/install.sh
+          (cd server && uv export --frozen --no-dev --no-hashes --no-emit-project --no-header \
+            --format requirements.txt) > dist/install/enzo-constraints.txt
       - name: Create the release
         run: |
           cat > notes.md <<EOF
           Install or update:
 
           \`\`\`bash
-          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh
           \`\`\`
 
           Or with uv: \`uv tool install enzo-agent\`. Then run \`enzo\`.
@@ -406,7 +419,11 @@ jobs:
           fetched by \`enzo\` on first run and checked against the SHA-256 pinned in the
           enzo-agent ${VERSION} package.
           EOF
-          gh release create "v$VERSION" dist/tui/* dist/pgvector/* dist/model/* install.sh \
+          # What is new, written in the release PR (docs/releases/<version>.md), when there is one.
+          if [ -f "docs/releases/${VERSION}.md" ]; then
+            { echo; cat "docs/releases/${VERSION}.md"; } >> notes.md
+          fi
+          gh release create "v$VERSION" dist/tui/* dist/pgvector/* dist/model/* dist/install/* \
             --repo "$GITHUB_REPOSITORY" --title "Enzo $VERSION" --notes-file notes.md --verify-tag
 
   pypi:

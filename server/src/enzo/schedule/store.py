@@ -32,7 +32,9 @@ LATE_AFTER = timedelta(minutes=2)
 #: A task whose runs failed this many times in a row is stopped, not left to fail on.
 MAX_FAILURES = 3
 
-type Kind = Literal["reminder", "task", "brief"]
+type Kind = Literal["reminder", "task", "brief", "panel"]
+#: The kinds that report to a chat: a panel refresh reports to no one.
+type NoticeKind = Literal["reminder", "task", "brief"]
 type Outcome = Literal["reported", "quiet", "finished", "needs_approval", "failed"]
 
 
@@ -102,7 +104,7 @@ class Delivery:
 class Notice:
     """A reminder or a task report, as a chat's timeline shows it."""
 
-    kind: Kind
+    kind: NoticeKind
     job_id: int
     #: A task: what it does (the report's subject).
     task: str | None
@@ -270,6 +272,30 @@ class Schedule:
         log.info("brief.set", extra={"brief": made.id, "repeat": repeat})
         return made, replaced
 
+    async def set_panel(
+        self,
+        prompt: str,
+        *,
+        at: datetime,
+        timezone: str,
+        repeat: Literal["hourly", "daily", "weekdays", "weekly"],
+        now: datetime | None = None,
+    ) -> Job:
+        """Set the job that refreshes a panel (ADR 0101): it runs until the panel is removed,
+        and is kept out of the user's list of what is scheduled."""
+        local, first = _first(at, timezone, repeat, 1, None, now or datetime.now(UTC))
+        made = await self._add(
+            kind="panel",
+            text=prompt,
+            timezone=timezone,
+            first_at=local,
+            repeat=repeat,
+            every=1,
+            next_run_at=first,
+        )
+        log.info("panel.scheduled", extra={"job": made.id, "repeat": repeat})
+        return made
+
     async def _add(self, *, people: Sequence[int] = (), **fields: object) -> Job:
         async with self._sessions.begin() as session:
             goal = fields.get("goal_id")
@@ -301,8 +327,28 @@ class Schedule:
         async with self._sessions() as session:
             rows = await session.scalars(
                 select(JobRow)
-                .where(JobRow.status == "active")
+                .where(JobRow.status == "active", JobRow.kind != "panel")
                 .order_by(JobRow.next_run_at, JobRow.id)
+            )
+            return [_job(r) for r in rows]
+
+    async def listed(self) -> list[Job]:
+        """What the user can see and change: still to come, or paused (ADR 0108), soonest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(JobRow)
+                .where(JobRow.status.in_(("active", "paused")), JobRow.kind != "panel")
+                .order_by(JobRow.next_run_at, JobRow.id)
+            )
+            return [_job(r) for r in rows]
+
+    async def running(self) -> list[Job]:
+        """Tasks with a run going now, oldest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(JobRow)
+                .where(JobRow.kind == "task", JobRow.running_since.is_not(None))
+                .order_by(JobRow.running_since, JobRow.id)
             )
             return [_job(r) for r in rows]
 
@@ -328,7 +374,7 @@ class Schedule:
         """Stop a reminder or task; a task run already going finishes, and none starts again."""
         async with self._sessions.begin() as session:
             row = await session.get(JobRow, job_id, with_for_update=True)
-            if row is None or row.status != "active":
+            if row is None or row.status not in ("active", "paused"):
                 msg = f"There is no reminder or task {job_id} still to come."
                 raise ScheduleRefusedError(msg)
             row.status = "cancelled"
@@ -336,6 +382,47 @@ class Schedule:
             gone = _job(row)
         log.info(f"{gone.kind}.cancelled", extra={gone.kind: job_id})
         return gone
+
+    async def pause(self, job_id: int) -> Job:
+        """Hold a reminder or task (ADR 0108): it keeps its schedule and runs nothing until it is
+        resumed. A task run already going finishes."""
+        async with self._sessions.begin() as session:
+            row = await session.get(JobRow, job_id, with_for_update=True)
+            if row is None or row.kind == "panel" or row.status != "active":
+                msg = f"There is no reminder or task {job_id} running on its schedule to pause."
+                raise ScheduleRefusedError(msg)
+            row.status = "paused"
+            held = _job(row)
+        log.info(f"{held.kind}.paused", extra={held.kind: job_id})
+        return held
+
+    async def resume(self, job_id: int, now: datetime | None = None) -> Job:
+        """Put a paused one back on its schedule. A repeat skips the times that went by while it
+        was paused (none of them is counted as a run) and comes next at its next time, or ends if
+        that is past its last day; a one-time reminder whose time went by comes right away."""
+        now = now or datetime.now(UTC)
+        async with self._sessions.begin() as session:
+            row = await session.get(JobRow, job_id, with_for_update=True)
+            if row is None or row.status != "paused":
+                msg = f"There is no paused reminder or task {job_id}."
+                raise ScheduleRefusedError(msg)
+            row.status = "active"
+            due = row.next_run_at
+            if due is not None and due < now and row.repeat != "once":
+                first = row.first_at.astimezone(zone(row.timezone))
+                nxt = next_after(first, row.repeat, row.every, now)  # type: ignore[arg-type]
+                past_end = (
+                    nxt is not None
+                    and row.ends_on is not None
+                    and nxt.astimezone(zone(row.timezone)).date() > row.ends_on
+                )
+                if nxt is None or past_end:
+                    row.status, row.next_run_at = "done", None
+                else:
+                    row.next_run_at = nxt
+            back = _job(row)
+        log.info(f"{back.kind}.resumed", extra={back.kind: job_id, "status": back.status})
+        return back
 
     async def set_chat(self, job_id: int, chat_id: uuid.UUID) -> None:
         """A task's runs happen in this chat from now on."""
@@ -397,9 +484,9 @@ class Schedule:
         return out
 
     async def claim_tasks(
-        self, now: datetime | None = None, *, kind: Literal["task", "brief"] = "task"
+        self, now: datetime | None = None, *, kind: Literal["task", "brief", "panel"] = "task"
     ) -> list[TaskStart]:
-        """Start every task (or brief) that is due and not still running its last run."""
+        """Start every task (brief or panel refresh) that is due and not running its last run."""
         now = now or datetime.now(UTC)
         out: list[TaskStart] = []
         async with self._sessions.begin() as session:
@@ -509,7 +596,11 @@ class Schedule:
             select(JobRunRow, JobRow)
             .join(JobRow, JobRow.id == JobRunRow.job_id)
             .join(Conversation, Conversation.id == JobRunRow.conversation_id)
-            .where(JobRunRow.outcome != "quiet", Conversation.archived_at.is_(None))
+            .where(
+                JobRunRow.outcome != "quiet",
+                JobRow.kind != "panel",
+                Conversation.archived_at.is_(None),
+            )
             .order_by(JobRunRow.delivered_at.desc(), JobRunRow.id.desc())
             .limit(limit)
         )

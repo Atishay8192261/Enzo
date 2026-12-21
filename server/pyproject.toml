@@ -1,6 +1,6 @@
 [project]
 name = "enzo-agent"
-version = "0.2.2"
+version = "0.4.0"
 description = "Enzo: a private, local-first personal AI agent that runs on your own model accounts"
 readme = "README.md"
 license = "Apache-2.0"
@@ -27,6 +27,10 @@ dependencies = [
     "cssselect>=1.6.0",
     "fastapi>=0.163.1",
     "fpdf2>=2.9.0",
+    # Enzo's own HTTP client (it came only through anthropic and openai before); httpcore2 for
+    # the pinned connects of outside pages (enzo.tools.pinned).
+    "httpcore2>=2.16.2",
+    "httpx2>=2.16.2",
     "jeepney>=0.9.0 ; sys_platform == 'linux'",
     "jsonschema>=4.26.0",
     "keyring>=25.7.0",
@@ -59,7 +63,8 @@ dependencies = [
     "python-pptx>=1.0.2",
     "python-xlib>=0.33 ; sys_platform == 'linux'",
     "sqlalchemy[asyncio]>=2.1.9",
-    "tokenizers>=0.23.3",
+    # The local search model uses the 0.x truncation, padding and batch encoding API.
+    "tokenizers>=0.23.3,<1",
     "trafilatura>=2.3.1",
     "uvicorn[standard]>=0.54.0",
 ]

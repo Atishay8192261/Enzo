@@ -9,19 +9,25 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 from alembic import command
 
+from enzo.agent.service import ConversationService
 from enzo.brain import (
     Message,
     ProviderConnectionError,
+    RateLimitError,
     StreamDone,
     TextDelta,
     ToolCall,
     ToolChoice,
     ToolSpec,
 )
+from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import StreamEvent
+from enzo.brain.provider import BrainProvider
+from enzo.brain.router import Router
 from enzo.gateway.usage import per_turn, usage_of
 from enzo.store.repository import Store
+from tests.agent import tools as t
 from tests.gateway.test_api import client, events, new_conversation, service
 from tests.pg import alembic_config, create_database, drop_database
 
@@ -44,6 +50,8 @@ class Call:
     cost_usd: float | None = 0.01
     billing: str = "usage"
     api_cost_usd: float | None = None
+    brain: str = "main"
+    fallback_from: str | None = None
 
 
 def test_usage_adds_up_and_never_invents_a_price() -> None:
@@ -271,3 +279,87 @@ def test_chats_tainted_before_the_fix_are_repaired() -> None:
         ]
     finally:
         drop_database(name)
+
+
+def test_a_reply_answered_by_the_fallback_says_which_failed_and_why() -> None:
+    """Spec §1.3.4 rule 4: never silently pass the fallback off as the original."""
+    calls = [
+        Call(at(0), model="m-main", brain="main", outcome="rate_limit"),
+        Call(at(1), model="m-backup", brain="backup", fallback_from="main"),
+    ]
+    got = usage_of(calls).fallback
+    assert got is not None
+    assert (got.answered, got.failed, got.reason) == ("m-backup", "m-main", "rate_limit")
+    assert usage_of([Call(at(0), model="m-main")]).fallback is None  # no fallback: nothing
+    # both failed: nobody answered, so nothing to say about who did
+    both = [*calls[:1], Call(at(1), brain="backup", fallback_from="main", outcome="timeout")]
+    assert usage_of(both).fallback is None
+
+
+def test_a_fallback_that_only_asked_for_a_tool_is_not_shown_as_the_reply() -> None:
+    """The primary failed once, the fallback asked for a tool, then the primary wrote the reply."""
+    calls = [
+        Call(at(0), model="m-main", brain="main", outcome="rate_limit"),
+        Call(at(1), model="m-backup", brain="backup", fallback_from="main"),
+        Call(at(2), model="m-main", brain="main"),
+    ]
+    assert usage_of(calls).fallback is None
+    # the fallback wrote the last step as well: it is shown
+    got = usage_of([*calls, Call(at(3), model="m-backup", brain="backup", fallback_from="main")])
+    assert got.fallback is not None
+    assert got.fallback.answered == "m-backup"
+
+
+def fallback_service(
+    store: Store, main: ScriptedBrain, backup: ScriptedBrain
+) -> ConversationService:
+    """Two providers, one balanced brain each: ``a-mid`` is the primary, ``o-mid`` its fallback."""
+
+    def brain(provider: str, model: str) -> dict[str, str]:
+        api = "anthropic" if provider == "anthropic" else "openai-responses"
+        return {
+            "api": api,
+            "provider": provider,
+            "model": model,
+            "api_key_env": "K",
+            "tier": "balanced",
+        }
+
+    cfg = BrainsConfig.model_validate(
+        {"brains": {"a-mid": brain("anthropic", "a-mid"), "o-mid": brain("openai", "o-mid")}}
+    )
+    brains: dict[str, BrainProvider] = {"a-mid": main, "o-mid": backup}
+    router = Router(cfg, build=lambda c: brains[c.model], available=lambda _c: True)
+    return ConversationService(store, router, t.registry())
+
+
+async def test_a_reply_from_the_fallback_brain_says_so_live_and_when_reopened(
+    store: Store,
+) -> None:
+    main = ScriptedBrain([RateLimitError("slow down", provider="anthropic", model="a-mid")])
+    backup = ScriptedBrain([Message.assistant("from the backup")], model="o-mid-served")
+    async with client(fallback_service(store, main, backup)) as c:
+        cid = await new_conversation(c)
+        await c.put(f"/conversations/{cid}/brain", json={"brain": "a-mid"})
+        done = events((await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})).text)[
+            -1
+        ][1]
+        want = {"answered": "o-mid-served", "failed": "a-mid", "reason": "rate_limit"}
+        assert done["text"] == "from the backup"
+        assert done["usage"]["fallback"] == want
+        # stored with the chat: the same line when it is opened again
+        turns = (await c.get(f"/conversations/{cid}/usage")).json()["turns"]
+        assert turns[0]["fallback"] == want
+
+
+async def test_a_reply_from_the_primary_carries_no_fallback(store: Store) -> None:
+    main = ScriptedBrain([Message.assistant("fine")])
+    async with client(fallback_service(store, main, ScriptedBrain([]))) as c:
+        cid = await new_conversation(c)
+        await c.put(f"/conversations/{cid}/brain", json={"brain": "a-mid"})
+        done = events((await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})).text)[
+            -1
+        ][1]
+        assert done["usage"]["fallback"] is None
+        turns = (await c.get(f"/conversations/{cid}/usage")).json()["turns"]
+        assert turns[0]["fallback"] is None

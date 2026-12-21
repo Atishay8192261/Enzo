@@ -11,8 +11,17 @@ import dataclasses
 import functools
 import json
 import logging
+import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -20,9 +29,10 @@ from typing import Any, Literal, Protocol, cast, get_type_hints
 import jsonschema
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.brain.models import ImagePart, ToolCall, ToolResult, ToolSpec
+from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
-from enzo.tools.fence import fence
+from enzo.context import approved_var
+from enzo.tools.fence import fence, holds_fenced
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +60,11 @@ type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
 
 class ToolStoppedError(Exception):
     """The user stopped the step while it ran (Esc closed the browser under it): not a failure."""
+
+
+class ToolNotRunError(Exception):
+    """The step did nothing and says why (a service wants the user's own yes first): not a
+    failure, so the same call may run again once that is done (ADR 0026 #10)."""
 
 
 class ToolError(BaseModel):
@@ -114,6 +129,23 @@ class AlwaysAsks:
 
 #: The reason a card gives when a tool says nothing more specific.
 ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
+#: Why a card asks in a chat that read outside content (ADR 0096, ADR 0104).
+AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
+#: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
+_POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
+#: What outside content a chat read (``ToolRegistry.read_outside_content``).
+type Outside = Literal["local", "remote"] | None
+#: Why opening an address asks after outside content (ADR 0104): it may carry data out.
+NEW_ADDRESS = "Enzo wrote this address itself after reading outside content"
+#: Why typing into a page asks after outside content: the page reads it as it is typed.
+NEW_TEXT = "Enzo wrote this text itself after reading outside content"
+#: After outside content, every this-many steps that act on a page or app (``acts``) in one turn
+#: ask once: a page could have Enzo spell data out one tiny step at a time, each step written on
+#: the page (a link per letter, a letter typed at a time). A yes covers the next batch.
+STEP_CAP = 20
+#: Typed text shorter than this runs without a card only as a whole word of the user's own
+#: message (or the memory sent with it): any letter is somewhere in a page.
+SHORT_TEXT = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +221,33 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: Which installation of a connector this tool calls: an approval names it, so a decision
     #: never carries over to a server put in its place (ADR 0062). None: not a connector.
     pin: str | None = None
+    #: The service whose results may never be kept, e.g. "Google Maps" (ADR 0080): its result
+    #: answers the turn from memory, and only a stub naming its sources is saved.
+    unstored: str | None = None
+    #: A write that asks every time in a turn where an ``untrusted_output`` tool returned a result
+    #: (ADR 0096): text in a page or file may have talked the brain into it. Never has a session
+    #: rule. Its ``summary`` names exactly what it saves.
+    asks_after_outside_content: bool = False
+    #: The web address a call opens, or the addresses it has loaded (a page's pictures) (ADR
+    #: 0104). After outside content, an address that is not in the chat already (the user's
+    #: words, a result) asks first: text in a page could have Enzo put the user's data into an
+    #: address on the page writer's site.
+    address: Callable[[P], str | Sequence[str]] | None = None
+    #: Its ``untrusted_output`` comes from the user's own machine (a command they run, a file
+    #: in their folder or project), not from the web, mail or an app (ADR 0104). It marks only
+    #: the turn it answered in, and does not end session approvals: in a coding chat nearly
+    #: every step reads such output.
+    local_output: bool = False
+    #: Asks every time after content from the web, mail or an app was read anywhere in the
+    #: chat (ADR 0104), even turns ago; local output does not count. Never has a session rule.
+    asks_after_remote_content: bool = False
+    #: The text a call types into a page, which the page can read as it is typed. After outside
+    #: content, text that is not in the chat already (the user's words, a result) asks first:
+    #: a page could have Enzo type what it knows, in coded form, into a field on its own site.
+    typed: Callable[[P], str] | None = None
+    #: A step that acts on a page or app (open, click, type, press). After outside content,
+    #: every ``STEP_CAP``-th such step in a turn asks once (ADR 0104, decision 10).
+    acts: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -216,6 +275,12 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     reports_made: bool = False,
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
+    asks_after_outside_content: bool = False,
+    address: Callable[[P], str | Sequence[str]] | None = None,
+    local_output: bool = False,
+    asks_after_remote_content: bool = False,
+    typed: Callable[[P], str] | None = None,
+    acts: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -243,6 +308,12 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             reports_made=reports_made,
             session=session,
             always_asks=always_asks,
+            asks_after_outside_content=asks_after_outside_content,
+            address=address,
+            local_output=local_output,
+            asks_after_remote_content=asks_after_remote_content,
+            typed=typed,
+            acts=acts,
         )
 
     return wrap
@@ -262,6 +333,9 @@ class ToolOutcome:
     latency_ms: float
     #: When the call started, so the ledger keeps the real order and timing of steps (#43).
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    #: The step in plain words as the chat showed it live: kept, so a reopened chat still says it
+    #: after the tool is gone (a connector removed).
+    label: str | None = None
 
 
 class Retainer(Protocol):
@@ -274,20 +348,39 @@ class Retainer(Protocol):
         ``whole``: a part shown in full before ``content`` and stored with it."""
         ...
 
+    def text(self, stored: str) -> str:
+        """A shortened result's whole text, by the id its pointer names."""
+        ...
+
 
 class ToolRegistry:
     def __init__(
-        self, tools: Iterable[Tool[Any, Any]] = (), *, retain: Retainer | None = None
+        self,
+        tools: Iterable[Tool[Any, Any]] = (),
+        *,
+        retain: Retainer | None = None,
+        keep: Callable[[Tool[Any, Any]], bool] | None = None,
     ) -> None:
         self._tools: dict[str, Tool[Any, Any]] = {}
+        #: Which tools this registry may ever hold (the hosted demo's, ADR 0103). A tool it
+        #: refuses is dropped wherever it is registered, so a toolbox added later cannot slip in.
+        self._keep = keep
         #: Tools a focused view does not offer, and the toolbox that holds each (ADR 0040).
         self._hidden: dict[str, str | None] = {}
         #: Long results are stored whole and shortened in the context (ADR 0024).
         self.retain = retain
+        #: Tool name → service, of every tool ever held whose results are never kept (ADR 0080):
+        #: a connector removed while its call runs still has that result left out.
+        self._unstored: dict[str, str] = {}
+        #: Connectors whose account is saved but cannot be used now, and why (issue #233). Every
+        #: view shares it, so loading such a toolbox says why instead of "no toolbox called".
+        self.unusable: dict[str, str] = {}
         for t in tools:
             self.register(t)
 
     def register(self, t: Tool[Any, Any]) -> None:
+        if self._keep is not None and not self._keep(t):
+            return
         if t.name in self._tools:
             msg = f"tool {t.name!r} is already registered"
             raise ValueError(msg)
@@ -295,10 +388,21 @@ class ToolRegistry:
         if t.schema is not None:
             jsonschema.validators.validator_for(t.schema).check_schema(t.schema)
         self._tools[t.name] = t
+        self._note(t)
 
     def replace_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
         """Swap a group's tools at once (a connector connected, reconnected or disconnected)."""
         self._tools = self._staged(group, tools)
+        for t in self._tools.values():
+            self._note(t)
+
+    def unstored(self) -> Mapping[str, str]:
+        """Every tool this registry ever held whose results are never kept, and its service."""
+        return self._unstored
+
+    def _note(self, t: Tool[Any, Any]) -> None:
+        if t.unstored:
+            self._unstored[t.name] = t.unstored
 
     def check_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
         """Raise ``ValueError`` if ``replace_group`` would (a clash, a repeated name, a bad
@@ -312,7 +416,7 @@ class ToolRegistry:
         if clash:
             msg = f"{group} tools clash with existing tools: {', '.join(clash)}"
             raise ValueError(msg)
-        staged = ToolRegistry(kept.values())
+        staged = ToolRegistry(kept.values(), keep=self._keep)
         for t in incoming:
             staged.register(t)
         return staged._tools
@@ -320,6 +424,8 @@ class ToolRegistry:
     def swap(self, t: Tool[Any, Any]) -> None:
         """Put ``t`` in place of the tool with its name (the user's playbooks changed, ADR 0050),
         in the same place and toolbox; or add it."""
+        if self._keep is not None and not self._keep(t):
+            return
         old = self._tools.get(t.name)
         t.spec()
         if old is not None:
@@ -328,6 +434,100 @@ class ToolRegistry:
 
     def get(self, name: str) -> Tool[Any, Any] | None:
         return self._tools.get(name)
+
+    def read_outside_content(self, messages: Sequence[Message]) -> Outside:
+        """What outside content this chat read (ADR 0096, ADR 0104). ``remote``: a tool whose
+        ``untrusted_output`` comes from the web, mail or an app answered anywhere in the chat,
+        or fenced text is in a message or a result (an emailed task's thread, a watch's
+        readings, a helper's report). It stays for the whole chat: text read earlier can steer
+        the brain after the user's next message too. ``local``: only a ``local_output`` tool
+        (a command, a file of theirs) answered, after the user's last message. A helper's or a
+        workflow step's own chat counts the same way."""
+        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        local = False
+        for i, message in enumerate(messages):
+            for part in message.parts:
+                if isinstance(part, TextPart) and message.role == "user":
+                    if holds_fenced(part.text):
+                        return "remote"
+                elif isinstance(part, ToolResult) and part.is_error:
+                    if holds_fenced(part.content):  # a failure in the outside's own words
+                        return "remote"
+                elif isinstance(part, ToolResult):
+                    t = self._tools.get(part.name)
+                    if t is not None and t.untrusted_output and t.local_output:
+                        local = local or i >= start  # its own fence marks it, nothing more
+                    elif (t is not None and t.untrusted_output) or holds_fenced(part.content):
+                        return "remote"
+        return "local" if local else None
+
+    def new_address(self, address: str, messages: Sequence[Message]) -> bool:
+        """``address`` is not written in the chat: not in the user's words nor in a result (a
+        search's, a page's links; a shortened result counts whole). Enzo made it up (ADR
+        0104)."""
+        whole = address.split("#", 1)[0]
+        bare = whole.rstrip("/")
+        for text in self._written(messages):
+            if whole in text or (len(bare) > 8 and bare in text):
+                return False
+        return True
+
+    def new_text(self, text: str, messages: Sequence[Message]) -> bool:
+        """``text`` is not written in the chat (the user's words, a result), ignoring case and
+        spacing: Enzo composed it. Empty text is never new. Text shorter than ``SHORT_TEXT``
+        counts only as a whole word of the user's own message: a page holds every letter."""
+        wanted = " ".join(text.split()).casefold()
+        if not wanted:
+            return False
+        if len(wanted) < SHORT_TEXT:
+            word = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
+            said = (
+                " ".join(p.text.split()).casefold()
+                for m in messages
+                if m.role == "user"
+                for p in m.parts
+                if isinstance(p, TextPart)
+            )
+            return not any(word.search(t) for t in said)
+        return not any(wanted in " ".join(t.split()).casefold() for t in self._written(messages))
+
+    def steps_taken(self, call: ToolCall, messages: Sequence[Message]) -> int:
+        """How many steps that act on a page or app (``acts``) ran in this turn before ``call``:
+        those with a result that is not a no or a "not run", then those before it in its own
+        reply (a reply's calls are checked together, so each counts the ones ahead of it)."""
+        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+        ran = 0
+        for message in messages[start + 1 :]:
+            for part in message.parts:
+                if isinstance(part, ToolResult) and self._acts(part.name):
+                    ran += _ran(part)
+        ahead = 0
+        if messages and messages[-1].role == "assistant":
+            for earlier in messages[-1].tool_calls:
+                if earlier.id == call.id:
+                    break
+                ahead += self._acts(earlier.name)
+        return ran + ahead
+
+    def _acts(self, name: str) -> bool:
+        t = self._tools.get(name)
+        return t is not None and t.acts
+
+    def _written(self, messages: Sequence[Message]) -> Iterator[str]:
+        """The user's words and every result, a shortened one also whole. Enzo's own replies
+        do not count: it could write an address there first."""
+        for message in messages:
+            for part in message.parts:
+                if isinstance(part, TextPart) and message.role == "user":
+                    yield part.text
+                elif isinstance(part, ToolResult):
+                    yield part.content
+                    for stored in _POINTER.findall(part.content):
+                        if self.retain is not None:
+                            try:
+                                yield self.retain.text(stored)
+                            except Exception:
+                                log.debug("stored text %s could not be read", stored)
 
     def shown_arguments(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """A stored approval's arguments as its card shows them (see ``shown_arguments``)."""
@@ -341,6 +541,7 @@ class ToolRegistry:
         are not registered now (an account was disconnected) are left out."""
         asking = set(ask)
         view = ToolRegistry(retain=self.retain)
+        view.unusable = self.unusable
         for name in dict.fromkeys(names):
             t = self._tools.get(name)
             if t is None:
@@ -355,6 +556,7 @@ class ToolRegistry:
         tool and never runs. Unlike ``only``, the rest keep their toolboxes."""
         left_out = set(names)
         view = ToolRegistry(retain=self.retain)
+        view.unusable = self.unusable
         view._tools = {n: t for n, t in self._tools.items() if n not in left_out}
         return view
 
@@ -371,6 +573,7 @@ class ToolRegistry:
         registered here is not offered and never runs: a call to it is refused, naming the
         toolbox that holds it."""
         view = ToolRegistry(retain=self.retain)
+        view.unusable = self.unusable
         view._tools = {t.name: t for t in tools}
         view._hidden = {n: t.toolbox for n, t in self._tools.items() if n not in view._tools}
         return view
@@ -436,8 +639,16 @@ class ToolRegistry:
             return _validate_schema(call, t.schema)
         return validate_call(call, {name: t.params for name, t in self._tools.items()})
 
-    async def execute(self, call: ToolCall) -> ToolOutcome:
-        """Validate, then run with a timeout. Tool problems become results; cancellation passes."""
+    async def execute(self, call: ToolCall, *, approved: bool = False) -> ToolOutcome:
+        """Validate, then run with a timeout. Tool problems become results; cancellation passes.
+        ``approved``: the user said yes to this call's own card (``approved_var``)."""
+        mark = approved_var.set(approved)
+        try:
+            return await self._execute(call)
+        finally:
+            approved_var.reset(mark)
+
+    async def _execute(self, call: ToolCall) -> ToolOutcome:
         started = time.perf_counter()
         began = datetime.now(UTC)
         checked = self.validate(call)
@@ -452,10 +663,15 @@ class ToolRegistry:
             return self._failed(
                 call, "timeout", f"{call.name} timed out after {t.timeout_s}s", started, began
             )
-        except ToolStoppedError as exc:
-            return self._failed(call, "stopped", str(exc), started, began)
+        except (ToolStoppedError, ToolNotRunError) as exc:
+            said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
+            return self._failed(call, said, str(exc), started, began)
         except Exception as exc:  # any tool bug becomes data for the brain (§4.2)
-            return self._failed(call, "failed", f"{type(exc).__name__}: {exc}", started, began)
+            # An error that quotes the outside (a server's own error text) is fenced like a
+            # result, and marks the chat as having read outside content (ADR 0104).
+            outside = getattr(exc, "outside_words", False) is True
+            message = f"{type(exc).__name__}: {exc}"
+            return self._failed(call, "failed", message, started, began, outside=outside)
         if not isinstance(value, t.returns):
             got = type(value).__name__
             msg = f"{call.name} returned {got}, expected {t.returns.__name__}"
@@ -473,16 +689,25 @@ class ToolRegistry:
             content = fence(content, source=call.name)
         return ToolOutcome(
             call=call,
-            result=ToolResult(call_id=call.id, name=call.name, content=content, images=images),
+            result=ToolResult(
+                call_id=call.id,
+                name=call.name,
+                content=content,
+                images=images,
+                unstored=t.unstored is not None,
+            ),
             status="ok",
             latency_ms=_since(started),
             started_at=began,
         )
 
-    async def execute_all(self, calls: Sequence[ToolCall]) -> list[ToolOutcome]:
-        """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order."""
+    async def execute_all(
+        self, calls: Sequence[ToolCall], approved: Collection[str] = ()
+    ) -> list[ToolOutcome]:
+        """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order.
+        ``approved``: ids of the calls whose own card the user said yes to."""
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(self.execute(c)) for c in calls]
+            tasks = [group.create_task(self.execute(c, approved=c.id in approved)) for c in calls]
         return [t.result() for t in tasks]
 
     @staticmethod
@@ -497,8 +722,12 @@ class ToolRegistry:
         message: str,
         started: float,
         began: datetime | None = None,
+        *,
+        outside: bool = False,
     ) -> ToolOutcome:
         content = ToolError(error=kind, message=message).model_dump_json()
+        if outside:
+            content = fence(content, source=call.name)
         result = ToolResult(call_id=call.id, name=call.name, content=content, is_error=True)
         return ToolOutcome(
             call=call,
@@ -581,3 +810,14 @@ def _shortened(
     rest = value.model_dump_json(exclude=whole)
     kept = value.model_dump_json(include=whole)
     return retain.shorten_result(rest, source=source, untrusted=untrusted, whole=kept)
+
+
+def _ran(result: ToolResult) -> bool:
+    """The step ran (or tried to): not a no from the user and not closed unrun."""
+    if not result.is_error:
+        return True
+    try:
+        kind = ToolError.model_validate_json(result.content).error
+    except ValueError:
+        return True
+    return kind not in ("declined", "not_run")

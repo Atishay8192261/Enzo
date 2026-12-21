@@ -17,6 +17,7 @@
 import asyncio
 import logging
 import os
+import re
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from enzo.context import current_conversation, turn_var
 from enzo.memory.facts import HAND_EDIT, KINDS, Fact, Kind, SaidBy, provenance
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, parse, render
+from enzo.memory.sensitive import KeepOut, Topic
 from enzo.store.schema import Conversation, MemoryRow
 
 if TYPE_CHECKING:
@@ -92,6 +94,14 @@ class _Seen:
     inode: int
 
 
+#: The ``about`` of the one memory that says what the user is called (the first run sets it).
+NAME = "name"
+#: The longest name the user can be called (the setup screen's and Memory's limit).
+MAX_USER_NAME = 40
+#: The one form a name memory takes when the user gave it (``call_me``).
+_GOES_BY = re.compile(r"Goes by (.+)\.")
+
+
 class Memory:
     def __init__(
         self,
@@ -99,9 +109,12 @@ class Memory:
         workspace: Path | None = None,
         *,
         index: "SemanticIndex | None" = None,
+        keep_out: KeepOut | None = None,
     ) -> None:
         self._sessions = async_sessionmaker(engine, expire_on_commit=False)
         self._workspace = workspace
+        #: The user's switch for sensitive topics (ADR 0089); without it, nothing is held back.
+        self._keep_out = keep_out
         #: Search by meaning (spec §6.3); without it, or until its model is ready, by words.
         self._index = index
         #: Reading edits back and writing the file never interleave (one gateway per database).
@@ -117,7 +130,7 @@ class Memory:
     def file(self) -> Path | None:
         return self._workspace / MEMORY_FILE if self._workspace else None
 
-    async def remember(
+    async def remember(  # noqa: PLR0913 - one fact's fields, all keyword-only
         self,
         text: str,
         *,
@@ -127,13 +140,20 @@ class Memory:
         happened_on: date | None = None,
         replaces: int | None = None,
         imported_from: str | None = None,
+        topic: Topic | None = None,
+        quiet: bool = False,
     ) -> Fact:
+        """Keep a fact. ``topic`` is what the brain says it is about, when sensitive: only a
+        memory the brain chose to save has one (what the user typed is never checked). A correction
+        keeps the quiet of the memory it replaces (ADR 0094); otherwise ``quiet`` says it."""
         text = " ".join(text.split())
         about = " ".join(about.split()) if about else None
         reason = secret_reason(f"{about or ''} {text}")
         if reason:
             msg = f"Not saved: {reason}, and Enzo never keeps those in its memory."
             raise MemoryRefusedError(msg)
+        if self._keep_out is not None and (why := self._keep_out.refusal(topic)):
+            raise MemoryRefusedError(why)
         async with self._lock:
             await self._read_back()  # a hand edit made meanwhile counts first, then this
             async with self._sessions.begin() as session:
@@ -143,6 +163,7 @@ class Memory:
                         msg = f"There is no current memory {replaces} to replace: search first."
                         raise MemoryRefusedError(msg)
                     old.status = "replaced"
+                    quiet = quiet or old.quiet
                 row = MemoryRow(
                     text=text,
                     kind=kind,
@@ -153,6 +174,7 @@ class Memory:
                     conversation_id=current_conversation(),
                     turn_id=turn_var.get(),
                     imported_from=imported_from,
+                    quiet=quiet,
                 )
                 session.add(row)
                 await session.flush()
@@ -165,6 +187,39 @@ class Memory:
             await self._write_file()
         (fact,) = await self._facts(MemoryRow.id == saved)
         return fact
+
+    async def name(self) -> Fact | None:
+        """The memory that says what the user is called, if one stands."""
+        found = await self._facts(MemoryRow.kind == "about", MemoryRow.about == NAME)
+        return found[0] if found else None
+
+    async def call_me(self, name: str) -> Fact:
+        """Keep what the user is called, in place of the name kept before (one stands at a
+        time). ``name`` is checked by the caller: plain words, never an instruction."""
+        old = await self.name()
+        return await self.remember(
+            f"Goes by {name}.", kind="about", about=NAME, replaces=old.id if old else None
+        )
+
+    async def name_note(self, _conversation: object = None) -> str | None:
+        """With every message: what the user is called, so Enzo uses it without a search for it
+        (recall only finds what a message is about). Not when they made it quiet (ADR 0094)."""
+        fact = await self.name()
+        if fact is None or fact.quiet or fact.said_by != "user":
+            return None
+        # Sent unasked with every message, so only the exact form ``call_me`` keeps, with a name
+        # that passes the setup screen's check: a guess Enzo kept, or a line edited into
+        # something longer, never rides along.
+        from enzo.persona import clean_name  # noqa: PLC0415 - persona imports memory's callers
+
+        said = _GOES_BY.fullmatch(fact.text)
+        if said is None or clean_name(said[1], MAX_USER_NAME) != said[1]:
+            return None
+        return f"What the user is called, from their memory (number {fact.id}): {fact.text}"
+
+    def sensitive_notice(self, topic: Topic | None) -> str | None:
+        """After a memory about ``topic`` was kept: what to tell the user, the first time only."""
+        return None if self._keep_out is None else self._keep_out.first_notice(topic)
 
     async def forget(self, memory_id: int) -> Fact:
         """Delete a current memory and every version before it."""
@@ -181,10 +236,29 @@ class Memory:
             await self._write_file()
         return found[0]
 
+    async def set_quiet(self, memory_id: int, quiet: bool) -> Fact:
+        """Turn quiet on or off for a current memory, in place (ADR 0094): not a new version."""
+        async with self._lock:
+            await self._read_back()
+            async with self._sessions.begin() as session:
+                row = await session.get(MemoryRow, memory_id, with_for_update=True)
+                if row is None or row.status != "active":
+                    msg = f"There is no current memory {memory_id}."
+                    raise MemoryRefusedError(msg)
+                row.quiet = quiet
+            log.info("memory.quiet", extra={"memory": memory_id, "quiet": quiet})
+            await self._write_file()
+        (fact,) = await self._facts(MemoryRow.id == memory_id)
+        return fact
+
     async def all(self) -> list[Fact]:
         """Every current memory, newest first."""
         await self.read_edits()
         return await self._facts()
+
+    async def current(self, ids: Sequence[int]) -> dict[int, Fact]:
+        """Those of these memories that still stand: forgotten or replaced ones are left out."""
+        return {f.id: f for f in await self._facts(MemoryRow.id.in_(list(ids)))}
 
     async def search(
         self, query: str, limit: int = RECALL, *, mode: Literal["recall", "search"] = "search"
@@ -226,11 +300,29 @@ class Memory:
         return [found[i] for i in order if i in found]
 
     async def recall(self, message: str) -> list[Fact]:
-        """What rides with a new message: the few memories it is about (spec §3 step 2)."""
-        facts = await self.search(message, RECALL, mode="recall")
+        """What rides with a new message: the few memories it is about (spec §3 step 2), never a
+        quiet one (ADR 0094); the gap it leaves is not filled from further down."""
+        found = await self.search(message, RECALL, mode="recall")
+        facts = [f for f in found if not f.quiet]
         if facts:
             log.info("memory.recalled", extra={"memories": [f.id for f in facts]})
         return facts
+
+    async def outranked(self, facts: Sequence[Fact]) -> dict[int, int]:
+        """For each of ``facts`` that another of them about the same thing outranks: the number
+        of the one that holds (spec §6.2 "reconcile conflicts, and use the latest decision", §14
+        stale memory). What the user said outranks what Enzo inferred, whenever each was learned
+        (a guess is no correction); otherwise the later one holds. Empty without the model:
+        words alone cannot tell."""
+        if self._index is None or len(facts) < 2:
+            return {}
+        rank = {f.id: (f.said_by != "inferred", f.learned_at, f.id) for f in facts}
+        holds: dict[int, int] = {}
+        for pair in await self._index.alike(rank):
+            loser, winner = sorted(pair, key=rank.__getitem__)
+            if loser not in holds or rank[winner] > rank[holds[loser]]:
+                holds[loser] = winner
+        return holds
 
     async def read_edits(self) -> FileEdits | None:
         """Read back what the user changed in Memory.md by hand since Enzo last looked.
@@ -349,11 +441,13 @@ async def _apply(
                 said_by="user",
                 replaces=old.id if old is not None else None,
                 turn_id=HAND_EDIT,
+                quiet=line.quiet,
             )
         )
     for row in merge.removed(parsed.written_at):
         await _forget(session, row.id)
         edits.removed += 1
+    edits.changed += merge.toggled
     await session.flush()
     return edits, merge.notes
 
@@ -377,6 +471,8 @@ class _Merge:
         #: (the memory a line changes, or None for a new one; the line).
         self.changes: list[tuple[MemoryRow | None, Line]] = []
         self.notes: list[str] = []
+        #: Memories whose ``quiet`` word the user added or removed (ADR 0094).
+        self.toggled = 0
         self._day = f"> {datetime.now(UTC):%-d %b %Y}:"
 
     def note(self, words: str) -> None:
@@ -423,6 +519,9 @@ class _Merge:
             return False
         self.stands.add(head.id)
         if line.same_as(row.kind, row.about, row.text):
+            if head is row and line.quiet != row.quiet:
+                row.quiet = line.quiet  # the word added or removed: in place, no new version
+                self.toggled += 1
             return True  # unchanged, or an older copy of it: the newer version stands
         if head is not row and self.saved_at <= head.created_at:
             self.note(
@@ -521,4 +620,5 @@ def _fact(row: MemoryRow, chat: str | None) -> Fact:
         conversation_id=row.conversation_id,
         edited_by_hand=row.turn_id == HAND_EDIT,
         imported_from=row.imported_from,
+        quiet=row.quiet,
     )

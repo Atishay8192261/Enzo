@@ -23,7 +23,7 @@ from enzo.hooks.rules import Rule, Seen, needs_number, seen
 from enzo.hooks.sources import PollError, Sources, Target
 from enzo.hooks.store import DryRun, Hook, Hooks, Stopped, Wake, WakeOutcome
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import WATCH_TITLE, Notify, silent
 from enzo.schedule.tasks import FAILED_STOPS, first_line
 from enzo.tools.fence import fence
 from enzo.tools.registry import plain_words
@@ -86,7 +86,8 @@ class Watcher:
             raise PollError(msg) from exc
         found = seen(reading, match)
         if needs_number(rule) and found.number is None:
-            msg = f"there is no number in what it reads now (“{plain_words(found.shown, 80)}”)"
+            # Not the text itself: an error goes back to Enzo unmarked, as if it were its own.
+            msg = "there is no number in what it reads now"
             raise PollError(msg)
         return found
 
@@ -175,7 +176,7 @@ class Watcher:
         words = wake_words(hook, outcome, summary)
         hook, _position = await self.hooks.finish_wake(wake.event_id, outcome, words, self._clock())
         self._publish(hook, outcome, words, chat)
-        await self._notify("Enzo: watch", words)
+        await self._notify(WATCH_TITLE, words)
         self._poke()  # the next change of this watch may be waiting
 
     async def _chat_for(self, hook: Hook) -> uuid.UUID:
@@ -211,7 +212,7 @@ class Watcher:
 
     async def _report_stop(self, stop: Stopped) -> None:
         self._publish(stop.hook, "stopped", stop.words, stop.hook.chat_id)
-        await self._notify("Enzo: watch", stop.words)
+        await self._notify(WATCH_TITLE, stop.words)
 
     def _publish(self, hook: Hook, outcome: str, words: str, chat: uuid.UUID | None) -> None:
         self._bus.publish(

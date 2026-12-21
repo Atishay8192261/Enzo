@@ -21,6 +21,16 @@ def fence(content: str, *, source: str) -> str:
 _OPEN = re.compile(r'<untrusted-data source="[^"]*" id="([0-9a-f]+)">\n')
 
 
+def holds_fenced(text: str) -> bool:
+    """Whether ``text`` carries fenced outside content anywhere: a tool's result, or the note an
+    emailed task or a watch starts its turn with (ADR 0096)."""
+    return _ANY.search(text) is not None
+
+
+#: Also inside a JSON result, where the quotes are escaped.
+_ANY = re.compile(r'<untrusted-data source=\\?"')
+
+
 def unfence(content: str) -> tuple[str, bool]:
     """A fenced tool result's inside, and whether it was fenced (outside content)."""
     head = _OPEN.match(content)

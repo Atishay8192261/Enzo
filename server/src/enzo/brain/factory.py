@@ -51,6 +51,7 @@ def build_brain(
             forced_tool_choice=cfg.forced_tool_choice is not False,
             provider=cfg.provider_name,
             plan=True,
+            cache_off=cfg.cache_off,
         )
     if cfg.api == "anthropic":
         return AnthropicBrain(
@@ -63,6 +64,7 @@ def build_brain(
             ),
             effort=cast("Effort | None", cfg.effort),
             forced_tool_choice=bool(cfg.forced_tool_choice),
+            tool_search=cfg.tool_search,
         )
     return OpenAIBrain(
         model=cfg.model,
@@ -73,6 +75,8 @@ def build_brain(
         embedding_model=cfg.embedding_model,
         forced_tool_choice=cfg.forced_tool_choice is not False,
         provider=cfg.provider_name,
+        cache_off=cfg.cache_off,
+        tool_search=cfg.tool_search,
     )
 
 

@@ -1,7 +1,12 @@
 """Provider connections: secrets in the vault, a non-secret index for listing (§11.2, §8.2)."""
 
+import asyncio
+import fcntl
 import json
-from collections.abc import Sequence
+import os
+import time
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,9 +14,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 
-from enzo.accounts.vault import Vault, write_private
+from enzo.accounts.vault import Vault, locked, write_private
+from enzo.brain.errors import ProviderTimeoutError
 
-type Method = Literal["api_key", "chatgpt", "google"]
+type Method = Literal["api_key", "chatgpt", "google", "github"]
 
 
 class ApiKeyCredential(BaseModel):
@@ -80,8 +86,34 @@ class GoogleCredential(BaseModel):
         )
 
 
+class GitHubCredential(BaseModel):
+    """Signed in with GitHub: OAuth device-flow tokens with optional rotation (ADR 0073)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    method: Literal["github"] = "github"
+    #: The OAuth App client ID that issued the tokens: refreshing needs the same one.
+    client_id: str = Field(min_length=1)
+    #: The validated GitHub login from GET /user.
+    login: str = Field(min_length=1)
+    access_token: SecretStr
+    refresh_token: SecretStr | None = None
+    scopes: tuple[str, ...] = ()
+    expires_at: datetime | None = None
+    refresh_expires_at: datetime | None = None
+
+    def secret_json(self) -> str:
+        tokens = {"access_token", "refresh_token"}
+        out = self.model_dump(mode="json", exclude=tokens)
+        out["access_token"] = self.access_token.get_secret_value()
+        if self.refresh_token is not None:
+            out["refresh_token"] = self.refresh_token.get_secret_value()
+        return json.dumps(out)
+
+
 type Credential = Annotated[
-    ApiKeyCredential | ChatGPTCredential | GoogleCredential, Field(discriminator="method")
+    ApiKeyCredential | ChatGPTCredential | GoogleCredential | GitHubCredential,
+    Field(discriminator="method"),
 ]
 _CREDENTIAL: TypeAdapter[Credential] = TypeAdapter(Credential)
 
@@ -147,30 +179,33 @@ class CredentialStore:
             None if models is None else tuple(models),
             None if scopes is None else tuple(scopes),
         )
-        index = self._index()
-        index[provider] = _IndexEntry(
-            method=connection.method,
-            connected_at=connection.connected_at,
-            label=label,
-            models=None if models is None else list(models),
-            scopes=None if scopes is None else list(scopes),
-        )
-        self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            index[provider] = _IndexEntry(
+                method=connection.method,
+                connected_at=connection.connected_at,
+                label=label,
+                models=None if models is None else list(models),
+                scopes=None if scopes is None else list(scopes),
+            )
+            self._save(index)
         return connection
 
     def set_models(self, provider: str, models: Sequence[str]) -> None:
-        index = self._index()
-        entry = index.get(provider)
-        if entry is not None:
-            index[provider] = entry.model_copy(update={"models": list(models)})
-            self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            entry = index.get(provider)
+            if entry is not None:
+                index[provider] = entry.model_copy(update={"models": list(models)})
+                self._save(index)
 
     def set_scopes(self, provider: str, scopes: Sequence[str]) -> None:
-        index = self._index()
-        entry = index.get(provider)
-        if entry is not None:
-            index[provider] = entry.model_copy(update={"scopes": list(scopes)})
-            self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            entry = index.get(provider)
+            if entry is not None:
+                index[provider] = entry.model_copy(update={"scopes": list(scopes)})
+                self._save(index)
 
     def replace(self, provider: str, credential: Credential) -> None:
         """New secrets for an existing connection (e.g. refreshed tokens); the index stays."""
@@ -188,9 +223,10 @@ class CredentialStore:
 
     def disconnect(self, provider: str) -> None:
         self._vault.delete(_entry(provider))
-        index = self._index()
-        if index.pop(provider, None) is not None:
-            self._save(index)
+        with locked(self._index_path):
+            index = self._index()
+            if index.pop(provider, None) is not None:
+                self._save(index)
 
     def credential(self, provider: str) -> Credential | None:
         raw = self._vault.get(_entry(provider))
@@ -229,3 +265,40 @@ class CredentialStore:
 
 def _entry(provider: str) -> str:
     return f"provider:{provider}"
+
+
+#: How long a renewal waits for another process's renewal to finish.
+LOCK_WAIT_S = 30.0
+
+
+@asynccontextmanager
+async def held(
+    path: Path,
+    wait_s: float = LOCK_WAIT_S,
+    *,
+    provider: str = "openai",
+    label: str = "ChatGPT",
+) -> AsyncIterator[None]:
+    """An exclusive lock on ``path`` shared by every process (``flock``), waited for without
+    blocking the event loop. It is released when the holder exits, even if it crashes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    msg = (
+                        f"Another Enzo process is renewing the {label} sign-in and has not finished"
+                    )
+                    raise ProviderTimeoutError(msg, provider=provider, model="") from None
+                await asyncio.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)

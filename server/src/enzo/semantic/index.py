@@ -31,9 +31,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import case, delete, func, or_, select, text, update
+from sqlalchemy import Float, case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from enzo import rosetta
 from enzo.brain.models import Message
@@ -595,6 +596,32 @@ class SemanticIndex:
             [chat_of[c] for c in words if c in chat_of],
         )
         return [pieces[chat] for chat in order]
+
+    async def alike(self, memory_ids: Collection[int]) -> list[tuple[int, int]]:
+        """The pairs of these memories that are about the same thing: their own vectors at
+        least ``same_subject`` close (spec §6.2 "reconcile conflicts"). None without meaning:
+        shared words alone say too little ("prefers tea", "prefers window seats")."""
+        ids = sorted(set(memory_ids))
+        if len(ids) < 2 or not await self._meaning():
+            return []
+        await self.catch_up({"memory"})  # one saved moments ago has its vector too
+        one, other = aliased(ChunkRow), aliased(ChunkRow)
+        model = self.embedder.id
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(one.memory_id, other.memory_id).where(
+                    one.memory_id.in_(ids),
+                    other.memory_id.in_(ids),
+                    one.memory_id < other.memory_id,
+                    one.model == model,
+                    other.model == model,
+                    one.embedding.is_not(None),
+                    other.embedding.is_not(None),
+                    one.embedding.op("<=>", return_type=Float)(other.embedding)
+                    <= 1 - self.embedder.tuning.same_subject,
+                )
+            )
+            return sorted((a, b) for a, b in rows if a is not None and b is not None)
 
     async def chats(self, query: str, *, limit: int) -> list[Hit]:
         """The user's own search of their chats (EZ-10, ADR 0070): what was said in them, each

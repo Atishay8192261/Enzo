@@ -88,7 +88,7 @@ class MessageRow(Base):
     __table_args__ = (
         UniqueConstraint("conversation_id", "seq"),
         CheckConstraint(
-            "origin IN ('user', 'schedule', 'brief', 'handoff', 'watch')", name="origin"
+            "origin IN ('user', 'schedule', 'brief', 'handoff', 'watch', 'signin')", name="origin"
         ),
     )
 
@@ -103,6 +103,31 @@ class MessageRow(Base):
     #: Who wrote it, when not the user: "schedule" (a scheduled task's run), "brief" (the work
     #: a helper was given, in its own chat), "handoff" (helpers' reports, ADR 0028).
     origin: Mapped[str] = mapped_column(Text, server_default="user")
+
+
+class ReplyRecallRow(Base):
+    """What recall put in a prompt for one message of the user's (ADR 0084): a memory (by its
+    number, so a memory forgotten since reads as forgotten) or an earlier chat. Shown under the
+    reply as "what Enzo used"."""
+
+    __tablename__ = "reply_recalls"
+    __table_args__ = (
+        CheckConstraint("(memory_id IS NULL) <> (chat_id IS NULL)", name="one_thing"),
+        Index(None, "conversation_id", "message_seq"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    #: The user's message it came with (its place in the chat).
+    message_seq: Mapped[int] = mapped_column(Integer)
+    #: No foreign key: forgetting a memory deletes it, and the reply must still say so.
+    memory_id: Mapped[int | None] = mapped_column(BigInteger)
+    #: A chat deleted since takes its line with it.
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
 
 
 class BrainCallRow(Base):
@@ -155,6 +180,9 @@ class ToolCallRow(Base):
     is_error: Mapped[bool]
     result: Mapped[str] = mapped_column(Text)
     latency_ms: Mapped[float]
+    #: The step in plain words as it was shown live: a reopened chat says it after the tool is
+    #: gone (a connector removed). None for steps saved before it was kept.
+    label: Mapped[str | None] = mapped_column(Text)
     #: When the call started (rows are saved at the end of a turn, #43).
     created_at: Mapped[datetime] = _created_at()
     #: The run that made this call: the same id as its log lines (#48).
@@ -262,6 +290,8 @@ class MemoryRow(Base):
     turn_id: Mapped[str | None] = mapped_column(Text)
     #: The assistant it was imported from ("ChatGPT"), when the user brought it over (ADR 0064).
     imported_from: Mapped[str | None] = mapped_column(Text)
+    #: Kept and found by search, but never brought up unasked (ADR 0094).
+    quiet: Mapped[bool] = mapped_column(server_default="false")
     created_at: Mapped[datetime] = _created_at()
     search: Mapped[Any] = mapped_column(
         TSVECTOR,
@@ -307,12 +337,12 @@ class JobRow(Base):
 
     __tablename__ = "jobs"
     __table_args__ = (
-        CheckConstraint("kind IN ('reminder', 'task', 'brief')", name="kind"),
+        CheckConstraint("kind IN ('reminder', 'task', 'brief', 'panel')", name="kind"),
         CheckConstraint(
             "repeat IN ('once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly')",
             name="repeat",
         ),
-        CheckConstraint("status IN ('active', 'done', 'cancelled')", name="status"),
+        CheckConstraint("status IN ('active', 'paused', 'done', 'cancelled')", name="status"),
         CheckConstraint("every >= 1", name="every"),
         Index(None, "status", "next_run_at"),
     )
@@ -349,19 +379,11 @@ class JobRow(Base):
     ends_on: Mapped[date | None] = mapped_column(Date)
     max_runs: Mapped[int | None] = mapped_column(Integer)
     runs: Mapped[int] = mapped_column(Integer, server_default="0")
-    #: When it fires next; None once it is done or cancelled.
+    #: When it fires next; None once it is done or cancelled. Kept while paused, so it shows
+    #: when it would have come; resuming moves a time that went by to the next one.
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    brief_drafts_subject: Mapped[str | None] = mapped_column(Text)
-    brief_drafts_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(Text, server_default="active")
     created_at: Mapped[datetime] = _created_at()
-
-
-class BriefDraftAttemptRow(Base):
-    __tablename__ = "brief_draft_attempts"
-
-    subject: Mapped[str] = mapped_column(Text, primary_key=True)
-    message_id: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
 class JobRunRow(Base):
@@ -501,6 +523,20 @@ class HookEventRow(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: It was a while after the change: Enzo was not running when it was seen.
     late: Mapped[bool] = mapped_column(server_default="false")
+
+
+class MailPickupRow(Base):
+    """An email thread Enzo picked up because the user labelled it "Enzo" (ADR 0090). Kept so
+    each thread is picked up once, even across restarts and after its chat is deleted."""
+
+    __tablename__ = "mail_pickups"
+
+    #: Gmail's id for the thread.
+    thread_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    picked_at: Mapped[datetime] = _created_at()
 
 
 class GoalRow(Base):
@@ -980,6 +1016,8 @@ class WorkflowRunRow(Base):
     #: Why it did not finish, in plain words.
     error: Mapped[str | None] = mapped_column(Text)
     stopped_by: Mapped[str | None] = mapped_column(Text)
+    #: It started from a chat that read outside content: its inputs are fenced in every brief.
+    outside: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: Times it picked up again after Enzo stopped while it worked.
     restarts: Mapped[int] = mapped_column(Integer, server_default="0")
     #: When the chat's brain took in its result (it rides with the chat's next message once).
@@ -1260,3 +1298,46 @@ class IdeaRow(Base):
     )
     created_at: Mapped[datetime] = _created_at()
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PanelRow(Base):
+    """A panel on Home that the user asked Enzo to build (ADR 0101): its prompt, how often it is
+    refreshed, and the blocks the last good run showed.
+
+    It starts as a ``preview`` (shown in a chat, nothing scheduled) and turns ``on`` only with
+    the user's yes, which names ``preview_token``. A refresh that did not work is ``failed``
+    and keeps its last blocks. Its runs happen in its own chat; once added it owns a ``panel``
+    job that starts them.
+    """
+
+    __tablename__ = "panels"
+    __table_args__ = (
+        CheckConstraint("every IN ('hourly', 'daily', 'weekdays', 'weekly')", name="every"),
+        CheckConstraint("state IN ('preview', 'on', 'failed')", name="state"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    #: A short word the apps draw as an icon.
+    icon: Mapped[str] = mapped_column(Text)
+    #: The user's words: what to show.
+    prompt: Mapped[str] = mapped_column(Text)
+    every: Mapped[str] = mapped_column(Text, server_default="daily")
+    #: The user's order among the panels they added.
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    #: The last blocks a run showed (``enzo.panels.blocks``); None until the first fill.
+    blocks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(Text, server_default="preview")
+    #: Why the last refresh did not work, in one line.
+    reason: Mapped[str | None] = mapped_column(Text)
+    #: Its own chat, where its runs happen.
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    hidden: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Set while it is a preview: the yes must name it. Cleared once it is added.
+    preview_token: Mapped[str | None] = mapped_column(Text)
+    #: The ``panel`` job that refreshes it, once added.
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created_at()

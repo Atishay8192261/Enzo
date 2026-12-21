@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -32,6 +33,7 @@ from enzo.deploy.move import tool as move_tool
 from enzo.goals.store import Goals
 from enzo.library.store import Library
 from enzo.memory.store import Memory
+from enzo.paths import shown
 from enzo.semantic import Off, SemanticIndex
 from enzo.store.repository import Store
 from enzo.store.schema import ChunkRow, NoteFileRow, NoteFolderRow
@@ -92,6 +94,9 @@ def fill(url: str, folders: backup.Folders) -> None:
     (folders.config / "skills").mkdir()
     (folders.config / "skills" / "sunday.md").write_text("# Sunday reset\n")
     (folders.config / "about.md").write_text("Call me Ati. Answer briefly.\n")
+    (folders.config / "phone.json").write_text('{"server": "https://ntfy.sh"}\n')  # ADR 0083
+    (folders.config / "brief.json").write_text('{"drafts": true, "drafted": []}\n')  # ADR 0082
+    (folders.config / "memory.json").write_text('{"keep_sensitive_out": true}\n')  # ADR 0089
     # Never in a backup:
     (folders.config / "vault.json").write_text(json.dumps({"openai": fake_key("vault")}))
     (folders.config / "vault.key").write_text(fake_key("vaultkey"))
@@ -123,10 +128,13 @@ def names(archive: Path) -> set[str]:
         return set(tar.getnames())
 
 
-def wipe(folders: backup.Folders, url: str) -> None:
-    """Another machine: empty folders and an empty (migrated) database."""
+def wipe(folders: backup.Folders, url: str, *, keep_key: bool = True) -> None:
+    """Empty folders and an empty (migrated) database: this computer's, so its backup key stays;
+    with ``keep_key=False``, another machine."""
     for folder in (folders.workspace, folders.data, folders.config):
         for path in sorted(folder.rglob("*"), reverse=True):
+            if keep_key and path == folders.config / backup.KEY_FILE:
+                continue
             path.unlink() if path.is_file() else path.rmdir()
 
     async def empty() -> None:
@@ -153,10 +161,12 @@ def test_a_backup_comes_back_whole_on_an_empty_enzo(
     assert made.path.stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "backups").stat().st_mode & 0o777 == 0o700
     assert made.words()[-1] == backup.ACCOUNTS_NOTE
+    assert not any("Notes folders" in line for line in made.words())  # none granted: not said
 
     wipe(folders, database)
     assert chats(database) == []
     done = backup.restore(made.path, database, folders, ports=[])
+    assert not any("Notes folders" in line for line in done.words())
 
     assert chats(database) == ["Trip to Lisbon"]
     assert counts(database) == made.counts
@@ -166,7 +176,10 @@ def test_a_backup_comes_back_whole_on_an_empty_enzo(
     assert (folders.data / "images" / "pic.png").read_bytes() == b"\x89PNG fake"
     assert (folders.config / "skills" / "sunday.md").read_text() == "# Sunday reset\n"
     assert (folders.config / "about.md").read_text() == "Call me Ati. Answer briefly.\n"
-    assert done.files == 5
+    assert (folders.config / "phone.json").read_text() == '{"server": "https://ntfy.sh"}\n'
+    assert (folders.config / "brief.json").read_text() == '{"drafts": true, "drafted": []}\n'
+    assert (folders.config / "memory.json").read_text() == '{"keep_sensitive_out": true}\n'
+    assert done.files == 8
 
 
 def test_backups_and_deploy_archives_leave_local_note_folders_behind(
@@ -239,8 +252,18 @@ def test_backups_and_deploy_archives_leave_local_note_folders_behind(
         assert f"TABLE DATA public {table} " not in entries
 
     made = backup.make(database, folders, to=tmp_path / "backups")
+    told = (
+        "Notes folders are not in a backup: add the 1 folder again after a restore"
+        " if you want Enzo to search it (enzo notes add FOLDER)."
+    )
+    assert made.words()[-2:] == [told, backup.ACCOUNTS_NOTE]  # said, so it is not a surprise
     wipe(folders, database)
-    backup.restore(made.path, database, folders, ports=[])
+    done = backup.restore(made.path, database, folders, ports=[])
+    assert done.notes == 1
+    assert (
+        "Notes folders are not in a backup: add the 1 folder again"
+        " if you want Enzo to search it (enzo notes add FOLDER)." in done.words()
+    )
     asyncio.run(check_restored())
 
 
@@ -250,10 +273,10 @@ def test_settings_and_data_folders_a_restore_makes_are_private(
     """On a new machine the settings folder does not exist yet: it is made owner-only."""
     fill(database, folders)
     made = backup.make(database, folders, to=tmp_path / "backups")
-    wipe(folders, database)
+    wipe(folders, database, keep_key=False)
     folders.config.rmdir()
     folders.data.rmdir()
-    backup.restore(made.path, database, folders, ports=[])
+    backup.restore(made.path, database, folders, ports=[], trust=True)
     for folder in (
         folders.config,
         folders.config / "skills",
@@ -284,6 +307,19 @@ def test_keys_sign_ins_and_browser_cookies_are_never_in_a_backup(
     for secret in (fake_key("vault"), fake_key("vaultkey"), "session cookie"):
         assert secret.encode() not in everything
         assert secret.encode() not in raw
+
+
+def test_the_login_vault_is_never_in_a_backup(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """ADR 0093: logins are added again after a restore, like accounts."""
+    (folders.config / "logins.vault").write_text('{"format": 1, "logins": []}')
+    (folders.config / "about.md").write_text("I like tea.\n")
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    inside = names(made.path)
+    assert "config/about.md" in inside  # the settings were backed up
+    assert not any(name.endswith("logins.vault") for name in inside)
+    assert "logins.vault" not in backup.CONFIG_PARTS
 
 
 def test_a_setting_that_holds_a_key_is_left_out_and_said(
@@ -397,7 +433,13 @@ def test_a_database_that_fails_to_load_leaves_what_was_there(
     fill(database, folders)
     with pytest.raises(backup.BackupError, match="could not be loaded"):
         backup.restore(
-            broken, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+            broken,
+            database,
+            folders,
+            replace=True,
+            safety_to=tmp_path / "safety",
+            ports=[],
+            trust=True,  # the manifest was edited by hand: the mark no longer matches
         )
     assert chats(database) == ["Trip to Lisbon"]
 
@@ -538,6 +580,31 @@ def test_a_file_that_is_not_a_backup_is_refused(
     junk.write_bytes(b"not a tar at all")
     with pytest.raises(backup.BackupError, match="not an Enzo backup"):
         backup.restore(junk, database, folders, ports=[])
+
+
+def test_a_missing_file_or_a_folder_is_named_plainly(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    gone = tmp_path / "enzo-typo.tar.gz"
+    with pytest.raises(backup.BackupError) as missing:
+        backup.restore(gone, database, folders, ports=[])
+    assert str(missing.value) == f"There is no file at {shown(gone)}."
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(backup.BackupError) as nothing:
+        backup.restore(empty, database, folders, ports=[])
+    assert str(nothing.value) == f"{shown(empty)} is a folder with no Enzo backup in it."
+    shelf = tmp_path / "backups"
+    first = backup.make(database, folders, to=shelf).path
+    second = backup.make(database, folders, to=shelf).path
+    (shelf / "notes.txt").write_text("not a backup")
+    os.utime(first, (1_000_000_000, 1_000_000_000))
+    os.utime(second, (2_000_000_000, 2_000_000_000))  # by time, not by name ("-2" sorts first)
+    with pytest.raises(backup.BackupError) as folder:
+        backup.restore(shelf, database, folders, ports=[])
+    assert str(folder.value) == (
+        f"{shown(shelf)} is a folder. Name a backup in it: its newest is {shown(second)}."
+    )
 
 
 def test_restore_is_refused_while_enzo_runs(
@@ -910,3 +977,336 @@ def test_a_playbook_that_holds_a_key_is_left_out_and_said(
     assert "config/skills/plain.md" in names(made.path)
     assert "config/skills/deploy.md" not in names(made.path)
     assert made.left_out == ["skills/deploy.md"]
+
+
+# --- only backups this Enzo made (ADR 0086) ---
+
+
+def _snapshot(folders: backup.Folders) -> dict[str, bytes]:
+    return {
+        f"{base.name}/{p.relative_to(base).as_posix()}": p.read_bytes()
+        for base in (folders.workspace, folders.data, folders.config)
+        for p in sorted(base.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _remarked(source: Path, target: Path, key: bytes, **changes: bytes) -> Path:
+    """A backup whose member changed and whose manifest was fixed to match, marked with ``key``:
+    whole by every check but the one this feature adds."""
+    with tarfile.open(source, "r:gz") as tar:
+        members = {m.name: (tar.extractfile(m).read() if m.isfile() else b"") for m in tar}  # type: ignore[union-attr]
+    members |= {
+        name.replace("__", "/").replace("_md", ".md"): data for name, data in changes.items()
+    }
+    manifest = json.loads(members[backup.MANIFEST])
+    for name, data in members.items():
+        if name != backup.MANIFEST:
+            manifest["files"][name] = {"sha256": sha256(data).hexdigest(), "size": len(data)}
+    manifest["mark"] = backup._mark(key, manifest)
+    members[backup.MANIFEST] = json.dumps(manifest).encode()
+    with tarfile.open(target, "w:gz") as out:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+    return target
+
+
+def _refuses_untouched(
+    archive: Path, database: str, folders: backup.Folders, *, replace: bool = False
+) -> None:
+    before_files, before_chats = _snapshot(folders), chats(database)
+    with pytest.raises(backup.BackupError, match="not made by Enzo on this computer") as refused:
+        backup.restore(archive, database, folders, ports=[], replace=replace)
+    assert "--trust" in str(refused.value)
+    assert "can run programs on this computer" in str(refused.value)  # what is at stake
+    assert _snapshot(folders) == before_files
+    assert chats(database) == before_chats
+
+
+def test_a_backup_carries_a_mark_and_this_enzo_restores_it(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        assert len(json.loads(handle.read())["mark"]) == 64
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_the_backup_key_is_private_stable_and_never_in_a_backup(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    first = backup.make(database, folders, to=tmp_path / "backups")
+    key_path = folders.config / backup.KEY_FILE
+    key = key_path.read_bytes()
+    assert len(key) == 32
+    assert key_path.stat().st_mode & 0o777 == 0o600
+    assert folders.config.stat().st_mode & 0o777 == 0o700
+    second = backup.make(database, folders, to=tmp_path / "backups")
+    assert key_path.read_bytes() == key  # made once, kept
+    for archive in (first.path, second.path):
+        assert f"config/{backup.KEY_FILE}" not in names(archive)
+        assert key not in _dump_of(archive)
+        with tarfile.open(archive, "r:gz") as tar:
+            for member in tar.getmembers():
+                handle = tar.extractfile(member)
+                assert handle is None or key not in handle.read(), member.name
+        assert key not in archive.read_bytes()  # nor sitting in the raw (stored) bytes
+        assert key.hex().encode() not in archive.read_bytes()
+
+
+def test_a_backup_never_reads_a_key_another_backup_is_still_writing(
+    folders: backup.Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two backups at once (seen in CI): the second must never find a half-written key file and
+    call it damaged. Here the second asks for the key while the first is still making its bytes."""
+    made = secrets.token_bytes
+    seen: list[bytes | None] = []
+
+    def making(n: int) -> bytes:
+        if not seen:
+            seen.append(None)
+            seen.append(backup._key(folders))  # the other backup, at the worst moment
+        return made(n)
+
+    monkeypatch.setattr(secrets, "token_bytes", making)
+    key = backup._key(folders)
+    assert key is not None
+    assert len(key) == backup.KEY_SIZE
+    assert seen[1] == key  # both use the one key that was kept
+    assert (folders.config / backup.KEY_FILE).read_bytes() == key
+    assert {p.name for p in folders.config.iterdir()} == {backup.KEY_FILE, backup.LOCK}
+    assert (folders.config / backup.KEY_FILE).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_key_is_only_visible_after_it_is_complete(
+    folders: backup.Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replace = os.replace
+    seen: list[bytes | None] = []
+
+    def publishing(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        seen.append(backup._key(folders, create=False))
+        replace(src, dst)
+
+    def no_links(_src: object, _dst: object) -> None:
+        raise OSError(errno.ENOTSUP, "No hard links")
+
+    monkeypatch.setattr(os, "replace", publishing)
+    monkeypatch.setattr(os, "link", no_links)
+    key = backup._key(folders)
+
+    assert seen == [None]
+    assert backup._key(folders, create=False) == key
+
+
+def test_backup_omits_key_material_if_config_is_inside_workspace(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    config = folders.workspace / "settings"
+    config.mkdir(parents=True)
+    nested = backup.Folders(folders.workspace, folders.data, config)
+    key = backup._key(nested)
+    key_during_publish = config / f".{backup.KEY_FILE}-temporary"
+    key_during_publish.write_bytes(secrets.token_bytes(backup.KEY_SIZE))
+    (config / "logins.vault").write_text('{"format": 1, "logins": []}', encoding="utf-8")
+    (config / ".logins.vault.staging").write_text("staged", encoding="utf-8")
+    other_file = config / "notes.md"
+    other_file.write_text("Keep these notes", encoding="utf-8")
+
+    made = backup.make(database, nested, to=tmp_path / "backups")
+    assert key is not None
+    assert {
+        "workspace/settings/notes.md",
+    } <= names(made.path)
+    assert not {
+        f"workspace/settings/{backup.KEY_FILE}",
+        f"workspace/settings/{backup.LOCK}",
+        "workspace/settings/logins.vault",
+        "workspace/settings/.logins.vault.staging",
+        f"workspace/settings/{key_during_publish.name}",
+    } & names(made.path)
+
+
+def test_legacy_backup_does_not_replace_live_vault_under_workspace(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = folders.workspace / "settings"
+    config.mkdir(parents=True)
+    nested = backup.Folders(folders.workspace, folders.data, config)
+    vault = config / "logins.vault"
+    vault.write_bytes(b"old vault")
+    private = backup._private_config_file
+    with monkeypatch.context() as old:
+        old.setattr(
+            backup,
+            "_private_config_file",
+            lambda path, where: path != vault and private(path, where),
+        )
+        archive = backup.make(database, nested, to=tmp_path / "backup").path
+    assert "workspace/settings/logins.vault" in names(archive)
+    vault.write_bytes(b"current vault")
+
+    backup.restore(archive, database, nested, ports=[], replace=True)
+    assert vault.read_bytes() == b"current vault"
+
+
+def test_a_key_file_in_a_backup_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    key = (folders.config / backup.KEY_FILE).read_bytes()
+    smuggled = _rewrite(made.path, tmp_path / "key.tar.gz", add={f"config/{backup.KEY_FILE}": key})
+    with pytest.raises(backup.BackupError, match="not allowed"):
+        backup.restore(smuggled, database, folders, ports=[], trust=True)
+
+
+def test_a_backup_without_a_mark_is_refused_untouched_and_trust_restores_it(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        old = json.loads(handle.read())
+    del old["mark"]  # as a backup made before ADR 0086
+    unmarked = _rewrite(made.path, tmp_path / "old.tar.gz")
+    with tarfile.open(made.path, "r:gz") as src, tarfile.open(unmarked, "w:gz") as out:
+        for member in src.getmembers():
+            handle = src.extractfile(member)
+            data = json.dumps(old).encode() if member.name == backup.MANIFEST else handle.read()  # type: ignore[union-attr]
+            member.size = len(data)
+            out.addfile(member, io.BytesIO(data))
+    wipe(folders, database)
+    _refuses_untouched(unmarked, database, folders)
+    assert chats(database) == []
+    backup.restore(unmarked, database, folders, ports=[], trust=True)
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_backup_marked_by_another_computer_is_refused_and_trust_restores_it(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database, keep_key=False)  # a new computer: no key yet
+    _refuses_untouched(made.path, database, folders)
+    assert not (folders.config / backup.KEY_FILE).exists()  # looking never makes a key
+    backup.restore(made.path, database, folders, ports=[], trust=True)
+    assert chats(database) == ["Trip to Lisbon"]
+    other = backup.Folders(
+        workspace=folders.workspace, data=folders.data, config=tmp_path / "other-config"
+    )
+    other.config.mkdir()
+    again = backup.make(database, other, to=tmp_path / "again")
+    _refuses_untouched(again.path, database, folders, replace=True)  # same data, a different key
+
+
+def test_a_wrong_mark_is_refused(database: str, folders: backup.Folders, tmp_path: Path) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        mark = json.loads(handle.read())["mark"]
+    flipped = mark[:-1] + ("0" if mark[-1] != "0" else "1")  # one character
+    for name, wrong in (("one", flipped), ("empty", ""), ("number", 7)):
+        bad = _rewrite(made.path, tmp_path / f"{name}.tar.gz", manifest={"mark": wrong})
+        wipe(folders, database)
+        _refuses_untouched(bad, database, folders)
+
+
+def test_a_changed_member_with_a_fixed_up_manifest_needs_the_key(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Whole as far as the fingerprints go, but not what Enzo made: the mark covers the content."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    key = (folders.config / backup.KEY_FILE).read_bytes()
+    ours = _remarked(made.path, tmp_path / "ours.tar.gz", key, config__about_md=b"new")
+    theirs = _remarked(made.path, tmp_path / "theirs.tar.gz", b"\0" * 32, config__about_md=b"new")
+    wipe(folders, database)
+    _refuses_untouched(theirs, database, folders)
+    backup.restore(ours, database, folders, ports=[])  # the helper itself is sound
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_member_changed_and_its_fingerprint_fixed_without_the_key_is_refused(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path, "r:gz") as tar:
+        handle = tar.extractfile(backup.MANIFEST)
+        assert handle is not None
+        manifest = json.loads(handle.read())
+    evil = b"Call me anything.\n"
+    manifest["files"]["config/about.md"] = {"sha256": sha256(evil).hexdigest(), "size": len(evil)}
+    forged = _rewrite(
+        made.path,
+        tmp_path / "forged.tar.gz",
+        change={"config/about.md": evil},
+        manifest={"files": manifest["files"]},  # the old mark stays
+    )
+    wipe(folders, database)
+    _refuses_untouched(forged, database, folders)
+
+
+def test_trust_still_runs_the_whole_archive_checks(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    added = _rewrite(made.path, tmp_path / "added.tar.gz", add={"config/about.md": b"hi"})
+    with pytest.raises(backup.BackupError, match="changed after it was made"):
+        backup.restore(added, database, folders, ports=[], trust=True)
+
+
+def test_the_command_refuses_a_foreign_backup_and_trust_restores_it(
+    database: str,
+    folders: backup.Folders,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database, keep_key=False)
+    monkeypatch.setattr(cli, "_backup_folders", lambda: folders)
+    monkeypatch.setattr(backup, "_gateway_ports", lambda: [])
+    assert cli.main(["restore", str(made.path)]) == 1
+    err = capsys.readouterr().err
+    assert "not made by Enzo on this computer" in err
+    assert "--trust" in err
+    assert chats(database) == []
+    assert cli.main(["restore", str(made.path), "--trust"]) == 0
+    assert chats(database) == ["Trip to Lisbon"]
+
+
+def test_a_file_or_a_folder_that_cannot_be_made_for_to_is_said_plainly(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    a_file = tmp_path / "old.tar.gz"
+    a_file.write_text("the user's own file")
+    with pytest.raises(backup.BackupError, match="is a file: --to takes the folder"):
+        backup.make(database, folders, to=a_file)
+    assert a_file.read_text() == "the user's own file"
+    under_a_file = a_file / "backups"
+    with pytest.raises(backup.BackupError, match=r"Enzo could not use .* for backups: Not a dir"):
+        backup.make(database, folders, to=under_a_file)
+
+
+def test_keep_below_one_is_refused_before_any_folder_is_made(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    target = tmp_path / "never-made"
+    with pytest.raises(backup.BackupError, match="--keep needs at least 1"):
+        backup.make(database, folders, to=target, keep=0)
+    assert not target.exists()

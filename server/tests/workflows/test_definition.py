@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from enzo.tools.fence import holds_fenced
 from enzo.workflows import BUILT_IN, Input, Step, Workflow, WorkflowInputError
 from enzo.workflows.definition import Output, render, title_of
 from tests.workflows.fakes import SWEEP
@@ -16,6 +17,7 @@ PINNED = {
     "inbox-digest": (1, "0257658dc967cff4"),
     "check-my-prs": (1, "6435facdb337571d"),
     "deep-research": (1, "c2e90b2c00546f0f"),
+    "draft-replies": (1, "e431717ae80d3f13"),
 }
 
 
@@ -39,7 +41,8 @@ def test_a_changed_definition_has_another_fingerprint_and_a_stored_one_comes_bac
 
 
 def test_built_ins_only_read_and_use_tools_that_exist() -> None:
-    """Every step of a built-in reads only: no tool that sends, changes or deletes."""
+    """Every step of a built-in reads only: no tool that sends, changes or deletes. The one
+    write is draft-replies' saving a Gmail draft, pinned to the email it answers (ADR 0082)."""
     reads = {
         "web_search",
         "read_page",
@@ -50,14 +53,18 @@ def test_built_ins_only_read_and_use_tools_that_exist() -> None:
         "github_pull_request_read",
     }
     for flow in BUILT_IN:
-        assert set(flow.tools()) <= reads, flow.name
+        writes = {"save_reply_draft"} if flow.name == "draft-replies" else set()
+        assert set(flow.tools()) <= reads | writes, flow.name
         assert all(not s.ask for s in flow.steps)
     assert BUILT_IN[0].needs is None  # comparing pages needs no account
     assert [w.needs for w in BUILT_IN[1:]] == [
         ("Gmail", "/login google read"),
         ("GitHub", "/login github"),
         None,  # researching the web needs no account either
+        ("Gmail", "/login google"),  # drafts need full access
     ]
+    (drafting,) = [w for w in BUILT_IN if w.name == "draft-replies"]
+    assert drafting.steps[-1].tools == ("save_reply_draft",)  # the last step can only save
 
 
 def _step(**changes: object) -> Workflow:
@@ -157,3 +164,19 @@ def test_a_template_is_filled_in_once_and_earlier_outputs_are_fenced() -> None:
     assert many == "Pages:\n- a.example\n- b.example"
     title = title_of(SWEEP.steps[0], flow=SWEEP, inputs=inputs, item="https://www.a.example/x/")
     assert title == "Read a.example/x"
+
+
+def test_fenced_inputs_and_item_are_wrapped_as_data_but_titles_never_are() -> None:
+    inputs = SWEEP.take({"pages": ["a.example", "b.example"], "focus": "price"})
+    brief = SWEEP.steps[0].brief
+    plain = render(brief, flow=SWEEP, inputs=inputs, item="a.example")
+    assert not holds_fenced(plain)
+    fenced = render(brief, flow=SWEEP, inputs=inputs, item="a.example", fenced=True)
+    assert '<untrusted-data source="workflow item"' in fenced
+    assert '<untrusted-data source="workflow input focus"' in fenced
+    assert "a.example\n</untrusted-data" in fenced
+    many = render("{input.pages}", flow=SWEEP, inputs=inputs, fenced=True)
+    assert many.count("<untrusted-data") == 1  # the whole list is fenced once
+    assert "- a.example\n- b.example\n</untrusted-data" in many
+    title = title_of(SWEEP.steps[0], flow=SWEEP, inputs=inputs, item="https://a.example/")
+    assert title == "Read a.example"

@@ -2,9 +2,10 @@
 
 Runs the app in a pseudo-terminal (it needs a TTY), types fast like a person or a paste, and reads
 the screen through a terminal emulator (pyte), so cursor-addressed redraws are read like a user sees
-them. Needs a running gateway. Usage, from clients/cli:
+them. Needs a running gateway and its token (ADR 0097). Usage, from clients/cli:
 
-    uv run --no-project --with pyte==0.8.2 python -I scripts/tty-smoke.py . "$(mktemp -d)"
+    ENZO_API_TOKEN="$(cd ../../server && uv run enzo token)" \
+      uv run --no-project --with pyte==0.8.2 python -I scripts/tty-smoke.py . "$(mktemp -d)"
 """
 
 import os

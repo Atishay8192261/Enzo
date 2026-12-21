@@ -1,20 +1,21 @@
 """The agent gateway: auth, health, brains, and the route groups (spec §2.3, §3)."""
 
 import asyncio
+import functools
 import logging
 import os
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -33,9 +34,8 @@ from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
-from enzo.brief.draft_store import DraftStore
-from enzo.brief.draft_tools import draft_tools
-from enzo.brief.drafts import DraftReplies
+from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
+from enzo.browser.held import HeldSignIns
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import ProjectChanges, Projects, code_tools
@@ -43,6 +43,7 @@ from enzo.config import Settings
 from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
+from enzo.connectors.maps import maps_tools
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.overlay import Overlay
 from enzo.desktop.session import Desktops
@@ -51,37 +52,59 @@ from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
 from enzo.gateway.about import about_routes
 from enzo.gateway.approvals import approval_routes
+from enzo.gateway.browser_control import browser_control_routes
+from enzo.gateway.browser_preview import browser_preview_routes
 from enzo.gateway.chat_search import search_routes
 from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
-from enzo.gateway.custom_connectors import UserConnectors, custom_connector_routes
+from enzo.gateway.custom_connectors import (
+    UserConnectors,
+    custom_connector_routes,
+    mcp_sign_in_routes,
+)
+from enzo.gateway.demo import DemoLimits, kept_in_demo
+from enzo.gateway.drafts import draft_routes
 from enzo.gateway.export import export_routes
 from enzo.gateway.feed import feed_routes
 from enzo.gateway.files import file_routes
 from enzo.gateway.firstrun import setup_routes
+from enzo.gateway.github import github_routes
 from enzo.gateway.goals import goal_routes
 from enzo.gateway.google import google_routes
+from enzo.gateway.headers import SecurityHeaders
 from enzo.gateway.helpers import helper_routes
+from enzo.gateway.home import home_routes
 from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
+from enzo.gateway.logins import login_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
 from enzo.gateway.note_folders import note_routes
 from enzo.gateway.origin import SameSiteOnly
+from enzo.gateway.panels import panel_routes
 from enzo.gateway.people import people_routes
+from enzo.gateway.persona import persona_routes
+from enzo.gateway.phone import phone_routes
 from enzo.gateway.playbooks import playbook_routes
 from enzo.gateway.privacy import privacy_routes
 from enzo.gateway.projects import project_routes
 from enzo.gateway.quiet import quiet_routes
+from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
+from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
+from enzo.home import connect
+from enzo.home.connect import ConnectNotes
+from enzo.home.deadlines import Deadlines
+from enzo.home.weather import Weather
+from enzo.hooks.mailbox import Mailbox
 from enzo.hooks.sources import Sources
 from enzo.hooks.store import Hooks
 from enzo.hooks.tools import watch_tools
@@ -91,12 +114,20 @@ from enzo.ideas.tools import idea_tools
 from enzo.images.store import ImageStore
 from enzo.images.tools import image_tools
 from enzo.library import KeepDelivered, Library
+from enzo.logins import FILE as LOGINS_FILE
+from enzo.logins import LoginVault
 from enzo.media.tools import media_tools
 from enzo.memory import Memory
+from enzo.memory.sensitive import KeepOut
 from enzo.notes.store import Notes
 from enzo.notes.tools import notes_tools
+from enzo.panels.runner import PanelRunner
+from enzo.panels.store import Panels
+from enzo.panels.tools import panel_tools
 from enzo.paths import data_dir, state_dir
 from enzo.people import People, Tracked
+from enzo.persona import Persona
+from enzo.phone import Phone, kind_of
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
 from enzo.recordings import recording_tools
@@ -104,6 +135,7 @@ from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
+from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
 from enzo.store.repository import Store
@@ -111,10 +143,11 @@ from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.cards import card_tools
 from enzo.tools.chats import chat_tools
 from enzo.tools.focus import in_toolbox
+from enzo.tools.pinned import public_client
 from enzo.tools.registry import Tool, ToolRegistry
 from enzo.tools.stored import OutputStore, stored_tools
 from enzo.workflows import BUILT_IN, Workflows, WorkflowStore, workflow_tools
-from enzo.workflows.builtin import DEEP_RESEARCH
+from enzo.workflows.builtin import DEEP_RESEARCH, DRAFT_REPLIES
 from enzo.workflows.research import Research
 
 log = logging.getLogger("enzo.gateway")
@@ -142,7 +175,7 @@ class BrainOut(BaseModel):
     vision: bool = False
 
 
-def create_app(
+def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway injects, keyword-only
     settings: Settings | None = None,
     *,
     service: ConversationService | None = None,
@@ -151,11 +184,14 @@ def create_app(
     helpers: Subagents | None = None,
     workflows: Workflows | None = None,
     on_idle: Callable[[], None] | None = None,
+    web_sessions: Path | None = None,
 ) -> FastAPI:
     """Build the gateway. Tests inject a service; otherwise the real one is built at startup.
 
     ``on_idle``: called when no reminder is left to deliver (an installed gateway that was kept
     running for reminders may then stop).
+    ``web_sessions``: the file that keeps the web app's sign-ins across restarts; None keeps them
+    in memory (tests, ``enzo-server``).
     """
     cfg = settings or Settings()
 
@@ -174,9 +210,23 @@ def create_app(
         async with _running(app, cfg, accounts, on_idle):
             yield
 
-    app = FastAPI(title="Enzo Gateway", version=__version__, lifespan=lifespan)
+    # No /docs or /redoc: they load scripts from a CDN on the gateway's own address.
+    app = FastAPI(
+        title="Enzo Gateway",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
+    if cfg.demo:
+        # One visitor's Enzo in the hosted demo (ADR 0103): sees paths with /api stripped.
+        app.add_middleware(DemoLimits)
+    # Sign-in links reach the browser on a command line any local user can read (M11).
+    app.add_middleware(SameUserSignIns)
     # The web app calls /api/…: in development Vite strips the prefix, here the gateway does.
     app.add_middleware(StripApiPrefix)
+    # Details typed on a one-time sign-in card wait here for the browser step (gap 2).
+    app.state.held_sign_ins = HeldSignIns()
     if service is not None:
         app.state.service = service  # available even when the ASGI server skips lifespan
     if background is not None:
@@ -189,12 +239,34 @@ def create_app(
         app.state.accounts = accounts
     app.exception_handler(RequestValidationError)(_invalid_request)
 
-    def authorized(authorization: Annotated[str | None, Header()] = None) -> None:
-        if cfg.api_token is None:
+    sessions = (
+        WebSessions(cfg.api_token.get_secret_value(), web_sessions)
+        if cfg.api_token is not None
+        else None
+    )
+
+    def authorized(
+        response: Response,
+        authorization: Annotated[str | None, Header()] = None,
+        enzo_session: Annotated[str | None, Cookie()] = None,
+    ) -> None:
+        """The bearer token (programs) or the session cookie ``/auth/web`` sets (the web app).
+
+        The cookie holds a session secret, never the token (ADR 0097 decision 7).
+        """
+        if cfg.api_token is None or sessions is None:
             return
         expected = f"Bearer {cfg.api_token.get_secret_value()}"
-        if authorization is None or not secrets.compare_digest(authorization, expected):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong bearer token")
+        if authorization is not None and secrets.compare_digest(
+            authorization.encode(), expected.encode()
+        ):
+            return
+        seen = sessions.check(enzo_session)
+        if enzo_session is not None and seen != "no":
+            if seen == "renewed":  # the browser keeps the cookie as long as the session lasts
+                set_session_cookie(response, enzo_session)
+            return
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong token")
 
     auth = Depends(authorized)
 
@@ -221,17 +293,35 @@ def create_app(
         ]
 
     _include_routes(app, auth, cfg)
+    if sessions is not None:
+        app.include_router(web_sign_in_routes(auth, sessions))
     _finish(app, cfg)
     return app
+
+
+def _logins(app: FastAPI, cfg: Settings) -> LoginVault:
+    """Sign-in details under the user's own passphrase, locked after every start (ADR 0093)."""
+    app.state.logins = vault = LoginVault(cfg.config_dir / LOGINS_FILE)
+    return vault
+
+
+def _held(app: FastAPI) -> HeldSignIns:
+    """Details typed on a one-time sign-in card, in memory until the step uses them: the same
+    place the card's login answer puts them (set in ``create_app``)."""
+    held: HeldSignIns = app.state.held_sign_ins
+    return held
 
 
 def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     """The route groups, each behind the token."""
     app.include_router(search_routes(auth))  # before /conversations/{id}
+    app.include_router(browser_preview_routes(auth))  # before /conversations/{id}
+    app.include_router(browser_control_routes(auth, demo=cfg.demo))  # ADR 0111
     app.include_router(conversation_routes(auth))
     app.include_router(approval_routes(auth))
     app.include_router(playbook_routes(auth))
     app.include_router(about_routes(auth))
+    app.include_router(persona_routes(auth))
     app.include_router(image_routes(auth))
     app.include_router(media_routes(auth))
     app.include_router(file_routes(auth))
@@ -250,18 +340,25 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(workflow_routes(auth))
     app.include_router(connection_routes(auth))
     app.include_router(custom_connector_routes(auth))
+    app.include_router(mcp_sign_in_routes())
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
+    app.include_router(github_routes(auth))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
+    app.include_router(home_routes(auth, cfg))
+    app.include_router(panel_routes(auth))
     app.include_router(quiet_routes(auth))
+    app.include_router(phone_routes(auth))
+    app.include_router(login_routes(auth))
+    app.include_router(draft_routes(auth))
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
 
 
 @asynccontextmanager
-async def _running(
+async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and stopped in reverse
     app: FastAPI,
     cfg: Settings,
     accounts: AccountsService | None,
@@ -272,86 +369,96 @@ async def _running(
     config = load_config(cfg.brains_config)
     # One client for tools and sign-in: no automatic redirects (read_page checks every hop).
     http = httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False)
+    # Outside pages (read_page, watches): connects go only to addresses just checked (M2).
+    web = public_client(20.0)
     # Images the user attaches, and screenshots, kept private with where each came from (ADR 0033).
     images = ImageStore(data_dir() / "images")
     acct, google, router = _accounts_and_brains(cfg, config, accounts, http, images)
     app.state.accounts = acct
     outputs, index = _context_stores(store, config, cfg)
-    memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index)
-    # Reminders and reports: a desktop notification.
+    app.state.keep_out = keep_out = KeepOut(cfg.config_dir)
+    memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index, keep_out)
+    # Reminders and reports: a desktop notification, and a ping on the phone that says only
+    # what kind of thing it is, once the user turned that on (ADR 0083).
     notify = here = desktop if cfg.notify else silent
-    runner = Runner(schedule, Bus(), notify=notify, on_idle=on_idle)
+    app.state.phone = phone = Phone(cfg.config_dir, acct.vault, http)
+    reminders = phone.alongside(notify, lambda _title: "reminder")
+    runner = Runner(schedule, Bus(), notify=reminders, on_idle=on_idle)
     # Reports Enzo makes on its own wait out the user's quiet hours; reminders do not.
-    reports = _quiet(app, cfg, store, runner, notify)
+    reports = _quiet(app, cfg, store, runner, phone.alongside(notify, kind_of))
     finished = FinishedTasks()
     # Enzo's own browser profile, in its private data folder (ADR 0027). A card in the middle of
     # a browser or desktop task is a notification on this computer only (#87).
-    browsers = _browsers(cfg, here)
+    app.state.browsers = browsers = _browsers(cfg, here)
     # The user's own desktop apps, one approved task at a time (ADR 0035).
     desktops = _desktops(cfg, config, notify, here)
-    tools = ToolRegistry(
-        [
-            *core_tools(
-                workspace=cfg.workspace_dir,
-                memory=memory,
-                schedule=schedule,
-                finished=finished,
-                goals=goals,
-                people=people,
-                tracked=tracked,
-                http=http,
-                tavily_key=lambda: acct.api_key("tavily"),
+    every = [
+        *core_tools(
+            workspace=cfg.workspace_dir,
+            memory=memory,
+            schedule=schedule,
+            finished=finished,
+            goals=goals,
+            people=people,
+            tracked=tracked,
+            http=web,
+            tavily_key=lambda: acct.api_key("tavily"),
+            on_set=runner.poke,
+            index=index,
+            private=(cfg.config_dir,),
+        ),
+        *stored_tools(outputs),
+        *image_tools(images),
+        *_media_tools(app, store, config, acct, cfg, images),
+        # Recordings to transcripts and action items, with the same key (ADR 0078).
+        *in_toolbox(
+            "media",
+            recording_tools(
+                cfg.workspace_dir,
+                app.state.voice,
+                tracked,
+                schedule,
+                private=(cfg.config_dir,),
                 on_set=runner.poke,
-                index=index,
+                kept=Library(store.engine, cfg.workspace_dir).paths,
+            ),
+        ),
+        *in_toolbox(
+            "browser",
+            browser_tools(browsers, images, _logins(app, cfg), _held(app), control=not cfg.demo),
+        ),
+        *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
+        *in_toolbox("privacy", privacy_tools(discretion.rules)),
+        # The user's own code projects, each folder granted once (ADR 0041).
+        *in_toolbox(
+            "code",
+            code_tools(
+                _projects(app, store, cfg),
+                changes=ProjectChanges(data_dir() / "projects"),
                 private=(cfg.config_dir,),
             ),
-            *stored_tools(outputs),
-            *image_tools(images),
-            *_media_tools(app, store, config, acct, cfg, images),
-            # Recordings to transcripts and action items, with the same key (ADR 0078).
-            *in_toolbox(
-                "media",
-                recording_tools(
-                    cfg.workspace_dir,
-                    app.state.voice,
-                    tracked,
-                    schedule,
-                    private=(cfg.config_dir,),
-                    on_set=runner.poke,
-                    kept=Library(store.engine, cfg.workspace_dir).paths,
-                ),
-            ),
-            *in_toolbox("browser", browser_tools(browsers, images)),
-            *in_toolbox("computer", desktop_tools(desktops, images) if desktops else ()),
-            *in_toolbox("privacy", privacy_tools(discretion.rules)),
-            # The user's own code projects, each folder granted once (ADR 0041).
-            *in_toolbox(
-                "code",
-                code_tools(
-                    _projects(app, store, cfg),
-                    changes=ProjectChanges(data_dir() / "projects"),
-                    private=(cfg.config_dir,),
-                ),
-            ),
-        ],
-        retain=outputs,
-    )
-    app.state.brief_drafts = draft_consent = DraftStore(store.engine)
-    drafts = DraftReplies(store, draft_consent, google, router, discretion)
+        ),
+    ]
+    # A visitor's Enzo in the hosted demo keeps to its own folders (ADR 0103).
+    tools = ToolRegistry(every, retain=outputs, keep=kept_in_demo if cfg.demo else None)
     app.state.background, watcher = _background(
         store,
-        http,
+        web,
         tools,
         runner,
         cfg,
         reports,
         goals=goals,
         people=people,
+        tracked=tracked,
         stored=outputs.root,
-        drafts=drafts,
+        images=images,
     )
-    for t in in_toolbox("schedule", draft_tools(draft_consent, google)):
-        tools.register(t)
+    app.state.deadlines = deadlines = Deadlines(watcher.sources)
+    # Home's weather panel asks Open-Meteo, only once the user shared a location (ADR 0101).
+    app.state.weather = Weather(web)
+    if (briefs := app.state.background.briefs) is not None:
+        briefs.then(lambda _job: _refresh(deadlines))  # the cards are read again with each brief
     app.state.service = service = ConversationService(
         store,
         router,
@@ -368,17 +475,23 @@ async def _running(
         images=images,
         workspace=cfg.workspace_dir,
     )
+    service.add_notes(memory.name_note)  # what the user is called, with every message
     _surfaces(app, service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, reports)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
     app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, reports)
+    app.state.drafts = _drafts(cfg, tools, schedule, flows, app.state.background.briefs)
+    app.state.panels = panels = _panels(store, service, runner)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
     runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
     watcher.connect(service, runner.poke)
-    connectors = await _connectors(app, cfg, tools, acct, http, google)
+    service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
+    resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
+    runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
+    connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover()  # helpers that were working pick up where they stopped
@@ -391,10 +504,13 @@ async def _running(
         await index.close()
         await runner.stop()
         await tasks.stop()
+        await panels.stop()
+        await mailbox.stop()
         await app.state.background.close()  # watches and briefs
         await _close_apps(browsers, desktops)
         await connectors.close()
         await http.aclose()
+        await web.aclose()
         await store.close()
 
 
@@ -405,14 +521,16 @@ async def _connectors(
     acct: AccountsService,
     http: httpx2.AsyncClient,
     google: GoogleConnectors,
+    on_signed_in: Callable[[str], Awaitable[None]],
 ) -> "Connectors":
-    """GitHub and Google (ADR 0012, 0026), then the user's own MCP servers (ADR 0062), listed in
-    the background so a slow one never holds up the start."""
+    """GitHub, Google and Google Maps (ADR 0012, 0026, 0080), then the user's own MCP servers
+    (ADR 0062), listed in the background so a slow one never holds up the start."""
     servers = CustomServers(cfg.config_dir / "mcp-servers.json", acct.vault, reserved=RESERVED)
-    app.state.custom_connectors = custom = UserConnectors(servers, tools, cwd=cfg.workspace_dir)
-    connectors = Connectors(tools, acct, http, google, custom=custom)
+    app.state.custom_connectors = custom = UserConnectors(servers, tools, port=cfg.port)
+    connectors = Connectors(tools, acct, http, google, custom=custom, on_signed_in=on_signed_in)
     await connectors.refresh("github")
     await connectors.refresh("google")
+    await connectors.refresh("maps")
     acct.on_change(connectors.changed)
     custom.start()
     return connectors
@@ -437,6 +555,7 @@ def _surfaces(
     # The user's own playbooks over the built-in ones, and learning new ones (ADR 0050).
     service.playbooks = playbooks = Playbooks(cfg.config_dir / "skills")
     service.about = About(cfg.config_dir / "about.md")
+    service.persona = Persona(cfg.config_dir)  # Enzo's character and name (ADR 0081)
     playbooks.refresh(service.registry)
     # Things to do some day: the user's own, and Enzo's suggestions with why (ADR 0059).
     service.ideas = ideas = Ideas(store.engine)
@@ -445,7 +564,11 @@ def _surfaces(
         *in_toolbox("playbooks", playbook_tools(playbooks, service.registry)),
         *in_toolbox("ideas", idea_tools(ideas)),
         *in_toolbox(
-            "documents", document_tools(cfg.workspace_dir, library, private=(cfg.config_dir,))
+            "documents",
+            # The demo's computer is not the visitor's: its documents stay out of reach (ADR 0103).
+            document_tools(
+                cfg.workspace_dir, library, private=(cfg.config_dir,), outside_ok=not cfg.demo
+            ),
         ),
         *in_toolbox("documents", office_tools(cfg.workspace_dir, images)),
         *in_toolbox("chats", chat_tools(store)),
@@ -477,14 +600,14 @@ async def _close_apps(browsers: Browsers, desktops: Desktops | None) -> None:
 
 
 def _records(
-    store: Store, cfg: Settings, index: SemanticIndex
+    store: Store, cfg: Settings, index: SemanticIndex, keep_out: KeepOut
 ) -> tuple[Memory, Schedule, Goals, People, Tracked, Discretion]:
     """What Enzo keeps about the user's life, each store made once and shared by every part."""
-    memory = Memory(store.engine, cfg.workspace_dir, index=index)
+    memory = Memory(store.engine, cfg.workspace_dir, index=index, keep_out=keep_out)
     schedule = Schedule(store.engine)
     goals = Goals(store.engine, cfg.workspace_dir, schedule)
     # The people in the user's life and what is tracked with them (ADR 0036).
-    people = People(store.engine, cfg.workspace_dir, index=index)
+    people = People(store.engine, cfg.workspace_dir, index=index, keep_out=keep_out)
     tracked = Tracked(store.engine, index=index)
     # What is sent out is checked for private details; the user's discretion rules (ADR 0029).
     discretion = Discretion(Rules(store.engine), memory, people)
@@ -504,6 +627,8 @@ def _accounts_and_brains(
         acct.enable_chatgpt(host_id(cfg.config_dir), http)
     if acct.google is None:
         acct.enable_google(http, configured=_google_client(cfg))
+    if acct.github is None and cfg.github_client_id and cfg.github_client_id.strip():
+        acct.enable_github(cfg.github_client_id, http)
     google = GoogleConnectors(lambda: acct.google)
     acct.set_google_check(google.check)
     env = os.environ if cfg.use_env_keys else None  # opt-in only (#24)
@@ -552,6 +677,30 @@ def _workflows(
     for t in in_toolbox("workflows", workflow_tools(flows, schedule)):
         tools.register(t)
     return flows
+
+
+def _panels(store: Store, service: ConversationService, runner: Runner) -> PanelRunner:
+    """Panels on Home (ADR 0101): their runs on the runner's clock, and the brain's tools."""
+    panels = PanelRunner(
+        Panels(store.engine), runner.schedule, service, runner.bus, on_set=runner.poke
+    )
+    for t in in_toolbox("panels", panel_tools(panels)):
+        service.registry.register(t)
+    runner.add(panels)
+    return panels
+
+
+def _drafts(
+    cfg: Settings, tools: ToolRegistry, schedule: Schedule, flows: Workflows, briefs: Briefs
+) -> DraftReplies:
+    """Draft replies ahead (ADR 0082): off until the user turns it on; then a drafting run after
+    each brief, whose result lists the drafts really saved."""
+    drafts = DraftReplies(cfg.config_dir, tools.get)
+    for t in in_toolbox("schedule", draft_tools(drafts, schedule)):
+        tools.register(t)
+    flows.finishers[DRAFT_REPLIES.name] = finisher(drafts)
+    briefs.then(after_brief(drafts, flows))
+    return drafts
 
 
 def _quiet(app: FastAPI, cfg: Settings, store: Store, runner: Runner, notify: Notify) -> Notify:
@@ -625,12 +774,40 @@ def _watcher(
 ) -> Watcher:
     """Watches check on the runner's clock with no model call; a change wakes a turn (ADR 0031).
     Their checks read through the connected accounts' tools, found by name when they run."""
-    sources = Sources(http=http, tools=tools.get, own_port=cfg.port)
+    sources = Sources(
+        http=http,
+        tools=tools.get,
+        own_port=cfg.port,
+        local_ok=not cfg.demo,  # the demo's computer is not the visitor's (ADR 0103)
+        on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
+    )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
     for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
         tools.register(t)
     runner.add(watcher)
     return watcher
+
+
+def _mailbox(
+    store: Store,
+    watcher: Watcher,
+    service: ConversationService,
+    acct: AccountsService,
+    notify: Notify,
+) -> Mailbox:
+    """Email Enzo (ADR 0090): picks up Gmail threads the user labels "Enzo", on the runner."""
+
+    def me() -> str | None:
+        credential = acct.google.credential() if acct.google else None
+        return credential.email if credential else None
+
+    mailbox = Mailbox(watcher.sources, store.engine, me=me, notify=notify)
+    mailbox.connect(service)
+    return mailbox
+
+
+async def _refresh(deadlines: Deadlines) -> None:
+    await deadlines.refresh()
 
 
 def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner's clock
@@ -643,19 +820,23 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     *,
     goals: Goals,
     people: People,
+    tracked: Tracked,
     stored: Path,
-    drafts: DraftReplies,
+    images: ImageStore,
 ) -> tuple[Background, Watcher]:
     """Watches, then the daily brief (ADR 0053): put together in code on the runner's clock,
     reading the calendar and email the way a watch does."""
     watcher = _watcher(store, http, tools, runner, cfg, notify)
     schedule = runner.schedule
-    brief = Brief(schedule=schedule, goals=goals, people=people, reader=watcher.sources)
-    briefs = Briefs(schedule, brief, runner.bus, notify=notify, drafts=drafts)
+    brief = Brief(
+        schedule=schedule, goals=goals, people=people, tracked=tracked, reader=watcher.sources
+    )
+    briefs = Briefs(schedule, brief, runner.bus, notify=notify)
     for t in in_toolbox("schedule", brief_tools(schedule, brief, on_set=runner.poke)):
         tools.register(t)
     runner.add(briefs)
-    runner.add(TemporaryChats(store, stored))  # deleted days after their last message (ADR 0065)
+    # Deleted days after their last message, with the images only they held (ADR 0065).
+    runner.add(TemporaryChats(store, stored, images=images))
     return Background(schedule, runner.bus, runner, watcher, briefs), watcher
 
 
@@ -681,6 +862,8 @@ def _finish(app: FastAPI, cfg: Settings) -> None:
     if (web / "index.html").is_file():
         # An installed Enzo serves its web app itself (#23): routes above win, the rest is the app.
         app.mount("/", StaticFiles(directory=str(web), html=True), name="web")
+    # Outermost: every response, a refusal included, keeps the browser to Enzo's origin.
+    app.add_middleware(SecurityHeaders)
 
 
 async def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -701,33 +884,61 @@ class Connectors:
         google: GoogleConnectors | None = None,
         *,
         custom: UserConnectors | None = None,
+        on_signed_in: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._registry = registry
         self._accounts = accounts
         self._http = http
         self._google = google
         self._custom = custom
+        #: Told, once its tools are in, that an account was just connected (ADR 0088).
+        self._on_signed_in = on_signed_in
         self._tasks: set[asyncio.Task[None]] = set()
+        #: Per connector, the latest refresh: an older one still listing changes nothing.
+        self._latest: dict[str, int] = {}
 
     async def refresh(self, name: str) -> None:
+        run = self._latest[name] = self._latest.get(name, 0) + 1
         if name == "google" and self._google is not None:
-            self._registry.replace_group(name, await self._google.tools())  # never raises
+            loaded = await self._google.tools()  # never raises
+        elif name in ("github", "maps"):
+            loaded = await self._listed(name)
+        else:
             return
-        if name != "github":
-            return
+        if self._latest[name] == run:  # else a later change (a disconnect) decides
+            self._registry.replace_group(name, loaded)
+            problem = None if loaded or name == "google" else self._accounts.problem(name)
+            if problem is None:
+                self._registry.unusable.pop(name, None)
+            else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)
+                self._registry.unusable[name] = problem
+
+    async def _listed(self, name: str) -> list[Tool[Any, Any]]:
         try:
-            loaded = await github_tools(lambda: self._accounts.api_key("github"), self._http)
+            key = functools.partial(self._accounts.api_key, name)
+            loaded = (
+                await github_tools(self._accounts.github_token, self._http)
+                if name == "github"
+                else await maps_tools(key)
+            )
         except Exception as exc:  # unreachable or rejected: keep running without these tools
             log.warning("connector unavailable", extra={"connector": name, "error": str(exc)})
             loaded = []
-        self._registry.replace_group(name, loaded)
+        return loaded
+
+    async def _changed(self, name: str) -> None:
+        await self.refresh(name)
+        if self._on_signed_in is not None and self._accounts.connected(name):
+            await self._on_signed_in(name)
 
     def changed(self, name: str) -> None:
-        task = asyncio.get_running_loop().create_task(self.refresh(name))
+        task = asyncio.get_running_loop().create_task(self._changed(name))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def close(self) -> None:
+        if self._accounts.github is not None:
+            await self._accounts.github.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

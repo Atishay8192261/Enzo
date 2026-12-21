@@ -71,6 +71,8 @@ class Flows:
     rig: Rig
     flows: Workflows
     notified: list[str] = field(default_factory=list)
+    #: The notifications' titles, in the same order (set in code, ADR 0083).
+    titles: list[str] = field(default_factory=list)
 
     async def ended(self, run_id: int, *statuses: str) -> Run:
         """Wait (with real time: steps run in the background) until the run is in a status."""
@@ -114,15 +116,17 @@ def flows(
 ) -> Flows:
     r = rig(store, dict(routes), max_working=max_working)
     notified: list[str] = []
+    titles: list[str] = []
 
-    async def notify(_title: str, body: str) -> bool:
+    async def notify(title: str, body: str) -> bool:
         notified.append(body)
+        titles.append(title)
         return True
 
     made = Workflows(r.helpers, WorkflowStore(store.engine), r.bus, catalog, notify=notify)
     for t in workflow_tools(made, schedule):
         r.service.registry.register(t)
-    return Flows(r, made, notified)
+    return Flows(r, made, notified, titles)
 
 
 FENCE_ID = re.compile(r'id="[0-9a-f]{16}"')

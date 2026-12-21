@@ -19,7 +19,7 @@ def started(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
     @contextlib.contextmanager
     def gateway(dep: object = None) -> Iterator[SimpleNamespace]:
         runs.append(["gateway", getattr(dep, "destination", "local")])
-        yield SimpleNamespace(url="http://127.0.0.1:8787")
+        yield SimpleNamespace(url="http://127.0.0.1:8787", token=None)
 
     def call(argv: list[str], **_kwargs: object) -> int:
         runs.append(argv)
@@ -77,6 +77,21 @@ def test_once_deployed_enzo_opens_the_always_on_one_and_local_opens_this_compute
     assert gateways == [["gateway", "me@box"], ["gateway", "local"], ["gateway", "me@box"]]
     assert started[-1][1:] == ["--continue"]
     assert cli.main(["--remote", "elsewhere"]) == 1  # not where Enzo is deployed: said, not guessed
+
+
+@pytest.mark.parametrize("argv", [["connect"], ["--remote", "box"], ["connect", "box"]])
+def test_connect_with_nothing_deployed_says_so_before_fetching_the_terminal_app(
+    argv: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path / "config"))  # nothing deployed
+    fetched: list[object] = []
+    monkeypatch.setattr("enzo.cli.tui.ensure", lambda *a, **_k: fetched.append(a))
+    assert cli.main(argv) == 1
+    assert "Enzo isn't deployed anywhere from this computer yet" in capsys.readouterr().err
+    assert fetched == []  # no download of the terminal app just to say that
 
 
 @pytest.fixture

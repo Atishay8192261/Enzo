@@ -7,6 +7,7 @@ import type {
   ChatClient,
   ChatsClient,
   ConnectorsClient,
+  ConnectorToolsClient,
   ContextClient,
   ConversationMemory,
   FeedClient,
@@ -16,9 +17,11 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LoginsClient,
   MediaClient,
   MemoryClient,
   PeopleClient,
+  PersonaClient,
   PlaybooksClient,
   PrivacyClient,
   ProjectsClient,
@@ -27,6 +30,8 @@ import type {
   SetupClient,
   SpendingClient,
   Start,
+  StoredImagesClient,
+  TrashClient,
   WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -44,6 +49,9 @@ import type {
   Idea,
   ImportRow,
   MediaOverview,
+  Persona,
+  PersonaEdit,
+  PersonaPreset,
   ProviderConnection,
   Spend,
   Usage,
@@ -224,6 +232,7 @@ export const NO_SPEND: Spend = {
   unpriced: 0,
   plan_calls: 0,
   plan_estimate_usd: 0,
+  plan_unestimated: 0,
   calls: 0,
   input_tokens: 0,
   output_tokens: 0,
@@ -235,9 +244,11 @@ export type Client = ChatClient &
   PlaybooksClient &
   AboutClient &
   ConnectorsClient &
+  ConnectorToolsClient &
   ImportClient &
   AccountsClient &
   ChatsClient &
+  TrashClient &
   MemoryClient &
   PrivacyClient &
   ProjectsClient &
@@ -248,6 +259,7 @@ export type Client = ChatClient &
   HelpersClient &
   WorkflowsClient &
   ImagesClient &
+  StoredImagesClient &
   LibraryClient &
   FeedClient &
   IdeasClient &
@@ -255,9 +267,48 @@ export type Client = ChatClient &
   UpdateClient &
   SpendingClient &
   ContextClient &
-  QuietClient;
+  QuietClient &
+  LoginsClient &
+  PersonaClient;
+
+/** The presets the gateway offers (ADR 0081), for fakes. */
+export const PERSONA_PRESETS: PersonaPreset[] = [
+  {
+    id: "friend",
+    label: "Friend",
+    blurb: "Warm and direct, a little funny, honest when you're wrong.",
+  },
+  { id: "aide", label: "Aide", blurb: "Calm and polished, like a chief of staff." },
+  {
+    id: "playful",
+    label: "Playful",
+    blurb: "More wit and personality; the answer still comes first.",
+  },
+  { id: "plain", label: "Plain", blurb: "No character: only Enzo's answering rules." },
+  { id: "own", label: "Your own", blurb: "Your own words, in persona.md." },
+];
+
+/** A persona as the gateway shows it. */
+export function personaOf(name = "Enzo", preset = "friend", text = ""): Persona {
+  return {
+    name,
+    preset,
+    problem: null,
+    presets: PERSONA_PRESETS,
+    words: {
+      text,
+      seen: text ? "w1" : null,
+      problem: null,
+      location: "~/.config/enzo/persona.md",
+      limit: 2000,
+    },
+    name_limit: 24,
+  };
+}
 
 /** An event stream with nothing to say: it stays open until the app closes it. */
+const QUIET_OFF = { start: null, end: null, days: [], feed_only: [], held: 0 };
+
 export async function* quiet(signal?: AbortSignal): AsyncGenerator<GatewayEvent> {
   await new Promise<void>((resolve) => {
     if (signal?.aborted) return resolve();
@@ -360,6 +411,8 @@ export function idea(more: Partial<Idea> = {}): Idea {
   };
 }
 
+const PHONE_OFF = { on: false, server: "https://ntfy.sh", topic: null, subscribe: null };
+
 export function fakeClient(overrides: Partial<Client> = {}): Client {
   const usage: ConversationUsage = { total: NONE, turns: [] };
   return {
@@ -393,6 +446,18 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       message: "Connected Google as ada@example.com: Gmail (read, send, drafts).",
     }),
     setGoogleClient: mock(async () => {}),
+    startGitHubSignIn: mock(async () => ({
+      login_id: "gh1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 0.001,
+      expires_in: 900,
+    })),
+    gitHubSignIn: async () => ({
+      status: "connected" as const,
+      message: "Connected GitHub as octocat.",
+    }),
+    cancelGitHubSignIn: mock(async () => ({ status: "failed" as const, message: null })),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,
@@ -402,6 +467,8 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     conversations: async () => [],
     renameConversation: mock(async () => {}),
     deleteConversation: mock(async () => {}),
+    trashedConversations: async () => [],
+    restoreConversation: mock(async () => {}),
     mainChat: mock(async () => "main-chat"),
     pinConversation: mock(async () => {}),
     keepConversation: mock(async () => {}),
@@ -436,7 +503,6 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       headline: "Fri 4 Dec: nothing on record.",
       text: "Fri 4 Dec: nothing on record.",
     }),
-    disableBriefDrafts: mock(async () => {}),
     cancelScheduled: mock(async () => {}),
     conversationScheduled: async () => [],
     helpers: async () => [],
@@ -461,6 +527,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     cancelWatch: mock(async () => {}),
     events: quiet,
+    image: mock(async (_id: string): Promise<Blob> => {
+      throw new Error("no such image");
+    }),
     uploadImage: mock(async (_data: unknown, options?: { name?: string }) => ({
       id: "img_0123456789abcdef",
       media_type: "image/png",
@@ -496,9 +565,43 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       top_chats: [],
     })),
     context: mock(async (): Promise<ContextUse | null> => null),
-    quiet: mock(async () => ({ start: null, end: null, held: 0 })),
-    setQuiet: mock(async (start: string, end: string) => ({ start, end, held: 0 })),
-    quietOff: mock(async () => ({ start: null, end: null, held: 0 })),
+    phone: mock(async () => PHONE_OFF),
+    phoneOn: mock(async (server?: string) => ({
+      on: true,
+      server: server ?? "https://ntfy.sh",
+      topic: "t0p1c",
+      subscribe: `${server ?? "https://ntfy.sh"}/t0p1c`,
+    })),
+    phoneOff: mock(async () => PHONE_OFF),
+    phoneTest: mock(async () => true),
+    logins: mock(async () => ({ set_up: false, unlocked: false, logins: [] })),
+    loginsSetup: mock(async (_passphrase: string) => ({
+      set_up: true,
+      unlocked: true,
+      logins: [],
+    })),
+    loginsUnlock: mock(async (_passphrase: string) => ({
+      set_up: true,
+      unlocked: true,
+      logins: [],
+    })),
+    loginsLock: mock(async () => ({ set_up: true, unlocked: false, logins: [] })),
+    loginAdd: mock(async (site: string, username: string, _password: string) => ({
+      id: "l1",
+      site,
+      username,
+    })),
+    loginDelete: mock(async (_id: string) => ({ set_up: true, unlocked: false, logins: [] })),
+    draftReplies: mock(async () => ({ on: false, words: "Draft replies are off." })),
+    setDraftReplies: mock(async (on: boolean) => ({
+      on,
+      words: on ? "Draft replies are on." : "Draft replies are off.",
+    })),
+    quiet: mock(async () => QUIET_OFF),
+    setQuiet: mock(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
+    setQuietDays: mock(async (days: string[]) => ({ ...QUIET_OFF, days })),
+    setQuietFeedOnly: mock(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),
+    quietOff: mock(async () => QUIET_OFF),
     file: mock(async () => new Blob(["x"])),
     keepInLibrary: mock(async () => {
       throw new Error("not in this test");
@@ -517,6 +620,19 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     forgetMemory: mock(async () => {}),
+    setMemoryQuiet: mock(async (id: number, quiet: boolean) => ({
+      id,
+      text: "A memory.",
+      kind: "fact" as const,
+      about: null,
+      said_by: "user" as const,
+      happened_on: null,
+      learned_at: "2026-11-20T10:00:00Z",
+      chat: null,
+      conversation_id: null,
+      source: "you said",
+      quiet,
+    })),
     privacyRules: async () => [],
     removePrivacyRule: mock(async () => {}),
     projects: async () => [],
@@ -556,6 +672,12 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       limit: 3000,
     })),
     openAbout: mock(async () => ({ location: "~/.config/enzo/about.md", opened: false })),
+    persona: mock(async () => personaOf()),
+    choosePersona: mock(async (edit: PersonaEdit) =>
+      personaOf(edit.name?.trim() || "Enzo", edit.preset ?? "friend"),
+    ),
+    savePersonaWords: mock(async (text: string) => personaOf("Enzo", "friend", text)),
+    openPersona: mock(async () => ({ location: "~/.config/enzo/persona.md", opened: false })),
     connectors: mock(async (): Promise<Connector[]> => []),
     checkConnector: mock(
       async (spec: ConnectorSpec): Promise<ConnectorPreview> => ({
@@ -574,6 +696,7 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
         transport: spec.url ? ("http" as const) : ("stdio" as const),
         where: spec.url ?? spec.command ?? "",
         has_key: false,
+        sign_in: spec.sign_in ?? false,
         state: "working" as const,
         detail: null,
         tools: [],
@@ -583,7 +706,28 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       throw new Error("no connector");
     }),
     removeConnector: mock(async () => {}),
+    setConnectorTool: mock(async (): Promise<Connector> => {
+      throw new Error("no connector");
+    }),
+    startConnectorSignIn: mock(async () => ({
+      login_id: "login-1",
+      url: "http://127.0.0.1:8787/auth/mcp/login-1",
+    })),
+    signInAgainConnector: mock(async () => ({
+      login_id: "login-2",
+      url: "http://127.0.0.1:8787/auth/mcp/login-2",
+    })),
+    connectorSignIn: mock(async () => ({
+      status: "connected" as const,
+      message: null,
+      preview: null,
+    })),
     importPrompt: mock(async () => "List everything you remember about me"),
+    sensitiveTopics: mock(async () => ({ on: false, words: "Enzo remembers sensitive topics." })),
+    setSensitiveTopics: mock(async (on: boolean) => ({
+      on,
+      words: on ? "Enzo keeps sensitive topics out of memory." : "Enzo remembers sensitive topics.",
+    })),
     readImport: mock(async (): Promise<ImportRow[]> => []),
     saveImport: mock(async () => ({ memories: 0, people: 0, skipped: [] as string[] })),
     playbook: mock(async (name: string) => ({
@@ -637,6 +781,8 @@ export interface ScreenOptions {
   start?: Start;
   /** What the terminal says it supports once it answers (e.g. the kitty keyboard protocol). */
   terminal?: Partial<TerminalCapabilities>;
+  /** How images show in the transcript; off unless a test says. */
+  images?: "off" | "kitty" | "sixel";
   /** The system clipboard's image, for Ctrl+V. */
   readClipboard?: () => Promise<{ bytes: Uint8Array; type: string } | null>;
   /** Where "Save a copy" puts Library files. */
@@ -664,6 +810,7 @@ export async function screen(client: Client, options: ScreenOptions = {}): Promi
       healthEveryMs={options.healthEveryMs ?? 60_000}
       start={options.start ?? "fresh"}
       readClipboard={options.readClipboard ?? (async () => null)}
+      showImages={options.images ?? "off"}
       {...(options.downloads ? { downloads: () => options.downloads as string } : {})}
       {...(options.setup ? { setup: options.setup } : {})}
       bell={options.bell ?? (() => {})}

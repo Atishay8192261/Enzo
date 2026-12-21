@@ -51,6 +51,8 @@ class Idea:
     closed_at: datetime | None
     #: The chat it came from, when it still exists.
     conversation_id: uuid.UUID | None
+    #: A playbook the coach suggested: the repeated ask behind it (ADR 0050).
+    ask: str | None = None
 
 
 class Ideas:
@@ -147,4 +149,5 @@ def _idea(row: IdeaRow) -> Idea:
         created_at=row.created_at,
         closed_at=row.closed_at,
         conversation_id=row.conversation_id,
+        ask=row.ask,
     )

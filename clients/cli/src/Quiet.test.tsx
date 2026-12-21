@@ -12,12 +12,13 @@ describe("quiet hours (ADR 0071)", () => {
   });
 
   it("/quiet sets, shows and turns off the window", async () => {
-    const setQuiet = mock(async (start: string, end: string) => ({ start, end, held: 0 }));
-    const quietOff = mock(async () => ({ start: null, end: null, held: 0 }));
+    const none = { days: [], feed_only: [], held: 0 };
+    const setQuiet = mock(async (start: string, end: string) => ({ ...none, start, end }));
+    const quietOff = mock(async () => ({ ...none, start: null, end: null }));
     const client = fakeClient({
       setQuiet,
       quietOff,
-      quiet: async () => ({ start: "22:00", end: "07:30", held: 3 }),
+      quiet: async () => ({ ...none, start: "22:00", end: "07:30", held: 3 }),
     });
     await using s = await screen(client, { width: 120, height: 40 });
     await enter(s, "/quiet 22:00-7:30");
@@ -32,7 +33,38 @@ describe("quiet hours (ADR 0071)", () => {
     await until(s, "Quiet hours are off");
     expect(quietOff).toHaveBeenCalled();
     await enter(s, "/quiet soon");
-    await until(s, "Usage: /quiet 22:00-07:30, or /quiet off");
+    await until(s, "Usage: /quiet 22:00-07:30");
+  });
+
+  it("/quiet sets quiet days and Feed-only kinds (ADR 0095)", async () => {
+    const none = { start: null, end: null, held: 0 };
+    const setQuietDays = mock(async (days: string[]) => ({ ...none, days, feed_only: [] }));
+    const setQuietFeedOnly = mock(async (kinds: string[]) => ({
+      ...none,
+      days: [],
+      feed_only: kinds,
+    }));
+    const client = fakeClient({
+      setQuietDays,
+      setQuietFeedOnly,
+      quiet: async () => ({ ...none, days: ["sat"], feed_only: ["brief"] }),
+    });
+    await using s = await screen(client, { width: 140, height: 40 });
+    await enter(s, "/quiet days sat,sun");
+    await until(s, "Quiet on sat, sun");
+    expect(setQuietDays).toHaveBeenLastCalledWith(["sat", "sun"]);
+    await enter(s, "/quiet weekends");
+    await until(s, "Quiet on sat, sun");
+    expect(setQuietDays).toHaveBeenCalledTimes(2);
+    await enter(s, "/quiet days none");
+    expect(setQuietDays).toHaveBeenLastCalledWith([]);
+    await enter(s, "/quiet feed-only watch");
+    await until(s, "Feed only (never a notification, any hour): brief, watch.");
+    expect(setQuietFeedOnly).toHaveBeenLastCalledWith(["brief", "watch"]);
+    await enter(s, "/quiet notify brief");
+    expect(setQuietFeedOnly).toHaveBeenLastCalledWith([]);
+    await enter(s, "/quiet feed-only news");
+    await until(s, "is not a kind of report");
   });
 
   it("says why the gateway refused a window", async () => {

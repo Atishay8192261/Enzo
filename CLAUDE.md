@@ -91,6 +91,13 @@ Read this first in every session. It carries the context from earlier sessions.
 - **Gateway Origin check: yes.** State-changing requests from another website are refused.
 - **Muse tabs:** build an Ideas view and one pinned main chat (Claude decides what Ideas holds).
 
+## Decisions from Atishay (2026-12-18)
+
+- **A hosted demo for recruiters, and the one-line install** ("Both"): a few visitors, mainly recruiters and
+  hiring managers, must be able to try Enzo with one link or one command. The demo is one whole private Enzo per
+  invite behind one front door, on a machine Atishay runs, with his key and a provider spending limit (ADR 0103,
+  `docs/ops/demo.md`). Amends 2026-11-18 for this demo only: Enzo stays single-user.
+
 ## Git and GitHub
 
 - Branch from `main`: `feat/…`, `fix/…`, `chore/…`, `docs/…`.
@@ -145,8 +152,9 @@ sudo -u postgres psql -c "CREATE ROLE enzo LOGIN SUPERUSER PASSWORD 'enzo'" && s
 
 If a resumed session finds Postgres down: `pg_ctlcluster 16 main start`. Migrations: `uv run alembic upgrade head`.
 
-Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --filter @enzo/cli start` or
-`pnpm --filter @enzo/web dev`. The Bun version lives in `.bun-version` (CI and the script read it).
+Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires its token, ADR 0097), then
+`ENZO_API_TOKEN="$(cd server && uv run enzo token)" pnpm --filter @enzo/cli start`; for the web app use
+`scripts/dev.sh web` (it prints a one-time sign-in link). The Bun version lives in `.bun-version` (CI and the script read it).
 
 ## Gotchas already found
 
@@ -154,8 +162,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - `EventSource` cannot POST: the SDK parses SSE from `fetch` (tested at every byte split).
 - OpenTUI tests (`bun test`): render, type, wait and tear down inside React `act()` (helpers in
   `clients/cli/src/App.test.tsx`). Its `waitForFrame` does not let async work run: wait with real time.
-- Real-terminal check (reads the screen through a terminal emulator), with a gateway running:
-  `uv run --no-project --with pyte==0.8.2 python -I scripts/tty-smoke.py . "$(mktemp -d)"` in clients/cli.
+- Real-terminal check (reads the screen through a terminal emulator), with a gateway running, in clients/cli:
+  `ENZO_API_TOKEN="$(cd ../../server && uv run enzo token)" uv run --no-project --with pyte==0.8.2 python -I scripts/tty-smoke.py . "$(mktemp -d)"`.
 - React StrictMode runs effects twice in dev: one-time startup work must be shared (see `connect()` in
   `clients/web/src/useChat.ts`), or it runs twice.
 - Starlette's `TestClient` needs `httpx2`, not `httpx`.
@@ -208,7 +216,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `pull_request_read` `get` returns REST-shaped JSON (`head.sha`), `get_diff` returns `{"diff": "..."}`.
 - GitHub MCP is hosted (`api.githubcopilot.com/mcp/`, blocked in cloud sessions unless allowed). The cloud
   proxy only allows repo-scoped `api.github.com` paths (`/user`, `/versions` are refused here).
-- Secrets: `enzo.accounts` vault (keychain or AES-GCM file with `ENZO_VAULT_KEY`), never plaintext (ADR 0009).
+- Secrets: `enzo.accounts` vault (keychain or AES-GCM file with `ENZO_VAULT_KEY` or `vault.key`; with no keychain and nothing saved, the gateway makes `vault.key` itself, with a warning), never plaintext (ADR 0009).
 - Sign in with ChatGPT (OpenAI SIWC "ChatGPT plan usage", read 2026-11-18): public `api.openai.com/v1`
   Responses with the OAuth token, never `chatgpt.com/backend-api`. First sign-in `client_id=dynamic_agent_client`,
   then the issued id; `ext_agent_host_id` per install. Plan route: `store:false`, `stream:true`, no
@@ -272,6 +280,14 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Google MCP (`gmailmcp`/`calendarmcp.googleapis.com/mcp/v1`, checked 2026-11-25) answers `server/discover` with
   "Invalid params": use `Client(mode="legacy")`. Its 401/429 bodies are JSON-RPC results, which the SDK turns into
   "Server returned an error response", so `enzo.connectors.mcp` reads the HTTP status through an event hook.
+- Google MCP confirmations (ADR 0026 #10, docs 2026-12-11): servers ask with MCP 2026-07-28 form elicitation
+  (`input_required` + `requestState`); a client without the capability gets -32021. `Client(mode="2026-07-28")` works
+  (the SDK needs `ttlMs` in tools/list). `McpServer.confirms` turns a question into a `not_run` step, then a card.
+  Only a step whose card the user approved answers it (`enzo.context.approved_var`, set by `registry.execute`; None =
+  background work such as `Sources.call`, which hears the plain reason). Custom connectors can't be named gmail/calendar/drive.
+  The OAuth client needs "Use this client for an AI-powered agent" ticked.
+- Google Drive (ADR 0026 #11): `drive.readonly` + `drive.file` (never `drive`); reads + `create_file` only. Real Drive tools
+  carry `outputSchema` and the SDK validates `structuredContent` against it: fake results must fit (`tests/connectors/fake_google.py`).
 - Google accepts any loopback port and path for a Desktop OAuth client. Tests fake Google over HTTP with its real
   tool schemas (`tests/connectors/fake_google.py`, `google_tools.json`).
 - Evals: each task runs in a fresh `contextvars.Context()` (`service.send` sets the chat var in the caller). Changing
@@ -311,7 +327,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Images (ADR 0033): `ImagePart` holds an id only; `Router.attach` fills `data`/`detail` per call and keeps them out of every dump. `POST /images` takes raw bytes (name and source in `x-enzo-image-*` headers); `CantSeeImagesError` is a 422 before anything is saved. Test images: `tests/images/pictures.py`; test the clipboard live with Xvfb + xclip. Anthropic's vision table and its reference code disagree at 2000x1500: follow the code.
 - Deploy (`enzo.deploy`, ADR 0034): ssh in BatchMode with `sh -s` scripts; the tunnel is `ssh -N -L 127.0.0.1:P:127.0.0.1:P` (same port both ends, for sign-in callbacks); a remote vault reads `config/vault.key` (0600) after `ENZO_VAULT_KEY`. Tests: `tests/deploy/fakes.py` (fake systemctl/loginctl/launchctl, `FAKE_RUN=1`, fake ssh with a port relay); one-machine live runs need `ENZO_TUNNEL_PORT`.
 - Migrations are chained in the order they landed: 0011 is unused; 0012 privacy, 0013 chunks, 0014 helpers, 0015 hooks,
-  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat, 0029 fork affinity, 0030 memory import, 0031 temporary chats, 0032 chat words without labels, 0033 workflow notice step. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
+  0016 workflows, 0017 people, 0018 library, 0019 media, 0020 telegram (dropped by 0027), 0021 projects, 0022 library search, 0023 session approvals, 0024 plan estimate, 0025 voice notes, 0026 daily brief, 0027 telegram removed, 0028 ideas + main chat, 0029 fork affinity, 0030 memory import, 0031 temporary chats, 0032 chat words without labels, 0033 workflow notice step, 0039 panels, 0040 workflow inputs outside, 0041 tool call labels. A branch renumbers on landing (and fixes its ADR). The messages `origin` check holds user, schedule, brief, handoff and watch.
 - Changing a built-in workflow means bumping its `version` and its pinned fingerprint (`tests/workflows/test_definition.py`).
   A workflow step is a helper with `step_id`: its news goes to `Workflows` through `Subagents.listen`, never as helper
   notices. Test helpers: `tests/workflows/fakes.py` (`flows()`, `Flows.ended` waits until the end is reported).
@@ -373,7 +389,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   the handler refuses a call without a pinned maker. xAI reports exact cost in `usage.cost_in_usd_ticks` (1e10 per
   dollar). Tests: `tests/media/fakes.py` (`FakeProviders`); media tests clear the media tables themselves.
 - `npx biome check --write .` rewrites biome.json's `docs/verification/**` glob: run it on `clients` only.
-- Biome's linter can stop with "terminated abnormally (possibly out of memory)" in cloud sessions and then reports nothing: run `NODE_OPTIONS=--max-old-space-size=4096 pnpm check` (CI caught a lint error it hid).
+- Biome's linter can stop with "terminated abnormally (possibly out of memory)" in cloud sessions and then reports nothing: run `NODE_OPTIONS=--max-old-space-size=4096 pnpm check` (CI caught a lint error it hid). If it still stops, run
+  `node_modules/.bin/biome check .` directly (that worked when `npx` did not). Biome formats JSON files too (test data included).
 - Code projects (`enzo.coding`, ADR 0041, migration 0021): folders granted once (`/projects add`, or a `grant_project` card
   naming the real path); never home or anything holding it, `~/Library`, hidden, system or Enzo's own folders (casefold).
   `inside()` refuses `..`, `~`, links out and `.git` in any case. "code" toolbox (14 tools): every change asks with its diff,
@@ -401,7 +418,13 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   skip at module level, except under `CI` on Linux.
 - Phone numbers (ADR 0029, #89): a run of digits is not a phone. `detect.py` flags phone shapes (`+` 8–15 digits, North
   American groups, leading 0 with groups) and numbers the user gave (`Known.phones` via `phones_in`); a bare run only after
-  "call/phone/…", never in a page address. Corpus: `tests/privacy/test_phones.py`.
+  "call/phone/…", never in a page address. Corpus: `tests/privacy/test_phones.py`. Points the user typed
+  (`Known.places`, `coordinates_in`, #172) flag outgoing points within `POINT_SLACK` (0.001°); connector arguments
+  read a LatLng object as "lat, lng" (`mcp._point`). Corpus and a real Maps call: `tests/privacy/test_points.py`.
+- Reconcile on read (ADR 0020 #11): `Memory.outranked` pairs recalled or searched memories whose own vectors are
+  `Tuning.same_subject` (0.50, measured in `tests/semantic/same_subject.json`) close (`SemanticIndex.alike` catches up
+  first); the user's word outranks Enzo's guess, else the later one. A new `Tuning` field needs a value in `tests/semantic/embedders.py` too. Run real-model tests with
+  `ENZO_TEST_MODEL_DIR=~/.local/share/enzo/models` when the model is there.
 - Memory recall by words (#90): the message's lexemes are already stemmed, so the query uses `to_tsquery('simple', …)`;
   `'english'` stems them again ("coffe" → "coff") and misses. Eval suite v4: `memory.correction` corrects the user's own
   coffee preference and asks for it indirectly; facts about another person go to People, not memory.
@@ -550,8 +573,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Context meter (`ContextWindow.use`, `service.context`): the same local estimate as `fit`, never a network count;
   the parts are differences of estimates so they add up exactly. A stand-in OpenAI server must answer
   `/responses/input_tokens` with JSON: near a limit the adapter asks for an exact count.
-- Logo (ADR 0067 #9): `clients/web/public/enzo.svg` (glass, own colours on every theme); `docs/assets/` holds the README copy
-  (keep it identical) and a flat one-colour version. The terminal keeps its block wordmark.
+- Logo (ADR 0100, Horizon): `clients/web/public/enzo.svg`, one colour (`#1d1d1f` light, `#f5f5f7` dark by media query);
+  the PNG icons are the white mark on the Day sky. `docs/assets/` holds the README copy (keep it identical) and a flat
+  one-colour version. The terminal keeps its block wordmark.
 - Front page + Workbench (ADR 0067 #11): `Home.tsx` (`FrontPage`, each part loads alone, a failing call is left out) and
   `Workbench.tsx` (`useWide` on `matchMedia("(min-width: 1100px)")`, `Rail`, `Board`). jsdom has no `matchMedia`, so
   tests are narrow by default; wide tests `vi.stubGlobal("matchMedia", …)`. A place renders in the rail or the top bar,
@@ -570,6 +594,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   The count of what waited lives in `quiet.json`; the worker's `next_due` keeps an idle gateway up for the note.
   Await the zone before reading `quiet.json`, never between its read and write. Pick DST ends on the UTC timeline
   (both folds). `launcher.release` probes with the gateway token (`_probe_headers`, only to `listener_is_mine`).
+  Quiet days and Feed-only kinds (ADR 0095) are in `quiet.json` too (`days`, `feed_only`); the end of quiet is the first
+  window-end or local-midnight instant, on the UTC timeline, at which it is neither window nor quiet day. The report
+  titles are constants in `schedule/notify.py` (`FEED_KINDS`): use them at a call site, never a new literal.
   It runs on `Runner.clock` (tests drive one clock). `local_zone()` reads `/etc/localtime`, not `TZ`: to fake the
   computer's zone, monkeypatch `enzo.schedule.recurrence.local_zone`. Jobs take their chat from `conversation_var`:
   one made outside a chat (a script) never shows in the Feed.
@@ -589,6 +616,16 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
 - Repeats (ADR 0004 #6, `enzo.agent.history.failed_before` / `declined_before`): within one turn, a call equal (name +
   parsed arguments) to one that failed with nothing working since, or one the user declined, is answered before any card.
   Tests that need a tool to fail twice must vary its arguments.
+- Google Maps (`enzo.connectors.maps`, ADR 0080): results are never stored. `Tool.unstored` (label) makes
+  `ConversationService._save` write a stub (`enzo.tools.unstored`, `[not kept] … {"service": …, "sources": [...]}`) in
+  the transcript and the ledger; the whole result lives in `_live` for its turn (restored on `resume`, dropped at the
+  turn's end or a new `send`). `build_view` drops replay data after a stub in its own turn; grounding skips such turns.
+  Sources ride as `done.sources` / stored `sources` (web: `translate="no"` "Google Maps"). Pro options are dropped from
+  Google's schemas (`McpServer.drop`/`narrow`). Tests: `tests/connectors/fake_maps.py` (low-level MCP `Server` with
+  Google's own schemas, `maps_tools.json`); a test key of one letter gets redacted inside tool names (use `fake_key`).
+  No prompt cache while a request holds a whole result (`ToolResult.unstored`, set by the registry, in memory only;
+  `brain.models.cacheable`): Claude drops `cache_control`; an OpenAI brain with `cache_off = true` in brains.toml
+  (GPT-5.6 and later only: older models reject it) sends `prompt_cache_options.mode: "explicit"`.
 - Backup (`enzo.backup`, ADR 0068): settings are an allowlist (`CONFIG_PARTS`), never the vault, `connections.json` or
   `setup.json`. The load is one `psql --single-transaction` (drop + create `public`, then `pg_restore -f` SQL): a failed
   dump leaves the old data. Tests need their own database (a restore replaces the schema) and `ENZO_DATABASE_URL` so
@@ -626,7 +663,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   `docs/connectors/github.md`): schema tools, prepare-before-approval (merge pinned to head + diff), §8.3 stops;
   [x] batch 3 Gmail + Calendar via Google's MCP servers (ADR 0026, `docs/connectors/google.md`): `/login google [read]`,
   exact approval cards, reply recipients pinned, `google_status`; OAuth client choice pending Atishay (built for
-  bring-your-own); batch 4 [x] memory tools (ADR 0020), [x] reminders (ADR 0021), [x] scheduled agent tasks (ADR 0022)
+  bring-your-own); Google's own confirmations on Enzo's card and Drive (find, read, save a new file; ADR 0026 #10–11); batch 4 [x] memory tools (ADR 0020), [x] reminders (ADR 0021), [x] scheduled agent tasks (ADR 0022)
 - [x] Spec §4 agent loop (`enzo.agent`: `run_turn`, approvals, prompt order; ADR 0004)
 - [x] Spec §11 persistence base: Postgres store for transcripts, brain/tool call ledgers, approvals (ADR 0005)
 - [x] Gateway: conversations, SSE turns, approvals, brain choice, auth (`enzo.gateway`, `enzo.agent.service`, ADR 0006)
@@ -735,7 +772,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   budget in `enzo eval --compare` (same model only).
 - [x] #87 following Enzo in the app: a mid-task card notifies (desktop and browser), rings the terminal bell and stands out;
   "via Enzo's desktop control" on each step; a pill and a ring on the screen (X11 tested, macOS pending the laptop).
-  The persona in the status bar waits for Atishay.
+  The face in the status bar landed with the persona (ADR 0081).
 - [x] Feed (spec §10.1, ADR 0051): `GET /feed` gathers reminders, task/watch reports and how helpers and runs ended across
   chats, newest first, "new" after a seen mark (`feed.json`); terminal `/feed` + "N new in /feed", web Feed panel + badge.
 - [x] Voice notes (decision 2026-12-04, ADR 0052): web microphone button, the user's OpenAI key (`gpt-transcribe`), the
@@ -776,14 +813,128 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   it, never listed or found by search, deleted 7 days after its last message (Atishay's call: the number); `/keep` keeps it.
 - [x] Deep research (EZ-06, ADR 0066): `/research …` or plain words; a card with the questions before any search; steps
   read the web in parallel; a report whose links are only pages it read (checked in code, numbers too), saved in
-  `Documents/Research` + Library; a stop gives a "(partial)" report. The `research.cited` eval task waits for workflows
-  in the eval harness.
+  `Documents/Research` + Library; a stop gives a "(partial)" report.
 - [x] Project notes (EZ-11, ADR 0041 #6): a code project's AGENTS.md (else CLAUDE.md) rides, fenced, with the first
   fenced code step in it each turn; 8 KB cap; a notes file linking outside is never read; `/projects` says "uses …".
 - [x] Search your chats (EZ-10, ADR 0070): `/chats <words>` and the web rail's "Search chats" box find a chat by words
   or meaning (stricter floor than the brain's), each once with the line that matched; never temporary chats or the trash.
-- [ ] Next (decision 2026-12-03, "credible features like Muse"): later the persona and other "thoughtful features";
-  Claude context editing (#92, assessed: not built, it breaks the prompt cache and saves nothing on typical tasks).
+- [x] Persona (Atishay 2026-12-16, ADR 0081): presets friend (default), aide, playful, plain, or the user's own words
+  (`persona.md`), and a name the user picks (product signs keep "Enzo"); it rides in the developer message before About
+  you and never lifts approvals. A face shows Enzo's mood (idle, thinking, acting, waiting, away) in the web top bar and
+  the terminal header. `/persona`, web Look → Persona, `/persona` endpoints; both files in backups.
+- [x] Draft replies ahead (EZ-17, Atishay 2026-12-16: off by default, ADR 0082): turned on by one card or `/brief
+  drafts on`; after each brief the `draft-replies` workflow saves up to 3 reply drafts in Gmail, pinned by
+  `save_reply_draft` to a recent unread email's sender and thread; never sends; the result lists the drafts saved.
+- [x] Phone pings (EZ-20, Atishay 2026-12-16, ADR 0083): off until the user turns them on; a 32-character ntfy
+  topic kept in the vault; the phone only ever gets "Enzo has a reminder", "An approval is waiting" or "Enzo has an
+  update", under the same rules as desktop notices (quiet hours hold them, "here" stays on this computer). `/phone`,
+  web Settings → Phone, `/phone` endpoints, `phone.json` in backups. The web app installs (manifest, a service worker
+  that caches nothing).
+- [x] Loose ends in the brief (R2-02, ADR 0085): a "Loose ends" part, at most 5 lines: open goals with no progress for
+  14 days, tracked items past their date, and unread inbox mail 3 to 14 days old that "Unread email" did not already
+  list (read-only, only when Gmail could be read). Free and deterministic, like the rest of the brief.
+- [x] What Enzo used (R2-01, ADR 0084): under a reply, "Used 3 memories, 1 past chat"; opening it lists each memory's
+  words and each chat's title, read back when shown (a memory forgotten or corrected since never shows its old words).
+  Only what survived the recall budget is recorded (`reply_recalls`, migration 0035); web disclosure, terminal lines.
+- [x] Exports hide labelled secrets (R2-10, Atishay 2026-12-16, ADR 0087): chat Markdown export runs `hide_secrets`
+  (`memory/guard.py`, the same patterns memory refuses): "password: [hidden]", PIN, codes, keys, card and ID numbers,
+  in markup and code blocks too; the label stays.
+- [x] Restore only own backups (R2-09, ADR 0086): each backup carries an HMAC-SHA256 mark over its manifest, keyed by
+  `backup.key` (32 random bytes, 0600, in the settings folder and never in a backup). `enzo restore` refuses an
+  unmarked, wrongly marked or foreign backup before anything changes; `--trust` restores one you made elsewhere.
+- [x] Pick up the request after a sign-in (R2-03, ADR 0088): a user's turn whose last tool call failed with
+  `/login google` or `/login github` waits; when that account connects (within 30 minutes, once, newest only, a newer
+  message cancels) the same message runs again as origin `signin` (migration 0036), shown as "Signed in. Carrying on
+  with your request". In memory only; approvals ask as usual.
+- [x] Keep sensitive topics out of memory (R2-04, Atishay 2026-12-16, ADR 0089): off by default. When on (web
+  Memories tab, `/memory sensitive on`, `memory.json`), a `remember` or `note_person` fact the brain marks as health,
+  beliefs, politics, sexuality or money owed is refused before anything is written, saying why; what the user types
+  (Memory.md, People.md, imports) is never checked. The topic is never stored.
+- [x] Login vault (R2-08, Atishay 2026-12-16, ADR 0093): `logins.vault` (0600, never in a backup), unlocked only by a
+  passphrase (Argon2id 64 MiB/3 passes; AES-256-GCM per login bound to id, site and username); locked after a restart,
+  15 idle minutes or Lock; 5 wrong passphrases refuse for a minute. `browser_logins` lists the page's own logins (no
+  password); `browser_sign_in` fills username and password on the exact origin only, asks every time, never presses
+  Enter; the brain never sees the password. Web Settings → Logins, `/logins`.
+- [x] Running now (R2-06, ADR 0091): `/running` and a web "Running now" panel (rail and drawer, so narrow windows
+  too) list helpers and workflow runs at work and the next 5 scheduled items, each with Stop or Cancel (cancel asks
+  first). Shared `runningNow` in `@enzo/chat`; built on the existing endpoints, no new store.
+- [x] Email Enzo (R2-05, Atishay 2026-12-16, ADR 0090): a Gmail thread the user labels "Enzo" starts a new chat (every
+  10 minutes, at most 3 a poll, once per thread: `mail_pickups`, migration 0037). Only the user's own sent messages
+  (From = the signed-in address and Gmail's SENT label) instruct; the whole thread is fenced data. The label is left
+  alone (read-only scope); every action still asks. Origin `watch`, title "✉️ <subject>".
+- [x] Images in the terminal (R2-07, ADR 0092): pictures the user attached or Enzo made show inline through opentui's
+  own `<image>` node (Kitty protocol in Kitty, Ghostty and WezTerm; sixel in iTerm2; off in tmux/screen and elsewhere;
+  `ENZO_IMAGES=off|kitty|sixel` overrides). Otherwise a dim `[image: <path>]` line. Environment only, no terminal query.
+- [x] Nudge controls (R3-02, ADR 0095): quiet days (`/quiet days sat,sun`, `/quiet weekends`, web Quiet days toggles) and
+  "Feed only" kinds (`/quiet feed-only watch`, `/quiet notify watch`; brief, watch, email, helper, workflow, task): both
+  live in `QuietHours.gate()`, so the desktop and the phone follow. A Feed-only kind never notifies and is not counted;
+  reminders and "waiting for you" never are. One "While you were away" note when window and quiet days are both over.
+- [x] Quiet memories (R3-01, Atishay 2026-12-17, ADR 0094): a memory can be kept but never brought up unasked: left out
+  of the memories recalled with each message; `search_memory` still finds it, labelled `quiet`. Set by the user only
+  (web Memories tab "Don't bring up" / "May bring up", `/memory quiet <n>` and `/memory unquiet <n>`,
+  `PUT /memory/{id}/quiet`, or the word `quiet` in a Memory.md tag); `remember` can save one quiet. Column
+  `memories.quiet` (migration 0038); changing it is in place, and a correction keeps it.
+- [x] Log redaction (spec §11.3, ADR 0019): every log line (message, extra fields, error text, traceback) is redacted
+  as written: key shapes plus the exact secrets the vault holds (learned on open, get and set; a credential's token
+  and key fields, not its email or scopes). Test: store a made-up key, log it, search the file.
+- [x] Fallback shown (spec §1.3.4 rule 4, ADR 0003 note 2026-12-17): a reply a fallback brain answered carries
+  `usage.fallback` (`answered`, `failed`, `reason`, read from the brain-call ledger, so live and reopened chats match), and
+  web and terminal show one quiet line: "Answered by B — A was unavailable (rate limit)." Nothing shows otherwise.
+- [x] Sign in to MCP servers (ADR 0098, Atishay 2026-12-17): `/connectors add <name> <url> --sign-in` (web "Sign in"):
+  the SDK's OAuth provider, attempt like Google's (`/connectors/sign-in`, `/auth/mcp/`), tokens only in the vault entry
+  `connector:<name>`; a refused refresh stops it with "sign in again", and `/connectors check` signs in again.
+- [x] One-click connectors (#230 D13): Settings → Connections lists Notion, Linear, Atlassian and Sentry with a
+  Connect pill that signs in to the service's own server (ADR 0098) and shows the usual preview before Add. Slack,
+  Asana and Home Assistant wait for hand-registered clients or client id documents.
+- [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session` cookie (a 30-day session, never
+  the token: decision 7). Enzo's own programs read it
+  (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
+  (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server` requires it too (`scripts/dev.sh` passes it on); tests: no token.
+- [x] Memory writes after outside content (Atishay 2026-12-17, ADR 0096, spec §12.3, §12.4): in a turn that read outside
+  content (an `untrusted_output` result or fenced text), `remember`, `note_person` and `create_goal` ask on a card every
+  time (flag `asks_after_outside_content`, no session rule); `forget` and `forget_person` always ask and show what goes.
+  A no writes and deletes nothing. Hand edits in Memory.md, gateway `DELETE /memory/{id}` and imports are unchanged.
+- [x] Session approvals pin the files a command names (spec audit, ADR 0049 note 2026-12-17): `sh build.sh` approved
+  for the session asks again once `build.sh` (or any file inside the folder the command names) changes.
+- [x] Feed says which cards wait now (reference workspace, #129, ADR 0051 note): each `/feed` item has `card_open`, true
+  while its chat (`chat_id`, else `conversation_id`) has an approval waiting by the conversation endpoint's count.
+- [x] Eval research.cited (EZ-06, ADR 0066): the eval harness gives a task helpers and the deep-research workflow and
+  waits for its run; the task checks the saved report cites only pages `read_page` fetched (suite v7, 21 tasks).
+- [x] Calendar clashes in the brief (round 4, ADR 0053 #7): an "Overlapping" section pairs today's timed events
+  that overlap (not free, declined, all-day or back-to-back ones), and the headline counts them ("1 clash").
+- [x] Browser preview (ADR 0099, reference workspace #129): `GET /conversations/{id}/browser/preview` is one PNG of the
+  task's page, blacked out like `browser_screenshot`, never kept; 404 no task, 409 busy/off-site, 429 within 1 s.
+- [x] New look design (ADR 0100, docs/design/new-look.md): Home | Chat | Projects over a sky, Light/Dark/Auto,
+  Newsreader + Inter + JetBrains Mono; built in six PRs
+- [x] New look step 1 (ADR 0100): look.css tokens, CSS sky by hour, Newsreader + Inter + JetBrains Mono;
+  14 themes and 5 type styles removed; Appearance is Light, Dark, Auto
+- [x] Home board and panels (ADR 0101): Feed, Ideas, Goals, Library, Running pages become Home cards; Enzo
+  builds panels as data blocks (no code) on a schedule, after a yes on a preview card. Built in steps 4a–4c.
+- [x] New look step 1 (ADR 0100): look.css tokens, CSS sky by hour, Newsreader + Inter + JetBrains Mono;
+  14 themes and 5 type styles removed; Appearance is Light, Dark, Auto
+- [x] New look step 2 (ADR 0100): floating controls, Chat | Projects capsule, ⌂ Home column and clock, hash
+  places, ••• chat menu, Settings as a page of grouped rows (Connections = Connectors + Logins); rail and face gone
+- [x] Cards that come to you (ADR 0102): pattern, connection and deadline cards made in code (no model call),
+  card states, Reply on a card, an Automations panel. Built as step 4d.
+- [x] New look: the Horizon mark (ADR 0100) in enzo.svg, the PNG icons on the Day sky, manifest colours
+- [x] New look step 3 (ADR 0100): chat bubbles, Copy/Reply menu, step pills and "Used N tools", table cards, report
+  card + reader, image lightbox, keycap approvals, jump to end, 46px glass composer with rotating examples
+- [x] Home cards, server (ADR 0102): `/home` has pattern `suggestions` (routine from the asks, no migration),
+  `setup.connect` (misses in `home.json`, `POST /home/connect/{service}/dismiss`), `deadline` items in `needs_you`
+  (read-only Gmail, cached 3h) and the `automations` panel. Code: `enzo/home/`; tests: `test_home_cards.py`.
+- [x] New look step 4c (ADR 0101): Home draws `GET /home` as bands of cards (setup, needs you, today, happened,
+  suggestions) and panels with seven block kinds, a ••• menu, chat previews with Add to Home; Feed and Ideas pages gone
+- [x] New look step 4d (ADR 0102): Home pattern, connection and deadline cards, working/Done, Automations, Reply.
+- [x] New look step 5 (ADR 0099/0100): the browser lens (live frame, 46px lens, large view) and the search overlay.
+- [x] New look step 6 (ADR 0100): first run is three Enzo bubbles over the sky (never saved or sent) and one solid
+  pill, Connect a model account, then Sign in to Google with Not now (finishes setup); the demo never asks for Google;
+  Home's Google and GitHub cards open Settings → Accounts, where those sign-ins live.
+- [x] The safety rule for addresses built after outside content (ADR 0104) and the one-click connectors list
+  (D13, above).
+- [x] Workflow inputs are fenced when the run starts after outside content (ADR 0104 decision 7).
+- [x] Hard boundaries pinned in code, face-recognition tools refused (ADR 0105): rules in every brain call.
+  Atishay's decisions and manual steps live in #230.
 - [x] Web themes (Atishay 2026-12-07, ADR 0067): the Wobble glass logo; twelve glass themes (six light, six dark) plus
   "follow my system" and "follow the day", four round typeface sets chosen apart, bundled fonts, contrast checked by
   test (glows too); web Look panel.
@@ -817,4 +968,22 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787), then `pnpm --
   read in the chat and what the user wrote; any found in neither are named under the reply in both apps and `enzo ask`.
 - [x] Repeated calls (spec §14 tool loop + approval fatigue, ADR 0004 #6): a call that just failed is not run again unchanged,
   and an action the user said no to is not asked again in the same turn; helpers keep their top chat's privacy rules.
+- [x] Stale memory (spec §6.2, §14, ADR 0020 #11): a recalled or searched memory that a later one is about the same
+  thing as (the real model's own vectors, measured threshold) says so; the brain uses the later one and asks first
+  when the wrong one would matter.
+- [x] Google Maps (Atishay 2026-12-15, ADR 0080, `docs/connectors/maps.md`): places, routes and weather with the user's
+  own Maps key (`/login maps`), Essentials only (Pro options removed), results never stored (only their sources), the
+  sources right under each reply in both apps and `enzo ask`. Real key pending the laptop.
+- [x] Home board and panels, server (ADR 0101): `GET /home` composes the bands from the existing stores (feed items newer
+  than the seen mark and not dismissed; `home.json` keeps dismissed keys and hidden built-ins). A panel is data: seven
+  block kinds in `enzo.panels.blocks` (long strings are cut, extra rows refused). `make_panel` fills a `preview` in
+  its own chat once; only `POST /panels/{id}/add` with that preview's token turns it `on` and makes its `panel` job
+  (migration 0039; a job kind kept out of `/scheduled` and the feed). `PanelRunner` is a `Runner` worker: a refresh is
+  a turn in the panel's chat ended by `show_panel`; no good blocks keeps the old ones and sets `failed` with a reason.
+  Tests: `tests/panels`, `tests/gateway/test_home.py`.
+- [x] Hosted demo (Atishay 2026-12-18, ADR 0103, `docs/ops/demo.md`): `enzo demo invite|list|revoke|serve`; the
+  door (`enzo.demo.door`) maps an invite cookie to that visitor's own `enzo serve --service` on 127.0.0.1, adds its
+  gateway token, drops cookies and `Origin`, streams the answer; `ENZO_DEMO=1` leaves out the browser, computer,
+  code and media toolboxes and `run_command` and refuses account and machine routes (`enzo.gateway.demo`). Tests:
+  `tests/demo`, `tests/gateway/test_demo.py`. Real Oracle VM and Funnel pending Atishay's sign-ups.
 - Then continue in the order of the spec §17 checklist.

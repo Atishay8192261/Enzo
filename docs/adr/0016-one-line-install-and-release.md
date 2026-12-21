@@ -8,8 +8,13 @@
 ## Decision
 
 1. **Install:**
-   - `curl -fsSL https://raw.githubusercontent.com/Atishay8192261/Enzo/main/install.sh | sh` installs
-     uv (Astral's official installer) if it is missing, then runs `uv tool install --upgrade enzo-agent`.
+   - `curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh` installs
+     uv (Astral's official installer, a pinned version, run only if its SHA-256 matches the one
+     install.sh pins) if it is missing, then runs `uv tool install --upgrade` for that release's
+     version with `--constraints` set to the dependency versions the release was tested with
+     (`enzo-constraints.txt`, exported from `uv.lock`). The script comes from the latest release,
+     where the release stamps its version in, not from `main`, so a commit to `main` changes
+     nothing users run until it is released. Updating uv's pin means updating both values.
    - Or `uv tool install enzo-agent`.
    - uv brings Python 3.13. There is no sudo and no system packages; the same command updates.
 2. **One command:**
@@ -20,7 +25,11 @@
    - **Database:** Postgres 16 + pgvector from `pixeltable-pgserver` 0.7.2 (Apache-2.0, maintained,
      wheels for macOS arm64/x64 and Linux x64/arm64). It listens on a Unix socket inside
      `~/.local/share/enzo/postgres`, never on a port. It starts with the gateway, and migrations run
-     on every start.
+     on every start. It takes no password, so its socket must stay where only the user reaches it:
+     when the data folder's path is too long for a socket, pgserver moves the socket (and keeps its
+     start lock) in its runtime folder, which falls back to the shared `/tmp`; Enzo points that
+     folder at the user's own `$XDG_RUNTIME_DIR/enzo` or `<temp>/enzo-<uid>` (mode 0700, checked to
+     be a real folder of theirs) before pgserver starts.
    - **Terminal app:** `bun build --compile`, one binary per platform. Every platform's OpenTUI
      native package is installed (pnpm `supportedArchitectures`), so all four cross-compile from one
      machine. macOS builds are ad-hoc signed on a macOS runner.
@@ -82,5 +91,14 @@
 - **Developers are unaffected:** `scripts/dev.sh` still uses a system Postgres and Bun from source.
   The migrations moved into the package (`server/src/enzo/migrations`), and `alembic.ini` points
   there.
-- **Root:** when run as root, pgserver runs Postgres as a separate system user, which then needs
-  access to the install folders. Normal users never hit this; CI runners are not root.
+- **Root:** when run as root, pgserver runs Postgres as a separate system user and opens every
+  folder above the database to all local users so that user can reach it. So root's database lives
+  in `/var/lib/enzo-db/<hash of the data folder>/postgres`, where the folders above hold nothing
+  else, and not in the data folder (which would open `/root` and Enzo's data); one made there
+  earlier is moved on the next start. Folders opened by an older Enzo stay open: close `/root`
+  by hand (`chmod 700 /root`).
+- **Your own Postgres (`ENZO_DATABASE_URL`):** Enzo does not start or fix it, so when it cannot be
+  used, `enzo serve`, `ask`, `verify`, `eval`, `backup` and `restore` say why in one line (no such
+  database, user refused, nothing answering, no pgvector) with the fix, never the password, and not
+  a driver's traceback (`enzo.store.reach`). `enzo doctor` connects once to check it, and accepts a
+  database without pgvector when its role or database says `enzo.pgvector = 'off'`.

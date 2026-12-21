@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
@@ -42,8 +42,9 @@ from enzo.agent.prompt import (
     render_past,
 )
 from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
+from enzo.agent.used import Used, read_back
 from enzo.brain.errors import BrainError
-from enzo.brain.models import ImagePart, Message, TextPart
+from enzo.brain.models import ImagePart, Message, TextPart, ToolResult
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
@@ -67,18 +68,21 @@ from enzo.memory import Fact, FileEdits, Memory
 from enzo.people import FileEdits as PeopleEdits
 from enzo.people import People, Person, Tracked, tracked_note
 from enzo.people.recall import SHARE, people_edits_note, people_note
+from enzo.persona import Persona
 from enzo.privacy import Discretion, rules_note
 from enzo.privacy.check import user_words
+from enzo.schedule.recurrence import zone
 from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
-from enzo.store.repository import ApprovalError, ConversationInfo, Store
+from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
 from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
+from enzo.tools.unstored import is_stub, stub
 
 log = logging.getLogger("enzo.agent.service")
 
@@ -140,8 +144,9 @@ class TurnHooks(Protocol):
 
 type ServiceEvent = AgentEvent | TurnFailed | BrowserInUse | ComputerInUse
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
-#: (the first message of a helper's own chat) or a handoff (helpers' reports, ADR 0028).
-type Origin = Literal["user", "schedule", "brief", "handoff", "watch"]
+#: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
+#: user's own message run again after the sign-in it waited for (ADR 0088).
+type Origin = Literal["user", "schedule", "brief", "handoff", "watch", "signin"]
 _END = object()
 
 
@@ -163,6 +168,8 @@ class TurnPlan:
     ask: tuple[str, ...] = ()
 
 
+#: Hears a finished turn: the chat, the user's words, who wrote them and how it ended.
+type TurnFinished = Callable[[uuid.UUID, str, str | None, TurnOutcome], None]
 #: Something each new message in a chat carries for the brain (workflow runs, ADR 0032).
 type NoteSource = Callable[[uuid.UUID], Awaitable[str | None]]
 #: A note from the message itself, the chat so far and who wrote it (playbooks, ADR 0050).
@@ -194,6 +201,8 @@ class _Saved:
     compactions: int = 0
     #: The new message's position in the prompt, and who wrote it, until it is saved.
     marked: tuple[int, Origin] | None = None
+    #: The same for what recall put in that message's prompt (ADR 0084).
+    recalled: tuple[int, Recalled] | None = None
 
 
 class ConversationService:
@@ -243,6 +252,8 @@ class ConversationService:
         self.ideas: Ideas | None = None
         #: The user's standing instructions (ADR 0061); set by the gateway.
         self.about: About | None = None
+        #: Enzo's character and the name the user gave it (ADR 0081); set by the gateway.
+        self.persona: Persona | None = None
         #: Learns each brain's real prompt sizes across chats (ADR 0024).
         self.counter = TokenCounter(router.config)
         #: Shapes turns and hears how they ended (helpers, ADR 0028); set once both exist.
@@ -261,21 +272,33 @@ class ConversationService:
         #: Chats where a user's message waits for such a turn to end.
         self._waiting: Counter[uuid.UUID] = Counter()
         self._note_sources: tuple[NoteSource, ...] = ()
+        #: Told how each turn ended, with the user's words and who wrote them (ADR 0088).
+        self._finished: tuple[TurnFinished, ...] = ()
         self._message_notes: tuple[MessageNotes, ...] = ()
         #: What the user approved for this session, per chat (ADR 0049): gone on a restart.
         self.grants = SessionGrants()
         #: The developer message each chat's turn started with: a resume continues under the
         #: same instructions and prefix (ADR 0061); an edit applies from the next message.
         self._developer_at: dict[uuid.UUID, str | None] = {}
+        #: Per chat: results that may never be kept (ADR 0080), by call id, held only while
+        #: their turn lasts (an approval wait included), so a resume answers with them.
+        self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
 
     def _developer_now(self) -> str | None:
-        """Facts about this install, then the user's standing instructions, as they read now
-        (ADR 0061): the same bytes on every call until the user changes them."""
-        parts = [p for p in (self._developer, self.about.note() if self.about else None) if p]
+        """Facts about this install, Enzo's persona (ADR 0081), then the user's standing
+        instructions (ADR 0061), as they read now: the same bytes on every call until the user
+        changes them. About you comes last, so it wins on style."""
+        persona = self.persona.note() if self.persona else None
+        about = self.about.note() if self.about else None
+        parts = [p for p in (self._developer, persona, about) if p]
         return "\n\n".join(parts) or None
 
     def add_hook(self, hook: TurnHooks) -> None:
         self._hooks = (*self._hooks, hook)
+
+    def add_finished(self, listener: "TurnFinished") -> None:
+        """``listener`` hears each finished turn (not one that crashed or was stopped midway)."""
+        self._finished = (*self._finished, listener)
 
     def add_message_notes(self, source: MessageNotes) -> None:
         """``source`` reads each new message (and the chat before it) and may add a note."""
@@ -290,6 +313,18 @@ class ConversationService:
         if info is None:
             raise ConversationNotFoundError(str(conversation_id))
         return info
+
+    async def used(self, conversation_id: uuid.UUID) -> dict[int, Used]:
+        """What recall put in each message's prompt, by the message's place in the chat."""
+        recalls = await self.store.recalls(conversation_id)
+        return {seq: await read_back(self.store, self.memory, r) for seq, r in recalls.items()}
+
+    async def used_last(self, conversation_id: uuid.UUID) -> Used | None:
+        """The same for the last message the user sent: what the reply now ending used."""
+        history = await self.store.history(conversation_id)
+        last = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
+        recalled = (await self.store.recalls(conversation_id)).get(-1 if last is None else last)
+        return await read_back(self.store, self.memory, recalled) if recalled else None
 
     async def context(self, conversation_id: uuid.UUID) -> ContextUse | None:
         """How full this chat's prompt is before its next message (EZ-12), counted the way
@@ -353,6 +388,7 @@ class ConversationService:
         them, the router's ``CantSeeImagesError`` says so before anything is saved or sent.
         """
         info = await self._claim(conversation_id, wait=origin == "user")
+        self._live.pop(conversation_id, None)  # a new turn: the last one's results go
         try:
             attached = self._attached(images)
             if attached:
@@ -394,12 +430,14 @@ class ConversationService:
         # Tools that deal in times (reminders) read the user's zone from the turn.
         timezone_var.set(meta.timezone)
         # A helper handed work in this turn gets the user's own words with its brief.
-        request_var.set(text if origin in ("user", "schedule") else None)
+        request_var.set(text if origin in ("user", "schedule", "signin") else None)
         origin_var.set(origin)
         # The user may have edited Memory.md by hand: their edits count before anything is
         # recalled (spec §11.2, §11.3), and the brain hears what was not saved, to tell them.
         edits = await self.memory.read_edits() if self.memory else None
         recalled = await self.memory.recall(text) if self.memory else []
+        # A recalled memory that another about the same thing outranks says so (§6.2, §14).
+        holds = await self.memory.outranked(recalled) if self.memory else {}
         past = await self._past_chats(text, conversation_id)
         documents = await self._documents(text)
         # The people this message names come with it too (People.md edits read first), within
@@ -409,7 +447,7 @@ class ConversationService:
         people_edits, named = await self._people(text, origin, plan)
         people_block = people_note(named, int(budget * SHARE)) if named else None
         memory, past = fit_recall(
-            [_snippet(f) for f in recalled],
+            [_snippet(f, holds.get(f.id)) for f in recalled],
             past,
             budget - (text_tokens(people_block) if people_block else 0),
         )
@@ -447,8 +485,15 @@ class ConversationService:
         # helper's brief for what it is. (The brain sees a user message; its note says who wrote
         # it.)
         marked: tuple[int, Origin] | None = (len(prompt) - 1, origin) if origin != "user" else None
+        # What really went into the prompt, after the budget cut: that is what the user is shown.
         return self._start(
-            info, prompt, first_new=saved_from, plan=plan, marked=marked, background=background
+            info,
+            prompt,
+            first_new=saved_from,
+            plan=plan,
+            marked=marked,
+            background=background,
+            recalled=(len(prompt) - 1, _recalled(memory, past)),
         )
 
     async def _read_message(
@@ -512,7 +557,7 @@ class ConversationService:
             other_chats_only=True,
             by_meaning_only=True,
         )
-        return [PastExcerpt(h.text, where(h)) for h in hits]
+        return [PastExcerpt(h.text, where(h), h.conversation_id) for h in hits]
 
     async def _documents(self, text: str) -> list[DocumentHint]:
         """Library documents this message is about, by meaning only, named but never quoted:
@@ -548,7 +593,7 @@ class ConversationService:
             origin_var.set(origins.get(last, "user") if last is not None else None)
             # And in the user's zone, as when it started: an approved tool runs now (PR #103).
             timezone_var.set(_zone_of(stored[last]) if last is not None else None)
-            history = repair(stored)
+            history = repair(self._restored(conversation_id, stored))
             # After a restart the snapshot is gone: the instructions as they read now.
             at = self._developer_at
             developer = at[conversation_id] if conversation_id in at else self._developer_now()
@@ -693,10 +738,11 @@ class ConversationService:
         plan: TurnPlan,
         marked: tuple[int, Origin] | None = None,
         background: bool = False,
+        recalled: tuple[int, Recalled] | None = None,
     ) -> AsyncGenerator[ServiceEvent]:
         queue: asyncio.Queue[ServiceEvent | object] = asyncio.Queue()
         stop = asyncio.Event()
-        saved = _Saved(messages=first_new, marked=marked)
+        saved = _Saved(messages=first_new, marked=marked, recalled=recalled)
         task = asyncio.create_task(self._drive(info, prompt, saved, queue, stop, plan))
         self._running[info.id] = task
         self._stops[info.id] = stop
@@ -805,7 +851,7 @@ class ConversationService:
                     )
                     _log_end(o, began)
                     ended, done = o.stop, o
-                    await self._ended(info.id, ended)
+                    await self._ended(info.id, ended, o, said[-1] if said else "")
                 queue.put_nowait(event)
         except Exception as exc:  # report, never leave the client hanging
             log.exception("turn.failed", extra={"ms": round((time.perf_counter() - began) * 1000)})
@@ -849,12 +895,27 @@ class ConversationService:
             tools = tools.without({"search_notes"})
         return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
-    async def _ended(self, conversation_id: uuid.UUID, stop: StopReason | None) -> None:
+    async def _ended(
+        self,
+        conversation_id: uuid.UUID,
+        stop: StopReason | None,
+        outcome: TurnOutcome | None = None,
+        said: str = "",
+    ) -> None:
+        if stop != "approval_pending":  # the turn is over: what it was not to keep goes
+            self._live.pop(conversation_id, None)
         for hook in self._hooks:
             try:
                 await hook.turn_ended(conversation_id, stop)
             except Exception:  # a hook must never keep the turn from ending
                 log.exception("turn hook failed")
+        if outcome is None:
+            return
+        for listener in self._finished:
+            try:
+                listener(conversation_id, said, origin_var.get(), outcome)
+            except Exception:  # a listener must never keep the turn from ending
+                log.exception("turn listener failed")
 
     async def _save(  # noqa: PLR0913 - one save's parts, keyword-only
         self,
@@ -869,22 +930,70 @@ class ConversationService:
         turn_id: str,
     ) -> None:
         """Save what is new since this turn's last save (all of it, for most turns)."""
-        marked = saved.marked
+        marked, used = saved.marked, saved.recalled
         await self.store.save_turn(
             conversation_id,
-            messages=messages[saved.messages :],
+            messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
             brain_calls=calls[saved.calls :],
-            tool_outcomes=tools[saved.tools :],
+            tool_outcomes=[self._kept_outcome(o) for o in tools[saved.tools :]],
             pending=pending,
             turn_id=turn_id,
             # Which saved message someone other than the user wrote (counted within this save).
             marked=None if marked is None else (marked[0] - saved.messages, marked[1]),
+            recalled=None if used is None else (used[0] - saved.messages, used[1]),
             compactions=compactions[saved.compactions :],
         )
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
-        saved.compactions, saved.marked = len(compactions), None
+        saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
         if self.index is not None:  # the new turn becomes searchable in the background
             self.index.wake()
+
+    def unstored(self) -> Mapping[str, str]:
+        """Tools whose results are never kept: every one the registry ever held, so a connector
+        removed mid-turn still has its results left out."""
+        return self.registry.unstored()
+
+    def _kept(self, conversation_id: uuid.UUID, message: Message) -> Message:
+        """``message`` as it is saved: a result that may never be kept becomes its stub, and
+        the whole of it stays in memory for this turn (ADR 0080)."""
+        labels = self.unstored()
+        parts = list(message.parts)
+        for i, part in enumerate(parts):
+            if isinstance(part, ToolResult) and part.name in labels and _content(part):
+                self._live.setdefault(conversation_id, {})[part.call_id] = part
+                parts[i] = stub(part, labels[part.name])
+        return (
+            message
+            if parts == list(message.parts)
+            else message.model_copy(update={"parts": tuple(parts)})
+        )
+
+    def _kept_outcome(self, outcome: ToolOutcome) -> ToolOutcome:
+        """The ledger keeps a stub too: the call, its status and time, never the result."""
+        label = self.unstored().get(outcome.call.name)
+        if label is None or not _content(outcome.result):
+            return outcome
+        return replace(outcome, result=stub(outcome.result, label))
+
+    def _restored(self, conversation_id: uuid.UUID, stored: list[Message]) -> list[Message]:
+        """A paused turn's saved messages with the results held in memory put back: the brain
+        goes on with exactly what it saw (after a restart, it sees the stub)."""
+        live = self._live.get(conversation_id)
+        if not live:
+            return stored
+        out: list[Message] = []
+        for m in stored:
+            parts = tuple(
+                live.get(p.call_id, p) if isinstance(p, ToolResult) and is_stub(p) else p
+                for p in m.parts
+            )
+            out.append(m if parts == m.parts else m.model_copy(update={"parts": parts}))
+        return out
+
+
+def _content(result: ToolResult) -> bool:
+    """A result that holds the service's content: not a stub, not an error (its words)."""
+    return not result.is_error and not is_stub(result)
 
 
 def _log_end(outcome: TurnOutcome, began: float) -> None:
@@ -926,7 +1035,15 @@ def edits_note(edits: FileEdits) -> str:
     return note
 
 
-def _snippet(fact: Fact) -> MemorySnippet:
+def _recalled(memory: Sequence[MemorySnippet], past: Sequence[PastExcerpt]) -> Recalled:
+    """The memories and chats left in the prompt, by id (ADR 0084)."""
+    return Recalled(
+        tuple(m.id for m in memory if m.id is not None),
+        tuple(dict.fromkeys(e.conversation_id for e in past if e.conversation_id)),
+    )
+
+
+def _snippet(fact: Fact, outranked_by: int | None = None) -> MemorySnippet:
     if fact.edited_by_hand:
         who = "the user edited it by hand in Memory.md"
     elif fact.imported_from:  # ADR 0064
@@ -935,7 +1052,7 @@ def _snippet(fact: Fact) -> MemorySnippet:
         who = "the user said it" if fact.said_by == "user" else "Enzo inferred it"
     where = f" in “{fact.chat}”" if fact.chat else ""
     text = f"{fact.about}: {fact.text}" if fact.about else fact.text
-    return MemorySnippet(text, f"{who}{where}", fact.learned_at.date(), fact.id)
+    return MemorySnippet(text, f"{who}{where}", fact.learned_at.date(), fact.id, outranked_by)
 
 
 _ZONE = re.compile(r"; timezone: ([^;\]]+); device: ")
@@ -988,8 +1105,9 @@ def _safe_meta(value: str | None) -> str:
 
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:
     """The message plus its context, kept in the user's turn so the cached prefix stays stable.
-    The user's words come first, then their images, then the context."""
-    when = meta.received_at.isoformat(timespec="seconds")
+    The user's words come first, then their images, then the context. The time is in the user's
+    zone, with its offset: in UTC, "tomorrow" at 20:30 in California read as a day too late."""
+    when = meta.received_at.astimezone(zone(meta.timezone)).isoformat(timespec="seconds")
     context = (
         f"[sent {when}; timezone: {_safe_meta(meta.timezone)}; device: {_safe_meta(meta.device)}]"
     )

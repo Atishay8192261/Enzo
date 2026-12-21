@@ -1,20 +1,27 @@
-"""Gmail and Google Calendar (spec §8, ADR 0026): Google's own remote MCP servers.
+"""Gmail, Google Calendar and Google Drive (spec §8, ADR 0026): Google's own remote MCP servers.
 
 Setup and operations: docs/connectors/google.md. Auth: Sign in with Google
 (``enzo.accounts.google``); every request carries a fresh access token from the vault.
 
 - **Servers:** ``gmailmcp.googleapis.com`` and ``calendarmcp.googleapis.com`` (Google-hosted,
-  read-only hints on every read; tool lists and per-tool scopes read 2026-11-25).
+  read-only hints on every read; tool lists and per-tool scopes read 2026-11-25), and
+  ``drivemcp.googleapis.com`` (read 2026-12-15).
 - **Least privilege:** an allowlist per server, then only the tools whose scopes the user granted.
-  Nothing that trashes, labels or marks spam is offered.
+  Nothing that trashes, labels, marks spam, shares or changes an existing file is offered.
 - **Approval with the exact content (§12.3):** sending, replying, forwarding, saving a draft, and
-  creating, changing, deleting or answering an event wait for the user's approval. The card shows
+  creating, changing, deleting or answering an event, and saving a new Drive file wait for the
+  user's approval. The card shows
   the email or event as it will go out; parameters the card can't show faithfully (HTML bodies,
   attachments, sending a draft "as is") are not offered, and unknown ones are refused. A reply is
   pinned to explicit recipients before asking. Changed content means a new approval (ADR 0014).
-- **Untrusted content (§12.4):** emails and events are outside text: every result is fenced.
-- **§8.3:** a rate limit pauses that service (Gmail or Calendar) for 15 minutes with no retry; a
-  rejected sign-in stops it until the user reconnects with ``/login google``.
+- **Untrusted content (§12.4):** emails, events and files are outside text: every result is
+  fenced.
+- **Google's own confirmations (ADR 0026 #10):** Google's servers may pause a call for the user's
+  own yes (MCP form elicitation, protocol 2026-07-28). Enzo declares form elicitation, keeps the
+  question for that exact call, and shows Google's words on the card the next time it is called;
+  only a yes to that card answers Google, "allow once".
+- **§8.3:** a rate limit pauses that service (Gmail, Calendar or Drive) for 15 minutes with no
+  retry; a rejected sign-in stops it until the user reconnects with ``/login google``.
 """
 
 import logging
@@ -25,6 +32,7 @@ from typing import Any
 import httpx2
 import mcp_types
 from mcp import Client
+from mcp.client import ClientRequestContext
 from pydantic import BaseModel, ConfigDict
 
 from enzo import __version__
@@ -33,6 +41,8 @@ from enzo.accounts.google import (
     CALENDAR_LIST,
     CALENDAR_READ,
     CALENDAR_WRITE,
+    DRIVE_FILE,
+    DRIVE_READ,
     GMAIL_DRAFT,
     GMAIL_READ,
     GMAIL_SEND,
@@ -43,6 +53,7 @@ from enzo.accounts.service import CheckFailedError
 from enzo.brain.errors import AuthError, BrainError
 from enzo.connectors.mcp import (
     CallFn,
+    ConfirmationNeededError,
     ConnectorError,
     McpConnector,
     McpServer,
@@ -54,8 +65,13 @@ from enzo.tools.registry import Tool, tool
 
 log = logging.getLogger("enzo.connectors.google")
 
+#: The protocol Google's servers speak (checked 2026-12-15): stateless requests, each carrying its
+#: client's capabilities. Declaring form elicitation lets Google ask the user to confirm a call
+#: instead of refusing it (-32021, "this client does not support" confirmations).
+PROTOCOL = "2026-07-28"
 GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1"
 CALENDAR_MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1"
+DRIVE_MCP_URL = "https://drivemcp.googleapis.com/mcp/v1"
 LOGIN = "/login google"
 
 #: Google's 403 and 429 wordings for quotas (Google API error reasons), besides "rate limit".
@@ -91,6 +107,16 @@ CALENDAR_NEEDS: Mapping[str, Needs] = {
     "delete_event": (_any(CALENDAR_WRITE),),
     "respond_to_event": (_any(CALENDAR_WRITE),),
 }
+_FILES_READ = _any(DRIVE_READ, DRIVE_FILE)
+#: Drive: find and read files, and save a new text file. Nothing that shares, trashes or changes
+#: an existing file: a new file is the one write a card shows whole.
+DRIVE_NEEDS: Mapping[str, Needs] = {
+    "search_files": (_FILES_READ,),
+    "list_recent_files": (_FILES_READ,),
+    "get_file_metadata": (_FILES_READ,),
+    "read_file_content": (_FILES_READ,),
+    "create_file": (_any(DRIVE_FILE),),
+}
 
 #: Not offered: what the approval card cannot show as it will go out.
 GMAIL_DROP: Mapping[str, frozenset[str]] = {
@@ -102,6 +128,19 @@ GMAIL_DROP: Mapping[str, frozenset[str]] = {
 CALENDAR_DROP: Mapping[str, frozenset[str]] = {
     "create_event": frozenset({"attachments"}),
     "update_event": frozenset({"addedAttachments", "removedAttachmentFileUrls"}),
+}
+#: A new file holds only text the card shows: no encoded content, hidden properties or set ids.
+DRIVE_DROP: Mapping[str, frozenset[str]] = {
+    "create_file": frozenset(
+        {
+            "addAppProperties",
+            "base64Content",
+            "content",
+            "mimeType",
+            "pregeneratedId",
+            "inheritedPermissionsDisabled",
+        }
+    ),
 }
 
 
@@ -291,6 +330,7 @@ def gmail_server(me: str | None, granted: frozenset[str]) -> McpServer:
         strict=True,
         login=LOGIN,
         rate_limit_phrases=RATE_LIMIT_PHRASES,
+        confirms=True,
     )
 
 
@@ -473,6 +513,76 @@ def calendar_server(granted: frozenset[str]) -> McpServer:
         strict=True,
         login=LOGIN,
         rate_limit_phrases=RATE_LIMIT_PHRASES,
+        confirms=True,
+    )
+
+
+_FOLDER = "application/vnd.google-apps.folder"
+
+
+async def _new_file(args: dict[str, Any], call: CallFn) -> Ready:
+    """A new Drive file, shown whole. In a folder, it is seen by whoever sees the folder: its text
+    goes through the privacy check like anything sent (ADR 0029)."""
+    title = _clean(args.get("title") or "(no title)", line=True)
+    kind = _clean(args.get("contentMimeType") or "", line=True)
+    text = args.get("textContent")
+    folder = args.get("parentId")
+    if kind == _FOLDER and text is None:
+        lines = [f"Makes a new folder “{title}” in your Google Drive."]
+    else:
+        lines = [f"Saves a new file “{title}” in your Google Drive."]
+        if kind:
+            converted = text is not None and not args.get("disableConversionToGoogleType")
+            lines.append(
+                f"Type: {kind}"
+                + ("; Drive turns it into a Google Doc or Sheet where it can." if converted else "")
+            )
+    if folder:
+        found = await _read(
+            call,
+            "get_file_metadata",
+            {"fileId": folder, "excludeContentSnippets": True},
+            "the folder to save in",
+        )
+        name = _clean(found.get("title") or "(no title)", line=True)
+        lines.append(f"In the folder “{name}”: anyone who can open that folder can open it.")
+    else:
+        lines.append("In My Drive: only you can open it. Nothing is shared.")
+    if text is not None:
+        lines += ["", _clean(text) if text else "(empty)"]
+    sends = tuple(t for t in (args.get("title"), text) if isinstance(t, str)) if folder else ()
+    return Ready(args, "\n".join(lines), sends=sends)
+
+
+def _new_file_summary(args: dict[str, Any]) -> str:
+    return f"Drive: save a new file “{_clean(args.get('title', ''), line=True)}”"
+
+
+def drive_server(granted: frozenset[str]) -> McpServer:
+    return McpServer(
+        name="drive",
+        label="Google Drive",
+        allow=allowed(DRIVE_NEEDS, granted),
+        prepare={"create_file": _new_file},
+        summaries={"create_file": _new_file_summary},
+        activities={
+            "search_files": lambda a: (
+                f"Searching your Drive for “{_clean(a.get('query', ''), line=True)}”"
+                if a.get("query")
+                else "Looking at your Drive"
+            ),
+            "list_recent_files": lambda _a: "Looking at your recent Drive files",
+            "get_file_metadata": lambda _a: "Reading a Drive file's details",
+            "read_file_content": lambda _a: "Reading a Drive file",
+        },
+        drop=DRIVE_DROP,
+        # The file stays in the user's own Drive: only a shared folder shows it to others, and
+        # then ``_new_file`` sends its text for the check.
+        outbound={"create_file": {}},
+        strict=True,
+        login=LOGIN,
+        rate_limit_phrases=RATE_LIMIT_PHRASES,
+        confirms=True,
     )
 
 
@@ -500,60 +610,38 @@ class GoogleStatus(BaseModel):
 
 
 class GoogleConnectors:
-    """Gmail and Calendar for the signed-in Google account: their tools, and a live check."""
+    """Gmail, Calendar and Drive for the signed-in Google account: their tools, and a live
+    check."""
 
     def __init__(
         self,
         sign_in: Callable[[], GoogleSignIn | None],
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
-        urls: tuple[str, str] = (GMAIL_MCP_URL, CALENDAR_MCP_URL),
+        urls: tuple[str, str, str] = (GMAIL_MCP_URL, CALENDAR_MCP_URL, DRIVE_MCP_URL),
     ) -> None:
         """``transport`` and ``urls`` are for tests: a fake Google over HTTP."""
         self._sign_in = sign_in
         self._transport = transport
         self._urls = urls
         self._gmail: McpConnector | None = None
-        self._gmail_subject: str | None = None
         self._calendar: McpConnector | None = None
+        self._drive: McpConnector | None = None
 
-    def draft_account(self) -> tuple[str, str] | None:
-        sign_in = self._sign_in()
-        credential = sign_in.credential() if sign_in else None
-        if (
-            credential is None
-            or not credential.email
-            or not {GMAIL_READ, GMAIL_DRAFT}.issubset(credential.scopes)
-        ):
-            return None
-        return credential.subject, credential.email
-
-    def draft_session(self, subject: str) -> McpConnector:
-        account = self.draft_account()
-        if account is None or subject != account[0] or subject != self._gmail_subject:
-            raise ConnectorError(
-                "Gmail draft access changed. Reconnect Gmail and approve drafts again.", stop="auth"
-            )
-        if self._gmail is None:
-            raise ConnectorError("Gmail is unavailable. Check the connection.", stop="auth")
-        return self._gmail
-
-    def _build(self, sign_in: GoogleSignIn) -> tuple[McpConnector, McpConnector]:
+    def _build(self, sign_in: GoogleSignIn) -> tuple[McpConnector, McpConnector, McpConnector]:
         granted = sign_in.granted()
         credential = sign_in.credential()
         me = credential.email if credential else None
-        subject = credential.subject if credential else None
-        self._gmail_subject = subject
         info = mcp_types.Implementation(name="enzo", version=__version__)
 
         async def token() -> str:
-            return await sign_in.access_token(subject=subject)
+            return await sign_in.access_token()
 
         async def ready() -> None:
             try:
-                await token()
+                await sign_in.access_token()
             except AuthError as exc:
-                raise ConnectorError(str(exc), stop="auth") from exc
+                raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
                 msg = f"could not reach Google to renew the sign-in ({exc.kind}); nothing was done"
                 raise ConnectorError(msg) from exc
@@ -561,28 +649,30 @@ class GoogleConnectors:
         def factory(url: str) -> Callable[[], Client]:
             def connect() -> Client:
                 streams = http_transport(url, {}, auth=_Bearer(token), transport=self._transport)
-                # Google's servers answer server/discover with "Invalid params" and speak the
-                # initialize handshake (checked 2026-11-25): skip the probe, one round trip less.
-                return Client(streams, client_info=info, mode="legacy")
+                # Pinned, so no discovery round trip. The callback only declares form
+                # elicitation: Google's questions come back to Enzo as results (McpConnector).
+                return Client(
+                    streams, client_info=info, mode=PROTOCOL, elicitation_callback=_not_here
+                )
 
             return connect
 
-        gmail_url, calendar_url = self._urls
+        gmail_url, calendar_url, drive_url = self._urls
         gmail = McpConnector(gmail_server(me, granted), factory(gmail_url), ready=ready)
         calendar = McpConnector(calendar_server(granted), factory(calendar_url), ready=ready)
-        return gmail, calendar
+        drive = McpConnector(drive_server(granted), factory(drive_url), ready=ready)
+        return gmail, calendar, drive
 
     async def tools(self) -> list[Tool[Any, Any]]:
         """The tools the granted access allows; none when Google is not connected. A service that
         cannot be listed is left out and logged; the other still works."""
         sign_in = self._sign_in()
         if sign_in is None or sign_in.credential() is None:
-            self._gmail = self._calendar = None
-            self._gmail_subject = None
+            self._gmail = self._calendar = self._drive = None
             return []
-        self._gmail, self._calendar = self._build(sign_in)
+        self._gmail, self._calendar, self._drive = self._build(sign_in)
         out: list[Tool[Any, Any]] = []
-        for connector in (self._gmail, self._calendar):
+        for connector in (self._gmail, self._calendar, self._drive):
             if not connector.server.allow:
                 continue
             try:
@@ -608,12 +698,14 @@ class GoogleConnectors:
         except BrainError as exc:
             msg = f"Could not reach Google to check the sign-in ({exc.kind}). Nothing was checked."
             raise CheckFailedError(msg) from exc
-        if self._gmail is None or self._calendar is None:
-            self._gmail, self._calendar = self._build(sign_in)
+        if self._gmail is None or self._calendar is None or self._drive is None:
+            self._gmail, self._calendar, self._drive = self._build(sign_in)
         granted = sign_in.granted()
+        files = {"pageSize": 1, "excludeContentSnippets": True}
         probes = (
             (self._gmail, ("search_threads", {"pageSize": 1}) if GMAIL_READ in granted else None),
             (self._calendar, _calendar_probe(granted)),
+            (self._drive, ("list_recent_files", files) if granted & _FILES_READ else None),
         )
         said, failed = [], False
         for connector, probe in probes:
@@ -622,6 +714,8 @@ class GoogleConnectors:
                 continue
             try:
                 await connector.call(*probe)
+            except ConfirmationNeededError:  # Google answered and wants a yes: it works
+                said.append(f"{label} works (Google asks you to confirm some actions first)")
             except ConnectorError as exc:
                 failed = True
                 said.append(f"{label} did not work: {exc}")
@@ -639,9 +733,9 @@ class GoogleConnectors:
         @tool(
             name="google_status",
             description=(
-                "Gmail and Google Calendar: check right now that the connection works. Use it "
-                "before promising future work that needs email or calendar (a schedule or a "
-                "watch). Read-only."
+                "Gmail, Google Calendar and Google Drive: check right now that the connection "
+                "works. Use it before promising future work that needs email, calendar or files "
+                "(a schedule or a watch). Read-only."
             ),
             activity=lambda _p: "Checking your Google connection",
         )
@@ -652,6 +746,13 @@ class GoogleConnectors:
                 return GoogleStatus(works=False, detail=str(exc))
 
         return status
+
+
+async def _not_here(
+    context: ClientRequestContext, params: mcp_types.ElicitRequestParams
+) -> mcp_types.ErrorData:
+    """Never reached: Enzo reads Google's questions itself and puts them on a card."""
+    return mcp_types.ErrorData(code=-32603, message="Enzo asks on its own card")
 
 
 def _calendar_probe(granted: frozenset[str]) -> tuple[str, dict[str, Any]] | None:

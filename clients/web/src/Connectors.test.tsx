@@ -1,0 +1,112 @@
+import type { Connector, ProviderConnection } from "@enzo/sdk";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Connectors, firstTab } from "./Connectors.tsx";
+
+afterEach(cleanup);
+
+const account = (provider: string, connected: boolean, label: string | null = null) =>
+  ({ provider, connected, label }) as ProviderConnection;
+const linear = {
+  name: "linear",
+  label: "Linear",
+  transport: "http",
+  where: "https://mcp.linear.app/mcp",
+  has_key: false,
+  sign_in: true,
+  state: "working",
+  detail: null,
+  tools: [],
+} as Connector;
+
+function client(connectors: Connector[], accounts: ProviderConnection[]) {
+  return {
+    connectors: vi.fn(async () => connectors),
+    connections: vi.fn(async () => accounts),
+  } as never;
+}
+
+describe("Connections tabs (ADR 0109)", () => {
+  it("opens on Connected when anything is connected, else on Suggested", () => {
+    expect(firstTab([], [])).toBe("suggested");
+    expect(firstTab([], [account("openai", true)])).toBe("suggested"); // a model, not a service
+    expect(firstTab([], [account("google", true)])).toBe("connected");
+    expect(firstTab([linear], [])).toBe("connected");
+  });
+
+  it("shows a connected Google under Connected, and GitHub to set up under Suggested", async () => {
+    const onOpenAccounts = vi.fn();
+    render(
+      <Connectors
+        client={client([], [account("google", true, "atie@example.com"), account("github", false)])}
+        onOpenAccounts={onOpenAccounts}
+      />,
+    );
+    const connected = await screen.findByRole("list", { name: "Connected accounts" });
+    expect(within(connected).getByText("Google")).toBeTruthy();
+    expect(within(connected).getByText("atie@example.com")).toBeTruthy();
+    expect(within(connected).queryByText("GitHub")).toBeNull();
+    fireEvent.click(within(connected).getByRole("button", { name: "Manage Google in Accounts" }));
+    expect(onOpenAccounts).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    const toAdd = screen.getByRole("list", { name: "Accounts" });
+    expect(within(toAdd).queryByText("Google")).toBeNull();
+    fireEvent.click(within(toAdd).getByRole("button", { name: "Set up GitHub in Accounts" }));
+    expect(onOpenAccounts).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("list", { name: "Popular connectors" })).toBeTruthy();
+    expect(screen.getByLabelText("Connector name")).toBeTruthy();
+  });
+
+  it("says when nothing is connected, and points to the suggestions", async () => {
+    render(<Connectors client={client([], [])} onOpenAccounts={vi.fn()} />);
+    // Nothing connected: it opens on Suggested.
+    expect(await screen.findByRole("list", { name: "Popular connectors" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Connected" }));
+    expect(screen.getByText(/Nothing is connected yet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See suggestions" }));
+    expect(screen.getByRole("button", { name: "Suggested" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  it("leaves the account rows out where Accounts can't be opened", async () => {
+    render(<Connectors client={client([linear], [account("google", true)])} />);
+    expect(await screen.findByText("Linear")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Connected accounts" })).toBeNull();
+  });
+
+  it("reads the accounts once, though the Accounts callback changes on every render", async () => {
+    const c = client([], [account("google", true)]) as { connections: ReturnType<typeof vi.fn> };
+    const { rerender } = render(<Connectors client={c as never} onOpenAccounts={() => {}} />);
+    await screen.findByRole("list", { name: "Connected accounts" });
+    rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
+    rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
+    expect(c.connections).toHaveBeenCalledTimes(1);
+  });
+  it("names each server by its label, and says why one stopped or failed", async () => {
+    const stopped = {
+      ...linear,
+      name: "notes",
+      label: "Notes",
+      state: "stopped",
+      detail: "The server exited",
+    } as Connector;
+    const failed = {
+      ...linear,
+      name: "db",
+      label: "Database",
+      state: "failed",
+      detail: "Refused: bad key",
+    } as Connector;
+    render(<Connectors client={client([linear, stopped, failed], [])} />);
+    const row = (await screen.findByText("Notes")).closest("li");
+    expect(row?.textContent).toContain("stopped");
+    expect(row?.textContent).not.toContain("paused");
+    expect(within(row as HTMLElement).getByRole("note").className).toBe("muted");
+    const bad = screen.getByText("Database").closest("li") as HTMLElement;
+    expect(within(bad).getByRole("note").className).toBe(""); // a failure stays in full ink
+    expect(screen.getByRole("button", { name: "Check Linear again" })).toBeTruthy();
+    expect(screen.queryByText("linear")).toBeNull();
+  });
+});

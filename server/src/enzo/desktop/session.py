@@ -512,12 +512,18 @@ class Desktops:
     async def at(self, task: DesktopTask, x: float, y: float) -> tuple[App | None, Window | None]:
         """The app whose window is at this point on screen (None: no window, the desktop)."""
 
+        ours = (self._signs or NoSigns()).pids()
+
         def find(b: Backend) -> tuple[App | None, Window | None]:
             windows = b.windows()
-            window = window_at(windows, x, y)
+            window = window_at(windows, x, y, b.screen(), ours)
             if window is None:
                 log.warning("desktop.no_window", extra={"x": x, "y": y, "windows": seen(windows)})
                 return None, None
+            if window.overlay:
+                # A window of the system's own (a dialog, a notification, Spotlight) is in front:
+                # the click would land in it, not in the app beneath (no app is approved for it).
+                return None, window
             if window.helper and task.current is not None:
                 return task.current, window
             return next((a for a in b.apps() if a.pid == window.pid), None), window

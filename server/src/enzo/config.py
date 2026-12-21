@@ -10,7 +10,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Process-wide settings. Secrets never live here; they come from the vault layer."""
 
-    model_config = SettingsConfigDict(env_prefix="ENZO_", env_file=".env", extra="ignore")
+    #: No ``.env``: Enzo is started in whatever folder the user is in, and a downloaded folder's
+    #: ``.env`` would set its token, address or model server.
+    model_config = SettingsConfigDict(env_prefix="ENZO_", env_file=None, extra="ignore")
 
     env: Literal["dev", "test", "prod"] = "dev"
     host: str = "127.0.0.1"
@@ -39,6 +41,8 @@ class Settings(BaseSettings):
     #: the app (/login google). An installed app's client secret is not secret (ADR 0026).
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
+    #: GitHub OAuth App client id for device-flow sign-in (ADR 0073). No client secret is used.
+    github_client_id: str | None = None
     #: The browser Enzo drives (ADR 0027). None: the installed Google Chrome, Edge or Chromium.
     browser_path: Path | None = None
     #: Show the browser window (False) or keep it hidden (True). None: shown where there is a
@@ -52,8 +56,11 @@ class Settings(BaseSettings):
     #: Steps one helper's turn may take before it stops and reports what it has.
     helper_steps: int = Field(default=30, ge=1, le=200)
     #: Tokens (in + out) one helper may use before it stops (#92): a long task on an API key
-    #: costs real money. 0: no limit.
+    #: costs real money. The helpers it hands parts to share it (M6). 0: no limit.
     helper_tokens: int = Field(default=1_000_000, ge=0, le=50_000_000)
+    #: One visitor's Enzo in the hosted demo (ADR 0103): tools and routes that reach past Enzo's
+    #: own folders are left out. Set by ``enzo demo serve``, never by hand.
+    demo: bool = False
     #: Host names the gateway answers to (DNS-rebinding defence). Local only unless changed.
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]", "::1")
 

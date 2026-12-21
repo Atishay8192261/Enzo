@@ -1,9 +1,16 @@
 import { describe, expect, it, mock } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Card, LibraryItem } from "@enzo/sdk";
-import { freePath } from "./library.ts";
+import { freePath, openCopy, saveCopy } from "./library.ts";
 import {
   arrow,
   done,
@@ -128,6 +135,33 @@ describe("/library in the terminal (spec §10.2)", () => {
     writeFileSync(join(folder, "budget.csv"), "mine");
     expect(freePath(folder, "budget.csv")).toBe(join(folder, "budget (2).csv"));
   });
+
+  it("a saved copy never writes through a link, even one that leads nowhere", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "enzo-dl-"));
+    const elsewhere = join(mkdtempSync(join(tmpdir(), "enzo-other-")), "victim.txt");
+    symlinkSync(elsewhere, join(folder, "budget.csv"));
+    const client = { file: async () => new Blob(["copy"]) };
+    const saved = await saveCopy(client, ITEM, folder);
+    expect(saved).toBe(join(folder, "budget (2).csv"));
+    expect(readFileSync(saved, "utf8")).toBe("copy");
+    expect(existsSync(elsewhere)).toBe(false);
+  });
+
+  it("opens each copy from a new folder only this user can enter (M21)", async () => {
+    const client = { file: async () => new Blob(["copy"]) };
+    const opened: string[] = [];
+    const open = async (path: string) => {
+      opened.push(path);
+    };
+    const first = await openCopy(client, ITEM, open);
+    const second = await openCopy(client, ITEM, open);
+    expect(opened).toEqual([first, second]);
+    expect(dirname(first)).not.toBe(dirname(second));
+    expect(dirname(first)).not.toBe(join(tmpdir(), "enzo-library", String(ITEM.id)));
+    expect(basename(first)).toBe("budget.csv");
+    expect(readFileSync(first, "utf8")).toBe("copy");
+    if (process.platform !== "win32") expect(statSync(dirname(first)).mode & 0o777).toBe(0o700);
+  });
 });
 
 const KETTLES: Card = {
@@ -164,6 +198,65 @@ describe("cards and citations in the terminal (spec §10.3)", () => {
     await using s = await screen(fakeClient({ send }));
     await enter(s, "kettles?");
     await until(s, "! Not checked live: £59. Ask Enzo to check before you rely on it.");
+  });
+
+  it("names where unkept results came from right under the reply (ADR 0080)", async () => {
+    const source = {
+      service: "Google Maps",
+      title: "Blue Bottle",
+      url: "https://maps.google.com/?cid=1",
+    };
+    const send = sender(() => events(done({ text: "Blue Bottle opens at 7.", sources: [source] })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "coffee?");
+    const frame = await until(s, "Sources: Google Maps");
+    const rows = frame.split("\n");
+    const at = rows.findIndex((r) => r.includes("Sources: Google Maps"));
+    expect(rows[at - 1]).toContain("Blue Bottle opens at 7.");
+    expect(rows[at + 1]).toContain("Blue Bottle");
+    expect(rows[at + 2]).toContain("https://maps.google.com/?cid=1");
+  });
+
+  it("says what Enzo used under the reply, and lists it with details on (ADR 0084)", async () => {
+    const used = { memories: ["Likes oolong tea", null], chats: ["Trip to Lisbon"] };
+    const send = sender(() => events(done({ text: "Oolong it is.", used })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "tea?");
+    const frame = await until(s, "Used 2 memories, 1 past chat");
+    const rows = frame.split("\n");
+    const at = rows.findIndex((r) => r.includes("Used 2 memories, 1 past chat"));
+    expect(rows[at - 1]).toContain("Oolong it is.");
+    expect(rows[at + 1]).toContain("Likes oolong tea");
+    expect(rows[at + 2]).toContain("a memory you have since forgotten or changed");
+    expect(rows[at + 3]).toContain("Trip to Lisbon");
+    expect(frame).not.toContain("/forget <number>"); // an older Enzo sends no numbers
+  });
+
+  it("numbers each memory it used, so one can be forgotten by its number", async () => {
+    const used = {
+      memories: ["Likes oolong tea", null],
+      memory_numbers: [7, null],
+      chats: ["Trip to Lisbon"],
+    };
+    const send = sender(() => events(done({ text: "Oolong it is.", used })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "tea?");
+    const frame = await until(s, "Used 2 memories, 1 past chat");
+    const rows = frame.split("\n");
+    const at = rows.findIndex((r) => r.includes("Used 2 memories, 1 past chat"));
+    expect(rows[at + 1]).toContain("#7 Likes oolong tea");
+    expect(rows[at + 2]).toContain("a memory you have since forgotten or changed");
+    expect(rows[at + 2]).not.toContain("#");
+    expect(rows[at + 3]).toContain("Trip to Lisbon");
+    expect(rows[at + 4]).toContain("Forget one with /forget <number>, or tell Enzo what changed.");
+  });
+
+  it("says nothing about it when nothing was recalled", async () => {
+    const send = sender(() => events(done({ text: "Lima.", used: null })));
+    await using s = await screen(fakeClient({ send }));
+    await enter(s, "capital of Peru?");
+    const frame = await until(s, "Lima.");
+    expect(frame).not.toContain("Used ");
   });
 
   it("keeps punctuation before a citation", async () => {

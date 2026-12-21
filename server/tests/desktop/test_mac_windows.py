@@ -13,6 +13,8 @@ from enzo.desktop.session import Shot, masked_shot, shot_size
 
 NOTES, MESSAGES, DOCK = 811, 922, 612
 REGULAR = {NOTES, MESSAGES}
+#: The main display, as ``Backend.screen`` gives it.
+SCREEN = Rect(0, 0, 1512, 982)
 
 
 def info(
@@ -88,7 +90,8 @@ def ax_center(x: float, y: float, w: float, h: float) -> tuple[float, float]:
         (ax_center(240, 300, 200, 40), "Notes", Rect(200, 80, 1100, 760)),  # a note in the list
         (ax_center(700, 420, 80, 30), "Notes", Rect(460, 180, 600, 300)),  # the sheet's button
         (ax_center(310, 100, 200, 22), "Notes", Rect(300, 90, 220, 180)),  # a menu item
-        (ax_center(1200, 90, 80, 30), "Notes", Rect(200, 80, 1100, 760)),  # under the banner
+        (ax_center(1100, 90, 40, 30), "Notes", Rect(200, 80, 1100, 760)),  # beside the banner
+        (ax_center(1200, 90, 80, 30), "NotificationCenter", Rect(1150, 45, 352, 90)),  # banner
         (ax_center(60, 5, 40, 22), "Window Server", Rect(0, 0, 1512, 37)),  # the File menu
         (ax_center(-1500, 400, 300, 40), "Messages", Rect(-1800, 120, 900, 700)),  # display 2
     ],
@@ -96,14 +99,29 @@ def ax_center(x: float, y: float, w: float, h: float) -> tuple[float, float]:
 def test_a_click_on_an_element_lands_in_the_window_that_holds_it(
     element: tuple[float, float], owner: str, rect: Rect
 ) -> None:
-    found = window_at(windows(), *element)
+    found = window_at(windows(), *element, SCREEN)
     assert found is not None
     assert (found.owner, found.rect) == (owner, rect)
 
 
 def test_a_point_with_no_app_window_has_none() -> None:
-    assert window_at(windows(), 1400, 900) is None  # only the Dock's layer is there
-    assert window_at(windows(), -100, 400) is None  # between the windows of display 2
+    assert window_at(windows(), 1400, 900, SCREEN) is None  # only the Dock's layer is there
+    assert window_at(windows(), -100, 400, SCREEN) is None  # between the windows of display 2
+
+
+def test_only_a_layer_as_big_as_a_display_or_enzos_own_sign_lets_a_click_through() -> None:
+    dock_on_display_2 = Window(DOCK, Rect(-1800, 0, 1800, 1169), overlay=True, owner="Dock")
+    sign = Window(5150, Rect(1150, 45, 352, 90), overlay=True, owner="Python")
+    behind = [dock_on_display_2, sign, *windows()]
+    found = window_at(behind, -1500, 400, SCREEN)
+    assert found is not None
+    assert found.owner == "Messages"
+    found = window_at(behind, 1240, 105, SCREEN, ours={5150})
+    assert found is not None
+    assert found.owner == "NotificationCenter"  # the sign passes; the banner beneath does not
+    found = window_at([sign, *windows()[5:]], 1240, 105, SCREEN, ours={5150})
+    assert found is not None
+    assert found.owner == "Notes"
 
 
 @pytest.mark.parametrize(

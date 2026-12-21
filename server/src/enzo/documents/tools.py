@@ -15,15 +15,17 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.documents.make import Cell, sheet_csv, web_page
+from enzo.documents.make import Cell, page_images, sheet_csv, web_page
 from enzo.documents.read import READERS, DocumentError, document_text
 from enzo.library import Library
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import Prepared, SessionRule, Tool, plain_words, tool
+from enzo.tools.registry import Outgoing, Prepared, SessionRule, Tool, plain_words, tool
+from enzo.tools.web import address_words
 
 MAX_COLUMNS = 50
 MAX_ROWS = 5_000
@@ -115,14 +117,20 @@ class Kept(BaseModel):
 
 
 def document_tools(
-    workspace: Path, library: Library | None, *, private: Sequence[Path] = ()
+    workspace: Path,
+    library: Library | None,
+    *,
+    private: Sequence[Path] = (),
+    outside_ok: bool = True,
 ) -> list[Tool[Any, Any]]:
-    """``private``: Enzo's own folders (settings, the user's playbooks): never read (ADR 0050)."""
+    """``private``: Enzo's own folders (settings, the user's playbooks): never read (ADR 0050).
+    ``outside_ok``: a document elsewhere on the computer may be read once the user approves it.
+    Off in the hosted demo, where the one who approves is a visitor, not the computer's owner."""
     files = Workspace(workspace)
 
     async def ask_outside(p: ReadDocumentParams) -> Prepared[ReadDocumentParams]:
         """Inside the Enzo folder: no question. Elsewhere: the exact file, approved first."""
-        real, inside = _locate(files, p.path, private)
+        real, inside = _locate(files, p.path, private, outside_ok=outside_ok)
         if inside:
             return Prepared(p)
         pinned = p.model_copy(update={"path": str(real)})
@@ -141,13 +149,14 @@ def document_tools(
             "elsewhere on the computer is read once the user approves it."
         ),
         untrusted_output=True,
+        local_output=True,
         timeout_s=60,
         activity=_reading,
         summary=_read_summary,
         prepare=ask_outside,
     )
     async def read_document(p: ReadDocumentParams) -> DocumentOut:
-        real, _ = _locate(files, p.path, private)
+        real, _ = _locate(files, p.path, private, outside_ok=outside_ok)
         try:
             doc = await asyncio.to_thread(document_text, real)
         except DocumentError as exc:
@@ -192,6 +201,11 @@ def document_tools(
         ),
         activity=_making_page,
         delivers=_page_path,
+        summary=_page_summary,
+        # Its pictures from the web load as the page opens: an address Enzo made up after
+        # outside content asks first, as does one that carries a private detail (ADR 0104).
+        address=_page_images,
+        outbound=_page_sends,
     )
     async def create_web_page(p: WebPageParams) -> Made:
         return _made(files, p.path, web_page(p.title, p.markdown))
@@ -239,13 +253,31 @@ def _page_path(p: WebPageParams) -> str:
     return p.path
 
 
+def _page_images(p: WebPageParams) -> list[str]:
+    return page_images(p.markdown)
+
+
+def _page_sends(p: WebPageParams) -> list[Outgoing]:
+    """What the page tells the sites its pictures come from: each address's path and query."""
+    return [Outgoing(address_words(url), "address") for url in page_images(p.markdown)]
+
+
+def _page_summary(p: WebPageParams) -> str:
+    sites = list(dict.fromkeys(urlsplit(u).hostname or u for u in page_images(p.markdown)))
+    where = f", with pictures from {', '.join(sites)}" if sites else ""
+    return plain_words(f"Make the page {_name(p.path)}{where}", 200)
+
+
 def _keeping(p: KeepParams) -> str:
     return f"Keeping {_name(p.path)} in your Library"
 
 
-def _locate(files: Workspace, path: str, private: Sequence[Path] = ()) -> tuple[Path, bool]:
+def _locate(
+    files: Workspace, path: str, private: Sequence[Path] = (), *, outside_ok: bool = True
+) -> tuple[Path, bool]:
     """The real file, and whether it is inside the Enzo folder. A file elsewhere must be a
-    document type: nothing else is ever read from outside."""
+    document type: nothing else is ever read from outside (and nothing at all when not
+    ``outside_ok``)."""
     if not (Path(path).is_absolute() or path.startswith("~")):
         real = files.resolve(path)
         inside = True
@@ -255,6 +287,10 @@ def _locate(files: Workspace, path: str, private: Sequence[Path] = ()) -> tuple[
         inside = real.is_relative_to(root)
         if inside:  # the same rules as a path inside: never Enzo's own hidden folder
             real = files.resolve(real.relative_to(root).as_posix())
+        elif not outside_ok:
+            # The same answer whatever is there, so nothing outside can be guessed at.
+            msg = "only documents in the Enzo folder can be read here"
+            raise FileToolError(msg)
     if any(_within(real, folder) for folder in private):
         msg = f"{shown(real)} is in Enzo's own settings folder; Enzo never reads it"
         raise FileToolError(msg)

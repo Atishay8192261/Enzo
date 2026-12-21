@@ -100,6 +100,30 @@ describe("watches in a chat (spec §9.4)", () => {
   });
 });
 
+describe("a request picked up after a sign-in (ADR 0088)", () => {
+  it("shows one line where the message ran again, not the user typing it twice", () => {
+    const messages: StoredMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "Check my unread mail" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Connect Gmail first: /login google" }] },
+      {
+        role: "user",
+        origin: "signin",
+        parts: [
+          { type: "text", text: "Check my unread mail" },
+          { type: "text", text: "[sent …]" },
+        ],
+      },
+      { role: "assistant", parts: [{ type: "text", text: "You have 3 unread." }] },
+    ];
+    expect(toItems(messages, null).map((i) => [i.role, i.text])).toEqual([
+      ["user", "Check my unread mail"],
+      ["assistant", "Connect Gmail first: /login google"],
+      ["notice", "Signed in. Carrying on with your request"],
+      ["assistant", "You have 3 unread."],
+    ]);
+  });
+});
+
 describe("the daily brief in a chat (ADR 0053)", () => {
   const text = "Fri 4 Dec: 2 events, 1 unread email.\n\nCalendar today\n- 09:00–09:30 Standup";
   const brief: ScheduledNotice = { ...base, kind: "brief", task: null, text, after: 1 };

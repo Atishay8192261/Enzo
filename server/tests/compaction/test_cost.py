@@ -173,17 +173,20 @@ SCENARIOS = {
     "desktop, 10 steps": desktop_task,
     "10-message chat": ten_messages,
 }
-#: Tokens in, summed over every brain call: (before, after), as measured on 2026-12-03 (#92).
+#: Tokens in, summed over every brain call: (before, after), first measured on 2026-12-03 (#92) and
+#: measured again on 2026-12-17: the tools added since (memory, people, vault, quiet, cards that ask
+#: after outside content) grew every prompt by about 4%, while the cut stayed the same.
 #: After must stay at or under these; before is checked to show the comparison still measures.
 #: Claude's desktop task saves least: its thinking binds every earlier view within a turn, so
-#: views go only once the turn ends (server-side context editing would be the next step).
+#: views go only once the turn ends. Server-side context editing was measured and is not used: with
+#: prompt caching it costs more than it saves (ADR 0024 #15).
 PINNED = {
-    ("compare 3 pages", "openai"): (123_713, 99_041),
-    ("desktop, 10 steps", "openai"): (459_886, 241_156),
-    ("10-message chat", "openai"): (261_032, 194_033),
-    ("compare 3 pages", "claude"): (128_777, 102_417),
-    ("desktop, 10 steps", "claude"): (497_022, 422_120),
-    ("10-message chat", "claude"): (280_438, 201_628),
+    ("compare 3 pages", "openai"): (127_751, 103_079),
+    ("desktop, 10 steps", "openai"): (469_308, 250_578),
+    ("10-message chat", "openai"): (271_127, 204_128),
+    ("compare 3 pages", "claude"): (132_815, 106_455),
+    ("desktop, 10 steps", "claude"): (506_444, 431_542),
+    ("10-message chat", "claude"): (290_533, 211_723),
 }
 
 

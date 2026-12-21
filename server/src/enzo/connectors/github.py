@@ -1,4 +1,4 @@
-"""GitHub connector (issue #2, spec §8): GitHub's hosted MCP server, plus two small REST tools.
+"""GitHub connector (issue #2, spec §8): GitHub's hosted MCP server plus direct REST tools.
 
 Setup and operations: docs/connectors/github.md. Auth: a fine-grained personal access token the
 user connects with ``/login github``; it is checked against ``GET /user`` and kept in the vault.
@@ -9,22 +9,25 @@ user connects with ``/login github``; it is checked against ``GET /user`` and ke
 - Merging is made exact before the user is asked: Enzo reads the pull request, pins the merge to
   its current head commit (``expectedHeadSha``) and shows the diff. If the PR changes before the
   approval, Enzo asks again; if it changes after, GitHub refuses the merge.
-- Deleting a branch and creating a release are not in the MCP server, so they are two direct
-  REST calls with the same token. Both need approval; the default branch is never deleted.
+- Branch deletion, release creation and one-step PR review submission use the REST API with the
+  same token. All need approval; the default branch is never deleted.
 """
 
+import inspect
 import json
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal, Self
+from urllib.parse import quote
 
 import httpx2
 import mcp_types
 from mcp import Client
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from enzo import __version__
 from enzo.brain.errors import (
     AuthError,
+    BrainError,
     ProviderConnectionError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -38,7 +41,7 @@ from enzo.connectors.mcp import (
     McpServer,
     http_transport,
 )
-from enzo.tools.registry import Prepared, Tool, tool
+from enzo.tools.registry import Outgoing, Prepared, Tool, tool
 
 MCP_URL = "https://api.githubcopilot.com/mcp/"
 REST = "https://api.github.com"
@@ -177,31 +180,74 @@ def github_server() -> McpServer:
     )
 
 
+type TokenProvider = Callable[[], str | Awaitable[str | None] | None]
+
+
+class _Bearer(httpx2.Auth):
+    """Adds a valid access token to every request (resolved/renewed per request)."""
+
+    def __init__(self, token: Callable[[], Awaitable[str]]) -> None:
+        self._token = token
+
+    async def async_auth_flow(self, request: httpx2.Request) -> Any:  # noqa: ANN401 - httpx flow
+        request.headers["Authorization"] = f"Bearer {await self._token()}"
+        yield request
+
+
+async def _resolve(token: TokenProvider) -> str | None:
+    value = token()
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 def mcp_headers(token: str) -> dict[str, str]:
     return {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
 
 
 async def github_tools(
-    token: Callable[[], str | None],
+    token: TokenProvider,
     http: httpx2.AsyncClient,
     *,
     connect: ClientFactory | None = None,
 ) -> list[Tool[Any, Any]]:
     """All GitHub tools for the connected token, or none when GitHub is not connected."""
-    key = token()
-    if not key:
+    if not await _resolve(token):
         return []
     info = mcp_types.Implementation(name="enzo", version=__version__)
+
+    async def require_token() -> str:
+        resolved = await _resolve(token)
+        if not resolved:
+            msg = "GitHub is not connected: run /login github"
+            raise AuthError(msg, provider="github", model="")
+        return resolved
+
+    async def ready() -> None:
+        try:
+            await require_token()
+        except AuthError as exc:
+            raise ConnectorError(str(exc), stop="auth") from exc
+        except RateLimitError as exc:
+            raise ConnectorError(str(exc), stop="rate_limited") from exc
+        except BrainError as exc:
+            msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
+            raise ConnectorError(msg) from exc
+
     factory = connect or (
-        lambda: Client(http_transport(MCP_URL, mcp_headers(key)), client_info=info)
+        lambda: Client(
+            http_transport(MCP_URL, MCP_HEADERS, auth=_Bearer(require_token)),
+            client_info=info,
+        )
     )
-    return [*await McpConnector(github_server(), factory).tools(), *rest_tools(token, http)]
+    return [
+        *await McpConnector(github_server(), factory, ready=ready).tools(),
+        *rest_tools(token, http),
+    ]
 
 
-async def check_github_token(
-    api_key: str, *, http_client: httpx2.AsyncClient | None = None
-) -> None:
-    """Who the token belongs to: read-only, and fails exactly like the real calls would."""
+async def github_login(api_key: str, *, http_client: httpx2.AsyncClient | None = None) -> str:
+    """Validate a GitHub token against GET /user and return the authenticated login."""
     ctx = {"provider": "github", "model": "-"}
     try:
         response = await _request(http_client, api_key, "GET", "/user")
@@ -219,6 +265,21 @@ async def check_github_token(
         raise RateLimitError("GitHub is rate limiting this token", **ctx)
     if response.status_code != 200:
         raise ProviderServerError(f"GitHub answered HTTP {response.status_code}", **ctx)
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ProviderServerError("GitHub returned invalid JSON for /user", **ctx) from exc
+    login = body.get("login") if isinstance(body, dict) else None
+    if not isinstance(login, str) or not login.strip():
+        raise ProviderServerError("GitHub /user response had no login", **ctx)
+    return login.strip()
+
+
+async def check_github_token(
+    api_key: str, *, http_client: httpx2.AsyncClient | None = None
+) -> None:
+    """Who the token belongs to: read-only, and fails exactly like the real calls would."""
+    await github_login(api_key, http_client=http_client)
 
 
 class _Params(BaseModel):
@@ -226,11 +287,21 @@ class _Params(BaseModel):
 
 
 class BranchParams(_Params):
-    owner: str = Field(min_length=1, description="Repository owner.")
-    repo: str = Field(min_length=1, description="Repository name.")
-    branch: str = Field(min_length=1, description="Branch to delete (never the default branch).")
+    owner: str = Field(pattern=r"^[A-Za-z0-9-]+$", description="Repository owner.")
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    branch: str = Field(min_length=1, description="Merged branch to delete (never the default).")
+    pull_number: int | None = Field(
+        default=None, gt=0, description="Merged PR number, especially after squash or rebase."
+    )
     #: Filled in by Enzo before asking: the commit the branch points at.
     expected_sha: str | None = Field(default=None, description="Leave empty; Enzo fills it in.")
+
+    @model_validator(mode="after")
+    def require_branch_path(self) -> Self:
+        if any(part in ("", ".", "..") for part in self.branch.split("/")):
+            msg = "Use a branch name with nonempty path components"
+            raise ValueError(msg)
+        return self
 
 
 class Done(BaseModel):
@@ -241,7 +312,7 @@ class Done(BaseModel):
 class ReleaseParams(_Params):
     owner: str = Field(min_length=1, description="Repository owner.")
     repo: str = Field(min_length=1, description="Repository name.")
-    tag: str = Field(min_length=1, description="Tag to create, e.g. v1.2.0.")
+    tag: str = Field(min_length=1, description="Tag to create, e.g. v1.2.3.")
     target: str | None = Field(
         default=None, description="Branch or commit (default branch if empty)."
     )
@@ -251,25 +322,81 @@ class ReleaseParams(_Params):
     prerelease: bool = Field(default=False, description="Mark as a pre-release.")
 
 
-def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
-    """The two GitHub actions the MCP server lacks, as direct REST calls (issue #2)."""
+class ReviewParams(_Params):
+    owner: str = Field(pattern=r"^[A-Za-z0-9-]+$", description="Repository owner.")
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    pull_number: int = Field(gt=0, description="Pull request number.")
+    commit_sha: str = Field(
+        pattern=r"^[0-9a-f]{40}$", description="Full head commit SHA of the PR you reviewed."
+    )
+    event: Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"]
+    body: str = Field(default="", max_length=10_000, description="Exact review text (Markdown).")
+
+    @model_validator(mode="after")
+    def require_review_text(self) -> Self:
+        if self.event != "APPROVE" and not self.body.strip():
+            msg = "A comment or request for changes needs review text"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def path(self) -> str:
+        return f"/repos/{self.owner}/{self.repo}/pulls/{self.pull_number}"
+
+
+_REVIEW_LABEL = {"COMMENT": "Comment", "APPROVE": "Approve", "REQUEST_CHANGES": "Request changes"}
+
+
+def rest_tools(token: TokenProvider, http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
+    """GitHub actions implemented as direct REST calls."""
+
+    async def check_review_head(params: ReviewParams) -> None:
+        pr = await _json(http, token, "GET", params.path)
+        if pr.get("state") != "open":
+            msg = "the pull request is not open, so no review was submitted"
+            raise ConnectorError(msg)
+        head = pr.get("head")
+        if not isinstance(head, dict) or head.get("sha") != params.commit_sha:
+            msg = "the pull request head could not be verified or has changed; review it again"
+            raise ConnectorError(msg)
+
+    async def preview_review(params: ReviewParams) -> Prepared[ReviewParams]:
+        await check_review_head(params)
+        summary = (
+            f"GitHub: {_REVIEW_LABEL[params.event]} in a review on "
+            f"{params.owner}/{params.repo}#{params.pull_number}"
+        )
+        detail = f"Reviewed commit: {params.commit_sha}\n\n{params.body or '(no review text)'}"
+        return Prepared(params, detail=detail, summary=summary)
+
+    @tool(
+        name="github_submit_pull_request_review",
+        description=(
+            "GitHub: submit a top-level PR review (comment, approve, or request changes). "
+            "Read the PR and its diff first. Use the full head SHA you reviewed and the exact "
+            "review text. This posts to GitHub only after approval."
+        ),
+        requires_approval=True,
+        always_asks="it submits a review to GitHub",
+        untrusted_output=True,
+        prepare=preview_review,
+        outbound=lambda params: [Outgoing(params.body, "message")] if params.body else [],
+    )
+    async def submit_review(params: ReviewParams) -> Done:
+        await check_review_head(params)
+        payload = {"commit_id": params.commit_sha, "event": params.event, "body": params.body}
+        review = await _json(http, token, "POST", f"{params.path}/reviews", payload)
+        return Done(done="submitted pull request review", url=review.get("html_url"))
 
     async def pin_branch(params: BranchParams) -> Prepared[BranchParams]:
-        where = f"{params.owner}/{params.repo}"
-        repo = await _json(http, token, "GET", f"/repos/{where}")
-        if repo.get("default_branch") == params.branch:
-            msg = f"{params.branch} is the default branch of {where}; Enzo never deletes it"
-            raise ConnectorError(msg)
-        sha = await _branch_head(http, token, params)
-        if params.expected_sha and params.expected_sha != sha:
-            msg = f"the branch moved (now at {sha[:12]})"
-            raise ConnectorError(msg)
-        detail = f"Deletes branch {params.branch} of {where}, now at commit {sha[:12]}."
-        return Prepared(params.model_copy(update={"expected_sha": sha}), detail)
+        return await _pin_branch(http, token, params)
 
     @tool(
         name="github_delete_branch",
-        description="GitHub: delete a branch, e.g. after its pull request merged. Needs approval.",
+        description=(
+            "GitHub: delete a merged branch. Give its merged pull request number after a squash "
+            "or rebase. Needs approval."
+        ),
         requires_approval=True,
         always_asks="deletes",
         untrusted_output=True,
@@ -277,10 +404,15 @@ def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> lis
         prepare=pin_branch,
     )
     async def delete_branch(params: BranchParams) -> Done:
+        if params.expected_sha is None:
+            msg = "no approved branch commit was recorded; ask again"
+            raise ConnectorError(msg)
+        await pin_branch(params)
         if await _branch_head(http, token, params) != params.expected_sha:
             msg = "the branch moved after you approved, so it was not deleted; ask again"
             raise ConnectorError(msg)
-        path = f"/repos/{params.owner}/{params.repo}/git/refs/heads/{params.branch}"
+        branch = quote(params.branch)
+        path = f"/repos/{params.owner}/{params.repo}/git/refs/heads/{branch}"
         await _json(http, token, "DELETE", path)
         return Done(done=f"deleted branch {params.branch}")
 
@@ -306,7 +438,58 @@ def rest_tools(token: Callable[[], str | None], http: httpx2.AsyncClient) -> lis
         made = await _json(http, token, "POST", path, body)
         return Done(done=f"created release {params.tag}", url=made.get("html_url"))
 
-    return [delete_branch, create_release]
+    return [delete_branch, create_release, submit_review]
+
+
+async def _branch_merge_evidence(
+    http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams, sha: str, default: str
+) -> str:
+    where = f"{params.owner}/{params.repo}"
+    if params.pull_number is None:
+        base = quote(default, safe="")
+        comparison = await _json(
+            http, token, "GET", f"/repos/{where}/compare/{base}...{sha}?per_page=1"
+        )
+        if comparison.get("status") in ("behind", "identical"):
+            return f"This commit is already in {default}."
+        msg = "could not verify that the branch is merged; give its merged pull request number"
+        raise ConnectorError(msg)
+
+    pr = await _json(http, token, "GET", f"/repos/{where}/pulls/{params.pull_number}")
+    head = pr.get("head")
+    head_repo = head.get("repo") if isinstance(head, dict) else None
+    if (
+        pr.get("merged") is True
+        and isinstance(head, dict)
+        and head.get("sha") == sha
+        and head.get("ref") == params.branch
+        and isinstance(head_repo, dict)
+        and str(head_repo.get("full_name", "")).casefold() == where.casefold()
+    ):
+        return f"GitHub reports this commit was merged in pull request #{params.pull_number}."
+    msg = "the pull request does not show a merge of this exact branch and commit"
+    raise ConnectorError(msg)
+
+
+async def _pin_branch(
+    http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams
+) -> Prepared[BranchParams]:
+    where = f"{params.owner}/{params.repo}"
+    repo = await _json(http, token, "GET", f"/repos/{where}")
+    default = repo.get("default_branch")
+    if not isinstance(default, str) or not default:
+        msg = "could not verify the repository's default branch"
+        raise ConnectorError(msg)
+    if default == params.branch:
+        msg = f"{params.branch} is the default branch of {where}; Enzo never deletes it"
+        raise ConnectorError(msg)
+    sha = await _branch_head(http, token, params)
+    if params.expected_sha and params.expected_sha != sha:
+        msg = "the branch moved after you approved, so it was not deleted; ask again"
+        raise ConnectorError(msg)
+    evidence = await _branch_merge_evidence(http, token, params, sha, default)
+    detail = f"Deletes branch {params.branch} of {where}, now at commit {sha[:12]}. {evidence}"
+    return Prepared(params.model_copy(update={"expected_sha": sha}), detail)
 
 
 def _delete_summary(params: BranchParams) -> str:
@@ -317,10 +500,9 @@ def _release_summary(params: ReleaseParams) -> str:
     return f"GitHub: publish release {params.tag} ({params.owner}/{params.repo})"
 
 
-async def _branch_head(
-    http: httpx2.AsyncClient, token: Callable[[], str | None], params: BranchParams
-) -> str:
-    path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{params.branch}"
+async def _branch_head(http: httpx2.AsyncClient, token: TokenProvider, params: BranchParams) -> str:
+    branch = quote(params.branch)
+    path = f"/repos/{params.owner}/{params.repo}/git/ref/heads/{branch}"
     ref = await _json(http, token, "GET", path)
     sha: str = ref["object"]["sha"]
     return sha
@@ -346,15 +528,23 @@ async def _request(
 
 async def _json(
     http: httpx2.AsyncClient,
-    token: Callable[[], str | None],
+    token: TokenProvider,
     method: str,
     path: str,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    key = token()
+    try:
+        key = await _resolve(token)
+    except AuthError as exc:
+        raise ConnectorError(str(exc), stop="auth") from exc
+    except RateLimitError as exc:
+        raise ConnectorError(str(exc), stop="rate_limited") from exc
+    except BrainError as exc:
+        msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
+        raise ConnectorError(msg) from exc
     if not key:
         msg = "GitHub is not connected: run /login github"
-        raise ConnectorError(msg)
+        raise ConnectorError(msg, stop="auth")
     try:
         response = await _request(http, key, method, path, body)
     except httpx2.HTTPError as exc:

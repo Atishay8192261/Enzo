@@ -50,8 +50,9 @@ while anything irreversible still waits for the exact action.
    per call). A step asks when:
    - **leaving the sites:** opening, or clicking a link to, a site outside the task's (a yes adds
      that site to the task);
-   - **its label** says it buys or pays, sends or posts, deletes or cancels, or just "Confirm"
-     (word lists in `enzo.browser.rules`);
+   - **its label** says it buys, pays, sells or withdraws, sends or posts, deletes or cancels,
+     gives access or agrees (Authorize, Allow, Approve, Accept, Connect your account), or just
+     "Confirm" (word lists in `enzo.browser.rules`);
    - **a submit** (a submit button, or Enter in a field) of a form that holds a password, card
      or one-time code, or of any form on a checkout/payment page (by URL path or title). The card
      lists what the form will send, field by field, secrets masked (§12.3, §12.5);
@@ -67,6 +68,20 @@ while anything irreversible still waits for the exact action.
     network (loopback, LAN, link-local, metadata) is blocked unless the task names that address;
     Enzo's own gateway port is never reachable from a page; WebSockets get the same check;
     service workers are blocked so nothing bypasses the guard. A guard that fails blocks.
+    A page or frame visit is fetched without following redirects, and each redirect's target
+    gets the same checks before the browser goes there (security review M3: the guard saw only
+    a visit's first address). A host this computer cannot look up counts as private, unless a
+    proxy looks names up. Not covered: a subresource's (image, script) redirects, whose answers
+    a page cannot read across sites, and a name that answers differently to the browser than to
+    this check (the browser looks names up itself).
+    **Follow-ups (review of #257):** a step waits for visits the guard is still fetching, so a
+    click whose redirect answers late ends on the new page; a hop is followed only in the step
+    that started it, and each frame keeps its own hop and count. A visit that cannot be reached
+    fails with Chrome's own reason (name not found, refused, timed out), and `browser_open`
+    reports it. A failed lookup blocks only that request ("Enzo could not find its address") and
+    is not kept. Visits go out through the guard's fetch, so the proxy in the environment
+    (`HTTPS_PROXY`, `NO_PROXY`) is passed to the browser at launch; a system PAC file is not
+    read.
 11. **Page tricks:** dialogs are answered "no" and reported; file pickers and downloads are
     refused and reported; a new tab becomes the page Enzo is on.
 12. **Lifetime and stop:** one browser task at a time (one profile). It ends when its turn ends,

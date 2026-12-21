@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from enzo.brain.models import ToolCall
-from enzo.coding import ProjectChanges, Projects, code_tools
+from enzo.coding import ProjectChanges, Projects, code_tools, search
 from enzo.coding.projects import secret_file
 from enzo.coding.tools import pushes
 from enzo.store.repository import Store
@@ -385,3 +385,15 @@ async def test_grant_card_names_the_exact_folder_and_revoke_ends_access(
     (tmp_path / ".x").mkdir()
     with pytest.raises(Exception, match="hidden"):
         await prepared(tools["grant_project"], folder=str(tmp_path / ".x"))
+
+
+async def test_the_search_programs_never_see_enzos_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ripgrep and git run with plain settings only, like a shell command."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key-secret-value")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    code, out, _err = await search._run("env", cwd=tmp_path)
+    assert code == 0
+    assert "secret-value" not in out
+    assert "LANG=C.UTF-8" in out

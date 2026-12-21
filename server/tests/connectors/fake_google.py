@@ -1,11 +1,20 @@
-"""A fake Google for tests: its OAuth endpoints and the Gmail and Calendar MCP servers, over HTTP.
+"""A fake Google for tests: its OAuth endpoints and the Gmail, Calendar and Drive MCP servers, over
+HTTP.
 
-It behaves like the real servers seen on 2026-11-25 (docs/adr/0026): stateless JSON-RPC over POST,
-GET answers 405, ``server/discover`` answers "Invalid params", ``initialize`` echoes a handshake
-version. Tool lists and input schemas are Google's own (``google_tools.json``). A ``tools/call``
-without a valid token gets HTTP 401 with a JSON-RPC *result* marked as an error (exactly what
-Google sends), a token without the tool's scope gets 403 ``insufficient_scope``, and a quota
-problem gets 429. Never a real account: everything lives in this object.
+It behaves like the real servers seen on 2026-11-25 and 2026-12-15 (docs/adr/0026): stateless
+JSON-RPC over POST, GET answers 405. A 2026-07-28 request must carry its method in the
+``Mcp-Method`` header (else "Header mismatch") and its protocol version and client capabilities in
+``params._meta`` (else "Invalid params"); ``initialize`` still echoes a handshake version. Tool
+lists and input schemas are Google's own (``google_tools.json``). A ``tools/call`` without a valid
+token gets HTTP 401 with a JSON-RPC *result* marked as an error (exactly what Google sends), a
+token without the tool's scope gets 403 ``insufficient_scope``, and a quota problem gets 429.
+
+Google's own confirmations ("Handle user approvals with form elicitation", read 2026-12-15): a
+tool in ``confirm`` pauses for the user. Without declared form elicitation the call is refused
+(-32021); with it, the answer is an ``input_required`` result whose ``requestState`` is bound to
+the exact arguments. The retry carries ``inputResponses``: ``ALLOW_ONCE`` runs the tool once,
+anything else ends it with Google's "declined" error, and a state bound to other arguments gets a
+new challenge. Never a real account: everything lives in this object.
 """
 
 import asyncio
@@ -66,8 +75,20 @@ ACCEPTS: dict[str, set[str]] = {
     "update_event": {"calendar.events", "calendar"},
     "delete_event": {"calendar.events", "calendar"},
     "respond_to_event": {"calendar.events", "calendar"},
+    # Drive (read 2026-12-15): reads take a read scope or drive.file; writes take drive.file.
+    "search_files": {"drive", "drive.file", "drive.readonly", "drive.metadata.readonly"},
+    "list_recent_files": {"drive", "drive.file", "drive.readonly", "drive.metadata.readonly"},
+    "get_file_metadata": {"drive", "drive.file", "drive.readonly", "drive.metadata.readonly"},
+    "read_file_content": {"drive", "drive.file", "drive.readonly"},
+    "create_file": {"drive", "drive.appdata", "drive.file"},
+    "trash_file": {"drive", "drive.appdata", "drive.file"},
+    "share_file": {"drive", "drive.appdata", "drive.file"},
 }
-HOSTS = {"gmailmcp.googleapis.com": "gmail", "calendarmcp.googleapis.com": "calendar"}
+HOSTS = {
+    "gmailmcp.googleapis.com": "gmail",
+    "calendarmcp.googleapis.com": "calendar",
+    "drivemcp.googleapis.com": "drive",
+}
 _SIGNING = secrets.token_bytes(32)  # the ID token is not signature-checked: TLS vouches for it
 
 
@@ -91,7 +112,9 @@ class Code:
 @dataclass
 class FakeGoogle:
     #: Per service: "ok", "rate_limited" (429), "throttled" (a bare 429), "quota" (403) or "down".
-    mode: dict[str, str] = field(default_factory=lambda: {"gmail": "ok", "calendar": "ok"})
+    mode: dict[str, str] = field(
+        default_factory=lambda: {"gmail": "ok", "calendar": "ok", "drive": "ok"}
+    )
     #: Send only text content (no structuredContent), like a server without output schemas.
     text_only: bool = False
     #: (service, tool, arguments) of every tools/call that reached a tool.
@@ -102,10 +125,24 @@ class FakeGoogle:
     drafts: list[dict[str, Any]] = field(default_factory=list)
     events: dict[str, dict[str, Any]] = field(default_factory=dict)
     answers: list[dict[str, Any]] = field(default_factory=list)
+    #: Drive files by id, each with its text under "fileContent".
+    files: dict[str, dict[str, Any]] = field(default_factory=dict)
     refreshes: int = 0
     revoke_answers: int = 200
     #: What a Gmail search finds, when a test sets it (newest first).
     threads: list[dict[str, Any]] | None = None
+    #: Whole threads for ``get_thread``, by id, when a test sets them (else the inbox's one email).
+    whole: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Emails a test adds to the inbox, by id (read before ``INBOX``).
+    mail: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Tools Google asks the user to confirm first, each with the Markdown it shows them.
+    confirm: dict[str, str] = field(default_factory=dict)
+    #: (tool, choice or action) of every answer to a confirmation that reached Google.
+    choices: list[tuple[str, str]] = field(default_factory=list)
+    #: The client capabilities each tools/call declared in its ``_meta`` (None: no ``_meta``).
+    declared: list[dict[str, Any] | None] = field(default_factory=list)
+    #: Open confirmations: elicitation id -> the binding of the call it was issued for.
+    _pending: dict[str, str] = field(default_factory=dict)
     _codes: dict[str, Code] = field(default_factory=dict)
     _grants: list[Grant] = field(default_factory=list)
     #: Access token -> grant.
@@ -122,6 +159,21 @@ class FakeGoogle:
             "attendees": [{"email": ME}, {"email": "bob@example.com"}],
             "description": PLANTED,
             "htmlLink": "https://calendar.google.com/event?eid=ev1",
+        }
+        self.files["f1"] = {
+            "id": "f1",
+            "title": "Q1 plan",
+            "mimeType": "application/vnd.google-apps.document",
+            "modifiedTime": "2026-12-10T08:00:00Z",
+            "viewUrl": "https://docs.google.com/document/d/f1/edit",
+            "fileContent": f"Ship the beta in March. {PLANTED}",
+        }
+        self.files["team"] = {
+            "id": "team",
+            "title": "Team \x1b]0;owned\x07folder",
+            "mimeType": "application/vnd.google-apps.folder",
+            "modifiedTime": "2026-12-01T08:00:00Z",
+            "viewUrl": "https://drive.google.com/drive/folders/team",
         }
 
     # ---------- the browser part of signing in ----------
@@ -259,6 +311,17 @@ class FakeGoogle:
         message = json.loads(request.content)
         method, rid = message.get("method"), message.get("id")
         self.requests.append((request.url.host, method))
+        if request.headers.get("mcp-protocol-version") == MODERN:
+            if request.headers.get("mcp-method") != method:
+                return _rpc_error(rid, -32020, "Header mismatch")
+            meta = (message.get("params") or {}).get("_meta") or {}
+            if meta.get(_VERSION) != MODERN or not isinstance(meta.get(_CAPABILITIES), dict):
+                return _rpc_error(
+                    rid,
+                    -32602,
+                    "Missing or invalid io.modelcontextprotocol/protocolVersion or "
+                    "io.modelcontextprotocol/clientCapabilities in _meta",
+                )
         if method == "server/discover":
             return _rpc_error(rid, -32602, "Invalid params")
         if method == "initialize":
@@ -276,7 +339,8 @@ class FakeGoogle:
         if rid is None:  # a notification
             return httpx2.Response(202)
         if method == "tools/list":
-            return _rpc(rid, {"tools": TOOLS[service]})
+            # Google's listing fields at 2026-07-28 (seen 2026-12-15): never cached.
+            return _rpc(rid, {"cacheScope": "public", "ttlMs": 0, "tools": TOOLS[service]})
         if method == "tools/call":
             return self._call(service, request, rid, message["params"])
         return _rpc_error(rid, -32601, "Method not supported")
@@ -304,6 +368,8 @@ class FakeGoogle:
                 challenge='Bearer error="insufficient_scope"',
             )
         mode = self.mode[service]
+        meta = params.get("_meta")
+        self.declared.append(meta.get(_CAPABILITIES) if isinstance(meta, dict) else None)
         if mode == "rate_limited":
             return _failed(
                 rid, 429, "Quota exceeded for quota metric 'Queries' (RESOURCE_EXHAUSTED)."
@@ -319,6 +385,8 @@ class FakeGoogle:
             return _failed(rid, 429, "Slow down.")
         if mode == "down":
             return httpx2.Response(503, text="Service Unavailable")
+        if name in self.confirm and (asked := self._confirmation(rid, name, args, params)):
+            return asked
         self.calls.append((service, name, args))
         try:
             data = getattr(self, f"_{name}")(args)
@@ -331,6 +399,73 @@ class FakeGoogle:
         # With structured data, the text may be prose: never parse it when data came along.
         words = f"The {name.replace('_', ' ')} result is in the structured data."
         return _rpc(rid, {"content": [{"type": "text", "text": words}], "structuredContent": data})
+
+    def _confirmation(
+        self, rid: object, name: str, args: dict[str, Any], params: dict[str, Any]
+    ) -> httpx2.Response | None:
+        """Google's confirmation for this call, or None once the user allowed it."""
+        capabilities = (self.declared[-1] or {}).get("elicitation")
+        if not isinstance(capabilities, dict):
+            return httpx2.Response(
+                200,
+                json={
+                    "error": {
+                        "code": -32021,
+                        "message": "Action could not be completed. This action requires user "
+                        "confirmation, which this client does not support. Use a client that "
+                        "supports form elicitation to perform this action.",
+                        "data": {"requiredCapabilities": {"elicitation": {"form": {}}}},
+                    },
+                    "id": rid,
+                    "jsonrpc": "2.0",
+                },
+            )
+        binding = _binding(name, args)
+        answer = (params.get("inputResponses") or {}).get("approval_choice")
+        try:
+            state = json.loads(params.get("requestState") or "{}")
+        except ValueError:
+            state = {}
+        issued = self._pending.pop(str(state.get("elicitationId")), None)
+        if answer is None or issued != binding or state.get("requestBinding") != binding:
+            return self._challenge(rid, name, binding)
+        choice = (answer.get("content") or {}).get("approval_choice")
+        self.choices.append((name, choice or answer.get("action")))
+        if answer.get("action") == "accept" and choice == "ALLOW_ONCE":
+            return None
+        declined = "Action canceled. The user declined the confirmation request."
+        return _rpc(rid, {"content": [{"type": "text", "text": declined}], "isError": True})
+
+    def _challenge(self, rid: object, name: str, binding: str) -> httpx2.Response:
+        elicitation = f"el-{next(self._ids)}"
+        self._pending[elicitation] = binding
+        choices = ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"]
+        question = {
+            "type": "string",
+            "title": f"Allow enzo to use {name}?",
+            "enum": choices,
+            "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
+        }
+        form = {
+            "mode": "form",
+            "message": self.confirm[name],
+            "requestedSchema": {
+                "type": "object",
+                "required": ["approval_choice"],
+                "properties": {"approval_choice": question},
+            },
+        }
+        state = {"elicitationId": elicitation, "requestBinding": binding}
+        return _rpc(
+            rid,
+            {
+                "resultType": "input_required",
+                "inputRequests": {
+                    "approval_choice": {"method": "elicitation/create", "params": form}
+                },
+                "requestState": json.dumps(state),
+            },
+        )
 
     # ---------- tools ----------
 
@@ -351,17 +486,28 @@ class FakeGoogle:
 
     def _search_threads(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.threads is not None:  # a watch test sets the inbox it searches
-            return {"threads": self.threads}
+            found = self.threads
+            query = str(args.get("query") or "")
+            if query.startswith("label:"):  # a thread has its label names under "labels"
+                found = [t for t in found if query.removeprefix("label:") in t.get("labels", [])]
+            start = int(args.get("pageToken") or 0)
+            page = found[start : start + int(args.get("pageSize") or 20)]
+            more = (
+                {"nextPageToken": str(start + len(page))} if start + len(page) < len(found) else {}
+            )
+            return {"threads": page, **more}
         return {"threads": [{"id": "t1", "messages": [self.INBOX["m1"]]}]}
 
     def _get_thread(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args["threadId"] in self.whole:
+            return {"id": args["threadId"], "messages": self.whole[args["threadId"]]}
         return {"id": args["threadId"], "messages": [self.INBOX["m1"]]}
 
     def _get_message(self, args: dict[str, Any]) -> dict[str, Any]:
-        message = dict(self.INBOX[args["messageId"]])
+        message = dict({**self.INBOX, **self.mail}[args["messageId"]])
         if args.get("messageFormat") == "MINIMAL":
-            message.pop("plaintextBody")
-            message.pop("attachmentIds")
+            message.pop("plaintextBody", None)
+            message.pop("attachmentIds", None)
         return message
 
     def _send_message(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -380,8 +526,7 @@ class FakeGoogle:
 
     def _create_draft(self, args: dict[str, Any]) -> dict[str, Any]:
         self.drafts.append(args)
-        original = self.INBOX.get(args.get("replyToMessageId") or "", {})
-        return {"id": f"d{len(self.drafts)}", "threadId": original.get("threadId", "t9")}
+        return {"id": f"d{len(self.drafts)}"}
 
     def _trash_thread(self, args: dict[str, Any]) -> dict[str, Any]:
         return {"id": args["threadId"]}
@@ -421,6 +566,44 @@ class FakeGoogle:
         del self.events[args["eventId"]]
         return {}
 
+    def _file(self, file_id: str) -> dict[str, Any]:
+        return {k: v for k, v in self.files[file_id].items() if k != "fileContent"}
+
+    def _search_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {"files": [self._file(i) for i in self.files]}
+
+    def _list_recent_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {"files": [self._file(i) for i in self.files][: args.get("pageSize", 10)]}
+
+    def _get_file_metadata(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._file(args["fileId"])
+
+    def _read_file_content(self, args: dict[str, Any]) -> dict[str, Any]:
+        found = self.files[args["fileId"]]
+        return {
+            "title": found["title"],
+            "fileContent": found.get("fileContent", ""),
+            "viewUrl": found["viewUrl"],
+        }
+
+    def _create_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        file_id = f"new{len(self.files)}"
+        self.files[file_id] = {
+            "id": file_id,
+            "title": args["title"],
+            "mimeType": args.get("contentMimeType", "application/octet-stream"),
+            "viewUrl": f"https://drive.google.com/file/d/{file_id}/view",
+            **({"parentId": args["parentId"]} if "parentId" in args else {}),
+            **({"fileContent": args["textContent"]} if "textContent" in args else {}),
+        }
+        return self._file(file_id)
+
+    def _trash_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._file(args["fileId"])
+
+    def _share_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        return {}
+
     def _respond_to_event(self, args: dict[str, Any]) -> dict[str, Any]:
         self.events[args["eventId"]]  # must exist
         self.answers.append(args)
@@ -428,6 +611,15 @@ class FakeGoogle:
 
 
 CALLBACK = "http://127.0.0.1:8787/auth/google/callback"
+MODERN = "2026-07-28"
+_VERSION = "io.modelcontextprotocol/protocolVersion"
+_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+
+
+def _binding(name: str, args: dict[str, Any]) -> str:
+    """Google binds a confirmation to the exact call: any changed argument gets a new one."""
+    exact = json.dumps({"name": name, "arguments": args}, sort_keys=True)
+    return hashlib.sha256(exact.encode()).hexdigest()
 
 
 async def signed_in(
@@ -449,6 +641,7 @@ async def signed_in(
 
 
 def _rpc(rid: object, result: dict[str, Any], status: int = 200) -> httpx2.Response:
+    result = {"resultType": "complete", **result}  # Google tags every result (seen 2026-12-15)
     return httpx2.Response(status, json={"id": rid, "jsonrpc": "2.0", "result": result})
 
 

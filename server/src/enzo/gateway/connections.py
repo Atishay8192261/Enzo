@@ -26,9 +26,10 @@ from enzo.accounts.service import (
 from enzo.accounts.store import CredentialStore
 from enzo.accounts.vault import VaultCorruptError, VaultUnavailableError, open_vault
 from enzo.brain.config import BrainsConfig
-from enzo.brain.errors import AuthError, BrainError
+from enzo.brain.errors import AuthError, BrainError, KeyAdviceError
 from enzo.config import Settings
 from enzo.connectors.github import check_github_token
+from enzo.connectors.maps import check_maps_key
 
 log = logging.getLogger("enzo.gateway.connections")
 
@@ -61,12 +62,14 @@ class ConnectionOut(BaseModel):
     purpose: str | None
     #: Tells accounts apart, e.g. the signed-in ChatGPT account's email.
     label: str | None
+    #: Why a saved connection cannot be used now, and how to fix it (issue #233).
+    problem: str | None = None
 
 
 class DisconnectOut(BaseModel):
     """What disconnecting did, as facts: each app words it for its own screen (#47)."""
 
-    #: How the account was connected: "api_key", "chatgpt", "google"; None: it was not connected.
+    #: How the account was connected: "api_key", "chatgpt", "google", "github"; None: not connected.
     method: str | None
     #: The signed-in account, e.g. its email.
     label: str | None
@@ -109,15 +112,25 @@ SERVICES = {
     ),
     "github": Service(
         name="github",
-        purpose="issues, pull requests, CI and releases on your repos (a fine-grained token)",
+        purpose="issues, pull requests, CI and releases on your repos",
         tools=("github",),
         env_var="GITHUB_TOKEN",
         check=check_github_token,
     ),
+    "maps": Service(
+        name="maps",
+        purpose="optional: places, routes and weather from Google Maps (your own Maps key)",
+        tools=("maps",),
+        env_var="GOOGLE_MAPS_API_KEY",
+        check=check_maps_key,
+    ),
     "google": Service(
         name="google",
-        purpose="Gmail and Google Calendar: read, send and schedule (sign in with Google)",
-        tools=("gmail", "calendar"),
+        purpose=(
+            "Gmail, Google Calendar and Google Drive: read, send, schedule and save files (sign "
+            "in with Google)"
+        ),
+        tools=("gmail", "calendar", "drive"),
         env_var=None,
         methods=("google",),
     ),
@@ -128,19 +141,36 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
     """Accounts on the real vault; without one, connection endpoints explain how to get one."""
     key = cfg.vault_key.get_secret_value() if cfg.vault_key else None
     env = os.environ if cfg.use_env_keys else None
+    github_configured = bool(cfg.github_client_id and cfg.github_client_id.strip())
     try:
-        vault = open_vault(cfg.config_dir, key)
+        # No keychain (Linux, WSL): a private key file is made, with a warning (ADR 0009).
+        vault = open_vault(cfg.config_dir, key, make_key=True)
     except VaultUnavailableError as exc:
-        return AccountsService(
-            config, None, check_api_key, services=SERVICES, unavailable=str(exc), env=env
+        accounts = AccountsService(
+            config,
+            None,
+            check_api_key,
+            services=SERVICES,
+            unavailable=str(exc),
+            env=env,
         )
+        accounts.set_github_configured(github_configured)
+        return accounts
     store = CredentialStore(vault, cfg.config_dir / "connections.json")
     try:
         if "telegram" in store.connections():  # removed 2026-12-05: its saved bot token goes too
             store.disconnect("telegram")
     except (OSError, ValidationError):  # a broken index must not stop Enzo starting
         log.warning("accounts.telegram_cleanup_failed")
-    return AccountsService(config, store, check_api_key, services=SERVICES, env=env)
+    accounts = AccountsService(
+        config,
+        store,
+        check_api_key,
+        services=SERVICES,
+        env=env,
+    )
+    accounts.set_github_configured(github_configured)
+    return accounts
 
 
 def connection_routes(auth: params.Depends) -> APIRouter:
@@ -160,6 +190,7 @@ def connection_routes(auth: params.Depends) -> APIRouter:
                 tools=list(s.tools),
                 purpose=s.purpose,
                 label=s.label,
+                problem=s.problem,
             )
             for s in a.status()
         ]
@@ -207,6 +238,8 @@ def account_errors(provider: str) -> Iterator[None]:
         raise HTTPException(503, str(exc)) from exc
     except VaultCorruptError as exc:
         raise HTTPException(500, str(exc)) from exc
+    except KeyAdviceError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except AuthError as exc:
         raise HTTPException(422, f"{provider} rejected this key") from exc
     except BrainError as exc:

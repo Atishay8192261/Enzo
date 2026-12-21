@@ -34,6 +34,7 @@ from enzo.brain.models import (
     TextPart,
     ToolChoice,
     ToolSpec,
+    offered_to,
 )
 from enzo.brain.pricing import cost_usd
 from enzo.brain.provider import BrainProvider
@@ -438,13 +439,14 @@ class Router:
                 brain = self.brain(name)
                 attempt = replace(attempt, billing=billing_of(brain))
                 sent = await self.attach(name, messages) if vision else messages
+                offered = offered_to(brain.capabilities.tool_search, tools)
                 if budget_tokens is not None:
                     await self._check_budget(
-                        name, brain, sent, tools, max_output_tokens, budget_tokens
+                        name, brain, sent, offered, max_output_tokens, budget_tokens
                     )
                 async for event in brain.stream(
                     sent,
-                    tools=tools,
+                    tools=offered,
                     tool_choice=tool_choice,
                     max_output_tokens=max_output_tokens,
                 ):

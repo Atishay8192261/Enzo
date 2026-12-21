@@ -15,6 +15,8 @@ import pytest
 from enzo.accounts.google import (
     ACCESS,
     CALENDAR_WRITE,
+    DRIVE_FILE,
+    DRIVE_READ,
     GMAIL_READ,
     GMAIL_SEND,
     SIGN_IN_AGAIN,
@@ -22,6 +24,7 @@ from enzo.accounts.google import (
     GoogleSignIn,
     NoClientError,
     challenge,
+    describe_access,
     parse_client,
 )
 from enzo.accounts.revoke import Revocation
@@ -97,10 +100,24 @@ async def test_the_result_says_what_was_allowed_and_what_was_not(tmp_path: Path)
     done = await sign_in.finish(back)
     assert done is not None
     assert done.message == (
-        f"Connected Google as {ME}: Gmail (read, drafts) and Google Calendar (read, edit). "
-        "You did not allow: Gmail (send)."
+        f"Connected Google as {ME}: Gmail (read, drafts), Google Calendar (read, edit) and Google "
+        "Drive (read, save new files). You did not allow: Gmail (send)."
     )
     assert GMAIL_SEND not in sign_in.granted()
+
+
+def test_what_a_grant_allows_is_said_in_plain_words() -> None:
+    assert describe_access(ACCESS["read"]) == (
+        "Gmail (read), Google Calendar (read) and Google Drive (read)"
+    )
+    assert describe_access({DRIVE_READ}) == "Google Drive (read)"
+    assert describe_access({GMAIL_SEND, DRIVE_FILE}) == (
+        "Gmail (send) and Google Drive (save new files)"
+    )
+    assert describe_access(set()) == "nothing yet"
+    # Reading never brings saving with it; saving is asked for only with full access.
+    assert DRIVE_FILE not in ACCESS["read"]
+    assert {DRIVE_READ, DRIVE_FILE} <= set(ACCESS["full"])
 
 
 async def test_a_state_works_once_and_strangers_change_nothing(tmp_path: Path) -> None:
@@ -110,6 +127,7 @@ async def test_a_state_works_once_and_strangers_change_nothing(tmp_path: Path) -
     attempt = sign_in.start(CALLBACK)
     back = fake.consent(sign_in.authorize_url(attempt))
     assert await sign_in.finish({**back, "state": "guessed"}) is None
+    assert await sign_in.finish({**back, "state": "\u00e9t\u00e9"}) is None  # not ASCII: no 500
     assert sign_in.credential() is None
     assert (await sign_in.finish(back)) is not None
     assert await sign_in.finish(back) is None  # a replay finds nothing
@@ -127,10 +145,12 @@ async def test_a_state_works_once_and_strangers_change_nothing(tmp_path: Path) -
                     "gmail.drafts.create",
                     "calendar.events",
                     "calendar.calendarlist.readonly",
+                    "drive.readonly",
+                    "drive.file",
                 }
             ),
             False,
-            "did not allow Enzo to use Gmail or Calendar",
+            "did not allow Enzo to use Gmail, Calendar or Drive",
         ),
     ],
 )
@@ -182,6 +202,22 @@ async def test_tokens_renew_before_they_expire_one_at_a_time(tmp_path: Path) -> 
     assert len(set(tokens)) == 1
     assert tokens[0] != first
     assert fake.scopes_of(tokens[0]) == fake.scopes_of(first)
+
+
+async def test_a_sign_in_waits_for_a_renewal_in_flight(tmp_path: Path) -> None:
+    """A renewal that answers after a new sign-in must not store the old token over it."""
+    fake = FakeGoogle()
+    sign_in = GoogleSignIn(file_store(tmp_path), fake.client())
+    await sign_in.set_client(CLIENT_FILE)
+    attempt = sign_in.start(CALLBACK)
+    back = fake.consent(sign_in.authorize_url(attempt))
+    async with sign_in._renewing:  # a renewal is on its way to Google
+        finishing = asyncio.create_task(sign_in.finish(back))
+        await asyncio.sleep(0.1)
+        assert not finishing.done()
+        assert sign_in.credential() is None  # nothing stored under the renewal
+    assert await finishing is attempt
+    assert sign_in.credential() is not None
 
 
 async def test_revoked_access_ends_the_sign_in(tmp_path: Path) -> None:

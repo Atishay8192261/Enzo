@@ -30,6 +30,11 @@ its data the moment the panel opened, even when the user only wanted one of them
 5. **Wording follows the name.** The front page's brief says "connect Google in Settings", and "Open Accounts"
    becomes "Open Settings". Each section's own heading and region name are unchanged, so the terminal's words and
    the older ADRs still point to the right section.
+6. **Search settings (Dec 2026, from the reference designs).** The first page's header has a mark, the title and
+   version, and a round `Search settings` button. It opens a field that finds sections by name or by the words for
+   what they hold ("dark" finds Appearance, "Gmail" finds Connections), each match showing the word it matched.
+   Enter opens the first match; Escape or Cancel ends the search and leaves Settings open. Only names and fixed
+   words are searched, so no section loads to answer it.
 
 ## Consequences
 

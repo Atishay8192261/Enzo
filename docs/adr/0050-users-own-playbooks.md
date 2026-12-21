@@ -26,7 +26,8 @@
 4. **Suggestions** (`enzo.skills.learn.Coach`), as notes for the brain on the user's own messages only (never a
    scheduled run, a watch or a helper's brief), nothing saved by them:
    - *Repeated ask:* the user's typed messages of the last 60 days (at most 400), compared by content words (lowercased,
-     stop words dropped, plural/-ing/-ed endings cut): similar when they share at least 2 words and 60% of the shorter
+     stop words dropped, and words on how to shape the answer too, such as "one short line" or "bullet points",
+     since three "in one short line: say hi" made a web search a routine (2026-12-17); plural/-ing/-ed endings cut): similar when they share at least 2 words and 60% of the shorter
      ask. At the third similar ask, when no playbook's title + "when" line matches it and no `save_playbook` card was
      shown since the first of those asks, the note quotes the earlier asks with their dates and weekdays (so the brain
      can say "you do this every Sunday") and asks it to do the task, then offer a playbook. By words, not meaning: it

@@ -4,7 +4,9 @@ import {
   isDiff,
   type PendingApproval,
   sessionChoice,
+  showExactly,
 } from "@enzo/chat";
+import { siteName } from "./SignInPrompt.tsx";
 import { COLOR } from "./theme.ts";
 
 /**
@@ -18,6 +20,7 @@ export function ApprovalCard({
   approval: PendingApproval;
   urgent?: boolean;
 }) {
+  if (approval.login) return <SignInCard approval={approval} urgent={urgent} />;
   return (
     <box
       border
@@ -39,7 +42,9 @@ export function ApprovalCard({
           ! {line}
         </text>
       ))}
-      <text fg={COLOR.dim}>Exact details: {JSON.stringify(approval.arguments, null, 2)}</text>
+      <text fg={COLOR.dim}>
+        Exact details: {showExactly(JSON.stringify(approval.arguments, null, 2), DETAIL_CHARS)}
+      </text>
       {approval.detail ? <Detail text={approval.detail} /> : null}
       <text>
         <span fg={COLOR.ok}>y</span> + enter approves once · <span fg={COLOR.error}>n</span> + enter
@@ -49,6 +54,45 @@ export function ApprovalCard({
     </box>
   );
 }
+
+/**
+ * A one-time sign-in card (ADR 0093): no saved login fits, so the user types one at a hidden
+ * prompt. It goes to the gateway, which fills it once and keeps nothing; it never goes into the
+ * chat or to the model. There is no "for this session": each sign-in asks.
+ */
+function SignInCard({ approval, urgent }: { approval: PendingApproval; urgent: boolean }) {
+  const site = siteName(approval.login?.site ?? null);
+  return (
+    <box
+      border
+      borderStyle={urgent ? "double" : "rounded"}
+      borderColor={COLOR.warn}
+      title={` Sign in to ${site}? `}
+      paddingLeft={1}
+      paddingRight={1}
+      marginTop={1}
+      flexDirection="column"
+      flexShrink={0}
+    >
+      <text>
+        <strong>{describeApproval(approval)}</strong>
+      </text>
+      <text fg={COLOR.dim}>
+        Enzo fills this in once on {site}, then forgets it. It isn't saved, and Enzo never sees it.
+      </text>
+      <text fg={COLOR.dim}>
+        Exact details: {showExactly(JSON.stringify(approval.arguments, null, 2), DETAIL_CHARS)}
+      </text>
+      <text>
+        <span fg={COLOR.ok}>y</span> + enter to type your username and password (hidden) ·{" "}
+        <span fg={COLOR.error}>n</span> + enter declines
+      </text>
+    </box>
+  );
+}
+
+/** The most characters of a card's exact details: past them, its start and end show. */
+const DETAIL_CHARS = 1500;
 
 /** The third choice (ADR 0049): `s` approves for this session, or why it is not offered. */
 function SessionLine({ approval }: { approval: PendingApproval }) {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { draftText } from "@enzo/chat";
 import { lastCodeBlock } from "./clipboard.ts";
 import { COMMAND_LIST, echoOf } from "./commands.ts";
 import { accountName, suggest } from "./complete.ts";
 import { linksOutOfTables, urlsOnTheirOwnLines } from "./links.ts";
-import { expand, normalize, shouldCollapse, tagFor } from "./paste.ts";
+import { normalize, shouldCollapse, tagFor } from "./paste.ts";
 import { BRAINS, CONNECTIONS } from "./testing.tsx";
 
 const sources = { connections: CONNECTIONS, brains: BRAINS };
@@ -11,7 +12,11 @@ const sources = { connections: CONNECTIONS, brains: BRAINS };
 describe("completion (#34)", () => {
   it("lists commands for /, and only matching ones as you type", () => {
     expect(suggest("/", sources).map((s) => s.label)).toEqual(COMMAND_LIST.map((c) => c.usage));
-    expect(suggest("/LO", sources).map((s) => s.value)).toEqual(["/login ", "/logout "]);
+    expect(suggest("/LO", sources).map((s) => s.value)).toEqual([
+      "/login ",
+      "/logout ",
+      "/logins ",
+    ]);
     expect(suggest("/new", sources)).toEqual([
       expect.objectContaining({ value: "/new", complete: true }),
     ]);
@@ -59,16 +64,29 @@ describe("pastes (#35)", () => {
     const first = { tag: tagFor("a\nb\nc", []), text: "a\nb\nc" };
     const second = { tag: tagFor("x".repeat(900), [first]), text: "x".repeat(900) };
     expect([first.tag, second.tag]).toEqual(["[Pasted 3 lines]", "[Pasted 900 characters #2]"]);
-    expect(expand(`see ${first.tag} and ${second.tag}`, [first, second])).toBe(
-      `see a\nb\nc and ${"x".repeat(900)}`,
-    );
+    expect(
+      draftText({
+        text: `see ${first.tag} and ${second.tag}`,
+        chosen: [],
+        images: [],
+        pastes: [
+          { ...first, at: 4 },
+          { ...second, at: 9 + first.tag.length },
+        ],
+      }),
+    ).toBe(`see a\nb\nc and ${"x".repeat(900)}`);
   });
 
   it("a pasted text that contains a tag is never expanded again", () => {
     const tricky = { tag: "[Pasted 3 lines]", text: "[Pasted 3 lines #2]\nb\nc" };
-    const other = { tag: "[Pasted 3 lines #2]", text: "SECOND" };
-    expect(expand("[Pasted 3 lines]", [tricky, other])).toBe("[Pasted 3 lines #2]\nb\nc");
-    expect(expand("no tags", [])).toBe("no tags");
+    expect(
+      draftText({
+        text: `${tricky.tag} and a literal ${tricky.tag}`,
+        chosen: [],
+        images: [],
+        pastes: [{ ...tricky, at: 0 }],
+      }),
+    ).toBe("[Pasted 3 lines #2]\nb\nc and a literal [Pasted 3 lines]");
   });
 
   it("terminal line breaks become plain ones", () => {
@@ -88,6 +106,8 @@ describe("a command's echo never shows a key", () => {
   it("shows the arguments a command takes, and only the name otherwise", () => {
     expect(echoOf("/model claude-sonnet")).toBe("/model claude-sonnet");
     expect(echoOf("/login chatgpt new")).toBe("/login chatgpt new");
+    expect(echoOf("/login github token")).toBe("/login github token");
+    expect(echoOf("/login github ghp-secret")).toBe("/login");
     expect(echoOf("/login xai sk-secret-value")).toBe("/login");
     expect(echoOf("/models extra words")).toBe("/models");
     expect(echoOf(`/${"k".repeat(60)}`)).toHaveLength(30); // unknown: cut short
@@ -212,5 +232,29 @@ describe("account names in the sidebar", () => {
     if (!first) throw new Error("no fake connections");
     const key = { ...first, provider: "xai", connected: true, method: "api_key" };
     expect(accountName(key)).toBe("xai · API key");
+    const gh = {
+      ...first,
+      provider: "github",
+      connected: true,
+      method: "github",
+      label: "octocat",
+    };
+    expect(accountName(gh)).toBe("GitHub (octocat)");
+
+    const ghFallback = { ...first, provider: "github", connected: false, methods: ["api_key"] };
+    expect(
+      suggest("/login g", { connections: [ghFallback], brains: BRAINS }).map((s) => s.label),
+    ).toEqual(["github"]);
+    const ghOAuth = { ...ghFallback, methods: ["github", "api_key"] };
+    expect(suggest("/login g", { connections: [ghOAuth], brains: BRAINS })).toEqual([
+      expect.objectContaining({
+        label: "github",
+        description: "sign in with GitHub in your browser",
+      }),
+      expect.objectContaining({
+        label: "github token",
+        description: "paste a personal access token instead",
+      }),
+    ]);
   });
 });

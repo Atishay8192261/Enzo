@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import ColumnElement, delete, exists, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, Text, cast, delete, exists, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -23,6 +23,7 @@ from enzo.agent.history import NEVER_ANSWERED, close_open_calls
 from enzo.brain.models import Message, TextPart
 from enzo.brain.router import CallRecord
 from enzo.compaction import Compaction, Summary
+from enzo.images.store import named_in
 from enzo.store.schema import (
     ApprovalRow,
     Base,
@@ -33,7 +34,10 @@ from enzo.store.schema import (
     HelperRow,
     HookRow,
     JobRow,
+    MediaGenerationRow,
     MessageRow,
+    PanelRow,
+    ReplyRecallRow,
     ToolCallRow,
 )
 from enzo.tools.registry import ToolOutcome
@@ -42,8 +46,20 @@ from enzo.tools.stored import IDS
 type ConversationKind = Literal["main", "side", "external"]
 
 
+@dataclass(frozen=True, slots=True)
+class Recalled:
+    """What recall put in a prompt, by id (ADR 0084): memory numbers and earlier chats."""
+
+    memories: tuple[int, ...] = ()
+    chats: tuple[uuid.UUID, ...] = ()
+
+
 class ApprovalError(Exception):
     """An approval decision that is unknown or would overwrite an earlier decision."""
+
+
+class ApprovalAlreadyRecordedError(ApprovalError):
+    """This exact user decision already exists in the approval ledger."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +111,8 @@ class ChatSummary:
     messages: int
     #: The user's main chat (ADR 0059): first in the list, even before its first message.
     pinned: bool = False
+    #: When it was moved to the trash (only in the trash list).
+    trashed_at: datetime | None = None
 
 
 #: A chat's title: the first line of its first message, cut to this many characters.
@@ -176,6 +194,7 @@ class Store:
                 ~exists(select(1).where(HelperRow.chat_id == Conversation.id)),
                 ~exists(select(1).where(JobRow.chat_id == Conversation.id)),
                 ~exists(select(1).where(HookRow.chat_id == Conversation.id)),
+                ~exists(select(1).where(PanelRow.chat_id == Conversation.id)),
             )
             .group_by(Conversation.id)
             .having(user_messages > 0)
@@ -407,9 +426,13 @@ class Store:
         return found is not None
 
     async def delete_temporary(self, before: datetime) -> list[uuid.UUID]:
+        """``expire_temporary``'s chats, for callers that keep no images."""
+        return (await self.expire_temporary(before))[0]
+
+    async def expire_temporary(self, before: datetime) -> tuple[list[uuid.UUID], set[str]]:
         """Delete the temporary chats with nothing new since ``before`` (ADR 0065): their
         messages, steps, approvals, summaries and search chunks go with them; the spending
-        ledger keeps its rows with no chat. Returns their ids.
+        ledger keeps its rows with no chat. Returns their ids, and the images only they held.
 
         Nothing new: no message, and no turn started (``active_at``, set when the chat is made
         and when a turn is claimed). That one is on the row, so a turn that touches it while this
@@ -419,13 +442,40 @@ class Store:
             .where(MessageRow.conversation_id == Conversation.id)
             .scalar_subquery()
         )
+        due = (Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
         async with self._sessions.begin() as session:
-            gone = await session.scalars(
-                delete(Conversation)
-                .where(Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
-                .returning(Conversation.id)
+            # Read first: the delete takes the messages with it. A chat a turn keeps is left out
+            # below, so what it holds is never counted.
+            held = await session.execute(
+                select(MessageRow.conversation_id, MessageRow.body).where(
+                    MessageRow.conversation_id.in_(select(Conversation.id).where(*due)),
+                    cast(MessageRow.body, Text).contains('"type": "image"'),
+                )
             )
-            return list(gone)
+            named = [(chat, named_in(body)) for chat, body in held]
+            gone = list(
+                await session.scalars(delete(Conversation).where(*due).returning(Conversation.id))
+            )
+            mine = {i for chat, ids in named if chat in gone for i in ids}
+            loose = {i for i in sorted(mine) if not await self._image_held(session, i)}
+            return gone, loose
+
+    @staticmethod
+    async def _image_held(session: AsyncSession, found: str) -> bool:
+        """Whether a chat that stays still names this image: in its transcript, its summary, or
+        a picture Enzo made for it (ADR 0065). Matching the id as text keeps too much, never too
+        little."""
+        text = (cast(MessageRow.body, Text), cast(CompactionRow.summary, Text))
+        held = await session.scalar(
+            select(
+                or_(
+                    exists().where(text[0].contains(found, autoescape=True)),
+                    exists().where(text[1].contains(found, autoescape=True)),
+                    exists().where(MediaGenerationRow.image_id == found),
+                )
+            )
+        )
+        return bool(held)
 
     async def oldest_temporary(self) -> datetime | None:
         """When the temporary chat changed longest ago last changed; None: there is none."""
@@ -445,6 +495,38 @@ class Store:
 
     async def move_to_trash(self, conversation_id: uuid.UUID) -> None:
         await self._update(conversation_id, archived_at=datetime.now(UTC))
+
+    async def trash(self, limit: int = 30) -> list[ChatSummary]:
+        """Chats in the trash with at least one message, most recently deleted first (ADR 0018).
+        Temporary chats are left out: they go on their own (ADR 0065)."""
+        last = func.max(MessageRow.created_at)
+        users = func.count(MessageRow.id).filter(MessageRow.role == "user")
+        query = (
+            select(Conversation, last, users)
+            .join(MessageRow, MessageRow.conversation_id == Conversation.id)
+            .where(Conversation.archived_at.is_not(None), ~Conversation.temporary)
+            .group_by(Conversation.id)
+            .order_by(Conversation.archived_at.desc(), Conversation.id)
+            .limit(limit)
+        )
+        async with self._sessions() as session:
+            rows = (await session.execute(query)).all()
+        return [
+            ChatSummary(
+                c.id, c.title, c.brain, c.created_at, active, n, c.pinned, trashed_at=c.archived_at
+            )
+            for c, active, n in rows
+        ]
+
+    async def restore(self, conversation_id: uuid.UUID) -> bool:
+        """Take a chat out of the trash; False if it was not in it."""
+        async with self._sessions.begin() as session:
+            result = await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.archived_at.is_not(None))
+                .values(archived_at=None)
+            )
+        return bool(result.rowcount == 1)  # type: ignore[attr-defined]
 
     async def _update(self, conversation_id: uuid.UUID, **values: object) -> None:
         async with self._sessions.begin() as session:
@@ -480,6 +562,27 @@ class Store:
             )
             return {i: origin for i, origin in enumerate(origins) if origin != "user"}
 
+    async def recalls(self, conversation_id: uuid.UUID) -> dict[int, Recalled]:
+        """What recall put in the prompt of each message (by its place in the chat), in the
+        order it was recalled. Chats deleted since are gone from it."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(ReplyRecallRow.message_seq, ReplyRecallRow.memory_id, ReplyRecallRow.chat_id)
+                .where(ReplyRecallRow.conversation_id == conversation_id)
+                .order_by(ReplyRecallRow.id)
+            )
+            memories: dict[int, list[int]] = {}
+            chats: dict[int, list[uuid.UUID]] = {}
+            for seq, memory, chat in rows:
+                if memory is not None:
+                    memories.setdefault(seq, []).append(memory)
+                if chat is not None:
+                    chats.setdefault(seq, []).append(chat)
+            return {
+                seq: Recalled(tuple(memories.get(seq, ())), tuple(chats.get(seq, ())))
+                for seq in sorted(memories.keys() | chats.keys())
+            }
+
     async def last_typed(self, limit: int) -> list[Message]:
         """The messages the user typed most recently saved, in any chat, newest saved first
         (quiet hours read the zone of the one sent last)."""
@@ -513,12 +616,14 @@ class Store:
         marked: tuple[int, str] | None = None,
         compactions: Sequence[Compaction] = (),
         origin: str = "schedule",
+        recalled: tuple[int, Recalled] | None = None,
     ) -> None:
         """Persist one turn atomically: all of it or none of it (its summaries included).
 
         ``marked``: the position (in ``messages``) of a message the user did not type, and who
         wrote it ("schedule", "watch", "brief", "handoff"). A long turn may be saved in several
-        parts.
+        parts. ``recalled``: the position of the user's message in ``messages`` and what recall
+        put in its prompt.
         """
         async with self._sessions.begin() as session:
             # Lock the conversation so two turns cannot interleave their message numbers.
@@ -551,6 +656,17 @@ class Store:
                 )
                 for i, m in enumerate(messages)
             )
+            if recalled is not None:
+                at, used = recalled
+                seq = start + at
+                session.add_all(
+                    ReplyRecallRow(conversation_id=conversation_id, message_seq=seq, memory_id=m)
+                    for m in used.memories
+                )
+                session.add_all(
+                    ReplyRecallRow(conversation_id=conversation_id, message_seq=seq, chat_id=c)
+                    for c in used.chats
+                )
             session.add_all(_brain_call_row(conversation_id, c, turn_id) for c in brain_calls)
             session.add_all(
                 CompactionRow(
@@ -576,6 +692,7 @@ class Store:
                     is_error=o.result.is_error,
                     result=o.result.content,
                     latency_ms=o.latency_ms,
+                    label=o.label,
                     turn_id=turn_id,
                     # When the call started, not when the turn was saved (#43).
                     created_at=o.started_at,
@@ -624,6 +741,8 @@ class Store:
                 raise ApprovalError(msg)
             if row.approved is not None:
                 msg = f"approval {approval_id} was already decided"
+                if row.approved is approved and (row.scope or "once") == scope:
+                    raise ApprovalAlreadyRecordedError(msg)
                 raise ApprovalError(msg)
             if scope == "session" and (not approved or "key" not in (row.session or {})):
                 msg = "this action asks every time: it cannot be approved for the session"
@@ -706,6 +825,18 @@ class Store:
                     ApprovalRow.approved.is_(None),
                 )
                 .order_by(ApprovalRow.requested_at)
+            )
+            return list(rows)
+
+    async def waiting_approvals(self, limit: int) -> list[ApprovalRow]:
+        """Approvals still waiting for the user in any chat outside the trash, newest first."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(ApprovalRow)
+                .join(Conversation, Conversation.id == ApprovalRow.conversation_id)
+                .where(ApprovalRow.approved.is_(None), Conversation.archived_at.is_(None))
+                .order_by(ApprovalRow.requested_at.desc())
+                .limit(limit)
             )
             return list(rows)
 

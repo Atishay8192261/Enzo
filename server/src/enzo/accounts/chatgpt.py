@@ -17,16 +17,13 @@ developers.openai.com/siwc, read 2026-11-18):
 
 import asyncio
 import base64
-import fcntl
 import hashlib
 import logging
-import os
 import re
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
 from enzo.accounts.revoke import REQUEST_TIMEOUT, Revocation, revoke
 from enzo.accounts.store import ChatGPTCredential, CredentialStore
+from enzo.accounts.store import held as held_lock
 from enzo.accounts.vault import write_private
 from enzo.brain.errors import (
     AuthError,
@@ -46,6 +44,8 @@ from enzo.brain.errors import (
     ProviderServerError,
     ProviderTimeoutError,
 )
+
+held = held_lock
 
 log = logging.getLogger("enzo.accounts.chatgpt")
 
@@ -265,7 +265,10 @@ class ChatGPTSignIn:
         )
         models = await self.plan_models(tokens["access_token"])
         label = email or "your ChatGPT account"
-        self._store.connect(PROVIDER, credential, label=label, models=models)
+        # Under the renewal locks (this process's and the file one `enzo eval` shares): a
+        # renewal in flight would otherwise store the old token over this sign-in, or end it.
+        async with self._renewing, held(self._store.lock_path("chatgpt-renewal")):
+            self._store.connect(PROVIDER, credential, label=label, models=models)
         self._on_change()
         return label
 
@@ -333,7 +336,7 @@ class ChatGPTSignIn:
             log.warning("chatgpt id token rejected", extra={"reason": type(exc).__name__})
             msg = "Could not verify the ChatGPT sign-in, so nothing was connected."
             raise SignInError(msg) from exc
-        if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+        if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
             msg = "The ChatGPT sign-in did not match this attempt, so nothing was connected."
             raise SignInError(msg)
         if not isinstance(claims.get("sub"), str) or not claims["sub"]:
@@ -394,7 +397,7 @@ class ChatGPTSignIn:
     def _pending_for(self, state: str) -> Attempt | None:
         self._forget_stale()
         for attempt in self._attempts.values():
-            if attempt.state and secrets.compare_digest(attempt.state, state):
+            if attempt.state and secrets.compare_digest(attempt.state.encode(), state.encode()):
                 attempt.state = ""  # single use, from the first moment: a replay finds nothing
                 return attempt
         return None
@@ -550,34 +553,3 @@ def _log_refusal(step: str, response: httpx2.Response, error: str | None) -> Non
         step,
         extra={"status": response.status_code, "error": error, "request_id": request_id},
     )
-
-
-#: How long a renewal waits for another process's renewal to finish.
-LOCK_WAIT_S = 30.0
-
-
-@asynccontextmanager
-async def held(path: Path, wait_s: float = LOCK_WAIT_S) -> AsyncIterator[None]:
-    """An exclusive lock on ``path`` shared by every process (``flock``), waited for without
-    blocking the event loop. It is released when the holder exits, even if it crashes."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        deadline = time.monotonic() + wait_s
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    msg = (
-                        "Another Enzo process is renewing the ChatGPT sign-in and has not finished"
-                    )
-                    raise ProviderTimeoutError(msg, provider=PROVIDER, model="") from None
-                await asyncio.sleep(0.05)
-        try:
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)

@@ -122,7 +122,24 @@ def test_terminals_browsers_settings_and_password_managers_are_never_driven() ->
     assert refused("Google Chrome") is not None
     assert refused("System Settings") is not None
     assert refused("1Password") is not None
+    for name in (
+        "Visual Studio Code",
+        "Cursor",
+        "Script Editor",
+        "Shortcuts",
+        "Firefox Developer Edition",
+        "Tor Browser",
+        "Bitwarden",
+        "LastPass",
+        "Authy Desktop",
+        "GNOME Console",
+    ):
+        assert refused(name) is not None, name
+    assert refused("x", App("Arc", 3, "company.thebrowser.Browser")) is not None
+    assert refused("x", App("Code", 4, "com.microsoft.VSCode")) is not None
     assert refused("Notes") is None
+    assert refused("Pages") is None
+    assert refused("Calendar") is None
     assert refused("Mail", App("Mail", 2, "com.apple.mail")) is None
 
 

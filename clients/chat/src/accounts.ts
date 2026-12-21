@@ -1,6 +1,7 @@
 import {
   type GatewayClient,
   GatewayError,
+  type GitHubSignInStart,
   type GoogleAccess,
   type ProviderConnection,
 } from "@enzo/sdk";
@@ -17,6 +18,9 @@ export type AccountsClient = Pick<
   | "startGoogleSignIn"
   | "googleSignIn"
   | "setGoogleClient"
+  | "startGitHubSignIn"
+  | "gitHubSignIn"
+  | "cancelGitHubSignIn"
 >;
 
 /** What the guided first run needs beyond the accounts (ADR 0048). */
@@ -27,6 +31,9 @@ export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
 /** Where users see, and remove, what Enzo may do with their Google account. */
 export const GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/connections";
+
+/** Where users see, and remove, what Enzo may do with their GitHub account. */
+export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 
 /** One plain line per provider: state, how to fix it, and which models it unlocks. */
 export function describeConnection(c: ProviderConnection): string {
@@ -41,10 +48,13 @@ export function describeConnection(c: ProviderConnection): string {
     ? "/login chatgpt (your ChatGPT plan) or /login openai (API key)"
     : c.methods.includes("google")
       ? "/login google (or /login google read: reading only)"
-      : `/login ${c.provider}`;
+      : c.methods.includes("github")
+        ? "/login github (or /login github token)"
+        : `/login ${c.provider}`;
   const state = c.connected ? `connected (${how})` : `not connected: ${login}`;
   const unlocks = c.models.length > 0 ? c.models.join(", ") : (c.purpose ?? c.tools.join(", "));
-  return `${c.provider}: ${state} · ${unlocks}`;
+  const line = `${c.provider}: ${state} · ${unlocks}`;
+  return c.problem ? `${line}\n  ${c.problem}` : line;
 }
 
 /** How an account was connected, in words. */
@@ -52,6 +62,7 @@ export function methodName(method: string | null): string {
   if (method === "api_key") return "API key";
   if (method === "chatgpt") return "ChatGPT plan";
   if (method === "google") return "Google sign-in";
+  if (method === "github") return "GitHub sign-in";
   if (method === "environment") return "environment variable";
   return method ?? "unknown";
 }
@@ -175,6 +186,75 @@ export async function signInWithGoogle(
   } catch (e: unknown) {
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That Google sign-in expired. Start again: /login google" };
+    }
+    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export interface GitHubSignInOptions {
+  /** Display the code and verification link before any browser opens. */
+  waiting?(started: GitHubSignInStart): void | Promise<void>;
+  /** Open the verification page in the user's browser (optional: web lets the user choose). */
+  open?(url: string): void | Promise<void>;
+  signal?: AbortSignal;
+  pollMs?: number;
+  timeoutMs?: number;
+  sleep?(ms: number): Promise<void>;
+}
+
+/**
+ * Sign in with GitHub (device flow) from any surface: show the code and verification link first,
+ * optionally open the browser, then poll until connected. Never throws.
+ */
+export async function signInWithGitHub(
+  client: Pick<AccountsClient, "startGitHubSignIn" | "gitHubSignIn">,
+  options: GitHubSignInOptions,
+): Promise<SignInResult> {
+  const sleep =
+    options.sleep ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => {
+        if (options.signal?.aborted) return resolve();
+        const timer = setTimeout(() => {
+          options.signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+      }));
+  try {
+    const started = await client.startGitHubSignIn();
+    await options.waiting?.(started);
+    if (options.open) {
+      try {
+        await options.open(started.verification_url);
+      } catch {
+        // No browser could be opened: the visible link still works.
+      }
+    }
+    const pollMs = options.pollMs ?? (started.interval > 0 ? started.interval * 1000 : 1000);
+    const timeoutMs =
+      options.timeoutMs ?? (started.expires_in > 0 ? started.expires_in * 1000 : 10 * 60_000);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (options.signal?.aborted) return { ok: false, text: "GitHub sign-in cancelled." };
+      await sleep(pollMs);
+      if (options.signal?.aborted) return { ok: false, text: "GitHub sign-in cancelled." };
+      const attempt = await client.gitHubSignIn(started.login_id);
+      if (attempt.status === "connected") {
+        return { ok: true, text: attempt.message ?? "Signed in with GitHub." };
+      }
+      if (attempt.status === "failed") {
+        return { ok: false, text: attempt.message ?? "GitHub sign-in failed." };
+      }
+    }
+    return { ok: false, text: "The GitHub sign-in timed out. Start again: /login github" };
+  } catch (e: unknown) {
+    if (e instanceof GatewayError && e.status === 404) {
+      return { ok: false, text: "That GitHub sign-in expired. Start again: /login github" };
     }
     return { ok: false, text: e instanceof Error ? e.message : String(e) };
   }

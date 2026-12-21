@@ -3,15 +3,22 @@
 
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Annotated, Any, Self
+from types import MappingProxyType
+from typing import Annotated, Any, Protocol, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, params
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from enzo.agent.delivery import Delivery, cards_of_turn, cards_per_message
+from enzo.agent.delivery import (
+    Delivery,
+    cards_of_turn,
+    cards_per_message,
+    per_reply,
+    reply_of_message,
+)
 from enzo.agent.grounding import Outside, outside_of, unchecked_of_turn, unchecked_per_message
 from enzo.agent.loop import (
     ApprovalNeeded,
@@ -29,16 +36,19 @@ from enzo.agent.service import (
     TurnInProgressError,
     TurnMeta,
 )
+from enzo.agent.used import Used
 from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
 from enzo.brain.router import CantSeeImagesError
+from enzo.browser.held import login_card
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.tools.focus import focused
-from enzo.tools.registry import ToolRegistry
+from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
+from enzo.tools.unstored import sources_of, sources_of_turn
 
 
 def get_service(request: Request) -> ConversationService:
@@ -110,6 +120,12 @@ class ChatOut(BaseModel):
     pinned: bool = False
 
 
+class LoginCardOut(BaseModel):
+    #: The page's origin: "https://example.com".
+    site: str | None
+    username_hint: str | None
+
+
 class ApprovalOut(BaseModel):
     """An approval card, as the live ``approval_needed`` event shows it."""
 
@@ -125,6 +141,9 @@ class ApprovalOut(BaseModel):
     session: str | None = None
     #: When ``session`` is null: why this action asks every time, e.g. "deletes".
     always_asks: str | None = None
+    #: A one-time sign-in card (gap 2): the site and a username hint. The app asks for a
+    #: username and password and sends them to ``…/approvals/{id}/login``, never into the chat.
+    login: LoginCardOut | None = None
 
 
 class ConversationOut(BaseModel):
@@ -232,7 +251,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             for c in await s.store.chats(limit, main_first=True)
         ]
 
-    _main_chat(router)
+    _literal(router)
     _fork(router)
     _context(router)
     _temporary(router)
@@ -268,6 +287,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                     privacy=r.privacy or [],
                     session=(r.session or {}).get("words"),
                     always_asks=(r.session or {}).get("always"),
+                    login=_login_card(r.tool, r.arguments),
                 )
                 for r in pending
             ],
@@ -291,15 +311,16 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     @router.get("/{conversation_id}/messages")
     async def messages(conversation_id: uuid.UUID, s: ServiceDep) -> list[dict[str, Any]]:
         await _require(s, conversation_id)
-        took = {t.call_id: t.latency_ms for t in await s.store.tool_calls(conversation_id)}
+        ran = await s.store.tool_calls(conversation_id)
         origins = await s.store.origins(conversation_id)
         history = await s.store.history(conversation_id)
-        shown = _shown_all(history, s.registry, took)
+        shown = _shown_all(history, s.registry, ran)
         for i, origin in origins.items():
             # A scheduled run, a watch, a helper's brief or helpers' reports: not the user typing.
             shown[i]["origin"] = origin
         _mark_summaries(shown, history, await s.store.compactions(conversation_id))
-        return _attach_files(shown, history, s.delivery, outside_of(s.registry))
+        shown = _attach_files(shown, history, s.delivery, outside_of(s.registry))
+        return _attach_used(shown, history, await s.used(conversation_id))
 
     @router.get("/{conversation_id}/usage")
     async def usage(conversation_id: uuid.UUID, s: ServiceDep) -> ConversationUsageOut:
@@ -335,6 +356,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 s.delivery,
                 await _context_after(s, conversation_id, event),
                 outside_of(s.registry),
+                s.unstored(),
+                await _used_after(s, conversation_id, event),
             )
 
     @router.post(
@@ -352,6 +375,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 s.delivery,
                 await _context_after(s, conversation_id, event),
                 outside_of(s.registry),
+                s.unstored(),
+                await _used_after(s, conversation_id, event),
             )
 
     return router
@@ -364,6 +389,48 @@ def _context(router: APIRouter) -> None:
         await _require(s, conversation_id)
         use = await s.context(conversation_id)
         return ContextOut.of(use) if use else None
+
+
+class TrashedChatOut(ChatOut):
+    """A chat in the trash, and when it was put there."""
+
+    trashed_at: datetime
+
+
+def _literal(router: APIRouter) -> None:
+    """Fixed paths (``/main``, ``/trash``): added before ``/{conversation_id}`` so they win."""
+    _main_chat(router)
+    _trash(router)
+
+
+def _trash(router: APIRouter) -> None:
+    """The trash (ADR 0018): deleted chats are kept, so the user can bring one back."""
+
+    @router.get("/trash")
+    async def trashed(
+        s: ServiceDep, limit: Annotated[int, Query(ge=1, le=MAX_LISTED)] = 30
+    ) -> list[TrashedChatOut]:
+        return [
+            TrashedChatOut(
+                id=c.id,
+                title=c.title,
+                brain=c.brain,
+                created_at=c.created_at,
+                last_active=c.last_active,
+                messages=c.messages,
+                pinned=c.pinned,
+                trashed_at=c.trashed_at,
+            )
+            for c in await s.store.trash(limit)
+            if c.trashed_at is not None
+        ]
+
+    @router.post("/{conversation_id}/restore", status_code=204)
+    async def restore(conversation_id: uuid.UUID, s: ServiceDep) -> None:
+        """Back in the list, as it was; what was approved for its session stays ended."""
+        await _require(s, conversation_id)
+        if not await s.store.restore(conversation_id):
+            raise HTTPException(409, "this chat is not in the trash")
 
 
 def _main_chat(router: APIRouter) -> None:
@@ -418,6 +485,11 @@ def _fork(router: APIRouter) -> None:
             raise HTTPException(422, str(exc)) from exc
         info = await _require(s, forked)
         return ForkOut(id=forked, title=info.title)
+
+
+def _login_card(tool: str, arguments: dict[str, Any]) -> LoginCardOut | None:
+    card = login_card(tool, arguments)
+    return None if card is None else LoginCardOut(**card)
 
 
 async def _require(s: ConversationService, conversation_id: uuid.UUID) -> ConversationInfo:
@@ -478,6 +550,20 @@ def _attach_files(
     # And the prices it gave that nothing Enzo read holds (spec §14, ADR 0079).
     for i, prices in unchecked_per_message(history, outside).items():
         shown[i]["unchecked"] = prices
+    # The sources of results Enzo never kept, from their stubs (ADR 0080).
+    for i, found in per_reply(history, lambda turn: sources_of(turn, {})).items():
+        shown[i]["sources"] = [f.model_dump(mode="json") for f in found]
+    return shown
+
+
+def _attach_used(
+    shown: list[dict[str, Any]], history: list[Message], used: dict[int, Used]
+) -> list[dict[str, Any]]:
+    """What recall put in a message's prompt goes with its reply (ADR 0084)."""
+    replies = reply_of_message(history)
+    for at, found in used.items():
+        if at in replies:
+            shown[replies[at]]["used"] = found.model_dump(mode="json")
     return shown
 
 
@@ -489,22 +575,49 @@ SUMMARIZED = (
 NOT_SUMMARIZED = "Couldn't summarize older messages this time, so this reply read the whole chat."
 
 
-def _shown_all(
-    history: list[Message], registry: ToolRegistry, took: dict[str, float]
-) -> list[dict[str, Any]]:
-    # Every tool the chat could have been offered, ``load_tools`` too: each step reads as it
-    # did live (ADR 0040).
+class _Ran(Protocol):
+    @property
+    def call_id(self) -> str: ...
+    @property
+    def label(self) -> str | None: ...
+
+
+def step_words(registry: ToolRegistry, ran: Iterable[_Ran]) -> Callable[[ToolCall], str]:
+    """Each stored step in plain words, as it read live (#40). Every tool the chat could have
+    been offered, ``load_tools`` too (ADR 0040); a step whose tool is gone (a connector removed)
+    keeps the words it was saved with, never "Working on a step"."""
     everything = focused(registry, list(registry.toolboxes()))
-    return [_shown(m, everything, took) for m in history]
+    kept = {r.call_id: r.label for r in ran if r.label}
+
+    def words(call: ToolCall) -> str:
+        now = everything.activity(call)
+        return kept.get(call.id, now) if now == GENERIC_ACTIVITY else now
+
+    return words
 
 
-def _shown(message: Message, registry: ToolRegistry, took: dict[str, float]) -> dict[str, Any]:
+class _Took(_Ran, Protocol):
+    @property
+    def latency_ms(self) -> float: ...
+
+
+def _shown_all(
+    history: list[Message], registry: ToolRegistry, ran: Sequence[_Took]
+) -> list[dict[str, Any]]:
+    label = step_words(registry, ran)
+    took = {t.call_id: t.latency_ms for t in ran}
+    return [_shown(m, label, took) for m in history]
+
+
+def _shown(
+    message: Message, label: Callable[[ToolCall], str], took: dict[str, float]
+) -> dict[str, Any]:
     """A stored message for the chat: each tool call carries its step in plain words (#40)
     and how long it took (#49)."""
     out = message.model_dump(mode="json")
     for part, raw in zip(message.parts, out["parts"], strict=True):
         if isinstance(part, ToolCall):
-            raw["label"] = registry.activity(part)
+            raw["label"] = label(part)
             if part.id in took:
                 raw["latency_ms"] = took[part.id]
     return out
@@ -523,11 +636,26 @@ async def _context_after(
     return ContextOut.of(use) if use else None
 
 
+async def _used_after(
+    s: ConversationService, conversation_id: uuid.UUID, event: ServiceEvent
+) -> Used | None:
+    """With a reply's end, what Enzo used for it (ADR 0084): a turn waiting for a yes shows
+    it with the reply that ends it."""
+    if not isinstance(event, TurnDone) or event.outcome.stop == "approval_pending":
+        return None
+    try:
+        return await s.used_last(conversation_id)
+    except ConversationNotFoundError:  # deleted while it ran (a temporary chat's clean-up)
+        return None
+
+
 def _sse(  # noqa: PLR0911 - one return per event kind
     event: ServiceEvent,
     delivery: Delivery | None = None,
     context: ContextOut | None = None,
     outside: Outside = lambda _name: True,
+    unstored: Mapping[str, str] = MappingProxyType({}),
+    used: Used | None = None,
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
@@ -556,6 +684,7 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 "privacy": list(r.privacy),
                 "session": r.session.words if r.session else None,
                 "always_asks": r.always,
+                "login": login_card(r.tool, r.arguments),
             }
             return ServerSentEvent(event="approval_needed", data=data)
         case SessionApproved(request=r):
@@ -601,8 +730,17 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 "unchecked": unchecked_of_turn(o.messages, outside)
                 if o.stop != "approval_pending"
                 else [],
+                # Where results Enzo never keeps came from: shown right under the reply,
+                # as the service asks (ADR 0080).
+                "sources": [
+                    f.model_dump(mode="json") for f in sources_of_turn(o.messages, unstored)
+                ]
+                if o.stop != "approval_pending"
+                else [],
                 # How full the chat now is, for the apps' meter (EZ-12).
                 "context": context.model_dump(mode="json") if context else None,
+                # The memories and past chats this reply was written with (ADR 0084).
+                "used": used.model_dump(mode="json") if used else None,
             }
             return ServerSentEvent(event="done", data=data)
         case Compacted(turns=turns, failed=failed):

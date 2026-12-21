@@ -15,6 +15,18 @@ KINDS: dict[Kind, str] = {
     "decision": "Decisions",
     "fact": "Other facts",
 }
+#: When two memories about the same thing disagree (spec §14 "ask when conflict matters"): said
+#: with recall and in the search tool, so a conflict found either way gets the same rule.
+ASK_FIRST = (
+    "If acting on the wrong one would matter (money, other people, something that cannot be "
+    "undone), ask the user which holds first."
+)
+#: How one memory outranks another about the same thing (``Memory.outranked``), said the same way
+#: with recall and in the search tool. Two guesses pair too: the winner is no confirmation.
+OUTRANKS = (
+    "The user's own word outranks a guess of Enzo's; between two of the same kind, the one "
+    "learned later holds. A guess that outranks another is still only a guess."
+)
 #: Where a memory was learned when the user wrote it in Memory.md by hand, not in a chat run.
 HAND_EDIT = "Memory.md"
 
@@ -35,6 +47,8 @@ class Fact:
     edited_by_hand: bool = False
     #: The assistant the user imported it from ("ChatGPT"), ADR 0064.
     imported_from: str | None = None
+    #: Kept and found by search, never recalled unasked (ADR 0094).
+    quiet: bool = False
 
 
 def provenance(fact: Fact) -> str:

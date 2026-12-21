@@ -88,6 +88,9 @@ function argumentsFor(
         ...(connections.some((c) => c.methods.includes("google"))
           ? [["google read", "Gmail and Calendar, reading only"] as [string, string]]
           : []),
+        ...(connections.some((c) => c.methods.includes("github"))
+          ? [["github token", "paste a personal access token instead"] as [string, string]]
+          : []),
       ];
     case "/logout":
     case "/check":
@@ -111,14 +114,16 @@ function argumentsFor(
 }
 
 function loginNote(c: ProviderConnection): string {
-  const what = c.models.length > 0 ? "API key" : (c.purpose ?? "API key");
-  return c.connected ? `connected · ${accountName(c)}` : what;
+  if (c.connected) return `connected · ${accountName(c)}`;
+  if (c.methods.includes("github")) return "sign in with GitHub in your browser";
+  return c.models.length > 0 ? "API key" : (c.purpose ?? "API key");
 }
 
 /** An account as people know it: "ChatGPT plan (ada@example.com)", "anthropic · API key". */
 export function accountName(c: ProviderConnection): string {
   if (c.method === "chatgpt") return `ChatGPT plan${c.label ? ` (${c.label})` : ""}`;
   if (c.method === "google") return `Google${c.label ? ` (${c.label})` : ""}`;
+  if (c.method === "github") return `GitHub${c.label ? ` (${c.label})` : ""}`;
   return `${c.provider} · ${methodName(c.method)}`;
 }
 

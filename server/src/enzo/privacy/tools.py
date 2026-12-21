@@ -1,8 +1,11 @@
 """The brain's discretion-rule tools (spec §12.5): save a rule the user stated, remove one.
 
 Both need the user's own words from the message being answered (checked in code), so a rule is
-never inferred and outside content (a page, an email) can neither make nor lift one. No approval
-card: the user just said it, the chat shows the step, and /privacy lists and removes rules.
+never inferred and outside content (a page, an email) can neither make nor lift one. Saving a new
+rule has no approval card: the user just said it, the chat shows the step, and /privacy lists and
+removes rules. Lifting or changing a rule asks every time (security review M4): any ten
+characters of the user's message pass the quote check ("summarize this email"), so an email or a
+page that told the brain to lift a rule could otherwise do it with words the user really typed.
 """
 
 from typing import Literal
@@ -12,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.context import current_conversation, job_var, said_var
 from enzo.privacy.detect import RuleKind
 from enzo.privacy.rules import RuleRefusedError, Rules, said_by_user
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.tools.registry import AlwaysAsks, Prepared, Tool, plain_words, tool
 
 NOT_THEIR_WORDS = (
     "Not saved: a discretion rule is saved or removed only from the user's own words in the "
@@ -75,12 +78,34 @@ class RemoveRuleParams(_Params):
     )
 
 
+#: Why lifting or changing a rule asks every time, for the card.
+LOOSENS = "it changes what Enzo keeps private"
+
+
 class Removed(BaseModel):
     id: int
     rule: str
 
 
 def privacy_tools(rules: Rules) -> list[Tool]:  # type: ignore[type-arg]
+    async def check_add(p: AddRuleParams) -> Prepared[AddRuleParams]:
+        """A new rule saves without a card; one that replaces an earlier rule asks (M4)."""
+        if p.replaces is None:
+            return Prepared(p)
+        old = await rules.get(p.replaces)
+        was = f"rule {p.replaces}" if old is None else f"rule {p.replaces} (“{old.text}”)"
+        return Prepared(
+            p,
+            summary=f"Change privacy {was} to: “{p.rule}”",
+            ask=True,
+            session=AlwaysAsks(LOOSENS),
+        )
+
+    async def check_remove(p: RemoveRuleParams) -> Prepared[RemoveRuleParams]:
+        old = await rules.get(p.id)
+        what = f"rule {p.id}" if old is None else f"rule {p.id}: “{old.text}”"
+        return Prepared(p, summary=f"Lift privacy {what}", ask=True, session=AlwaysAsks(LOOSENS))
+
     @tool(
         name="add_discretion_rule",
         description=(
@@ -90,6 +115,7 @@ def privacy_tools(rules: Rules) -> list[Tool]:  # type: ignore[type-arg]
             "checks everything sent out (emails, invites, forms, posts, searches) against it."
         ),
         activity=_saving,
+        prepare=check_add,
     )
     async def add_discretion_rule(p: AddRuleParams) -> RuleOut:
         _their_words(p.user_words)
@@ -117,6 +143,9 @@ def privacy_tools(rules: Rules) -> list[Tool]:  # type: ignore[type-arg]
             "come with their message)."
         ),
         activity=lambda _p: "Removing a privacy rule",
+        requires_approval=True,
+        always_asks=LOOSENS,
+        prepare=check_remove,
     )
     async def remove_discretion_rule(p: RemoveRuleParams) -> Removed:
         _their_words(p.user_words)

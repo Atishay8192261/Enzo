@@ -113,6 +113,79 @@ describe("GatewayClient", () => {
     });
   });
 
+  it("reads Home in one request and dismisses, hides and shows what the user chooses", async () => {
+    const seen: Seen[] = [];
+    const home = {
+      setup: null,
+      needs_you: [],
+      today: null,
+      happened: [],
+      suggestions: [],
+      panels: [],
+    };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(
+        (url) =>
+          url.includes("/home?") || url.endsWith("/home")
+            ? Response.json(home)
+            : new Response(null, { status: 204 }),
+        seen,
+      ),
+    });
+    expect(await client.home("Europe/Paris")).toEqual(home);
+    await client.home();
+    await client.dismissHappened("task:c1:1");
+    await client.dismissHappened("deadline:abc123");
+    await client.dismissConnect("google");
+    await client.hidePanel("goals");
+    await client.showPanel("goals");
+    await client.saveHomeLayout(["saved", "goals"], ["goals"]);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/home?timezone=Europe%2FParis",
+      "GET http://enzo/home",
+      "POST http://enzo/home/happened/task%3Ac1%3A1/dismiss",
+      "POST http://enzo/home/happened/deadline%3Aabc123/dismiss",
+      "POST http://enzo/home/connect/google/dismiss",
+      "POST http://enzo/home/panels/goals/hide",
+      "POST http://enzo/home/panels/goals/show",
+      "PUT http://enzo/home/layout",
+    ]);
+  });
+
+  it("answers a panel preview, refreshes, moves and removes panels", async () => {
+    const seen: Seen[] = [];
+    const panel = { key: "7", builtin: false, title: "Packages", state: "on", blocks: [] };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(
+        (_url, init) =>
+          init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json(panel),
+        seen,
+      ),
+    });
+    expect(await client.addPanel(7, "tok-1")).toEqual(panel);
+    await client.refreshPanel(7);
+    await client.movePanel(7, "up");
+    await client.deletePanel(7);
+    expect(seen.map((s) => `${s.init.method} ${s.url} ${s.init.body ?? ""}`)).toEqual([
+      'POST http://enzo/panels/7/add {"token":"tok-1"}',
+      "POST http://enzo/panels/7/refresh ",
+      'PATCH http://enzo/panels/7 {"move":"up"}',
+      "DELETE http://enzo/panels/7 ",
+    ]);
+  });
+
+  it("passes a panel event from the stream", async () => {
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => sse('event: panel\ndata: {"panel":7,"state":"failed"}\n\n')),
+    });
+    const got = [];
+    for await (const e of client.events()) got.push(e);
+    expect(got).toEqual([{ kind: "panel", panel: 7, state: "failed" }]);
+  });
+
   it("asks for the daily brief now, in the app's zone", async () => {
     const seen: Seen[] = [];
     const now = { headline: "Fri 4 Dec: 2 events.", text: "Fri 4 Dec: 2 events.\n\n…" };
@@ -125,18 +198,6 @@ describe("GatewayClient", () => {
     expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "GET http://enzo/brief?timezone=America%2FLos_Angeles",
       "GET http://enzo/brief",
-    ]);
-  });
-
-  it("can stop scheduled email drafts without sending a chat message", async () => {
-    const seen: Seen[] = [];
-    const client = new GatewayClient({
-      baseUrl: "http://enzo",
-      fetch: fakeFetch(() => new Response(null, { status: 204 }), seen),
-    });
-    await client.disableBriefDrafts();
-    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
-      "DELETE http://enzo/brief/drafts",
     ]);
   });
 
@@ -153,6 +214,171 @@ describe("GatewayClient", () => {
     expect(new Headers(seen[0]?.init.headers).get("content-type")).toBe("application/json");
   });
 
+  it("reads and changes the persona: name and preset, own words with what was seen (ADR 0081)", async () => {
+    const seen: Seen[] = [];
+    const persona = { name: "Jarvis", preset: "own", problem: null, presets: [], name_limit: 24 };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(persona), seen),
+    });
+    expect(await client.persona()).toEqual(persona);
+    await client.choosePersona({ name: "Jarvis" });
+    await client.savePersonaWords("Talk like a ship's cook.", "h1");
+    await client.openPersona();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/persona",
+      "PUT http://enzo/persona",
+      "PUT http://enzo/persona/words",
+      "POST http://enzo/persona/open",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ name: "Jarvis" }); // the preset stays
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({
+      text: "Talk like a ship's cook.",
+      seen: "h1",
+    });
+  });
+
+  it("reads, turns on, tests and turns off phone pings (ADR 0083)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ sent: true }), seen),
+    });
+    await client.phone();
+    await client.phoneOn();
+    await client.phoneOn("https://ntfy.example.com");
+    expect(await client.phoneTest()).toBe(true);
+    await client.phoneOff();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/phone",
+      "PUT http://enzo/phone",
+      "PUT http://enzo/phone",
+      "POST http://enzo/phone/test",
+      "DELETE http://enzo/phone",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({});
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ server: "https://ntfy.example.com" });
+  });
+
+  it("sets up, unlocks, locks, adds and deletes logins (ADR 0093)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ set_up: true, unlocked: true, logins: [] }), seen),
+    });
+    await client.logins();
+    await client.loginsSetup("a passphrase!");
+    await client.loginsUnlock("a passphrase!");
+    await client.loginAdd("https://example.com", "ada", "pw-secret");
+    await client.loginsLock();
+    await client.loginAdd("https://figma.com", "ada@gmail.com", "", "google");
+    await client.loginDelete("a/b");
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/logins",
+      "POST http://enzo/logins/setup",
+      "POST http://enzo/logins/unlock",
+      "POST http://enzo/logins",
+      "POST http://enzo/logins/lock",
+      "POST http://enzo/logins",
+      "DELETE http://enzo/logins/a%2Fb",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ passphrase: "a passphrase!" });
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({
+      site: "https://example.com",
+      username: "ada",
+      password: "pw-secret",
+    });
+    // Another way to sign in sends its method and no password at all (gap 11).
+    expect(JSON.parse(String(seen[5]?.init.body))).toEqual({
+      site: "https://figma.com",
+      username: "ada@gmail.com",
+      method: "google",
+    });
+  });
+
+  it("reads and sets quiet hours, quiet days and Feed-only kinds (ADR 0071, 0095)", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ start: null }), seen),
+    });
+    await client.quiet();
+    await client.setQuiet("22:00", "07:30");
+    await client.setQuietDays(["sat", "sun"]);
+    await client.setQuietFeedOnly(["watch"]);
+    await client.quietOff();
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "PUT http://enzo/quiet",
+      "DELETE http://enzo/quiet",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ start: "22:00", end: "07:30" });
+    expect(JSON.parse(String(seen[2]?.init.body))).toEqual({ days: ["sat", "sun"] });
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({ feed_only: ["watch"] });
+  });
+
+  it("reads and switches draft replies (ADR 0082)", async () => {
+    const seen: Seen[] = [];
+    const state = { on: true, words: "Draft replies are on." };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(state), seen),
+    });
+    expect(await client.draftReplies()).toEqual(state);
+    expect(await client.setDraftReplies(true)).toEqual(state);
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/brief/drafts",
+      "PUT http://enzo/brief/drafts",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
+  });
+
+  it("reads and switches keeping sensitive topics out of memory (ADR 0089)", async () => {
+    const seen: Seen[] = [];
+    const state = { on: true, words: "Enzo keeps sensitive topics out of memory." };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(state), seen),
+    });
+    expect(await client.sensitiveTopics()).toEqual(state);
+    expect(await client.setSensitiveTopics(true)).toEqual(state);
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/memory/sensitive",
+      "PUT http://enzo/memory/sensitive",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ on: true });
+  });
+
+  it("turns a memory quiet or loud with a PUT (ADR 0094)", async () => {
+    const seen: Seen[] = [];
+    const memory = { id: 7, text: "Saw Dr. Lee about my knee.", quiet: true };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json(memory), seen),
+    });
+    expect(await client.setMemoryQuiet(7, true)).toEqual(memory);
+    expect(`${seen[0]?.init.method} ${seen[0]?.url}`).toBe("PUT http://enzo/memory/7/quiet");
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ quiet: true });
+  });
+
+  it("reads and keeps what the user is called as a memory", async () => {
+    const seen: Seen[] = [];
+    const memory = { id: 3, text: "Goes by Atie.", kind: "about", about: "name" };
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({ memory }), seen),
+    });
+    expect(await client.name()).toEqual(memory);
+    expect(await client.callMe("Atie")).toEqual(memory);
+    expect(seen.map((s) => `${s.init.method ?? "GET"} ${s.url}`)).toEqual([
+      "GET http://enzo/memory/name",
+      "PUT http://enzo/memory/name",
+    ]);
+    expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ name: "Atie" });
+  });
+
   it("checks, adds, re-checks and removes a connector, its key only in the body", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
@@ -163,13 +389,16 @@ describe("GatewayClient", () => {
     await client.checkConnector(spec, "k-123");
     await client.addConnector(spec, null, ["search_notes"]);
     await client.recheckConnector("my-notes");
+    await client.setConnectorTool("my-notes", "add_note", false);
     await client.removeConnector("my-notes");
     expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "POST http://enzo/connectors/check",
       "POST http://enzo/connectors",
       "POST http://enzo/connectors/my-notes/check",
+      "PUT http://enzo/connectors/my-notes/tools/add_note",
       "DELETE http://enzo/connectors/my-notes",
     ]);
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({ on: false });
     expect(JSON.parse(String(seen[0]?.init.body))).toEqual({ ...spec, key: "k-123" });
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({
       ...spec,
@@ -177,6 +406,24 @@ describe("GatewayClient", () => {
       reads: ["search_notes"],
     });
     expect(seen.some((s) => s.url.includes("k-123"))).toBe(false); // never in an address
+  });
+
+  it("signs in to a connector by an attempt: start, poll, and again for a saved one", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch(() => Response.json({}), seen),
+    });
+    const spec = { name: "my-notes", url: "https://notes.example/mcp", sign_in: true };
+    await client.startConnectorSignIn(spec);
+    await client.connectorSignIn("a/b");
+    await client.signInAgainConnector("my-notes");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/connectors/sign-in",
+      "GET http://enzo/connectors/sign-in/a%2Fb",
+      "POST http://enzo/connectors/my-notes/sign-in",
+    ]);
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual(spec);
   });
 
   it("deletes a playbook only as the app showed it, when it says what it showed", async () => {
@@ -307,6 +554,8 @@ describe("GatewayClient", () => {
     await client.keepConversation("c 1");
     await client.searchConversations("bike & lock", 5);
     await client.findFiles("plan & co");
+    await client.trashedConversations(5);
+    await client.restoreConversation("c 1");
     expect(seen.map((x) => `${x.init.method} ${x.url} ${x.init.body ?? ""}`)).toEqual([
       "GET http://enzo/conversations?limit=5 ",
       'PATCH http://enzo/conversations/c%201 {"title":"Weekly plan"}',
@@ -317,6 +566,8 @@ describe("GatewayClient", () => {
       "PUT http://enzo/conversations/c%201/keep ",
       "GET http://enzo/conversations/search?q=bike+%26+lock&limit=5 ",
       "GET http://enzo/files?q=plan+%26+co ",
+      "GET http://enzo/conversations/trash?limit=5 ",
+      "POST http://enzo/conversations/c%201/restore ",
     ]);
   });
 
@@ -531,6 +782,49 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ access: "read" });
   });
 
+  it("starts, polls and cancels GitHub browser sign-in without bodies", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url) => {
+        if (url.endsWith("/sign-in")) {
+          return Response.json({
+            login_id: "gh/1",
+            verification_url: "https://github.com/login/device",
+            user_code: "ABCD-1234",
+            interval: 5,
+            expires_in: 900,
+          });
+        }
+        return Response.json({ status: "connected", message: "Connected GitHub as octocat." });
+      }, seen),
+    });
+    const started = await client.startGitHubSignIn();
+    expect(started).toEqual({
+      login_id: "gh/1",
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 5,
+      expires_in: 900,
+    });
+    await expect(client.gitHubSignIn("gh/1")).resolves.toEqual({
+      status: "connected",
+      message: "Connected GitHub as octocat.",
+    });
+    await expect(client.cancelGitHubSignIn("gh/1")).resolves.toEqual({
+      status: "connected",
+      message: "Connected GitHub as octocat.",
+    });
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/connections/github/sign-in",
+      "POST http://enzo/connections/github/sign-in/gh%2F1",
+      "DELETE http://enzo/connections/github/sign-in/gh%2F1",
+    ]);
+    expect(seen[0]?.init.body).toBeUndefined();
+    expect(seen[1]?.init.body).toBeUndefined();
+    expect(seen[2]?.init.body).toBeUndefined();
+  });
+
   it("reports a rejected key with the server's reason and never the key", async () => {
     const client = new GatewayClient({
       baseUrl: "http://enzo",
@@ -579,6 +873,24 @@ describe("goals (spec §6.4)", () => {
       "GET http://enzo/goals?which=open",
       "GET http://enzo/goals?which=closed",
     ]);
+  });
+});
+
+describe("images kept earlier (ADR 0033)", () => {
+  it("reads one back by its id, with the token, so an old chat can show it", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      token: "t0k",
+      fetch: fakeFetch(() => new Response("PNG"), seen),
+    });
+    expect(await (await client.image("img_ab/c")).text()).toBe("PNG");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/images/img_ab%2Fc",
+    ]);
+    expect((seen[0]?.init.headers as Record<string, string> | undefined)?.authorization).toBe(
+      "Bearer t0k",
+    );
   });
 });
 
@@ -683,6 +995,74 @@ describe("workflows (spec §9.6)", () => {
     expect(JSON.parse(String(seen[2]?.init.body))).toEqual({
       inputs: { pages: ["a"] },
       conversation_id: "c1",
+    });
+  });
+});
+
+describe("signed-in browsers (gap 13)", () => {
+  it("lists them, ends one, and ends all but this one", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url, init) => {
+        if (init.method === "DELETE" && url.includes("keep_this"))
+          return Response.json({ ended: 2 });
+        if (init.method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json([{ id: "a1", browser: "Chrome", os: "macOS", this_browser: true }]);
+      }, seen),
+    });
+    expect((await client.webSessions()).map((s) => s.browser)).toEqual(["Chrome"]);
+    await client.endWebSession("b/2");
+    expect(await client.endOtherWebSessions()).toBe(2);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "GET http://enzo/auth/web-sessions",
+      "DELETE http://enzo/auth/web-sessions/b%2F2",
+      "DELETE http://enzo/auth/web-sessions?keep_this=true",
+    ]);
+  });
+});
+
+describe("taking control of the browser (ADR 0111)", () => {
+  it("takes control, reads a frame, sends input with the control id, and hands back", async () => {
+    const seen: Seen[] = [];
+    let handedBack = false;
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url, init) => {
+        if (init.method === "POST" && url.endsWith("/control"))
+          return Response.json({ control: "k1", site: "shop.test", idle_s: 300, max_s: 1200 });
+        if (url.includes("/frame")) return new Response(new Blob(["png"]), { status: 200 });
+        if (url.endsWith("/input")) return new Response(null, { status: 204 });
+        if (init.method === "DELETE") {
+          const first = !handedBack;
+          handedBack = true;
+          return first
+            ? new Response(null, { status: 204 })
+            : Response.json({ detail: "nobody has control" }, { status: 404 });
+        }
+        return Response.json({ active: false, idle_s: 300, max_s: 1200 });
+      }, seen),
+    });
+    const held = await client.takeBrowserControl("c/1");
+    expect(held).toMatchObject({ control: "k1", site: "shop.test" });
+    expect((await client.browserControlState("c/1")).active).toBe(false);
+    expect(await (await client.browserControlFrame("c/1", "k1")).text()).toBe("png");
+    await client.browserControlInput("c/1", "k1", { kind: "click", x: 10, y: 20 });
+    expect(await client.handBackBrowser("c/1")).toBe(true);
+    expect(await client.handBackBrowser("c/1")).toBe(false);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST http://enzo/conversations/c%2F1/browser/control",
+      "GET http://enzo/conversations/c%2F1/browser/control",
+      "GET http://enzo/conversations/c%2F1/browser/control/frame?control=k1",
+      "POST http://enzo/conversations/c%2F1/browser/control/input",
+      "DELETE http://enzo/conversations/c%2F1/browser/control",
+      "DELETE http://enzo/conversations/c%2F1/browser/control",
+    ]);
+    expect(JSON.parse(String(seen[3]?.init.body))).toEqual({
+      kind: "click",
+      x: 10,
+      y: 20,
+      control: "k1",
     });
   });
 });

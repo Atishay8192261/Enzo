@@ -256,6 +256,33 @@ describe("the daily brief (ADR 0053)", () => {
     expect(brief).toHaveBeenCalledWith(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
+  it("/brief drafts shows draft replies, and on or off switches them (ADR 0082)", async () => {
+    const draftReplies = mock(async () => ({
+      on: false,
+      words: "Draft replies are off.",
+    }));
+    const setDraftReplies = mock(async (on: boolean) => ({
+      on,
+      words: on
+        ? "Draft replies are on: up to 3 each morning after your brief, never sent."
+        : "Draft replies turned off.",
+    }));
+    await using s = await screen(fakeClient({ draftReplies, setDraftReplies }), { height: 40 });
+    await enter(s, "/brief drafts");
+    await until(s, "Draft replies are off.");
+    await enter(s, "/brief drafts on");
+    await until(s, "up to 3 each morning after your brief, never sent");
+    expect(setDraftReplies).toHaveBeenCalledWith(true);
+    await enter(s, "/brief drafts off");
+    await until(s, "Draft replies turned off.");
+    expect(setDraftReplies).toHaveBeenLastCalledWith(false);
+    await enter(s, "/brief drafts maybe");
+    await until(s, "Usage: /brief, /brief drafts, or /brief drafts on|off");
+    await enter(s, "/brief tomorrow");
+    await until(s, /Usage: \/brief, \/brief drafts[\s\S]*Usage: \/brief, \/brief drafts/);
+    expect(setDraftReplies).toHaveBeenCalledTimes(2);
+  });
+
   it("arrives whole in the chat on screen", async () => {
     const events = arriving({
       kind: "brief",
@@ -272,16 +299,6 @@ describe("the daily brief (ADR 0053)", () => {
     const frame = await until(s, "09:00–09:30 Standup");
     expect(frame).toContain("🌅 Daily brief");
     expect(frame).toContain("Calendar today");
-  });
-
-  it("turns draft replies off without stopping the daily brief", async () => {
-    const disableBriefDrafts = mock(async () => {});
-    const cancelScheduled = mock(async () => {});
-    await using s = await screen(fakeClient({ disableBriefDrafts, cancelScheduled }));
-    await enter(s, "/brief drafts off");
-    await until(s, "Gmail drafts are off.");
-    expect(disableBriefDrafts).toHaveBeenCalledTimes(1);
-    expect(cancelScheduled).not.toHaveBeenCalled();
   });
 
   it("/scheduled lists it apart, and /cancel can stop it", async () => {

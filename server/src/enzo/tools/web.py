@@ -11,12 +11,15 @@ Both return outside content, fenced as untrusted data (§12.4).
 """
 
 import asyncio
+import contextlib
+import functools
 import ipaddress
 import re
 import socket
 import urllib.request
 import warnings
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import unquote_plus, urljoin, urlsplit
@@ -25,6 +28,8 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 from urllib3.exceptions import DependencyWarning
 
+from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
+from enzo.tools.pinned import REFUSED, allow_private
 from enzo.tools.registry import Outgoing, Tool, plain_words, tool
 
 with warnings.catch_warnings():
@@ -32,6 +37,19 @@ with warnings.catch_warnings():
     # PySocks is absent. Enzo only parses HTML with trafilatura (it never fetches through it).
     warnings.filterwarnings("ignore", "SOCKS support in urllib3", DependencyWarning)
     import trafilatura
+
+#: HTML is parsed here, never on the event loop: a big page takes seconds of CPU, and the whole
+#: gateway (every chat, approval and stream) would wait for it (security review M15). Two at a
+#: time, so pages read at once cannot take every worker thread.
+PARSER = ThreadPoolExecutor(max_workers=2, thread_name_prefix="enzo-parse")
+
+
+async def parsed[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """``work(*args)`` on the parser threads, so the event loop keeps answering meanwhile."""
+    return await asyncio.get_running_loop().run_in_executor(
+        PARSER, functools.partial(work, *args, **kwargs)
+    )
+
 
 TAVILY_SEARCH = "https://api.tavily.com/search"
 USER_AGENT = "Enzo/0.1 (personal AI agent; reads pages on its user's request)"
@@ -142,6 +160,7 @@ def web_tools(*, tavily_key: KeyLookup, http: httpx2.AsyncClient) -> list[Tool[A
         # The address goes to the site: one that carries a private detail asks first.
         summary=lambda p: f"Open {plain_words(p.url, 200)} to read it",
         outbound=lambda p: [Outgoing(address_words(p.url), "address")],
+        address=lambda p: p.url,
     )
     async def read_page(params: ReadParams) -> Page:
         return await fetch_page(params, http=http)
@@ -230,7 +249,7 @@ async def search(
 
 async def fetch_page(params: ReadParams, *, http: httpx2.AsyncClient) -> Page:
     got = await fetch_body(params.url, http=http)
-    return _to_page(got.url, got.kind, got.body, params.max_chars)
+    return await parsed(_to_page, got.url, got.kind, got.body, params.max_chars)
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,11 +272,19 @@ async def fetch_body(
     url = start
     for _ in range(MAX_REDIRECTS + 1):
         if private_ok is None or not private_ok(url):
-            await check_public(url)  # every hop: a redirect must not lead inside the network
+            # Every hop: a redirect must not lead inside the network. The client made by
+            # ``public_client`` checks again at connect time, so a name cannot change its answer.
+            await check_public(url)
         request = http.build_request("GET", url, headers={"User-Agent": USER_AGENT})
+        allowed = private_ok is not None and private_ok(url)
+        host = urlsplit(url).hostname or ""
         try:
-            response = await http.send(request, stream=True)
+            with allow_private(host) if allowed else contextlib.nullcontext():
+                response = await http.send(request, stream=True)
         except httpx2.HTTPError as exc:
+            if REFUSED in str(exc):  # the name changed its answer after the check (M2)
+                msg = f"{host} {REFUSED} when Enzo connected; Enzo does not read those"
+                raise WebToolError(msg) from exc
             reason = type(exc).__name__
             msg = f"could not fetch {url} ({reason}); this fetch failed, the site may be fine"
             raise WebToolError(msg) from exc
@@ -290,6 +317,8 @@ async def check_public(url: str) -> None:
     machine can resolve are checked; ADR 0011 records that limit.
     """
     parts = urlsplit(url)
+    if is_face_search_site(url):  # a hard boundary (ADR 0105)
+        raise WebToolError(FACE_REFUSAL)
     if parts.scheme not in ("http", "https"):
         msg = f"only http and https pages can be read, not {parts.scheme or 'this address'}"
         raise WebToolError(msg)
@@ -338,6 +367,12 @@ async def _resolve(
     except socket.gaierror:
         return None
     return {ipaddress.ip_address(info[4][0]) for info in infos}
+
+
+def proxied(host: str) -> bool:
+    """Whether requests to this host go through a proxy set in the environment (which then
+    looks the name up, not this computer)."""
+    return _proxied(host)
 
 
 def _proxied(host: str) -> bool:

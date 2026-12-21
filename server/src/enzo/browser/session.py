@@ -20,21 +20,26 @@ import os
 import re
 import secrets
 import sys
+import urllib.parse
+import urllib.request
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import psutil
 from playwright.async_api import (
+    APIResponse,
     BrowserContext,
     Dialog,
     Download,
     FileChooser,
+    Frame,
     Page,
     Playwright,
+    ProxySettings,
     Request,
     Route,
     WebSocketRoute,
@@ -44,6 +49,21 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import BaseModel
 
+from enzo.browser.control import (
+    FRAME_GAP_S,
+    KEYS,
+    Back,
+    Click,
+    Clock,
+    Control,
+    ControlError,
+    Input,
+    Key,
+    Scroll,
+    TooSoonError,
+    TypeText,
+    span_words,
+)
 from enzo.browser.rules import (
     ELEMENT_JS,
     FIELD_JS,
@@ -60,7 +80,7 @@ from enzo.context import BrowserInUse, notify
 from enzo.paths import private_dir
 from enzo.schedule.notify import Notify, silent
 from enzo.tools.registry import ToolStoppedError, plain_words
-from enzo.tools.web import private_addresses
+from enzo.tools.web import private_addresses, proxied
 
 log = logging.getLogger("enzo.browser")
 
@@ -70,6 +90,8 @@ IDLE_CLOSE_S = 600.0
 WAITING = "Enzo is waiting for your OK"
 ACTION_TIMEOUT_MS = 15_000
 NAVIGATION_TIMEOUT_MS = 30_000
+#: Redirects one visit may follow (browsers stop at 20; real sites need a handful).
+MAX_HOPS = 10
 #: After a step, wait this long at most for the page to finish loading what it started.
 SETTLE_MS = 2_000
 #: A ref that does not exist fails this fast, instead of after the action timeout.
@@ -191,6 +213,20 @@ class Session:
     #: Pins are hashed with this, so a pin never shows what a form holds.
     salt: bytes = field(default_factory=lambda: secrets.token_bytes(16))
     _private: dict[str, bool] = field(default_factory=dict)
+    #: Redirects the guard checked and left for ``settle`` to visit, per frame: (address, hops
+    #: so far). Cleared when a new step starts, so a step never follows an older step's hop.
+    _next_hops: "dict[Frame, tuple[str, int]]" = field(default_factory=dict)
+    #: Redirects followed in a row, per frame (a frame's normal answer resets only its own).
+    _hops: "dict[Frame, int]" = field(default_factory=dict)
+    #: Page visits whose answer the guard is still fetching: ``settle`` waits for them, so a
+    #: click's redirect is followed in that step, not missed or left for the next one.
+    _fetching: int = 0
+    _fetched: asyncio.Event = field(default_factory=asyncio.Event)
+    #: The user's control of this browser, while they have it (ADR 0111).
+    control: Control | None = None
+    #: What the brain was told the last time the user handed control back.
+    handed_back: str | None = None
+    clock: Clock = field(default_factory=Clock)
 
     @property
     def site(self) -> str:
@@ -204,6 +240,101 @@ class Session:
     def note(self, text: str) -> None:
         if text not in self.notes:
             self.notes.append(text)
+
+    # -- the user's own control (ADR 0111) ----------------------------------------------------
+
+    def controller(self) -> Control | None:
+        """The user's control now, ended first if it timed out."""
+        held = self.control
+        if held is not None and held.expired(self.clock.now()):
+            self.end_control("it timed out")
+            return None
+        return held
+
+    def take_control(self) -> Control:
+        self.require_open()
+        if self.controller() is not None:
+            msg = "you already have control of this browser in another window: hand it back first"
+            raise ControlError(msg)
+        now = self.clock.now()
+        self.control = Control(started=now, started_at=self.clock.wall(), last_input=now)
+        log.info("browser.control_taken")
+        return self.control
+
+    def end_control(self, why: str) -> bool:
+        """Control ends: the brain is told only when it was held, never what was seen or typed."""
+        held, self.control = self.control, None
+        if held is None:
+            return False
+        self.handed_back = span_words(held.started_at, self.clock.wall(), why)
+        self.note(self.handed_back)
+        log.info("browser.control_ended", extra={"why": why})
+        return True
+
+    def held_by(self, control_id: str) -> Control:
+        held = self.controller()
+        if held is None or not secrets.compare_digest(held.id.encode(), control_id.encode()):
+            msg = "you do not have control of this browser now: take control again"
+            raise ControlError(msg)
+        return held
+
+    def refuse_if_controlled(self) -> None:
+        """Enzo's own steps wait while the user has control."""
+        if self.controller() is not None:
+            msg = (
+                "the user has control of the browser right now; wait until they hand it back, "
+                "then look at the page again"
+            )
+            raise BrowserToolError(msg)
+
+    async def frame(self, control_id: str) -> bytes:
+        """The page as the user in control sees it: the preview's picture, secret fields blacked
+        out, approved sites only (ADR 0099), at most every ``FRAME_GAP_S``."""
+        held = self.held_by(control_id)
+        now = self.clock.now()
+        if now - held.last_frame < FRAME_GAP_S:
+            msg = "too fast: ask for the next picture in a moment"
+            raise TooSoonError(msg)
+        held.last_frame = now
+        # CSS pixels, so a point on the picture is the same point for ``page.mouse`` on a
+        # high-density screen too.
+        return await self.screenshot(announce=False, scale="css")
+
+    async def user_input(self, event: Input) -> None:
+        """One click, key, piece of text or scroll from the user, on an approved page only."""
+        held = self.held_by(event.control)
+        if not isinstance(event, Back) and not self.on_allowed_page():
+            msg = f"the page is on {self.site}, which is not an approved site: go back first"
+            raise ControlError(msg)
+        page = self.page
+        try:
+            match event:
+                case Click(x=x, y=y, count=count):
+                    await self._inside(x, y)
+                    await page.mouse.click(x, y, click_count=count)
+                case TypeText(text=text):
+                    await page.keyboard.type(text)
+                case Key(key=key):
+                    if key not in KEYS:
+                        msg = f"{plain_words(key, 20)} is not a key you can press here"
+                        raise ControlError(msg)
+                    await page.keyboard.press(key)
+                case Scroll(x=x, y=y, dx=dx, dy=dy):
+                    await self._inside(x, y)
+                    await page.mouse.move(x, y)
+                    await page.mouse.wheel(dx, dy)
+                case Back():
+                    await page.go_back(timeout=NAVIGATION_TIMEOUT_MS)
+        except PlaywrightError as exc:
+            msg = "that did not reach the page; look at it and try again"
+            raise ControlError(msg) from exc
+        held.last_input = self.clock.now()
+
+    async def _inside(self, x: float, y: float) -> None:
+        width, height = await self.page.evaluate("[innerWidth, innerHeight]")
+        if x >= width or y >= height:
+            msg = "that point is outside the page"
+            raise ControlError(msg)
 
     # -- what the page is and what a step would do ------------------------------------------
 
@@ -261,6 +392,7 @@ class Session:
 
     async def goto(self, url: str) -> None:
         self.require_open()
+        self._next_hops.clear()
         try:
             await self.page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
         except PlaywrightError as exc:
@@ -274,6 +406,7 @@ class Session:
     async def act(self, step: Callable[[], Awaitable[None]], what: str) -> None:
         """Run one step on the page, then wait for what it started to load."""
         self.require_open()
+        self._next_hops.clear()
         try:
             await step()
         except PlaywrightError as exc:
@@ -281,10 +414,18 @@ class Session:
         await self.settle()
 
     async def settle(self) -> None:
-        with contextlib.suppress(PlaywrightError):
-            await self.page.wait_for_load_state("domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
-        with contextlib.suppress(PlaywrightError):
-            await self.page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
+        for _ in range(MAX_HOPS):
+            await self._follow_hops()
+            with contextlib.suppress(PlaywrightError):
+                await self.page.wait_for_load_state(
+                    "domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS
+                )
+            with contextlib.suppress(PlaywrightError):
+                await self.page.wait_for_load_state("networkidle", timeout=SETTLE_MS)
+            # A redirect that reached the guard only while the page was settling (a slow
+            # answer to a click) is followed in this step too.
+            if not (self._next_hops or self._fetching):
+                break
         if self.page.url.startswith("chrome-error://"):
             # A blocked visit (or one that failed) leaves Chrome's error page: go back to the
             # page before it, so the next step starts from a real page.
@@ -319,14 +460,18 @@ class Session:
             notes.append("The page is long and was cut: read more with a larger max_chars.")
         return PageView(site=self.site, url=url, title=title, page=text, truncated=cut, notes=notes)
 
-    async def screenshot(self) -> bytes:
+    async def screenshot(
+        self, *, announce: bool = True, scale: Literal["css", "device"] = "device"
+    ) -> bytes:
         """The visible part of the page as PNG, with password, card and one-time-code fields
-        blacked out (§12.5). Only on an approved site, like ``view``."""
+        blacked out (§12.5). Only on an approved site, like ``view``. ``announce=False`` is the
+        user's own preview (ADR 0099): no "Enzo is using the browser" notice."""
         self.require_open()
         if not self.on_allowed_page():
             msg = f"the page is on {self.site}, which is not an approved site; open one first"
             raise BrowserToolError(msg)
-        notify(BrowserInUse(self.site))
+        if announce:
+            notify(BrowserInUse(self.site))
         fields = self.page.locator("input, textarea")
         try:
             found = await fields.evaluate_all(
@@ -338,7 +483,11 @@ class Session:
                 if secret_kind(Field.model_validate(data)) is not None
             ]
             return await self.page.screenshot(
-                type="png", mask=secret, mask_color="#000000", timeout=ACTION_TIMEOUT_MS
+                type="png",
+                mask=secret,
+                mask_color="#000000",
+                scale=scale,
+                timeout=ACTION_TIMEOUT_MS,
             )
         except PlaywrightError as exc:
             raise self.failed(exc, "could not take a screenshot of the page") from exc
@@ -399,19 +548,112 @@ class Session:
             )
             await _abort(route)
             return
-        if not allowed(url, self.sites) and await self._is_private(url):
-            self.note(f"Blocked a request to {host_words(url)}, inside a private network.")
+        if not allowed(url, self.sites) and (why := await self._closed_to_pages(url)):
+            self.note(f"Blocked a request to {host_words(url)}: {why}.")
             await _abort(route)
+            return
+        if _navigation(request):
+            await self._follow_by_hand(route)
             return
         with contextlib.suppress(PlaywrightError):
             await route.continue_()
+
+    async def _follow_by_hand(self, route: Route) -> None:
+        """A page visit is fetched without following its redirects (security review M3): the
+        browser follows a redirect on its own, and its later hops never reach this guard (not even
+        when the redirect is handed to it from here). So each hop's target is checked here like a
+        visit of its own, and one that passes is left for ``settle`` to visit as a new navigation,
+        which comes through this guard again. Each address is asked for once."""
+        request = route.request
+        frame = request.frame
+        self._fetching += 1
+        self._fetched.clear()
+        try:
+            try:
+                response = await route.fetch(max_redirects=0)
+            except PlaywrightError as exc:
+                # The page could not be reached: say why, as Chrome would (review of #257).
+                self.note(f"{host_words(request.url)} could not be reached ({_net_error(exc)}).")
+                with contextlib.suppress(PlaywrightError):
+                    await route.abort(_abort_code(exc))
+                return
+            try:
+                await self._answer(route, frame, response)
+            finally:
+                with contextlib.suppress(PlaywrightError):
+                    await response.dispose()
+        finally:
+            self._fetching -= 1
+            if self._fetching == 0:
+                self._fetched.set()
+
+    async def _answer(self, route: Route, frame: Frame, response: APIResponse) -> None:
+        request = route.request
+        location = response.headers.get("location")
+        hops = self._hops.get(frame, 0)
+        if not (300 <= response.status < 400 and location):
+            self._hops.pop(frame, None)
+            with contextlib.suppress(PlaywrightError):
+                await route.fulfill(response=response)
+            return
+        target = urljoin(request.url, location)
+        why = await self._refused_hop(target, top=_top_navigation(request))
+        if why is None and response.status in (307, 308) and request.method not in ("GET", "HEAD"):
+            why = "it would send the form again, and Enzo follows only redirects to a page"
+        if why is None and hops >= MAX_HOPS:
+            why = f"the page redirected more than {MAX_HOPS} times"
+        if why is not None:
+            self._hops.pop(frame, None)
+            self.note(f"Blocked a redirect to {host_words(target)}: {why}.")
+            await _abort(route)
+            return
+        self._next_hops[frame] = (target, hops + 1)
+        with contextlib.suppress(PlaywrightError):
+            await route.abort("aborted")  # the visit goes on at the checked address
+
+    async def _follow_hops(self) -> None:
+        """Visit the redirects the guard checked (``_follow_by_hand``), the main window first.
+        Waits for visits still being fetched, so a redirect a step started is followed in it."""
+        while not self.closed:
+            await asyncio.sleep(0)  # let a visit the step just started reach the guard
+            if self._fetching:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._fetched.wait(), NAVIGATION_TIMEOUT_MS / 1000)
+            if not self._next_hops:
+                break
+            frame = next(
+                (f for f in self._next_hops if f.parent_frame is None), next(iter(self._next_hops))
+            )
+            url, hops = self._next_hops.pop(frame)
+            if frame.is_detached():
+                continue
+            self._hops[frame] = hops
+            with contextlib.suppress(PlaywrightError):
+                await frame.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        self._hops.clear()
+
+    async def _refused_hop(self, url: str, *, top: bool) -> str | None:
+        """Why a redirect may not lead here, or None: the same rules as a visit."""
+        if urlsplit(url).scheme not in ("http", "https"):
+            return "pages lead only to web addresses"
+        if await self._is_own_gateway(url):
+            return "pages never reach Enzo's own gateway"
+        if top and not allowed(url, self.sites):
+            return "it is not one of the sites approved for this task"
+        if not allowed(url, self.sites) and (why := await self._closed_to_pages(url)):
+            return why
+        return None
 
     async def guard_socket(self, socket: WebSocketRoute) -> None:
         """WebSockets get the same private-network guard as other requests."""
         url = _as_web(socket.url)
         blocked = self.closed or await self._is_own_gateway(url)
-        if not blocked and not allowed(url, self.sites) and await self._is_private(url):
-            self.note(f"Blocked a connection to {host_words(url)}, inside a private network.")
+        if (
+            not blocked
+            and not allowed(url, self.sites)
+            and (why := await self._closed_to_pages(url))
+        ):
+            self.note(f"Blocked a connection to {host_words(url)}: {why}.")
             blocked = True
         if blocked:
             with contextlib.suppress(PlaywrightError):
@@ -419,23 +661,42 @@ class Session:
             return
         socket.connect_to_server()
 
-    async def _is_private(self, url: str) -> bool:
+    async def _closed_to_pages(self, url: str) -> str | None:
+        """Why a page may not reach this address on its own, or None: it is inside the private
+        network, or its name could not be looked up here."""
+        found = await self._lookup(url)
+        if found == "private":
+            return "it is inside a private network"
+        if found == "unknown":
+            return "Enzo could not find its address"
+        return None
+
+    async def _lookup(self, url: str) -> Literal["public", "private", "unknown"]:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https", "ws", "wss"):
-            return False
+            return "public"
         host = parts.hostname or ""
         port = parts.port or (443 if parts.scheme in ("https", "wss") else 80)
         key = f"{host}:{port}"
-        if key not in self._private:
-            self._private[key] = bool(await private_addresses(host, port))
-        return self._private[key]
+        if key in self._private:
+            return "private" if self._private[key] else "public"
+        private = await private_addresses(host, port)
+        if private is None:
+            # A name this computer cannot look up is refused (M3): the browser may still find it
+            # (a VPN's names, .local), and then nothing here checked where it leads. Behind a
+            # proxy the proxy looks names up, as for read_page (ADR 0011). Not kept: one failed
+            # lookup (a timeout) must not close the site for the rest of the task.
+            return "public" if proxied(host) else "unknown"
+        self._private[key] = bool(private)
+        return "private" if private else "public"
 
     async def _is_own_gateway(self, url: str) -> bool:
         """Enzo's own gateway listens on this machine: no page may reach it, approved or not."""
         if self.own_port is None:
             return False
         parts = urlsplit(url)
-        return parts.port == self.own_port and await self._is_private(url)
+        # A name that could not be looked up counts too: it may still lead here.
+        return parts.port == self.own_port and await self._lookup(url) != "public"
 
     def watch(self, page: Page) -> None:
         """Handle what a page may throw at Enzo: dialogs, file pickers, downloads."""
@@ -504,11 +765,62 @@ def _as_web(url: str) -> str:
     return url
 
 
+def _navigation(request: Request) -> bool:
+    """A page or frame visit (the requests a redirect can turn into a visit elsewhere)."""
+    try:
+        return request.is_navigation_request()
+    except PlaywrightError:
+        return False
+
+
 def _top_navigation(request: Request) -> bool:
     try:
         return request.is_navigation_request() and request.frame.parent_frame is None
     except PlaywrightError:  # a request without a frame (a worker): not a page visit
         return False
+
+
+def proxy_settings() -> ProxySettings | None:
+    """The proxy in the environment (``HTTPS_PROXY``, ``HTTP_PROXY``, ``NO_PROXY``), for both
+    Chrome and the guard's fetches. None: no proxy (a system PAC file is not read)."""
+    proxies = urllib.request.getproxies()
+    server = proxies.get("https") or proxies.get("http")
+    if not server:
+        return None
+    parts = urlsplit(server if "://" in server else f"http://{server}")
+    if not parts.hostname:
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    settings: ProxySettings = {
+        "server": f"{parts.scheme}://{host}" + (f":{parts.port}" if parts.port else "")
+    }
+    if parts.username:
+        settings["username"] = urllib.parse.unquote(parts.username)
+        settings["password"] = urllib.parse.unquote(parts.password or "")
+    bypass = proxies.get("no")
+    if bypass:
+        settings["bypass"] = bypass
+    return settings
+
+
+def _net_error(exc: PlaywrightError) -> str:
+    """The first line of a failed fetch, in a few words."""
+    return plain_words(str(exc).strip().split("\n", 1)[0], 120)
+
+
+#: How a failed fetch is passed on to the page, so Chrome shows (and ``goto`` reports) why.
+_NET_CODES = (
+    (("ENOTFOUND", "EAI_AGAIN", "getaddrinfo"), "namenotresolved"),
+    (("ECONNREFUSED",), "connectionrefused"),
+    (("ECONNRESET",), "connectionreset"),
+    (("ETIMEDOUT", "Timeout", "timed out"), "timedout"),
+    (("EHOSTUNREACH", "ENETUNREACH"), "addressunreachable"),
+)
+
+
+def _abort_code(exc: PlaywrightError) -> str:
+    text = str(exc)
+    return next((code for words, code in _NET_CODES if any(w in text for w in words)), "failed")
 
 
 async def _abort(route: Route) -> None:
@@ -564,11 +876,42 @@ class Browsers:
         if session is None:
             msg = "no browser task is running in this chat; start one first"
             raise BrowserToolError(msg)
+        session.refuse_if_controlled()
         self._cancel_idle(session.conversation)
         return session
 
+    def peek(self, conversation: uuid.UUID) -> Session | None:
+        """The chat's task if any, leaving its idle timer alone (the user's preview, ADR 0099)."""
+        return self._sessions.get(conversation)
+
     def active(self, conversation: uuid.UUID) -> bool:
         return conversation in self._sessions
+
+    def take_control(self, conversation: uuid.UUID) -> Control:
+        """The user takes control (ADR 0111). The task stays open while they use it."""
+        session = self._controlled(conversation)
+        held = session.take_control()
+        self._close_later(conversation)
+        return held
+
+    def used(self, conversation: uuid.UUID) -> None:
+        """The user clicked or typed: the task stays open for another idle period."""
+        if conversation in self._sessions:
+            self._close_later(conversation)
+
+    def hand_back(self, conversation: uuid.UUID) -> bool:
+        session = self._controlled(conversation)
+        ended = session.end_control("they handed it back")
+        if ended:
+            self._close_later(conversation)
+        return ended
+
+    def _controlled(self, conversation: uuid.UUID) -> Session:
+        session = self._sessions.get(conversation)
+        if session is None:
+            msg = "no browser task is running in this chat"
+            raise ControlError(msg)
+        return session
 
     async def start(
         self, conversation: uuid.UUID, task: str, sites: list[str], url: str
@@ -612,6 +955,9 @@ class Browsers:
                 # Service workers would answer requests the guard never sees.
                 service_workers="block",
                 no_viewport=not self.headless,
+                # Page visits are fetched by the guard (``_follow_by_hand``), outside Chrome's own
+                # network stack: they need the proxy named here to use the user's proxy at all.
+                proxy=proxy_settings(),
                 timeout=NAVIGATION_TIMEOUT_MS,
             )
         except PlaywrightError as exc:
@@ -672,8 +1018,11 @@ class Browsers:
         """A turn ended: its browser task ends too, unless it waits for the user's yes."""
         if conversation not in self._sessions:
             return
-        if stop == "approval_pending":
+        # The user waits for a yes, or has control: the page stays for them (ADR 0111).
+        if stop == "approval_pending" or self._sessions[conversation].controller() is not None:
             self._close_later(conversation)
+            if stop != "approval_pending":
+                return
             # The user follows Enzo in the browser window, not in the chat (#87).
             site = self._sessions[conversation].site
             await self.notify_user(WAITING, f"{site} · approve or decline in Enzo")

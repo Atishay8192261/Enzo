@@ -239,3 +239,15 @@ def test_access_logs_never_keep_the_sign_in_code() -> None:
     )
     RedactAuthQuery().filter(other)
     assert "/brains?x=1" in other.getMessage()
+    # The web app's path: the uvicorn log sees it before /api is stripped.
+    web = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:5", "GET", "/api/auth/web?code=c0de", "1.1", 303),
+        None,
+    )
+    RedactAuthQuery().filter(web)
+    assert "c0de" not in web.getMessage()

@@ -6,6 +6,7 @@ never finds it again (not listed, never indexed), and deletes it days after its 
 """
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
@@ -18,19 +19,27 @@ from sqlalchemy import func, insert, select, update
 from enzo.agent.service import ConversationNotFoundError, Origin
 from enzo.agent.temporary import TEMPORARY_DAYS, TEMPORARY_NOTE, TemporaryChats
 from enzo.brain import Message, ToolChoice, ToolSpec
-from enzo.brain.models import StreamEvent
+from enzo.brain.models import ImagePart, StreamEvent, TextPart, ToolCall, ToolResult
 from enzo.context import conversation_var
+from enzo.images.store import ImageStore, StoredImage, named_in
 from enzo.library.hook import KeepDelivered
 from enzo.memory import Memory
 from enzo.memory.tools import memory_tools
 from enzo.semantic import SemanticIndex
 from enzo.store.repository import Store
-from enzo.store.schema import BrainCallRow, Conversation, MessageRow
+from enzo.store.schema import (
+    BrainCallRow,
+    CompactionRow,
+    Conversation,
+    MediaGenerationRow,
+    MessageRow,
+)
 from enzo.tools import ToolRegistry
 from enzo.tools.stored import OutputStore
 from tests.agent import tools as t
 from tests.gateway.test_api import client, new_conversation
 from tests.gateway.test_fork import Recording, call, said, service
+from tests.images.pictures import screenshot
 from tests.semantic.embedders import ConceptEmbedder
 
 
@@ -345,3 +354,110 @@ async def test_a_failed_refresh_never_leaves_the_chat_busy(
     with pytest.raises(OSError, match="went away"):
         await svc.send(chat, "hello?")
     assert not svc.busy(chat)
+
+
+async def _aged(store: Store, chat: uuid.UUID, at: datetime) -> None:
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            update(MessageRow).where(MessageRow.conversation_id == chat).values(created_at=at)
+        )
+        await conn.execute(
+            update(Conversation).where(Conversation.id == chat).values(created_at=at, active_at=at)
+        )
+
+
+def _showing(*kept: StoredImage) -> Message:
+    return Message(role="user", parts=(TextPart(text="look"), *(k.part() for k in kept)))
+
+
+async def test_its_images_go_with_it_unless_another_chat_holds_them(
+    store: Store, tmp_path: Path
+) -> None:
+    """ADR 0065: an image only an expired temporary chat held is deleted with it, with every
+    brain's copy; one another chat names (its messages, its summary, a picture Enzo made) stays,
+    and so does one attached again a moment ago (it may be about to be sent)."""
+    now = datetime.now(UTC)
+    images = ImageStore(tmp_path)
+    only, shared, recent_too, summed, made, again = (
+        images.keep(screenshot(40 + n, 30), source="pasted") for n in range(6)
+    )
+    week_ago = (now - timedelta(days=TEMPORARY_DAYS + 1)).timestamp()
+    for name in os.listdir(tmp_path):
+        os.utime(tmp_path / name, (week_ago, week_ago))
+    copy = tmp_path / f"{only.id}-20x15.png"
+    copy.write_bytes(b"a brain's copy")
+    old, recent, ordinary = (
+        await store.create_conversation(temporary=True),
+        await store.create_conversation(temporary=True),
+        await store.create_conversation(),
+    )
+    await store.save_turn(old, messages=[_showing(only, shared, recent_too, summed, made, again)])
+    await store.save_turn(recent, messages=[_showing(recent_too)])
+    await store.save_turn(ordinary, messages=[_showing(shared)])
+    await _aged(store, old, now - timedelta(days=TEMPORARY_DAYS + 1))
+    await _aged(store, recent, now - timedelta(days=1))
+    await _aged(store, ordinary, now - timedelta(days=400))
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            insert(CompactionRow).values(
+                conversation_id=ordinary,
+                turns=1,
+                made_turn=1,
+                made_offset=0,
+                summary={"images": [{"id": summed.id, "what": "a chart"}]},
+                brain="b",
+                tokens_before=1,
+                tokens_after=1,
+            )
+        )
+        await conn.execute(
+            insert(MediaGenerationRow).values(
+                kind="image",
+                maker="m",
+                provider="p",
+                model="m",
+                prompt="a cat",
+                started_at=now,
+                latency_ms=1,
+                outcome="made",
+                image_id=made.id,
+            )
+        )
+    images.keep(screenshot(45, 30), source="file")  # ``again``, attached anew just now
+    await TemporaryChats(store, None, images=images).tick(now)
+    assert await store.conversation(old) is None
+    assert images.get(only.id) is None
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(only.id)]  # and the brain's copy
+    for stays in (shared, recent_too, summed, made, again):
+        assert images.get(stays.id) is not None, stays
+        assert (tmp_path / f"{stays.id}.png").exists()
+
+
+async def test_no_image_store_deletes_only_the_chat(store: Store, tmp_path: Path) -> None:
+    images = ImageStore(tmp_path)
+    kept = images.keep(screenshot(40, 30), source="pasted")
+    chat = await store.create_conversation(temporary=True)
+    await store.save_turn(chat, messages=[_showing(kept)])
+    now = datetime.now(UTC)
+    await _aged(store, chat, now - timedelta(days=TEMPORARY_DAYS + 1))
+    await TemporaryChats(store, None).tick(now)
+    assert await store.conversation(chat) is None
+    assert images.get(kept.id) is not None
+
+
+def test_the_images_a_message_names_are_found_in_tool_results_too() -> None:
+    a, b = (f"img_{n:016x}" for n in (1, 2))
+    shown = ImagePart(id=a, media_type="image/png", width=1, height=1)
+    result = ToolResult(
+        call_id="c",
+        name="screenshot",
+        content="done",
+        images=(ImagePart(id=b, media_type="image/png", width=1, height=1),),
+    )
+    asked = Message.assistant(
+        tool_calls=(ToolCall(id="c", name="screenshot", arguments_json="{}"),)
+    )
+    assert named_in(Message(role="user", parts=(shown,)).model_dump(mode="json")) == {a}
+    assert named_in(Message(role="tool", parts=(result,)).model_dump(mode="json")) == {b}
+    assert named_in(asked.model_dump(mode="json")) == set()
+    assert named_in({"type": "image", "id": "not-an-id"}) == set()

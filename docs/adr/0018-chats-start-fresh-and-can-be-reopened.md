@@ -35,10 +35,19 @@
    - `DELETE /conversations/{id}` sets `archived_at`: the chat leaves the list, but stays in the
      database and can still be opened by its id (a window that has it open keeps working).
    - `/delete` asks first, with "No, keep it" as the first choice.
+7. **The trash (added Dec 2026):**
+   - `GET /conversations/trash` lists chats in the trash, most recently deleted first, with
+     `trashed_at`. Empty chats and temporary chats are left out (temporary chats go on their own,
+     ADR 0065).
+   - `POST /conversations/{id}/restore` clears `archived_at`, so the chat is back in the list as
+     it was: 404 for an unknown chat, 409 if it is not in the trash. What was approved for its
+     session stays ended: approvals are not brought back.
+   - The terminal: `/trash` shows a numbered list, `/trash restore <number>` brings one back.
+     `/delete` now says where to find it.
 
 ## Consequences
 
-- There is no `/trash` view to restore a chat yet. The data is kept, so it can come later.
+- The web app has no trash view yet; the terminal and the API do.
 - "Also open in another window" is not shown. With fresh starts, two windows share a chat only
   when the user opens the same one on purpose.
 - Search covers titles only, not the messages inside chats (later, with memory, spec §6).

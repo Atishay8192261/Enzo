@@ -3,6 +3,22 @@ import type { Playbook, PlaybookList, PlaybookText } from "@enzo/sdk";
 import { useCallback, useEffect, useState } from "react";
 
 /** What a playbook is, in a line: whose it is and whether Enzo follows it. */
+/**
+ * A playbook's `when` is written for the model ("the user wants a table booked"). Shown to the
+ * user, it reads as "When you want a table booked". Anything else is shown as written, with a
+ * capital first letter.
+ */
+export function whenWords(when: string): string {
+  const said = when.trim();
+  if (!/^the user /i.test(said)) return said.charAt(0).toUpperCase() + said.slice(1);
+  const you = said
+    .replace(/^the user (wants|asks)\b/i, (_, verb: string) => `you ${verb.slice(0, -1)}`)
+    .replace(/^the user /i, "you ")
+    .replace(/\btheir own\b/g, "your own")
+    .replace(/\bor types\b/g, "or type");
+  return `When ${you}`;
+}
+
 function whose(p: Playbook): string {
   if (p.source === "built-in") return "Built in";
   return p.replaces_builtin ? "Yours · replaces the built-in one" : "Yours";
@@ -205,7 +221,9 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
     <li key={p.name} className="project">
       <div>
         <strong>{p.title ?? p.name}</strong>
-        <small>{p.problem ? `Not followed: ${p.problem}` : (p.when ?? whose(p))}</small>
+        <small>
+          {p.problem ? `Not followed: ${p.problem}` : p.when ? whenWords(p.when) : whose(p)}
+        </small>
       </div>
       <button
         type="button"
@@ -221,8 +239,7 @@ export function Playbooks({ client }: { client: PlaybooksClient }) {
     <section className="settings playbooks" aria-label="Playbooks">
       <h2>Playbooks</h2>
       <p className="muted">
-        The steps Enzo follows for kinds of tasks. Yours replace the built-in ones of the same name,
-        and Enzo offers to save one when you ask for the same thing again and again.
+        Steps Enzo follows for kinds of tasks. Yours replace built-in ones with the same name.
       </p>
       {done && <p role="status">{done}</p>}
       {error && <p role="alert">{error}</p>}

@@ -67,6 +67,28 @@ export function describeStats(item: ChatItem): string[] {
   return parts;
 }
 
+const FALLBACK_REASONS: Record<string, string> = {
+  rate_limit: "rate limit",
+  server_error: "server error",
+  timeout: "timeout",
+  connection: "connection failed",
+  auth: "its key or sign-in was refused",
+  bad_request: "it refused the request",
+  unsupported: "it cannot do this",
+};
+
+/**
+ * The quiet line under a reply a fallback brain answered (spec §1.3.4 rule 4), so it is never
+ * passed off as the first choice: "Answered by B — A was unavailable (rate limit)." Null when
+ * the first choice answered.
+ */
+export function fallbackWords(usage: Usage | undefined): string | null {
+  const f = usage?.fallback;
+  if (!f) return null;
+  const why = FALLBACK_REASONS[f.reason] ?? f.reason.replaceAll("_", " ");
+  return `Answered by ${f.answered} — ${f.failed} was unavailable (${why}).`;
+}
+
 /** A chat's totals in one line: "12.3k tokens · $0.04" (nothing before the first reply). */
 export function describeTotals(u: Usage): string {
   if (u.calls === 0) return "";
@@ -108,7 +130,8 @@ export function spentChatName(c: Spending["top_chats"][number]): string {
 }
 
 /** What some calls cost, in words (`GET /usage`): "$1.20", "$0.40 · 3 calls with no known
- * price", "18 calls on your ChatGPT plan (≈$0.90 on a key)". An unknown price is never $0. */
+ * price", "18 calls on your ChatGPT plan (≈$0.90 on a key)", "… (≈$0.139 on a key, not counting 203
+ * with no estimate)". An unknown price is never $0. */
 export function spendWords(s: Spend): string {
   if (s.calls === 0) return "nothing yet";
   const parts: string[] = [];
@@ -118,7 +141,12 @@ export function spendWords(s: Spend): string {
     parts.push(`${s.unpriced} ${s.unpriced === 1 ? "call" : "calls"} with no known price`);
   if (s.plan_calls > 0) {
     const on = `${s.plan_calls} ${s.plan_calls === 1 ? "call" : "calls"} on your ChatGPT plan`;
-    parts.push(s.plan_estimate_usd > 0 ? `${on} (${estimate(s.plan_estimate_usd)} on a key)` : on);
+    // Calls with no estimate are named, so the estimate never reads as the whole plan's (§1.3.5).
+    const missing =
+      s.plan_unestimated > 0 ? `, not counting ${s.plan_unestimated} with no estimate` : "";
+    parts.push(
+      s.plan_estimate_usd > 0 ? `${on} (${estimate(s.plan_estimate_usd)} on a key${missing})` : on,
+    );
   }
   return parts.join(" · ");
 }

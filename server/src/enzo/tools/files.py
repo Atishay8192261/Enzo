@@ -55,6 +55,40 @@ PROTECTED = {
         "edit by hand; to change it, use note_person or forget_person instead"
     ),
 }
+#: Folders and files that programs read or run on their own: git runs commands from
+#: ``.git/config`` and its hooks on any git command, direnv runs ``.envrc`` on entering the
+#: folder, an editor runs ``.vscode/tasks.json``, pytest imports ``conftest.py``. A file tool
+#: that writes one asks every time, showing what it writes, even with no outside content in
+#: the chat (security review M7): an approved ``git status`` would otherwise run what it says.
+SETS_UP_FOLDERS = frozenset(
+    {".git", ".hg", ".svn", ".vscode", ".idea", ".devcontainer", ".github", ".husky", ".direnv"}
+)
+SETS_UP_FILES = frozenset(
+    {
+        ".envrc",
+        ".env",
+        ".git",
+        ".gitattributes",
+        ".gitconfig",
+        ".gitmodules",
+        ".npmrc",
+        ".yarnrc",
+        ".yarnrc.yml",
+        ".pre-commit-config.yaml",
+        ".bashrc",
+        ".bash_profile",
+        ".profile",
+        ".zshrc",
+        ".zshenv",
+        "conftest.py",
+        "sitecustomize.py",
+        "usercustomize.py",
+    }
+)
+#: Why such a write asks every time, on its card.
+SETS_UP = "other programs run what this file says"
+#: How much of what is written the card shows.
+CARD_CHARS = 4000
 MAX_READ_BYTES = 5_000_000
 MAX_WRITE_CHARS = 1_000_000
 
@@ -199,19 +233,47 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         name="read_file",
         description="Read a text file from the workspace.",
         untrusted_output=True,
+        local_output=True,
         activity=_read_activity,
     )
     async def read_file(params: ReadFileParams) -> FileText:
         return workspace.read(params.path, params.max_chars)
+
+    async def prepare_create(params: CreateParams) -> Prepared[CreateParams]:
+        if not workspace.sets_up_programs(params.path):
+            return Prepared(params)
+        return Prepared(
+            params,
+            summary=f"Create {params.path} in your Enzo folder (other programs run it)",
+            detail=_cut(params.content),
+            ask=True,
+            session=AlwaysAsks(SETS_UP),
+        )
+
+    async def prepare_edit(params: EditParams) -> Prepared[EditParams]:
+        if not workspace.sets_up_programs(params.path):
+            return Prepared(params)
+        return Prepared(
+            params,
+            summary=f"Change {params.path} in your Enzo folder (other programs run it)",
+            detail=workspace.edit_diff(params.path, params.old_text, params.new_text),
+            ask=True,
+            session=AlwaysAsks(SETS_UP),
+        )
 
     @tool(
         name="create_file",
         description="Create a new text file in the workspace. Fails if the file already exists.",
         activity=_create_activity,
         delivers=_written,
+        # After outside content, a page could have Enzo plant a file that a command the user
+        # approved earlier then runs (a conftest.py): it asks (ADR 0104).
+        asks_after_remote_content=True,
+        summary=lambda p: f"Create {p.path} in your Enzo folder",
+        prepare=prepare_create,
     )
     async def create_file(params: CreateParams) -> Written:
-        return workspace.create(params.path, params.content)
+        return workspace.create(params.path, params.content, sets_up=True)
 
     @tool(
         name="edit_file",
@@ -221,9 +283,12 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         ),
         activity=_edit_activity,
         delivers=_written,
+        asks_after_remote_content=True,
+        summary=lambda p: f"Change {p.path} in your Enzo folder",
+        prepare=prepare_edit,
     )
     async def edit_file(params: EditParams) -> Edited:
-        return workspace.edit(params.path, params.old_text, params.new_text)
+        return workspace.edit(params.path, params.old_text, params.new_text, sets_up=True)
 
     async def prepare_undo(params: UndoParams) -> Prepared[UndoParams]:
         change = workspace.last_change(params.path)
@@ -333,6 +398,31 @@ class Workspace:
             raise FileToolError(msg)
         return target
 
+    def sets_up_programs(self, relative: str) -> bool:
+        """``relative`` is (or is inside) a file or folder other programs run on their own:
+        by the name the brain gave and by where it really leads, in any case."""
+        target = self.resolve(relative)
+        names = [Path(relative).parts, target.relative_to(self._root()).parts]
+        for parts in names:
+            folded = [p.casefold() for p in parts]
+            if any(p in SETS_UP_FOLDERS for p in folded[:-1]) or (
+                folded and (folded[-1] in SETS_UP_FILES or folded[-1] in SETS_UP_FOLDERS)
+            ):
+                return True
+            if folded and folded[-1].endswith(".pth"):
+                return True
+        return False
+
+    def edit_diff(self, relative: str, old_text: str, new_text: str) -> str | None:
+        """What an edit would change, for its card; None when it would fail anyway."""
+        try:
+            text = self._existing_file(relative).read_text(encoding="utf-8")
+        except (FileToolError, OSError, UnicodeDecodeError):
+            return None
+        if text.count(old_text) != 1:
+            return None
+        return _diff(relative, text, text.replace(old_text, new_text, 1))
+
     def list(self, relative: str) -> Listing:
         folder = self.resolve(relative, folder_ok=True)
         if not folder.is_dir():
@@ -362,8 +452,10 @@ class Workspace:
             truncated=len(text) > max_chars,
         )
 
-    def create(self, relative: str, content: str) -> Written:
-        path = self._writable(relative)
+    def create(self, relative: str, content: str, *, sets_up: bool = False) -> Written:
+        """``sets_up``: the caller asked the user first when the file is one other programs
+        run (the file tools do); every other writer is refused such a file."""
+        path = self._writable(relative, sets_up=sets_up)
         if path.exists():
             msg = f"{relative} already exists; use edit_file to change it"
             raise FileToolError(msg)
@@ -372,8 +464,8 @@ class Workspace:
         self._note("created", path, None)
         return Written(path=self._show(path), location=shown(path), chars=len(content))
 
-    def edit(self, relative: str, old_text: str, new_text: str) -> Edited:
-        path = self._existing_file(relative, write=True)
+    def edit(self, relative: str, old_text: str, new_text: str, *, sets_up: bool = False) -> Edited:
+        path = self._existing_file(relative, write=True, sets_up=sets_up)
         text = path.read_text(encoding="utf-8")
         count = text.count(old_text)
         if count != 1:
@@ -390,7 +482,8 @@ class Workspace:
         )
 
     def delete(self, relative: str) -> Deleted:
-        path = self._existing_file(relative, write=True)
+        # A delete always asks first; an undo only reverses Enzo's own change.
+        path = self._existing_file(relative, write=True, sets_up=True)
         target = self._internal("trash", relative, prefix=_stamp())
         target.parent.mkdir(parents=True, exist_ok=True)
         path.replace(target)
@@ -414,7 +507,7 @@ class Workspace:
 
     def check_undo(self, change: FileChange) -> str | None:
         """Refuses (``FileToolError``) an undo that would lose anything; else the diff it makes."""
-        path = self._writable(change.path)
+        path = self._writable(change.path, sets_up=True)
         changes, undone = self._changes()
         newest = next(
             (c for c in reversed(changes) if c.path == change.path and c.id not in undone), None
@@ -451,7 +544,7 @@ class Workspace:
             msg = "that change was already undone, or was not made in this chat"
             raise FileToolError(msg)
         self.check_undo(change)
-        path = self._writable(change.path)
+        path = self._writable(change.path, sets_up=True)
         did, put_back = self._reverse(change, path)
         try:
             self._append(_Undone(undone=change.id).model_dump_json())
@@ -528,19 +621,26 @@ class Workspace:
             raise FileToolError(msg)
         return kept
 
-    def _existing_file(self, relative: str, *, write: bool = False) -> Path:
-        path = self._writable(relative) if write else self.resolve(relative)
+    def _existing_file(self, relative: str, *, write: bool = False, sets_up: bool = False) -> Path:
+        path = self._writable(relative, sets_up=sets_up) if write else self.resolve(relative)
         if not path.is_file():
             msg = f"{relative} is not a file in the workspace"
             raise FileToolError(msg)
         return path
 
-    def _writable(self, relative: str) -> Path:
+    def _writable(self, relative: str, *, sets_up: bool = False) -> Path:
         """A path a file tool may change: anything inside, except the files Enzo keeps for the
         user. Their hand edits count as the user's own words (spec §11.2), so a tool, which a
         web page could talk into it, never writes them. On a disk that ignores case (macOS)
-        ``memory.md`` is ``Memory.md``, and a link to one is the same file."""
+        ``memory.md`` is ``Memory.md``, and a link to one is the same file. A file other
+        programs run (``sets_up_programs``) is written only by a caller that asked first."""
         path = self.resolve(relative)
+        if not sets_up and self.sets_up_programs(relative):
+            msg = (
+                f"{relative} is a file other programs run on their own; save it under another "
+                "name, or use create_file or edit_file, which ask the user first"
+            )
+            raise FileToolError(msg)
         root = self._root()
         for name, why in PROTECTED.items():
             own = root / name
@@ -588,6 +688,10 @@ def _diff(path: str, now: str, after: str) -> str:
     )
     text = "".join(lines)
     return text if len(text) <= UNDO_DIFF_CHARS else text[:UNDO_DIFF_CHARS] + "\n… (cut)\n"
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= CARD_CHARS else text[:CARD_CHARS] + "\n… (cut)\n"
 
 
 def _stamp() -> str:

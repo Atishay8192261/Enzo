@@ -4,10 +4,18 @@ import {
   offerWords,
   readsOf,
   reasonOf,
+  signInToConnector,
   toolsWord,
 } from "@enzo/chat";
-import type { Connector, ConnectorPreview, ConnectorSpec } from "@enzo/sdk";
+import type {
+  Connector,
+  ConnectorPreview,
+  ConnectorSpec,
+  GatewayClient,
+  ProviderConnection,
+} from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { BrandMark } from "./BrandMark.tsx";
 
 /** The words typed for where the server is: a URL, or a command line (split at spaces;
  * quotes keep a path with spaces in one piece). Throws when a quote is never closed. */
@@ -29,9 +37,61 @@ export function specOf(name: string, where: string, keyGoes: string): ConnectorS
 
 export const UNCLOSED = "A quote is not closed: close it, or remove it.";
 
+/**
+ * Popular services that sign in with one click (#230 D13, ADR 0098): each runs its own hosted MCP
+ * server with dynamic client registration, so Connect is the whole setup. Slack, Asana and Home
+ * Assistant need a client registered by hand, which Enzo does not do yet.
+ */
+export const POPULAR = [
+  {
+    name: "notion",
+    label: "Notion",
+    url: "https://mcp.notion.com/mcp",
+    what: "pages and databases",
+  },
+  {
+    name: "linear",
+    label: "Linear",
+    url: "https://mcp.linear.app/mcp",
+    what: "issues and projects",
+  },
+  {
+    name: "atlassian",
+    label: "Atlassian",
+    url: "https://mcp.atlassian.com/v2/mcp",
+    what: "Jira and Confluence",
+  },
+  {
+    name: "sentry",
+    label: "Sentry",
+    url: "https://mcp.sentry.dev/mcp",
+    what: "errors in your apps",
+  },
+] as const;
+
+/**
+ * The accounts the reference app lists beside its services (ADR 0109). Enzo connects them in Settings > Accounts,
+ * with their own sign-ins, so a row here says whether one is connected and opens Accounts.
+ * Microsoft 365 and Slack are not here: Enzo cannot connect them yet.
+ */
+export const ACCOUNT_ROWS = [
+  { provider: "google", label: "Google", what: "Gmail, Calendar, Drive" },
+  { provider: "github", label: "GitHub", what: "repositories, issues, pull requests" },
+] as const;
+
+export type ConnectionsTab = "connected" | "suggested";
+
+/** Opens on Connected when anything is, else on Suggested, where a first one is added. */
+export function firstTab(connectors: Connector[], accounts: ProviderConnection[]): ConnectionsTab {
+  const account = ACCOUNT_ROWS.some(
+    (r) => accounts.find((a) => a.provider === r.provider)?.connected,
+  );
+  return connectors.length > 0 || account ? "connected" : "suggested";
+}
+
 const STATE: Record<Connector["state"], string> = {
-  working: "✓ working",
-  stopped: "paused",
+  working: "working",
+  stopped: "stopped",
   failed: "not working",
   checking: "checking…",
 };
@@ -41,12 +101,29 @@ const STATE: Record<Connector["state"], string> = {
  * key that goes only to the vault. Enzo connects and shows its tools first; nothing is added
  * until the user says so.
  */
-export function Connectors({ client }: { client: ConnectorsClient }) {
+export function Connectors({
+  client,
+  onOpenAccounts,
+}: {
+  /** With `connections`, Google and GitHub show as rows too (ADR 0109). */
+  client: ConnectorsClient & Partial<Pick<GatewayClient, "connections">>;
+  /** Open Settings > Accounts, where Google and GitHub are connected. */
+  onOpenAccounts?: () => void;
+}) {
   const [all, setAll] = useState<Connector[] | null>(null);
+  /** Accounts (Google, GitHub): null until read, [] when they can't be. */
+  const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null);
+  /** The reference app's two tabs: what is connected, and what could be. Chosen once both lists are in. */
+  const [tab, setTab] = useState<ConnectionsTab | null>(null);
   const [name, setName] = useState("");
   const [where, setWhere] = useState("");
   const [key, setKey] = useState("");
   const [keyGoes, setKeyGoes] = useState("");
+  /** Sign in to the server (ADR 0098) instead of pasting a key. */
+  const [signIn, setSignIn] = useState(false);
+  /** The sign-in's link while the user finishes it in a browser, and the finished attempt. */
+  const [link, setLink] = useState<string | null>(null);
+  const [loginId, setLoginId] = useState<string | null>(null);
   const [preview, setPreview] = useState<ConnectorPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +137,23 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
       .then(setAll, (e: unknown) => setError(`Couldn't load your connectors: ${reasonOf(e)}`));
   }, [client]);
   useEffect(load, [load]);
+  // A boolean, not the callback: App passes a new arrow on every render, which must not reload.
+  const canOpenAccounts = onOpenAccounts !== undefined;
+  useEffect(() => {
+    if (!client.connections || !canOpenAccounts) return setAccounts([]);
+    client.connections().then(setAccounts, () => setAccounts([])); // the rows are extras
+  }, [client, canOpenAccounts]);
+  useEffect(() => {
+    // A list that could not be read still lets the user pick a tab (its error is shown).
+    if (tab === null && accounts !== null && (all !== null || error !== null))
+      setTab(firstTab(all ?? [], accounts));
+  }, [tab, all, accounts, error]);
+  const connectedAccount = (provider: string) =>
+    accounts?.find((a) => a.provider === provider && a.connected) ?? null;
+  const accountRows = (connected: boolean) =>
+    onOpenAccounts
+      ? ACCOUNT_ROWS.filter((r) => (connectedAccount(r.provider) !== null) === connected)
+      : [];
 
   const act = async (work: () => Promise<string | null>) => {
     setBusy(true);
@@ -74,10 +168,42 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     }
   };
 
-  const spec = () => specOf(name, where, keyGoes);
+  const spec = () =>
+    signIn ? { ...specOf(name, where, ""), sign_in: true } : specOf(name, where, keyGoes);
+  /** Wait for a sign-in the user finishes in their own browser: the link is shown to copy. */
+  const waitForSignIn = async (
+    start: () => ReturnType<ConnectorsClient["startConnectorSignIn"]>,
+  ) => {
+    const result = await signInToConnector(client, start, { waiting: setLink });
+    setLink(null);
+    if (!result.ok) throw new Error(result.text);
+    return result;
+  };
+  /** One click: the service's own server, signed in to, then the same preview as typing it. */
+  const connectPopular = (p: (typeof POPULAR)[number]) => {
+    setName(p.name);
+    setWhere(p.url);
+    setSignIn(true);
+    void act(async () => {
+      const signed = await waitForSignIn(() =>
+        client.startConnectorSignIn({ name: p.name, url: p.url, sign_in: true }),
+      );
+      setLoginId(signed.loginId);
+      setPreview(signed.preview);
+      return null;
+    });
+  };
+  const added = (p: (typeof POPULAR)[number]) =>
+    all?.some((c) => c.name === p.name || c.where === p.url) ?? false;
   const check = (e: FormEvent) => {
     e.preventDefault();
     void act(async () => {
+      if (signIn) {
+        const signed = await waitForSignIn(() => client.startConnectorSignIn(spec()));
+        setLoginId(signed.loginId);
+        setPreview(signed.preview);
+        return null;
+      }
       setPreview(await client.checkConnector(spec(), key.trim() || null));
       return null;
     });
@@ -85,17 +211,21 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
   const add = () =>
     act(async () => {
       if (!preview) return null;
-      const added = await client.addConnector(spec(), key.trim() || null, readsOf(preview));
+      const given = signIn && loginId ? { ...spec(), login_id: loginId } : spec();
+      const added = await client.addConnector(given, key.trim() || null, readsOf(preview));
       setPreview(null);
+      setLoginId(null);
       setKey(""); // out of the page as soon as it is saved
       setName("");
       setWhere("");
       setKeyGoes("");
       load();
+      setTab("connected"); // where the new one now shows
       return `Added ${added.label}: ${toolsWord(added.tools.length)}. Anything that changes something asks you first.`;
     });
   const cancel = () => {
     setPreview(null);
+    setLoginId(null);
     setKey("");
     setDone("Not added. Nothing was saved.");
   };
@@ -104,25 +234,80 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
     <section className="settings connectors" aria-label="Connectors">
       <h2>Connectors</h2>
       <p className="muted">
-        Add an MCP server (a team tool, a database, one on this computer) by its address or a
-        command. Its key goes to the vault, never to a chat. Enzo asks before anything that changes
-        something.
+        Connect a service in one click, or add your own. Enzo asks before it changes anything.
       </p>
       {error && <p role="alert">{error}</p>}
       {done && <p role="status">{done}</p>}
-      {all?.length ? (
+      {link && (
+        <p role="status">
+          Copy this link into a regular browser on the computer running Enzo and finish signing in
+          there; this page goes on by itself:
+          <br />
+          <code>{link}</code>
+        </p>
+      )}
+      <fieldset className="modes connection-tabs" aria-label="Show">
+        <button
+          type="button"
+          aria-pressed={tab === "connected"}
+          onClick={() => setTab("connected")}
+        >
+          Connected
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === "suggested"}
+          onClick={() => setTab("suggested")}
+        >
+          Suggested
+        </button>
+      </fieldset>
+      {tab === null && !error && <p className="muted">Loading connections…</p>}
+      {tab === "connected" && accountRows(true).length > 0 && (
+        <ul className="connector-list" aria-label="Connected accounts">
+          {accountRows(true).map((r) => (
+            <li key={r.provider} className="popular-connector">
+              <BrandMark name={r.provider} label={r.label} />
+              <span className="connector-name">
+                <strong>{r.label}</strong>
+                <span className="muted connector-sub">
+                  {connectedAccount(r.provider)?.label ?? r.what}
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label={`Manage ${r.label} in Accounts`}
+                onClick={onOpenAccounts}
+              >
+                Manage
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {tab === "connected" && all?.length ? (
         <ul className="connector-list">
           {all.map((c) => (
-            <li key={c.name}>
-              <strong>{c.name}</strong> <span>{STATE[c.state]}</span>
-              {c.state === "working" && (
-                <span className="muted"> · {toolsWord(c.tools.length)}</span>
-              )}
-              <div className="muted">{c.where}</div>
-              {c.detail && <div role="note">{c.detail}</div>}
+            <li key={c.name} className="added-connector">
+              <BrandMark name={c.name} label={c.label} />
+              <div className="added-connector-text">
+                <strong>{c.label}</strong>{" "}
+                <span className={`state-word ${c.state}`}>{STATE[c.state]}</span>
+                {c.state === "working" && (
+                  <span className="muted"> · {toolsWord(c.tools.length)}</span>
+                )}
+                <div className="muted">{c.where}</div>
+                {c.detail && (
+                  <div role="note" className={c.state === "failed" ? undefined : "muted"}>
+                    {c.detail}
+                  </div>
+                )}
+              </div>
               {removing === c.name ? (
-                <fieldset className="buttons confirm" aria-label={`Remove ${c.name}?`}>
-                  <span>{c.has_key ? "Remove it and delete its key?" : "Remove it?"}</span>
+                <fieldset className="buttons confirm" aria-label={`Remove ${c.label}?`}>
+                  <span>
+                    {c.has_key || c.sign_in ? "Remove it and delete its key?" : "Remove it?"}
+                  </span>
                   <button
                     type="button"
                     className="danger"
@@ -132,7 +317,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
                         await client.removeConnector(c.name);
                         setRemoving(null);
                         load();
-                        return `Removed ${c.name}: its tools${c.has_key ? " and its key" : ""} are gone.`;
+                        return `Removed ${c.label}: its tools${c.has_key ? " and its key" : ""} are gone.`;
                       })
                     }
                   >
@@ -146,13 +331,16 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
                 <div className="buttons">
                   <button
                     type="button"
-                    aria-label={`Check ${c.name} again`}
+                    aria-label={`Check ${c.label} again`}
                     disabled={busy}
                     onClick={() =>
                       act(async () => {
+                        // A signed-in server checks by signing in again (ADR 0098).
+                        if (c.sign_in)
+                          await waitForSignIn(() => client.signInAgainConnector(c.name));
                         const again = await client.recheckConnector(c.name);
                         load();
-                        return again.state === "working" ? `${c.name} works.` : null;
+                        return again.state === "working" ? `${c.label} works.` : null;
                       })
                     }
                   >
@@ -160,7 +348,7 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
                   </button>
                   <button
                     type="button"
-                    aria-label={`Remove ${c.name}`}
+                    aria-label={`Remove ${c.label}`}
                     disabled={busy}
                     onClick={() => setRemoving(c.name)}
                   >
@@ -172,6 +360,14 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           ))}
         </ul>
       ) : null}
+      {tab === "connected" && all?.length === 0 && accountRows(true).length === 0 && (
+        <p className="muted">
+          Nothing is connected yet.{" "}
+          <button type="button" className="link" onClick={() => setTab("suggested")}>
+            See suggestions
+          </button>
+        </p>
+      )}
       {preview ? (
         <section className="connector-preview" aria-label="New connector">
           <p>{offerWords(preview)}</p>
@@ -192,42 +388,101 @@ export function Connectors({ client }: { client: ConnectorsClient }) {
           </div>
         </section>
       ) : (
-        <form onSubmit={check}>
-          <input
-            aria-label="Connector name"
-            placeholder="name, e.g. notion"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={busy}
-          />
-          <input
-            aria-label="Address or command"
-            placeholder="https://… or a command, e.g. npx -y some-mcp-server"
-            value={where}
-            onChange={(e) => setWhere(e.target.value)}
-            disabled={busy}
-          />
-          <input
-            type="password"
-            aria-label="Key (optional)"
-            placeholder="key, if it needs one (optional)"
-            autoComplete="off"
-            spellCheck={false}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            disabled={busy}
-          />
-          <input
-            aria-label="Where the key goes (optional)"
-            placeholder="header or variable for the key (optional)"
-            value={keyGoes}
-            onChange={(e) => setKeyGoes(e.target.value)}
-            disabled={busy}
-          />
-          <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
-            Check
-          </button>
-        </form>
+        tab === "suggested" && (
+          <>
+            {accountRows(false).length > 0 && (
+              <ul className="connector-list popular" aria-label="Accounts">
+                {accountRows(false).map((r) => (
+                  <li key={r.provider} className="popular-connector">
+                    <BrandMark name={r.provider} label={r.label} />
+                    <span className="connector-name">
+                      <strong>{r.label}</strong> <span className="muted">· {r.what}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="pill-step needs"
+                      aria-label={`Set up ${r.label} in Accounts`}
+                      onClick={onOpenAccounts}
+                    >
+                      Set up
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {POPULAR.some((p) => !added(p)) && (
+              <ul className="connector-list popular" aria-label="Popular connectors">
+                {POPULAR.filter((p) => !added(p)).map((p) => (
+                  <li key={p.name} className="popular-connector">
+                    <BrandMark name={p.name} label={p.label} />
+                    <span className="connector-name">
+                      <strong>{p.label}</strong> <span className="muted">· {p.what}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="pill-step needs"
+                      aria-label={`Connect ${p.label}`}
+                      disabled={busy}
+                      onClick={() => connectPopular(p)}
+                    >
+                      Connect
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h3 className="connector-own">Add your own</h3>
+            <form onSubmit={check}>
+              <input
+                aria-label="Connector name"
+                placeholder="name, e.g. notion"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={busy}
+              />
+              <input
+                aria-label="Address or command"
+                placeholder="https://… or a command"
+                value={where}
+                onChange={(e) => setWhere(e.target.value)}
+                disabled={busy}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={signIn}
+                  onChange={(e) => setSignIn(e.target.checked)}
+                  disabled={busy || !/^https?:\/\//.test(where.trim())}
+                />{" "}
+                Sign in to it instead of using a key
+              </label>
+              {!signIn && (
+                <>
+                  <input
+                    type="password"
+                    aria-label="Key (optional)"
+                    placeholder="key, if it needs one (optional)"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                    disabled={busy}
+                  />
+                  <input
+                    aria-label="Where the key goes (optional)"
+                    placeholder="header or variable for the key (optional)"
+                    value={keyGoes}
+                    onChange={(e) => setKeyGoes(e.target.value)}
+                    disabled={busy}
+                  />
+                </>
+              )}
+              <button type="submit" disabled={busy || !name.trim() || !where.trim()}>
+                {signIn ? "Sign in" : "Check"}
+              </button>
+            </form>
+          </>
+        )
       )}
     </section>
   );

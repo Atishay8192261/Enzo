@@ -14,6 +14,8 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from enzo.agent.approvals import ApprovalRequest
+from enzo.brain.models import Message, ToolCall
 from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.hooks.sources import Sources
@@ -373,8 +375,48 @@ async def test_a_step_that_waits_again_points_only_its_newest_waiting_line_at_th
     assert await store.set_step_status(row.id, "working")  # answered
     assert await store.set_step_status(row.id, "waiting")  # and it asks again
     await store.notice(run, "waiting", "Second card waits", step_id=row.id)
+    await open_card(feed.store, step_chat)  # the second card, in the step's chat
+    await open_card(feed.store, home)  # and an unrelated one in the chat the run reports to
 
     async with feed.client() as c:
         items = (await c.get("/feed")).json()["items"]
     opens = {i["text"]: i["chat_id"] for i in items if i["kind"] == "workflow"}
     assert opens == {"First card waits": None, "Second card waits": str(step_chat)}
+    # the answered line never borrows the reporting chat's card
+    open_now = {i["text"]: i["card_open"] for i in items if i["kind"] == "workflow"}
+    assert open_now == {"First card waits": False, "Second card waits": True}
+
+
+async def open_card(store: Store, chat: uuid.UUID, card: str = "a1") -> None:
+    """A turn paused on one approval card in ``chat``."""
+    call = ToolCall(id=f"c-{card}", name="send_email", arguments_json='{"value": "pay it"}')
+    request = ApprovalRequest(id=card, call=call, tool="send_email", arguments={"value": "pay it"})
+    await store.save_turn(
+        chat,
+        messages=[Message.user("pay the bill"), Message.assistant(tool_calls=(call,))],
+        pending=[request],
+    )
+
+
+async def test_card_open_says_which_asking_items_still_wait_now(feed: Rig) -> None:
+    """Home asks once which items still wait, with the conversation endpoint's own count."""
+    asks = await feed.chat("Bills")
+    other = await feed.chat("Groceries")
+    await feed.run(asks, "task", "", "needs_approval", 1)
+    await feed.run(other, "reminder", "Buy milk", "delivered", 2)
+
+    async with feed.client() as c:
+        before = {i["text"]: i for i in (await get(c))["items"]}
+        # the task's card was answered or dropped: history says it asked, nothing waits now
+        assert (before[""]["needs_you"], before[""]["card_open"]) == (True, False)
+        assert before["Buy milk"]["card_open"] is False
+
+        await open_card(feed.store, asks)
+        waiting = {i["text"]: i for i in (await get(c))["items"]}
+        assert (waiting[""]["needs_you"], waiting[""]["card_open"]) == (True, True)
+        listed = (await c.get(f"/conversations/{asks}")).json()["pending_approvals"]
+        assert [a["id"] for a in listed] == ["a1"]  # the same card the chat shows
+
+        await feed.store.decide(asks, "a1", approved=False)
+        after = {i["text"]: i for i in (await get(c))["items"]}
+        assert (after[""]["needs_you"], after[""]["card_open"]) == (True, False)

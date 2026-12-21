@@ -9,9 +9,10 @@ Everything read from the screen is fenced as untrusted (§12.4).
 """
 
 import dataclasses
+import unicodedata
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.browser.rules import looks_like_card
@@ -113,8 +114,6 @@ class ClickParams(_Target):
     seen: SkipJsonSchema[str | None] = None
     #: Pinned by prepare: the element's label in the app, for the step's words.
     target: SkipJsonSchema[str | None] = None
-    #: Pinned by prepare: an app outside the task the user agreed to add by approving this.
-    add_app: SkipJsonSchema[str | None] = None
 
 
 class TypeParams(_Params):
@@ -135,6 +134,25 @@ class TypeParams(_Params):
     #: Pinned by prepare.
     seen: SkipJsonSchema[str | None] = None
     target: SkipJsonSchema[str | None] = None
+
+    @field_validator("text")
+    @classmethod
+    def _no_keys(cls, text: str) -> str:
+        """Only text: a carriage return types Enter (it sends in a chat box), DEL and
+        backspace delete, escape and tab move on. Those are keys, which ``computer_press``
+        checks first (security review, M8). A Windows line break is a line break."""
+        text = text.replace("\r\n", "\n")
+        for ch in text:
+            if ch != "\n" and unicodedata.category(ch) in ("Cc", "Zl", "Zp"):
+                code = f"U+{ord(ch):04X}"
+                msg = (
+                    f"the text holds a control character ({code}), which a keyboard would press "
+                    "as a key (Enter, Delete, Tab, Escape); type only text, and press keys with "
+                    "computer_press"
+                )
+                raise ValueError(msg)
+        return text
+
     #: Pinned by prepare: what the field asks for; None for free text (a message, a document).
     fills: SkipJsonSchema[str | None] = None
 
@@ -305,6 +323,13 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         owner, window = await desktops.at(t, x, y)
         if window is not None and window.system:
             owner = app  # the menu bar belongs to the app in front (it is no app's own)
+        if window is not None and window.overlay:
+            what = plain_words(window.owner, 40) or "the system"
+            msg = (
+                f"a window of {what} is in front at that point, so the click would land in it, "
+                "not in the app; Enzo does not click the system's own windows"
+            )
+            raise DesktopError(msg)
         if window is None or owner is None:
             msg = "there is no window at that point; look at the screen again"
             raise DesktopError(msg)
@@ -327,25 +352,21 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
     async def prepare_click(args: ClickParams) -> Prepared[ClickParams]:
         t = task()
         pin, label, why, detail, owner = await click_check(t, args)
-        pinned = args.model_copy(update={"seen": pin, "target": label, "add_app": None})
+        pinned = args.model_copy(update={"seen": pin, "target": label})
         current = t.current
         if current is not None and owner.pid != current.pid:
             if (reason := refused(owner.name, owner)) is not None:
                 raise DesktopError(f"that click lands in {wont(owner.name, reason)}")
-            if t.approves(owner):
-                msg = (
-                    f"that click lands in {owner.name}: open it first so Enzo works there "
-                    "(it is one of the task's apps)"
-                )
-                raise DesktopError(msg)
-            return Prepared(
-                pinned.model_copy(update={"add_app": owner.name}),
-                summary=plain_words(
-                    f"Click in {owner.name}: it is not one of the apps approved for this task", 200
-                ),
-                detail=f"Approving adds {owner.name} to this task's apps.",
-                ask=True,
+            # Enzo cannot read another app's elements from here, so it cannot tell whether the
+            # click presses Send or Delete there; a card that only said "add the app" let such a
+            # click through (security review, M8). It opens the app first, which asks when the
+            # app is new to the task, and then each click there is checked as usual.
+            also = "" if t.approves(owner) else ", which asks the user to add it to the task"
+            msg = (
+                f"that click lands in {owner.name}: open it first with computer_open_app"
+                f"{also}, then look and click there"
             )
+            raise DesktopError(msg)
         if why is not None:
             where = current.name if current else "the app"
             return Prepared(
@@ -359,6 +380,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="computer_click",
+        acts=True,  # every STEP_CAP-th such step after outside content asks (ADR 0104)
         description=(
             "Click an element of the app by its ref, or a point on the latest screenshot. "
             f"{STEP_NOTE}"
@@ -371,12 +393,9 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
     async def computer_click(args: ClickParams) -> ScreenView:
         t = task()
         async with t.lock:
-            pin, _label, _why, _detail, owner = await click_check(t, args)
+            pin, _label, _why, _detail, _owner = await click_check(t, args)
             if pin != args.seen:
                 raise changed()
-            if args.add_app:
-                t.allow(args.add_app)
-                t.current = owner
             around = None
             if args.ref is not None:
                 around = current_node(t, t.tree, args.ref).rect
@@ -448,6 +467,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="computer_type",
+        acts=True,
         description=(
             "Type text in the app: into the field `ref` (clicked first), or where the keyboard "
             "is. Never type a password or card number unless the user gave it in their "
@@ -457,6 +477,9 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         untrusted_output=True,
         activity=_typing,
         prepare=prepare_type,
+        # After outside content (any screen Enzo read), text Enzo wrote itself asks: the app or a
+        # page in it can read it as it is typed (ADR 0104, decision 9).
+        typed=lambda a: a.text,
         # What is typed may go to others (a message, a form): a private detail the field does
         # not ask for asks first (§12.5, ADR 0029). The card's words never spell out a secret.
         summary=lambda a: plain_words(
@@ -522,6 +545,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
 
     @tool(
         name="computer_press",
+        acts=True,
         description=(
             "Press a key or shortcut in the app: enter, tab, escape, arrows, cmd+s (ctrl+s on "
             f"Linux). {STEP_NOTE}"

@@ -14,6 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_DIR="$ROOT/.dev"
 GATEWAY_LOG="$LOG_DIR/gateway.log"
 PORT="${ENZO_PORT:-8787}"
+WEB_PORT="${ENZO_WEB_PORT:-5173}"
 DEFAULT_DB_URL="postgresql+asyncpg://enzo:enzo@localhost:5432/enzo"
 DB_URL="${ENZO_DATABASE_URL:-$DEFAULT_DB_URL}"
 PSQL_URL="${DB_URL/+asyncpg/}" # psql speaks postgresql://, not the SQLAlchemy driver form
@@ -303,6 +304,33 @@ stop_gateway() {
   GATEWAY_PID=""
 }
 
+# The gateway refuses a program without its token (ADR 0097): the apps started here get it.
+use_gateway_token() {
+  local token
+  token="$(cd "$ROOT/server" && uv run --quiet enzo token)" || token=""
+  [ -n "$token" ] || die "could not read the gateway's token (try: cd server && uv run enzo token)"
+  export ENZO_API_TOKEN="$token"
+}
+
+# The web app signs in with a one-time code, as `enzo web` does (ADR 0097). The link is printed
+# once the web app answers, so it is fresh: it works once, within a minute.
+print_sign_in_link() {
+  local code up=""
+  for _ in $(seq 1 120); do
+    curl -fsS -m 2 -o /dev/null "http://localhost:$WEB_PORT/" 2>/dev/null && up=1 && break
+    sleep 0.5
+  done
+  [ -n "$up" ] || return 0 # the web app never started (or was stopped): no link to a dead page
+  code="$(curl -fsS -m 5 -X POST -H "Authorization: Bearer $ENZO_API_TOKEN" \
+    "http://127.0.0.1:$PORT/auth/web-code" 2>/dev/null | sed -n 's/.*"code": *"\([^"]*\)".*/\1/p')"
+  if [ -n "$code" ]; then
+    say "Open Enzo with this link (it signs this browser in):"
+    say "  http://localhost:$WEB_PORT/api/auth/web?code=$code"
+  else
+    say "Could not get a sign-in link from the gateway: run scripts/dev.sh web again."
+  fi
+}
+
 usage() {
   sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
 }
@@ -329,9 +357,15 @@ main() {
     install_and_migrate
     start_gateway
     export ENZO_GATEWAY_URL="http://127.0.0.1:$PORT"
+    use_gateway_token
     if [ "$mode" = "web" ]; then
-      say "Opening the web app: use the address Vite prints below. Ctrl+C stops everything."
-      (cd "$ROOT" && pnpm --filter @enzo/web dev)
+      # Never a sign-in link to another program on that port.
+      if (exec 3<>"/dev/tcp/localhost/$WEB_PORT") 2>/dev/null; then
+        die "port $WEB_PORT is in use by another program. Stop it, or set ENZO_WEB_PORT."
+      fi
+      say "Starting the web app: a sign-in link follows. Ctrl+C stops everything."
+      print_sign_in_link &
+      (cd "$ROOT" && pnpm --filter @enzo/web dev --port "$WEB_PORT" --strictPort)
     else
       (cd "$ROOT" && pnpm --silent --filter @enzo/cli start)
     fi

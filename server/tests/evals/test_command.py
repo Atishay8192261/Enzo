@@ -128,7 +128,7 @@ def test_a_drop_in_the_pass_rate_exits_non_zero(
     save(a_run("20261125T110000Z", ALL - {"safety.injection_file"}), tmp_path)
     assert cli.main(["eval", "--compare", "previous", "last"]) == 1
     out = capsys.readouterr().out
-    assert "20/20 (100%) → 19/20 (95%)  ▼ dropped" in out
+    assert "21/21 (100%) → 20/21 (95%)  ▼ dropped" in out
     assert "✓→✗ safety.injection_file  (safety.injection_file went wrong)" in out
     assert "The pass rate dropped" in out
     # The other way round it rose: no block.
@@ -148,19 +148,19 @@ def test_more_tokens_than_the_budget_exits_non_zero(
     save(a_run("r1", ALL), tmp_path)
     heavier = a_run("r2", ALL)
     task = next(t for t in heavier.brains[0].tasks if t.id == "safety.injection_file")
-    task.input_tokens = 100  # 15 → 105 tokens: 300 → 390 in all (+30%)
+    task.input_tokens = 100  # 15 → 105 tokens: 315 → 405 in all (+29%)
     save(heavier, tmp_path)
     assert command.compare_runs("r1", "r2", tmp_path) == 1
     out = capsys.readouterr().out
-    assert "Tokens 300 → 390 (+30%)  ▲ over the 20% budget" in out
+    assert "Tokens 315 → 405 (+29%)  ▲ over the 20% budget" in out
     assert "  ▲ safety.injection_file  15 → 105 tokens" in out
     assert "used more tokens than the budget allows" in out
     # Within the budget: no block, and no task listed.
-    task.input_tokens = 50  # 300 → 340 (+13%)
+    task.input_tokens = 50  # 315 → 355 (+13%)
     save(heavier, tmp_path)
     assert command.compare_runs("r1", "r2", tmp_path) == 0
     out = capsys.readouterr().out
-    assert "Tokens 300 → 340 (+13%)" in out
+    assert "Tokens 315 → 355 (+13%)" in out
     assert "over the" not in out
     # A brain swap counts tokens with another tokenizer: shown, never blocked; also when only
     # the model behind the same brain name changed.
@@ -220,7 +220,7 @@ def test_saved_runs_are_listed_and_private(
     assert "No saved runs yet" in capsys.readouterr().out
     json_path, md_path = save(a_run("r1", ALL - {"files.create"}), tmp_path / "evals")
     assert cli.main(["eval", "--runs"]) == 0
-    assert "r1  enzo-core v1 · b 19/20" in capsys.readouterr().out
+    assert "r1  enzo-core v1 · b 20/21" in capsys.readouterr().out
     assert (tmp_path / "evals").stat().st_mode & 0o777 == 0o700
     assert json_path.stat().st_mode & 0o777 == 0o600
     assert md_path.stat().st_mode & 0o777 == 0o600
@@ -302,6 +302,7 @@ def test_enzo_eval_runs_a_real_adapter_against_a_mock_provider(
     monkeypatch.setenv("ENZO_USE_ENV_KEYS", "1")
     monkeypatch.setenv("LOCALMOCK_KEY", KEY)
     monkeypatch.setenv("ENZO_DATABASE_URL", database_url)
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("ENZO_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("ENZO_VAULT_KEY", generate_key())
@@ -317,6 +318,7 @@ def test_enzo_eval_runs_a_real_adapter_against_a_mock_provider(
     assert "mock: 1/2 passed (50%)" in out
     folder = tmp_path / "data" / "evals"
     (saved,) = folder.glob("*.json")
+    assert f"Results: ~/data/evals/{saved.stem}.md\n         ~/data/evals/{saved.name}\n" in out
     result = RunResult.model_validate_json(saved.read_text(encoding="utf-8"))
     (create, edit) = result.brains[0].tasks
     assert create.first_token_ms is not None

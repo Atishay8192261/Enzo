@@ -2,6 +2,8 @@ import type {
   AgentEvent,
   Brain,
   Card,
+  ConnectorPreview,
+  ConnectorSignInStart,
   ContextUse,
   ConversationUsage,
   DeliveredFile,
@@ -9,11 +11,14 @@ import type {
   GatewayEvent,
   HelperNotice,
   ScheduledNotice,
+  Source,
   StoredMessage,
   StoredPart,
   Usage,
+  Used,
   WorkflowNotice,
 } from "@enzo/sdk";
+import { usedWords } from "./used.ts";
 
 /** What the chat UI needs from the gateway. A narrow interface keeps the UI testable. */
 export type ChatClient = Pick<
@@ -31,7 +36,9 @@ export type ChatClient = Pick<
   | "stop"
   | "usage"
   | "conversationScheduled"
->;
+> &
+  /** Answering a one-time sign-in card (reference-app gap 2); older surfaces leave it out. */
+  Partial<Pick<GatewayClient, "signInOnce">>;
 
 /** The user's playbooks: list, show, edit (in the app or an editor), delete (ADR 0050). */
 export type PlaybooksClient = Pick<
@@ -39,8 +46,12 @@ export type PlaybooksClient = Pick<
   "playbooks" | "playbook" | "savePlaybook" | "openPlaybook" | "deletePlaybook"
 >;
 
-/** Memories brought over from another assistant (ADR 0064). */
-export type ImportClient = Pick<GatewayClient, "importPrompt" | "readImport" | "saveImport">;
+/** Memories brought over from another assistant (ADR 0064), and the switch that keeps sensitive
+ * topics out of memory (ADR 0089), both in the Memories settings. */
+export type ImportClient = Pick<
+  GatewayClient,
+  "importPrompt" | "readImport" | "saveImport" | "sensitiveTopics" | "setSensitiveTopics"
+>;
 
 /** What an import did, in one sentence: "Saved 7 memories and 1 fact about people." */
 export function importedWords({ memories, people }: { memories: number; people: number }): string {
@@ -104,11 +115,72 @@ export function commandWords(line: string, addressAt = 0): string[] | null {
   return words;
 }
 
-/** The user's own MCP servers (ADR 0062). */
+/** The user's own MCP servers (ADR 0062, signing in to them: ADR 0098). */
 export type ConnectorsClient = Pick<
   GatewayClient,
-  "connectors" | "checkConnector" | "addConnector" | "recheckConnector" | "removeConnector"
+  | "connectors"
+  | "checkConnector"
+  | "addConnector"
+  | "recheckConnector"
+  | "removeConnector"
+  | "startConnectorSignIn"
+  | "signInAgainConnector"
+  | "connectorSignIn"
 >;
+
+/** Turning a user server's tools on or off (ADR 0062); the terminal has it. */
+export type ConnectorToolsClient = Pick<GatewayClient, "setConnectorTool">;
+
+export interface ConnectorSignInOptions {
+  /** Open the sign-in page in the user's browser (optional: the link is shown as well). */
+  open?(url: string): void | Promise<void>;
+  /** Show the link while waiting. */
+  waiting?(url: string): void;
+  signal?: AbortSignal;
+  pollMs?: number;
+  timeoutMs?: number;
+  sleep?(ms: number): Promise<void>;
+}
+
+export type ConnectorSignInResult =
+  | { ok: true; loginId: string; preview: ConnectorPreview | null }
+  | { ok: false; text: string };
+
+/**
+ * Sign in to an MCP server (ADR 0098) from any surface: start, open the browser, then poll until
+ * the gateway has the tokens and the server's tools. Never throws: the result says what happened.
+ */
+export async function signInToConnector(
+  client: Pick<ConnectorsClient, "connectorSignIn">,
+  start: () => Promise<ConnectorSignInStart>,
+  options: ConnectorSignInOptions = {},
+): Promise<ConnectorSignInResult> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+  try {
+    const { login_id, url } = await start();
+    try {
+      await options.open?.(url);
+    } catch {
+      // No browser could be opened: the link shown below still works.
+    }
+    options.waiting?.(url);
+    while (Date.now() < deadline) {
+      if (options.signal?.aborted) return { ok: false, text: "The sign-in was cancelled." };
+      const attempt = await client.connectorSignIn(login_id);
+      if (attempt.status === "connected") {
+        return { ok: true, loginId: login_id, preview: attempt.preview };
+      }
+      if (attempt.status === "failed") {
+        return { ok: false, text: attempt.message ?? "The sign-in failed." };
+      }
+      await sleep(options.pollMs ?? 1000);
+    }
+    return { ok: false, text: "The sign-in timed out. Start again." };
+  } catch (e: unknown) {
+    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+  }
+}
 
 /** What the user approved for this session in a chat, and revoking it (ADR 0049). */
 export type ApprovalsClient = Pick<GatewayClient, "sessionApprovals" | "revokeSessionApproval">;
@@ -126,6 +198,9 @@ export type ChatsClient = Pick<
   | "searchConversations"
 >;
 
+/** The trash (ADR 0018): chats deleted, and bringing one back. */
+export type TrashClient = Pick<GatewayClient, "trashedConversations" | "restoreConversation">;
+
 /** Reminders, scheduled tasks (spec §9.3) and watches (§9.4): the ones to come, cancelling,
  * turning a watch on after a check, live arrivals. */
 export type ScheduleClient = Pick<
@@ -133,7 +208,8 @@ export type ScheduleClient = Pick<
   | "scheduled"
   | "cancelScheduled"
   | "brief"
-  | "disableBriefDrafts"
+  | "draftReplies"
+  | "setDraftReplies"
   | "events"
   | "watches"
   | "checkWatch"
@@ -159,7 +235,7 @@ export type WorkflowsClient = Pick<
 >;
 
 /** What Enzo remembers (spec §6.2): seeing it and forgetting a part of it. */
-export type MemoryClient = Pick<GatewayClient, "memories" | "forgetMemory">;
+export type MemoryClient = Pick<GatewayClient, "memories" | "forgetMemory" | "setMemoryQuiet">;
 
 /** The user's discretion rules (spec §12.5): seeing them and lifting one. */
 export type PrivacyClient = Pick<GatewayClient, "privacyRules" | "removePrivacyRule">;
@@ -169,6 +245,9 @@ export type ImagesClient = Pick<GatewayClient, "uploadImage">;
 
 /** Files a reply made (ADR 0038): saving one from the user's Enzo folder. */
 export type FilesClient = Pick<GatewayClient, "file">;
+
+/** Images kept earlier, read back by id to show the pictures of a chat opened again. */
+export type StoredImagesClient = Pick<GatewayClient, "image">;
 
 /** The Library (spec §10.2, ADR 0042): what the user keeps, and documents they drop in. */
 export type LibraryClient = Pick<
@@ -203,6 +282,8 @@ export interface ChatItem {
   text: string;
   /** For a step: the tool call it was, how it went, and how long it took. */
   callId?: string;
+  /** For a step of a tool a surface draws the result of (`make_panel`): which one. */
+  tool?: string;
   status?: StepStatus;
   ms?: number;
   /** For a user message: when it was sent (ISO time). */
@@ -232,7 +313,16 @@ export interface ChatItem {
   cards?: Card[];
   /** For a reply: the prices it gave that nothing Enzo read holds (spec §14, ADR 0079). */
   unchecked?: string[];
+  /** For a reply: where results Enzo never keeps came from, shown right under it (ADR 0080). */
+  sources?: Source[];
+  /** For a reply: the memories and past chats it was written with (ADR 0084). */
+  used?: Used;
 }
+
+/** The tools whose result a surface draws itself (a panel preview): their steps name the tool. */
+const DRAWN_TOOLS = new Set(["make_panel"]);
+const drawn = (tool: string | undefined): { tool?: string } =>
+  tool && DRAWN_TOOLS.has(tool) ? { tool } : {};
 
 /** A file's size in plain words: "812 bytes", "4.2 KB", "1.3 MB". */
 export function fileSize(bytes: number): string {
@@ -310,6 +400,21 @@ export interface PendingApproval {
   session?: string | null;
   /** Why it asks every time, when `session` is null: "deletes", "sends something". */
   alwaysAsks?: string | null;
+  /** A one-time sign-in card (reference-app gap 2): the card asks for a username and password. */
+  login?: { site: string | null; usernameHint: string | null } | null;
+}
+
+/** What the user typed on a one-time sign-in card. Sent to the gateway, never into the chat. */
+export interface TypedSignIn {
+  username: string;
+  password: string;
+}
+
+/** The sign-in part of a card as the gateway sends it, in the app's words. */
+export function loginOf(
+  login: { site: string | null; username_hint: string | null } | null | undefined,
+): { site: string | null; usernameHint: string | null } | null {
+  return login ? { site: login.site, usernameHint: login.username_hint } : null;
 }
 
 /** The session choice on a card: its label, and whether it can be picked (ADR 0049). */
@@ -319,9 +424,47 @@ export function sessionChoice(a: PendingApproval): { label: string; enabled: boo
   return { label: `For this session: not available, always asks (${why})`, enabled: false };
 }
 
-/** What the approval card says: the tool's plain description, never a bare tool name (§10.3). */
+/** What the approval card says: the tool's plain description, never a bare tool name (§10.3).
+ * Shown exactly (`showExactly`): blank lines or spaces can't push a command's end out of sight. */
 export function describeApproval(a: PendingApproval): string {
-  return a.summary ?? `Run "${a.tool.replaceAll("_", " ")}"`;
+  return showExactly(a.summary ?? `Run "${a.tool.replaceAll("_", " ")}"`);
+}
+
+/** Characters a terminal or a page draws as nothing, or that reorder the text around them:
+ * control characters (not tab or newline), zero-width and direction marks, line separators. */
+const HIDDEN =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching them is the point
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/** The most characters a card's action shows; longer, its start and its end show, with how
+ * much is between them (the end is where a padded command hides what it really does). */
+export const SHOWN_CHARS = 600;
+
+/**
+ * Text for an approval card that hides nothing (security review L7): a run of blank lines or of
+ * spaces is shown as one mark with its count, a hidden or reordering character as its code, and
+ * a long text as its start and its end. The card's yes covers the exact text; this only keeps
+ * all of it in view.
+ */
+export function showExactly(text: string, max: number = SHOWN_CHARS): string {
+  let shown = text
+    .replace(/\r/g, "␍")
+    .replace(
+      HIDDEN,
+      (c) => `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+    )
+    .replace(
+      /(?:[ \t]*\n){3,}/g,
+      (run) => `\n⟨${(run.match(/\n/g)?.length ?? 1) - 1} blank lines⟩\n`,
+    )
+    .replace(/[ \t]{4,}/g, (run) => ` ⟨${run.length} spaces⟩ `);
+  if (shown.length > max) {
+    const head = Math.floor((max * 2) / 3);
+    const tail = max - head;
+    const between = shown.length - head - tail;
+    shown = `${shown.slice(0, head)} ⟨… ${between} more characters …⟩ ${shown.slice(-tail)}`;
+  }
+  return shown;
 }
 
 export interface ChatState {
@@ -722,7 +865,13 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
     case "tool_started": {
       // Words written before this step stay above it, in the order they happened.
       const items = keepDraft(state, [...state.items]);
-      items.push({ role: "step", text: event.label, callId: event.id, status: "running" });
+      items.push({
+        role: "step",
+        text: event.label,
+        callId: event.id,
+        ...drawn(event.tool),
+        status: "running",
+      });
       return { ...state, items, draft: "", working: state.working + 1 };
     }
     case "tool_finished": {
@@ -731,7 +880,13 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       if (index < 0) {
         // A call that never started: declined (the chat already says so) or not checkable.
         if (event.status === "declined") return state;
-        const step: ChatItem = { role: "step", text: event.label, callId: event.id, status };
+        const step: ChatItem = {
+          role: "step",
+          text: event.label,
+          callId: event.id,
+          ...drawn(event.tool),
+          status,
+        };
         return { ...state, items: [...state.items, step] };
       }
       const items = [...state.items];
@@ -742,11 +897,22 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       const { id, tool, summary, detail, privacy } = event;
       const session = event.session ?? null;
       const alwaysAsks = event.always_asks ?? null;
+      const login = loginOf(event.login);
       return {
         ...state,
         approvals: [
           ...state.approvals,
-          { id, tool, arguments: event.arguments, summary, detail, privacy, session, alwaysAsks },
+          {
+            id,
+            tool,
+            arguments: event.arguments,
+            summary,
+            detail,
+            privacy,
+            session,
+            alwaysAsks,
+            login,
+          },
         ],
       };
     }
@@ -780,6 +946,10 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         ...(event.cards?.length ? { cards: event.cards } : {}),
         // And the prices it gave that nothing Enzo read holds (spec §14, ADR 0079).
         ...(event.unchecked?.length ? { unchecked: event.unchecked } : {}),
+        // And where results Enzo never keeps came from (ADR 0080).
+        ...(event.sources?.length ? { sources: event.sources } : {}),
+        // And the memories and past chats it was written with (ADR 0084).
+        ...(usedWords(event.used ?? undefined) ? { used: event.used as Used } : {}),
       };
       if (last && last.role !== "user")
         items[items.length - 1] = { ...last, stats: statsOf(state, event, at), ...files };
@@ -870,6 +1040,7 @@ export function workflowItems(n: Pick<WorkflowNotice, "text" | "run" | "result">
 
 /** What a live event says in the chat on screen; null when it should not interrupt. */
 export function eventText(event: GatewayEvent): string | null {
+  if (event.kind === "panel") return null; // Home redraws; the chat has nothing to say
   if (event.kind === "helper" || event.kind === "workflow") return event.words;
   if (event.kind === "reminder") return `Reminder: ${event.words}`;
   if (event.kind === "watch") return `${WATCH_ICON} ${event.words}`;
@@ -971,6 +1142,12 @@ export function toItems(
       starts.push(items.length);
       return;
     }
+    if (m.role === "user" && m.origin === "signin") {
+      // The message above, run again once the sign-in it waited for was done (ADR 0088).
+      starts.push(items.length);
+      items.push({ role: "notice", text: "Signed in. Carrying on with your request" });
+      return;
+    }
     if (m.role === "user" && m.origin === "brief") {
       // A helper's chat starts with the work it was given, not with something the user typed.
       starts.push(items.length);
@@ -1017,6 +1194,8 @@ export function toItems(
       ...(m.files?.length ? { files: m.files } : {}),
       ...(m.cards?.length ? { cards: m.cards } : {}),
       ...(m.unchecked?.length ? { unchecked: m.unchecked } : {}),
+      ...(m.sources?.length ? { sources: m.sources } : {}),
+      ...(usedWords(m.used) && m.used ? { used: m.used } : {}),
     };
     if (text || m.files?.length || m.cards?.length)
       items.push({ role: "assistant", text, ...files });
@@ -1025,6 +1204,7 @@ export function toItems(
       const status = p.type === "tool_call" && p.id ? results.get(p.id) : undefined;
       if (status && p.id) {
         const step: ChatItem = { role: "step", text: p.label ?? SOME_STEP, callId: p.id, status };
+        Object.assign(step, drawn(p.name));
         if (p.latency_ms !== undefined) step.ms = p.latency_ms;
         items.push(step);
       }

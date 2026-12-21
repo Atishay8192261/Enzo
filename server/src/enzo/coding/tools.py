@@ -342,6 +342,7 @@ def code_tools(  # noqa: PLR0915 - closures
             "are left out."
         ),
         untrusted_output=True,
+        local_output=True,
         activity=_find_words,
     )
     async def find_code_files(args: FindParams) -> Found:
@@ -362,6 +363,7 @@ def code_tools(  # noqa: PLR0915 - closures
             "each match with its file and line number. Files git ignores are left out."
         ),
         untrusted_output=True,
+        local_output=True,
         activity=_search_words,
     )
     async def search_code(args: SearchParams) -> Matches:
@@ -404,6 +406,7 @@ def code_tools(  # noqa: PLR0915 - closures
             "part of a long file."
         ),
         untrusted_output=True,
+        local_output=True,
         activity=lambda a: plain_words(f"Reading {a.path}"),
         prepare=prepare_read,
     )
@@ -577,6 +580,7 @@ def code_tools(  # noqa: PLR0915 - closures
         requires_approval=True,
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
+        local_output=True,
         summary=lambda a: f"Run this command in {_where(a)}: {a.command}",
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
         prepare=prepare_command,
@@ -603,6 +607,7 @@ def code_tools(  # noqa: PLR0915 - closures
         name="git_status",
         description="A granted project's git branch and changed files.",
         untrusted_output=True,
+        local_output=True,
         activity=_status_words,
     )
     async def git_status(args: ProjectParams) -> GitText:
@@ -614,6 +619,7 @@ def code_tools(  # noqa: PLR0915 - closures
         name="git_diff",
         description="The changes in a granted project not yet committed (or only the staged ones).",
         untrusted_output=True,
+        local_output=True,
         activity=_diff_words,
     )
     async def git_diff(args: DiffParams) -> GitText:
@@ -630,6 +636,7 @@ def code_tools(  # noqa: PLR0915 - closures
         name="git_log",
         description="A granted project's latest commits (short hash, date, author, subject).",
         untrusted_output=True,
+        local_output=True,
         activity=_log_words,
     )
     async def git_log(args: LogParams) -> GitText:

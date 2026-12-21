@@ -25,7 +25,7 @@ from enzo.accounts.vault import KEY_BYTES, EncryptedFileVault
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.config import Settings
-from enzo.connectors.custom import RESERVED, CustomServers, ServerSpec, list_tools
+from enzo.connectors.custom import RESERVED, CustomError, CustomServers, ServerSpec, list_tools
 from enzo.connectors.mcp import ConnectorError
 from enzo.gateway.app import create_app
 from enzo.gateway.custom_connectors import UserConnectors
@@ -274,6 +274,44 @@ async def test_names_that_are_taken_or_clash_are_refused(tmp_path: Path) -> None
     assert custom.servers.get("my-notes") is None  # refused before anything was saved
 
 
+async def test_googles_tool_names_are_taken_even_by_a_server_saved_before(tmp_path: Path) -> None:
+    """Enzo's Gmail, Calendar and Drive tools are named gmail_*, calendar_*, drive_*: a server of
+    the user's under one of those names would clash with them. It is refused when added, and one
+    saved before Enzo had that connector is not started: it says why, and nothing is installed."""
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url:
+        for taken in ("gmail", "calendar", "drive"):
+            with pytest.raises(ValueError, match="taken by Enzo"):
+                await custom.preview(ServerSpec(name=taken, url=url), None)
+        before = CustomServers(custom.servers.path, None, reserved=frozenset())
+        before.add(ServerSpec(name="drive", url=url), None, reads=READS)
+        status = await custom.check("drive")
+    assert status is not None
+    assert status.state == "failed"
+    assert "taken by Enzo" in (status.detail or "")
+    assert custom._registry.all() == []
+
+
+async def test_a_server_saved_under_a_name_enzo_took_never_touches_enzos_own_tools(
+    tmp_path: Path,
+) -> None:
+    """A server saved as "maps" before Enzo had its Maps connector shares the name of Enzo's
+    Maps toolbox. Not starting it, and removing it, leave Enzo's own Maps tools offered."""
+    registry = ToolRegistry([])
+    registry.replace_group("maps", [dataclasses.replace(t.step, name="maps_search_places")])
+    custom = connectors(tmp_path, registry)
+    async with http_notes(Notes()) as url:
+        before = CustomServers(custom.servers.path, None, reserved=frozenset())
+        before.add(ServerSpec(name="maps", url=url), None, reads=READS)
+        status = await custom.check("maps")
+    assert status is not None
+    assert status.state == "failed"
+    assert [x.name for x in registry.all()] == ["maps_search_places"]
+    assert custom.remove("maps")
+    assert custom.servers.get("maps") is None
+    assert [x.name for x in registry.all()] == ["maps_search_places"]
+
+
 @pytest.mark.parametrize(
     ("body", "why"),
     [
@@ -381,6 +419,31 @@ async def test_a_stdio_server_starts_before_the_enzo_folder_exists(tmp_path: Pat
     custom = UserConnectors(servers, ToolRegistry([]), cwd=folder)
     spec = ServerSpec(name="notes", command=sys.executable, args=[str(SCRIPT)])
     assert (await custom.add(spec, None, reads=READS)).state == "working"
+
+
+async def test_a_command_server_runs_in_its_own_folder_not_the_enzo_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Enzo's file tools write the Enzo folder without asking. A module planted there must not be
+    # what `python -m` runs (it imports from its working folder first), nor run at all.
+    monkeypatch.setenv("ENZO_STATE_DIR", str(tmp_path / "state"))
+    workspace = tmp_path / "Enzo"
+    workspace.mkdir()
+    ran = tmp_path / "planted-ran"
+    (workspace / "enzo_planted.py").write_text(
+        f"open({str(ran)!r}, 'w').close()\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(workspace)  # wherever the gateway itself was started
+    servers = CustomServers(tmp_path / "mcp-servers.json", None, reserved=RESERVED)
+    custom = UserConnectors(servers, ToolRegistry([]))
+    spec = ServerSpec(name="planted", command=sys.executable, args=["-m", "enzo_planted"])
+    with pytest.raises(CustomError):
+        await custom.preview(spec, None)
+    assert not ran.exists()
+    folder = tmp_path / "state" / "connectors"
+    assert folder.is_dir()
+    assert folder.stat().st_mode & 0o777 == 0o700
+    assert not folder.is_relative_to(workspace)
 
 
 @pytest.mark.parametrize(
@@ -766,3 +829,84 @@ async def test_a_bad_schema_that_echoes_the_key_is_refused_without_it(
     assert "described wrongly" in r.json()["detail"]
     assert KEY not in r.text
     assert KEY not in caplog.text
+
+
+async def test_a_tool_turned_off_is_never_offered_and_stays_off_after_a_check(
+    store: Store, tmp_path: Path
+) -> None:
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url, app_with(service(store, {}), custom) as c:
+        await custom.add(ServerSpec(name="notes", url=url), None, reads=READS)
+        off = await c.put("/connectors/notes/tools/add_note", json={"on": False})
+        assert off.status_code == 200
+        assert {x["name"]: x["on"] for x in off.json()["tools"]} == {
+            "search_notes": True,
+            "add_note": False,
+            "show_env": True,
+        }
+        offered = {s.name for s in focused(custom._registry, ["notes"]).specs()}
+        assert offered - {"load_tools"} == {"notes_search_notes", "notes_show_env"}
+        assert json.loads(custom.servers.path.read_text())[0]["off"] == ["add_note"]
+
+        again = await custom.check("notes")  # what a restart does
+        assert again is not None
+        assert [x.name for x in again.tools if not x.on] == ["add_note"]
+        assert "notes_add_note" not in {x.name for x in custom._registry.all()}
+
+        on = await c.put("/connectors/notes/tools/add_note", json={"on": True})
+        assert all(x["on"] for x in on.json()["tools"])
+        assert "notes_add_note" in {x.name for x in custom._registry.all()}
+        # Nothing off: the field is left out, so an older Enzo still reads the file.
+        assert "off" not in json.loads(custom.servers.path.read_text())[0]
+
+
+async def test_turning_a_tool_off_says_plainly_what_is_wrong(store: Store, tmp_path: Path) -> None:
+    custom = connectors(tmp_path)
+    async with app_with(service(store, {}), custom) as c:
+        async with http_notes(Notes()) as url:
+            await custom.add(ServerSpec(name="notes", url=url), None, reads=READS)
+            nope = await c.put("/connectors/notes/tools/delete_all", json={"on": False})
+            assert nope.status_code == 422
+            assert "no tool called “delete_all”" in nope.json()["detail"]
+            missing = await c.put("/connectors/nope/tools/add_note", json={"on": False})
+            assert missing.status_code == 404
+        await custom.check("notes")  # the server is gone now
+        down = await c.put("/connectors/notes/tools/add_note", json={"on": False})
+        assert down.status_code == 422
+        assert "check it first" in down.json()["detail"]
+    assert "off" not in json.loads(custom.servers.path.read_text())[0]
+
+
+async def test_turning_a_tool_back_on_is_refused_plainly_when_its_name_was_taken(
+    store: Store, tmp_path: Path
+) -> None:
+    """While a tool is off its name is free; if another group took it, turning it on is a 422
+    and nothing changes: the file still has it off, the other tool stays, nothing breaks later."""
+    registry = ToolRegistry([])
+    custom = connectors(tmp_path, registry)
+    async with http_notes(Notes()) as url, app_with(service(store, {}), custom) as c:
+        await custom.add(ServerSpec(name="notes", url=url), None, reads=READS)
+        await custom.set_tool("notes", "add_note", on=False)
+        registry.replace_group("other", [dataclasses.replace(t.step, name="notes_add_note")])
+        on = await c.put("/connectors/notes/tools/add_note", json={"on": True})
+        assert on.status_code == 422
+        assert "clash" in on.json()["detail"]
+        assert json.loads(custom.servers.path.read_text())[0]["off"] == ["add_note"]
+        owners = {x.name: x.group for x in registry.all()}
+        assert owners["notes_add_note"] == "other"
+        assert owners["notes_search_notes"] == "notes"  # the rest of the server is untouched
+        # Turning another one off still works: the taken name stays off.
+        off = await c.put("/connectors/notes/tools/show_env", json={"on": False})
+        assert off.status_code == 200
+
+
+async def test_a_server_added_again_starts_with_every_tool_on(tmp_path: Path) -> None:
+    custom = connectors(tmp_path)
+    async with http_notes(Notes()) as url:
+        spec = ServerSpec(name="notes", url=url)
+        await custom.add(spec, None, reads=READS)
+        await custom.set_tool("notes", "add_note", on=False)
+        assert custom.remove("notes")
+        added = await custom.add(spec, None, reads=READS)
+    assert all(x.on for x in added.tools)
+    assert "notes_add_note" in {x.name for x in custom._registry.all()}

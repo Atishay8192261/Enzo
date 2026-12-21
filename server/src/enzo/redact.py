@@ -18,7 +18,10 @@ _MORE = re.compile(
     r"|\b[Bb]earer[ \t]+[A-Za-z0-9._~+/=-]{8,}"
 )
 #: A header's token may sit on the next line; in prose, the next line's first word is no token.
-_HEADER = re.compile(r"(\b(?i:authorization):\s*)[Bb]earer\s+[A-Za-z0-9._~+/=-]{8,}")
+_HEADER = re.compile(
+    r"(\b(?i:authorization):\s*)[Bb]earer\s+[A-Za-z0-9._~+/=-]{8,}"
+    r"|(\b(?i:x-api-key|x-goog-api-key|api-key):[ \t]*)[^\s\"',;]{8,}"
+)
 
 
 def redact(text: str, secrets: Iterable[str] = ()) -> str:
@@ -26,5 +29,5 @@ def redact(text: str, secrets: Iterable[str] = ()) -> str:
     for secret in sorted({s for s in secrets if len(s) >= MIN_SECRET}, key=len, reverse=True):
         text = text.replace(secret, REDACTED)
     text = KEY_SHAPES.sub(REDACTED, text)
-    text = _HEADER.sub(rf"\1{REDACTED}", text)
+    text = _HEADER.sub(lambda m: (m.group(1) or m.group(2)) + REDACTED, text)
     return _MORE.sub(REDACTED, text)

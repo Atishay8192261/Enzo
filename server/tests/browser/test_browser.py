@@ -5,8 +5,10 @@ steps wait for the exact action), §12.4 (page text is data), §12.5 (forms get 
 """
 
 import asyncio
+import contextlib
 import io
 import json
+import socket
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -44,6 +46,11 @@ def chat() -> uuid.UUID:
     return conversation
 
 
+#: What the user asked for: what Enzo types comes from here. Text it wrote itself after reading a
+#: page would ask first (ADR 0104, decision 9).
+ASKED = [Message.user("Buy the blue kettle for Ada Lovelace, to 1 Main St.")]
+
+
 def start(shop: Running, path: str = "/product/kettle", cid: str = "s1") -> Message:
     return calls(
         call(
@@ -62,7 +69,7 @@ async def approve_start(
     """Ask for a task, check its one card, approve it, and run the steps after it."""
     registry = ToolRegistry(browser_tools(browsers))
     brain = PageBrain([start(shop, path), *steps])
-    events, paused = await run(brain, registry)
+    events, paused = await run(brain, registry, list(ASKED))
     assert paused.stop == "approval_pending"
     (card,) = paused.pending
     events2, out = await run(brain, registry, list(paused.messages), decisions={card.id: True})
@@ -99,7 +106,7 @@ async def test_one_approval_for_the_task_then_steps_run_without_more_cards(
             Message.assistant("The kettle is in the cart and the address is filled in."),
         ]
     )
-    events, paused = await run(brain, registry)
+    events, paused = await run(brain, registry, list(ASKED))
     assert paused.stop == "approval_pending"
     (card,) = paused.pending
     # The one card: what Enzo will do, on exactly which sites, and what still asks.
@@ -458,6 +465,65 @@ async def test_a_page_never_reaches_enzos_own_gateway_even_on_an_approved_site(
         assert attacker.record.requests == []
     finally:
         await b.close_all()
+
+
+@pytest.mark.parametrize("path", ["/away", "/twice"])
+async def test_a_redirect_cannot_lead_off_the_approved_sites_or_inside_the_network(
+    browsers: Browsers, shop: Running, attacker: Running, path: str
+) -> None:
+    """Security review M3: the guard saw only a visit's first address, never where its
+    redirects led (here an unapproved address inside the private network)."""
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/")
+    with contextlib.suppress(BrowserToolError):
+        await session.goto(f"{shop.url}{path}")
+    view = await session.view()
+    assert "Blocked a redirect to 127.0.0.1" in " ".join(view.notes)
+    assert attacker.record.requests == []
+    assert f"GET {path}" in shop.record.requests
+
+
+async def test_a_redirect_within_the_approved_sites_is_followed_once(
+    browsers: Browsers, shop: Running
+) -> None:
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/")
+    await session.goto(f"{shop.url}/moved")
+    view = await session.view()
+    assert view.url == f"{shop.url}/product/kettle"
+    assert not any("Blocked" in n for n in view.notes)
+    assert shop.record.requests.count("GET /moved") == 1
+    assert shop.record.requests.count("GET /product/kettle") == 1
+
+
+async def test_a_click_that_redirects_slowly_ends_on_the_new_page(
+    browsers: Browsers, shop: Running
+) -> None:
+    """Review of #257: the step waited for nothing and ended on the old page."""
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/links")
+    await session.act(lambda: session.page.get_by_role("link", name="Slow link").click(), "click")
+    view = await session.view()
+    assert view.url == f"{shop.url}/product/toaster"
+    assert shop.record.requests.count("GET /product/toaster") == 1
+
+
+async def test_a_redirect_left_from_one_step_is_not_followed_by_the_next(
+    browsers: Browsers, shop: Running
+) -> None:
+    session = await browsers.start(chat(), "read", [shop.url], f"{shop.url}/")
+    # A hop a page left behind between steps (a timer, a late answer).
+    session._next_hops[session.page.main_frame] = (f"{shop.url}/product/toaster", 1)
+    await session.goto(f"{shop.url}/cart")
+    view = await session.view()
+    assert view.url == f"{shop.url}/cart"
+    assert "GET /product/toaster" not in shop.record.requests
+
+
+async def test_a_page_that_cannot_be_reached_says_why(browsers: Browsers, shop: Running) -> None:
+    with socket.socket() as probe:  # a port nothing listens on
+        probe.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    session = await browsers.start(chat(), "read", [shop.url, closed], f"{shop.url}/")
+    with pytest.raises(BrowserToolError, match="could not open"):
+        await session.goto(f"{closed}/")
 
 
 async def test_a_page_that_changes_between_the_check_and_the_step_refuses_the_step(

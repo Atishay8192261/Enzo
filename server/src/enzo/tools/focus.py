@@ -9,6 +9,9 @@ names of its tools, so the brain knows what exists without paying for every sche
   What a chat loaded stays loaded (read back from its own history: the ``load_tools`` results it
   still holds), in load order, so the cached prefix holds turn after turn. A summary of older
   turns (spec §5.2) rebuilds the prompt anyway; loads it summarized away are dropped then.
+- With tool search (Claude, ADR 0040 #7): every toolbox tool is also sent, deferred, and a load
+  result refers to the tools it loads. The tool list then never changes, so nothing cached is
+  rewritten when a toolbox loads. Other brains get exactly the list above.
 - Safe: a tool that was not offered never runs. A call to one is refused with the exact call to
   make first, like any unknown tool. Approvals and checks are unchanged: a loaded tool is the
   same tool.
@@ -21,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from enzo.brain.models import Message, ToolResult
+from enzo.brain.models import Message, ToolResult, ToolSpec
 from enzo.tools.registry import Tool, ToolRegistry, tool
 
 LOAD_TOOLS = "load_tools"
@@ -40,10 +43,13 @@ TOOLBOXES: dict[str, str] = {
     "browser": "A live browser for pages that need clicks, forms, a cart or a sign-in",
     "computer": "The user's desktop apps (Notes, Mail, Finder, any app): see windows, click, type",
     "schedule": "Tasks Enzo does on its own later or again and again; the user's daily brief (set "
-    "it, show it now, turn Gmail drafts on or off); list or cancel reminders and other schedules",
+    "it, or show it now) and reply drafts saved in Gmail after it; list or cancel what is "
+    "scheduled (reminders included)",
     "watches": "Be told when something changes: a page, new emails, the calendar, a pull "
     "request's checks or comments",
     "goals": "The user's goals: create one, record a step done, close one, list them",
+    "panels": "Panels on the user's Home screen: make one (a card of live numbers, a list or a "
+    "summary that Enzo refreshes on a schedule), and fill one during its own run",
     "people": "People in the user's life (add someone or add to what you know, find, forget, "
     "birthday reminders) and what is tracked with them (lent, borrowed, owed, waiting for)",
     "helpers": "Hand long work of many steps to a helper working in the background; stop one",
@@ -51,13 +57,16 @@ TOOLBOXES: dict[str, str] = {
     "requests): run or stop one",
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
     "chats": "The user's other chats: list them, read one when the user asks about it",
-    "cards": "Show options, products, an agenda or a checklist as a card in the chat",
+    "cards": "Show options, products, an agenda, an event, trips, links or a checklist as a "
+    "card in the chat",
     "code": "The user's own code projects on this computer: grant a project folder, find, "
     "search and read its files, change them (each change shown as a diff), run its tests or "
     "build, git status, diff, log and commit",
     "github": "GitHub: repositories, issues, pull requests, reviews and checks",
-    "google": "Gmail and Google Calendar: read, search, write and send email; read and change "
-    "events",
+    "google": "Gmail, Google Calendar and Google Drive: read, search, write and send email; read "
+    "and change events; find and read Drive files, save a new one",
+    "maps": "Google Maps: find places (hours, ratings, addresses), work out routes and travel "
+    "times, the weather and air quality anywhere",
 }
 
 
@@ -71,6 +80,7 @@ _WORDS = {
     "schedule": "scheduled tasks",
     "watches": "watches",
     "goals": "goals",
+    "panels": "panels",
     "people": "the people you know",
     "helpers": "helpers",
     "workflows": "workflows",
@@ -79,7 +89,8 @@ _WORDS = {
     "cards": "cards",
     "code": "your code projects",
     "github": "GitHub",
-    "google": "Gmail and Calendar",
+    "google": "Gmail, Calendar and Drive",
+    "maps": "Google Maps",
 }
 
 
@@ -106,12 +117,24 @@ class Loaded(BaseModel):
     tools: list[str]
 
 
-def load_tool(catalog: Mapping[str, Sequence[str]]) -> Tool[LoadParams, Loaded]:
-    """The ``load_tools`` tool over ``catalog`` (toolbox → its tools' names, in order)."""
+#: What loading a connector's toolbox says when its account is not connected at all: the
+#: sign-in command, so the request is picked up after it (ADR 0088).
+NOT_CONNECTED = {
+    "github": "GitHub is not connected: run /login github",
+    "google": "Google is not connected: run /login google",
+}
+
+
+def load_tool(
+    catalog: Mapping[str, Sequence[str]], unusable: Mapping[str, str] | None = None
+) -> Tool[LoadParams, Loaded]:
+    """The ``load_tools`` tool over ``catalog`` (toolbox → its tools' names, in order).
+    ``unusable``: connectors whose account is saved but cannot be used now, and why (#233)."""
+    why = {b: r for b, r in (unusable or {}).items() if b not in catalog}
     lines = [
         f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} ({', '.join(names)})"
         for box, names in catalog.items()
-    ]
+    ] + [f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} (cannot load now)" for box in why]
     description = (
         "Load more of Enzo's tools. Only the core ones are offered at first; the rest come in "
         "toolboxes, loaded by name, and stay loaded for this chat. Load one as soon as a task "
@@ -125,12 +148,15 @@ def load_tool(catalog: Mapping[str, Sequence[str]]) -> Tool[LoadParams, Loaded]:
 
     @tool(name=LOAD_TOOLS, description=description, activity=loading)
     async def load_tools(p: LoadParams) -> Loaded:
-        unknown = [b for b in p.toolboxes if b not in catalog]
+        unknown = list(dict.fromkeys(b for b in p.toolboxes if b not in catalog))
         if unknown:
-            msg = (
-                f"No toolbox called {', '.join(unknown)}. The toolboxes are: {', '.join(catalog)}."
-            )
-            raise ValueError(msg)
+            said = [why.get(b) or NOT_CONNECTED.get(b) for b in unknown]
+            rest = [b for b, s in zip(unknown, said, strict=True) if s is None]
+            if rest:
+                said.append(
+                    f"No toolbox called {', '.join(rest)}. The toolboxes are: {', '.join(catalog)}."
+                )
+            raise ValueError(" ".join(s for s in said if s))
         boxes = list(dict.fromkeys(p.toolboxes))
         return Loaded(loaded=boxes, tools=[n for b in boxes for n in catalog[b]])
 
@@ -166,7 +192,55 @@ def focused(registry: ToolRegistry, loaded: Sequence[str]) -> ToolRegistry:
         return registry
     tools = registry.all()
     offered = [t for t in tools if t.toolbox is None and t.name != LOAD_TOOLS]
-    offered.append(load_tool(boxes))
+    offered.append(load_tool(boxes, registry.unusable))
     chosen = [b for b in dict.fromkeys(loaded) if b in boxes]
     offered += [t for b in chosen for t in tools if t.toolbox == b]
     return registry.offering(offered)
+
+
+def offered_specs(
+    registry: ToolRegistry, view: ToolRegistry, *, vision: bool = True
+) -> list[ToolSpec]:
+    """The specs sent with a focused turn: ``view``'s tools (a loaded toolbox's marked loaded),
+    then every toolbox tool ``view`` holds back, marked not loaded, for a brain with tool search
+    (any other brain is never sent those: :func:`enzo.brain.models.offered_to`)."""
+    boxed = {t.name for t in registry.all() if t.toolbox is not None}
+    specs = [
+        s.model_copy(update={"loaded": True})
+        if s.name in boxed
+        else s.model_copy(update={"loads": True})
+        if s.name == LOAD_TOOLS
+        else s
+        for s in view.specs(vision=vision)
+    ]
+    shown = {s.name for s in specs}
+    held = [n for names in registry.toolboxes().values() for n in names if n not in shown]
+    return specs + [
+        s.model_copy(update={"loaded": False}) for s in registry.specs(held, vision=vision)
+    ]
+
+
+def with_references(messages: Sequence[Message]) -> list[Message]:
+    """``messages`` with each successful ``load_tools`` result naming the tools it loaded, so a
+    brain with tool search is sent them as references (never stored: set just before a call)."""
+    out: list[Message] = []
+    for message in messages:
+        parts = tuple(
+            p.model_copy(update={"references": tuple(_tools(p.content))})
+            if isinstance(p, ToolResult) and p.name == LOAD_TOOLS and not p.is_error
+            else p
+            for p in message.parts
+        )
+        out.append(
+            message.model_copy(update={"parts": parts}) if parts != message.parts else message
+        )
+    return out
+
+
+def _tools(content: str) -> list[str]:
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        return []
+    names = data.get("tools") if isinstance(data, dict) else None
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []

@@ -44,8 +44,15 @@
    search box (chat boxes send on Enter, even multi-line ones), on a risky focused button or with
    a risky default button, Cmd/Ctrl+Enter, Cmd+Shift+D; Delete outside a text field; typing into
    a password, card or one-time-code field, a Luhn card number, or text that looks like a secret;
-   a click landing in, or opening, an app outside the task (a yes adds it). When Enzo cannot tell
-   what has the keyboard, Enter and Delete ask.
+   opening an app outside the task (a yes adds it). When Enzo cannot tell what has the keyboard,
+   Enter and Delete ask.
+   **Update (security review, Dec 2026, M8):** a click landing in another app used to ask only
+   "add the app", though Enzo cannot read that app's elements and so cannot tell whether the
+   click presses its Send or Delete; and `computer_type` typed control characters, so a `\r`
+   pressed Enter and DEL deleted without the key checks. Now a click that lands in another app
+   is refused (the brain opens that app first, which asks when it is new, and clicks there are
+   checked as usual), and text with a control character (other than a line break) is invalid:
+   keys go through `computer_press`.
 5. **Never done, whatever is approved:** typing a password, card number or secret that is not in
    the user's own message this turn (never from memory or the screen: the user types it
    themselves); driving terminals (they run commands and show Enzo's own cards), web browsers
@@ -75,8 +82,13 @@
 11. **Where a click lands (#86):** macOS lists the system's own windows with the apps' (the
     Dock keeps a layer over the whole screen at level 20; Notification Center, Control Center).
     Windows of a process that is not an app in the Dock are overlays (`enzo.desktop.mac_windows`,
-    pure and tested with window lists as macOS returns them): clicks and scrolls pass through
-    them (`window_at`), and screenshots ignore an overlay covering the whole screen (smaller ones,
+    pure and tested with window lists as macOS returns them). Clicks and scrolls pass through
+    an overlay only when it is as big as a display (the Dock's layer) or it is Enzo's own sign
+    (`see_through`, `window_at`). Any other overlay at the point (a password prompt, a
+    notification, Spotlight) takes the click itself, so Enzo refuses it: it is no app the task
+    approved. Before, such a click counted as the app's beneath, so an approved click in Notes
+    could press Allow on a system dialog. Not covered: the Dock's icons sit in that full-screen
+    layer, so a click on one still counts as the app beneath. Screenshots ignore an overlay covering the whole screen (smaller ones,
     a banner, stay black). The menu bar belongs to the app in front. Window bounds, AX positions
     and Quartz mouse events are all global points (top left of the main display); a screenshot
     point maps back through the screen's size in points, so the backing scale never enters a

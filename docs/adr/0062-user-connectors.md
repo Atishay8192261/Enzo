@@ -29,9 +29,11 @@ outside Enzo's control.
    over: listing, adding and removing say so (422) until the user fixes or moves it; the gateway still starts.
 4. **Transports:** streamable HTTP (`https://`, or `http://` only to this computer: 127.0.0.1, ::1, localhost, so a
    key never crosses a network in the clear); the key goes as `Authorization: Bearer <key>` or raw in the header
-   the user names. stdio: the command runs in the Enzo folder with `run_command`'s environment allowlist (never
-   `ENZO_*` or another provider's key) plus its own key in the variable the user names; a process per use, in its
-   own session; its stderr is not Enzo's log. A command with a key needs `--env` (it has no default place for one).
+   the user names. stdio: the command runs in its own private folder (never the Enzo folder, which the file tools write
+   without asking: `python -m` and `npx` run what they find in their working folder first; changed 2026-12-18)
+   with `run_command`'s environment allowlist (never `ENZO_*` or another provider's key) plus its own key in the
+   variable the user names; a process per use, in its own session; its stderr is not Enzo's log. A command with a key
+   needs `--env` (it has no default place for one).
 5. **Tools work like GitHub's (ADR 0012):** `<name>_<tool>`, one toolbox per server (loaded on demand,
    ADR 0040), strict arguments (nothing outside the schema rides along), outputs fenced as untrusted, every change
    asks with its exact arguments (three-choice approvals, ADR 0049).
@@ -60,6 +62,14 @@ outside Enzo's control.
    fails, or why the gateway refused the list. The token goes only to a port this user's own program listens on
    (`launcher.listener_is_mine`): `/healthz` answers anyone, so another user's program there gets nothing.
 
+12. **The user can turn a tool off (2026-12-18):** `/connectors off <name> <tool>` (`PUT
+   /connectors/<name>/tools/<tool>`, `{"on": false}`); the names stay in `Saved.off`. An off tool is never put in
+   the registry, so it is neither offered nor run, and it stays off after a check or a restart (the list is read
+   again each time tools are installed). The listing still shows it, marked off. A name the server does not list,
+   or a server that is not connected, is refused plainly. Removing and adding again starts with every tool on.
+   Turning one back on is checked for a name clash first (another group may have taken the name while it was off):
+   a clash is refused and nothing is saved. `off` is left out of the file while empty, so an older Enzo still reads it.
+
 ## Considered
 
 - **Trust `readOnlyHint` as GitHub does:** a server the user adds can relabel a write as a read after the preview;
@@ -75,4 +85,4 @@ outside Enzo's control.
 
 - Any MCP server works with Enzo's approvals, privacy check and fencing; Enzo trusts none of its words.
 - Setup help: `docs/connectors/custom-mcp.md`.
-- Not yet: OAuth sign-in for HTTP servers, per-tool allow lists, resources and prompts.
+- Not yet: a web switch for turning a tool off, resources and prompts. (Sign-in for HTTP servers: ADR 0098.)

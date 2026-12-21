@@ -31,6 +31,8 @@ export type AgentEvent =
       session?: string | null;
       /** When `session` is null: why it always asks, in a few words ("deletes"). */
       always_asks?: string | null;
+      /** A one-time sign-in card (reference-app gap 2): the site and a username hint. */
+      login?: { site: string | null; username_hint: string | null } | null;
     }
   /**
    * A step runs without a card: the user approved this kind of action for this session
@@ -58,6 +60,10 @@ export type AgentEvent =
       cards?: Card[];
       /** Prices the reply gave that nothing Enzo read in the chat holds (spec §14, ADR 0079). */
       unchecked?: string[];
+      /** Where results Enzo never keeps came from, shown right under the reply (ADR 0080). */
+      sources?: Source[];
+      /** The memories and past chats this reply was written with (ADR 0084); null when none. */
+      used?: Used | null;
       /** How full the chat now is (EZ-12); null when no model account is connected. */
       context?: ContextUse | null;
     }
@@ -84,7 +90,31 @@ export interface DeliveredFile {
   media_type: string;
 }
 
-/** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda or products. */
+/**
+ * A source a reply must show (ADR 0080): Google Maps results carry one each, and the service
+ * asks that its name ("Google Maps", never translated) and each title link back right under it.
+ */
+export interface Source {
+  service: string;
+  title: string;
+  /** Always https (the gateway drops anything else). */
+  url: string;
+}
+
+/**
+ * What recall put in a reply's prompt (ADR 0084): a memory's words (null: forgotten since) and
+ * a past chat's title (null: it has none).
+ */
+export interface Used {
+  memories: (string | null)[];
+  chats: (string | null)[];
+  /** Each memory's number (`/forget 7`), beside `memories`; null for a forgotten one. Older
+   * servers leave it out. */
+  memory_numbers?: (number | null)[];
+}
+
+/** What a card holds (spec §10.3, ADR 0042): choices, a list, an agenda, products, an event,
+ * trips or links. */
 /**
  * How full a chat's prompt is before its next message, in tokens (EZ-12): what Enzo counts
  * before every call. `percent` is of `compact_at`: at 100 the next message has older messages
@@ -108,7 +138,7 @@ export interface ContextUse {
 }
 
 export interface Card {
-  kind: "options" | "list" | "agenda" | "products";
+  kind: "options" | "list" | "agenda" | "products" | "event" | "trips" | "links";
   title: string;
   items: CardItem[];
 }
@@ -126,6 +156,26 @@ export interface CardItem {
   site?: string | null;
   /** A short tag: "Best value". */
   note?: string | null;
+  /** An event's day, YYYY-MM-DD, drawn as a date tile. */
+  date?: string | null;
+  /** A trip's leg: when it leaves and gets in ("07:27", "12:37 +1"), and from where to where. */
+  depart?: string | null;
+  arrive?: string | null;
+  origin?: string | null;
+  destination?: string | null;
+  /** A trip's length ("6h 10m") and its stops ("Nonstop", "1 stop, MIA"). */
+  duration?: string | null;
+  stops?: string | null;
+}
+
+/** A reply a fallback brain answered (spec §1.3.4): who answered, who failed, and why. */
+export interface Fallback {
+  /** The model that answered. */
+  answered: string;
+  /** The model asked first, which was unavailable. */
+  failed: string;
+  /** The brain error kind: "rate_limit", "server_error", "timeout", "connection". */
+  reason: string;
 }
 
 /** What brain calls used: for one reply, one turn, or a whole chat (#49). */
@@ -148,6 +198,8 @@ export interface Usage {
   model_ms: number;
   /** When the first call started (ISO time): about when the message was sent. */
   started_at: string | null;
+  /** Set when a fallback brain gave (part of) the reply; null or absent otherwise. */
+  fallback?: Fallback | null;
 }
 
 export type StopReason =
@@ -231,6 +283,12 @@ export function toAgentEvent(event: string, data: string): AgentEvent | undefine
   ) {
     throw new MalformedEventError(event, data);
   }
+  if (type === "done" && body.sources !== undefined && !isSources(body.sources)) {
+    throw new MalformedEventError(event, data);
+  }
+  if (type === "done" && body.used != null && !isUsed(body.used)) {
+    throw new MalformedEventError(event, data);
+  }
   if (type === "done" && body.context != null && !matches(body.context, CONTEXT_SHAPE)) {
     throw new MalformedEventError(event, data);
   }
@@ -247,6 +305,23 @@ const FILE_SHAPE: Shape = {
 
 function isFiles(v: unknown): v is DeliveredFile[] {
   return Array.isArray(v) && v.every((f) => matches(f, FILE_SHAPE));
+}
+
+const SOURCE_SHAPE: Shape = { service: "string", title: "string", url: "string" };
+
+/** Sources whose links are https: anything else (`javascript:`) is malformed. */
+function isSources(v: unknown): v is Source[] {
+  return (
+    Array.isArray(v) &&
+    v.every((s) => matches(s, SOURCE_SHAPE) && (s.url as string).startsWith("https://"))
+  );
+}
+
+function isUsed(v: unknown): v is Used {
+  const names = (l: unknown) =>
+    Array.isArray(l) && l.every((s) => s === null || typeof s === "string");
+  const o = v as Record<string, unknown>;
+  return typeof v === "object" && v !== null && names(o.memories) && names(o.chats);
 }
 
 const CONTEXT_SHAPE: Shape = {

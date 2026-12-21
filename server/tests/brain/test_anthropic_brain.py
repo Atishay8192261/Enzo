@@ -175,6 +175,21 @@ def test_request_translation() -> None:
     assert request["max_tokens"] == 1000
 
 
+def test_a_request_holding_an_unkept_result_skips_the_prompt_cache() -> None:
+    """Google Maps content may not be cached (ADR 0080): a request that holds a whole result
+    goes without ``cache_control``, wherever in the turn the result sits; others keep it."""
+    b = brain(streaming(wire_message([])))
+    call = ToolCall(id="t1", name="find_place", arguments_json="{}")
+    whole = ToolResult(call_id="t1", name="find_place", content="opens at 7", unstored=True)
+    turn = [Message.user("x"), Message.assistant(tool_calls=(call,))]
+    after = [Message.assistant("Blue Bottle opens at 7."), Message.user("and on Sunday?")]
+    request = b.build_request([*turn, Message.tool(whole), *after], [SPEC], "auto", 10)
+    assert "cache_control" not in request
+    kept = whole.model_copy(update={"unstored": False})
+    request = b.build_request([*turn, Message.tool(kept), *after], [SPEC], "auto", 10)
+    assert request["cache_control"] == {"type": "ephemeral"}
+
+
 def test_malformed_arguments_from_another_brain_stay_visible() -> None:
     bad = ToolCall(id="t1", name="search_web", arguments_json='{"query": ')
     request = brain(streaming(wire_message([]))).build_request(
@@ -429,3 +444,95 @@ def test_images_go_as_base64_blocks_in_user_messages_and_tool_results() -> None:
         brain(streaming(wire_message([]))).build_request(
             [Message(role="user", parts=(TextPart(text="x"), pic))], [], "auto", 100
         )
+
+
+def _boxed(name: str, *, loaded: bool) -> ToolSpec:
+    return SPEC.model_copy(update={"name": name, "loaded": loaded})
+
+
+LOAD = ToolSpec.from_model("load_tools", "Load more tools", SearchWeb)
+
+
+def _loading_turn(*, references: tuple[str, ...]) -> list[Message]:
+    call = ToolCall(id="t1", name="load_tools", arguments_json='{"toolboxes": ["mail"]}')
+    result = ToolResult(
+        call_id="t1",
+        name="load_tools",
+        content='{"loaded": ["mail"], "tools": ["send_email"]}',
+        references=references,
+    )
+    return [Message.user("mail Sam"), Message.assistant(tool_calls=(call,)), Message.tool(result)]
+
+
+def test_with_tool_search_every_toolbox_tool_is_deferred_and_the_list_never_changes() -> None:
+    """ADR 0040 #7: the same tool list before and after a load, so the cache holds."""
+    b = brain(streaming(wire_message([])), tool_search=True)
+    before = [LOAD, _boxed("zip_files", loaded=False), _boxed("send_email", loaded=False)]
+    after = [LOAD, _boxed("send_email", loaded=True), _boxed("zip_files", loaded=False)]
+    first = b.build_request([Message.user("x")], before, "auto", 10)["tools"]
+    second = b.build_request([Message.user("x")], after, "auto", 10)["tools"]
+    assert first == second
+    assert [(t["name"], t.get("defer_loading")) for t in first] == [
+        ("load_tools", None),
+        ("send_email", True),
+        ("zip_files", True),
+    ]
+    assert b.capabilities.tool_search
+
+
+def test_a_load_result_refers_to_the_deferred_tools_it_loads() -> None:
+    b = brain(streaming(wire_message([])), tool_search=True)
+    tools = [LOAD, _boxed("send_email", loaded=True)]
+    request = b.build_request(_loading_turn(references=("send_email",)), tools, "auto", 10)
+    assert request["messages"][2]["content"] == [
+        {
+            "type": "tool_result",
+            "tool_use_id": "t1",
+            "content": [{"type": "tool_reference", "tool_name": "send_email"}],
+            "is_error": False,
+        }
+    ]
+
+
+def test_without_tool_search_nothing_is_deferred_or_referenced() -> None:
+    b = brain(streaming(wire_message([])))
+    tools = [LOAD, _boxed("send_email", loaded=True), _boxed("zip_files", loaded=False)]
+    request = b.build_request(_loading_turn(references=("send_email",)), tools, "auto", 10)
+    assert [t["name"] for t in request["tools"]] == ["load_tools", "send_email"]
+    assert all("defer_loading" not in t for t in request["tools"])
+    assert request["messages"][2]["content"][0]["content"] == (
+        '{"loaded": ["mail"], "tools": ["send_email"]}'
+    )
+    assert not b.capabilities.tool_search
+
+
+def test_a_reference_to_a_tool_not_sent_falls_back_to_the_text() -> None:
+    """The API refuses a reference to a tool missing from ``tools``: the result stays text."""
+    b = brain(streaming(wire_message([])), tool_search=True)
+    request = b.build_request(_loading_turn(references=("send_email",)), [LOAD], "auto", 10)
+    assert isinstance(request["messages"][2]["content"][0]["content"], str)
+
+
+def test_tool_search_never_defers_every_tool() -> None:
+    """At least one tool must stay not deferred, or the API refuses the request."""
+    b = brain(streaming(wire_message([])), tool_search=True)
+    request = b.build_request([Message.user("x")], [_boxed("a", loaded=True)], "auto", 10)
+    assert request["tools"] == [
+        {"name": "a", "description": "Search the web", "input_schema": SPEC.parameters}
+    ]
+
+
+async def test_count_tokens_sends_the_same_deferred_tools_and_references() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"input_tokens": 7})
+
+    tools = [LOAD, _boxed("send_email", loaded=True)]
+    await brain(handler, tool_search=True).count_tokens(
+        _loading_turn(references=("send_email",)), tools=tools
+    )
+    body = json.loads(seen[0].content)
+    assert body["tools"][1]["defer_loading"] is True
+    assert body["messages"][2]["content"][0]["content"][0]["type"] == "tool_reference"

@@ -1,4 +1,4 @@
-import { KIND_WORDS, type LibraryClient, libraryFacts, libraryOrigin } from "@enzo/chat";
+import { KIND_WORDS, type LibraryClient, libraryFacts, libraryOrigin, reasonOf } from "@enzo/chat";
 import type { LibraryItem, LibraryKind, LibraryText } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 import { saveFile } from "./Files.tsx";
@@ -164,14 +164,14 @@ export function Library({ client }: { client: LibraryClient }) {
  * One item, read here: a web page drawn in a sandbox where nothing runs, a sheet as a table,
  * Markdown as a reply is, anything else (PDF, Word) as its text.
  */
-function Reader({
+export function Reader({
   item,
   client,
   onBack,
   onSave,
 }: {
   item: LibraryItem;
-  client: LibraryClient;
+  client: Pick<LibraryClient, "file" | "libraryText">;
   onBack: () => void;
   onSave: () => void;
 }) {
@@ -289,6 +289,4 @@ export function parseCsv(text: string, sep = ","): string[][] {
   return rows;
 }
 
-function message(e: unknown): string {
-  return e instanceof Error ? e.message.replace(/^.*?HTTP \d+: /, "") : String(e);
-}
+const message = reasonOf;

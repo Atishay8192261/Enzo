@@ -6,10 +6,13 @@ import {
   type ChatClient,
   type ChatsClient,
   type ConnectorsClient,
+  type ConnectorToolsClient,
   type ContextClient,
   type ConversationMemory,
   canSeeImages,
   computerSign,
+  DEFAULT_NAME,
+  draftText,
   type FeedClient,
   feedPlace,
   feedText,
@@ -22,23 +25,34 @@ import {
   type ImportClient,
   importedWords,
   type LibraryClient,
+  type LoginsClient,
   type MediaClient,
   type MemoryClient,
+  type MessageDraft,
+  NOTHING_RUNNING,
   type PeopleClient,
+  type PersonaClient,
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
   type QuietClient,
+  queuedText,
+  type RunningLine,
   readsOf,
   reasonOf,
+  runningNow,
   type ScheduleClient,
   type SetupClient,
   type SpendingClient,
   type Start,
+  type StoredImagesClient,
   sessionChoice,
+  signInToConnector,
   signInWithChatGPT,
+  signInWithGitHub,
   signInWithGoogle,
   TEMPORARY_SIGN,
+  type TrashClient,
   toolsWord,
   useChat,
   type WorkflowsClient,
@@ -83,6 +97,8 @@ import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
   checkReply,
+  connectorLine,
+  type ErrorReply,
   echoOf,
   helperLine,
   importCard,
@@ -95,6 +111,7 @@ import {
   runReply,
   scheduledLine,
   signedOut,
+  signInWords,
   stepLine,
   stepNumber,
   watchLine,
@@ -114,7 +131,9 @@ import type { Restart } from "./memory.ts";
 import { type Choice, Picker } from "./Picker.tsx";
 import { Prompt } from "./Prompt.tsx";
 import { Setup } from "./Setup.tsx";
+import { SignInPrompt } from "./SignInPrompt.tsx";
 import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "./Transcript.tsx";
+import { type ImageProtocol, ImagesContext, type KnownImage } from "./terminalImages.ts";
 import { COLOR, markdownStyle } from "./theme.ts";
 import { RESTART_CODE, restartNeeded, type UpdateClient, updateLine } from "./update.ts";
 
@@ -186,6 +205,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   lift: "Lift this rule?",
   helpers: "Your helpers: open one's chat",
   stophelper: "Stop which helper?",
+  running: "Running now: pick one to stop or cancel",
   watches: "Turn on which watch?",
   enable: "Turn this watch on?",
   runs: "Workflow runs: see one's steps",
@@ -314,6 +334,7 @@ export function App({
   healthEveryMs,
   start = "fresh",
   readClipboard = readClipboardImage,
+  showImages = "off",
   downloads = downloadsDir,
   setup = "auto",
   bell = ringBell,
@@ -325,9 +346,11 @@ export function App({
     PlaybooksClient &
     AboutClient &
     ConnectorsClient &
+    ConnectorToolsClient &
     ImportClient &
     AccountsClient &
     ChatsClient &
+    TrashClient &
     MemoryClient &
     ScheduleClient &
     GoalsClient &
@@ -338,6 +361,7 @@ export function App({
     HelpersClient &
     WorkflowsClient &
     ImagesClient &
+    StoredImagesClient &
     LibraryClient &
     FeedClient &
     IdeasClient &
@@ -345,7 +369,9 @@ export function App({
     UpdateClient &
     SpendingClient &
     ContextClient &
-    QuietClient;
+    QuietClient &
+    LoginsClient &
+    PersonaClient;
   memory: ConversationMemory;
   /** Ends the app; `code` 75 asks the launcher to start it again (after an update). */
   onQuit: (code?: number) => void;
@@ -362,6 +388,8 @@ export function App({
   start?: Start;
   /** Reads an image from the system clipboard (Ctrl+V); tests pass a fake. */
   readClipboard?: () => Promise<ClipboardImage | null>;
+  /** How the terminal shows images in the transcript (R2-07); `off` shows where the file is. */
+  showImages?: ImageProtocol;
   /** Where "Save a copy" puts Library files; tests pass a folder of their own. */
   downloads?: () => string;
   /** The guided setup (ADR 0048): `auto` until it was finished once, `now` (`enzo setup`). */
@@ -378,8 +406,7 @@ export function App({
     start,
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
-  const { state, send, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } =
-    chat;
+  const { state, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
   const { queued, sendOrQueue, unqueue } = chat;
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
@@ -395,7 +422,12 @@ export function App({
     google?: GoogleAccess;
     /** The prompt takes the key for an MCP server the user is adding (ADR 0062). */
     connector?: ConnectorSpec;
+    /** The prompt takes a secret for a command (a vault passphrase, a login's password). */
+    secret?: { submit: (secret: string) => Promise<string | ErrorReply> };
+    what?: string;
   } | null>(null);
+  // The one-time sign-in card whose username and password are being typed (ADR 0093).
+  const [signingIn, setSigningIn] = useState<string | null>(null);
   // Another assistant's answer, read into rows and waiting for the user's ticks (ADR 0064).
   const [importing, setImporting] = useState<{
     source: string;
@@ -421,6 +453,8 @@ export function App({
   const [sidebar, setSidebar] = useState<boolean | null>(null); // null: by terminal width
   const [details, setDetails] = useState(true);
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
+  // The name the user gave Enzo (ADR 0081): the header and each reply's lead use it.
+  const [name, setName] = useState(DEFAULT_NAME);
   // Past chats: the newest one for the opening screen's "continue" line, all of them for /chats.
   const [chats, setChats] = useState<ChatSummary[]>([]);
   // /forget: what Enzo remembers, and the one the user is being asked about.
@@ -434,6 +468,8 @@ export function App({
   const [lifting, setLifting] = useState<PrivacyRule | null>(null);
   // /helpers: the helpers to open or stop.
   const [helpers, setHelpers] = useState<Helper[]>([]);
+  // /running: helpers, runs and scheduled items as one list to stop or cancel from.
+  const [runningLines, setRunningLines] = useState<RunningLine[]>([]);
   // Watches: the list to pick from, the one being cancelled, and the check shown before /enable.
   const [watchList, setWatchList] = useState<Watch[]>([]);
   const [unwatching, setUnwatching] = useState<Watch | null>(null);
@@ -467,6 +503,12 @@ export function App({
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const approval = state.approvals[0];
+  // A card answered elsewhere, or gone after a reload, takes its sign-in prompt with it, so the
+  // app's own keys (ctrl+p, esc) don't stay blocked waiting for a form nobody can see.
+  const approvalId = approval?.id;
+  useEffect(() => {
+    if (signingIn && approvalId !== signingIn) setSigningIn(null);
+  }, [signingIn, approvalId]);
   // In a browser or computer task the user watches the app, not the chat: a card there rings
   // the terminal's bell once and stands out (#87).
   const inTask = state.browser !== null || state.computer !== null;
@@ -529,6 +571,13 @@ export function App({
   useEffect(() => {
     if (opened && state.online) loadAccounts();
   }, [opened, state.online, loadAccounts]);
+  useEffect(() => {
+    if (opened && state.online)
+      client.persona().then(
+        (p) => setName(p.name),
+        () => {},
+      );
+  }, [client, opened, state.online]);
   useEffect(() => {
     if (opened && state.online) loadUnread();
   }, [opened, state.online, loadUnread]);
@@ -692,6 +741,7 @@ export function App({
     current: state.brain,
     chatId: state.conversationId,
     chooseBrain,
+    personaChanged: (p) => setName(p.name),
     newChat: async (options) => {
       await newChat(options);
       setCards([]);
@@ -703,7 +753,25 @@ export function App({
       return "Kept: an ordinary chat now. Enzo remembers it like any other, and it is in /chats.";
     },
     startLogin: (provider) => setLogin({ provider, card }),
+    askSecret: (what, submit) => setLogin({ provider: "", card, what, secret: { submit } }),
     signInWithGoogle: (access) => googleSignIn(access, card),
+    signInWithGitHub: async () => {
+      card.show("Starting GitHub sign-in…");
+      const result = await signInWithGitHub(client, {
+        open: openUrl,
+        // Code and link get their own lines so the terminal never wraps the URL; yield so the
+        // terminal draws them before the browser opens.
+        waiting: async ({ user_code, verification_url }) => {
+          card.show(
+            `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
+          );
+          await new Promise((r) => setTimeout(r, 20));
+        },
+      });
+      if (!result.ok) return { text: result.text, error: true };
+      accountsChanged();
+      return result.text;
+    },
     signInWithChatGPT: async (newAccount) => {
       card.show("Opening your browser to sign in with ChatGPT…");
       const result = await signInWithChatGPT(client, {
@@ -760,11 +828,21 @@ export function App({
     },
     keepMemory: () => setForgetting(null),
     addConnector: async (spec, needsKey) => {
+      if (spec.sign_in) return signInConnector(spec, card);
       if (needsKey) {
         setLogin({ provider: spec.name, card, connector: spec });
         return `Adding ${spec.name}. Paste its key below; it is never shown and goes only to the vault.`;
       }
       return previewConnector(spec, null, card);
+    },
+    signInAgainConnector: async (name) => {
+      card.show(`Opening your browser to sign in to ${name} again…`);
+      const result = await signInToConnector(client, () => client.signInAgainConnector(name), {
+        open: openUrl,
+        waiting: (url) => card.show(signInWords(name, url)),
+      });
+      if (!result.ok) return { text: result.text, error: true };
+      return connectorLine(await client.recheckConnector(name));
     },
     confirmConnector: async () => {
       const pending = adding.current;
@@ -935,6 +1013,19 @@ export function App({
       }
       setHelpers(shown);
       setPicker(stopping ? "stophelper" : "helpers");
+      return null;
+    },
+    pickRunning: async () => {
+      const [helpers, runs, scheduled] = await Promise.all([
+        client.helpers(),
+        client.workflowRuns(30),
+        client.scheduled(),
+      ]);
+      const lines = runningNow({ helpers, runs, scheduled });
+      if (lines.length === 0) return NOTHING_RUNNING;
+
+      setRunningLines(lines);
+      setPicker("running");
       return null;
     },
     startWorkflow: async (name, text) => {
@@ -1132,7 +1223,7 @@ export function App({
       setCards([]);
       loadChats();
       // The fresh chat's opening screen shows; a card would hide it.
-      say(`Moved “${name}” to the trash`);
+      say(`Moved “${name}” to the trash (bring it back with /trash)`);
       return null;
     },
     copy: copyLast,
@@ -1189,6 +1280,27 @@ export function App({
     return about;
   };
 
+  /** Sign in to a server the user is adding (ADR 0098), then show its tools like a key would. */
+  const signInConnector = async (spec: ConnectorSpec, card: CardHandle): Promise<Reply> => {
+    card.show(`Opening your browser to sign in to ${spec.name}…`);
+    const result = await signInToConnector(client, () => client.startConnectorSignIn(spec), {
+      open: openUrl,
+      waiting: (url) => card.show(signInWords(spec.name, url)),
+    });
+    if (!result.ok) return { text: result.text, error: true };
+    if (!result.preview) return { text: "The server did not list its tools.", error: true };
+    const about = previewReply(result.preview);
+    adding.current = {
+      spec: { ...spec, login_id: result.loginId },
+      key: null,
+      label: result.preview.label,
+      about,
+      reads: readsOf(result.preview),
+    };
+    setPicker("connector");
+    return about;
+  };
+
   const saveKey = (provider: string, key: string, card: CardHandle) => {
     setLogin(null);
     card.show(`Checking your key with ${provider}…`);
@@ -1210,13 +1322,32 @@ export function App({
     })();
   };
 
+  // What the transcript can show of the images attached in this run, by their gateway id.
+  const known = useRef(new Map<string, KnownImage>()).current;
+  const imageSupport = useMemo(
+    () => ({
+      protocol: showImages,
+      known,
+      load: async (path: string) => new Uint8Array(await (await client.file(path)).arrayBuffer()),
+      kept: async (id: string) => new Uint8Array(await (await client.image(id)).arrayBuffer()),
+    }),
+    [showImages, known, client],
+  );
+
   // Dragged files and clipboard images are kept by the gateway first, then go by id (#53).
   const images = useMemo<ImageAttacher>(
     () => ({
-      file: (path) => uploadFile((data, options) => client.uploadImage(data, options), path),
+      file: async (path) => {
+        const kept = await uploadFile((data, options) => client.uploadImage(data, options), path);
+        known.set(kept.id, { path });
+        return kept;
+      },
       clipboard: async () => {
         const got = await readClipboard();
-        return got ? client.uploadImage(got.bytes, { source: "pasted", type: got.type }) : null;
+        if (!got) return null;
+        const kept = await client.uploadImage(got.bytes, { source: "pasted", type: got.type });
+        known.set(kept.id, { bytes: got.bytes });
+        return kept;
       },
       // In a temporary chat (ADR 0065) the file is saved but never kept in the Library.
       document: (path) =>
@@ -1226,23 +1357,17 @@ export function App({
           path,
         ),
     }),
-    [client, readClipboard, state.temporary],
+    [client, readClipboard, state.temporary, known],
   );
 
-  const submit = (raw: string, attached: string[] = []): boolean => {
-    const line = raw.trim();
-    if (!line && attached.length === 0) return true;
+  const submit = (draft: MessageDraft): boolean => {
+    const line = draftText(draft).trim();
+    if (!line && draft.images.length === 0) return true;
     if (QUIT_WORDS.has(line.toLowerCase())) {
       onQuit();
       return true;
     }
-    const enablesBriefDrafts = /^\/brief\s+drafts\s+on$/i.test(line);
-    if (
-      line.startsWith("/") &&
-      attached.length === 0 &&
-      !enablesBriefDrafts &&
-      !playbookRun(line, playbooks)
-    ) {
+    if (line.startsWith("/") && draft.images.length === 0 && !playbookRun(line, playbooks)) {
       void runLine(line);
       return true;
     }
@@ -1251,6 +1376,11 @@ export function App({
       // never approve by accident. Anything else is a new message, and the card is closed as not
       // approved (#55).
       const answer = APPROVAL_WORDS[line.toLowerCase()];
+      // A one-time sign-in card is approved with a username and password, never a bare yes.
+      if (answer === true && approval.login) {
+        setSigningIn(approval.id);
+        return true;
+      }
       if (answer !== undefined) {
         void decide(approval.id, answer);
         return true;
@@ -1265,27 +1395,32 @@ export function App({
         return true;
       }
     }
-    if (state.status === "streaming") {
-      // It waits above the input and goes when the reply ends (ADR 0060).
-      sendOrQueue(line, attached);
-      return true;
-    }
-    scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
-    void send(line, attached);
+    if (state.status !== "streaming") scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
+    sendOrQueue(draft);
     return true;
   };
 
   // Keys for the whole app. The input, the slash popup and dialogs see each key first and
   // mark the ones they used, so a key does one thing only.
-  const latest = useRef({ approval, state, stop, decide, login, picker, setupOpen, queued });
-  latest.current = { approval, state, stop, decide, login, picker, setupOpen, queued };
+  const latest = useRef({
+    approval,
+    state,
+    stop,
+    decide,
+    login,
+    signingIn,
+    picker,
+    setupOpen,
+    queued,
+  });
+  latest.current = { approval, state, stop, decide, login, signingIn, picker, setupOpen, queued };
   useKeyboard((key) => {
     const now = latest.current;
     if (key.ctrl && key.name === "d") {
       key.preventDefault();
       return onQuit();
     }
-    if (key.defaultPrevented || now.login || now.picker || now.setupOpen) return;
+    if (key.defaultPrevented || now.login || now.signingIn || now.picker || now.setupOpen) return;
     if (key.ctrl && key.name === "p") {
       key.preventDefault();
       return setPicker("palette");
@@ -1447,6 +1582,15 @@ export function App({
         ...(h.status === "working" || h.status === "waiting" ? {} : { muted: true }),
       }));
     }
+    if (kind === "running") {
+      // Stop and Cancel are the commands each kind already has: a scheduled item still asks first.
+      const command = { helper: "/stophelper", run: "/stoprun", scheduled: "/cancel" } as const;
+      return runningLines.map((l) => ({
+        label: `${l.action} #${l.id} ${l.title}`,
+        description: l.detail,
+        value: `${command[l.kind]} ${l.id}`,
+      }));
+    }
     if (kind === "runs" || kind === "stoprun") {
       return runs.map((r) => ({
         label: `#${r.id} ${r.title}`,
@@ -1555,13 +1699,36 @@ export function App({
 
   const history = state.items.filter((i) => i.role === "user").map((i) => i.text);
   const busy = state.status === "streaming";
-  const prompt = login ? (
+  const signIn = signingIn && approval?.id === signingIn ? approval : null;
+  const prompt = signIn ? (
+    <SignInPrompt
+      site={signIn.login?.site ?? null}
+      usernameHint={signIn.login?.usernameHint ?? null}
+      onSubmit={(typed) => {
+        setSigningIn(null);
+        void decide(signIn.id, true, false, typed);
+      }}
+      onCancel={() => {
+        setSigningIn(null);
+        say("Sign-in not sent. The card is still open: y to type it again, n to decline.");
+      }}
+    />
+  ) : login ? (
     <KeyPrompt
       provider={login.provider}
       {...(login.google ? { what: "Google OAuth client file" } : {})}
+      {...(login.provider === "github" && !login.connector ? { what: "GitHub token" } : {})}
       {...(login.connector ? { what: `key for ${login.connector.name}` } : {})}
+      {...(login.secret ? { what: login.what, exact: true } : {})}
       onSubmit={(key) => {
         const access = login.google;
+        const secret = login.secret;
+        if (secret) {
+          setLogin(null);
+          login.card.show("Checking…");
+          void secret.submit(key).then((r) => login.card.show(r));
+          return;
+        }
         const spec = login.connector;
         if (spec) {
           setLogin(null);
@@ -1583,9 +1750,11 @@ export function App({
       focused={!picker && !covered}
       placeholder={
         approval
-          ? sessionChoice(approval).enabled
-            ? "y approves once · s for this session · n declines · or type a new message"
-            : "y approves once · n declines · or type a new message"
+          ? approval.login
+            ? "y to sign in · n declines · or type a new message"
+            : sessionChoice(approval).enabled
+              ? "y approves once · s for this session · n declines · or type a new message"
+              : "y approves once · n declines · or type a new message"
           : busy
             ? "Enzo is working… (esc stops it)"
             : "Message Enzo, / for commands, @ for files"
@@ -1600,13 +1769,7 @@ export function App({
       restore={restore}
       onRestored={() => setRestore(null)}
       typed={typed}
-      takeBack={() => {
-        if (queued?.images.length) {
-          say("A waiting message with images can't be taken back: esc sends it now.");
-          return null;
-        }
-        return unqueue()?.text ?? null;
-      }}
+      takeBack={unqueue}
     />
   );
 
@@ -1634,7 +1797,7 @@ export function App({
       (previous === undefined || (previous.role === "user" && !previous.unsent))
     ) {
       // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
-      transcript.push(<EnzoHeader key={`lead-${i}`} />);
+      transcript.push(<EnzoHeader key={`lead-${i}`} name={name} />);
     }
     // biome-ignore lint/suspicious/noArrayIndexKey: the transcript only ever appends
     transcript.push(<Item key={`item-${i}`} item={item} markdown={markdown} details={details} />);
@@ -1645,7 +1808,7 @@ export function App({
   const upLine = updateLine(update, version, laterFor);
 
   return (
-    <>
+    <ImagesContext.Provider value={imageSupport}>
       {setupOpen ? (
         <box flexDirection="column" width="100%" height="100%">
           <Setup
@@ -1675,7 +1838,7 @@ export function App({
         {upLine ? (
           <UpdateLine words={upLine} width={width} onClick={() => void runLine("/update")} />
         ) : null}
-        {empty ? null : <Header state={state} width={width} />}
+        {empty ? null : <Header state={state} width={width} name={name} />}
         <box flexDirection="row" flexGrow={1} minHeight={0}>
           <box
             flexDirection="column"
@@ -1705,7 +1868,7 @@ export function App({
               <>
                 <scrollbox ref={scroll} flexGrow={1} stickyScroll stickyStart="bottom">
                   {transcript}
-                  {waiting ? <EnzoHeader /> : null}
+                  {waiting ? <EnzoHeader name={name} /> : null}
                   {state.draft ? (
                     <ReplyBlock
                       item={{ role: "assistant", text: state.draft }}
@@ -1726,7 +1889,7 @@ export function App({
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
                 {state.temporary ? <TemporarySign /> : null}
-                {queued ? <Waiting text={queued.text} /> : null}
+                {queued ? <Waiting text={queuedText(queued)} /> : null}
                 {banner}
                 <box height={1} />
                 {prompt}
@@ -1772,6 +1935,6 @@ export function App({
           />
         ) : null}
       </box>
-    </>
+    </ImagesContext.Provider>
   );
 }

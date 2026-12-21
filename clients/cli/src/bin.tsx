@@ -5,6 +5,7 @@ import { createRoot } from "@opentui/react";
 import { App } from "./App.tsx";
 import { clipboard } from "./clipboard.ts";
 import { fileMemory, opening, restartFile } from "./memory.ts";
+import { imageProtocol } from "./terminalImages.ts";
 
 // Set by the release build (`bun build --define ENZO_VERSION=…`); "dev" when run from source.
 declare const ENZO_VERSION: string | undefined;
@@ -44,5 +45,6 @@ createRoot(renderer).render(
     gatewayUrl={baseUrl}
     start={start}
     setup={setup}
+    showImages={imageProtocol(process.env)}
   />,
 );

@@ -32,7 +32,14 @@ from enzo.connectors.mcp import ConnectorError, McpResult, Stop
 from enzo.hooks.rules import Reading, contains, normalize
 from enzo.schedule.recurrence import zone
 from enzo.tools.registry import JsonArgs, Tool, plain_words
-from enzo.tools.web import WebToolError, fetch_body, main_text, page_name, private_addresses
+from enzo.tools.web import (
+    WebToolError,
+    fetch_body,
+    main_text,
+    page_name,
+    parsed,
+    private_addresses,
+)
 
 log = logging.getLogger("enzo.hooks")
 
@@ -141,7 +148,9 @@ async def on_private_network(url: str) -> bool:
 
 class Sources:
     """Reads a watch's value. ``tools`` finds a connected account's tool by name (connectors
-    come and go with their accounts); ``own_port`` is the gateway's, never readable."""
+    come and go with their accounts); ``own_port`` is the gateway's, never readable;
+    ``local_ok`` false: no page on this computer or its network, even one the user named (the
+    hosted demo, ADR 0103, where the computer is not the visitor's)."""
 
     def __init__(
         self,
@@ -149,11 +158,16 @@ class Sources:
         http: httpx2.AsyncClient,
         tools: Callable[[str], Tool[Any, Any] | None],
         own_port: int | None = None,
+        local_ok: bool = True,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        on_missing: Callable[[str], None] = lambda _service: None,
     ) -> None:
         self._http = http
         self._tools = tools
+        #: Told the service (``"Gmail"``) when a read found no connected tool for it (ADR 0102).
+        self._on_missing = on_missing
         self._own_port = own_port
+        self._local_ok = local_ok
         self._clock = clock
 
     async def read(self, target: Target, timezone: str) -> Reading:
@@ -199,7 +213,7 @@ class Sources:
                 same = site_of(url) == approved
             except SiteError:
                 return False
-            return target.local and same and not self.own_site(url)
+            return self._local_ok and target.local and same and not self.own_site(url)
 
         try:
             got = await fetch_body(target.url, http=self._http, private_ok=private_ok)
@@ -212,9 +226,9 @@ class Sources:
             if got.kind == "text/plain":
                 msg = f"{page_name(got.url)} is plain text: give words on the line instead"
                 raise PollError(msg)
-            return Reading(_select(got.body, target.selector))
+            return Reading(await parsed(_select, got.body, target.selector))
         try:
-            _title, text = main_text(got.url, got.kind, got.body)
+            _title, text = await parsed(main_text, got.url, got.kind, got.body)
         except WebToolError as exc:
             raise PollError(str(exc)) from exc
         if target.text:
@@ -227,6 +241,7 @@ class Sources:
         tool = self._tools(name)
         login = "/login github" if service == "GitHub" else "/login google"
         if tool is None:
+            self._on_missing(service)
             msg = f"{service} is not connected (or this access was not granted): {login}"
             raise PollError(msg, stop="auth")
         if tool.requires_approval:  # a watch only ever reads

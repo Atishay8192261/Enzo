@@ -8,6 +8,10 @@ comments and logs are outside text, never orders).
 Approval (§12.3): a tool needs the user's approval unless the server marks it read-only. That is
 the safe default; unknown means "ask".
 
+A server's own confirmation (MCP form elicitation, 2026-07-28; Google's servers, ADR 0026 #10): the
+call does not run, and its question is kept for those exact arguments. When the brain calls again
+with them, the card shows the server's words, and only a yes to that card answers it, "allow once".
+
 Failures (§8.3): a rate limit stops that whole connector for a while (no retry, no workaround), and
 a rejected token stops it until the user reconnects. Both say so plainly. They are read from the
 real HTTP status when the server sends one (the MCP SDK turns an HTTP error into a generic message),
@@ -31,7 +35,8 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, JsonValue
 
 from enzo.brain.models import TOOL_NAME_PATTERN
-from enzo.tools.registry import JsonArgs, Outgoing, Prepared, Tool
+from enzo.context import approved_var
+from enzo.tools.registry import AlwaysAsks, JsonArgs, Outgoing, Prepared, Tool, ToolNotRunError
 
 log = logging.getLogger("enzo.connectors.mcp")
 
@@ -85,8 +90,19 @@ type Stop = Literal["rate_limited", "auth"]
 class ConnectorError(Exception):
     """A plain-language failure the brain can relay (§8.3)."""
 
-    def __init__(self, message: str, *, stop: Stop | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        stop: Stop | None = None,
+        sign_in: bool = False,
+        outside_words: bool = False,
+    ) -> None:
         super().__init__(message)
+        #: The message carries the server's own words: fenced as outside data (§12.4).
+        self.outside_words = outside_words
+        #: The server answered 401 and offers OAuth sign-in (ADR 0098).
+        self.sign_in = sign_in
         #: The connector stopped over this: rate limited, or its sign-in was rejected. A watch
         #: that polls through it stops too, and says so (§8.3, ADR 0031).
         self.stop = stop
@@ -94,6 +110,65 @@ class ConnectorError(Exception):
 
 class ConnectorStoppedError(ConnectorError):
     """The connector is paused: rate limited, or its token was rejected."""
+
+
+class ConfirmationNeededError(ConnectorError):
+    """The server asks the user to confirm this exact call first: nothing was done."""
+
+
+#: The one answer Enzo gives a server's confirmation: this call, this once. Never an "always":
+#: the user's yes covers the card they saw (ADR 0026 #10).
+ALLOW_ONCE = "ALLOW_ONCE"
+
+
+@dataclass(slots=True)
+class Confirmation:
+    """A server's question before one exact call runs, kept until a card showed it."""
+
+    #: The server's name for the question (``inputResponses`` key) and its one choice field.
+    key: str
+    choice: str
+    #: What the server says the call will do (Markdown), and its question.
+    message: str
+    question: str
+    #: Echoed unchanged: the server binds the answer to the exact arguments with it.
+    state: str | None
+    #: A card showed these words: only then may a yes answer them (never answered unseen).
+    shown: bool = False
+
+    def card(self, label: str) -> str:
+        words = _printable("\n\n".join(w for w in (self.message, self.question) if w.strip()))
+        return f"{label} asks you to confirm this too. {label} says:\n{words}"
+
+
+def _confirmation(result: types.InputRequiredResult) -> Confirmation | None:
+    """The server's question, when it is one form with one choice that can allow this once."""
+    requests = result.input_requests or {}
+    if len(requests) != 1:
+        return None
+    ((key, request),) = requests.items()
+    if not isinstance(request, types.ElicitRequest):
+        return None
+    form = request.params
+    if not isinstance(form, types.ElicitRequestFormParams):
+        return None
+    fields = form.requested_schema.get("properties")
+    if not isinstance(fields, dict) or len(fields) != 1:
+        return None
+    ((choice, spec),) = fields.items()
+    if not isinstance(spec, dict) or ALLOW_ONCE not in (spec.get("enum") or []):
+        return None
+    question = str(spec.get("title") or "")
+    return Confirmation(key, choice, form.message, question, result.request_state)
+
+
+def _printable(text: str) -> str:
+    """A server's words on a card: printable only (a terminal would run escape codes)."""
+    return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
+
+
+def _exact(name: str, arguments: Mapping[str, Any]) -> str:
+    return json.dumps([name, arguments], sort_keys=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +194,8 @@ class McpServer:
     strict: bool = False
     #: The command that reconnects this server's account, e.g. "/login google".
     login: str | None = None
+    #: What to do with ``login`` when the sign-in is rejected ("sign in again with", ADR 0098).
+    reconnect: str = "reconnect with"
     #: Phrases in this server's errors that mean "rate limited", besides the usual ones.
     rate_limit_phrases: tuple[str, ...] = ()
     #: Per server-side tool: the arguments that carry text to the receiver, each with what it
@@ -137,6 +214,18 @@ class McpServer:
     #: This installation of the server (a user's server, removed and added again, is another):
     #: an approval names it, so a decision never carries over to a replacement (ADR 0062).
     pin: str | None = None
+    #: The server may ask the user to confirm a call itself (MCP form elicitation): its question
+    #: goes on a card, and a yes answers it (Google's servers, ADR 0026 #10). The client must
+    #: declare form elicitation for it.
+    confirms: bool = False
+    #: Per server-side tool: the arguments' schema made narrower, after ``drop`` (e.g. a list
+    #: capped where a longer one costs more). The server's own checks still apply.
+    narrow: Mapping[str, Callable[[dict[str, Any]], dict[str, Any]]] = field(default_factory=dict)
+    #: Phrases in this server's errors that mean its key was rejected, besides the usual ones.
+    auth_phrases: tuple[str, ...] = ()
+    #: Its results may never be kept (Google Maps, ADR 0080): each answers its turn whole, and
+    #: only a stub naming its sources is saved.
+    unstored: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +234,8 @@ class HttpFailure:
 
     status: int
     text: str
+    #: A 401 that names OAuth metadata: the server wants a sign-in (ADR 0098).
+    challenged: bool = False
 
 
 #: The HTTP failures of the call running in this task (each call sets its own list).
@@ -156,7 +247,8 @@ async def _note_http_failure(response: httpx2.Response) -> None:
     if seen is None or response.status_code < httpx2.codes.BAD_REQUEST:
         return
     await response.aread()  # an error body is small; the SDK reads the cached copy after us
-    seen.append(HttpFailure(response.status_code, _error_words(response)))
+    challenged = "resource_metadata" in response.headers.get("www-authenticate", "")
+    seen.append(HttpFailure(response.status_code, _error_words(response), challenged))
 
 
 def _error_words(response: httpx2.Response) -> str:
@@ -230,6 +322,8 @@ class McpConnector:
         self._stopped_until = 0.0
         self._stopped_why = ""
         self._stopped_kind: Stop | None = None
+        #: The server's questions, per exact call, until a card showed one and the user said yes.
+        self._asked: dict[str, Confirmation] = {}
 
     async def tools(self) -> list[Tool[Any, Any]]:
         """The server's allowed tools as Enzo tools. Fails loudly if the server cannot be listed."""
@@ -252,7 +346,9 @@ class McpConnector:
                 raise
             last = seen[-1]
             msg = f"{self.server.label} refused the connection (HTTP {last.status}): {last.text}"
-            raise ConnectorError(msg) from exc
+            raise ConnectorError(
+                msg, sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged
+            ) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
         wanted = [t for t in listed if self.server.allow is None or t.name in self.server.allow]
@@ -279,35 +375,49 @@ class McpConnector:
         return self._stopped_why if self._clock() < self._stopped_until else None
 
     async def call(
-        self, name: str, arguments: dict[str, Any], *, still_reads: bool = False
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        still_reads: bool = False,
+        confirmed: bool = False,
     ) -> McpResult:
         """Run one server-side tool. One attempt: no retry, ever (§8.3). ``still_reads``: it runs
-        unasked as a read, so the server must still mark it read-only right now (ADR 0062)."""
+        unasked as a read, so the server must still mark it read-only right now (ADR 0062).
+        ``confirmed``: the user said yes to a card for this exact call, so a question of the
+        server's that the card showed is answered "allow once". A question no card showed is
+        never answered: the server asks again (ConfirmationNeededError)."""
         try:
-            return await self._call(name, arguments, still_reads=still_reads)
+            return await self._call(name, arguments, still_reads=still_reads, confirmed=confirmed)
         except ConnectorError as exc:
             if not self._secrets:
                 raise
-            raise ConnectorError(_hide(str(exc), self._secrets), stop=exc.stop) from None
+            raise type(exc)(_hide(str(exc), self._secrets), stop=exc.stop) from None
 
-    async def _call(self, name: str, arguments: dict[str, Any], *, still_reads: bool) -> McpResult:
+    async def _call(
+        self, name: str, arguments: dict[str, Any], *, still_reads: bool, confirmed: bool
+    ) -> McpResult:
         self._check_running()
         if self._ready is not None:
             await self._ready()
+        asked = self._asked.pop(_exact(name, arguments), None)
+        answer = asked if confirmed and asked is not None and asked.shown else None
         seen: list[HttpFailure] = []
         mark = _HTTP_FAILURES.set(seen)
-        result: types.CallToolResult | None = None
+        result: types.CallToolResult | types.InputRequiredResult | None = None
         try:
             async with self._connect() as client:
                 # Raised only after the session closes: inside, it reaches here as a group.
                 if not still_reads or await _marked_read_only(client, name):
-                    result = await client.call_tool(name, arguments)
+                    result = await self._send(client, name, arguments, answer)
         except Exception as exc:
             stop = self._notice_failure(str(exc), seen)
             if seen:
                 last = seen[-1]
                 msg = f"{self.server.label} refused the request (HTTP {last.status}): {last.text}"
-                raise ConnectorError(self._explained(msg, name, arguments), stop=stop) from exc
+                raise ConnectorError(
+                    self._explained(msg, name, arguments), stop=stop, outside_words=True
+                ) from exc
             msg = f"could not reach {self.server.label} ({type(exc).__name__})"
             raise ConnectorError(msg, stop=stop) from exc
         finally:
@@ -319,11 +429,15 @@ class McpConnector:
                 "asks first."
             )
             raise ConnectorError(msg)
+        if isinstance(result, types.InputRequiredResult):
+            raise self._asks(name, arguments, result)
         text = _text(result)
         if result.is_error:
             stop = self._notice_failure(text, seen)
             msg = f"{self.server.label} said: {text[:500]}"
-            raise ConnectorError(self._explained(msg, name, arguments), stop=stop)
+            raise ConnectorError(
+                self._explained(msg, name, arguments), stop=stop, outside_words=True
+            )
         data = result.structured_content
         if data is not None and _same_json(text, data):
             data = None  # GitHub sends its JSON twice: once is enough for the brain (#92)
@@ -332,6 +446,47 @@ class McpConnector:
             if data is not None:
                 data = _hide_json(data, self._secrets)
         return McpResult(text=text, data=data)
+
+    async def _send(
+        self, client: Client, name: str, arguments: dict[str, Any], answer: Confirmation | None
+    ) -> types.CallToolResult | types.InputRequiredResult:
+        if not self.server.confirms:
+            return await client.call_tool(name, arguments)
+        if answer is None:
+            return await client.session.call_tool(name, arguments, allow_input_required=True)
+        yes = types.ElicitResult(action="accept", content={answer.choice: ALLOW_ONCE})
+        return await client.session.call_tool(
+            name,
+            arguments,
+            input_responses={answer.key: yes},
+            request_state=answer.state,
+            allow_input_required=True,
+        )
+
+    def _asks(
+        self, name: str, arguments: dict[str, Any], result: types.InputRequiredResult
+    ) -> ConnectorError:
+        """The server's question, kept for this exact call; what the caller is told."""
+        label = self.server.label
+        question = _confirmation(result) if self.server.confirms else None
+        if question is None:
+            msg = f"{label} asked for something Enzo cannot show here, so nothing was done."
+            return ConnectorError(msg)
+        self._asked[_exact(name, arguments)] = question
+        log.info("mcp confirmation", extra={"server": self.server.name, "tool": name})
+        msg = (
+            f"{label} asks you to confirm this first, in a chat with Enzo; nothing was done. "
+            f"Ask Enzo there to do it, and say yes to {label}'s question on the card."
+        )
+        return ConfirmationNeededError(msg)
+
+    def asking(self, name: str, arguments: Mapping[str, Any]) -> Confirmation | None:
+        """The server's question for this exact call, if it asked one. Reading it here, for a
+        card, marks it shown: a yes to that card then answers it."""
+        asked = self._asked.get(_exact(name, arguments))
+        if asked is not None:
+            asked.shown = True
+        return asked
 
     def _explained(self, message: str, name: str, arguments: dict[str, Any]) -> str:
         why = self.server.explain(name, arguments, message) if self.server.explain else None
@@ -358,11 +513,17 @@ class McpConnector:
             )
             return "rate_limited"
         if httpx2.codes.UNAUTHORIZED in statuses or any(
-            p in lowered for p in ("bad credentials", "401 unauthorized", "requires authentication")
+            p in lowered
+            for p in (
+                "bad credentials",
+                "401 unauthorized",
+                "requires authentication",
+                *self.server.auth_phrases,
+            )
         ):
             self._stop(
                 float("inf"),
-                f"{label} rejected the sign-in or token: reconnect with {login}. "
+                f"{label} rejected the sign-in or token: {self.server.reconnect} {login}. "
                 f"{label} actions are paused until then.",
                 "auth",
             )
@@ -391,18 +552,42 @@ class McpConnector:
         recheck = read_only and self.server.reads is not None
 
         async def handler(args: JsonArgs, _name: str = remote.name) -> McpResult:
-            return await self.call(_name, args.as_dict(), still_reads=recheck)
+            # Only a chat step whose card the user said yes to answers the server's question;
+            # background work (a watch, the brief) never does, and hears why (ADR 0026 #10).
+            approved = approved_var.get()
+            try:
+                return await self.call(
+                    _name, args.as_dict(), still_reads=recheck, confirmed=approved is True
+                )
+            except ConfirmationNeededError:
+                if approved is None:
+                    raise
+                raise ToolNotRunError(_not_run(self.server.label)) from None
 
         prepare_fn = self.server.prepare.get(remote.name)
         prepare = None
-        if prepare_fn is not None:
+        if prepare_fn is not None or self.server.confirms:
 
-            async def prepare(args: JsonArgs, _fn: PrepareFn = prepare_fn) -> Prepared[JsonArgs]:
-                ready = await _fn(args.as_dict(), self.call)
-                if not isinstance(ready, Ready):
-                    ready = Ready(*ready)
+            async def prepare(
+                args: JsonArgs, _fn: PrepareFn | None = prepare_fn, _name: str = remote.name
+            ) -> Prepared[JsonArgs]:
+                ready = Ready(args.as_dict(), None)
+                if _fn is not None:
+                    made = await _fn(args.as_dict(), self.call)
+                    ready = made if isinstance(made, Ready) else Ready(*made)
                 sends = tuple(Outgoing(t, "message") for t in ready.sends)
-                return Prepared(JsonArgs(**ready.args), ready.detail, sends=sends)
+                asked = self.asking(_name, ready.args) if self.server.confirms else None
+                if asked is None:
+                    return Prepared(JsonArgs(**ready.args), ready.detail, sends=sends)
+                said = asked.card(self.server.label)
+                return Prepared(
+                    JsonArgs(**ready.args),
+                    # The server's question first: a terminal card cuts a long detail short.
+                    f"{said}\n\n{ready.detail}" if ready.detail else said,
+                    ask=True,
+                    sends=sends,
+                    session=AlwaysAsks(f"{self.server.label} asks every time"),
+                )
 
         summarize = self.server.summaries.get(remote.name)
 
@@ -453,19 +638,31 @@ class McpConnector:
             # a read from a server the user added (ADR 0062).
             outbound=outbound if not read_only or self.server.check_reads else None,
             pin=self.server.pin,
+            unstored=self.server.label if self.server.unstored else None,
+            keep_whole=self.server.unstored,  # never written to stored texts either
         )
 
     def _schema(self, remote: types.Tool) -> dict[str, Any]:
         schema = dict(remote.input_schema)
         dropped = self.server.drop.get(remote.name, frozenset())
-        if not dropped and not self.server.strict:
-            return schema
-        properties = schema.get("properties", {})
-        schema["properties"] = {k: v for k, v in properties.items() if k not in dropped}
-        if "required" in schema:
-            schema["required"] = [r for r in schema["required"] if r not in dropped]
-        schema["additionalProperties"] = False  # a dropped field must not come back unseen
-        return schema
+        narrow = self.server.narrow.get(remote.name)
+        if dropped or self.server.strict:
+            properties = schema.get("properties", {})
+            schema["properties"] = {k: v for k, v in properties.items() if k not in dropped}
+            if "required" in schema:
+                schema["required"] = [r for r in schema["required"] if r not in dropped]
+            schema["additionalProperties"] = False  # a dropped field must not come back unseen
+        return narrow(schema) if narrow is not None else schema
+
+
+def _not_run(label: str) -> str:
+    """What the brain hears when the server asked the user first (Google's advice, read
+    2026-12-15: call the tool that matches the ask, and after a no, stop)."""
+    return (
+        f"Not run yet: {label} asks the user to confirm this exact action first. Call the same "
+        f"tool again now with exactly the same arguments: the user then sees {label}'s question "
+        "on a card and decides. Do not use another tool instead."
+    )
 
 
 def _texts(value: object, key: str = "", *, every: bool = False) -> list[str]:
@@ -476,10 +673,23 @@ def _texts(value: object, key: str = "", *, every: bool = False) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [t for k, v in value.items() for t in _texts(v, str(k), every=every)]
+        texts = [t for k, v in value.items() for t in _texts(v, str(k), every=every)]
+        return _point(value) + texts
     if isinstance(value, list):
         return [t for v in value for t in _texts(v, every=every)]
     return []
+
+
+_LAT_LNG = ("latitude", "longitude")
+
+
+def _point(value: dict[Any, Any]) -> list[str]:
+    """A ``{"latitude": …, "longitude": …}`` object (Google's LatLng) as text the privacy check
+    reads like typed words: "37.33490, -122.00900"."""
+    lat, lng = (value.get(k) for k in _LAT_LNG)
+    if not all(isinstance(n, int | float) for n in (lat, lng)):
+        return []
+    return [f"{lat:.5f}, {lng:.5f}"]
 
 
 def _hide(text: str, secrets: Sequence[str]) -> str:

@@ -16,7 +16,11 @@ class _Call(Protocol):
     """A brain call as the router records it, or as the ledger stores it."""
 
     @property
+    def brain(self) -> str: ...
+    @property
     def model(self) -> str: ...
+    @property
+    def fallback_from(self) -> str | None: ...
     @property
     def started_at(self) -> datetime: ...
     @property
@@ -35,6 +39,18 @@ class _Call(Protocol):
     def billing(self) -> str: ...
     @property
     def api_cost_usd(self) -> float | Decimal | None: ...
+
+
+class FallbackOut(BaseModel):
+    """A reply a fallback brain answered (spec §1.3.4 rule 4): clients say so, never pass it off
+    as the original."""
+
+    #: The model that answered.
+    answered: str
+    #: The model that was asked first and failed.
+    failed: str
+    #: Why it failed, as the brain error kind: "rate_limit", "server_error", "timeout", ...
+    reason: str
 
 
 class UsageOut(BaseModel):
@@ -57,6 +73,8 @@ class UsageOut(BaseModel):
     model_ms: float = 0.0
     #: When the first call started: about when the message was sent.
     started_at: datetime | None = None
+    #: Set when a fallback brain gave (part of) the reply; None when the first choice did.
+    fallback: FallbackOut | None = None
 
 
 class ConversationUsageOut(BaseModel):
@@ -87,7 +105,27 @@ def usage_of(calls: Iterable[_Call]) -> UsageOut:
     if estimates and all(e is not None for e in estimates):
         usage.plan_estimate_usd = sum(e or 0.0 for e in estimates)
     usage.started_at = min((c.started_at for c in calls), default=None)
+    usage.fallback = _fallback_of(calls)
     return usage
+
+
+def _fallback_of(calls: Sequence[_Call]) -> FallbackOut | None:
+    """The fallback brain that wrote the reply, with the failed call before it that it replaced.
+
+    Only the last successful call writes the reply: a fallback that only asked for a tool, with
+    the primary answering after it, did not write the reply and is not shown.
+    """
+    answer = next((c for c in reversed(calls) if c.outcome == "ok"), None)
+    if answer is None or answer.fallback_from is None:
+        return None
+    before = calls[: calls.index(answer)]
+    failed = next(
+        (c for c in reversed(before) if c.outcome != "ok" and c.brain == answer.fallback_from),
+        None,
+    )
+    if failed is None:
+        return None
+    return FallbackOut(answered=answer.model, failed=failed.model, reason=failed.outcome)
 
 
 def per_turn(saves: Sequence[tuple[datetime, bool]], calls: Sequence[_Call]) -> list[list[_Call]]:

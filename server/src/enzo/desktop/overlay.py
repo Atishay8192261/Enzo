@@ -38,6 +38,9 @@ class Signs(Protocol):
     def ring(self, rect: Rect | None) -> None: ...
     def hidden(self) -> contextlib.AbstractContextManager[None]: ...
     def close(self) -> None: ...
+    def pids(self) -> frozenset[int]:
+        """The processes that draw the sign: a click passes through their windows."""
+        ...
 
 
 class NoSigns:
@@ -56,12 +59,15 @@ class NoSigns:
     def close(self) -> None:
         pass
 
+    def pids(self) -> frozenset[int]:
+        return frozenset()
+
 
 class Overlay:
     """The helper process, started on the first thing to show. Called from one thread."""
 
     def __init__(self, argv: Sequence[str] | None = None, answer_s: float = ANSWER_S) -> None:
-        self._argv = list(argv or [sys.executable, "-m", "enzo.desktop.overlay"])
+        self._argv = list(argv or [sys.executable, "-P", "-m", "enzo.desktop.overlay"])
         self._answer_s = answer_s
         self._proc: subprocess.Popen[bytes] | None = None
         self._broken = False
@@ -92,6 +98,9 @@ class Overlay:
             yield
         finally:
             self._send({"hidden": False})
+
+    def pids(self) -> frozenset[int]:
+        return frozenset() if self._proc is None else frozenset({self._proc.pid})
 
     def close(self) -> None:
         proc, self._proc = self._proc, None

@@ -5,8 +5,8 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, params, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Request, params, status
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from enzo.agent.service import ConversationService
 from enzo.gateway.conversations import ServiceDep
@@ -19,9 +19,12 @@ from enzo.memory.importing import (
     ImportTooLargeError,
     candidates,
 )
+from enzo.memory.sensitive import KeepOut
+from enzo.memory.store import MAX_USER_NAME
 from enzo.paths import shown
 from enzo.people.records import PeopleRefusedError
 from enzo.people.store import NewFact
+from enzo.persona import clean_name
 from enzo.semantic import status_line
 
 log = logging.getLogger("enzo.gateway.memory")
@@ -40,6 +43,29 @@ class MemoryOut(BaseModel):
     conversation_id: uuid.UUID | None
     #: All of it in words: "you said, 20 Nov 2026, in “Trip to NYC”".
     source: str
+    #: The user asked Enzo not to bring it up unasked (ADR 0094).
+    quiet: bool
+
+
+class NameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: What the user wants to be called, as they typed it.
+    name: str = Field(max_length=200)
+
+
+class NameOut(BaseModel):
+    #: The memory that holds it (in the list, and /forget removes it); null: none yet.
+    memory: MemoryOut | None
+
+
+#: A first name or a nickname, not a sentence.
+
+
+class QuietIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quiet: StrictBool
 
 
 class MemoryListOut(BaseModel):
@@ -85,6 +111,25 @@ class ImportedOut(BaseModel):
     skipped: list[str]
 
 
+class SensitiveOut(BaseModel):
+    on: StrictBool
+    #: What it means now, in plain words.
+    words: str
+
+
+class SensitiveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: StrictBool
+
+
+def _keep_out(request: Request) -> KeepOut:
+    keep_out: KeepOut | None = getattr(request.app.state, "keep_out", None)
+    if keep_out is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sensitive topics are not set up here")
+    return keep_out
+
+
 def memory_routes(auth: params.Depends) -> APIRouter:
     router = APIRouter(prefix="/memory", dependencies=[auth])
 
@@ -114,6 +159,47 @@ def memory_routes(auth: params.Depends) -> APIRouter:
         change a row): never a secret, never twice."""
         return await _save(body, s)
 
+    @router.get("/sensitive")
+    async def sensitive(request: Request) -> SensitiveOut:
+        keep_out = _keep_out(request)
+        return SensitiveOut(on=keep_out.on(), words=keep_out.words())
+
+    @router.put("/sensitive")
+    async def set_sensitive(body: SensitiveIn, request: Request) -> SensitiveOut:
+        """Typed or tapped by the user in an app: the brain has no way to turn it off."""
+        keep_out = _keep_out(request)
+        keep_out.set(body.on)
+        return SensitiveOut(on=keep_out.on(), words=keep_out.words())
+
+    @router.get("/name")
+    async def name(s: ServiceDep) -> NameOut:
+        found = await _memory(s.memory).name()
+        return NameOut(memory=_out(found) if found else None)
+
+    @router.put("/name")
+    async def call_me(body: NameIn, s: ServiceDep) -> NameOut:
+        """Typed by the user (the first run): kept as a memory they can see and forget, in place
+        of the name kept before."""
+        name = clean_name(body.name, MAX_USER_NAME)
+        if name is None:
+            msg = (
+                f"That name can't be used: up to {MAX_USER_NAME} letters or digits, with "
+                "spaces, dots, hyphens or apostrophes between"
+            )
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, msg)
+        try:
+            return NameOut(memory=_out(await _memory(s.memory).call_me(name)))
+        except MemoryRefusedError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+
+    @router.put("/{memory_id}/quiet")
+    async def set_quiet(memory_id: int, body: QuietIn, s: ServiceDep) -> MemoryOut:
+        """Typed or tapped by the user: the brain cannot make a memory quiet or loud."""
+        try:
+            return _out(await _memory(s.memory).set_quiet(memory_id, body.quiet))
+        except MemoryRefusedError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+
     @router.delete("/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def forget(memory_id: int, s: ServiceDep) -> None:
         try:
@@ -142,6 +228,7 @@ def _out(f: Fact) -> MemoryOut:
         chat=f.chat,
         conversation_id=f.conversation_id,
         source=provenance(f),
+        quiet=f.quiet,
     )
 
 

@@ -4,7 +4,7 @@ from enzo.brain import AuthError
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain
 from enzo.brain.adapters.openai_brain import OpenAIBrain
 from enzo.brain.config import load_config
-from enzo.brain.factory import build_brain, has_key
+from enzo.brain.factory import PlanLogin, build_brain, has_key
 from tests.fakes import fake_key
 
 CFG = load_config()
@@ -25,12 +25,39 @@ def test_builds_a_claude_brain_with_retries_off() -> None:
     )
 
 
+def test_tool_search_is_off_unless_configured() -> None:
+    cfg = CFG.brains["claude-opus"]
+    assert not build_brain(cfg, env={"ANTHROPIC_API_KEY": "k"}).capabilities.tool_search
+    on = cfg.model_copy(update={"tool_search": True})
+    assert build_brain(on, env={"ANTHROPIC_API_KEY": "k"}).capabilities.tool_search
+    gpt = next(c for c in CFG.brains.values() if c.provider_name == "openai")
+    gpt_on = gpt.model_copy(update={"tool_search": True})
+    assert build_brain(gpt_on, env={gpt.api_key_env: "k"}).capabilities.tool_search
+
+
 def test_openai_compatible_providers_keep_their_base_url_and_name() -> None:
     brain = build_brain(CFG.brains["grok"], env={"XAI_API_KEY": "k"})
     assert isinstance(brain, OpenAIBrain)
     assert (brain.provider, brain.model) == ("xai", "grok-4.7")
     assert str(brain._client.base_url).rstrip("/") == "https://api.x.ai/v1"
     assert brain._client.max_retries == 0
+
+
+def test_only_brains_that_can_skip_the_prompt_cache_are_told_to() -> None:
+    """ADR 0080 #9: OpenAI's switch exists on GPT-5.6 and later; Grok and Kimi have none."""
+    switchable = {name for name, cfg in CFG.brains.items() if cfg.cache_off}
+    assert switchable == {"gpt-astra", "gpt-sol", "gpt-luna"}
+    for name in sorted(CFG.brains):
+        cfg = CFG.brains[name]
+        built = build_brain(cfg, env={cfg.api_key_env: "k"})
+        assert getattr(built, "_cache_off", False) is cfg.cache_off
+
+    async def token() -> str:
+        return "tok"
+
+    plan = build_brain(CFG.brains["gpt-sol"], keys=lambda _p: PlanLogin(token))
+    assert isinstance(plan, OpenAIBrain)
+    assert plan._cache_off
 
 
 def test_a_connected_account_wins_over_the_environment() -> None:

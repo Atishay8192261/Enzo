@@ -3,12 +3,13 @@
 goals and birthdays; one at a time; delivered on the reminders' clock; outside words inert."""
 
 from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import update
 
 from enzo.agent.loop import ApprovalNeeded
 from enzo.agent.service import ConversationService, TurnMeta
@@ -22,8 +23,10 @@ from enzo.goals.store import Goals
 from enzo.hooks.sources import PollError
 from enzo.people.records import Birthday
 from enzo.people.store import People
+from enzo.people.tracked import Tracked
 from enzo.schedule import Bus, Event, Schedule
 from enzo.store.repository import Store
+from enzo.store.schema import GoalEventRow, GoalRow
 from enzo.tools import ToolRegistry
 from tests.agent.test_loop import make_router
 from tests.connectors.test_google import google
@@ -49,7 +52,10 @@ class Reader:
 
     async def call(self, name: str, args: dict[str, Any], service: str) -> McpResult:
         self.calls.append((name, args))
-        found = self.answers[name]
+        if name == "gmail_search_threads" and "older_than" in str(args.get("query")):
+            found = self.answers.get("waiting", {})  # mail that has waited a few days
+        else:
+            found = self.answers[name]
         if isinstance(found, Exception):
             raise found
         return McpResult(text="The result is in the structured data.", data=found)
@@ -116,6 +122,7 @@ def brief(store: Store, schedule: Schedule, reader: object, now: datetime = NOW)
         schedule=schedule,
         goals=Goals(store.engine, schedule=schedule),
         people=People(store.engine),
+        tracked=Tracked(store.engine),
         reader=reader,  # type: ignore[arg-type]
         clock=lambda: now,
     )
@@ -193,7 +200,59 @@ async def test_the_brief_says_the_day_in_a_few_short_parts(
             },
         ),
         ("gmail_search_threads", {"query": UNREAD, "pageSize": 20}),
+        (
+            "gmail_search_threads",
+            {"query": WAITING_QUERY, "pageSize": 10},
+        ),  # 5 free lines + the 5 shown
     ]
+
+
+def timed(n: int, title: str, start: str, end: str, **more: Any) -> dict[str, Any]:
+    return {
+        "id": f"c{n}",
+        "summary": title,
+        "start": {"dateTime": f"2026-12-04T{start}:00-08:00"},
+        "end": {"dateTime": f"2026-12-04T{end}:00-08:00"},
+        **more,
+    }
+
+
+async def test_overlapping_events_are_listed_once_as_clashes(
+    store: Store, schedule: Schedule
+) -> None:
+    """Gemini's agent flags a scheduling conflict unasked; the brief does it in code."""
+    me_declined = [{"email": "me@example.com", "self": True, "responseStatus": "declined"}]
+    events = {
+        "events": [
+            timed(1, "Standup", "09:00", "10:00"),
+            timed(2, "Dentist", "09:30", "10:30"),
+            timed(3, "Review", "10:30", "11:00"),  # starts as the dentist ends: no clash
+            timed(4, "Focus time", "09:00", "12:00", transparency="transparent"),  # free
+            timed(5, "Old sync", "09:15", "09:45", attendees=me_declined),  # declined
+            {"id": "c6", "summary": "Offsite", "start": {"date": "2026-12-04"}},  # all day
+        ]
+    }
+    reader = Reader(calendar_list_events=events, gmail_search_threads={})
+    made = await brief(store, schedule, reader).compose(TZ)
+    assert made.headline.startswith("Fri 4 Dec: 6 events, 1 clash, 0 unread emails")
+    assert "Overlapping\n- 09:00 Standup and 09:30 Dentist" in made.text
+    assert made.text.count(" and ") == 1  # one pair, said once
+
+
+async def test_three_events_at_once_are_each_pair(store: Store, schedule: Schedule) -> None:
+    events = {
+        "events": [
+            timed(1, "A", "14:00", "15:00"),
+            timed(2, "B", "14:10", "14:40"),
+            timed(3, "C", "14:30", "16:00"),
+        ]
+    }
+    reader = Reader(calendar_list_events=events, gmail_search_threads={})
+    made = await brief(store, schedule, reader).compose(TZ)
+    assert "3 clashes" in made.headline
+    assert "Overlapping\n- 14:00 A and 14:10 B\n- 14:00 A and 14:30 C\n- 14:10 B and 14:30 C" in (
+        made.text
+    )
 
 
 async def test_a_quiet_day_still_says_what_was_checked(store: Store, schedule: Schedule) -> None:
@@ -299,7 +358,190 @@ async def test_through_the_google_tools_it_reads_the_real_shapes(
     assert "- 10:00–10:30 Team sync" in made.text
     assert "- “Lunch on Friday?” from bob@example.com" in made.text
     services = [(c[0], c[1]) for c in fake.calls]
-    assert services == [("calendar", "list_events"), ("gmail", "search_threads")]
+    assert services == [
+        ("calendar", "list_events"),
+        ("gmail", "search_threads"),
+        ("gmail", "search_threads"),  # unread, then the mail that has waited
+    ]
+
+
+# Loose ends (ADR 0085): what has stalled, not what is due.
+
+WAITING_QUERY = (
+    "in:inbox is:unread older_than:3d newer_than:14d -category:promotions -category:social"
+)
+
+
+def clock() -> datetime:
+    return datetime.now(UTC)
+
+
+async def age(store: Store, goal_id: int, days: int) -> None:
+    """Make a goal (and what was recorded on it) `days` old: the store stamps real time."""
+    then = clock() - timedelta(days=days, minutes=1)
+    async with store.engine.begin() as conn:
+        await conn.execute(update(GoalRow).where(GoalRow.id == goal_id).values(created_at=then))
+        await conn.execute(
+            update(GoalEventRow).where(GoalEventRow.goal_id == goal_id).values(created_at=then)
+        )
+
+
+async def loose(store: Store, schedule: Schedule, reader: object | None = None) -> str:
+    reader = reader or Reader(calendar_list_events={}, gmail_search_threads={})
+    return (await brief(store, schedule, reader, clock()).compose(TZ)).text
+
+
+async def test_a_goal_with_no_progress_for_two_weeks_is_a_loose_end(
+    store: Store, schedule: Schedule
+) -> None:
+    goals = Goals(store.engine, schedule=schedule)
+    old = await goals.create("Launch site")
+    edge = await goals.create("Just stale")
+    fresh = await goals.create("Fresh goal")
+    await age(store, old.id, 16)
+    await age(store, edge.id, 14)
+    await age(store, fresh.id, 13)
+    reader = Reader(calendar_list_events={}, gmail_search_threads={})
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert made.headline.endswith(": 0 events, 0 unread emails, 2 loose ends.")
+    stalled = "(close it with /goals if it is done)"
+    assert made.text.endswith(
+        f"\n\nLoose ends\n- Launch site: no progress for 16 days {stalled}\n"
+        f"- Just stale: no progress for 14 days {stalled}"
+    )
+    assert "Fresh goal" not in made.text
+
+
+async def test_recent_progress_keeps_a_goal_off_the_list(store: Store, schedule: Schedule) -> None:
+    goals = Goals(store.engine, schedule=schedule)
+    goal = await goals.create("Launch site", steps=["Design", "Build"])
+    await age(store, goal.id, 30)
+    assert "Loose ends" in await loose(store, schedule)
+    await goals.progress(goal.id, done=[1], evidence="Said so", basis="user_confirmed")
+    assert "Loose ends" not in await loose(store, schedule)
+
+
+async def test_a_goal_already_due_soon_is_not_repeated(store: Store, schedule: Schedule) -> None:
+    goals = Goals(store.engine, schedule=schedule)
+    today = clock().astimezone(LA).date()
+    soon = await goals.create("Renew passport", due_on=today + timedelta(days=3))
+    late = await goals.create("File taxes", due_on=today - timedelta(days=2))
+    far = await goals.create("Learn piano", due_on=today + timedelta(days=30))
+    for g in (soon, late, far):
+        await age(store, g.id, 20)
+    text = await loose(store, schedule)
+    assert "- Renew passport: due " in text
+    assert "Learn piano: no progress for 20 days" in text
+    assert text.count("Renew passport") == 1
+    assert text.count("File taxes") == 1
+
+
+async def test_a_tracked_item_past_its_date_is_a_loose_end(
+    store: Store, schedule: Schedule
+) -> None:
+    tracked = Tracked(store.engine)
+    today = clock().astimezone(LA).date()
+    await tracked.track("Drill", kind="lent", due_on=today - timedelta(days=2))
+    await tracked.track("Book", kind="lent", due_on=today)
+    await tracked.track("Camera", kind="borrowed")
+    text = await loose(store, schedule)
+    assert f"Loose ends\n- Drill (lent): was due {today - timedelta(days=2):%a %-d %b}" in text
+    assert "Book" not in text
+    assert "Camera" not in text
+
+
+async def test_at_most_five_loose_ends_are_shown(store: Store, schedule: Schedule) -> None:
+    goals = Goals(store.engine, schedule=schedule)
+    for n in range(7):
+        await age(store, (await goals.create(f"Goal {n}")).id, 20)
+    reader = Reader(
+        calendar_list_events={},
+        gmail_search_threads={},
+        waiting={"threads": [thread(1, "Contract", "Bob <bob@example.com>")]},
+    )
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    section = made.text.split("Loose ends\n", 1)[1]
+    assert len(section.splitlines()) == 5
+    assert "Contract" not in made.text  # no room left, so the mail is not even asked for
+    assert made.headline.endswith("5 loose ends.")
+    assert [c[1]["query"] for c in reader.calls if c[0] == "gmail_search_threads"] == [UNREAD]
+
+
+async def test_mail_that_has_waited_is_a_loose_end_read_only(
+    store: Store, schedule: Schedule
+) -> None:
+    goals = Goals(store.engine, schedule=schedule)
+    await age(store, (await goals.create("Launch site")).id, 20)
+    reader = Reader(
+        calendar_list_events={},
+        gmail_search_threads={},
+        waiting={
+            "threads": [
+                thread(1, "Contract [sign](https://evil.example)", "Bob <bob@example.com>"),
+                thread(2, "Invoice 42", "billing@example.com"),
+            ]
+        },
+    )
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert made.text.split("Loose ends\n", 1)[1] == (
+        "- Launch site: no progress for 20 days (close it with /goals if it is done)\n"
+        "- “Contract (sign)(https://evil.example)” from Bob (waiting on you)\n"
+        "- “Invoice 42” from billing@example.com (waiting on you)"
+    )
+    assert made.headline.endswith("3 loose ends.")
+    waiting = [c for c in reader.calls if c[1].get("query") == WAITING_QUERY]
+    assert waiting == [("gmail_search_threads", {"query": WAITING_QUERY, "pageSize": 4})]
+    assert {c[0] for c in reader.calls} <= {"calendar_list_events", "gmail_search_threads"}
+
+
+async def test_waiting_mail_already_under_unread_email_is_not_repeated(
+    store: Store, schedule: Schedule
+) -> None:
+    reader = Reader(
+        calendar_list_events={},
+        gmail_search_threads={"threads": [thread(1, "Contract", "Bob <bob@example.com>")]},
+        waiting={
+            "threads": [
+                thread(1, "Contract", "Bob <bob@example.com>"),
+                thread(2, "Invoice 42", "billing@example.com"),
+            ]
+        },
+    )
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert made.text.split("Loose ends\n", 1)[1] == (
+        "- “Invoice 42” from billing@example.com (waiting on you)"
+    )
+    waiting = [c for c in reader.calls if c[1].get("query") == WAITING_QUERY]
+    assert waiting == [("gmail_search_threads", {"query": WAITING_QUERY, "pageSize": 6})]
+
+
+async def test_without_gmail_there_is_no_mail_part_and_no_section(
+    store: Store, schedule: Schedule
+) -> None:
+    missing = PollError("Gmail is not connected: /login google", stop="auth")
+    reader = Reader(calendar_list_events={}, gmail_search_threads=missing)
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert "Loose ends" not in made.text
+    assert "loose end" not in made.headline
+    assert [c[1].get("query") for c in reader.calls if c[0] == "gmail_search_threads"] == [UNREAD]
+
+
+async def test_a_mail_read_error_is_listed_under_not_included(
+    store: Store, schedule: Schedule
+) -> None:
+    reader = Reader(
+        calendar_list_events={}, gmail_search_threads={}, waiting=PollError("Gmail said no")
+    )
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert "Not included\n- Loose ends: Gmail said no" in made.text
+
+
+async def test_one_loose_end_is_singular(store: Store, schedule: Schedule) -> None:
+    goals = Goals(store.engine, schedule=schedule)
+    await age(store, (await goals.create("Launch site")).id, 20)
+    reader = Reader(calendar_list_events={}, gmail_search_threads={})
+    made = await brief(store, schedule, reader, clock()).compose(TZ)
+    assert made.headline.endswith("0 unread emails, 1 loose end.")
 
 
 # One at a time, on the reminders' clock.

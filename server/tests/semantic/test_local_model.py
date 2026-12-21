@@ -127,3 +127,35 @@ async def test_past_chats_are_found_by_meaning(
             assert [h.conversation_id for h in hits] == [chats[case["want"]]], case["q"]
         else:
             assert hits == [], case["q"]
+
+
+async def test_memories_about_the_same_thing_are_told_apart_from_others(
+    model: LocalEmbedder,
+) -> None:
+    """``Tuning.same_subject`` on the real model (spec §6.2, §14 stale memory): a changed fact
+    and the fact it changes are alike; unrelated facts that could be recalled together are not.
+    ``missed`` holds a change the model does not see (a move between cities): no mark, as
+    before."""
+    pairs = json.loads((Path(__file__).parent / "same_subject.json").read_text(encoding="utf-8"))
+    floor = MINILM.tuning.same_subject
+
+    async def close(one: str, other: str) -> float:
+        a, b = await model.embed([one, other], use="document")
+        return sum(x * y for x, y in zip(a, b, strict=True))
+
+    for one, other in pairs["same"]:
+        assert await close(one, other) >= floor, (one, other)
+    for one, other in [*pairs["apart"], *pairs["missed"]]:
+        assert await close(one, other) < floor, (one, other)
+
+
+async def test_a_changed_preference_is_marked_through_the_index(
+    store: Store, model: LocalEmbedder, tmp_path: Path
+) -> None:
+    memory = Memory(store.engine, tmp_path / "Enzo", index=SemanticIndex(store.engine, model))
+    tea = await memory.remember("Drinks tea every morning.", kind="preference")
+    seats = await memory.remember("Prefers window seats on flights.", kind="preference")
+    coffee = await memory.remember(
+        "Switched from tea to coffee in the mornings.", kind="preference"
+    )
+    assert await memory.outranked([tea, seats, coffee]) == {tea.id: coffee.id}

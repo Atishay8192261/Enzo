@@ -21,6 +21,7 @@ from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.schedule import Background
 from enzo.store.repository import Store
+from enzo.tools.registry import ToolRegistry
 from tests.agent import tools as t
 
 PRICED = {"source": "test", "rates": {"input": 1.0, "output": 2.0}}
@@ -77,6 +78,21 @@ async def test_token_is_required_when_configured(store: Store) -> None:
         assert (await c.get("/brains", headers={"Authorization": "Bearer nope"})).status_code == 401
         ok = await c.get("/brains", headers={"Authorization": "Bearer s3cret"})
         assert ok.status_code == 200
+        # The cookie never holds the token: the token sent as a cookie opens nothing (ADR 0097).
+        assert (await c.get("/brains", headers={"Cookie": "enzo_token=s3cret"})).status_code == 401
+        assert (await c.get("/brains", headers={"Cookie": "enzo_session=nope"})).status_code == 401
+        code = (await c.post("/auth/web-code", headers={"Authorization": "Bearer s3cret"})).json()[
+            "code"
+        ]
+        signed_in = await c.get("/auth/web", params={"code": code})
+        session = signed_in.cookies["enzo_session"]
+        assert session != "s3cret"
+        opened = await c.get("/brains", headers={"Cookie": f"enzo_session={session}"})
+        assert opened.status_code == 200
+        out = await c.post("/auth/sign-out", headers={"Cookie": f"enzo_session={session}"})
+        assert out.status_code == 204
+        ended = await c.get("/brains", headers={"Cookie": f"enzo_session={session}"})
+        assert ended.status_code == 401
 
 
 def test_prod_refuses_to_start_without_a_token() -> None:
@@ -191,13 +207,13 @@ async def test_approval_flow_over_http(store: Store) -> None:
         assert got[-1][1]["stop"] == "approval_pending"
         assert t.ran == []  # nothing sent yet
 
-        r = await c.post(
-            f"/conversations/{cid}/approvals/{approval['id']}", json={"approved": True}
+        endpoint = f"/conversations/{cid}/approvals/{approval['id']}"
+        replies = await asyncio.gather(
+            c.post(endpoint, json={"approved": True}),
+            c.post(endpoint, json={"approved": True}),
         )
-        assert r.status_code == 204
-        again = await c.post(
-            f"/conversations/{cid}/approvals/{approval['id']}", json={"approved": False}
-        )
+        assert [r.status_code for r in replies] == [204, 204]
+        again = await c.post(endpoint, json={"approved": False})
         assert again.status_code == 409  # decisions are final
 
         resumed = events((await c.post(f"/conversations/{cid}/resume")).text)
@@ -220,6 +236,22 @@ async def test_each_step_reads_as_plain_words_live_and_after_reopening(store: St
         stored = (await c.get(f"/conversations/{cid}/messages")).json()
         calls = [p for m in stored for p in m["parts"] if p["type"] == "tool_call"]
         assert [(p["name"], p["label"]) for p in calls] == [("step", "Doing the plan")]
+
+
+async def test_a_step_keeps_its_words_after_its_tool_is_gone(store: Store) -> None:
+    """Found live: a reopened chat said "Working on a step" once its connector was removed.
+    The words the step was shown with are kept."""
+    step = ToolCall(id="c1", name="step", arguments_json='{"value": "the plan"}')
+    brain = ScriptedBrain([Message.assistant(tool_calls=(step,)), Message.assistant("done")])
+    svc = service(store, {"m-main": brain})
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+        await c.post(f"/conversations/{cid}/turns", json={"message": "go"})
+        svc.registry = ToolRegistry([t.boom, t.send_email])  # the connector that had it is gone
+        stored = (await c.get(f"/conversations/{cid}/messages")).json()
+        calls = [p for m in stored for p in m["parts"] if p["type"] == "tool_call"]
+        assert [p["label"] for p in calls] == ["Doing the plan"]
+    assert [r.label for r in await store.tool_calls(uuid.UUID(cid))] == ["Doing the plan"]
 
 
 class Gated(ScriptedBrain):

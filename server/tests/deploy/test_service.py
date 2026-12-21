@@ -58,6 +58,9 @@ def test_the_unit_restarts_on_failure_starts_at_boot_and_quotes_its_command() ->
     assert "WantedBy=default.target" in unit
     assert "Environment=ENZO_PORT=8789" in unit
     assert "KillMode=mixed" in unit  # the gateway stops its own database
+    assert "NoNewPrivileges=yes" in unit  # no sudo from a command a page slipped in
+    for limit in ("RestrictSUIDSGID=yes", "LockPersonality=yes", "SystemCallArchitectures=native"):
+        assert limit in unit
     odd = service.systemd_unit(Path("/home/x/100%$HOME/enzo"), 8789)
     assert 'ExecStart="/home/x/100%%$$HOME/enzo"' in odd  # no specifier or variable expansion
 
@@ -276,3 +279,40 @@ class launcher_listening:  # noqa: N801 - used as a context manager
 
     def __exit__(self, *_exc: object) -> None:
         self._sock.close()
+
+
+@pytest.mark.parametrize(
+    ("action", "code", "said"),
+    [
+        ("start", 1, "✗ Enzo isn't set up as a service here"),
+        ("stop", 0, "so there is nothing to stop."),
+        ("remove", 0, "so there is nothing to remove."),
+    ],
+)
+def test_start_stop_and_remove_with_no_service_say_so_and_run_no_systemctl(
+    machine: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action: str,
+    code: int,
+    said: str,
+) -> None:
+    from enzo import cli  # noqa: PLC0415
+
+    ran: list[str] = []
+    real = service.run
+
+    def counted(
+        args: list[str], *, env: dict[str, str] | None = None, timeout: float = 60
+    ) -> subprocess.CompletedProcess[str]:
+        ran.append(args[0])
+        return real(args, env=env, timeout=timeout)
+
+    monkeypatch.setattr(service, "run", counted)
+    monkeypatch.setattr(service, "manager", lambda: service.Systemd(machine["home"]))
+    assert cli.run_service(action, port=None, as_json=False) == code
+    out = capsys.readouterr().out
+    assert said in out
+    assert "systemctl" not in out
+    assert "Removed" not in out
+    assert ran == []

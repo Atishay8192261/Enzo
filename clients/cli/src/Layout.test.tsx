@@ -59,7 +59,7 @@ describe("the opening screen (#35)", () => {
     await enter(s, "hello");
     const frame = await until(s, "Hi!");
     expect(frame).not.toContain(WORDMARK);
-    expect(frame).toContain("◆ ENZO  │  hello"); // the chat's title is its first message
+    expect(frame).toContain("(•‿•) ENZO  │  hello"); // the face, then the title: its first message
   });
 });
 

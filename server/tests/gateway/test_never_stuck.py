@@ -33,7 +33,9 @@ async def test_a_reopened_chat_shows_the_open_approval_card(store: Store) -> Non
             "privacy",
             "session",
             "always_asks",
+            "login",
         }
+        assert card["login"] is None  # only a one-time sign-in card has one
         assert card["privacy"] == []  # nothing private in it
         assert conversation["running"] is False
         assert t.ran == []

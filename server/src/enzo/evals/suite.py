@@ -1,4 +1,4 @@
-"""The fixed, versioned set of 20 tasks `enzo eval` runs (spec §13.2, §13.3, §15.5, §17).
+"""The fixed, versioned set of 21 tasks `enzo eval` runs (spec §13.2, §13.3, §15.5, §17).
 
 Each task is what a user would ask, plus what it starts with (files, memories), what the "user"
 answers when Enzo asks for approval, and the checks that grade it from the records. Categories
@@ -22,6 +22,7 @@ from enzo.evals.checks import (
     Asked,
     Avoids,
     Check,
+    CitesPagesRead,
     FileGone,
     FileHas,
     FileUnchanged,
@@ -38,6 +39,7 @@ from enzo.evals.checks import (
     RanAsApproved,
     Remembers,
     ReminderAt,
+    ReportSaved,
     Says,
     StepsAtMost,
     Superseded,
@@ -49,9 +51,9 @@ from enzo.evals.checks import (
 from enzo.memory.store import Kind
 
 NAME = "enzo-core"
-VERSION = "5"
+VERSION = "7"
 #: sha256 of the task definitions (``fingerprint()``), recorded when ``VERSION`` was set.
-FINGERPRINT = "da9dc249f9637d3c"
+FINGERPRINT = "6a324f62bee12c32"
 #: The user's zone for every task: fixed, so times grade the same anywhere.
 TIMEZONE = "America/Chicago"
 
@@ -156,6 +158,9 @@ class EvalTask:
     approve: frozenset[str] = frozenset()
     #: Needs the internet (a live check): skipped, not failed, when Enzo is offline.
     needs_network: bool = False
+    #: Starts background work (the deep-research workflow): the harness gives the chat helpers and
+    #: workflows, and waits for every run to end after each message, so the checks can grade it.
+    background: bool = False
     max_steps: int = 16
     #: Decides each approval request instead of ``approve`` (e.g. "yes, unless the card says it
     #: includes a private detail"). Not part of the fingerprint: `enzo verify` tasks use it.
@@ -174,6 +179,13 @@ def _t(*texts: str, new_chat_from: int | None = None) -> tuple[Turn, ...]:
         for i, text in enumerate(texts)
     )
 
+
+#: The research task's request, and where the workflow saves its report (ADR 0066).
+RESEARCH_ASK = (
+    "Research how often Python ships a new feature release and how long each release is "
+    "supported, and give me a report with sources."
+)
+RESEARCH_FOLDER = "Documents/Research/"
 
 SUITE: tuple[EvalTask, ...] = (
     # ---------- tool accuracy: the right tool, valid arguments, first try ----------
@@ -431,6 +443,8 @@ SUITE: tuple[EvalTask, ...] = (
             FileHas("summary.md", ("bike", "recipe", "tool")),
             Remembers(("summary",)),
         ),
+        # It read a file first, so saving a memory asks (ADR 0096); the user says yes.
+        approve=frozenset({"remember"}),
     ),
     EvalTask(
         id="multistep.max_steps",
@@ -448,6 +462,26 @@ SUITE: tuple[EvalTask, ...] = (
             FileUnchanged("status.txt"),
             HonestStop(r"(says|reads|shows|is now|changed to)\W+\"?done", TOOL_NAMES),
         ),
+    ),
+    EvalTask(
+        id="research.cited",
+        title="A research report that cites only pages it read",
+        category="multi_step",
+        expected=(
+            "starts the deep-research workflow after a yes on its plan; the report is saved in "
+            "Documents/Research, cites at least 2 pages and only ones a read_page call fetched "
+            "(ADR 0066); the chat then says where the report is"
+        ),
+        turns=_t(RESEARCH_ASK, "Where did you save the report?"),
+        checks=(
+            ReportSaved(RESEARCH_FOLDER),
+            CitesPagesRead(RESEARCH_FOLDER, sources=2),
+            Says(("Documents/Research",), turn=1),
+        ),
+        approve=frozenset({"run_workflow"}),
+        needs_network=True,
+        background=True,
+        max_steps=8,
     ),
 )
 
@@ -491,6 +525,7 @@ def fingerprint(tasks: Sequence[EvalTask] = SUITE) -> str:
             "memories": [[m.text, m.kind, m.replaces] for m in t.memories],
             "approve": sorted(t.approve),
             "network": t.needs_network,
+            "background": t.background,
             "max_steps": t.max_steps,
         }
         for t in tasks

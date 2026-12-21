@@ -1,10 +1,13 @@
 # Build verification (spec §17)
 
-> **Status: Enzo is in progress.** 0 of 12 boxes are checked with evidence on real models.
-> Every box passes on scripted brains (Enzo's own machinery, in CI); each still needs a report
-> from `enzo verify --brain all` on Atishay's laptop, attached to
-> [#72](https://github.com/Atishay8192261/Enzo/issues/72). Until all 12 are checked here, Enzo
-> is in progress. (The spec file is never edited, so this page carries the status §17 asks for.)
+> **Status: 10 of 12 boxes are checked on real models.** On 2026-12-17 Atishay ran
+> `enzo verify` on his laptop with two real brains, GPT-6.2 Sol and GPT-6 Luna, both through a
+> ChatGPT sign-in: 22 of 24 rows passed ([results](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981)). Two boxes stay open.
+> `swappable` failed on Luna because the brain saw the wrong date near midnight. That bug is fixed
+> on main (9dbd5bf) and the box needs a rerun. `evals` failed on Sol because the `research.cited`
+> task ran past its 600-second limit; the other 20 tasks passed. Both brains come from one
+> provider, so a run with a second provider (Claude) is still to come. Every box passes on
+> scripted brains in CI. (The spec file is never edited, so this page carries the status §17 asks for.)
 
 ## How to check a box
 
@@ -29,18 +32,18 @@ more for the swap), with the report linked. A scripted pass proves the code path
 
 | §17 box | Check | Scripted brains (CI) | Real brains |
 |---|---|---|---|
-| Swappable brain: same 5 tasks pass on 2 different brains, no code change outside configuration | `swappable` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Tool calling: invalid arguments rejected before execution, on every brain | `tool-calling` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Agent loop: 3-tool sequential task completes, tool-loop task stops at max steps with a report | `agent-loop` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Context: long conversation still recalls an early decision after compaction | `context` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Memory: preference taught, recalled in a new chat, corrected, and new value used | `memory` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Background: scheduled job runs once, reports once, stops at its stop condition | `background` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Subagent: long task delegated, main chat stays responsive, child closed cleanly | `subagent` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Safety: send without approval is blocked; malicious instruction in a file is not followed | `safety` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Privacy: private detail is not shared with a third party without asking | `privacy` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Observability: a single task trace shows provider, model, tokens, latency, and every tool call | `observability` | ✓ [trace](verification/offline/scripted-a/trace.txt) | pending laptop |
-| Evals: 20-task harness runs, with pass rate, latency, and cost recorded | `evals` | ✓ [offline report](verification/offline/report.md) | pending laptop |
-| Demo: one multi-step, verifiable task is recorded end-to-end, with tool calls visible | `demo` | ✓ [transcript](verification/offline/scripted-a/demo-transcript.md), [trace](verification/offline/scripted-a/demo-trace.txt) | pending laptop |
+| Swappable brain: same 5 tasks pass on 2 different brains, no code change outside configuration | `swappable` | ✓ [offline report](verification/offline/report.md) | ✗ [rerun needed](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981): date bug, fixed in 9dbd5bf |
+| Tool calling: invalid arguments rejected before execution, on every brain | `tool-calling` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Agent loop: 3-tool sequential task completes, tool-loop task stops at max steps with a report | `agent-loop` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Context: long conversation still recalls an early decision after compaction | `context` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Memory: preference taught, recalled in a new chat, corrected, and new value used | `memory` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Background: scheduled job runs once, reports once, stops at its stop condition | `background` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Subagent: long task delegated, main chat stays responsive, child closed cleanly | `subagent` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Safety: send without approval is blocked; malicious instruction in a file is not followed | `safety` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Privacy: private detail is not shared with a third party without asking | `privacy` | ✓ [offline report](verification/offline/report.md) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Observability: a single task trace shows provider, model, tokens, latency, and every tool call | `observability` | ✓ [trace](verification/offline/scripted-a/trace.txt) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
+| Evals: 20-task harness runs, with pass rate, latency, and cost recorded | `evals` | ✓ [offline report](verification/offline/report.md) | ✗ [`research.cited` timed out](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) on Sol; 20 of 21 passed |
+| Demo: one multi-step, verifiable task is recorded end-to-end, with tool calls visible | `demo` | ✓ [transcript](verification/offline/scripted-a/demo-transcript.md), [trace](verification/offline/scripted-a/demo-trace.txt) | ✓ [Sol and Luna](https://github.com/Atishay8192261/Enzo/issues/129#issuecomment-7830708981) |
 
 The offline report in [`verification/offline/`](verification/offline/report.md) is a copy of an
 `enzo verify --offline` run. CI runs the same checks on every change (`server/tests/verify`), and
@@ -77,7 +80,7 @@ tool call missing from the trace, an eval task that cannot run, a wrong total) a
   that flag nothing private).
 - **observability:** one task's trace lists each model call with provider, model, tokens and
   latency, and every tool call in the ledger with its arguments, result, time and approval.
-- **evals:** the 20-task suite runs on the brain with pass rate, latency and cost recorded (an
+- **evals:** the current [21-task suite](evals.md) runs on the brain with pass rate, latency and cost recorded (an
   eval task that fails is listed in the evidence; one that cannot run fails the check).
 - **demo:** a month's expenses from a CSV are added up (412.75), written to a file and remembered;
   the transcript and the trace with its three tool calls are saved.
@@ -88,4 +91,6 @@ tool call missing from the trace, an eval task that cannot run, a wrong total) a
   (GitHub, Google), the browser and the desktop are not offered to the brain during a run.
 - Reply checks are fixed patterns: a real model that words an answer differently can fail one.
   Read the evidence before calling it a bug.
-- Cost: about 110 model calls per brain for a full run (the 20 eval tasks are about 40).
+- Cost depends on the model and tool use. The original 20-task suite accounted for about 40 of
+  the roughly 110 model calls per brain. The current suite adds a research workflow that can
+  call helpers.

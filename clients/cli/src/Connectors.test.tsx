@@ -9,6 +9,7 @@ const working = (more: Partial<Connector> = {}): Connector => ({
   transport: "http",
   where: "https://notes.example/mcp",
   has_key: true,
+  sign_in: false,
   state: "working",
   detail: null,
   tools: [
@@ -37,6 +38,15 @@ describe("/connectors add words (ADR 0062)", () => {
       spec: { name: "fs", command: "npx", args: ["-y", "srv", "--key"], env: "FS_TOKEN" },
       needsKey: true,
     });
+    expect(parseConnector(["notes", "https://n.example/mcp", "--sign-in"])).toEqual({
+      spec: { name: "notes", url: "https://n.example/mcp", sign_in: true },
+      needsKey: false,
+    });
+    // Signing in is for a URL, and instead of a key (ADR 0098).
+    expect(parseConnector(["notes", "https://n.example/mcp", "--sign-in", "--key"])).toHaveProperty(
+      "error",
+    );
+    expect(parseConnector(["fs", "--sign-in", "npx", "srv"])).toHaveProperty("error");
     expect(parseConnector(["notes"])).toHaveProperty("error");
     expect(parseConnector(["notes", "--env"])).toHaveProperty("error");
     expect(parseConnector(["notes", "https://n.example/mcp", "extra"])).toHaveProperty("error");
@@ -52,6 +62,72 @@ describe("/connectors add words (ADR 0062)", () => {
         "✗ crm: could not connect\nTry again: /connectors check crm",
       ].join("\n"),
     );
+  });
+});
+
+describe("/connectors --sign-in (ADR 0098)", () => {
+  const tools = working().tools;
+
+  it("opens the link, shows the tools after the sign-in, and adds with the attempt's id", async () => {
+    const spec = { name: "notes", url: "https://notes.example/mcp", sign_in: true };
+    const startConnectorSignIn = mock(async (_spec: ConnectorSpec) => ({
+      login_id: "l1",
+      url: "http://127.0.0.1:8787/auth/mcp/l1",
+    }));
+    const connectorSignIn = mock(async (_id: string) => ({
+      status: "connected" as const,
+      message: null,
+      preview: { name: "notes", label: "Notes", tools },
+    }));
+    const addConnector = mock(async (_spec: ConnectorSpec, _key: string | null) =>
+      working({ has_key: false, sign_in: true }),
+    );
+    const checkConnector = mock(async () => ({ name: "notes", label: "Notes", tools }));
+    const opened: string[] = [];
+    await using s = await screen(
+      fakeClient({ startConnectorSignIn, connectorSignIn, addConnector, checkConnector }),
+      { openUrl: async (url) => void opened.push(url) },
+    );
+    await enter(s, "/connectors add notes https://notes.example/mcp --sign-in");
+    const shown = await until(s, "Add this connector?");
+    expect(opened).toEqual(["http://127.0.0.1:8787/auth/mcp/l1"]);
+    expect(startConnectorSignIn).toHaveBeenCalledWith(spec);
+    expect(connectorSignIn).toHaveBeenCalledWith("l1");
+    expect(checkConnector).not.toHaveBeenCalled(); // no key to try: the sign-in listed them
+    expect(shown).toContain("Notes offers 2 tools: 1 only reads, 1 changes things");
+    expect(addConnector).not.toHaveBeenCalled(); // nothing is added by signing in
+    await arrow(s, "down");
+    await press(s, "RETURN");
+    await until(s, "Added Notes: 2 tools.");
+    expect(addConnector).toHaveBeenCalledWith({ ...spec, login_id: "l1" }, null, ["search_notes"]);
+  });
+
+  it("says why a sign-in did not finish, and adds nothing", async () => {
+    const connectorSignIn = mock(async (_id: string) => ({
+      status: "failed" as const,
+      message: "This server needs a client registered by hand; use a key for now",
+      preview: null,
+    }));
+    const addConnector = mock(async () => working());
+    await using s = await screen(fakeClient({ connectorSignIn, addConnector }));
+    await enter(s, "/connectors add notes https://notes.example/mcp --sign-in");
+    await until(s, "needs a client registered by hand; use a key for now");
+    expect(addConnector).not.toHaveBeenCalled();
+  });
+
+  it("checks a signed-in server by signing in again", async () => {
+    const connectors = mock(async () => [working({ has_key: false, sign_in: true })]);
+    const signInAgainConnector = mock(async (_name: string) => ({
+      login_id: "l2",
+      url: "http://127.0.0.1:8787/auth/mcp/l2",
+    }));
+    const recheckConnector = mock(async () => working({ has_key: false, sign_in: true }));
+    await using s = await screen(
+      fakeClient({ connectors, signInAgainConnector, recheckConnector }),
+    );
+    await enter(s, "/connectors check notes");
+    await until(s, "✓ notes · 2 tools");
+    expect(signInAgainConnector).toHaveBeenCalledWith("notes");
   });
 });
 
@@ -172,5 +248,23 @@ describe("/connectors (ADR 0062)", () => {
     await enter(s, "/connectors frobnicate");
     await settle(s);
     await until(s, "Usage: /connectors");
+  });
+});
+
+describe("/connectors on|off (ADR 0062)", () => {
+  it("turns one tool off, says so, and lists which are off", async () => {
+    const off = working({
+      tools: [
+        { name: "search_notes", title: "Find notes.", changes: false, on: true },
+        { name: "add_note", title: "Add a note.", changes: true, on: false },
+      ],
+    });
+    const setConnectorTool = mock(async () => off);
+    await using s = await screen(fakeClient({ setConnectorTool }));
+    await enter(s, "/connectors off notes add_note");
+    const shown = await until(s, "Turned off notes add_note: Enzo won't use it.");
+    expect(setConnectorTool).toHaveBeenCalledWith("notes", "add_note", false);
+    expect(shown).toContain("✓ notes · 2 tools (off: add_note) · https://notes.example/mcp");
+    expect(connectorsReply([working()])).toContain("✓ notes · 2 tools · ");
   });
 });

@@ -14,10 +14,12 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tarfile
@@ -38,9 +40,10 @@ from sqlalchemy.pool import NullPool
 
 from enzo import __version__, launcher
 from enzo.config import Settings
-from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, tool
+from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, pg_env, tool
 from enzo.paths import private_dir, shown
 from enzo.redact import redact
+from enzo.store.reach import plainly
 
 FORMAT = 1
 MANIFEST = "backup.json"
@@ -51,7 +54,17 @@ WORKSPACE, DATA, CONFIG = "workspace", "data", "config"
 DATA_PARTS = ("context", "images")
 #: The user's own settings. Never the vault, `connections.json` (accounts, signed in again),
 #: `setup.json` (the guided setup runs again to sign in) or the install's own id.
-CONFIG_PARTS = ("skills", "about.md", "feed.json", "mcp-servers.json")
+CONFIG_PARTS = (
+    "skills",
+    "about.md",
+    "persona.json",
+    "persona.md",
+    "brief.json",
+    "memory.json",
+    "feed.json",
+    "phone.json",
+    "mcp-servers.json",
+)
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
@@ -59,6 +72,9 @@ PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
 LOCK = ".enzo-backup.lock"
 #: Tries when files change while a backup is made (the dump and the files must agree).
 TRIES = 3
+KEY_SIZE = 32
+#: This Enzo's secret for marking its own backups (ADR 0086): in the settings folder, never in one.
+KEY_FILE = "backup.key"
 ACCOUNTS_NOTE = "Accounts are not in the backup: sign in again after a restore."
 
 
@@ -84,6 +100,8 @@ class Made:
     #: Settings left out because they look like they hold a key.
     left_out: list[str] = field(default_factory=list)
     removed: list[Path] = field(default_factory=list)
+    #: Notes folders Enzo could search: never in a backup (ADR 0077), so the user is told.
+    notes: int = 0
     #: The drive shows the file as readable by others and ignored making it owner-only (a FAT32
     #: or exFAT stick mounted for everyone).
     shared: bool = False
@@ -101,6 +119,8 @@ class Made:
         lines += [f"Left out {name}: it looks like it holds a key." for name in self.left_out]
         if self.removed:
             lines.append(f"Removed {_n(len(self.removed), 'older backup')}.")
+        if self.notes:
+            lines.append(_notes_note(self.notes, after_restore=True))
         lines.append(ACCOUNTS_NOTE)
         return lines
 
@@ -110,13 +130,27 @@ class Restored:
     counts: Counts
     files: int
     safety: Path | None
+    #: Notes folders the backup's Enzo could search, left out of it (ADR 0077).
+    notes: int = 0
 
     def words(self) -> list[str]:
         lines = [f"Restored {self.counts.words()}, and {_n(self.files, 'file')}."]
         if self.safety is not None:
             lines.append(f"What was here before is in {shown(self.safety)}.")
+        if self.notes:
+            lines.append(_notes_note(self.notes, after_restore=False))
         lines.append("Sign in to your accounts again: enzo, then /login (or Accounts on the web).")
         return lines
+
+
+def _notes_note(count: int, *, after_restore: bool) -> str:
+    """Notes folders stay on the machine that granted them: say so, and how to add them back."""
+    them = "it" if count == 1 else "them"
+    when = " after a restore" if after_restore else ""
+    return (
+        f"Notes folders are not in a backup: add the {_n(count, 'folder')} again{when} "
+        f"if you want Enzo to search {them} (enzo notes add FOLDER)."
+    )
 
 
 def default_folder() -> Path:
@@ -133,13 +167,14 @@ def make(
 ) -> Made:
     """Write a backup into ``to`` (``~/Enzo-backups``); with ``keep``, remove older backups this
     command made beyond that many."""
-    target = private_dir((to or default_folder()).expanduser().resolve())
     if keep is not None and keep < 1:
         msg = "--keep needs at least 1: it would remove the backup just made."
         raise BackupError(msg)
+    target = _folder((to or default_folder()).expanduser().resolve())
     migration = _migration(url)
+    notes = _notes(url)
     for _ in range(TRIES):
-        packed = _pack(url, folders, target, migration)
+        packed = _pack(url, folders, target, migration, notes)
         if packed is not None:
             break
     else:
@@ -156,6 +191,7 @@ def make(
                 counts=counts(url),
                 files=len(files) - 1,
                 left_out=left_out,
+                notes=notes,
                 shared=bool(path.stat().st_mode & 0o077),
             )
             if keep is not None:
@@ -165,12 +201,22 @@ def make(
     return made
 
 
+def _folder(folder: Path) -> Path:
+    """The folder backups go in, made private; a file or a folder that can't be made is said."""
+    if folder.exists() and not folder.is_dir():
+        msg = f"{shown(folder)} is a file: --to takes the folder to put backups in."
+        raise BackupError(msg)
+    try:
+        return private_dir(folder)
+    except OSError as e:
+        msg = f"Enzo could not use {shown(folder)} for backups: {e.strerror or e}."
+        raise BackupError(msg) from e
+
+
 @contextlib.contextmanager
 def _locked(folder: Path) -> Iterator[None]:
-    """Held while a backup is published and older ones removed: two runs at once (a scheduled one
-    and a manual one) would each keep their own backup and remove the other's. A file, not the
-    folder: some drives refuse a lock on a folder (SMB shares on macOS). It stays, so every run
-    locks the same file."""
+    """Serialize publishing a backup or key and pruning old backups. Every run locks the same
+    file because some filesystems refuse to lock a directory (SMB shares on macOS)."""
     handle = os.open(folder / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -180,7 +226,7 @@ def _locked(folder: Path) -> Iterator[None]:
 
 
 def _pack(
-    url: str, folders: Folders, target: Path, migration: str | None
+    url: str, folders: Folders, target: Path, migration: str | None, notes: int = 0
 ) -> tuple[Path, dict[str, dict[str, str | int]], list[str]] | None:
     """One try: the files are listed before the dump and again after packing; None when any
     changed meanwhile (a Library item moved while its row was dumped), so the dump and the
@@ -199,13 +245,15 @@ def _pack(
                 _add(tar, dump, DUMP, files)
                 for path, arcname in found:
                     _add(tar, path, arcname, files)
-                manifest = {
+                manifest: dict[str, object] = {
                     "format": FORMAT,
                     "enzo": __version__,
                     "migration": migration,
                     "made_at": datetime.now(UTC).isoformat(),
                     "files": files,
+                    "notes_folders": notes,  # a count only: the folders stay here (ADR 0077)
                 }
+                manifest["mark"] = _mark(_key(folders), manifest)
                 _add_bytes(tar, MANIFEST, json.dumps(manifest, indent=2).encode())
         if _stamps(_listing(folders, target)[0]) != before:
             partial.unlink()
@@ -252,10 +300,12 @@ def restore(
     replace: bool = False,
     safety_to: Path | None = None,
     ports: list[int] | None = None,
+    trust: bool = False,
 ) -> Restored:
     """Put a backup back. The archive is checked whole first; over an Enzo that holds anything,
     only with ``replace``, after a backup of what is there now. Never under a running gateway
-    (``ports``: where one would answer; this machine's by default)."""
+    (``ports``: where one would answer; this machine's by default). A backup this Enzo did not
+    make (no mark, a wrong one, another computer's) is refused unless ``trust`` (ADR 0086)."""
     from enzo.store.migrate import upgrade  # noqa: PLC0415 - pulls in the store
 
     for port in _gateway_ports() if ports is None else ports:
@@ -265,6 +315,8 @@ def restore(
     with tempfile.TemporaryDirectory(prefix="enzo-restore-") as tmp:
         root = Path(tmp)
         manifest = _unpack(archive, root)
+        if not trust and not _is_ours(folders, manifest):
+            raise BackupError(_NOT_OURS.format(file=shown(archive)))
         _check_places(folders, manifest)
         upgrade(url)  # a fresh database gets its tables first, so it can be counted
         held = _held(url, folders, manifest)
@@ -280,7 +332,62 @@ def restore(
         _load(url, root / DUMP)
         upgrade(url)
         files = _put_back(root, folders, manifest)
-        return Restored(counts=counts(url), files=files, safety=safety)
+        notes = manifest.get("notes_folders")
+        notes = notes if type(notes) is int and notes > 0 else 0
+        return Restored(counts=counts(url), files=files, safety=safety, notes=notes)
+
+
+_NOT_OURS = (
+    "This backup was not made by Enzo on this computer, so Enzo cannot tell what is in it. "
+    "A backup holds settings and a database that can run programs on this computer with your "
+    "access (a connector's command, the database's own code), so restoring someone else's "
+    "backup is like running their program. Restore it only if you made it yourself, on your "
+    "own computer: enzo restore {file} --trust (nothing was changed)."
+)
+
+
+def _key(folders: Folders, *, create: bool = True) -> bytes | None:
+    """This Enzo's backup key: 32 random bytes in a private file, made on the first backup."""
+    path = private_dir(folders.config) / KEY_FILE if create else folders.config / KEY_FILE
+    while True:
+        try:
+            found = path.read_bytes()
+        except FileNotFoundError:
+            if not create:
+                return None
+        else:
+            if len(found) == KEY_SIZE:
+                return found
+            msg = f"{shown(path)} is not a backup key (damaged): move it away and try again."
+            raise BackupError(msg)
+        # Readers only see the complete key. The lock makes replace atomic among writers even on
+        # filesystems without hard links; the key is prepared before taking the lock.
+        handle, temp = tempfile.mkstemp(prefix=f".{KEY_FILE}-", dir=path.parent)
+        try:
+            with os.fdopen(handle, "wb") as out:
+                out.write(secrets.token_bytes(KEY_SIZE))
+            with _locked(path.parent):
+                if not path.exists():
+                    os.replace(temp, path)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temp)
+
+
+def _mark(key: bytes | None, manifest: dict[str, object]) -> str:
+    """HMAC-SHA256 over the manifest without its mark. The manifest pins every file's SHA-256, so
+    the mark covers the whole content."""
+    assert key is not None  # noqa: S101 - callers pass the made key
+    body = {k: v for k, v in manifest.items() if k != "mark"}
+    return hmac.new(key, json.dumps(body, sort_keys=True).encode(), hashlib.sha256).hexdigest()
+
+
+def _is_ours(folders: Folders, manifest: dict[str, object]) -> bool:
+    key = _key(folders, create=False)
+    given = manifest.get("mark")
+    if key is None or not isinstance(given, str):
+        return False
+    return hmac.compare_digest(given, _mark(key, manifest))
 
 
 def _gateway_ports() -> list[int]:
@@ -303,13 +410,24 @@ def _sources(folders: Folders) -> Iterator[tuple[Path, str]]:
         yield folders.config / part, f"{CONFIG}/{part}"
 
 
+def _private_config_file(path: Path, config: Path) -> bool:
+    name = path.name
+    return (
+        name in (KEY_FILE, LOCK, "logins.vault")
+        or name.startswith((f".{KEY_FILE}-", ".logins.vault."))
+    ) and path.parent.resolve() == config
+
+
 def _listing(folders: Folders, target: Path) -> tuple[list[tuple[Path, str]], list[str]]:
     """Every file a backup holds, and the settings left out: any of them (a playbook too) that
     looks like it holds a key."""
     found: list[tuple[Path, str]] = []
     left_out: list[str] = []
+    config = folders.config.resolve()
     for source, arcname in _sources(folders):
         for path, name in _walk(source, arcname, target):
+            if _private_config_file(path, config):
+                continue
             if name.startswith(f"{CONFIG}/") and _holds_key(path):
                 left_out.append(name.removeprefix(f"{CONFIG}/"))
                 continue
@@ -407,10 +525,28 @@ def _dump(url: str, out: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
+        env=pg_env(url),
     )
     if done.returncode != 0:
         msg = f"Could not read Enzo's database: {done.stderr.strip()[-300:]}"
         raise BackupError(msg)
+
+
+def _notes(url: str) -> int:
+    """How many notes folders this Enzo can search (none before migration 0034)."""
+
+    async def read() -> int:
+        engine = create_async_engine(url, poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                found = await conn.scalar(text("SELECT to_regclass('public.note_folders')"))
+                if found is None:
+                    return 0
+                return int(await conn.scalar(text("SELECT count(*) FROM note_folders")) or 0)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
 
 
 def _migration(url: str) -> str | None:
@@ -423,7 +559,8 @@ def _migration(url: str) -> str | None:
         finally:
             await engine.dispose()
 
-    return asyncio.run(read())
+    with plainly(url):  # the first look at the database: a wrong ENZO_DATABASE_URL, in words
+        return asyncio.run(read())
 
 
 def _free_name(folder: Path, now: datetime) -> Path:
@@ -456,8 +593,25 @@ def _prune(folder: Path, keep: int, made: Path) -> list[Path]:
 # --- restoring ---
 
 
+def _in_folder(folder: Path) -> str:
+    """A folder given where a backup goes: name its newest backup, ordered as ``_prune`` does."""
+    ours = sorted(
+        (p.stat().st_mtime, name[1], int(name[2] or 1), p)
+        for p in folder.iterdir()
+        if p.is_file() and (name := NAME.fullmatch(p.name))
+    )
+    if not ours:
+        return f"{shown(folder)} is a folder with no Enzo backup in it."
+    return f"{shown(folder)} is a folder. Name a backup in it: its newest is {shown(ours[-1][-1])}."
+
+
 def _unpack(archive: Path, root: Path) -> dict[str, object]:
     """Every name checked before any byte is written, then every file against the manifest."""
+    if archive.is_dir():
+        raise BackupError(_in_folder(archive))
+    if not archive.exists():
+        msg = f"There is no file at {shown(archive)}."
+        raise BackupError(msg)
     try:
         with tarfile.open(archive, "r:gz") as tar:
             members = tar.getmembers()
@@ -564,7 +718,7 @@ def _load(url: str, dump: Path) -> None:
     ]
     for step in steps:
         done = subprocess.run(  # noqa: S603 - Postgres's own tools, fixed arguments
-            step, capture_output=True, text=True, check=False
+            step, capture_output=True, text=True, check=False, env=pg_env(url)
         )
         if done.returncode != 0:
             msg = f"The backup's database could not be loaded: {done.stderr.strip()[-300:]}"
@@ -577,12 +731,15 @@ def _destinations(
     """Each file of the backup: its name, the folder it goes back into, and where."""
     files = manifest.get("files")
     assert isinstance(files, dict)  # noqa: S101 - checked in _check_files
+    config = folders.config.resolve()
     for name in sorted(files):
         if name == DUMP:
             continue
         part, _, rest = name.partition("/")
         base = {WORKSPACE: folders.workspace, DATA: folders.data, CONFIG: folders.config}[part]
-        yield name, base, base / rest
+        dest = base / rest
+        if not _private_config_file(dest, config):
+            yield name, base, dest
 
 
 def _check_places(folders: Folders, manifest: dict[str, object]) -> None:

@@ -3,7 +3,10 @@ and a computer without ONNX Runtime still works, by words."""
 
 import hashlib
 import io
+import os
+import sys
 import tarfile
+import types
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,7 +14,7 @@ import httpx2
 import pytest
 
 from enzo import __version__, cli
-from enzo.semantic import MINILM, LocalEmbedder, ModelError
+from enzo.semantic import MINILM, LocalEmbedder, ModelError, embedder
 from enzo.semantic.model import ModelFile, ModelSpec, fetch, installed, verify
 
 FILES = {"onnx/model.onnx": b"weights " * 1000, "onnx/tokenizer.json": b'{"version": "1.0"}'}
@@ -133,6 +136,15 @@ def test_a_download_that_does_not_match_the_pin_is_refused_and_nothing_is_kept(
     assert list((tmp_path / spec.name).iterdir()) == []
 
 
+def test_a_download_larger_than_the_pin_stops_before_the_hash(tmp_path: Path) -> None:
+    """Security review: a huge reply filled the disk first, the hash said no only after."""
+    spec = spec_for(archive(FILES))
+    http, _ = serving(archive(FILES) + b"\0" * 1_000_000)
+    with pytest.raises(ModelError, match="larger than the pinned model"):
+        fetch(tmp_path, spec, http)
+    assert list((tmp_path / spec.name).iterdir()) == []
+
+
 def test_a_file_inside_the_archive_is_checked_too(tmp_path: Path) -> None:
     body = archive({**FILES, "onnx/model.onnx": b"other weights"})
     spec = replace(spec_for(body), files=spec_for(archive(FILES)).files)  # archive pin matches
@@ -239,3 +251,28 @@ def test_doctor_says_whether_search_by_meaning_is_ready(
     assert line.startswith("Search by meaning: all-MiniLM-L6-v2, on this computer")
     monkeypatch.setenv("ENZO_EMBEDDINGS", "off")
     assert cli._check_search()[1].startswith("Search by meaning: off (ENZO_EMBEDDINGS=off)")
+
+
+def test_onnx_runtime_telemetry_is_off_before_and_after_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ONNX Runtime's Linux builds send usage events to Microsoft; Enzo turns them off both ways."""
+    seen: dict[str, object] = {}
+    fake = types.ModuleType("onnxruntime")
+    fake.disable_telemetry_events = lambda: seen.setdefault("disabled", True)  # type: ignore[attr-defined]
+    fake.set_default_logger_severity = lambda level: seen.setdefault("severity", level)  # type: ignore[attr-defined]
+    monkeypatch.delenv("ORT_DISABLE_TELEMETRY", raising=False)
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+
+    assert embedder._runtime() is fake
+    assert seen == {"disabled": True, "severity": 3}
+    assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
+
+
+def test_doctor_turns_onnx_runtime_telemetry_off_before_it_imports_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ORT_DISABLE_TELEMETRY", raising=False)
+    monkeypatch.delenv("ENZO_EMBEDDINGS", raising=False)
+    cli._check_search()
+    assert os.environ.get("ORT_DISABLE_TELEMETRY") == "1"

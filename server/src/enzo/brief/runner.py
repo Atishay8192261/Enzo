@@ -8,36 +8,37 @@ desktop notification. A brief going when Enzo stopped is recorded as failed on t
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from enzo.brief.compose import Brief
-from enzo.brief.drafts import DraftReplies
 from enzo.schedule.bus import Bus, Event
-from enzo.schedule.notify import Notify, silent
+from enzo.schedule.notify import BRIEF_TITLE, Notify, silent
 from enzo.schedule.recurrence import zone
-from enzo.schedule.store import Outcome, Schedule, TaskEnd, TaskStart
+from enzo.schedule.store import Job, Outcome, Schedule, TaskEnd, TaskStart
 
 log = logging.getLogger("enzo.brief")
+
+#: What runs once a brief is delivered (draft replies, ADR 0082), with the brief's job.
+type AfterBrief = Callable[[Job], Awaitable[None]]
 
 
 class Briefs:
     """A ``Runner`` worker: starts each due brief; it runs on its own."""
 
     def __init__(
-        self,
-        schedule: Schedule,
-        brief: Brief,
-        bus: Bus,
-        *,
-        notify: Notify = silent,
-        drafts: DraftReplies | None = None,
+        self, schedule: Schedule, brief: Brief, bus: Bus, *, notify: Notify = silent
     ) -> None:
         self._schedule = schedule
         self.brief = brief
         self._bus = bus
         self._notify = notify
-        self._drafts = drafts
         self._runs: set[asyncio.Task[TaskEnd]] = set()
+        self._after: list[AfterBrief] = []
+
+    def then(self, after: AfterBrief) -> None:
+        """Run ``after`` once each brief is delivered (a failure there never undoes the brief)."""
+        self._after.append(after)
 
     async def recover(self, now: datetime) -> None:
         """Nothing of its own: the schedule already ended a brief that was going."""
@@ -74,15 +75,6 @@ class Briefs:
             log.exception("brief.failed", extra={"brief": job.id})
             outcome = "failed"
             text = headline = "Today's brief could not be put together; see enzo logs."
-        else:
-            if self._drafts is not None:
-                try:
-                    drafts = await self._drafts.prepare(job, inbox_available=made.inbox_available)
-                except Exception:
-                    log.exception("brief.drafts_failed", extra={"brief": job.id})
-                    drafts = ["Drafts could not be checked. See enzo logs."]
-                if drafts:
-                    text += "\n\nEmail drafts\n" + "\n".join(f"- {line}" for line in drafts)
         due = f"{start.due_at.astimezone(zone(job.timezone)):%a %H:%M}"
         if start.late:
             headline = f"{headline} (late: due {due}, Enzo wasn't running)"
@@ -108,5 +100,11 @@ class Briefs:
                 },
             )
         )
-        await self._notify("Enzo: your daily brief", headline)
+        await self._notify(BRIEF_TITLE, headline)
+        if outcome == "reported":
+            for after in self._after:
+                try:
+                    await after(job)
+                except Exception:  # the brief went out: what follows it fails on its own
+                    log.exception("brief.after_failed", extra={"brief": job.id})
         return end

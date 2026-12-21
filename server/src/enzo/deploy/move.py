@@ -18,6 +18,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -98,7 +99,23 @@ def tool(name: str) -> str:
 
 
 def libpq(url: str) -> str:
-    return url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    """The URL for Postgres's own tools, without its password: an argument shows in ``ps`` to
+    every local user, so the password goes in ``pg_env`` instead."""
+    parts = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    if parts.password is None:
+        return parts.geturl()
+    user, _, host = parts.netloc.rpartition("@")
+    netloc = f"{user.partition(':')[0]}@{host}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
+def pg_env(url: str) -> dict[str, str]:
+    """The environment for Postgres's own tools: this process's, plus the URL's password."""
+    env = dict(os.environ)
+    password = urlsplit(url).password
+    if password:
+        env["PGPASSWORD"] = unquote(password)
+    return env
 
 
 def dump_args(url: str, dest: Path) -> list[str]:
@@ -147,6 +164,7 @@ def pack(url: str) -> bytes:
             capture_output=True,
             text=True,
             check=False,
+            env=pg_env(url),
         )
         if done.returncode != 0:
             msg = f"Could not read Enzo's database here: {done.stderr.strip()[-300:]}"
@@ -170,7 +188,7 @@ def turn_off_scheduled(url: str) -> int:
         engine = create_async_engine(url)
         try:
             schedule = Schedule(engine)
-            jobs = await schedule.active()
+            jobs = await schedule.listed()  # paused ones too: resumed here, they'd run twice
             for job in jobs:
                 await schedule.cancel(job.id)
             return len(jobs)
@@ -218,6 +236,7 @@ def restore(stream: BinaryIO, *, replace: bool = False) -> Restored:
                 capture_output=True,
                 text=True,
                 check=False,
+                env=pg_env(url),
             )
             if done.returncode != 0:
                 msg = f"The copy could not be loaded: {done.stderr.strip()[-300:]}"

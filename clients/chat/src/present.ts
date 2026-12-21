@@ -2,7 +2,7 @@
  * How the chat presents what Enzo made (spec §10.3, ADR 0042): citations, cards, the Library
  * and documents the user drops in. Shared by the web app and the terminal.
  */
-import type { Card, LibraryItem, LibraryKind } from "@enzo/sdk";
+import type { Card, LibraryItem, LibraryKind, Source } from "@enzo/sdk";
 import { fileSize } from "./chat.ts";
 
 /** An address as people say it: `https://www.bbc.com/news/` is `bbc.com/news` (as the gateway). */
@@ -68,15 +68,30 @@ const CARD_MARK: Record<Card["kind"], string> = {
   list: "List",
   agenda: "Agenda",
   products: "Products",
+  event: "Event",
+  trips: "Trips",
+  links: "Links",
 };
+
+/** A trip's leg in one line: "07:27 JFK → 12:37 CUN". */
+export function tripLeg(item: Card["items"][number]): string {
+  return `${item.depart ?? ""} ${item.origin ?? ""} → ${item.arrive ?? ""} ${item.destination ?? ""}`
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /** A card as lines of text: its title, then each item; a source on its own line (#36). */
 export function cardLines(card: Card): CardLine[] {
   const lines: CardLine[] = [{ text: `${CARD_MARK[card.kind]}: ${card.title}`, tone: "title" }];
   card.items.forEach((item, i) => {
     const lead =
-      card.kind === "agenda" ? `${item.when ?? ""}  ` : card.kind === "list" ? "• " : `${i + 1}. `;
-    const extras = [item.where, item.price, item.note].filter(Boolean).join(" · ");
+      card.kind === "agenda" || card.kind === "event"
+        ? `${item.when ?? ""}  `
+        : card.kind === "list" || card.kind === "links"
+          ? "• "
+          : `${i + 1}. `;
+    const trip = card.kind === "trips" ? [tripLeg(item), item.duration, item.stops] : [];
+    const extras = [...trip, item.where, item.price, item.note].filter(Boolean).join(" · ");
     lines.push({ text: `${lead}${item.title}${extras ? ` · ${extras}` : ""}`, tone: "item" });
     if (item.detail) lines.push({ text: `   ${item.detail}`, tone: "detail" });
     if (item.source)
@@ -94,6 +109,16 @@ export function cardLines(card: Card): CardLine[] {
  * The line under a reply whose prices nothing Enzo read holds (spec §14, ADR 0079): the brain
  * may have recalled them, and a price is acted on.
  */
+/**
+ * A reply's sources by service, in the order each service first appears (ADR 0080): each app
+ * names the service ("Google Maps", as written) and then links each title.
+ */
+export function sourcesByService(sources: readonly Source[]): [string, Source[]][] {
+  const groups = new Map<string, Source[]>();
+  for (const s of sources) groups.set(s.service, [...(groups.get(s.service) ?? []), s]);
+  return [...groups];
+}
+
 export function uncheckedWords(prices: readonly string[]): string {
   return `Not checked live: ${prices.join(", ")}. Ask Enzo to check before you rely on ${
     prices.length === 1 ? "it" : "them"
@@ -102,7 +127,9 @@ export function uncheckedWords(prices: readonly string[]): string {
 
 export function choiceText(card: Card, index: number): string {
   const item = card.items[index];
-  return item ? `I'll go with ${index + 1}: ${item.title}` : "";
+  if (!item) return "";
+  const leg = card.kind === "trips" ? `, ${tripLeg(item)}` : "";
+  return `I'll go with ${index + 1}: ${item.title}${leg}`;
 }
 
 /** Each kind of thing the Library holds, in words. */
@@ -209,7 +236,19 @@ export function limitAsks(current: number | null, next: number | null): boolean 
  * ("/projects failed: HTTP 422: Enzo never works in your home folder" → the reason). */
 export function reasonOf(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
+  // No reason from the gateway, only the request and its code: say what the code means.
+  const bare = /^\S+ failed: HTTP (\d+)$/.exec(text);
+  if (bare) return codeWords(Number(bare[1]));
   return text.replace(/^.*?HTTP \d+: /, "");
+}
+
+/** What an HTTP code with no reason means to the user. */
+function codeWords(code: number): string {
+  if (code === 502 || code === 503 || code === 504)
+    return "Enzo isn't answering right now. Try again in a minute.";
+  if (code === 401) return "You're signed out. Run enzo web to sign in again.";
+  if (code >= 500) return "Enzo hit an error. Try again.";
+  return `Something went wrong (error ${code}). Try again.`;
 }
 
 /** "1 tool", "3 tools". */

@@ -145,6 +145,17 @@ RestartSec=5
 KillMode=mixed
 TimeoutStopSec=30
 UMask=0077
+# Nothing Enzo runs gains privileges (no sudo, no setuid programs): on a server with
+# password-free sudo, a command slipped into a page could otherwise run as root.
+NoNewPrivileges=yes
+# Kernel-level limits that need no root and break none of the tools Enzo runs (a browser, git,
+# compilers): no setuid or setgid files made, no realtime scheduling, no personality tricks,
+# only this machine's system calls, and only the usual kinds of socket.
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=default.target
@@ -531,8 +542,9 @@ def status(*, mgr: Manager | None = None) -> Status:
         return out
     out.gateway = answered.get("version")
     base = launcher.url_for(out.port)
+    headers = launcher.auth_headers(state_dir(), out.port)
     try:
-        rows = httpx2.get(f"{base}/connections", timeout=3.0).json()
+        rows = httpx2.get(f"{base}/connections", headers=headers, timeout=3.0).json()
         out.accounts = [
             f"{r['provider']} ({r['method']})" if r.get("method") else r["provider"]
             for r in rows
@@ -540,7 +552,7 @@ def status(*, mgr: Manager | None = None) -> Status:
         ]
     except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         out.accounts = []
-    waiting = launcher.upcoming(out.port)
+    waiting = launcher.upcoming(out.port, headers)
     if waiting:
         out.scheduled, out.next = waiting
     else:
@@ -554,6 +566,14 @@ def _vault_kind(config: Path) -> str:
     except VaultUnavailableError as exc:
         return f"unusable: {exc}"
     return "encrypted file" if key or Settings().vault_key else "keychain"
+
+
+NOT_HERE = "Enzo isn't set up as a service here (`enzo deploy` does it from your computer)."
+
+
+def installed(*, mgr: Manager | None = None) -> bool:
+    """Whether Enzo is set up as a service on this machine (its unit or agent file is there)."""
+    return (mgr or manager()).status().installed
 
 
 def stop(*, mgr: Manager | None = None) -> None:
@@ -617,7 +637,7 @@ def to_json(value: Status | Installed) -> str:
 def describe(found: Status) -> str:
     """The status as lines for a person: ✓ fine, · worth knowing, ✗ a problem."""
     if not found.installed:
-        return "· Enzo isn't set up as a service here (`enzo deploy` does it from your computer)."
+        return f"· {NOT_HERE}"
     lines = []
     if found.state == "running" and found.gateway:
         restarts = f" · restarted {found.restarts} times" if found.restarts else ""

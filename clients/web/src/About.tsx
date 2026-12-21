@@ -45,8 +45,7 @@ export function About({ client }: { client: AboutClient }) {
     <section className="settings about" aria-label="About you">
       <h2>About you</h2>
       <p className="muted">
-        How you like answers and what Enzo should always keep in mind, e.g. “short bullet points,
-        metric units, I'm vegetarian”. Sent with every message. It never turns off approvals.
+        How you like answers, e.g. “short bullet points, I'm vegetarian”. Sent with every message.
       </p>
       {about?.problem && <p role="alert">Not used: {about.problem}.</p>}
       {done && <p role="status">{done}</p>}
@@ -61,7 +60,7 @@ export function About({ client }: { client: AboutClient }) {
         >
           <textarea
             aria-label="About you"
-            className="playbook-edit"
+            className="playbook-edit prose"
             value={draft}
             maxLength={about.limit}
             onChange={(e) => setDraft(e.target.value)}

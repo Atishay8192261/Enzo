@@ -1,4 +1,4 @@
-import { atWord, chooseFile, withReferences } from "@enzo/chat";
+import { atWord, chooseFile, draftText, type MessageDraft, type Queued } from "@enzo/chat";
 import type { DeliveredFile, FoundFile } from "@enzo/sdk";
 import {
   decodePasteBytes,
@@ -12,14 +12,14 @@ import { COMMAND_LIST } from "./commands.ts";
 import { type Sources, type Suggestion, suggest } from "./complete.ts";
 import {
   type Attachment,
-  attachedIn,
   chipText,
   documentPaths,
   type ImageAttacher,
   imagePaths,
   nextTag,
 } from "./images.ts";
-import { expand, normalize, type Paste, shouldCollapse, tagFor } from "./paste.ts";
+import { normalize, shouldCollapse, tagFor } from "./paste.ts";
+import { insertMark, readDraft, restoreDraft } from "./promptDraft.ts";
 import { bg, COLOR } from "./theme.ts";
 
 /**
@@ -55,9 +55,8 @@ export interface PromptProps {
   /** Messages sent in this chat, oldest first: Up and Down bring them back. */
   history: readonly string[];
   sources: Sources;
-  /** The message as written (pastes put back), and the ids of its images in order. False keeps
-   * it in the input. */
-  onSubmit: (text: string, images: string[]) => boolean;
+  /** The message as written (pastes put back) and its attachments. False keeps it in the input. */
+  onSubmit: (draft: MessageDraft) => boolean;
   /** Keeps a dragged file's or the clipboard's image (#53); without it, images are not taken. */
   images?: ImageAttacher;
   /** The chat's model can see images (else the chips say so before sending). */
@@ -70,7 +69,7 @@ export interface PromptProps {
    * must not take it again. */
   onRestored?: () => void;
   /** ↑ in an empty input takes this back first: the message waiting to send (ADR 0060). */
-  takeBack?: (() => string | null) | undefined;
+  takeBack?: (() => Queued | null) | undefined;
   /** Filled with a reader of what the input holds now (pastes put back). */
   typed?: RefObject<(() => string) | null>;
   /** Files to name after "@" (ADR 0076); without it, "@" is just text. */
@@ -116,15 +115,11 @@ export function Prompt({
   const renderer = useRenderer();
   const kitty = useKittyKeyboard(renderer);
   const area = useRef<TextareaRenderable | null>(null);
-  const pastes = useRef<Paste[]>([]);
-  const attachments = useRef<Attachment[]>([]);
   const [text, setText] = useState("");
   // Up/Down through earlier messages: where we are, and what was typed before.
   const recall = useRef<{ at: number; draft: string } | null>(null);
   const [selected, setSelected] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
-  // Files chosen after "@": the ones the message still names are attached when it is sent.
-  const chosen = useRef<string[]>([]);
   const [found, setFound] = useState<Found>({ q: "", files: [] });
   const at = findFiles ? atWord(text) : null;
   useEffect(() => {
@@ -164,7 +159,7 @@ export function Prompt({
 
   useEffect(() => {
     if (!typed) return;
-    const read = () => expand(area.current?.plainText ?? "", pastes.current);
+    const read = () => draftText(readDraft(area.current, undefined, false));
     typed.current = read;
     return () => {
       if (typed.current === read) typed.current = null;
@@ -181,12 +176,7 @@ export function Prompt({
   }, [restore]);
 
   const send = (raw: string) => {
-    const message = withReferences(expand(raw, pastes.current), chosen.current);
-    const shown = attachedIn(raw, attachments.current).map((a) => a.image.id);
-    if (!onSubmit(message, shown)) return;
-    chosen.current = [];
-    pastes.current = [];
-    attachments.current = [];
+    if (!onSubmit(readDraft(area.current, raw))) return;
     recall.current = null;
     replace("");
   };
@@ -196,11 +186,10 @@ export function Prompt({
     try {
       const image = await keep();
       if (!image) return onNotice?.("The clipboard has no image to paste.");
-      const tag = nextTag(attachments.current);
-      attachments.current.push({ tag, image });
       const input = area.current;
       if (!input) return;
-      input.insertText(`${tag} `);
+      const tag = nextTag(imageChips(input));
+      insertMark(input, { kind: "image", tag, image }, " ");
       setText(input.plainText);
     } catch (e: unknown) {
       const why = e instanceof Error ? e.message.replace(/^.*?HTTP \d+: /, "") : String(e);
@@ -224,8 +213,16 @@ export function Prompt({
 
   const choose = (s: Suggestion) => {
     if (s.complete) return send(s.value);
-    if (s.file) chosen.current.push(s.file);
-    replace(s.value);
+    const input = area.current;
+    if (s.file && input) {
+      const at = s.value.length - s.file.length - 2;
+      input.setSelection(
+        input.editBuffer.stringIndexToCellOffset(at),
+        input.editBuffer.stringIndexToCellOffset(input.plainText.length),
+      );
+      insertMark(input, { kind: "file", path: s.file }, " ");
+      setText(input.plainText);
+    } else replace(s.value);
     setSelected(0);
   };
 
@@ -248,9 +245,6 @@ export function Prompt({
     if (key.ctrl && key.name === "c" && typed) {
       // Ctrl+C clears what was typed; on an empty input it quits (the app handles that).
       key.preventDefault();
-      pastes.current = [];
-      attachments.current = [];
-      chosen.current = [];
       recall.current = null;
       return replace("");
     }
@@ -295,7 +289,11 @@ export function Prompt({
     key.preventDefault();
     if (key.name === "up" && back === null) {
       const waiting = takeBack?.();
-      if (waiting) return replace(waiting);
+      const input = area.current;
+      if (waiting && input) {
+        restoreDraft(input, waiting);
+        return setText(input.plainText);
+      }
     }
     if (key.name === "up") {
       const at = back === null ? history.length - 1 : back.at - 1;
@@ -338,16 +336,15 @@ export function Prompt({
       return;
     }
     if (shouldCollapse(pasted)) {
-      const tag = tagFor(pasted, pastes.current);
-      pastes.current.push({ tag, text: pasted });
-      area.current.insertText(tag);
+      const tag = tagFor(pasted, readDraft(area.current).pastes);
+      insertMark(area.current, { kind: "paste", tag, text: pasted });
     } else {
       area.current.insertText(pasted);
     }
     setText(area.current.plainText);
   });
 
-  const chips = attachedIn(text, attachments.current);
+  const chips = imageChips(area.current);
   return (
     <box flexDirection="column" flexShrink={0}>
       {popup ? (
@@ -393,6 +390,12 @@ export function Prompt({
         </text>
       </box>
     </box>
+  );
+}
+
+function imageChips(input: TextareaRenderable | null): Attachment[] {
+  return readDraft(input).images.flatMap(({ image, placeholder }) =>
+    placeholder ? [{ image, tag: placeholder.tag }] : [],
   );
 }
 

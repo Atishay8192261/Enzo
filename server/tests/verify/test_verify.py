@@ -119,6 +119,7 @@ def test_every_check_passes_offline_on_two_brains(database_url: str, tmp_path: P
 def test_the_report_is_saved_privately_and_the_command_exits_by_result(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("ENZO_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("ENZO_DATABASE_URL", database_url)
     assert command.main(brains=[], checks=["demo"], offline=True) == 0
@@ -129,7 +130,8 @@ def test_the_report_is_saved_privately_and_the_command_exits_by_result(
     folder = reports[0].parent
     assert folder.stat().st_mode & 0o777 == 0o700
     assert reports[0].stat().st_mode & 0o777 == 0o600
-    assert str(reports[0]) in out
+    assert f"Report: ~/data/verify/{folder.name}/report.md\n" in out  # as the user types it
+    assert f"        ~/data/verify/{folder.name}/report.json\n" in out
     saved = VerifyReport.model_validate_json((folder / "report.json").read_text())
     assert {r.check for r in saved.results} == {"demo"}
     # A check that does not exist, or a brain that is not scripted offline: refused, exit 1.
@@ -386,7 +388,7 @@ def test_evals_fails_when_a_task_cannot_run(database_url: str, tmp_path: Path) -
     )
     assert status(report, "evals") == "failed"
     assert "files.edit did not run" in reason(report, "evals")
-    assert "19/20 passed" in evidence(report, "evals")
+    assert "20/21 passed" in evidence(report, "evals")
 
 
 def test_demo_fails_on_a_wrong_total(database_url: str, tmp_path: Path) -> None:

@@ -13,11 +13,13 @@ import pytest
 
 from enzo.agent.loop import TurnDone
 from enzo.brain import Message
-from enzo.context import conversation_var
+from enzo.context import conversation_var, outside_var
 from enzo.schedule import FinishedTasks, Schedule
+from enzo.schedule.notify import WAITING_TITLE
 from enzo.schedule.tasks import TaskRunner
 from enzo.store.repository import Store
 from enzo.subagents import HelperRefusedError
+from enzo.tools.fence import holds_fenced
 from enzo.workflows import Run, WorkflowRefusedError
 from tests.agent import tools as t
 from tests.subagents.fakes import call, calls, drain, first_user_text, last_user_text, posted
@@ -101,6 +103,7 @@ async def test_a_run_goes_step_by_step_and_records_each_steps_input_output_and_a
     assert await f.rig.helpers.store.notices(chat) == []
     assert f.rig.notified == []  # no desktop notice per step
     assert f.notified == ["Page sweep: A is the one to buy: $40 and in stock."]
+    assert f.titles == ["Enzo: workflow"]
     events = [e.data for e in f.rig.bus.published if e.kind == "workflow"]
     assert [e["status"] for e in events] == ["started", "done"]
     assert events[-1]["conversation_id"] == str(chat)
@@ -291,6 +294,7 @@ async def test_a_gated_action_in_a_step_waits_for_the_user_in_that_steps_chat(
     assert waiting.text == words
     assert waiting.step_id == row.id  # the line names the step whose card it is about
     assert f.notified == [words]
+    assert f.titles == [WAITING_TITLE]  # a phone ping says only "An approval is waiting"
     (card,) = await f.rig.service.pending_approvals(helper.chat_id)
     await store.decide(helper.chat_id, card.id, approved=True)
     held = f.rig.brain.hold("POST-IT", 2)
@@ -576,3 +580,56 @@ async def test_a_step_waits_for_room_another_chats_helper_holds_and_a_step_canno
     assert helper.chat_id is not None
     with pytest.raises(HelperRefusedError, match="A workflow step cannot hand work on"):
         await f.rig.helpers.start(helper.chat_id, title="More", task="More work.", limits="x")
+
+
+async def test_a_run_started_after_outside_content_has_its_inputs_fenced_in_every_brief(
+    store: Store,
+) -> None:
+    routes = sweep_routes()
+    # The item sits inside a fence in the fenced run's briefs, so one route serves both pages.
+    read = routes.pop(f"SWEEP-READ {A}")
+    del routes[f"SWEEP-READ {B}"]
+    routes["SWEEP-READ"] = read * 4  # two pages in each of the two runs
+    f = flows(store, routes)
+    chat = await store.create_conversation()
+    run = await f.flows.start(
+        "page-sweep",
+        {"pages": [A, B], "focus": "price"},
+        chat=chat,
+        started_by="enzo",
+        outside=True,
+    )
+    assert run.outside
+    await f.ended(run.id)
+    rows = await f.flows.store.steps(run.id)
+    assert all(holds_fenced(r.input or "") for r in rows)
+    assert '<untrusted-data source="workflow item"' in (rows[0].input or "")
+    # The user's own start is not marked, and only the later step holds a (step output) fence.
+    own = await start_sweep(f, chat)
+    assert not own.outside
+    await f.ended(own.id)
+    rows = await f.flows.store.steps(own.id)
+    assert not holds_fenced(rows[0].input or "")
+    assert not holds_fenced(rows[1].input or "")
+    assert holds_fenced(rows[2].input or "")
+
+
+async def test_the_run_workflow_tool_passes_whether_the_chat_read_outside_content(
+    store: Store,
+) -> None:
+    f = flows(store, sweep_routes())
+    chat = await store.create_conversation()
+    tool = f.rig.service.registry.get("run_workflow")
+    assert tool is not None
+    ids = []
+    for marked in (True, False):
+        token = outside_var.set(marked)
+        conv = conversation_var.set(str(chat))
+        try:
+            out = await tool.handler(tool.params(workflow="page-sweep", inputs={"pages": [A]}))
+        finally:
+            conversation_var.reset(conv)
+            outside_var.reset(token)
+        ids.append(out.run)
+    runs = [await f.flows.store.get(i) for i in ids]
+    assert [r.outside for r in runs if r] == [True, False]
