@@ -149,3 +149,27 @@ async def test_record_failure_after_create_stays_pending(
     restarted = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
     with pytest.raises(DraftRefusedError, match="check Gmail Drafts"):
         await restarted.save("m1", "Hello")
+
+
+@pytest.mark.parametrize("payload", [{}, {"id": ""}, {"id": 1}])
+async def test_missing_draft_id_is_uncertain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any]
+) -> None:
+    now = datetime.now(UTC)
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    drafts.set(True)
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "a@example.com", "Re: hello")
+
+    async def create(name: str, **kwargs: object) -> dict[str, Any]:
+        return payload
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", create)
+    with pytest.raises(DraftRefusedError, match="did not confirm"):
+        await drafts.save("m1", "Hello")
+    assert drafts.drafted(now - timedelta(seconds=1)) == []
+    restarted = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    with pytest.raises(DraftRefusedError, match="check Gmail Drafts"):
+        await restarted.save("m1", "Hello")

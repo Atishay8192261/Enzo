@@ -185,7 +185,10 @@ class DraftReplies:
             on, latest = self._read()
             self._write(on, [*latest, pending])
             try:
-                await self._call("gmail_create_draft", **args)
+                response = await self._call("gmail_create_draft", **args)
+                draft_id = response.get("id")
+                if not isinstance(draft_id, str) or not draft_id:
+                    raise ValueError("Gmail did not return a draft ID")
             except Exception as exc:
                 msg = "Gmail did not confirm the draft; check Gmail Drafts before retrying."
                 raise DraftRefusedError(msg) from exc
