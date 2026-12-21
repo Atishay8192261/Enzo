@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from enzo import cli, rosetta, updates
+from enzo import __version__, cli, rosetta, updates
 from enzo.semantic.index import IndexStatus, status_line
 
 
@@ -90,7 +90,7 @@ def updating(monkeypatch: pytest.MonkeyPatch, *, translated: bool) -> list[tuple
     monkeypatch.setattr(shutil, "which", lambda _name: "/fake/uv")
     monkeypatch.setattr(sys, "prefix", "/home/me/.local/share/uv/tools/enzo-agent")
     monkeypatch.setattr(
-        updates, "newest_release", lambda _http: cli.__version__ if translated else "9.9.9"
+        updates, "newest_release", lambda _http: __version__ if translated else "9.9.9"
     )
     monkeypatch.setattr(updates, "upgrade", upgrade)
     monkeypatch.setattr(rosetta, "under_rosetta", lambda: translated)
@@ -102,7 +102,7 @@ def test_update_moves_enzo_to_a_native_python_under_rosetta(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ran = updating(monkeypatch, translated=True)
-    assert ran == [(cli.__version__, True)]
+    assert ran == [(__version__, True)]
     assert "native Apple Silicon Python" in capsys.readouterr().out
 
 
