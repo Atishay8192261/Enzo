@@ -2,11 +2,13 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
-from enzo.brief.drafts import DRAFTS_FILE, DraftRefusedError, DraftReplies, Target
+from enzo.brief.drafts import DRAFTS_FILE, DraftRefusedError, DraftReplies, Target, finisher
+from enzo.workflows.store import Run
 
 
 async def test_uncertain_attempts_are_persisted_and_counted(
@@ -173,3 +175,53 @@ async def test_missing_draft_id_is_uncertain(
     restarted = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
     with pytest.raises(DraftRefusedError, match="check Gmail Drafts"):
         await restarted.save("m1", "Hello")
+
+
+async def test_finisher_reports_uncertain_attempts(tmp_path: Path) -> None:
+
+    now = datetime.now(UTC)
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: now)
+    run = cast(Run, SimpleNamespace(created_at=now - timedelta(seconds=1)))
+    state = {
+        "drafts": True,
+        "drafted": [
+            {
+                "id": "m1",
+                "at": now.isoformat(),
+                "to": "a@example.com",
+                "subject": "One",
+                "confirmed": False,
+            },
+        ],
+    }
+    (tmp_path / DRAFTS_FILE).write_text(json.dumps(state))
+    result = await finisher(drafts)(run, [], None)
+    assert "may have saved a draft" in result
+    assert "check Gmail Drafts before retrying" in result
+    assert "No email needed" not in result
+    mixed = {
+        "drafts": True,
+        "drafted": [
+            {
+                "id": "m1",
+                "at": now.isoformat(),
+                "to": "a@example.com",
+                "subject": "One",
+                "confirmed": False,
+            },
+            {
+                "id": "m2",
+                "at": now.isoformat(),
+                "to": "b@example.com",
+                "subject": "Two",
+                "confirmed": True,
+            },
+        ],
+    }
+    (tmp_path / DRAFTS_FILE).write_text(json.dumps(mixed))
+    result = await finisher(drafts)(run, [], None)
+    assert "Draft ready in Gmail: Two (to b@example.com)" in result
+    assert "may have saved a draft" in result
+    later = cast(Run, SimpleNamespace(created_at=now + timedelta(seconds=1)))
+    result = await finisher(drafts)(later, [], None)
+    assert result == "No email needed an answer: no reply drafts were saved."

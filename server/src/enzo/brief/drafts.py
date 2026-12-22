@@ -124,6 +124,10 @@ class DraftReplies:
         """The drafts saved since then, oldest first."""
         return [d for d in self._read()[1] if d.confirmed and d.at >= since]
 
+    def attempts(self, since: datetime) -> list[Drafted]:
+        """All draft attempts since the given time, oldest first."""
+        return [d for d in self._read()[1] if d.at >= since]
+
     # Saving one.
 
     async def target(self, message_id: str) -> Target:
@@ -428,10 +432,14 @@ def finisher(drafts: DraftReplies) -> Finisher:
     """The run's result in code, from the drafts really saved: never the model's own account."""
 
     async def finish(run: Run, _rows: Sequence[StepRun], _result: str | None) -> str:
-        made = drafts.drafted(run.created_at)
-        if not made:
+        attempts = drafts.attempts(run.created_at)
+        made = [d for d in attempts if d.confirmed]
+        uncertain = any(not d.confirmed for d in attempts)
+        if not made and not uncertain:
             return "No email needed an answer: no reply drafts were saved."
         lines = [d.words() for d in made]
+        if uncertain:
+            lines.append("Gmail may have saved a draft; check Gmail Drafts before retrying.")
         return "\n".join([*lines, "Nothing was sent: open Gmail Drafts to send or change them."])
 
     return finish
