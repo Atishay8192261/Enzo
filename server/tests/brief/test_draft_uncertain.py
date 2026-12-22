@@ -196,6 +196,7 @@ async def test_finisher_reports_uncertain_attempts(tmp_path: Path) -> None:
     }
     (tmp_path / DRAFTS_FILE).write_text(json.dumps(state))
     result = await finisher(drafts)(run, [], None)
+    assert result is not None
     assert "may have saved a draft" in result
     assert "check Gmail Drafts before retrying" in result
     assert "No email needed" not in result
@@ -220,6 +221,7 @@ async def test_finisher_reports_uncertain_attempts(tmp_path: Path) -> None:
     }
     (tmp_path / DRAFTS_FILE).write_text(json.dumps(mixed))
     result = await finisher(drafts)(run, [], None)
+    assert result is not None
     assert "Draft ready in Gmail: Two (to b@example.com)" in result
     assert "may have saved a draft" in result
     later = cast(Run, SimpleNamespace(created_at=now + timedelta(seconds=1)))
