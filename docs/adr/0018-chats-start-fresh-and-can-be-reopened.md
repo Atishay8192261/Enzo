@@ -60,17 +60,18 @@
      link to the chat.
    - Outside Enzo's reach: a backup made earlier still holds the chat, and Postgres keeps
      deleted rows on disk until it reuses the space (a `VACUUM FULL` rewrites the tables).
-   - The database work is one transaction; the files go after it commits. A file that won't go
-     is logged by count, never by name or text, and the chat's long-text folder is removed at
-     the next start: only folders named as a chat id, unchanged for an hour, whose chat is not in
-     the database (open, trashed, temporary or new). The folders are listed before the database
-     is asked, and a chat's row is written before its first long text.
-   - That sweep runs only beside its own database. The database keeps its own id (table
-     `installation`, one row, made at the first start that needs it, never by a migration so a
-     fresh database still looks unused to a restore) and the folder keeps the same id in
-     `.database-id`. The first start marks the folder, and only when every chat folder in it is
-     in this database. A missing or different id on either side, or a database with no chats,
-     sweeps nothing. A backup holds both, so a restore keeps them matched.
+   - The database work is one transaction, and it also lists what is left on disk (table
+     `pending_removals`: each deleted chat's long-text folder, and each image only deleted chats
+     held). The files go after the commit, and an entry goes once its file is gone. A file that
+     won't go keeps its entry and is logged by count, never by name or text. Temporary chats
+     use the same list when they expire.
+   - Each start retries only what is listed. Before each try it checks again: a folder only
+     while its chat is not in this database, an image only while nothing here holds it (a
+     chat, a summary, a picture's record, a Home panel, a workflow run, a helper's brief or
+     report). Nothing that isn't listed is ever removed, so Enzo started on a copied, another
+     or an empty database never costs a live chat its files.
+   - Leftovers from before this version (a temporary chat's folder that would not go) are not
+     listed, so they stay on disk.
    - Database errors are logged with `hide_parameters`, so SQLAlchemy leaves a statement's
      values (a message's words) out of the traceback. Postgres's own error message can still
      quote a value (a constraint's detail line, for one), so a rare error may carry a few

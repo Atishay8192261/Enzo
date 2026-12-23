@@ -788,8 +788,7 @@ def _any_rows(url: str) -> bool:
                 tables = await conn.execute(
                     text(
                         "SELECT quote_ident(tablename) FROM pg_tables "
-                        "WHERE schemaname = 'public' "
-                        "AND tablename NOT IN ('alembic_version', 'installation')"
+                        "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
                     )
                 )
                 for (table,) in tables.all():
