@@ -33,6 +33,7 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | `Downloading Enzo's terminal app (134 MB, once per version)…` | Normal on the first `enzo` of each version. |
 | `Port 8787 is used by another program, so Enzo can't start there. Close it, or choose another port with ENZO_PORT=8788.` | Close the other program, or start Enzo with another port: `ENZO_PORT=8788 enzo`. The ENZO_PORT part is **not tested**. |
 | `What answers on port 8787 is not one of your programs, so Enzo won't use it.` | Another user's program is on that port. Use `ENZO_PORT=8788`. **Not tested.** |
+| `✗ Your systemd user services aren't reachable here (Failed to connect to bus: No medium found). Log in once over SSH (not with su or sudo) and try again.` | Seen from `enzo service install` in a shell opened with `su`. Log in as that user directly (a desktop session or SSH), then run it again. That second part is **not tested**. |
 | `enzo stop` says `Enzo is not running in the background.` though Enzo answers | You started it with `enzo serve`, which runs in the front. Stop it with Ctrl+C in its terminal. |
 
 ## `enzo doctor` lines
