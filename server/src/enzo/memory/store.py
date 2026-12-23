@@ -41,6 +41,7 @@ from enzo.memory.facts import (
     SaidBy,
     memory_line_start,
     provenance,
+    same_key,
 )
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, parse, render
@@ -172,6 +173,11 @@ class Memory:
             raise MemoryRefusedError(why)
         async with self._lock:
             await self._read_back()  # a hand edit made meanwhile counts first, then this
+            if replaces is None:
+                key = (same_key(text), same_key(about or ""))
+                for known in await self._facts():
+                    if (same_key(known.text), same_key(known.about or "")) == key:
+                        return known  # said again: one memory, not two
             async with self._sessions.begin() as session:
                 if replaces is not None:
                     old = await session.get(MemoryRow, replaces, with_for_update=True)

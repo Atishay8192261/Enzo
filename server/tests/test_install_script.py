@@ -65,7 +65,9 @@ def install(tmp_path: Path, *, os_name: str, arch: str, arm64: str = "") -> list
 def test_an_apple_silicon_mac_gets_a_native_arm64_python(tmp_path: Path, arch: str) -> None:
     """#84: the shell may itself run under Rosetta (uname says x86_64): the hardware decides."""
     asked = install(tmp_path, os_name="Darwin", arch=arch, arm64="1")
-    assert asked == ["tool install --upgrade --python cpython-3.13-macos-aarch64 enzo-agent"]
+    assert asked == [
+        "tool install --quiet --upgrade --python cpython-3.13-macos-aarch64 enzo-agent"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -76,7 +78,7 @@ def test_other_computers_get_any_python_3_13(
     tmp_path: Path, os_name: str, arch: str, arm64: str
 ) -> None:
     asked = install(tmp_path, os_name=os_name, arch=arch, arm64=arm64)
-    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+    assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
 
 
 # curl that saves a canned file for `-o PATH URL` and logs the URL.
@@ -147,7 +149,7 @@ def test_a_release_installs_its_own_version_with_its_tested_dependencies(tmp_pat
     release = "https://github.com/Atishay8192261/Enzo/releases/download/v9.8.7"
     assert fetched == [f"{release}/enzo-constraints.txt", f"{release}/enzo-requirements.txt"]
     assert len(asked) == 1
-    assert asked[0].startswith("tool install --upgrade --python 3.13 --offline --no-build ")
+    assert asked[0].startswith("tool install --quiet --upgrade --python 3.13 --offline --no-build ")
     assert " --constraints " in asked[0]
     assert asked[0].endswith(" enzo-agent==9.8.7")
 
@@ -192,7 +194,7 @@ def test_a_named_hash_file_is_checked_without_a_release(tmp_path: Path) -> None:
     assert fetched == []
     assert any(c.endswith("--require-hashes --no-build -r /w/r.txt") for c in uv_calls(tmp_path))
     assert asked == [
-        "tool install --upgrade --python 3.13 --offline --no-build --constraints /w/c.txt "
+        "tool install --quiet --upgrade --python 3.13 --offline --no-build --constraints /w/c.txt "
         "/w/enzo.whl"
     ]
 
@@ -203,7 +205,9 @@ def test_a_named_constraints_file_is_used_as_is(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stderr
     assert fetched == []
-    assert asked == ["tool install --upgrade --python 3.13 --constraints /w/c.txt /w/enzo.whl"]
+    assert asked == [
+        "tool install --quiet --upgrade --python 3.13 --constraints /w/c.txt /w/enzo.whl"
+    ]
 
 
 def test_an_installer_that_is_not_the_pinned_one_is_not_run(tmp_path: Path) -> None:
@@ -223,7 +227,7 @@ def test_the_pinned_installer_runs_and_enzo_installs(tmp_path: Path) -> None:
     )
     done, asked, _ = run_script(tmp_path, script, with_uv=False)
     assert done.returncode == 0, done.stderr
-    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+    assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
 
 
 def test_under_sudo_it_stops_before_installing_anything(tmp_path: Path) -> None:
@@ -241,14 +245,14 @@ def test_plain_root_installs_with_a_warning(tmp_path: Path) -> None:
     done, asked, _ = run_script(tmp_path, SCRIPT.read_text(), FAKE_UID="0")
     assert done.returncode == 0, done.stderr
     assert "you're root" in done.stderr
-    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+    assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
 
 
 def test_a_normal_user_gets_no_warning(tmp_path: Path) -> None:
     done, asked, _ = run_script(tmp_path, SCRIPT.read_text())
     assert done.returncode == 0, done.stderr
     assert "root" not in done.stderr
-    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+    assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
 
 
 def test_it_ends_with_how_to_start_and_the_optional_always_on_step(tmp_path: Path) -> None:
@@ -283,7 +287,7 @@ def test_an_older_uv_gets_the_pinned_one_installed_next_to_it(tmp_path: Path, ol
     assert "Using uv at" not in done.stdout
     assert fetched == ["https://github.com/astral-sh/uv/releases/download/0.11.32/uv-installer.sh"]
     assert (tmp_path / ".local" / "bin" / "uv").exists()
-    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+    assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
 
 
 @pytest.mark.parametrize("version", ["0.11.0", "0.11.32", "0.12.1", "1.0.0"])
@@ -292,4 +296,16 @@ def test_a_recent_enough_uv_is_used_as_found(tmp_path: Path, version: str) -> No
     assert done.returncode == 0, done.stderr
     assert f"Using uv at {tmp_path / 'bin' / 'uv'}" in done.stdout
     assert fetched == []
-    assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
+    assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
+
+
+def test_a_new_terminal_finds_enzo_even_when_uv_came_from_elsewhere(tmp_path: Path) -> None:
+    """With Homebrew's uv nothing had put ~/.local/bin on the PATH, so "open a new terminal" was
+    not true: only uv's own installer did that."""
+    done, _, _ = run_script(tmp_path, SCRIPT.read_text())
+    assert done.returncode == 0, done.stderr
+    assert "Open a new terminal" in done.stdout
+    calls = uv_calls(tmp_path)
+    assert calls.index("--quiet tool update-shell") > calls.index(
+        "tool install --quiet --upgrade --python 3.13 enzo-agent"
+    )

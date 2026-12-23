@@ -3,6 +3,7 @@ corrected in plain words, inspectable with its provenance, and never holding a s
 
 import io
 import json
+import time
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
 from enzo.context import conversation_var, turn_var
 from enzo.memory import Fact, Memory, MemoryRefusedError, memory_tools
+from enzo.memory.facts import provenance
 from enzo.memory.guard import secret_reason
 from enzo.store.repository import Store
 from enzo.store.schema import MemoryRow
@@ -301,3 +303,26 @@ async def test_the_memory_endpoints(store: Store, memory: Memory) -> None:
         assert (await c.delete("/memory/1")).status_code == 204
         assert (await c.delete("/memory/1")).status_code == 404
         assert (await c.get("/memory")).json()["memories"] == []
+
+
+async def test_the_same_thing_said_twice_is_one_memory(memory: Memory) -> None:
+    first = await memory.remember("Likes oat milk.", kind="preference")
+    again = await memory.remember("likes  oat milk", kind="preference")
+    assert again.id == first.id
+    other = await memory.remember("Likes oat milk.", kind="preference", about="Sam")
+    assert other.id != first.id  # about someone else: another fact
+    assert len(await memory.all()) == 2
+
+
+async def test_where_a_memory_came_from_has_the_users_day_not_utcs(
+    memory: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fact = await memory.remember("Likes oat milk.", kind="preference")
+    evening = replace(fact, learned_at=datetime(2026, 12, 23, 4, 0, tzinfo=UTC))
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        assert provenance(evening) == "you said, 22 Dec 2026"
+    finally:
+        monkeypatch.undo()
+        time.tzset()

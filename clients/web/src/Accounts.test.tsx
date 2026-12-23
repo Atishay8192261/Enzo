@@ -183,7 +183,9 @@ describe("Accounts", () => {
     const field = await screen.findByLabelText("xai API key");
     fireEvent.change(field, { target: { value: KEY } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("xai rejected this key");
+    const said = (await screen.findByRole("alert")).textContent;
+    expect(said).toContain("xai rejected this key");
+    expect(said).not.toContain("HTTP 422");
     expect(document.body.textContent).not.toContain(KEY);
     expect(screen.getByLabelText("xai API key")).toBeTruthy(); // still not connected
   });

@@ -641,7 +641,10 @@ export function App({
     setUpdate(found);
     if (!found.available || found.latest === null) {
       return found.latest === null
-        ? { text: "Couldn't check for a newer Enzo: are you offline?", error: true }
+        ? {
+            text: "Couldn't check for a newer Enzo: you may be offline, or checks are turned off.",
+            error: true,
+          }
         : `Enzo ${found.current} is the newest release.`;
     }
     if (later) {
@@ -1466,6 +1469,16 @@ export function App({
       key.preventDefault();
       return onQuit();
     }
+    if (key.ctrl && key.name === "c" && (now.picker || now.setupOpen)) {
+      // Ctrl+C closes a list, and quits from setup the way Ctrl+D does (#418). Decided once every
+      // handler has seen the key: a box inside them that used it (a hidden key prompt) wins.
+      setTimeout(() => {
+        if (key.defaultPrevented) return;
+        if (latest.current.picker) setPicker(null);
+        else onQuit();
+      }, 0);
+      return;
+    }
     if (key.defaultPrevented || now.login || now.signingIn || now.picker || now.setupOpen) return;
     if (key.ctrl && key.name === "p") {
       key.preventDefault();
@@ -1478,10 +1491,18 @@ export function App({
       return setPicker("chats");
     }
     if (key.ctrl && key.name === "c") {
-      key.preventDefault();
       const selected = renderer.getSelection()?.getSelectedText();
-      if (selected) return void copySelection(selected);
-      return onQuit(); // the input was empty (it clears itself otherwise)
+      if (selected) {
+        key.preventDefault();
+        return void copySelection(selected);
+      }
+      // The box clears itself when it holds text. Its handler can run after this one (the box is
+      // drawn again once the first message is sent), so quit only once every handler has seen
+      // the key and none used it (#417).
+      setTimeout(() => {
+        if (!key.defaultPrevented) onQuit();
+      }, 0);
+      return;
     }
     if (key.name === "escape") {
       // Esc also closes a browser or computer task that waits for an answer, when no reply runs.

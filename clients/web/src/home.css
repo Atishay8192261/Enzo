@@ -169,6 +169,10 @@ button.wide-cell {
   gap: 8px;
   margin-top: 12px;
 }
+/* Dismiss, in the size of the keycaps beside it. */
+.hcard .buttons button.ghost {
+  font-size: 12px;
+}
 
 /* Panels */
 .hcard.bpanel > header {

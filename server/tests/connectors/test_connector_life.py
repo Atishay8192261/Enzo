@@ -13,8 +13,15 @@ from typing import Any
 import httpx2
 import pytest
 import uvicorn
+from mcp import Client
 
-from enzo.connectors.mcp import ConnectorError
+from enzo.connectors.mcp import (
+    Bearer,
+    ConnectorError,
+    McpConnector,
+    McpServer,
+    http_transport,
+)
 from enzo.gateway.custom_connectors import UserConnectors
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
@@ -46,11 +53,14 @@ class Service:
         self.oauth = oauth or OAuth()
         #: By path: the answer to give instead.
         self.answers: dict[str, Answer] = {}
+        #: By path: seconds before it answers.
+        self.slow: dict[str, float] = {}
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}/mcp"
         self._inner = oauth_notes_app(Notes(), self.oauth)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        await asyncio.sleep(self.slow.get(scope.get("path", ""), 0))
         answer = self.answers.get(scope.get("path", ""))
         if answer is None:
             await self._inner(scope, receive, send)
@@ -62,6 +72,7 @@ class Service:
 
     @asynccontextmanager
     async def up(self) -> AsyncIterator[str]:
+        self._inner = oauth_notes_app(Notes(), self.oauth)  # the SDK's server starts only once
         server = uvicorn.Server(
             uvicorn.Config(self, host="127.0.0.1", port=self.port, log_config=None)
         )
@@ -133,7 +144,8 @@ async def test_a_service_out_of_reach_is_said_in_plain_words(store: Store, tmp_p
             await connect(c, url)
         away = "Enzo could not reach Notes. Check your internet connection, then try again"
         assert await ask(custom) == away
-        assert (await c.post("/connectors/notes/check")).json()["detail"] == away
+        checked = (await c.post("/connectors/notes/check")).json()
+        assert checked["detail"] == f"{away}. Enzo keeps trying by itself"
 
 
 @pytest.mark.parametrize(
@@ -250,6 +262,101 @@ async def test_after_a_restart_the_sign_in_is_renewed_at_the_services_own_addres
         assert out is not None
         assert (out.state, out.detail) == ("working", None)
         assert there.oauth.refreshed == 1
+
+
+async def test_tokens_from_another_host_than_the_services_own(store: Store, tmp_path: Path) -> None:
+    """The service sends people to its account host for tokens: the first ones, a renewal while
+    Enzo runs, and one after a restart all go there."""
+    there = Service(OAuth(expires_in=1, token_host="localhost", token_path="/oauth/token"))
+    custom = connectors(tmp_path)
+    async with there.up() as url, app_with(service(store, {}), custom) as c:
+        await connect(c, url)
+        await asyncio.sleep(1.1)
+        there.oauth.access.clear()
+        assert await ask(custom) == "pasta: Buy basil."
+        await asyncio.sleep(1.1)
+        there.oauth.access.clear()
+        restarted = UserConnectors(custom.servers, ToolRegistry([]), cwd=tmp_path)
+        assert (await restarted.check("notes")).state == "working"  # type: ignore[union-attr]
+        assert there.oauth.refreshed == 2
+        assert there.oauth.asked_at == ["localhost"] * 3
+
+
+def tokens_of(custom: UserConnectors) -> tuple[str, str]:
+    tokens = json.loads(custom.servers.key("notes") or "{}")["tokens"]
+    return tokens["access_token"], tokens["refresh_token"]
+
+
+async def test_a_service_that_repeats_a_token_never_gets_it_shown(
+    store: Store, tmp_path: Path
+) -> None:
+    """In an error, in a refused check, and after a renewal: the current tokens and the ones just
+    replaced stay out of every word the person or the model reads."""
+    there, custom = Service(OAuth(expires_in=1)), connectors(tmp_path)
+    async with there.up() as url, app_with(service(store, {}), custom) as c:
+        await connect(c, url)
+        first = tokens_of(custom)
+
+        def repeats(*tokens: str) -> Answer:
+            said = {"error": f"no access for {' and '.join(tokens)}"}
+            return 403, json.dumps(said).encode(), "application/json"
+
+        there.answers["/mcp"] = repeats(*first)
+        said = [await ask(custom)]
+        said.append((await c.post("/connectors/notes/check")).json()["detail"])
+        assert all("no access for [redacted] and [redacted]" in s for s in said)
+
+        there.answers.clear()
+        assert (await c.post("/connectors/notes/check")).json()["state"] == "working"
+        await asyncio.sleep(1.1)
+        there.oauth.access.clear()
+        assert await ask(custom) == "pasta: Buy basil."  # renewed
+        second = tokens_of(custom)
+        assert not set(first) & set(second)
+        there.answers["/mcp"] = repeats(*first, *second)
+        said.append(await ask(custom))
+        said.append((await c.post("/connectors/notes/check")).json()["detail"])
+        assert not [t for t in (*first, *second) for s in said if t in s]
+
+
+async def test_a_very_short_key_does_not_garble_what_a_service_says() -> None:
+    """Hiding the key "a" would turn "at" into "[redacted]t"."""
+    there = Service()
+    said = json.dumps({"error": "no meeting at noon for key-long-enough"}).encode()
+    there.answers["/mcp"] = (403, said, "application/json")
+    connector = McpConnector(
+        McpServer(name="notes", label="Notes"),
+        lambda: Client(http_transport(there.url, {})),
+        secrets=["a", "meeting", "key-long-enough"],
+    )
+    async with there.up():
+        with pytest.raises(ConnectorError) as shown:
+            await connector.call("search_notes", {"query": "x"})
+    assert "no meeting at noon for [redacted]" in str(shown.value)
+
+
+async def test_googles_and_githubs_tokens_are_hidden_the_same_way() -> None:
+    there = Service()
+    tokens = ["first-access-token-0001", "second-access-token-0002"]
+
+    async def token() -> str:
+        return tokens[0]
+
+    auth = Bearer(token)
+    connector = McpConnector(
+        McpServer(name="gmail", label="Gmail"),
+        lambda: Client(http_transport(there.url, {}, auth=auth)),
+        secrets=auth.sent,
+    )
+    repeated = json.dumps({"error": f"no access for {' or '.join(tokens)}"}).encode()
+    there.answers["/mcp"] = (403, repeated, "application/json")
+    async with there.up():
+        for _ in range(2):
+            with pytest.raises(ConnectorError) as said:
+                await connector.call("search_notes", {"query": "x"})
+            assert said.value.outside_words  # still fenced as the service's own words
+            tokens.reverse()  # renewed
+        assert "no access for [redacted] or [redacted]" in str(said.value)
 
 
 async def test_a_check_never_uses_up_the_renewal_a_running_chat_holds(

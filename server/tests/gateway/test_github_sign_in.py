@@ -16,7 +16,8 @@ from enzo.accounts.github import GitHubApp, GitHubSignIn, SignInError
 from enzo.accounts.service import GITHUB_NOT_CONFIGURED, AccountsService
 from enzo.brain.config import BrainConfig, load_config
 from enzo.config import Settings
-from enzo.connectors.github import _Bearer, github_tools
+from enzo.connectors.github import github_tools
+from enzo.connectors.mcp import Bearer
 from enzo.gateway.app import Connectors, create_app, enable_github
 from enzo.gateway.connections import SERVICES
 from enzo.tools.registry import ToolRegistry
@@ -307,7 +308,7 @@ async def test_mcp_bearer_auth_resolves_fresh_token_on_each_request(tmp_path: Pa
         return tok
 
     async with httpx2.AsyncClient(
-        auth=_Bearer(require_token), transport=httpx2.MockTransport(mcp_handler)
+        auth=Bearer(require_token), transport=httpx2.MockTransport(mcp_handler)
     ) as mcp_http:
         await mcp_http.post("https://api.githubcopilot.com/mcp/")
         now_box[0] = now_box[0] + timedelta(seconds=28750)

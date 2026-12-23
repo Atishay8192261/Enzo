@@ -130,7 +130,7 @@ ensure_uv() {
   got=$(sha256_of "$installer") || fail "sha256sum or shasum is needed to check uv's installer."
   [ "$got" = "$UV_INSTALLER_SHA256" ] ||
     fail "uv's installer is not the one Enzo pins (its SHA-256 differs), so it was not run."
-  sh "$installer" || fail "the uv installer failed (see above)."
+  sh "$installer" --quiet || fail "the uv installer failed (see above)."
   find_uv || fail "uv was installed but can't be found. Open a new terminal and run this again."
 }
 
@@ -169,7 +169,8 @@ main() {
   fi
   package=${package:-enzo-agent}
   python=$(python_request)
-  set -- tool install --upgrade --python "$python"
+  # Quiet: a list of a hundred packages hides the lines that matter. Errors still show.
+  set -- tool install --quiet --upgrade --python "$python"
   if [ -n "$requirements" ]; then
     check_downloads "$requirements"
     set -- "$@" --offline --no-build
@@ -183,6 +184,9 @@ main() {
   if command -v enzo >/dev/null 2>&1; then
     say "Enzo is installed. Start it with:  enzo"
   else
+    # uv's installer does this too, but a uv from Homebrew never did: without it a new terminal
+    # would not find enzo either. It fails when the shell's files are right already.
+    "$UV" --quiet tool update-shell 2>/dev/null || true
     say "Enzo is installed in $bin."
     say "Open a new terminal (or run: export PATH=\"$bin:\$PATH\"), then start it with:  enzo"
   fi

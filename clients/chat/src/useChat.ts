@@ -28,7 +28,7 @@ import {
   toItems,
   type WorkflowsClient,
 } from "./chat.ts";
-import { withAttached } from "./present.ts";
+import { reasonOf, withAttached } from "./present.ts";
 import { type FileReference, pickedPaths } from "./refs.ts";
 
 /** Where a surface keeps the current conversation id (browser storage, a config file, ...). */
@@ -179,24 +179,25 @@ async function pump(
           ? { type: "unsent", reason: "busy" }
           : e instanceof GatewayUnreachableError
             ? { type: "unsent", reason: "unreachable" }
-            : { type: "unsent", reason: "failed", message: message(e) },
+            : { type: "unsent", reason: "failed", message: reasonOf(e) },
       );
       return;
     }
     if (e instanceof GatewayUnreachableError) {
       dispatch({ type: "gateway", online: false });
-      dispatch({ type: "event", event: { type: "error", message: message(e) } });
+      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
       return;
     }
     if (!heard) {
-      dispatch({ type: "event", event: { type: "error", message: message(e) } });
+      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
       return;
     }
   }
   if (!finished) dispatch({ type: "stream_lost" });
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** With the HTTP code: an app reads it to tell signed out from out of reach. */
+const rawMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface ChatOptions {
   /** How often to check that the gateway still answers (#44). Tests make it short. */
@@ -269,7 +270,7 @@ export function queuedText(queued: Queued): string {
 function offline(e: unknown): ChatAction {
   return {
     type: "offline",
-    error: message(e),
+    error: rawMessage(e),
     refused: e instanceof GatewayError && e.status === 401,
   };
 }
@@ -339,7 +340,7 @@ export function useChat(
           dispatch(
             e instanceof GatewayUnreachableError
               ? { type: "unsent", reason: "unreachable" }
-              : { type: "unsent", reason: "failed", message: message(e) },
+              : { type: "unsent", reason: "failed", message: reasonOf(e) },
           );
           return;
         }
@@ -460,7 +461,7 @@ export function useChat(
           dispatch({ type: "connected", ...opened, brains: latest.current.brains });
           void follow(id);
         } else {
-          dispatch({ type: "event", event: { type: "error", message: message(e) } });
+          dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
         }
       } finally {
         sending.current.delete(approvalId);
@@ -495,7 +496,7 @@ export function useChat(
       }
       return stopping;
     } catch (e: unknown) {
-      dispatch({ type: "event", event: { type: "error", message: message(e) } });
+      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
       return false;
     }
   }, [client, state.conversationId]);
@@ -524,7 +525,7 @@ export function useChat(
         });
         return conversation.id;
       } catch (e: unknown) {
-        dispatch({ type: "event", event: { type: "error", message: message(e) } });
+        dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
         return null;
       }
     },
@@ -541,7 +542,7 @@ export function useChat(
       dispatch({ type: "kept" });
       return true;
     } catch (e: unknown) {
-      dispatch({ type: "event", event: { type: "error", message: message(e) } });
+      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
       return false;
     }
   }, [client, memory, state.conversationId]);
@@ -556,7 +557,7 @@ export function useChat(
       } catch (e: unknown) {
         // Not a chat (a typed id) or one that is gone: say so, not the gateway's raw 404 or 422.
         const gone = e instanceof GatewayError && (e.status === 404 || e.status === 422);
-        const said = gone ? "That chat isn't there: it may have been deleted." : message(e);
+        const said = gone ? "That chat isn't there: it may have been deleted." : reasonOf(e);
         dispatch({ type: "event", event: { type: "error", message: said } });
       }
     },

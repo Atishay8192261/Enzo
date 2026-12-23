@@ -499,12 +499,14 @@ def test_a_brain_without_a_key_is_skipped_even_if_its_provider_has_others() -> N
 
 
 def test_the_connect_hint_follows_catalog_order_not_the_alphabet() -> None:
-    """Regression (#25): the default models' providers come first."""
+    """Regression (#25): the default models' providers come first. The user's ChatGPT plan needs no
+    key, so it is named before all of them."""
     r = router({}, load_config(), connected=set())
     with pytest.raises(NoBrainAvailableError) as exc:
         r.plan("streaming")
     assert str(exc.value).endswith(
-        "Connect one: /login anthropic, /login openai, /login xai, /login moonshot"
+        "Connect one: /login chatgpt (your ChatGPT plan), or with an API key: "
+        "/login anthropic, /login openai, /login xai, /login moonshot"
     )
 
 
