@@ -727,8 +727,20 @@ def stop() -> int:
             "Stopped Enzo. Reminders wait until you open Enzo again; any missed meanwhile "
             "arrive then, marked late."
         )
-    else:
-        print("Enzo is not running in the background.")
+        return 0
+    from enzo.deploy.service import recorded_port  # noqa: PLC0415
+
+    own = recorded_port()
+    if own is not None and launcher.health(own) is not None:
+        print(f"{BAD} Enzo runs as a service on this machine. To stop it: enzo service stop")
+        return 1
+    if launcher.health(Settings().port) is not None:
+        print(
+            f"{BAD} Enzo is running, but it was started by hand (enzo serve), so it was not "
+            "stopped. Press Ctrl+C in the terminal it runs in."
+        )
+        return 1
+    print("Enzo is not running in the background.")
     return 0
 
 
