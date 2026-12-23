@@ -641,7 +641,10 @@ export function App({
     setUpdate(found);
     if (!found.available || found.latest === null) {
       return found.latest === null
-        ? { text: "Couldn't check for a newer Enzo: are you offline?", error: true }
+        ? {
+            text: "Couldn't check for a newer Enzo: you may be offline, or checks are turned off.",
+            error: true,
+          }
         : `Enzo ${found.current} is the newest release.`;
     }
     if (later) {

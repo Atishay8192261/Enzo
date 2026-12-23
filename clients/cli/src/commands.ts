@@ -746,7 +746,7 @@ export const COMMANDS: Record<string, Command> = {
           : `Memory #${number} is not quiet: Enzo may bring it up again.`;
       }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
-      if (!found) return error("Usage: /memory, /memory import, or /memory sensitive on|off");
+      if (!found) return error(`Usage: ${COMMANDS["/memory"]?.usage}`);
       const [, word = "", rest = ""] = found;
       if (!word) return importHow(await ctx.client.importPrompt());
       if (word === "confirm" && !rest) return ctx.saveImport();

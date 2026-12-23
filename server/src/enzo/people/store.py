@@ -33,8 +33,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
+from enzo.memory.facts import same_key
 from enzo.memory.guard import secret_reason
-from enzo.memory.importing import same_key
 from enzo.memory.sensitive import KeepOut, Topic
 from enzo.people.names import clashes, kin_groups, mentioned
 from enzo.people.people_md import PEOPLE_FILE, FactLine, Parsed, Section, parse, render

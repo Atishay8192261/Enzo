@@ -1292,6 +1292,20 @@ async function openSettings(c: Client, section: string) {
 }
 
 describe("Settings as a modal page, and the keyboard", () => {
+  it("keeps the keyboard's place going into a section and back", async () => {
+    render(<App client={client()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const panel = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Spending" }));
+    expect(document.activeElement).toBe(
+      await within(panel).findByRole("button", { name: "Back to Settings" }),
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      await within(panel).findByRole("button", { name: "Spending" }),
+    );
+  });
+
   it("gives focus back to the avatar that opened it, after Escape or ×", async () => {
     render(<App client={client()} />);
     const avatar = await screen.findByRole("button", { name: "Settings" });
@@ -1388,6 +1402,28 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     fireEvent.change(again, { target: { value: "repo" } });
     fireEvent.submit(again);
     expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
+  });
+
+  it("About Enzo says newest only when a check found nothing newer", async () => {
+    const now = {
+      current: "0.4.1",
+      latest: "0.4.1",
+      available: false,
+      can_update: false,
+      how: null,
+      notes: "",
+    };
+    const about = async (update: typeof now | (Omit<typeof now, "latest"> & { latest: null })) => {
+      const c = client();
+      c.update = vi.fn(async () => update);
+      const panel = await openSettings(c, "About Enzo");
+      await within(panel).findByText("Enzo 0.4.1");
+      const said = within(panel).queryByText("This is the newest Enzo.") !== null;
+      cleanup();
+      return said;
+    };
+    expect(await about(now)).toBe(true);
+    expect(await about({ ...now, latest: null })).toBe(false); // offline, or checks turned off
   });
 
   it("Connections holds Connectors and Logins on one page", async () => {

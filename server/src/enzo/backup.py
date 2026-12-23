@@ -308,13 +308,15 @@ def restore(
     make (no mark, a wrong one, another computer's) is refused unless ``trust`` (ADR 0086)."""
     from enzo.store.migrate import upgrade  # noqa: PLC0415 - pulls in the store
 
-    for port in _gateway_ports() if ports is None else ports:
-        if launcher.health(port) is not None:
-            msg = "Enzo is running: stop it first (quit the apps, then enzo stop), then restore."
-            raise BackupError(msg)
     with tempfile.TemporaryDirectory(prefix="enzo-restore-") as tmp:
         root = Path(tmp)
-        manifest = _unpack(archive, root)
+        manifest = _unpack(archive, root)  # first: a wrong file is no reason to stop Enzo
+        for port in _gateway_ports() if ports is None else ports:
+            if launcher.health(port) is not None:
+                msg = (
+                    "Enzo is running: stop it first (quit the apps, then enzo stop), then restore."
+                )
+                raise BackupError(msg)
         if not trust and not _is_ours(folders, manifest):
             raise BackupError(_NOT_OURS.format(file=shown(archive)))
         _check_places(folders, manifest)
