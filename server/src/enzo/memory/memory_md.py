@@ -161,6 +161,12 @@ def cut_short(body: str) -> bool:
     return END not in lines and any(_STAMP.match(x) and _HAS_END in x for x in lines)
 
 
+def before_ends(body: str) -> bool:
+    """A copy from an Enzo that wrote no last line (0.4.1 and before): a cut would not show."""
+    lines = [line.strip() for line in body.splitlines()]
+    return END not in lines and any(_STAMP.match(x) and _HAS_END not in x for x in lines)
+
+
 def stamped(written_at: datetime) -> str:
     """The line near the top that says when Enzo wrote the copy."""
     return (

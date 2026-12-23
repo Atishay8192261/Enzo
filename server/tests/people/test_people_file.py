@@ -282,3 +282,43 @@ async def test_a_file_that_was_cut_short_makes_enzo_forget_no_one(people: People
         assert edits is not None
         assert any("cut short" in note for note in edits.notes)
         assert "Cleo likes long walks" in body(people)
+
+
+async def _known(people: People) -> list[tuple[object, ...]]:
+    return [
+        (p.id, p.name, tuple(p.aliases), tuple(f.line() for f in p.facts))
+        for p in await people.all()
+    ]
+
+
+async def test_a_cut_at_any_place_adds_and_changes_no_one(people: People) -> None:
+    """A cut inside "## Ben (#2)" made someone new called "Be", or "Ben ("."""
+    await people.note(name="Ana", relation="sister", facts=[NewFact("likes", "long walks")])
+    await people.note(name="Ben", aliases=["Benji", "B"], ties=[NewTie("Ana", "friend")])
+    before = await _known(people)
+    whole = body(people)
+    for cut in range(len(whole)):
+        write(people, whole[:cut])
+        assert await _known(people) == before, whole[max(0, cut - 40) : cut]
+
+
+async def test_someone_added_by_hand_at_the_end_of_a_whole_file_is_added(people: People) -> None:
+    await people.note(name="Ana", facts=[NewFact("likes", "long walks")])
+    whole = body(people)
+    write(people, whole + "\n## Zoe\n")  # below Enzo's last line
+    assert [p.name for p in await people.all()] == ["Ana", "Zoe"]
+    write(people, body(people).replace(f"\n{END}", f"\n## Max\n\n- Likes: jazz\n\n{END}"))
+    assert [p.name for p in await people.all()] == ["Ana", "Max", "Zoe"]
+
+
+async def test_the_first_start_writes_the_last_line(people: People) -> None:
+    await people.note(name="Ana", facts=[NewFact("likes", "long walks")])
+    await people.note(name="Ben", facts=[NewFact("likes", "tea")])
+    old = body(people).replace("this line and the last one as they are: they", "this line: it")
+    write(people, old.replace(f"\n{END}\n", ""))
+    await people.renew_file()
+    assert body(people).endswith(f"{END}\n")
+    assert await people.read_edits() is None
+    whole = body(people)
+    write(people, whole[: whole.index("## Ben")])
+    assert [p.name for p in await people.all()] == ["Ana", "Ben"]

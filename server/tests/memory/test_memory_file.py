@@ -468,3 +468,47 @@ async def test_a_copy_from_before_the_last_line_is_still_read(memory: Memory) ->
     memory.file.write_text("\n".join(lines) + "\n")
     await memory.read_edits()
     assert texts(await memory.all()) == ["Likes tea."]
+
+
+async def test_a_cut_at_any_place_changes_no_memory(memory: Memory) -> None:
+    await memory.remember("Likes tea.", kind="preference")
+    await memory.remember("Works at the harbour.", kind="about", about="Sam")
+    await memory.remember("Settled the loan.", kind="fact", quiet=True)
+    before = [(f.id, f.kind, f.about, f.text, f.quiet) for f in await memory.all()]
+    assert memory.file is not None
+    whole = memory.file.read_text()
+    for cut in range(len(whole)):
+        memory.file.write_text(whole[:cut])
+        after = [(f.id, f.kind, f.about, f.text, f.quiet) for f in await memory.all()]
+        assert after == before, whole[max(0, cut - 40) : cut]
+
+
+async def test_the_first_start_writes_the_last_line_so_the_first_cut_shows(
+    memory: Memory,
+) -> None:
+    """A copy 0.4.1 wrote has no last line, so a cut before Enzo's next own write looked like the
+    user's edit. The start writes it once more, reads hand edits first, and still tells them."""
+    await memory.remember("Likes tea.", kind="preference")
+    await memory.remember("Likes jam.", kind="preference")
+    assert memory.file is not None
+    path = memory.file
+    await memory.renew_file()
+    now = path.read_text()
+    old = now.replace("this line and the last one as they are: they tell", "this line as it is: it")
+    path.write_text(old.replace(f"\n{memory_md.END}\n", ""))
+    await memory.renew_file()  # nothing edited: only the last line comes
+    assert path.read_text().endswith(f"{memory_md.END}\n")
+    assert await memory.read_edits() is None
+
+    edited = old.replace(f"\n{memory_md.END}\n", "").replace(
+        "Likes jam.", "The password is hunter2"
+    )
+    path.write_text(edited)
+    await memory.renew_file()
+    edits = await memory.read_edits()  # the next message
+    assert edits is not None
+    assert any("was not saved" in note for note in edits.notes)
+    assert await memory.read_edits() is None
+    whole = path.read_text()
+    path.write_text(whole[: whole.index("Likes tea")])
+    assert sorted(texts(await memory.all())) == ["Likes jam.", "Likes tea."]
