@@ -41,7 +41,7 @@
 3. **Usage everywhere (#49):**
    - `done` carries `usage`: tokens in/out/cached, calls, cost or plan, models, model time.
      `GET /conversations/{id}/usage` gives the chat's total and one usage per user message.
-   - **Grouping by turn:** a turn's messages are saved in one transaction and share its `now()`.
+   - **Grouping by turn:** messages saved together share one `now()` (a turn is saved in parts, ADR 0005).
      Each brain call belongs to the first save written after it started. A save that holds a user
      message opens a turn; a resume after an approval continues it.
    - Live replies also show the time to the first word and the total wait (client clock). A
