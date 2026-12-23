@@ -22,7 +22,9 @@ export function feedbackUrl(kind: Kind, text: string, version: string | null): s
       "---",
       `Enzo ${version ?? "(version unknown)"} · sent from Settings > About Enzo`,
     ].join("\n");
-    const q = new URLSearchParams({ title, body, labels: kind === "bug" ? "bug" : "feedback" });
+    // No labels: a label the repo lacks, or one the user may not set, could make GitHub drop it
+    // or refuse the form. The title's "Bug:" or "Feedback:" says the kind either way.
+    const q = new URLSearchParams({ title, body });
     return `${FEEDBACK_REPO}/issues/new?${q.toString()}`;
   };
   let said = text.trim();
