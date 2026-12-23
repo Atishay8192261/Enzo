@@ -286,6 +286,29 @@ async def test_off_in_the_demo(
     assert page.done == []
 
 
+class Context:
+    """A browser context that only closes."""
+
+    async def close(self) -> None:
+        return None
+
+
+async def test_take_control_of_a_page_that_gave_way_says_why_not_a_dead_button(
+    web: Any, browsers: Browsers, chat: uuid.UUID, page: Page
+) -> None:
+    kept = browsers._sessions[chat]
+    kept.context = Context()  # type: ignore[assignment]
+    kept.kept_for_user = True  # its turn ended on a page that asks for a password
+    await browsers._make_room()  # another chat's task needs the browser
+    r = await web.post(url(chat), headers=WEB)
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        "Enzo closed this page because another chat needed the browser before you took control. "
+        "Ask Enzo to open it again."
+    )
+    assert (await web.post(url(uuid.uuid4()), headers=WEB)).status_code == 404  # others: as before
+
+
 async def test_a_turn_that_ends_leaves_the_page_to_the_user_in_control(
     web: Any, browsers: Browsers, chat: uuid.UUID, page: Page
 ) -> None:

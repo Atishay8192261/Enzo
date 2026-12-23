@@ -88,6 +88,11 @@ log = logging.getLogger("enzo.browser")
 
 #: A task waiting for the user's yes keeps its page this long, then closes.
 IDLE_CLOSE_S = 600.0
+#: Said to a chat whose kept page gave way to another chat's task (see ``Browsers._make_room``).
+GAVE_WAY = (
+    "Enzo closed this page because another chat needed the browser before you took control. "
+    "Ask Enzo to open it again."
+)
 #: The notification when a task stops for the user's yes (#87).
 WAITING = "Enzo is waiting for your OK"
 ACTION_TIMEOUT_MS = 15_000
@@ -228,6 +233,9 @@ class Session:
     control: Control | None = None
     #: What the brain was told the last time the user handed control back.
     handed_back: str | None = None
+    #: Kept open after its turn only because the page asks for something the user types (a
+    #: password, a card, a code): another chat's task closes it unless the user took control.
+    kept_for_user: bool = False
     clock: Clock = field(default_factory=Clock)
 
     @property
@@ -868,6 +876,8 @@ class Browsers:
         self._pw: Playwright | None = None
         self._sessions: dict[uuid.UUID, Session] = {}
         self._idle: dict[uuid.UUID, asyncio.TimerHandle] = {}
+        #: Chats whose kept page gave way to another chat's task: why, for their Take control.
+        self._gave_way: dict[uuid.UUID, str] = {}
         self._closing: set[asyncio.Task[bool]] = set()
         self._starting = asyncio.Lock()
 
@@ -925,9 +935,25 @@ class Browsers:
     def _controlled(self, conversation: uuid.UUID) -> Session:
         session = self._sessions.get(conversation)
         if session is None:
-            msg = "no browser task is running in this chat"
-            raise ControlError(msg)
+            raise ControlError(
+                self.gave_way(conversation) or "no browser task is running in this chat"
+            )
         return session
+
+    def gave_way(self, conversation: uuid.UUID) -> str | None:
+        """Why this chat's kept page is gone, when another chat's task closed it."""
+        return self._gave_way.get(conversation)
+
+    async def _make_room(self) -> None:
+        """Before a new task: a page kept only for the user to type a secret, and that nobody has
+        taken control of, gives way, so a page can't hold the one browser for every chat just by
+        showing a password field. The check and the close happen with no wait between them, so
+        a Take control that comes first keeps the page, and one that comes after is told why."""
+        other = next(iter(self._sessions.values()), None)
+        if other is None or not other.kept_for_user or other.controller() is not None:
+            return
+        self._gave_way[other.conversation] = GAVE_WAY
+        await self.close(other.conversation, why="gave way")
 
     async def start(
         self, conversation: uuid.UUID, task: str, sites: list[str], url: str
@@ -936,6 +962,8 @@ class Browsers:
         approved = list(dict.fromkeys(site_or_error(site) for site in sites))
         async with self._starting:
             await self.close(conversation, why="replaced")
+            self._gave_way.pop(conversation, None)
+            await self._make_room()
             other = next(iter(self._sessions.values()), None)
             if other is not None:
                 msg = "the browser is busy with a task in another chat; try again when it is done"
@@ -1045,14 +1073,16 @@ class Browsers:
             return
         if await self._sessions[conversation].asks_for_a_secret():
             # A sign-in or code only the user can type: the page stays so they can take control,
-            # even when the reply only told them to (no card). It closes after a while, or on the
-            # next message.
+            # even when the reply only told them to (no card). It closes after a while, on the
+            # next message, or when another chat needs the browser before they take control.
+            self._sessions[conversation].kept_for_user = True
             self._close_later(conversation)
             return
         await self.close(conversation, why="turn ended")
 
     async def moved_on(self, conversation: uuid.UUID) -> None:
         """A new message: a task still waiting for approval is over."""
+        self._gave_way.pop(conversation, None)
         await self.close(conversation, why="moved on")
 
     async def stop(self, conversation: uuid.UUID) -> bool:
