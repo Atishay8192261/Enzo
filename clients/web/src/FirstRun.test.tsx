@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { GatewayError } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIRST_ASKS, FirstRun, type FirstRunClient, SignedOut } from "./FirstRun.tsx";
 
@@ -141,5 +142,89 @@ describe("SignedOut", () => {
   it("gives the one command that signs this browser in", async () => {
     render(<SignedOut />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("enzo web"));
+  });
+});
+
+describe("steps flow into each other", () => {
+  const motion = (reduce: boolean) =>
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({ matches: reduce && query.includes("reduce"), media: query })),
+    );
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("keeps the step being left a moment, sliding away, hidden and inert", () => {
+    vi.useFakeTimers();
+    motion(false);
+    run();
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    const leaving = document.querySelector(".fr-leaving");
+    expect(leaving?.getAttribute("data-step-name")).toBe("hello");
+    expect(leaving?.getAttribute("aria-hidden")).toBe("true");
+    expect(leaving?.hasAttribute("inert")).toBe(true);
+    expect(screen.getByRole("heading", { name: "What should I call you?" })).toBeDefined();
+    act(() => vi.advanceTimersByTime(400));
+    expect(document.querySelector(".fr-leaving")).toBeNull();
+  });
+
+  it("slides away the very node that showed, so what was moving carries on", () => {
+    vi.useFakeTimers();
+    motion(false);
+    run();
+    const hello = document.querySelector('main[data-step-name="hello"]');
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    expect(document.querySelector(".fr-leaving")).toBe(hello);
+  });
+
+  it("keeps Back in place on hello, hidden and out of reach, so it fades in", () => {
+    motion(false);
+    run();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    const back = document.querySelector(".fr-back");
+    expect(back?.getAttribute("aria-hidden")).toBe("true");
+    expect(back?.hasAttribute("inert")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+  });
+
+  it("goes back the other way", () => {
+    vi.useFakeTimers();
+    motion(false);
+    run();
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(document.querySelector(".fr-leaving")?.getAttribute("data-leave")).toBe("back");
+  });
+
+  it("with reduced motion, each step simply replaces the last", () => {
+    motion(true);
+    run();
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    expect(document.querySelector(".fr-leaving")).toBeNull();
+  });
+});
+
+describe("no double image between steps", () => {
+  it("has the old step gone before any of the next one shows", () => {
+    const css = readFileSync(`${process.cwd()}/src/firstrun.css`, "utf8");
+    const seconds = (rule: string, re: RegExp) => {
+      const at = css.indexOf(`${rule} {`);
+      expect(at, rule).toBeGreaterThanOrEqual(0);
+      const m = css.slice(at, css.indexOf("}", at)).match(re);
+      expect(m, rule).not.toBeNull();
+      return Number(m?.[1]);
+    };
+    const gone = seconds(".fr-leaving", /fr-leave ([\d.]+)s/);
+    const shows = seconds(
+      ".fr-page[data-moved]:not(.fr-leaving)",
+      /fr-appear [\d.]+s var\(--ease\) ([\d.]+)s/,
+    );
+    const firstWords = seconds(".fr-in", /fr-up [\d.]+s var\(--ease\) ([\d.]+)s/);
+    expect(gone).toBeLessThan(shows);
+    expect(shows).toBeLessThanOrEqual(firstWords);
   });
 });

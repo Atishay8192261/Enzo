@@ -3,6 +3,8 @@
    glow rises. Each step's words come in one after another. With reduced motion (look.css) every
    animation and transition is off and each thing simply shows in its place. */
 .first-run {
+  /* Words, links and dots turn dark on the day sky gradually, with the sky. */
+  transition: color 0.6s var(--ease);
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -133,6 +135,13 @@
   padding: 16px 20px;
   min-height: 24px;
 }
+.fr-back {
+  transition: opacity 0.3s var(--ease);
+}
+.fr-back[aria-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
 .fr-skip {
   margin-left: auto;
 }
@@ -149,6 +158,7 @@
 }
 .fr-page p {
   margin: 0;
+  text-wrap: balance;
   font-size: 15px;
   line-height: 1.45;
   opacity: 0.92;
@@ -184,29 +194,60 @@
 
 /* The words of each step, one after another. */
 .fr-in {
-  animation: fr-up 0.55s var(--ease) backwards;
+  animation: fr-up 0.6s var(--ease) 0.26s backwards;
+}
+/* Back: the new step comes down from above while the old one sinks away. */
+.fr-page[data-dir="back"] .fr-in {
+  animation-name: fr-down;
+}
+/* The step being left and the next one share the same place on the page. */
+.first-run > .fr-page {
+  grid-row: 2;
+  grid-column: 1;
+}
+/* The old step is gone (0.22 s) before anything of the next one shows (0.24 s on): the two
+ * never sit on top of each other. */
+.fr-leaving {
+  pointer-events: none;
+  animation: fr-leave 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.fr-page[data-moved]:not(.fr-leaving) {
+  animation: fr-appear 0.3s var(--ease) 0.24s backwards;
+}
+.fr-leaving[data-leave="back"] {
+  animation-name: fr-leave-back;
+}
+/* The leaving step keeps the colours of the sky it was on while it goes. */
+.fr-leaving[data-step-name="hello"],
+.fr-leaving[data-step-name="name"],
+.fr-leaving[data-step-name="brain"] {
+  color: #fff;
+}
+.fr-leaving[data-step-name="yours"],
+.fr-leaving[data-step-name="try"] {
+  color: #1d1d1f;
 }
 .fr-page > :nth-child(2),
 .fr-form > :nth-child(2),
 .fr-rows > :nth-child(1),
 .fr-chips > :nth-child(1) {
-  animation-delay: 0.08s;
+  animation-delay: 0.34s;
 }
 .fr-page > :nth-child(3),
 .fr-form > :nth-child(3),
 .fr-rows > :nth-child(2),
 .fr-chips > :nth-child(2) {
-  animation-delay: 0.16s;
+  animation-delay: 0.42s;
 }
 .fr-page > :nth-child(4),
 .fr-form > :nth-child(4),
 .fr-rows > :nth-child(3),
 .fr-chips > :nth-child(3) {
-  animation-delay: 0.24s;
+  animation-delay: 0.5s;
 }
 .fr-page > :nth-child(n + 5),
 .fr-form > :nth-child(n + 5) {
-  animation-delay: 0.32s;
+  animation-delay: 0.58s;
 }
 /* Hello waits for the sun. */
 [data-step-name="hello"] > .fr-in {
@@ -251,7 +292,8 @@
   cursor: pointer;
   transition:
     transform 0.15s var(--ease),
-    box-shadow 0.2s var(--ease);
+    box-shadow 0.2s var(--ease),
+    opacity 0.2s var(--ease);
   box-shadow: 0 6px 20px #0002;
 }
 /* Each hover keeps its own colours: the app's `button:hover:not(:disabled)` would otherwise turn
@@ -476,7 +518,30 @@
 @keyframes fr-up {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(18px);
+  }
+}
+@keyframes fr-down {
+  from {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+}
+@keyframes fr-appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fr-leave {
+  to {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.98);
+  }
+}
+@keyframes fr-leave-back {
+  to {
+    opacity: 0;
+    transform: translateY(28px) scale(0.98);
   }
 }
 @keyframes fr-sunrise {

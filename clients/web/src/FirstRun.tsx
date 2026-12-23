@@ -60,6 +60,17 @@ export function RisingMark({ size = 88 }: { size?: number }) {
   );
 }
 
+/** How long the step being left stays (firstrun.css: it is gone after 0.22 s). */
+const LEAVE_MS = 260;
+
+/** Motion is on: no "reduce motion" setting, and a browser that can tell. */
+function moves(): boolean {
+  return (
+    typeof window.matchMedia === "function" &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 /** The night sky the first run starts in, with its stars and the glow of the coming sun. */
 function FirstSky({ step }: { step: number }) {
   return (
@@ -128,8 +139,33 @@ export function FirstRun({
     if (at > 0) heading.current?.focus();
   }, [at]);
 
-  const next = () => setAt((n) => Math.min(n + 1, STEPS.length - 1));
-  const back = () => setAt((n) => Math.max(n - 1, 0));
+  // The step being left stays a moment, sliding away while the next one comes in, so the steps
+  // flow into each other. Not with reduced motion, where each step simply replaces the last.
+  // `dir` is how the step leaves; `came` is how it arrived, which its words keep animating by.
+  const [leaving, setLeaving] = useState<{
+    step: Step;
+    dir: "on" | "back";
+    came: "on" | "back";
+  } | null>(null);
+  /** How the step showing now arrived, or null for the first step on opening. */
+  const [came, setCame] = useState<"on" | "back" | null>(null);
+  const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => clearTimeout(leave.current ?? undefined), []);
+  const moveTo = (to: number) => {
+    const from = at;
+    const target = Math.max(0, Math.min(to, STEPS.length - 1));
+    if (target === from) return;
+    const dir = target > from ? "on" : "back";
+    if (moves()) {
+      clearTimeout(leave.current ?? undefined);
+      setLeaving({ step: STEPS[from] ?? "hello", dir, came: came ?? "on" });
+      leave.current = setTimeout(() => setLeaving(null), LEAVE_MS);
+      setCame(dir);
+    }
+    setAt(target);
+  };
+  const next = () => moveTo(at + 1);
+  const back = () => moveTo(at - 1);
   const finish = (then: () => void) => {
     void client.finishSetup().catch(() => undefined);
     then();
@@ -198,7 +234,11 @@ export function FirstRun({
         <h2 ref={heading} tabIndex={-1} className="fr-in">
           What should I call you?
         </h2>
-        <p className="fr-in">I'll keep it in my memory. You can change or forget it any time.</p>
+        <p className="fr-in">
+          I'll keep it in my memory.
+          <br />
+          You can change or forget it any time.
+        </p>
         <input
           className="fr-field fr-in"
           aria-label="Your name"
@@ -335,18 +375,48 @@ export function FirstRun({
     >
       <FirstSky step={at} />
       <div className="fr-top">
-        {at > 0 && (
-          <button type="button" className="fr-link" onClick={back}>
-            Back
-          </button>
-        )}
+        {/* Always there, so it fades in and out rather than popping; hidden and inert on hello. */}
+        <button
+          type="button"
+          className="fr-link fr-back"
+          onClick={back}
+          aria-hidden={at === 0 ? true : undefined}
+          inert={at === 0}
+          tabIndex={at === 0 ? -1 : undefined}
+        >
+          Back
+        </button>
         <button type="button" className="fr-link fr-skip" onClick={() => finish(onDone)}>
           Skip setup
         </button>
       </div>
-      <main className="fr-page" key={step} data-step-name={step}>
-        {body[step]}
-      </main>
+      {/* One list, keyed by step: the step being left keeps its very node (React matches the
+          key), so what is on screen, the rising sun or words still coming in, carries on as it
+          slides away instead of starting over. */}
+      {[
+        leaving && leaving.step !== step ? (
+          <main
+            className="fr-page fr-leaving"
+            key={leaving.step}
+            data-step-name={leaving.step}
+            data-dir={leaving.came}
+            data-leave={leaving.dir}
+            aria-hidden="true"
+            inert
+          >
+            {body[leaving.step]}
+          </main>
+        ) : null,
+        <main
+          className="fr-page"
+          key={step}
+          data-step-name={step}
+          data-dir={came ?? "on"}
+          data-moved={came ? "yes" : undefined}
+        >
+          {body[step]}
+        </main>,
+      ]}
       <ol className="fr-dots" aria-label={`Step ${at + 1} of ${STEPS.length}`}>
         {STEPS.map((s, i) => (
           <li key={s} data-on={i === at} />
