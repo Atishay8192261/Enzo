@@ -7,6 +7,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -133,6 +134,14 @@ async def test_naming_the_home_folder_shows_names_and_no_files(run: Run, naming:
     out = await run(f"{naming}; ls ~; cd ~ && cat Documents/diary.txt")
     assert "Documents" in out.output
     assert "DIARY" not in out.output
+
+
+async def test_naming_the_shared_temporary_folder_opens_no_file_in_it(run: Run) -> None:
+    with tempfile.NamedTemporaryFile("w", dir="/tmp") as other:
+        other.write("OTHERS")
+        other.flush()
+        out = await run("ls /tmp >/dev/null; cat /tmp/*")
+    assert "OTHERS" not in out.output
 
 
 # -- 5: other programs' memory -----------------------------------------------------------------

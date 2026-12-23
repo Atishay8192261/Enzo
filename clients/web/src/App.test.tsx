@@ -1967,6 +1967,25 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
 
+  it("takes a file dropped anywhere in the app, and says when it can't read one", async () => {
+    const client = fakeClient();
+    const { container } = render(<App client={client} />);
+    await screen.findByLabelText("Message");
+    const app = container.querySelector(".app") as HTMLElement;
+    const files = [
+      new File(["cells"], "budget.xlsx"),
+      new File(["document"], "record.pdf", { type: "application/pdf" }),
+    ];
+    // Not taken, the browser would open the file in Enzo's place.
+    expect(fireEvent.dragOver(app, { dataTransfer: { types: ["Files"] } })).toBe(false);
+    expect(fireEvent.drop(app, { dataTransfer: { files } })).toBe(false);
+    expect((await screen.findByText(/^Enzo can't read budget\.xlsx\./)).getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(await screen.findByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
+    expect(client.uploadDocument).toHaveBeenCalledTimes(1);
+  });
+
   it("lists playbooks for /, Tab completes one, and it is sent as typed", async () => {
     const book = (name: string, title: string | null): Playbook => ({
       name,

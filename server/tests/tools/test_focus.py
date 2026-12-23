@@ -114,6 +114,8 @@ async def test_a_saved_connector_that_cannot_be_used_says_why_issue_233() -> Non
     (again,) = [s.description for s in plain.specs() if s.name == LOAD_TOOLS]
     assert "cannot load now" not in again
     assert view.activity(load("extra", "mail")) == "Getting ready to work with extra and mail"
+    three = view.activity(load("extra", "mail", "people"))
+    assert three == "Getting ready to work with extra, mail and the people you know"
 
 
 async def test_the_brain_loads_a_toolbox_then_uses_it_in_the_same_turn() -> None:

@@ -70,6 +70,10 @@ def test_a_routine_is_three_asks_on_one_weekday_or_near_one_time_of_day() -> Non
     assert routine([at(7), at(14)], UTC_ZONE) is None  # two are not a rhythm
     scattered = [at(8, 6), at(10, 13), at(16, 21)]
     assert routine(scattered, UTC_ZONE) is None
+    # One evening is one day, however often they asked: "every Monday" came from a single evening.
+    evening = [at(7, 20, 0), at(7, 20, 5), at(7, 20, 9)]
+    assert routine(evening, UTC_ZONE) is None
+    assert routine([*evening, at(14, 9)], UTC_ZONE) is None
     # The weekday is the user's, not UTC's: late Sunday in UTC is Monday in Auckland.
     late = [at(6, 20), at(13, 20), at(20, 20)]
     assert routine(late, ZoneInfo("Pacific/Auckland")) == {"weekday": "Monday"}

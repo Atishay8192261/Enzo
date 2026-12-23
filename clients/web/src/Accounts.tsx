@@ -62,7 +62,7 @@ function withLink(text: string, label: string): Notice {
 }
 
 const failure = (e: unknown): Notice => ({
-  text: e instanceof Error ? e.message : String(e),
+  text: reasonOf(e),
   error: true,
 });
 

@@ -332,7 +332,7 @@ For each journey:
    - In the terminal, `/login anthropic`, then paste the key at the hidden prompt. Only dots may
      appear. Then try the web Settings → Accounts tab.
    - Expect "Connected anthropic".
-   - Then try a wrong key: expect "anthropic rejected this key", with nothing saved.
+   - Then try a wrong key: expect "Anthropic rejected this key", with nothing saved.
 4. **Chat.**
    - Ask a few ordinary questions and judge the replies: speed, streaming, how long until the first
      word, cost shown.

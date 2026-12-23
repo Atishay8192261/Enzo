@@ -95,6 +95,7 @@ def _png_header(width: int, height: int) -> bytes:
         (b"not an image at all", 415, "isn't an image"),
         (_png_header(8000, 7000), 413, "56 megapixels"),
         (b"\0" * (MAX_BYTES + 1), 413, "too big"),
+        (screenshot()[:200], 422, r"^That image could not be read: it may be damaged\.$"),
     ],
 )
 def test_what_enzo_refuses_is_said_plainly(

@@ -1,5 +1,7 @@
 """Every screen of the web app, laid out by a real browser at the sizes people have."""
 
+from pathlib import Path
+
 import pytest
 from playwright.sync_api import Page, ViewportSize
 
@@ -143,3 +145,15 @@ def test_a_step_shows_its_letters_whole(open_enzo: Open, chats: dict[str, str]) 
     _open_chat(page, "create_file")
     step = page.locator(".pill-step .line").filter(has_text="packing.md")
     assert step.evaluate("e => e.scrollHeight <= e.clientHeight")
+
+
+def test_a_card_says_what_a_command_opens_on_a_line_of_its_own(
+    enzo: Enzo, open_enzo: Open, tmp_path: Path
+) -> None:
+    """Run together, the end of the command's text could pass for Enzo's own words."""
+    enzo.say(f'tool run_command {{"command": "ls {tmp_path}"}}')
+    page = open_enzo(DESKTOP)
+    page.get_by_role("button", name="Review").first.click()
+    words = page.locator(".approval .summary").last.inner_text()
+    page.get_by_role("button", name="Deny", exact=True).last.click()
+    assert words == f"Run this in your Enzo folder: ls {tmp_path}\nIt can also open: {tmp_path}"

@@ -210,8 +210,10 @@ def reach_of(
     never = never_opened(private)
     named = []
     for path in named_paths(command, folder):
-        if path.is_relative_to(top) or home.is_relative_to(path) or is_hidden(path):
-            continue  # the home folder itself, or above it: its names can be seen, no more
+        if path.is_relative_to(top) or is_hidden(path):
+            continue
+        if home.is_relative_to(path) or path in _ROOTS:
+            continue  # the home folder, one above it, /tmp: their names can be seen, no more
         closed = _under(path, map(Path, _ELSEWHERE))
         if _under(path, [*never, SHARED_MEMORY]) or (
             _under(path, map(Path, _SYSTEM)) and not closed

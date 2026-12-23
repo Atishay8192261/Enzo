@@ -58,7 +58,8 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   and any other hidden file only on **a card of its own** that says what hidden means. It asks every time, and opens for reading only.
 - **Never opened at all:** Enzo's own folders, and the best known places for keys (`~/.ssh`, cloud sign-ins, keychains, browser
   profiles, mail). **Never changed:** the system, installed tools, folders on `PATH`.
-- **The home folder itself is never opened**, named or not, only its list of names. The same for every folder above it.
+- **The home folder itself is never opened**, named or not, only its list of names. The same for every folder above it, and for `/tmp` and
+  other drives as a whole.
 - **git gets a cleaned copy of the user's settings** (name, email, how it merges): no helpers, aliases, rewritten addresses, hooks or
   included files. pip and npm are told not to look for theirs.
 - **Undone when the command ends** (Linux cannot close one file inside an open folder, so both systems do it this way): changes to
