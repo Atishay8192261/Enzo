@@ -881,6 +881,12 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       });
       return { ...state, items, draft: "", working: state.working + 1 };
     }
+    case "tool_label": {
+      const items = state.items.map((i) =>
+        i.role === "step" && i.callId === event.id ? { ...i, text: event.label } : i,
+      );
+      return { ...state, items };
+    }
     case "tool_finished": {
       const status = stepStatus(event.status);
       const index = state.items.findIndex((i) => i.role === "step" && i.callId === event.id);

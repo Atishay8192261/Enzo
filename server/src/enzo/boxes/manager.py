@@ -28,6 +28,7 @@ from typing import Any
 
 from enzo.boxes import keeper, mac
 from enzo.boxes.kept import harmless_git_settings
+from enzo.boxes.line import COMMANDS, Line
 from enzo.boxes.reach import Reach, openings
 from enzo.context import turn_var
 from enzo.paths import data_dir, private_dir, state_dir
@@ -89,8 +90,11 @@ def shuts_off_this_computer() -> bool:
 
 
 class Boxes:
-    def __init__(self, root: Path | None = None, *, private: Iterable[Path] = ()) -> None:
+    def __init__(
+        self, root: Path | None = None, *, private: Iterable[Path] = (), line: Line = COMMANDS
+    ) -> None:
         self.root = root or state_dir() / "boxes"
+        self.line = line
         #: Enzo's own folders: closed to every command, named or not.
         self.private = (*private, data_dir(), state_dir())
 

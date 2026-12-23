@@ -22,6 +22,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -31,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
-from enzo.context import approved_var
+from enzo.context import StepSays, approved_var, notify
 from enzo.tools.fence import fence, holds_fenced
 
 log = logging.getLogger(__name__)
@@ -210,6 +211,9 @@ class Tool[P: BaseModel, R: BaseModel]:
     reports_made: bool = False
     #: What the user should know of how it ended, from its result, said on the step's own line.
     ended: Callable[[Any], str | None] | None = None
+    #: Waits until the call may run (the line for commands, ADR 0118), outside its time limit. What
+    #: it is given says why on the step's own line.
+    line: Callable[[Callable[[str | None], None]], AbstractAsyncContextManager[None]] | None = None
     #: The toolbox it comes in (ADR 0040): offered once the brain loads it. None: always offered.
     toolbox: str | None = None
     #: Its result is a view of something live ("screen", "browser"): a newer result of the same
@@ -276,6 +280,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     delivers: Callable[[P], str] | None = None,
     reports_made: bool = False,
     ended: Callable[[Any], str | None] | None = None,
+    line: Callable[[Callable[[str | None], None]], AbstractAsyncContextManager[None]] | None = None,
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
     asks_after_outside_content: bool = False,
@@ -310,6 +315,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             delivers=delivers,
             reports_made=reports_made,
             ended=ended,
+            line=line,
             session=session,
             always_asks=always_asks,
             asks_after_outside_content=asks_after_outside_content,
@@ -654,10 +660,18 @@ class ToolRegistry:
         """Validate, then run with a timeout. Tool problems become results; cancellation passes.
         ``approved``: the user said yes to this call's own card (``approved_var``)."""
         mark = approved_var.set(approved)
+        t = self._tools.get(call.name)
         try:
-            return await self._execute(call)
+            async with (
+                t.line(functools.partial(self._say, call)) if t and t.line else nullcontext()
+            ):
+                return await self._execute(call)
         finally:
             approved_var.reset(mark)
+
+    def _say(self, call: ToolCall, words: str | None) -> None:
+        label = self.activity(call)
+        notify(StepSays(call.id, f"{label} ({words})" if words else label))
 
     async def _execute(self, call: ToolCall) -> ToolOutcome:
         started = time.perf_counter()
