@@ -1172,6 +1172,7 @@ export function App({
       {/* The first run paints its own sky over the whole screen: the one under it would only
           cost frames. */}
       {!firstRun && setupKnown && <Sky look={sky} />}
+      {!firstRun && setupKnown && !wide && <Sky look={sky} band />}
       {!setupKnown && <div className="boot-hold" aria-hidden="true" />}
       {firstRun && (
         <FirstRun

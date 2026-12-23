@@ -81,7 +81,7 @@ export function Logins({ client }: { client: LoginsClient }) {
         password. A lost passphrase can't be recovered.
       </p>
       {vault && !vault.unlocked && (
-        <form onSubmit={open} className="quiet-form">
+        <form onSubmit={open} className="quiet-form vault-form">
           <label>
             {setUp
               ? "Vault passphrase"

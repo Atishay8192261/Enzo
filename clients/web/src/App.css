@@ -2164,6 +2164,17 @@ button.danger,
 
 /* Saved logins: one clean row each, like Accounts: the site's tile, the site and who, how it
  * signs in, and Delete (which asks first). */
+/* The passphrase box takes the whole row under its label, like the other fields here: beside a
+   two-line label on a phone it was too narrow to read what was typed. */
+.logins .vault-form label {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 6px;
+}
+.logins .vault-form input {
+  width: 100%;
+  box-sizing: border-box;
+}
 .logins .logins-open {
   display: flex;
   flex-wrap: wrap;
