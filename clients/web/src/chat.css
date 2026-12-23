@@ -194,6 +194,9 @@
   padding: 10px 16px;
   text-align: left;
   white-space: normal;
+  /* `anywhere` (from the message) lets a column shrink to one letter, so "$39.00" was cut in two.
+     With this a column is as wide as its longest word, and the table scrolls sideways if needed. */
+  overflow-wrap: break-word;
 }
 .bubble.table-card th {
   border-top: 0;
@@ -227,6 +230,8 @@
 .pill-step .line,
 .pill-step .sweep {
   min-width: 0;
+  /* Room for the tails of g, p and y, which `overflow` would cut at a line height of 1. */
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -788,7 +793,9 @@ button.keycap:active:not(:disabled) {
 }
 @media (max-width: 420px) {
   .bubble {
-    max-width: 85%;
+    /* Of the screen, less the page's sides. Not `85%`: the row is as wide as the bubble's words, so
+       that made every bubble narrower than its own words, and "Done with that." took two lines. */
+    max-width: calc((100vw - 32px) * 0.85);
   }
 }
 .bubble-row:has(+ .bubble-row > .tail) .bubble.table-card {
