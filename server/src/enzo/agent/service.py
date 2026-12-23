@@ -948,6 +948,8 @@ class ConversationService:
         saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
         if self.memory is not None:  # a memory forgotten while this turn ran leaves its save
             await self.memory.tidy(conversation_id, new)
+        if self.people is not None:  # and so does a person or fact forgotten meanwhile
+            await self.people.tidy(conversation_id, new)
         if self.index is not None:  # the new turn becomes searchable in the background
             self.index.wake()
 

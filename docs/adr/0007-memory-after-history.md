@@ -57,3 +57,12 @@ for `/forget`, the web's Delete, the brain's `forget` and a line removed from Me
   what a deleted memory said. The delete question and the privacy notes say so.
 - Measured: one forget over 50,000 saved messages takes 1.1 s (2.9 s when the memory was
   recalled into every chat).
+- The same holds for people (ADR 0036): forgetting a person takes their record out of saved
+  messages, with the ties other people's records showed to them; forgetting one fact takes its
+  line (only the mark Enzo writes after it counts, so a fact whose words hold "(#12; …" is not
+  fact 12). The people tools' results, `note_person`'s arguments, the step label and the card
+  lose the words too, and a person or fact forgotten during a turn leaves that turn's save, the
+  same way as memories. Goals and tracked items can only be closed, not deleted, so their lines
+  stay. An other
+  name forgotten on its own stays in old messages' "(also …)" for now. Excerpts of a chat
+  deleted forever, recalled into another chat, belong with Delete forever (ADR 0018).

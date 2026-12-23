@@ -20,6 +20,7 @@ so). Two deletes at once take turns (a transaction-wide advisory lock), and each
 in id order, so they never wait on each other in a circle."""
 
 import json
+import re
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -53,13 +54,18 @@ class Gone:
     record: Callable[[str], bool]
     #: An indented line that goes from a record that stays (one fact of a person).
     inside: Callable[[str], bool] | None = None
-    #: Tools whose results name these records by number, and the numbers.
+    #: Tools whose results can show these records.
     tools: Collection[str] = ()
-    ids: Collection[int] = ()
+    #: A record as such a result shows it (a JSON object) → what it shows instead; None: not
+    #: one of the deleted records.
+    in_result: Callable[[dict[str, object]], dict[str, object] | None] | None = None
     #: Tools whose call's own arguments hold the words (``remember``): emptied with the result.
     arguments_of: Collection[str] = ()
-    #: Keys in results and arguments that hold the words.
+    #: Keys of those arguments that hold the words (any string equal to a known text goes too).
     fields: Collection[str] = ("text", "about")
+    #: An approval card's arguments that name a deleted record (``forget``'s own card, saved
+    #: before its result is); a card of a call whose result showed one counts anyway.
+    card: Callable[[dict[str, object]], bool] | None = None
     #: The records' words, where known: taken out of a step's card and label too.
     texts: Collection[str] = ()
     #: Only these chats (a save just made); None: every chat.
@@ -73,7 +79,7 @@ async def take_out(session: AsyncSession, gone: Gone) -> int:
     texts = set(gone.texts)
     changed = await _recall_parts(session, gone, edited)
     results, answered = await _tool_results(session, gone, edited, texts)
-    changed += results + await _tool_calls(session, gone, answered, edited)
+    changed += results + await _tool_calls(session, gone, answered, edited, texts)
     await _ledger(session, gone, answered, texts)
     for chat in sorted(edited):
         await _drop_replayed(session, chat, edited[chat])
@@ -140,7 +146,7 @@ async def _tool_results(
     """Results of ``gone.tools`` that name a deleted record: its words become ``[forgotten]``.
     How many messages changed, and by chat the calls they answered."""
     answered: Calls = {}
-    if not gone.tools or not gone.ids:
+    if not gone.tools or gone.in_result is None:
         return 0, answered
     found = await session.scalars(
         select(MessageRow)
@@ -171,7 +177,11 @@ async def _tool_results(
 
 
 async def _tool_calls(
-    session: AsyncSession, gone: Gone, answered: Calls, edited: dict[uuid.UUID, int]
+    session: AsyncSession,
+    gone: Gone,
+    answered: Calls,
+    edited: dict[uuid.UUID, int],
+    texts: set[str],
 ) -> int:
     """The calls of ``gone.arguments_of`` those results answered lose the words they carried."""
     changed = 0
@@ -190,7 +200,7 @@ async def _tool_calls(
                     isinstance(part, ToolCall)
                     and part.id in answered[chat]
                     and part.name in gone.arguments_of
-                    and (args := _scrub_arguments(part.arguments_json, gone)) is not None
+                    and (args := _scrub_arguments(part.arguments_json, gone, texts)) is not None
                 ):
                     parts.append(part.model_copy(update={"arguments_json": args}))
                     continue
@@ -222,12 +232,10 @@ async def _ledger(session: AsyncSession, gone: Gone, answered: Calls, texts: set
             if result is not None:
                 step.result = result
             if step.tool in gone.arguments_of:
-                args = _scrub_arguments(step.arguments_json, gone)
+                args = _scrub_arguments(step.arguments_json, gone, texts)
                 if args is not None:
                     step.arguments_json = args
             step.label = None  # the step's words under the reply; its tool's name stays
-    if not texts:
-        return
     cards = await session.scalars(
         select(ApprovalRow)
         .where(ApprovalRow.tool.in_(sorted(gone.tools)))
@@ -235,64 +243,80 @@ async def _ledger(session: AsyncSession, gone: Gone, answered: Calls, texts: set
         .with_for_update()
     )
     for card in cards:
+        ours = card.call_id in answered.get(card.conversation_id, set())
+        if not ours and not (gone.card and gone.card(card.arguments)):
+            continue
         card.summary = _replaced(card.summary, texts)
         card.detail = _replaced(card.detail, texts)
-        if any(card.arguments.get(k) in texts for k in gone.fields):
-            card.arguments = {
-                k: FORGOTTEN if k in gone.fields and v in texts else v
-                for k, v in card.arguments.items()
-            }
+        args = _scrub_arguments(json.dumps(card.arguments), gone, texts)
+        if args is not None:
+            card.arguments = json.loads(args)
 
 
 def _replaced(words: str | None, texts: set[str]) -> str | None:
     if words is None:
         return None
     for text in sorted(texts, key=len, reverse=True):
-        if text:
-            words = words.replace(text, FORGOTTEN)
+        if text:  # whole words only: a deleted "Al" leaves "Alps" as it is
+            words = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", FORGOTTEN, words)
     return words
 
 
 def _scrub_result(content: str, gone: Gone, texts: set[str]) -> str | None:
-    """``content`` with each deleted record's words as ``[forgotten]``; None: it names none.
-    The words found are added to ``texts`` (for the card and label of the same step)."""
+    """``content`` with each deleted record ``gone.in_result`` recognises replaced, and any
+    string that is exactly one of ``texts``; None: it shows none. The words of the records found
+    are added to ``texts`` (for the card and label of the same step)."""
+    if gone.in_result is None:
+        return None
     try:
         data = json.loads(content)
     except ValueError:
         return None
-    ids = set(gone.ids)
     hit = False
+    found = gone.in_result
 
     def walk(value: object) -> object:
         nonlocal hit
+        if isinstance(value, str) and value in texts:
+            hit = True
+            return FORGOTTEN
         if isinstance(value, list):
             return [walk(v) for v in value]
         if not isinstance(value, dict):
             return value
-        if value.get("id") in ids:  # a deleted record, as the tool showed it
+        instead = found(value)
+        if instead is not None:  # a deleted record, as the tool showed it
             hit = True
-            texts.update(v for k, v in value.items() if k in gone.fields and isinstance(v, str))
-            return {
-                k: FORGOTTEN if k in gone.fields and isinstance(v, str) else walk(v)
-                for k, v in value.items()
-            }
+            texts.update(v for k, v in value.items() if isinstance(v, str) and instead.get(k) != v)
+            return instead
         return {k: walk(v) for k, v in value.items()}
 
     out = walk(data)
     return json.dumps(out, ensure_ascii=False) if hit else None
 
 
-def _scrub_arguments(arguments_json: str, gone: Gone) -> str | None:
+def _scrub_arguments(arguments_json: str, gone: Gone, texts: set[str]) -> str | None:
+    """A call's arguments with the words of ``gone.fields`` and any string equal to one of
+    ``texts`` as ``[forgotten]``; None: nothing to change."""
     try:
         args = json.loads(arguments_json)
     except ValueError:
         return None
-    if not isinstance(args, dict) or not any(isinstance(args.get(k), str) for k in gone.fields):
-        return None
-    return json.dumps(
-        {k: FORGOTTEN if k in gone.fields and isinstance(v, str) else v for k, v in args.items()},
-        ensure_ascii=False,
-    )
+    changed = False
+
+    def walk(value: object, key: str | None = None) -> object:
+        nonlocal changed
+        if isinstance(value, str) and (value in texts or key in gone.fields):
+            changed = changed or value != FORGOTTEN
+            return FORGOTTEN
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        if isinstance(value, dict):
+            return {k: walk(v, k) for k, v in value.items()}
+        return value
+
+    out = walk(args)
+    return json.dumps(out, ensure_ascii=False) if changed else None
 
 
 def _put(

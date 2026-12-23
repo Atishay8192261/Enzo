@@ -31,7 +31,7 @@ memory with `/memory` or in the web app under Settings, Memories. Delete any mem
 with `/forget`. Deleting a memory also takes its words out of every chat where Enzo used it: the memory note sent
 with your message and the results of Enzo's memory tools. What you typed yourself stays until you delete the chat,
 and Enzo's own replies, its summaries of long chats and chat search keep what they already said. Backups made
-before still hold it, and the database keeps deleted text on disk until it reuses the space. `/memory sensitive on` stops Enzo keeping these topics at all.
+before still hold it, and the database keeps deleted text on disk until it reuses the space. Forgetting a person, or one fact about them, works the same way. `/memory sensitive on` stops Enzo keeping these topics at all.
 
 What you give Enzo (what you type, upload or let it read) is yours to decide. Enzo does not scan your pictures or
 files for private details before using them.
