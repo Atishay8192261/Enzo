@@ -75,6 +75,55 @@ def test_postgres_stops_after_a_crashed_user_once_the_last_one_exits(tmp_path: P
             os.kill(int((pgdata / "postmaster.pid").read_text().split()[0]), 15)
 
 
+# A gateway's database dies under it (killed); the same address must answer again, and a normal
+# exit must still stop it.
+DIES = """
+import asyncio, os, signal, sys, time
+from pathlib import Path
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from enzo import bundled_db
+
+data = Path(sys.argv[1])
+url = bundled_db.start(data)
+if sys.argv[2] == "watched":
+    bundled_db.keep_running(data, every_s=0.2)
+
+async def main():
+    engine = create_async_engine(url, pool_pre_ping=True)
+    async with engine.connect() as c:
+        await c.execute(text("SELECT 1"))
+    pid = (bundled_db.pgdata(data) / "postmaster.pid").read_text().split()[0]
+    os.kill(int(pid), signal.SIGKILL)
+    until = time.monotonic() + (20 if sys.argv[2] == "watched" else 3)
+    while time.monotonic() < until:
+        await asyncio.sleep(0.3)
+        try:
+            async with engine.connect() as c:
+                await c.execute(text("SELECT 1"))
+        except Exception:
+            continue
+        print("answers again")
+        break
+    await engine.dispose()
+
+asyncio.run(main())
+"""
+
+
+def test_a_database_that_dies_under_the_gateway_comes_back(tmp_path: Path) -> None:
+    pgdata = bundled_db.pgdata(tmp_path)
+    done = subprocess.run(  # noqa: S603 - this test's own script
+        [sys.executable, "-c", DIES, str(tmp_path), "watched"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (0, "answers again\n"), done.stderr
+    assert stopped(pgdata), "the watch kept Postgres on after a normal exit"
+
+
 # A server whose data folder is too long for a socket path: pgserver puts the socket in its
 # runtime folder instead, which Enzo makes the user's own.
 LONG = """

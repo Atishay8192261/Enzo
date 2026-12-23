@@ -18,6 +18,7 @@ included. So as root the database lives under ``/var/lib/enzo-db`` instead (``pg
 the folders above it hold nothing else; one made earlier in the data folder is moved there.
 """
 
+import atexit
 import hashlib
 import json
 import logging
@@ -25,7 +26,9 @@ import os
 import shutil
 import stat
 import tempfile
+import threading
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -44,6 +47,9 @@ DATABASE = "enzo"
 ROOT_DATABASES = Path("/var/lib/enzo-db")
 
 log = logging.getLogger("enzo.database")
+
+#: How often the gateway looks whether its database still runs.
+WATCH_S = 2.0
 
 
 def set_up(data: Path) -> bool:
@@ -116,6 +122,39 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
         server.psql("CREATE DATABASE enzo;")
     url: str = server.get_uri(database=DATABASE, driver="asyncpg")
     return url
+
+
+def keep_running(data: Path, *, every_s: float = WATCH_S) -> Callable[[], None]:
+    """Start the bundled server again whenever it dies under a running gateway (killed, out of
+    memory): until then every request fails. Its address stays the same, so the pool reconnects.
+    Returns what ends the watch; it also ends before the exit hooks that stop the server."""
+    from pixeltable_pgserver.postgres_server import PostgresServer  # noqa: PLC0415 - heavy
+
+    server = PostgresServer._instances[pgdata(data)]
+    ending = threading.Event()
+
+    def watch() -> None:
+        while not ending.wait(every_s):
+            if _still_running(server.pgdata):
+                continue
+            log.error("database.died")
+            try:
+                with server._lock:
+                    if not ending.is_set():
+                        server.ensure_postgres_running()
+                log.info("database.back")
+            except Exception:  # its old processes may still be ending: the next look tries again
+                log.exception("database.start_failed")
+
+    thread = threading.Thread(target=watch, name="database-watch", daemon=True)
+    thread.start()
+
+    def end() -> None:
+        ending.set()
+        thread.join()
+
+    atexit.register(end)  # after the server's own hook, so it runs before it
+    return end
 
 
 def runtime_dir() -> Path:

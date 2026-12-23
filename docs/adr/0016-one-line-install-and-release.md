@@ -110,3 +110,9 @@
   database, user refused, nothing answering, no pgvector) with the fix, never the password, and not
   a driver's traceback (`enzo.store.reach`). `enzo doctor` connects once to check it, and accepts a
   database without pgvector when its role or database says `enzo.pgvector = 'off'`.
+
+## Update (2026-12-23): the gateway brings its database back
+
+Killed or out of memory, Postgres stayed down: every request answered 500 until the user restarted Enzo by hand (run on
+the real gateway). The gateway now looks every 2 s (`bundled_db.keep_running`) and starts it again on the same address, so
+the connection pool goes on. The watch ends before the exit hook that stops the server.

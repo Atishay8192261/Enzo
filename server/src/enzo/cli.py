@@ -473,6 +473,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     if url is None:
         first = not bundled_db.set_up(data_dir())
         url = bundled_db.start(data_dir())
+        bundled_db.keep_running(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
     try:
         if (said := backups.settle(url, _backup_folders())) is not None:
