@@ -200,3 +200,8 @@ async def test_a_disk_that_was_full_before_stops_nothing(
     monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=GB // 2))
     out = await run("sleep 1.5; echo done")
     assert (out.stopped, out.output) == (None, "done\n")
+
+
+async def test_a_folder_removed_while_a_command_runs_does_not_end_it(run: Run) -> None:
+    out = await run('rm -rf "$PWD"; sleep 1.5; echo done', outside_sandbox=True)
+    assert (out.stopped, out.exit_code, out.output) == (None, 0, "done\n")
