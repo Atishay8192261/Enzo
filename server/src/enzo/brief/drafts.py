@@ -42,6 +42,16 @@ MAX_A_DAY = 3
 MAX_AGE = timedelta(days=2)
 #: What was drafted is kept this long: past it, the email is too old for a draft anyway.
 _KEEP = timedelta(days=3)
+#: Why an email gets no reply draft after Gmail did not confirm one for it: its record is kept
+#: (``_KEEP``), and no second draft is tried meanwhile, so none is ever made twice.
+UNCONFIRMED = (
+    "Gmail did not confirm a reply draft for this email, so Enzo won't draft it again for "
+    "3 days. Check Gmail Drafts: it may be there."
+)
+UNCONFIRMED_IN_RUN = (
+    "Gmail did not confirm one reply draft: check Gmail Drafts, it may be there. Enzo won't "
+    "draft that email again for 3 days."
+)
 #: Gmail tools the drafting needs: the find step's two, and the two this tool calls.
 NEEDS = ("gmail_search_threads", "gmail_get_thread", "gmail_get_message", "gmail_create_draft")
 LOGIN = "/login google"
@@ -160,17 +170,16 @@ class DraftReplies:
         async with self._lock:
             _, made = self._read()
             now = self._clock()
-            if any(d.message_id == message_id and not d.confirmed for d in made):
-                msg = "Gmail did not confirm the last attempt; check Gmail Drafts before retrying."
-                raise DraftRefusedError(msg)
-            if any(d.message_id == message_id for d in made):
+            if any(
+                d.message_id == message_id and not d.confirmed and now - d.at < _KEEP for d in made
+            ):
+                raise DraftRefusedError(UNCONFIRMED)
+            if any(d.message_id == message_id and d.confirmed for d in made):
                 msg = "A reply draft for that email was already saved: it is in Gmail Drafts."
                 raise DraftRefusedError(msg)
-            recent = [d for d in made if now - d.at < timedelta(days=1)]
-            if len(recent) >= MAX_A_DAY and any(not d.confirmed for d in recent):
-                msg = f"{MAX_A_DAY} reply drafts were saved or attempted in the last day."
-                raise DraftRefusedError(msg)
-            if sum(now - d.at < timedelta(days=1) for d in made) >= MAX_A_DAY:
+            # Only drafts Gmail confirmed count toward the day's cap: an unconfirmed one blocks
+            # just its own email (above), for as long as its record is kept.
+            if sum(d.confirmed and now - d.at < timedelta(days=1) for d in made) >= MAX_A_DAY:
                 msg = (
                     f"{MAX_A_DAY} reply drafts were saved in the last day: no more until tomorrow."
                 )
@@ -194,8 +203,7 @@ class DraftReplies:
                 if not isinstance(draft_id, str) or not draft_id:
                     raise ValueError("Gmail did not return a draft ID")
             except Exception as exc:
-                msg = "Gmail did not confirm the draft; check Gmail Drafts before retrying."
-                raise DraftRefusedError(msg) from exc
+                raise DraftRefusedError(UNCONFIRMED) from exc
             saved = Drafted(message_id, now, where.to, where.subject)
             on, latest = self._read()
             try:
@@ -205,7 +213,10 @@ class DraftReplies:
                 raise DraftRefusedError(msg) from exc
         log.info(
             "drafts.saved",
-            extra={"drafted_today": 1 + sum(now - d.at < timedelta(days=1) for d in made)},
+            extra={
+                "drafted_today": 1
+                + sum(d.confirmed and now - d.at < timedelta(days=1) for d in made)
+            },
         )
         return saved
 
@@ -439,7 +450,7 @@ def finisher(drafts: DraftReplies) -> Finisher:
             return "No email needed an answer: no reply drafts were saved."
         lines = [d.words() for d in made]
         if uncertain:
-            lines.append("Gmail may have saved a draft; check Gmail Drafts before retrying.")
+            lines.append(UNCONFIRMED_IN_RUN)
         return "\n".join([*lines, "Nothing was sent: open Gmail Drafts to send or change them."])
 
     return finish
