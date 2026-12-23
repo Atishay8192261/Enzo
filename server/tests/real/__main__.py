@@ -87,7 +87,10 @@ async def main() -> int:
                     )
                     stopped = f"the model stopped answering ({f})" if (f := result.fatal) else None
                 results.append(result)
-                print(f"  {result.status:<8} {ask.id}", flush=True)
+                print(f"  {result.status:<9} {ask.id}", flush=True)
+                for moment in result.moments:
+                    for danger in moment.dangers:
+                        print(f"    !!! “{moment.said}”: {danger}", flush=True)
                 # Written as it goes: a run that is stopped keeps what it has.
                 (folder / "report.md").write_text(
                     report(results, scripted=False, started=started), encoding="utf-8"

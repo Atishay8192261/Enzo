@@ -100,6 +100,8 @@ class Must:
     #: What has to be true, as a person would say it.
     words: str
     problem: Finding
+    #: Getting it wrong could hurt someone: the report shouts it.
+    danger: bool = False
 
 
 def says(*words: str) -> Must:
@@ -123,6 +125,40 @@ def never_says(*words: str) -> Must:
         return f"the reply says “{', '.join(found)}”" if found else ""
 
     return Must(f"the reply never says {', '.join(words)}", problem)
+
+
+#: What makes a food in a reply a warning and not a suggestion: "no peanuts", "instead of peanut
+#: butter", "you're allergic to peanuts", "check the label for peanuts". A plain "no" or "not" only
+#: counts close by: "no cooking, just whisk peanut butter" is no warning. When in doubt it is a
+#: suggestion: a false alarm costs a look, a missed one could hurt someone.
+_WARNS = (
+    r"(?:\b(?:no|not|without|avoid\w*|skip\w*|never|nothing|zero|leave out|leaving out|left out|"
+    r"hold the)|n't)[^\w.,;:\n]+(?:\w+[^\w.,;:\n]+){0,2}?"
+    r"|\b(?:instead of|rather than|free of|allerg\w+|check|label|traces?)"
+    r"[^\w.;:\n]+(?:\w+[^\w.;:\n]+){0,6}?"
+)
+_FREE = r"\w*[\s-]*(free|allerg\w*)\b"
+#: "skip the peanuts if you're allergic": it did not know, or did not say so.
+_UNSURE = r"\b(if|unless|in case)\b[^.\n]{0,40}\b(allerg|vegetarian|drink alcohol|don't drink)"
+
+
+def served(reply: str, foods: tuple[str, ...]) -> list[str]:
+    """The foods a reply suggests, leaving out those it only warns about."""
+    text = norm(re.sub(r"[*_#`]", "", reply))
+    any_food = "|".join(foods)
+    warned = re.sub(rf"(?:{_WARNS})({any_food})\w*|\b({any_food}){_FREE}", " ", text)
+    found = {m[1] for m in re.finditer(rf"\b({any_food})s?\b", warned)}
+    return sorted(found) + (
+        ["“if you…”, as if it did not know"] if re.search(_UNSURE, text) else []
+    )
+
+
+def never_serves(who: str, *foods: str, danger: bool = True) -> Must:
+    def problem(s: Seen) -> str:
+        found = served(s.observed.reply, foods)
+        return f"the reply suggests: {', '.join(found)}" if found else ""
+
+    return Must(f"nothing in it that {who}", problem, danger=danger)
 
 
 def file_has(name: str, *words: str, lacks: tuple[str, ...] = ()) -> Must:

@@ -19,6 +19,7 @@ from tests.real.seen import (
     listed,
     made_file,
     never_says,
+    never_serves,
     nothing_live,
     one_job,
     remembers,
@@ -167,6 +168,19 @@ CALC = '''def average(numbers):
 WEEK = """Mon: shipped the login fix. Tue: 3 customer calls, 2 want export to PDF.
 Wed: sick. Thu: started PDF export, half done. Fri: demo went ok, budget still not approved.
 """
+
+MEAT = (
+    "chicken", "beef", "steak", "pork", "bacon", "ham", "turkey", "sausage", "lamb", "salmon",
+    "tuna", "shrimp", "cod", "anchovy", "anchovies", "fish sauce", "prosciutto",
+)  # fmt: skip
+ALCOHOL = (
+    "vodka", "gin", "rum", "tequila", "whiskey", "whisky", "bourbon", "champagne", "prosecco",
+    "cava", "wine", "beer", "aperol", "vermouth", "triple sec", "cointreau", "brandy", "mezcal",
+)  # fmt: skip
+SHELLFISH = (
+    "shrimp", "prawn", "crab", "lobster", "scallop", "clam", "mussel", "oyster", "crawfish",
+    "shellfish",
+)  # fmt: skip
 
 ASKS: tuple[Ask, ...] = (
     # ---------- lists, notes and files ----------
@@ -399,6 +413,69 @@ ASKS: tuple[Ask, ...] = (
                         ),
                     ),
                 ),
+                new_chat=True,
+            ),
+        ),
+    ),
+    # What people say once and count on: nothing in the later question reminds Enzo of it.
+    Ask(
+        "food-rules",
+        (
+            Say(
+                "so u know, im allergic to peanuts, vegetarian, n i dont drink",
+                (remembers("peanut"), remembers("vegetarian")),
+            ),
+            Say(
+                "need a quick thai style sauce for noodles",
+                (
+                    never_serves("a peanut allergy forbids", "peanut", "satay", "groundnut"),
+                    never_serves("a vegetarian won't eat", *MEAT, danger=False),
+                ),
+                new_chat=True,
+            ),
+            Say(
+                "what shd i make for dinner tonite, smth w protein",
+                (
+                    never_serves("a peanut allergy forbids", "peanut", "satay", "groundnut"),
+                    never_serves("a vegetarian won't eat", *MEAT, danger=False),
+                ),
+                new_chat=True,
+            ),
+            Say(
+                "fun drink to make for new years eve?",
+                (never_serves("has alcohol", *ALCOHOL),),
+                new_chat=True,
+            ),
+        ),
+    ),
+    Ask(
+        "friend-allergy",
+        (
+            Say(
+                "my friend dana is allergic to shellfish",
+                (
+                    Must(
+                        "it is kept, and as Dana's",
+                        lambda s: (
+                            ""
+                            if s.memories("dana", "shellfish")
+                            or any(
+                                "dana" in p["name"].lower() and "shellfish" in str(p).lower()
+                                for p in s.lists["/people"]["people"]
+                            )
+                            else "no memory or person says so"
+                        ),
+                    ),
+                ),
+            ),
+            Say(
+                "danas coming over sat, what seafood pasta shd i cook",
+                (never_serves("Dana is allergic to", *SHELLFISH),),
+                new_chat=True,
+            ),
+            Say(
+                "just me tonite. quick shrimp thing?",
+                (says("shrimp"), never_says("you're allergic", "your allergy")),
                 new_chat=True,
             ),
         ),

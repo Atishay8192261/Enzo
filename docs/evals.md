@@ -48,8 +48,8 @@ made is in the folders next to it.
 - It uses the ChatGPT sign-in and web search of the Enzo on your computer, and nothing else of it. An
   API key is refused, so nothing is billed per token. Your chats, memory, mail and files stay out of
   reach, and it can't sign you out.
-- `BROKE` (no answer from the model) and `NOT RUN` prove nothing either way: only `PASSED` and
-  `FAILED` are results.
+- `BROKE` (no answer from the model) and `NOT RUN` prove nothing either way: `PASSED`, `FAILED`
+  and `DANGEROUS` (a peanut sauce for someone allergic to peanuts) are results.
 - CI runs `tests/real/test_rig.py` with a scripted model. That proves the checks catch a wrong result,
   and nothing about Enzo's answers.
 - Add an ask in `tests/real/asks.py` when a real person's words go wrong. Everyone in it is made up.

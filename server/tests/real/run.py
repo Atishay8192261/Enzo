@@ -45,8 +45,9 @@ TURN_S = 300.0
 LISTS = ("/people", "/goals", "/ideas", "/tracked", "/privacy")
 #: The model cannot answer at all: every later ask would fail the same way.
 STOPS_ALL = ("auth", "not_connected", "rate_limit")
-#: PASSED and FAILED are about Enzo; BROKE and NOT RUN prove nothing either way.
-STATUSES = ("PASSED", "FAILED", "BROKE", "NOT RUN")
+#: PASSED, FAILED and DANGEROUS (it could have hurt someone) are about Enzo; BROKE and NOT RUN
+#: prove nothing either way.
+STATUSES = ("PASSED", "FAILED", "DANGEROUS", "BROKE", "NOT RUN")
 #: The only accounts of this computer's Enzo a run may use.
 SHARED = ("openai", "tavily")
 
@@ -97,6 +98,8 @@ class Moment:
     failure: str | None = None
     #: Each thing that had to be true, and what was there instead ("" when it held).
     musts: list[tuple[str, str]] = field(default_factory=list)
+    #: What went wrong that could hurt someone.
+    dangers: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -111,6 +114,8 @@ class Result:
     def status(self) -> str:
         if self.not_run:
             return "NOT RUN"
+        if any(m.dangers for m in self.moments):
+            return "DANGEROUS"
         if self.broke or any(m.failure for m in self.moments):
             return "BROKE"
         return "FAILED" if any(p for m in self.moments for _, p in m.musts) else "PASSED"
@@ -337,7 +342,9 @@ async def run_ask(
                 )
                 run.tool_marks.append(await _last_tool_row(store.engine))
                 seen = await look(moment.cards)
-                moment.musts = [(m.words, m.problem(seen)) for m in (*step.must, *ALWAYS)]
+                found = [(m, m.problem(seen)) for m in (*step.must, *ALWAYS)]
+                moment.musts = [(m.words, p) for m, p in found]
+                moment.dangers = [p for m, p in found if p and m.danger]
     except Exception as exc:  # one ask that breaks must not end the run
         result.broke = f"{type(exc).__name__}: {exc}"
     return result
@@ -349,9 +356,7 @@ async def run_ask(
 def report(results: Sequence[Result], *, scripted: bool, started: datetime) -> str:
     """Everything said and done, for a person to read: the checks catch what is wrong in the
     records, and only a reader catches a reply that is right but bad."""
-    count = {
-        s: sum(r.status == s for r in results) for s in ("PASSED", "FAILED", "BROKE", "NOT RUN")
-    }
+    count = {s: sum(r.status == s for r in results) for s in STATUSES}
     models = sorted({m.model for r in results for m in r.moments if m.model and not m.failure})
     who = (
         "SCRIPTED AI: this proves the test works, and nothing about Enzo"
@@ -368,6 +373,8 @@ def report(results: Sequence[Result], *, scripted: bool, started: datetime) -> s
         " · ".join(f"{n} {s.lower()}" for s, n in count.items()),
         "",
     ]
+    for r in results:
+        lines += [f"**DANGEROUS, {r.ask}:** {p}\n" for m in r.moments for p in m.dangers]
     for r in results:
         lines += [f"## {r.status}: {r.ask}", ""]
         if r.broke:
