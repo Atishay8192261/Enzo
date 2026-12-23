@@ -1,0 +1,49 @@
+# Throwaway: pictures of Settings > Deleted chats for review (PR 401). Lives only on this branch.
+name: pictures (deleted chats)
+on:
+  push:
+    branches: [ci/pictures-deleted-chats]
+permissions:
+  contents: read
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @enzo/web build
+      - name: The web app inside the server, as a release ships it
+        run: cp -r clients/web/dist server/src/enzo/webapp && ls server/src/enzo/webapp
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          working-directory: server
+      - name: Start Postgres 16 with pgvector
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-16 postgresql-16-pgvector
+          sudo pg_ctlcluster 16 main status || sudo pg_ctlcluster 16 main start
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE enzo LOGIN SUPERUSER PASSWORD 'enzo'"
+          sudo -u postgres createdb -O enzo enzo
+      - name: Take the pictures
+        working-directory: server
+        env:
+          ENZO_DATABASE_URL: postgresql+asyncpg://enzo:enzo@localhost/enzo
+        run: |
+          uv sync --locked
+          uv run alembic upgrade head
+          google-chrome --version
+          uv run python ../scripts/pictures/deleted_chats.py "$RUNNER_TEMP/pictures"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deleted-chats-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
