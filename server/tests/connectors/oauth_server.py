@@ -30,6 +30,8 @@ class OAuth:
     expires_in: int | None = 3600
     #: The token endpoint refuses every refresh (the person must sign in again).
     refuse_refresh: bool = False
+    #: Where the token endpoint is, as the metadata says (Sentry's, for one, is not at /token).
+    token_path: str = "/token"
     #: Every issued token that still works.
     access: set[str] = field(default_factory=set)
     refresh: set[str] = field(default_factory=set)
@@ -62,7 +64,7 @@ def oauth_notes_app(  # noqa: PLR0915 - one small server
         body: dict[str, Any] = {
             "issuer": base,
             "authorization_endpoint": f"{base}/authorize",
-            "token_endpoint": f"{base}/token",
+            "token_endpoint": f"{base}{oauth.token_path}",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
@@ -121,7 +123,7 @@ def oauth_notes_app(  # noqa: PLR0915 - one small server
             Route("/.well-known/oauth-authorization-server{rest:path}", metadata),
             Route("/register", register, methods=["POST"]),
             Route("/authorize", authorize),
-            Route("/token", token, methods=["POST"]),
+            Route(oauth.token_path, token, methods=["POST"]),
         ]
     )
 

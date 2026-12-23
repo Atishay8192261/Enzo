@@ -208,7 +208,7 @@ async def test_it_waits_for_a_yes_to_the_exact_command(root: Path) -> None:
     history = [Message.user("clean up")]
     events = [e async for e in run_turn(router, ToolRegistry(shell_tools(root)), history)]
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
-    assert asked.request.summary == f"Run this command in your Enzo folder: {command}"
+    assert asked.request.summary == f"Run this in your Enzo folder: {command}"
     assert (root / "project").is_dir()  # nothing ran without the yes
 
 

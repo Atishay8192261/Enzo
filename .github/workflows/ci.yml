@@ -53,6 +53,26 @@ jobs:
           time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
       - run: uv run pytest
 
+  boxes-macos:
+    name: commands (macos)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          working-directory: server
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - run: uv sync --locked
+      # How a command is started and stopped differs on a Mac; nothing here needs a database.
+      - run: uv run pytest tests/boxes tests/tools/test_shell.py
+
   clients:
     name: clients (web + cli + sdk)
     runs-on: ubuntu-24.04
@@ -78,3 +98,44 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm --filter @enzo/web build
+
+  app:
+    # The installed gateway's own command, its built web app and a real browser together, with a
+    # stand-in for the model: what neither the server's tests nor the clients' tests can see.
+    name: the whole app (real browser)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ENZO_APP_TESTS: "1" # anything missing is a failure here, never a skip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          working-directory: server
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Start Postgres 16 with pgvector
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-16 postgresql-16-pgvector
+          sudo pg_ctlcluster 16 main status || sudo pg_ctlcluster 16 main start
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE enzo LOGIN SUPERUSER PASSWORD 'enzo'"
+          sudo -u postgres createdb -O enzo enzo
+      - name: Build the web app into the package, as a release does
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @enzo/web build
+          cp -r clients/web/dist server/src/enzo/webapp
+      - run: uv sync --locked
+        working-directory: server
+      - name: Warm up Chrome
+        run: timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+      - run: uv run pytest tests/app
+        working-directory: server

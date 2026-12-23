@@ -258,29 +258,48 @@ _OFFLINE = re.compile(
 _IN_OUTPUT = re.compile(r"/[^\s'\"`:;,()\]]+")
 
 
-def refused(output: str, reach: Reach, *, internet: bool) -> str | None:
-    """What the box seems to have kept from a command that failed, from what the command printed,
-    and the way on. None when its output does not look like that."""
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    words: str
+    #: Naming a path or asking for the internet may be enough.
+    narrower: bool
+
+
+def refusal(output: str, reach: Reach, *, internet: bool) -> Refusal | None:
+    """What the sandbox seems to have kept from a command that failed, from what the command
+    printed, and the way on. None when its output does not look like that."""
     lines = output.splitlines()[-200:]
-    paths = [Path(p) for line in lines if _REFUSED.search(line) for p in _IN_OUTPUT.findall(line)]
+    denied = [line for line in lines if _REFUSED.search(line)]
+    paths = [Path(p) for line in denied for p in _IN_OUTPUT.findall(line)]
+    keys = [str(p) for p in paths if _under(p, reach.never)]
+    if keys:
+        return Refusal(
+            f"The sandbox kept the command from {_few(keys)}, where keys or Enzo's own files are. "
+            "Only a command outside the sandbox can use those.",
+            narrower=False,
+        )
     inside = [*reach.write, *reach.read]
-    kept = dict.fromkeys(
-        str(p) for p in paths if _under(p, [*reach.closed, *reach.never]) and not _under(p, inside)
-    )
-    if kept:
-        named = ", ".join(list(kept)[:3])
-        return (
-            f"The box kept the command from: {named}. If the task needs it, ask again with a "
-            "command that names that path in full."
+    closed = [str(p) for p in paths if _under(p, reach.closed) and not _under(p, inside)]
+    if closed:
+        return Refusal(
+            f"The sandbox kept the command from {_few(closed)}. If the task needs it, ask again "
+            "with a command that names that path in full.",
+            narrower=True,
         )
     if not internet and any(_OFFLINE.search(line) for line in lines):
-        return (
-            "The box kept the command off the internet. If the task needs it, ask again with "
-            "internet: true."
+        return Refusal(
+            "The sandbox kept the command off the internet. If the task needs it, ask again with "
+            "internet: true.",
+            narrower=True,
         )
-    if any(_REFUSED.search(line) for line in lines):
-        return (
-            "The system refused the command something, perhaps because of its box: it reaches the "
-            "Enzo folder, installed tools and the paths it names in full."
+    if denied:
+        return Refusal(
+            "The system refused the command something, perhaps because of the sandbox: it reaches "
+            "the folder it runs in, installed tools and the paths it names in full.",
+            narrower=False,
         )
     return None
+
+
+def _few(paths: list[str]) -> str:
+    return ", ".join(list(dict.fromkeys(paths))[:3])

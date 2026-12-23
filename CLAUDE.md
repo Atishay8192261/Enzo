@@ -135,6 +135,9 @@ cd server && uv sync && uv run ruff format --check . && uv run ruff check . && u
 pnpm install && pnpm check && pnpm typecheck && pnpm test && pnpm --filter @enzo/web build
 ```
 
+`server/tests/app` opens the built web app in a real browser on a real gateway, with a scripted model. It
+skips until `pnpm --filter @enzo/web build && cp -r clients/web/dist server/src/enzo/webapp`; CI always runs it.
+
 One command runs everything from a clone (checks tools, installs, creates the DB, migrates, starts the
 gateway, opens the app): `scripts/dev.sh` (`web`, `doctor`, `setup`; also `pnpm dev`). Keep it working.
 
@@ -351,8 +354,14 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   a test checks only its own (record what `harness.throwaway_database` yields).
 - Files a turn makes go with its reply (ADR 0038): `Tool.delivers`; `enzo.agent.delivery` reads them from the transcript;
   `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
+- Boxes (`enzo.boxes`, ADR 0118): every command runs boxed (Landlock + seccomp by ctypes, Seatbelt), one folder per box under
+  `<state>/boxes`. `reach.py` says what a command may touch; `kept.py` undoes changes to Memory.md and git hooks. Two traps: in Seatbelt
+  a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
+  Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
+  Tests that must reach something real pass `Space(..., outside_box=True)`.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
-  keys); own process group, killed at the end, on timeout or stop. Its result starts with `made` (files new or changed
+  keys); under a keeper (`enzo.boxes.keeper`, stdlib only) that stops all it started at the end, on timeout or stop, and when
+  Enzo dies (its lifeline pipe closes). Its result starts with `made` (files new or changed
   in the Enzo folder that the command names, 1–10, kept whole when shortened); `Tool.reports_made` makes `Delivery` attach them (ADR 0038 #8).
 - Skills (ADR 0039): `enzo/skills/playbooks/*.md` (title/when header, `---`, Steps / Check before saying it is done /
   Present); a playbook without its check section fails to load.

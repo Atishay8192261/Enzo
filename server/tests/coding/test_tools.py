@@ -265,7 +265,7 @@ async def test_a_command_asks_with_its_exact_text_and_runs_in_the_project(
     assert t.requires_approval
     assert t.summary is not None
     params = t.params.model_validate({"project": "calc", "command": "pwd && ls src"})
-    assert t.summary(params) == "Run this command in calc: pwd && ls src"
+    assert t.summary(params) == "Run this in calc: pwd && ls src"
     out = await run(t, project="calc", command="pwd && ls src")
     assert out.output.splitlines() == [str(repo), "calc.py"]
     assert out.exit_code == 0

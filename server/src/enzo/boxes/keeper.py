@@ -169,7 +169,7 @@ def _start(job: dict[str, Any]) -> int:
             if box is not None:
                 version = landlock_version()
                 if version == 0 or _libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
-                    raise OSError(ctypes.get_errno(), "this system cannot box a command")
+                    raise OSError(ctypes.get_errno(), "this system has no sandbox")
                 _landlock(version, box["read"], box["write"])
                 _seccomp(network=box["internet"], unix=version >= 9)
         elif box is not None:
@@ -213,7 +213,7 @@ def marked(mark: str) -> list[int]:
 
     def allowed(pid: int, name: str) -> bool:
         service = ctypes.c_char_p(name.encode())
-        return check(pid, b"mach-lookup", by_service | quietly, service) == 0
+        return bool(check(pid, b"mach-lookup", by_service | quietly, service) == 0)
 
     return [
         pid

@@ -16,7 +16,7 @@ them apart is a losing game.
 
 1. **One tool, `run_command`** (`enzo.tools.shell`): `command` (sh syntax, ≤ 4,000 chars),
    `folder` (inside the Enzo folder, default the top), `timeout_s` (1–600, default 60).
-2. **Every command asks** (`requires_approval`): the card says "Run this command in your Enzo
+2. **Every command asks** (`requires_approval`): the card says "Run this in your Enzo
    folder: <exact command>". The approval covers the exact text and folder (ADR 0014): a changed
    command asks again. The command text is also checked like an outgoing message (ADR 0029), so a
    private detail in it is named on the card.
@@ -36,6 +36,13 @@ them apart is a losing game.
    (what it put in the background goes too), when it runs past `timeout_s`, or when the user stops
    the turn. A program that leaves the group cannot hold the reply: reading its output stops 5 s
    after the command ends.
+   **Update (2026-12-23):** each command runs under a small keeper process (`enzo.boxes.keeper`, standard library only)
+   that holds a pipe from Enzo. When the pipe closes, the keeper stops everything the command started. So a command also ends
+   when Enzo is killed outright (`kill -9`, out of memory); before, it kept running with nobody to stop it. On Linux the
+   keeper adopts orphans, so a program that left the group is stopped whatever it did to its environment, and a full memory takes the command before Enzo or its database. On macOS a program that starts its own
+   session is still not found. A command can kill its keeper (it runs as the same user): then Enzo
+   stops the command's group itself, and on Linux what carries the `ENZO_RUN` mark. The keeper adds about 30 ms to a command (3 ms before). A command ended by a signal now
+   reports 128 + the signal's number, as a shell does.
 6. **Output:** stdout and stderr together, as in a terminal, the last 200,000 characters kept
    (`truncated` says so), the exit code (null when it timed out), and how long it took. It is
    fenced as outside data (§12.4), and long output is kept as stored text (ADR 0024).

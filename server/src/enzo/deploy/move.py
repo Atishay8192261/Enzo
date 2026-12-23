@@ -135,7 +135,7 @@ def dump_args(url: str, dest: Path) -> list[str]:
 
 def counts(url: str) -> Counts:
     async def read() -> Counts:
-        engine = create_async_engine(url)
+        engine = create_async_engine(url, hide_parameters=True)
         try:
             async with engine.connect() as conn:
 
@@ -189,7 +189,7 @@ def turn_off_scheduled(url: str) -> int:
     """After a move: reminders and tasks run there now, so none of them also runs here."""
 
     async def cancel() -> int:
-        engine = create_async_engine(url)
+        engine = create_async_engine(url, hide_parameters=True)
         try:
             schedule = Schedule(engine)
             jobs = await schedule.listed()  # paused ones too: resumed here, they'd run twice

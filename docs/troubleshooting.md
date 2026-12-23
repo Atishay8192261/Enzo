@@ -47,7 +47,16 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | `✗ Search by meaning: off, because Enzo runs on the Intel (x86_64) build of Python under Rosetta…` | On an Apple Silicon Mac, run `enzo update`. It moves Enzo to a native Python and keeps your data. **Not tested.** |
 | `✗ Port 8787 is used by another program: close it or set ENZO_PORT.` | See Starting, above. |
 | `✗ Connector <name>: … Fix it, then: /connectors check <name>` | One of your own connectors stopped working. Fix what the line says, then run the check it names in the app. **Not tested.** |
+| `· Commands: no sandbox on this computer…` | Commands Enzo runs are normally kept to your Enzo folder and what they name (ADR 0118). An older Linux, or a container that blocks Landlock, can't do that: read each command on its card with that in mind. **Not tested.** |
 | `· Desktop apps: no screen here (a server)…` | Normal on a server. Enzo uses desktop apps only where there is a screen. |
+
+## Commands
+
+| You see | What to do |
+| --- | --- |
+| `The sandbox kept the command from: <path>` | The command tried to use something its card did not list. Ask Enzo to run it again with that path in the command, if you want it to. |
+| `The sandbox kept the command off the internet.` | Ask Enzo to run it with internet access. The card then says "with internet access". |
+| A card that says `outside the sandbox` | The command failed in the sandbox and can now reach everything on your computer. Docker, Homebrew and `git push` with your SSH key need that. Approve it only if you would type it yourself. |
 
 ## Model accounts
 

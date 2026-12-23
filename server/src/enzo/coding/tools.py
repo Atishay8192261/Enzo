@@ -50,12 +50,13 @@ from enzo.tools.shell import (
     MAX_COMMAND_CHARS,
     MAX_COMMAND_TIMEOUT_S,
     OUTSIDE_BOX,
+    WHY_OUTSIDE,
     CommandResult,
-    box_words,
+    card_words,
     check_opens,
     command_rule,
+    last_way_out,
     opened,
-    opens_words,
     refuse_private,
     run,
 )
@@ -230,6 +231,7 @@ class CommandParams(_Params):
     timeout_s: int = Field(default=DEFAULT_COMMAND_TIMEOUT_S * 5, ge=1, le=MAX_COMMAND_TIMEOUT_S)
     internet: bool = INTERNET
     outside_box: bool = OUTSIDE_BOX
+    why_outside: str | None = WHY_OUTSIDE
     opens: SkipJsonSchema[list[str] | None] = None
 
 
@@ -582,11 +584,11 @@ def code_tools(  # noqa: PLR0915 - closures
         rule = command_rule(
             args.command, folder, internet=args.internet, outside_box=args.outside_box
         )
+        last_way_out(args)
         opens = opened(args.command, folder)
-        extra = opens_words(args.command, folder, project.path, outside_box=args.outside_box)
         return Prepared(
             args.model_copy(update={"opens": opens}),
-            summary=_command_words(args) + extra,
+            summary=card_words(_where(args), args, folder, project.path),
             session=rule,
         )
 
@@ -601,7 +603,7 @@ def code_tools(  # noqa: PLR0915 - closures
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
         local_output=True,
-        summary=_command_words,
+        summary=lambda a: f"Run this in {_where(a)}: {a.command}",
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
@@ -828,11 +830,6 @@ def _shown(folder: str) -> str:
 
 def _out(p: Project) -> ProjectOut:
     return ProjectOut(number=p.id, name=p.name, folder=p.shown)
-
-
-def _command_words(a: CommandParams) -> str:
-    box = box_words(internet=a.internet, outside_box=a.outside_box)
-    return f"Run this command in {_where(a)}{box}: {a.command}"
 
 
 def _folder(project: Project, folder: str) -> Path:

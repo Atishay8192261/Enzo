@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 import httpx2
 
 from enzo import __version__, gateway_token, launcher, logs, rosetta, tui, updates
+from enzo.boxes.manager import can_box
 from enzo.config import Settings
 from enzo.deploy import record
 from enzo.deploy.remote import DeployError
@@ -805,6 +806,7 @@ def doctor() -> int:
         _check_web_app(),
         _check_folders(),
         _check_vault(),
+        _check_boxes(),
         _check_database(),
         _check_search(),
         _check_gateway(),
@@ -816,6 +818,16 @@ def doctor() -> int:
     for mark, line in results:
         print(f"{mark} {line}")
     return 1 if any(mark == BAD for mark, _ in results) else 0
+
+
+def _check_boxes() -> tuple[str, str]:
+    if can_box():
+        how = "macOS" if sys.platform == "darwin" else "Linux"
+        return OK, f"Commands: each runs in its own sandbox ({how})"
+    return NOTE, (
+        "Commands: no sandbox on this computer (it needs macOS, or Linux 5.13 or later with "
+        "Landlock), so a command you approve can reach everything on it"
+    )
 
 
 def update() -> int:

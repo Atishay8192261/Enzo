@@ -17,7 +17,7 @@ TABLES = (
     "chunks, note_files, note_folders, compactions, tracked_events, tracked_items, person_links, "
     "person_facts, "
     "person_aliases, people, goal_events, goal_steps, goals, job_runs, jobs, memories, approvals, "
-    "tool_calls, brain_calls, messages, conversations"
+    "tool_calls, brain_calls, messages, conversations, pending_removals"
 )
 
 

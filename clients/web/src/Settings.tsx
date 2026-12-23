@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./Shell.tsx";
 /** The rows of Settings, in groups, in the order the first page shows them. */
 export const SETTINGS_GROUPS = [
   ["Accounts", "Connections", "Phone"],
-  ["Enzo", "About you", "Memories"],
+  ["Enzo", "About you", "Memories", "Deleted chats"],
   ["Quiet hours", "Spending", "Images and videos"],
   ["Scheduled tasks", "Code projects", "Playbooks"],
   ["Appearance", "About Enzo"],
@@ -19,6 +19,7 @@ const ICONS: Record<SettingsSection, IconName> = {
   Enzo: "spark",
   "About you": "card",
   Memories: "layers",
+  "Deleted chats": "trash",
   "Quiet hours": "moon",
   Spending: "coin",
   "Images and videos": "image",
@@ -60,6 +61,7 @@ export const SETTINGS_WORDS: Record<SettingsSection, readonly string[]> = {
   Enzo: ["persona", "character", "voice", "tone", "personality"],
   "About you": ["preferences", "instructions", "how I like answers", "custom instructions"],
   Memories: ["memory", "remember", "forget", "sensitive", "import"],
+  "Deleted chats": ["trash", "delete forever", "empty trash", "restore", "bring back"],
   "Quiet hours": ["do not disturb", "notifications", "night", "sleep"],
   Spending: ["cost", "usage", "budget", "price", "money", "limit"],
   "Images and videos": ["image", "picture", "video", "generate", "daily limit"],

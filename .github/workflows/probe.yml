@@ -20,3 +20,36 @@ jobs:
           cache-dependency-glob: server/uv.lock
       - run: cd server && uv sync --locked
       - run: cd server && uv run pytest -q tests/boxes tests/tools/test_shell.py --timeout 60
+      - name: The Mac list, each through Enzo's own runner
+        run: cd server && uv run enzo doctor | grep Commands; uv run python ../probe/try_box.py
+  cards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env: { ENZO_APP_TESTS: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          working-directory: server
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-16 postgresql-16-pgvector
+          sudo pg_ctlcluster 16 main status || sudo pg_ctlcluster 16 main start
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE enzo LOGIN SUPERUSER PASSWORD 'enzo'"
+          sudo -u postgres createdb -O enzo enzo
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @enzo/web build
+          cp -r clients/web/dist server/src/enzo/webapp
+      - run: cd server && uv sync --locked && cp ../probe/test_cards.py tests/app/test_cards.py
+      - run: timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+      - run: cd server && uv run pytest tests/app/test_cards.py -s --timeout 200

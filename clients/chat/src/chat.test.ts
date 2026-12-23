@@ -547,7 +547,7 @@ describe("chat reducer", () => {
           type: "approval_needed",
           id: "appr_9",
           tool: "run_command",
-          summary: "Run this command in your Enzo folder: pytest",
+          summary: "Run this in your Enzo folder: pytest",
           detail: null,
           arguments: { command: "pytest" },
           privacy: [],

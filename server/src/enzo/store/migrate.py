@@ -34,7 +34,7 @@ def upgrade(url: str) -> None:
 
 
 async def _add_vectors(url: str) -> None:
-    engine = create_async_engine(url, poolclass=NullPool)
+    engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
     try:
         async with engine.begin() as conn:
             if await vectors.add_when_allowed(conn):

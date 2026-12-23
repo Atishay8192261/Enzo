@@ -17,7 +17,8 @@ from typing import Any
 
 import pytest
 
-from enzo.agent.loop import ApprovalNeeded, run_turn
+from enzo import cli
+from enzo.agent.loop import AgentEvent, ApprovalNeeded, run_turn
 from enzo.boxes import keeper
 from enzo.boxes.kept import reading_waits, wrote
 from enzo.boxes.manager import Boxes, Space, can_box
@@ -26,7 +27,7 @@ from enzo.brain import Message, ToolCall
 from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
-from enzo.context import turn_var
+from enzo.context import conversation_var, turn_var
 from enzo.tools import ToolRegistry
 from enzo.tools import shell as sh
 from enzo.tools.shell import CommandResult
@@ -411,11 +412,56 @@ async def test_the_card_lists_what_it_opens_and_a_changed_link_stops_it(home: Pa
     events = [e async for e in run_turn(_router(brain), registry, [Message.user("read it")])]
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
     assert asked.request.summary == (
-        "Run this command in your Enzo folder, with the internet: cat ~/out/diary.txt\n"
-        "It also opens: ~/Documents/diary.txt"
+        "Run this in your Enzo folder, with internet access: cat ~/out/diary.txt\n"
+        "It can also open: ~/Documents/diary.txt"
     )
     link.unlink()
     link.symlink_to(home / ".config")
     done = await registry.execute(asked.request.call)
     assert done.status == "failed"
     assert "leads somewhere else" in done.result.content
+
+
+async def _asks(home: Path, **arguments: object) -> tuple[ToolRegistry, list[AgentEvent]]:
+    asks = ToolCall(id="c", name="run_command", arguments_json=json.dumps(arguments))
+    brain = ScriptedBrain([Message.assistant(tool_calls=(asks,)), Message.assistant("ok")])
+    registry = ToolRegistry(sh.shell_tools(home / "Enzo"))
+    return registry, [e async for e in run_turn(_router(brain), registry, [Message.user("go")])]
+
+
+async def test_running_outside_the_sandbox_is_the_last_way_out(run: Run, home: Path) -> None:
+    conversation_var.set("last-way-out")
+    outside = {"command": "cat $HOME/.s*/id_test", "outside_box": True}
+    _, events = await _asks(home, **outside)
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]  # not tried inside yet
+
+    # A path or the internet may be enough: asking for those comes first.
+    await run("cd; cat Doc*/diary.txt; cat $PWD/Documents/diary.txt")
+    wide = {"command": "cd; cat Doc*/diary.txt; cat $PWD/Documents/diary.txt", "outside_box": True}
+    _, events = await _asks(home, **wide)
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]
+
+    failed = await run("cat $HOME/.s*/id_test")
+    assert failed.exit_code != 0
+    _, events = await _asks(home, **outside, why_outside="It needs your SSH key")
+    (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
+    assert asked.request.summary == (
+        "Run this in your Enzo folder, outside the sandbox, so it can reach everything on your "
+        "computer: cat $HOME/.s*/id_test\nWhy: It needs your SSH key"
+    )
+    assert asked.request.session is None  # asked every time
+
+
+async def test_a_key_is_named_as_one_and_not_as_a_path_to_ask_for(run: Run) -> None:
+    out = await run("cat ~/.ssh/id_test")
+    assert out.refused is not None
+    assert "Only a command outside the sandbox" in out.refused
+
+
+def test_doctor_says_how_commands_are_boxed(monkeypatch: pytest.MonkeyPatch) -> None:
+    mark, line = cli._check_boxes()
+    assert (mark, line.startswith("Commands: each runs in its own sandbox")) == (cli.OK, True)
+    monkeypatch.setattr(cli, "can_box", lambda: False)
+    mark, line = cli._check_boxes()
+    assert mark == cli.NOTE
+    assert "everything on it" in line
