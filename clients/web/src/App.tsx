@@ -55,7 +55,6 @@ import type {
 } from "@enzo/sdk";
 import {
   type ClipboardEvent,
-  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -877,7 +876,12 @@ export function App({
 
   /** Each image is kept by the gateway at once, so a problem shows before sending. */
   const attach = (files: File[], source: ImageSource) => {
-    setImageError(null);
+    const cannot = files.filter((f) => !f.type.startsWith("image/") && !isDocument(f.name));
+    setImageError(
+      cannot.length > 0
+        ? `Enzo can't read ${cannot.map((f) => f.name).join(", ")}. It takes images, PDF, Word (.docx), PowerPoint (.pptx), text, Markdown, CSV, web pages and recordings.`
+        : null,
+    );
     drop(files.filter((f) => !f.type.startsWith("image/") && isDocument(f.name)));
     for (const file of files.filter((f) => f.type.startsWith("image/"))) {
       const key = nextKey.current++;
@@ -911,12 +915,28 @@ export function App({
     e.preventDefault();
     attach(files, "pasted");
   };
-  const onDrop = (e: DragEvent<HTMLFormElement>) => {
-    const files = [...e.dataTransfer.files];
-    if (files.length === 0) return;
-    e.preventDefault();
-    attach(files, "file");
+  // Anywhere in the app: a file dropped beside the message box made the browser open it instead.
+  const takeDropped = useRef((_files: File[]) => {});
+  takeDropped.current = (files) => {
+    if (inChat && panel === null) attach(files, "file");
   };
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length === 0) return;
+      e.preventDefault();
+      takeDropped.current(files);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
   // Enter sends; Shift+Enter is a new line (and IME composition is left alone).
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1651,8 +1671,6 @@ export function App({
                 data-filled={filled}
                 data-multi={field.multi}
                 onSubmit={submit}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={onDrop}
               >
                 <div className="words">
                   <textarea
