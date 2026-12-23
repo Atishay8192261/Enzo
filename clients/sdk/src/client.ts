@@ -2130,6 +2130,14 @@ export class GatewayClient {
     ) as Promise<ConnectorSignInStatus>;
   }
 
+  /** The user changed their mind: the page left open in the browser then connects nothing. */
+  cancelConnectorSignIn(loginId: string): Promise<ConnectorSignInStatus> {
+    return this.#json(
+      "DELETE",
+      `/connectors/sign-in/${enc(loginId)}`,
+    ) as Promise<ConnectorSignInStatus>;
+  }
+
   /** Remove a server, its key and its tools. */
   /** Turn one of a server's tools on or off: an off tool is never offered to the model. */
   setConnectorTool(name: string, tool: string, on: boolean): Promise<Connector> {
@@ -2214,6 +2222,14 @@ export class GatewayClient {
     ) as Promise<ChatGPTSignInStatus>;
   }
 
+  /** The user changed their mind: the page left open in the browser then connects nothing. */
+  cancelChatGPTSignIn(loginId: string): Promise<ChatGPTSignInStatus> {
+    return this.#json(
+      "DELETE",
+      `/connections/openai/chatgpt/${enc(loginId)}`,
+    ) as Promise<ChatGPTSignInStatus>;
+  }
+
   /** Start Sign in with Google (Gmail, Calendar); `needs_client` asks for the user's own client. */
   startGoogleSignIn(access: GoogleAccess = "full"): Promise<GoogleSignInStart> {
     return this.#json("POST", "/connections/google/sign-in", {
@@ -2224,6 +2240,14 @@ export class GatewayClient {
   googleSignIn(loginId: string): Promise<GoogleSignInStatus> {
     return this.#json(
       "GET",
+      `/connections/google/sign-in/${enc(loginId)}`,
+    ) as Promise<GoogleSignInStatus>;
+  }
+
+  /** The user changed their mind: the page left open in the browser then connects nothing. */
+  cancelGoogleSignIn(loginId: string): Promise<GoogleSignInStatus> {
+    return this.#json(
+      "DELETE",
       `/connections/google/sign-in/${enc(loginId)}`,
     ) as Promise<GoogleSignInStatus>;
   }
@@ -2246,6 +2270,14 @@ export class GatewayClient {
   tavilySignIn(loginId: string): Promise<TavilySignInStatus> {
     return this.#json(
       "GET",
+      `/connections/tavily/sign-in/${enc(loginId)}`,
+    ) as Promise<TavilySignInStatus>;
+  }
+
+  /** The user changed their mind: the page left open in the browser then connects nothing. */
+  cancelTavilySignIn(loginId: string): Promise<TavilySignInStatus> {
+    return this.#json(
+      "DELETE",
       `/connections/tavily/sign-in/${enc(loginId)}`,
     ) as Promise<TavilySignInStatus>;
   }
