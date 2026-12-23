@@ -100,6 +100,12 @@ class Remote:
         err = done.stderr.decode(errors="replace")
         if done.returncode == SSH_FAILED:
             raise SshError(explain(err, self.destination))
+        if done.returncode < 0:  # ssh itself was killed: the command there may not have run
+            msg = (
+                f"The SSH connection to {self.destination} was cut (ssh stopped). Nothing after "
+                "it ran; run the same command again."
+            )
+            raise SshError(msg)
         return Result(done.returncode, out, err)
 
 

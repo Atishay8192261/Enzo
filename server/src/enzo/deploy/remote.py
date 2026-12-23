@@ -154,7 +154,7 @@ def _package_script(remote: Remote, home: str, package: str) -> str:
             raise DeployError(msg)
         data = wheel.read_bytes()
         folder = f".cache/enzo/deploy/{hashlib.sha256(data).hexdigest()[:16]}"
-        remote.run(
+        sent = remote.run(
             [
                 "sh",
                 "-c",
@@ -163,6 +163,11 @@ def _package_script(remote: Remote, home: str, package: str) -> str:
             data=data,
             timeout=600,
         )
+        if sent.code != 0:
+            lines = sent.err.strip().splitlines()
+            why = lines[-1] if lines else f"exit code {sent.code}"
+            msg = f"{wheel.name} could not be sent there ({why}), so nothing was installed."
+            raise DeployError(msg)
         spec = f"{home}/{folder}/{wheel.name}"
     return f"ENZO_PACKAGE={shlex.quote(spec)}\nexport ENZO_PACKAGE\n{installer()}"
 
