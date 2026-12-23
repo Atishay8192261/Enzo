@@ -66,8 +66,8 @@ export function DeletedChats({ client }: { client: TrashClient }) {
     <div className="deleted-chats">
       <p className="muted">
         Chats you delete wait here. Delete forever removes a chat's messages, its pictures and what
-        Enzo kept from it to search. What Enzo remembers about you and the files in your Enzo folder
-        stay.
+        Enzo kept from it to search. What Enzo made from it stays, like memories, goals, scheduled
+        tasks, helpers' work and Library files. A backup made earlier still has it.
       </p>
       {said && <p role="status">{said}</p>}
       {error && <p role="alert">{error}</p>}

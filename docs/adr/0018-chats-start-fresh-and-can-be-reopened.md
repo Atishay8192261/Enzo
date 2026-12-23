@@ -52,8 +52,20 @@
      keys cascade), its long texts on disk (`context/<chat id>/`), the images only it showed,
      and the prompt of any picture Enzo made for it (the picture goes too, unless another chat
      shows it). Temporary chats now take that prompt and picture with them too.
-   - What stays: memories, people, goals and scheduled tasks made in it (they lose the link to
-     the chat), the spending ledger, and every file in the Enzo folder.
+   - What stays: what Enzo made from the chat. That is memories, people, goals, scheduled
+     tasks, watches, helper tasks (their brief, the user's request and the report, and the
+     helper's own working chat), workflow runs (inputs and result), ideas, tracked items, Home
+     panels, Library text, the spending ledger (with a model call's error text) and every file
+     in the Enzo folder. They lose their link to the chat.
+   - Outside Enzo's reach: a backup made earlier still holds the chat, and Postgres keeps
+     deleted rows on disk until it reuses the space (a `VACUUM FULL` rewrites the tables).
+   - The database work is one transaction; the files go after it commits. A file that won't go
+     is logged by count, never by name or text, and the chat's long-text folder is removed at
+     the next start: only folders named as a chat id, unchanged for an hour, whose chat is not in
+     the database (open, trashed, temporary or new). The folders are listed before the database
+     is asked, and a chat's row is written before its first long text.
+   - Enzo's logs hold no chat text: database errors are logged with `hide_parameters`, so a
+     statement's values (a message's words) never reach a traceback.
    - Nothing is deleted forever on its own. The terminal asks first (`/trash delete <number>`,
      `/trash empty`), with "No" first; closing the question without an answer is a no. The web
      app has Settings > Deleted chats: Restore, Delete forever and Empty trash, each asking first.

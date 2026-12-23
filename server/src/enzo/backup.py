@@ -536,7 +536,7 @@ def _notes(url: str) -> int:
     """How many notes folders this Enzo can search (none before migration 0034)."""
 
     async def read() -> int:
-        engine = create_async_engine(url, poolclass=NullPool)
+        engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
         try:
             async with engine.connect() as conn:
                 found = await conn.scalar(text("SELECT to_regclass('public.note_folders')"))
@@ -551,7 +551,7 @@ def _notes(url: str) -> int:
 
 def _migration(url: str) -> str | None:
     async def read() -> str | None:
-        engine = create_async_engine(url, poolclass=NullPool)
+        engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
         try:
             async with engine.connect() as conn:
                 row = (await conn.execute(text("SELECT version_num FROM alembic_version"))).first()
@@ -782,7 +782,7 @@ def _any_rows(url: str) -> bool:
     """Any row in any of Enzo's tables: a fresh database has none (but its migration's)."""
 
     async def read() -> bool:
-        engine = create_async_engine(url, poolclass=NullPool)
+        engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
         try:
             async with engine.connect() as conn:
                 tables = await conn.execute(
