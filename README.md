@@ -39,6 +39,10 @@ Connect a [model account](docs/ops/provider-accounts.md) in guided setup and lea
 Step by step, with what you should see at each point: [Set up Enzo](docs/setup.md). If something
 goes wrong: [Troubleshooting](docs/troubleshooting.md).
 
+Enzo runs while you use it, and stays on for the reminders you set. To keep it on all the time
+while your computer is awake, run `enzo service install` once (`enzo service remove` undoes it).
+For a machine that never sleeps, such as your own server, use [`enzo deploy`](docs/ops/deploy.md).
+
 | Command | What it does |
 | --- | --- |
 | `enzo web` | Open Enzo in the browser |
@@ -46,6 +50,7 @@ goes wrong: [Troubleshooting](docs/troubleshooting.md).
 | `enzo doctor` | Check the installation and see how to resolve problems |
 | `enzo update` | Update your installation |
 | `enzo stop` | Stop the background gateway and scheduled work |
+| `enzo service install` | Optional: keep Enzo on all the time on this computer |
 
 ## What you can do
 
