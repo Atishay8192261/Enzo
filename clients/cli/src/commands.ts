@@ -22,6 +22,7 @@ import {
   formatMoney,
   formatTokens,
   GITHUB_APPLICATIONS_URL,
+  GITHUB_MANUAL,
   GOOGLE_PERMISSIONS_URL,
   type GoalsClient,
   type HelpersClient,
@@ -429,7 +430,7 @@ const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual
     name: "GitHub",
     by: "GitHub",
     ended: "GitHub removed Enzo's access",
-    manual: `To be sure, remove Enzo in your GitHub Settings → Applications:\n${GITHUB_APPLICATIONS_URL}`,
+    manual: `${GITHUB_MANUAL}\n${GITHUB_APPLICATIONS_URL}`,
   },
   tavily: {
     name: "Tavily",

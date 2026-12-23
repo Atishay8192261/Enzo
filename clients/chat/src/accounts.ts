@@ -68,6 +68,10 @@ export function googleWaiting(url: string, enzos: boolean): string {
 /** Where users see, and remove, what Enzo may do with their GitHub account. */
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 
+/** How to end a GitHub sign-in at GitHub, which Enzo cannot do itself (ADR 0113). */
+export const GITHUB_MANUAL =
+  "To be sure, revoke it in your GitHub Settings → Applications. Enzo's app is under Authorized GitHub Apps, named Enzo Personal Agent.";
+
 /** Where users see their Tavily keys; a sign-in uses the one Tavily names `mcp_auth_default`. */
 export const TAVILY_ACCOUNT_URL = "https://app.tavily.com";
 
