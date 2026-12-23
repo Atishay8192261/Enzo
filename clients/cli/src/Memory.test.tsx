@@ -139,7 +139,7 @@ describe("/memory sensitive (ADR 0089)", () => {
     await until(s, "Enzo remembers them again.");
     expect(setSensitiveTopics).toHaveBeenLastCalledWith(false);
     await enter(s, "/memory sensitive maybe");
-    await until(s, "Usage: /memory, /memory import, or /memory sensitive on|off");
+    await until(s, "Usage: /memory [import | sensitive [on|off] | quiet <n>");
     expect(setSensitiveTopics).toHaveBeenCalledTimes(2);
   });
 });

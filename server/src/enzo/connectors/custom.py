@@ -383,6 +383,9 @@ async def list_tools(
         if away := unreachable(label, exc):
             raise CustomError(away, temporary=True) from exc
         found = leaf(exc)
+        if isinstance(found, FileNotFoundError):  # a local one, started by its command
+            msg = f"could not start {label}: this computer has no such program. Check the command"
+            raise CustomError(msg) from exc
         words = f"{type(found).__name__}: {found}" if str(found) else type(found).__name__
         msg = f"could not connect to {label} ({words[:300]})"
         raise CustomError(redact(msg, [key] if key else [])) from exc

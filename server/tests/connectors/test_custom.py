@@ -223,7 +223,9 @@ async def test_a_stdio_server_never_sees_enzos_secrets(
 
 async def test_a_server_that_cannot_start_says_why_and_is_not_saved(tmp_path: Path) -> None:
     custom = connectors(tmp_path)
-    with pytest.raises(ValueError, match=r"could not connect to Notes \(FileNotFoundError"):
+    with pytest.raises(
+        ValueError, match="could not start Notes: this computer has no such program"
+    ):
         await custom.add(
             ServerSpec(name="notes", command=str(tmp_path / "missing")), None, reads=READS
         )
