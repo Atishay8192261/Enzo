@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type {
   AboutClient,
   AccountsClient,
@@ -22,6 +23,7 @@ import type {
   QuietClient,
   RunningClient,
   SpendingClient,
+  TrashClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import type {
@@ -79,6 +81,7 @@ const VOICE_OFF = {
 };
 
 type Client = ChatClient &
+  TrashClient &
   ApprovalsClient &
   AccountsClient &
   ImagesClient &
@@ -279,6 +282,10 @@ function client(overrides: Partial<Client> = {}): Client {
     findFiles: vi.fn(async (): Promise<FoundFile[]> => []),
     renameConversation: vi.fn(async () => {}),
     deleteConversation: vi.fn(async () => {}),
+    trashedConversations: vi.fn(async () => []),
+    restoreConversation: vi.fn(async () => {}),
+    deleteForever: vi.fn(async () => 1),
+    emptyTrash: vi.fn(async () => 0),
     pinConversation: vi.fn(async () => {}),
     // No brief here: an older gateway, or Google not connected (the front page leaves it out).
     brief: vi.fn(async () => {
@@ -1331,6 +1338,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
       "Enzo",
       "About you",
       "Memories",
+      "Deleted chats",
       "Quiet hours",
       "Spending",
       "Images and videos",
@@ -1601,6 +1609,195 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     fireEvent.click(within(priya).getByRole("button", { name: "May bring up" }));
     await waitFor(() => expect(within(priya).queryByText("quiet")).toBeNull());
     expect(setMemoryQuiet).toHaveBeenLastCalledWith(5, false);
+  });
+
+  it("deletes a memory only after asking, the way /forget does", async () => {
+    const forgetMemory = vi.fn(async (_id: number) => {});
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister." };
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        forgetMemory,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    // The first press only asks, the same way Deleted chats asks: a red Delete and Keep.
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    expect(forgetMemory).not.toHaveBeenCalled();
+    const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
+    // Typed in, not from a chat: no word about a chat.
+    expect(within(ask).getByText("Delete it for good?")).toBeTruthy();
+    const yes = within(ask).getByRole("button", { name: "Delete" });
+    expect(yes.classList.contains("danger")).toBe(true);
+    // Keep keeps it.
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep" }));
+    expect(forgetMemory).not.toHaveBeenCalled();
+    expect(within(list).getByText("Saw Dr. Lee about my knee.")).toBeTruthy();
+    // Delete deletes that one memory and nothing else.
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    fireEvent.click(within(list).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(within(list).queryByText("Saw Dr. Lee about my knee.")).toBeNull());
+    expect(forgetMemory).toHaveBeenCalledTimes(1);
+    expect(forgetMemory).toHaveBeenCalledWith(4);
+    expect(within(list).getByText("Priya is my sister.")).toBeTruthy();
+    // It doesn't say the deleted words again.
+    expect(within(list).getByRole("status").textContent).toBe("Deleted.");
+  });
+
+  it("says the chat stays only when the memory came from one", async () => {
+    const fromChat = {
+      ...KNEE,
+      conversation_id: "c1",
+      chat: "Knee",
+      source: "from the chat “Knee”",
+    };
+    const panel = await openSettings(
+      client({ memories: vi.fn(async () => ({ memories: [fromChat], file: null })) }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
+    expect(ask.querySelector("span")?.textContent).toBe(
+      "Delete it for good? The chat it came from stays.",
+    );
+  });
+
+  it("never loses the keyboard's place: Keep, Escape and a delete each put the focus somewhere sensible", async () => {
+    const forgetMemory = vi.fn(async (_id: number) => {});
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister." };
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        forgetMemory,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    const trashOf = (text: string) => within(list).getByRole("button", { name: `Delete ${text}` });
+    // Asking puts the focus on Keep, the safe answer.
+    fireEvent.click(trashOf("Saw Dr. Lee about my knee."));
+    expect(document.activeElement?.textContent).toBe("Keep");
+    // Keep: back to that memory's trash button.
+    fireEvent.click(within(list).getByRole("button", { name: "Keep" }));
+    await waitFor(() => expect(document.activeElement).toBe(trashOf("Saw Dr. Lee about my knee.")));
+    // Escape means Keep.
+    fireEvent.click(trashOf("Saw Dr. Lee about my knee."));
+    fireEvent.keyDown(within(list).getByRole("button", { name: "Keep" }), { key: "Escape" });
+    expect(within(list).queryByRole("group")).toBeNull();
+    expect(forgetMemory).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(trashOf("Saw Dr. Lee about my knee.")));
+    // A delete moves on to the next memory's trash button…
+    fireEvent.click(trashOf("Saw Dr. Lee about my knee."));
+    fireEvent.click(within(list).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(document.activeElement).toBe(trashOf("Priya is my sister.")));
+    // …and to the heading once none is left.
+    fireEvent.click(trashOf("Priya is my sister."));
+    fireEvent.click(within(list).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(list).getByRole("heading", { name: "What Enzo remembers" }),
+      ),
+    );
+    expect(within(list).getByText("Nothing yet.")).toBeTruthy();
+  });
+
+  it("keeps a Don't bring up change made while a delete was still going", async () => {
+    let finish!: () => void;
+    const forgetMemory = vi.fn(
+      (_id: number) =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister." };
+    const setMemoryQuiet = vi.fn(async (_id: number, quiet: boolean) => ({ ...sister, quiet }));
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        forgetMemory,
+        setMemoryQuiet,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    fireEvent.click(within(list).getByRole("button", { name: "Delete" }));
+    // While the delete runs, the other memory goes quiet.
+    const priya = within(list).getByText("Priya is my sister.").closest("li");
+    if (!priya) throw new Error("no row");
+    fireEvent.click(within(priya).getByRole("button", { name: "Don't bring up" }));
+    await within(priya).findByText("quiet");
+    // The delete finishes: the quiet change stays.
+    await act(async () => finish());
+    await waitFor(() => expect(within(list).queryByText("Saw Dr. Lee about my knee.")).toBeNull());
+    const after = within(list).getByText("Priya is my sister.").closest("li");
+    if (!after) throw new Error("no row");
+    expect(within(after).getByText("quiet")).toBeTruthy();
+    expect(within(after).getByRole("button", { name: "May bring up" })).toBeTruthy();
+    expect(document.activeElement).toBe(
+      within(list).getByRole("button", { name: "Delete Priya is my sister." }),
+    );
+  });
+
+  it("keeps the memory and says why when the delete fails", async () => {
+    const forgetMemory = vi.fn(async (_id: number) => {
+      throw new Error("HTTP 404: There is no current memory 4.");
+    });
+    const panel = await openSettings(
+      client({ memories: vi.fn(async () => ({ memories: [KNEE], file: null })), forgetMemory }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    fireEvent.click(within(list).getByRole("button", { name: "Delete" }));
+    expect((await within(list).findByRole("alert")).textContent).toContain("Couldn't delete it");
+    expect(within(list).getByText("Saw Dr. Lee about my knee.")).toBeTruthy();
+    expect(within(list).queryByRole("status")).toBeNull();
+  });
+
+  it("shows each memory as a row: the memory and its source on the left, the actions apart on the right", async () => {
+    const panel = await openSettings(
+      client({ memories: vi.fn(async () => ({ memories: [KNEE], file: null })) }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    const words = await within(list).findByText("Saw Dr. Lee about my knee.");
+    const row = words.closest("li");
+    if (!row) throw new Error("no row");
+    const text = row.querySelector(".mem-text");
+    const actions = row.querySelector(".mem-actions");
+    expect(text?.contains(words)).toBe(true);
+    expect(within(text as HTMLElement).getByText("you said, 20 Nov 2026")).toBeTruthy();
+    // The buttons are not in the line of text, so they can't wrap into the middle of it.
+    expect(text?.querySelector("button")).toBeNull();
+    expect(
+      within(actions as HTMLElement).getByRole("button", { name: "Don't bring up" }),
+    ).toBeTruthy();
+    const css = readFileSync(`${process.cwd()}/src/shell.css`, "utf8");
+    const rule = (selector: string) => {
+      const at = css.indexOf(`${selector} {`);
+      return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
+    };
+    expect(rule(".mem-item")).toContain("display: flex");
+    expect(rule(".mem-text")).toContain("min-width: 0");
+    expect(rule(".mem-toggle")).toContain("white-space: nowrap");
   });
 });
 

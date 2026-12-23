@@ -267,7 +267,7 @@ async def test_tavily_out_of_reach_is_said_plainly(database_url: str, tmp_path: 
     async with gateway(database_url, accounts) as c:
         failed = await c.post("/connections/tavily/sign-in")
         assert failed.status_code == 502
-        assert "could not connect to Tavily" in failed.json()["detail"]
+        assert "Enzo could not reach Tavily" in failed.json()["detail"]
 
 
 async def test_an_account_without_search_is_not_saved(tmp_path: Path) -> None:

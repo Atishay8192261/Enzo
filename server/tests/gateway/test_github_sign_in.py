@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 
 from enzo.accounts import shipped
-from enzo.accounts.github import GitHubApp
+from enzo.accounts.github import GitHubApp, GitHubSignIn, SignInError
 from enzo.accounts.service import GITHUB_NOT_CONFIGURED, AccountsService
 from enzo.brain.config import BrainConfig, load_config
 from enzo.config import Settings
@@ -363,7 +363,7 @@ async def test_enzos_github_app_signs_in_and_leads_to_choosing_repositories(
 ) -> None:
     """Enzo's own GitHub App (ADR 0113): no client ID to set up, no scopes, no secret; the user
     picks the repositories on GitHub's page."""
-    ours = GitHubApp("Iv1.0123456789abcdef", "enzo-agent")
+    ours = GitHubApp("Iv1.0123456789abcdef", "enzo-agent", "Enzo Test App")
     monkeypatch.setattr(shipped, "GITHUB_APP", ours)
     fake = FakeGitHubOAuth(client_id=ours.client_id)
     fake.installations = 0
@@ -389,12 +389,15 @@ async def test_enzos_github_app_signs_in_and_leads_to_choosing_repositories(
         done = (await c.post(f"/connections/github/sign-in/{login}")).json()
         assert (done["status"], done["install_url"]) == ("connected", choose)
         assert "choose the repositories" in done["message"]
+        assert "Enzo Test App" in done["message"]  # the name GitHub's page shows
+        assert "/login github token" in done["message"]  # the way on when GitHub refuses
 
         row = next(r for r in (await c.get("/connections")).json() if r["provider"] == "github")
         assert row["repositories_url"] == choose
         checked = (await c.post("/connections/github/check")).json()
         assert checked["ok"]
         assert choose in checked["detail"]
+        assert "/login github token" in checked["detail"]
 
         fake.installations = 1
         checked = (await c.post("/connections/github/check")).json()
@@ -409,10 +412,42 @@ async def test_enzos_github_app_signs_in_and_leads_to_choosing_repositories(
 async def test_a_client_id_of_the_users_own_wins_over_enzos_app(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(shipped, "GITHUB_APP", GitHubApp("Iv1.enzo", "enzo-agent"))
+    monkeypatch.setattr(shipped, "GITHUB_APP", GitHubApp("Iv1.enzo", "enzo-agent", "Enzo Test App"))
     accounts = AccountsService(load_config(), file_store(tmp_path), accept, services=SERVICES)
     fake = FakeGitHubOAuth(client_id="Ov1.mine")
     enable_github(accounts, Settings(env="test", github_client_id="Ov1.mine"), fake.client())
     assert accounts.github is not None
     await accounts.github.start()
     assert fake.requests[-1][2] == {"client_id": "Ov1.mine", "scope": "repo"}
+
+
+def test_enzo_ships_its_registered_github_app() -> None:
+    """The public values from the app's own page at GitHub (registered 2026-12-22)."""
+    app = shipped.GITHUB_APP
+    assert app is not None
+    assert (app.client_id, app.name) == ("Iv23liGZiBgqJJbhhawF", "Enzo Personal Agent")
+    assert app.install_url == "https://github.com/apps/enzo-personal-agent/installations/new"
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        (200, {"error": "device_flow_disabled"}),
+        (200, {"error": "incorrect_client_credentials"}),
+        (404, {"error": "Not Found"}),
+    ],
+)
+async def test_a_refusal_of_enzos_own_app_says_what_the_user_can_do(
+    tmp_path: Path, refusal: tuple[int, dict[str, object]]
+) -> None:
+    """Nobody but Enzo's makers can fix Enzo's app: never blame a client ID the user never set."""
+    ours = GitHubApp("Iv1.0123456789abcdef", "enzo-agent", "Enzo Test App")
+    fake = FakeGitHubOAuth(client_id=ours.client_id)
+    fake.start_error = refusal
+    sign_in = GitHubSignIn(file_store(tmp_path), ours.client_id, fake.client(), app=ours)
+    with pytest.raises(SignInError) as caught:
+        await sign_in.start()
+    assert "enzo update" in str(caught.value)
+    assert "/login github token" in str(caught.value)
+    assert "client ID" not in str(caught.value)
+    assert "OAuth" not in str(caught.value)

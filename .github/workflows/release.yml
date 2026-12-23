@@ -227,8 +227,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Only a tag may read the values of Enzo's Google sign-in (ADR 0112). The `release` environment
-    # holds them, takes only v* tags and waits for Atishay's approval. A pull request's rehearsal
-    # has no environment, so it builds without them.
+    # holds them and takes only v* tags; who may push such a tag is a rule of the repository. A
+    # pull request's rehearsal has no environment, so it builds without them.
     environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}

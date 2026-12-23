@@ -16,16 +16,22 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 
 ## Setup
 
-### Sign in with Enzo's GitHub App (from the release that ships it)
+### Sign in with Enzo's GitHub App (from 0.4.2)
 
 1. **Accounts → GitHub → Continue with GitHub**, or `/login github`. Copy the code, paste it on GitHub's page, approve.
+   GitHub's pages call Enzo's app **Enzo Personal Agent**.
 2. Choose the repositories Enzo may use, on the page that follows (**Choose repositories** in Accounts opens it again).
    In an organization, an owner may have to approve it.
 
 Enzo reaches only those repositories, and can't create new ones with this sign-in. For that, connect a token (Option B)
 that has **Administration: read and write**. If Enzo says it was not given a repository, add it on the same page.
+If GitHub won't install the app, connect a token instead (Option B): `/login github token`.
 
-Until a release ships the app, or if you would rather use your own, there are two other ways:
+`/logout github` removes the sign-in from this computer. To end it at GitHub too, open
+[GitHub's settings](https://github.com/settings/applications), the **Authorized GitHub Apps** tab, and press **Revoke**
+next to Enzo Personal Agent. Taking away its repositories is separate: uninstall it under **Installed GitHub Apps**.
+
+If you would rather not use Enzo's app, there are two other ways:
 
 ### Option A: Sign in with GitHub in your browser (when `ENZO_GITHUB_CLIENT_ID` is configured)
 
@@ -63,7 +69,7 @@ enabled; no client secret is used), `/connections` advertises the `github` sign-
      - Metadata: read (always on)
    - GitHub does not let fine-grained tokens read **check runs** (only GitHub Apps can; GitHub's
      docs, read 2026-12-02). Enzo reads CI from the Actions runs and the commit status instead.
-2. Connect it: `/login github` in the terminal app (hidden prompt), or **Accounts → github** on the
+2. Connect it: `/login github token` in the terminal app (hidden prompt), or **Accounts → github** on the
    web. Enzo checks it with `GET /user` first, then keeps it in your keychain (or the encrypted
    vault). It never appears in chats or logs. Connecting a token replaces any prior GitHub OAuth
    sign-in.

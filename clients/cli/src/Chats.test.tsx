@@ -200,10 +200,75 @@ describe("past chats (#38)", () => {
     await enter(s, "/trash restore 3");
     await until(s, "There is no chat 3 in the trash: see /trash.");
     await enter(s, "/trash restore one");
-    await until(s, "Usage: /trash [restore <number>]");
-    await enter(s, "/trash empty");
-    await until(s, "Usage: /trash [restore <number>]");
+    await until(s, "Usage: /trash [restore <number> | delete <number> | empty]");
+    await enter(s, "/trash wipe");
+    await until(s, "Usage: /trash [restore <number> | delete <number> | empty]");
     expect(restoreConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("/trash delete asks first; only yes deletes that chat forever", async () => {
+    const trashedConversations = mock(async () =>
+      PAST.map((c) => ({ ...c, trashed_at: c.last_active })),
+    );
+    const deleteForever = mock(async (_id: string) => 1);
+    await using s = await screen(fakeClient({ trashedConversations, deleteForever }));
+    await enter(s, "/trash");
+    await until(s, "What Enzo made from a chat stays (memories, goals, tasks, Library files)");
+    await enter(s, "/trash delete 3");
+    await until(s, "There is no chat 3 in the trash: see /trash.");
+    await enter(s, "/trash delete 2");
+    await until(s, "Delete this chat forever? It can't be undone");
+    await press(s, "RETURN"); // the first choice: no, keep it
+    await gone(s, "Delete this chat forever?");
+    expect(deleteForever).not.toHaveBeenCalled();
+    await enter(s, "/trash delete 2");
+    await until(s, "Yes, delete “What is a mutex?” forever");
+    await act(async () => {
+      s.mockInput.pressArrow("down");
+    });
+    await press(s, "RETURN");
+    await until(s, "Deleted “What is a mutex?” forever.");
+    expect(deleteForever).toHaveBeenCalledTimes(1);
+    expect(deleteForever).toHaveBeenCalledWith("c-older");
+    await enter(s, "/trash confirm"); // typed again, with nothing being asked: nothing goes
+    expect(deleteForever).toHaveBeenCalledTimes(1);
+    await enter(s, "/trash delete 1");
+    await until(s, "Yes, delete “Plan my week” forever");
+    await press(s, "ESCAPE"); // closed without an answer: that is a no
+    await gone(s, "Delete this chat forever?");
+    await enter(s, "/trash confirm");
+    await enter(s, "/trash");
+    await until(s, "/trash delete <number>");
+    expect(deleteForever).toHaveBeenCalledTimes(1);
+  });
+
+  it("/trash empty asks first, says how many, and deletes them all forever on yes", async () => {
+    const trashedConversations = mock(async () =>
+      PAST.map((c) => ({ ...c, trashed_at: c.last_active })),
+    );
+    const emptyTrash = mock(async () => 2);
+    await using s = await screen(fakeClient({ trashedConversations, emptyTrash }));
+    await enter(s, "/trash empty");
+    await until(s, "Empty the trash? It can't be undone");
+    await press(s, "RETURN"); // no
+    await gone(s, "Empty the trash?");
+    expect(emptyTrash).not.toHaveBeenCalled();
+    await enter(s, "/trash empty");
+    await until(s, "Yes, delete all 2 chats forever");
+    await act(async () => {
+      s.mockInput.pressArrow("down");
+    });
+    await press(s, "RETURN");
+    await until(s, "Deleted 2 chats forever. The trash is empty.");
+    expect(emptyTrash).toHaveBeenCalledTimes(1);
+  });
+
+  it("/trash empty with nothing in it asks nothing", async () => {
+    const emptyTrash = mock(async () => 0);
+    await using s = await screen(fakeClient({ emptyTrash }));
+    await enter(s, "/trash empty");
+    await until(s, "The trash is empty.");
+    expect(emptyTrash).not.toHaveBeenCalled();
   });
 
   it("/trash says so when nothing is in it", async () => {

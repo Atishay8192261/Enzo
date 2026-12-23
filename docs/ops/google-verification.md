@@ -7,9 +7,9 @@ Google asks for in a review.
 ## Where the values live
 
 In the GitHub environment named `release` (**Settings → Environments**), as two secrets: `ENZO_GOOGLE_CLIENT_ID` and
-`ENZO_GOOGLE_CLIENT_SECRET`. The environment has Atishay as required reviewer and takes only tags matching `v*`. Never
-put the values in the repository, an issue or a chat. The release run waits for approval at the "python package" job,
-and warns "no Google client" if the secrets are missing: that package asks users for their own setup.
+`ENZO_GOOGLE_CLIENT_SECRET`. The environment takes only tags matching `v*`, which only Atishay, or Claude for
+him, may push. Never put the values in the repository, an issue or a chat. The "python package" job reads them, and
+warns "no Google client" if the secrets are missing: that package asks users for their own setup.
 
 ## Changing the secret
 

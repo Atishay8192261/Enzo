@@ -479,6 +479,10 @@ describe("Accounts", () => {
     expect(alert.textContent).toContain(
       "Signed out of GitHub (octocat) on this computer, but GitHub did not confirm the sign-in ended",
     );
+    expect(alert.textContent).toContain(
+      "open the Authorized GitHub Apps tab in your GitHub Settings → Applications and press Revoke",
+    );
+    expect(alert.textContent).toContain("uninstall it under Installed GitHub Apps");
     expect(
       screen.getByRole("link", { name: "GitHub Settings → Applications" }).getAttribute("href"),
     ).toBe("https://github.com/settings/applications");
