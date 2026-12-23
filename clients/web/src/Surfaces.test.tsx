@@ -1292,6 +1292,20 @@ async function openSettings(c: Client, section: string) {
 }
 
 describe("Settings as a modal page, and the keyboard", () => {
+  it("keeps the keyboard's place going into a section and back", async () => {
+    render(<App client={client()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const panel = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Spending" }));
+    expect(document.activeElement).toBe(
+      await within(panel).findByRole("button", { name: "Back to Settings" }),
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      await within(panel).findByRole("button", { name: "Spending" }),
+    );
+  });
+
   it("gives focus back to the avatar that opened it, after Escape or ×", async () => {
     render(<App client={client()} />);
     const avatar = await screen.findByRole("button", { name: "Settings" });
