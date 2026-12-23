@@ -230,15 +230,29 @@ def connection_routes(auth: params.Depends) -> APIRouter:
     return router
 
 
+#: Accounts as people write them.
+_NAMES = {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "xai": "xAI",
+    "moonshot": "Moonshot",
+    "tavily": "Tavily",
+    "github": "GitHub",
+    "google": "Google",
+    "maps": "Google Maps",
+}
+
+
 @contextmanager
 def account_errors(provider: str) -> Iterator[None]:
     """Plain, actionable errors. Messages never contain the key."""
+    name = _NAMES.get(provider, provider)
     try:
         yield
     except UnknownProviderError as exc:
         raise HTTPException(404, f"unknown provider {provider!r}") from exc
     except NotConnectedError as exc:
-        raise HTTPException(409, f"{provider} is not connected: run /login {provider}") from exc
+        raise HTTPException(409, f"{name} is not connected: run /login {provider}") from exc
     except (EnvironmentKeyError, SignInOnlyError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except CheckFailedError as exc:
@@ -250,6 +264,6 @@ def account_errors(provider: str) -> Iterator[None]:
     except KeyAdviceError as exc:
         raise HTTPException(422, str(exc)) from exc
     except AuthError as exc:
-        raise HTTPException(422, f"{provider} rejected this key") from exc
+        raise HTTPException(422, f"{name} rejected this key") from exc
     except BrainError as exc:
-        raise HTTPException(502, f"could not check the key with {provider} ({exc.kind})") from exc
+        raise HTTPException(502, f"could not check the key with {name} ({exc.kind})") from exc

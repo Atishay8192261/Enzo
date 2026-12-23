@@ -144,7 +144,8 @@ def load_tool(
 
     def loading(p: LoadParams) -> str:
         what = [_WORDS.get(b, b) for b in dict.fromkeys(p.toolboxes)]
-        return f"Getting ready to work with {' and '.join(what)}"
+        listed = " and ".join([", ".join(what[:-1]), what[-1]] if len(what) > 1 else what)
+        return f"Getting ready to work with {listed}"
 
     @tool(name=LOAD_TOOLS, description=description, activity=loading)
     async def load_tools(p: LoadParams) -> Loaded:
