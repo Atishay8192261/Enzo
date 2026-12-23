@@ -1869,6 +1869,12 @@ export function App({
                   <>
                     {state.temporary ? <TemporarySign /> : null}
                     {banner}
+                    {/* A chat with no messages yet still says what went wrong (a /open that failed). */}
+                    {state.error ? (
+                      <box paddingLeft={3} flexShrink={0}>
+                        <text fg={COLOR.error}>{state.error}</text>
+                      </box>
+                    ) : null}
                     {prompt}
                   </>
                 }
