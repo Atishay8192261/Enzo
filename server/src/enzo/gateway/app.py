@@ -496,9 +496,12 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
+    unsure = await service.recover(await helpers.chats())
+    runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
-    await helpers.recover()  # helpers that were working pick up where they stopped
+    await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
     try:
         yield

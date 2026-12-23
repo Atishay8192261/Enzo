@@ -32,7 +32,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import InstrumentedAttribute
 
 from enzo.agent.approvals import ApprovalRequest
-from enzo.agent.history import NEVER_ANSWERED, close_open_calls
+from enzo.agent.history import NEVER_ANSWERED, close_open_calls, open_calls
+from enzo.agent.unfinished import Card, Starting, Unfinished
 from enzo.brain.models import Message, TextPart
 from enzo.brain.router import CallRecord
 from enzo.compaction import Compaction, Summary
@@ -52,6 +53,7 @@ from enzo.store.schema import (
     PanelRow,
     PendingRemovalRow,
     ReplyRecallRow,
+    StartedCallRow,
     ToolCallRow,
 )
 from enzo.tools.registry import ToolOutcome
@@ -884,13 +886,16 @@ class Store:
         compactions: Sequence[Compaction] = (),
         origin: str = "schedule",
         recalled: tuple[int, Recalled] | None = None,
+        starting: Sequence[Starting] = (),
+        running: bool = False,
     ) -> None:
         """Persist one turn atomically: all of it or none of it (its summaries included).
 
         ``marked``: the position (in ``messages``) of a message the user did not type, and who
         wrote it ("schedule", "watch", "brief", "handoff"). A long turn may be saved in several
         parts. ``recalled``: the position of the user's message in ``messages`` and what recall
-        put in its prompt.
+        put in its prompt. ``starting``: calls about to run, on record before they do; a saved
+        result ends their record. ``running``: the turn goes on after this save (ADR 0116).
         """
         async with self._sessions.begin() as session:
             # Lock the conversation so two turns cannot interleave their message numbers.
@@ -907,6 +912,21 @@ class Store:
                     else ""
                 )
                 locked.title = title_from(text)
+            locked.reply_so_far = "" if running else None  # its words so far are in ``messages``
+            if any(m.role == "tool" for m in messages):
+                await session.execute(
+                    delete(StartedCallRow).where(StartedCallRow.conversation_id == conversation_id)
+                )
+            # No ON CONFLICT: a call already on record as started must never start again.
+            session.add_all(
+                StartedCallRow(
+                    conversation_id=conversation_id,
+                    call_id=s.call_id,
+                    approval_id=s.approval_id,
+                    words=s.words,
+                )
+                for s in starting
+            )
             last = await session.scalar(
                 select(func.coalesce(func.max(MessageRow.seq), -1)).where(
                     MessageRow.conversation_id == conversation_id
@@ -987,6 +1007,75 @@ class Store:
                     )
                     .on_conflict_do_nothing()
                 )
+
+    async def said_so_far(self, conversation_id: uuid.UUID, text: str) -> None:
+        """Keep the words of the reply being written, so they outlive a crash (ADR 0116)."""
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.reply_so_far.is_not(None))
+                .values(reply_so_far=text)
+            )
+
+    async def unfinished(self, conversation_id: uuid.UUID) -> Unfinished:
+        """What is left of a turn here. (Ask only when no turn runs in this process: one that
+        still reads as running was cut.)"""
+        async with self._sessions() as session:
+            said = await session.scalar(
+                select(Conversation.reply_so_far).where(Conversation.id == conversation_id)
+            )
+            rows = await session.scalars(
+                select(StartedCallRow)
+                .where(StartedCallRow.conversation_id == conversation_id)
+                .order_by(StartedCallRow.started_at, StartedCallRow.call_id)
+            )
+            started = {r.call_id: Starting(r.call_id, r.words, r.approval_id) for r in rows}
+            return Unfinished(said is not None, said or "", started)
+
+    async def cut_off(self) -> list[uuid.UUID]:
+        """Chats a turn was running in when Enzo closed, and chats that end in a call the user
+        answered, all of it, that never went on (ADR 0116)."""
+        async with self._sessions() as session:
+            running = list(
+                await session.scalars(
+                    select(Conversation.id).where(Conversation.reply_so_far.is_not(None))
+                )
+            )
+            answered = await session.scalars(
+                select(ApprovalRow.conversation_id)
+                .where(
+                    ApprovalRow.approved.is_not(None),
+                    ApprovalRow.call_id.is_not(None),
+                    ~exists(
+                        select(1).where(
+                            ToolCallRow.conversation_id == ApprovalRow.conversation_id,
+                            ToolCallRow.call_id == ApprovalRow.call_id,
+                        )
+                    ),
+                )
+                .distinct()
+            )
+            maybe = [c for c in answered if c not in running]
+        for chat in maybe:
+            calls = open_calls(await self.history(chat))
+            cards = await self.cards(chat)
+            if calls and all(c.id not in cards or cards[c.id].approved is not None for c in calls):
+                running.append(chat)
+        return running
+
+    async def cards(self, conversation_id: uuid.UUID) -> dict[str, Card]:
+        """The newest card of each call, by call id."""
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(ApprovalRow)
+                .where(
+                    ApprovalRow.conversation_id == conversation_id, ApprovalRow.call_id.is_not(None)
+                )
+                .order_by(ApprovalRow.requested_at)
+            )
+            return {
+                r.call_id: Card(r.approved, r.summary or "an action") for r in rows if r.call_id
+            }
 
     async def decide(
         self,

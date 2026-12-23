@@ -16,7 +16,7 @@ import contextvars
 import dataclasses
 import logging
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal, Protocol
 
@@ -356,7 +356,6 @@ class Subagents:
         return TurnPlan(
             notes=tuple(notes),
             max_steps=((fixed and fixed.max_steps) or self._steps) if own else None,
-            checkpoint=own,
             carrying=carrying,
             # A workflow step uses only its own tools, with its own approvals (ADR 0032).
             tools=fixed.tools if fixed else None,
@@ -586,19 +585,34 @@ class Subagents:
 
     # After a restart.
 
-    async def recover(self) -> None:
+    async def chats(self) -> set[uuid.UUID]:
+        """The chats of helpers still at work: ``recover`` goes on with their turns."""
+        return {h.chat_id for h in await self.store.open() if h.chat_id is not None}
+
+    async def recover(self, unsure: Mapping[uuid.UUID, str] | None = None) -> None:
         """Helpers that were working when Enzo stopped pick up from their last saved step (or
-        are reported as interrupted); reports that were waiting are handed over."""
+        are reported as interrupted); reports that were waiting are handed over. ``unsure``: by
+        chat, what to say of an action that was running then: nobody knows whether it went
+        through, and the user's own chat says so at once (ADR 0116)."""
         for helper in await self.store.open():
-            if helper.status != "working":
-                continue  # it waits for the user's approval: the card is in its chat
+            chat = helper.chat_id
             try:
+                if chat is not None and unsure and (said := unsure.get(chat)):
+                    words = f"Helper #{helper.id} “{helper.title}”: {said}"
+                    await self.store.notice(helper, "interrupted", words)
+                    await self._notify(HELPER_TITLE, words)
+                if helper.status == "waiting" and await self._card_open(helper):
+                    continue  # it waits for the user's approval: the card is in its chat
                 await self._pick_up(helper)
             except Exception:  # one helper must never keep the others from going on
                 log.exception("child.recover_failed", extra={"helper": helper.id})
         parents = {h.parent_id for h in await self.store.recent(200) if not h.delivered_at}
         for chat in parents:
             await self._settle(chat)
+
+    async def _card_open(self, helper: Helper) -> bool:
+        chat = helper.chat_id
+        return chat is not None and bool(await self.service.pending_approvals(chat))
 
     async def _pick_up(self, helper: Helper) -> None:
         chat = helper.chat_id
