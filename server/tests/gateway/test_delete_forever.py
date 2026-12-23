@@ -4,6 +4,7 @@ What only that chat held goes: its messages, steps, search rows, long texts on d
 only it showed and the prompts of pictures Enzo made for it. What the user keeps stays: memories,
 the spending ledger, and images another chat still shows. Checked in the database and on disk."""
 
+import asyncio
 import logging
 import os
 import uuid
@@ -12,12 +13,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 
-from enzo import logs
+from enzo import backup, logs
 from enzo.agent.service import ConversationService
 from enzo.agent.temporary import (
+    DATABASE_ID,
     FRESH,
     SWEEP_QUIET,
     TEMPORARY_DAYS,
@@ -33,6 +35,7 @@ from enzo.store.schema import (
     BrainCallRow,
     ChunkRow,
     Conversation,
+    InstallationRow,
     MediaGenerationRow,
     MemoryRow,
     MessageRow,
@@ -300,6 +303,7 @@ async def test_the_next_start_removes_only_folders_whose_chat_is_gone(
         made.append(new)
         return await real(ids)
 
+    await _same_database(store, tmp_path)
     store.existing_chats = while_a_chat_is_made  # type: ignore[method-assign]
     try:
         await TemporaryChats(store, tmp_path).recover(now)  # what a start does
@@ -312,6 +316,108 @@ async def test_the_next_start_removes_only_folders_whose_chat_is_gone(
     assert (tmp_path / "not-a-chat").exists()
     assert (elsewhere / "keep.txt").exists()
     assert swept == 0  # the second pass finds nothing more
+
+
+async def _same_database(store: Store, stored: Path) -> None:
+    """The folder and the database say they belong together, as after a normal first start."""
+    (stored / DATABASE_ID).write_text(str(await store.database_id()))
+
+
+def _orphan(stored: Path, now: datetime) -> Path:
+    """A long-text folder whose chat is not in this database, unchanged for a while."""
+    folder = stored / str(uuid.uuid4())
+    folder.mkdir(parents=True)
+    (folder / "s_0000000000000000.txt").write_text("text")
+    old = (now - SWEEP_QUIET - timedelta(minutes=5)).timestamp()
+    os.utime(folder / "s_0000000000000000.txt", (old, old))
+    os.utime(folder, (old, old))
+    return folder
+
+
+async def test_the_sweep_never_runs_against_another_database(store: Store, tmp_path: Path) -> None:
+    """Security review: Enzo started on another database (or a new, empty one) must not take
+    the folders of chats that live in the first one. The folder keeps the id of its database."""
+    now = datetime.now(UTC)
+    await store.create_conversation()  # this database has chats: not the empty case
+    other = uuid.uuid4()
+    (tmp_path / DATABASE_ID).write_text(str(other))
+    live_elsewhere = _orphan(tmp_path, now)
+    assert await sweep_context(store, tmp_path, now) == 0
+    assert live_elsewhere.exists()
+    assert (tmp_path / DATABASE_ID).read_text() == str(other)  # never rewritten to match
+
+
+async def test_the_sweep_never_runs_on_a_database_with_no_chats(
+    store: Store, tmp_path: Path
+) -> None:
+    now = datetime.now(UTC)
+    await _same_database(store, tmp_path)
+    folder = _orphan(tmp_path, now)
+    assert await sweep_context(store, tmp_path, now) == 0
+    assert folder.exists()
+
+
+async def test_the_first_start_after_the_update_only_marks_the_folder(
+    store: Store, tmp_path: Path
+) -> None:
+    """No id file yet, and every chat folder is this database's: this start marks the folder
+    and sweeps nothing; a later start sweeps a folder whose chat has gone since."""
+    now = datetime.now(UTC)
+    live = await store.create_conversation()
+    (tmp_path / str(live)).mkdir()
+    assert await sweep_context(store, tmp_path, now) == 0
+    assert (tmp_path / DATABASE_ID).read_text() == str(await store.database_id())
+    folder = _orphan(tmp_path, now)  # a chat deleted forever whose folder would not go
+    assert await sweep_context(store, tmp_path, now) == 1
+    assert not folder.exists()
+    assert (tmp_path / str(live)).exists()
+
+
+async def test_an_unmarked_folder_beside_another_database_is_never_marked_or_swept(
+    store: Store, tmp_path: Path
+) -> None:
+    """Security review: the first start after the update may be on another database. A folder
+    holding chats that database doesn't know is not marked as its own, so no start sweeps it."""
+    now = datetime.now(UTC)
+    await store.create_conversation()  # another database, with chats of its own
+    live_elsewhere = _orphan(tmp_path, now)  # a live chat of the first database
+    for _start in range(3):
+        assert await sweep_context(store, tmp_path, now) == 0
+    assert live_elsewhere.exists()
+    assert not (tmp_path / DATABASE_ID).exists()
+
+
+async def test_a_database_with_no_id_next_to_a_marked_folder_is_not_swept(
+    store: Store, tmp_path: Path
+) -> None:
+    """A database from before the update (a restored old backup, or another one) beside a
+    folder marked by a newer one: they are not known to belong together, so nothing goes."""
+    now = datetime.now(UTC)
+    await store.create_conversation()
+    marked = uuid.uuid4()
+    (tmp_path / DATABASE_ID).write_text(str(marked))
+    async with store.engine.begin() as conn:
+        await conn.execute(delete(InstallationRow))
+    folder = _orphan(tmp_path, now)
+    assert await sweep_context(store, tmp_path, now) == 0
+    assert folder.exists()
+    assert (tmp_path / DATABASE_ID).read_text() == str(marked)
+
+
+async def test_a_restored_backup_keeps_its_folder_and_database_together(
+    store: Store, tmp_path: Path
+) -> None:
+    """A backup holds the database (with its id) and the folder (with the same id file): after
+    a restore they still match, and a folder only an erased chat had still goes."""
+    now = datetime.now(UTC)
+    await store.create_conversation()
+    await _same_database(store, tmp_path)
+    saved = (tmp_path / DATABASE_ID).read_text()
+    (tmp_path / DATABASE_ID).unlink()  # the restore puts the backup's file back
+    (tmp_path / DATABASE_ID).write_text(saved)
+    folder = _orphan(tmp_path, now)
+    assert await sweep_context(store, tmp_path, now) == 1
+    assert not folder.exists()
 
 
 async def test_a_database_failure_halfway_deletes_nothing(
@@ -398,3 +504,21 @@ async def test_enzos_log_file_holds_no_chat_text(store: Store, tmp_path: Path) -
     assert "trash.erased" in written  # the file is the one Enzo wrote to
     assert SECRET not in written
     assert REPLY not in written
+
+
+async def test_the_database_id_alone_does_not_make_a_database_look_used(
+    store: Store, database_url: str
+) -> None:
+    """A restore asks before replacing saved things. The id row is not one of them, so a fresh
+    Enzo that only started once still takes a backup without a question."""
+    await store.database_id()
+    assert not await asyncio.to_thread(backup._any_rows, database_url)
+
+
+async def test_a_new_install_marks_its_folder_at_its_first_start(
+    store: Store, tmp_path: Path
+) -> None:
+    """The folder is marked by the database that first used it, even before any long text."""
+    stored = tmp_path / "context"
+    await TemporaryChats(store, stored).recover(datetime.now(UTC))
+    assert (stored / DATABASE_ID).read_text() == str(await store.database_id())

@@ -44,6 +44,21 @@ def _created_at() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class InstallationRow(Base):
+    """This database's own id: one row, made at the first start that needs it (ADR 0018).
+
+    The long-text folder keeps the same id in a file, so Enzo knows the two belong together
+    before it removes a folder whose chat is not in this database. Never made by a migration:
+    a fresh database must still look unused to a restore."""
+
+    __tablename__ = "installation"
+    __table_args__ = (CheckConstraint("one", name="one_row"),)
+
+    one: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text("true"))
+    database_id: Mapped[uuid.UUID] = mapped_column()
+    created_at: Mapped[datetime] = _created_at()
+
+
 class Conversation(Base):
     """Main chat, a side chat, or an external chat Enzo takes part in (spec §10.2)."""
 

@@ -55,8 +55,9 @@
    - What stays: what Enzo made from the chat. That is memories, people, goals, scheduled
      tasks, watches, helper tasks (their brief, the user's request and the report, and the
      helper's own working chat), workflow runs (inputs and result), ideas, tracked items, Home
-     panels, Library text, the spending ledger (with a model call's error text) and every file
-     in the Enzo folder. They lose their link to the chat.
+     panels, Library text, privacy rules said in it that hold for every chat, the spending
+     ledger (with a model call's error text) and every file in the Enzo folder. They lose their
+     link to the chat.
    - Outside Enzo's reach: a backup made earlier still holds the chat, and Postgres keeps
      deleted rows on disk until it reuses the space (a `VACUUM FULL` rewrites the tables).
    - The database work is one transaction; the files go after it commits. A file that won't go
@@ -64,8 +65,16 @@
      the next start: only folders named as a chat id, unchanged for an hour, whose chat is not in
      the database (open, trashed, temporary or new). The folders are listed before the database
      is asked, and a chat's row is written before its first long text.
-   - Enzo's logs hold no chat text: database errors are logged with `hide_parameters`, so a
-     statement's values (a message's words) never reach a traceback.
+   - That sweep runs only beside its own database. The database keeps its own id (table
+     `installation`, one row, made at the first start that needs it, never by a migration so a
+     fresh database still looks unused to a restore) and the folder keeps the same id in
+     `.database-id`. The first start marks the folder, and only when every chat folder in it is
+     in this database. A missing or different id on either side, or a database with no chats,
+     sweeps nothing. A backup holds both, so a restore keeps them matched.
+   - Database errors are logged with `hide_parameters`, so SQLAlchemy leaves a statement's
+     values (a message's words) out of the traceback. Postgres's own error message can still
+     quote a value (a constraint's detail line, for one), so a rare error may carry a few
+     words of a chat into the log.
    - Nothing is deleted forever on its own. The terminal asks first (`/trash delete <number>`,
      `/trash empty`), with "No" first; closing the question without an answer is a no. The web
      app has Settings > Deleted chats: Restore, Delete forever and Empty trash, each asking first.
