@@ -1,0 +1,53 @@
+"""The gateway says what it works on, so closing the last window never cuts it off (spec §9.2)."""
+
+import asyncio
+from pathlib import Path
+
+from enzo.brain import Message
+from enzo.schedule import Runner, Schedule
+from enzo.schedule.bus import Bus
+from enzo.store.repository import Store
+from tests.gateway.test_feed import Rig
+from tests.subagents.fakes import rig
+
+
+async def test_a_reply_counts_until_it_is_saved(store: Store, tmp_path: Path) -> None:
+    r = Rig(store, tmp_path)
+    service = r.helpers.service
+    chat = await store.create_conversation()
+    async with r.client() as client:
+        assert (await client.get("/working")).json() == {"jobs": 0}
+        service._claimed.add(chat)  # a turn is being set up
+        assert (await client.get("/working")).json() == {"jobs": 1}
+
+
+async def test_the_users_message_that_waits_for_a_turn_counts_too(store: Store) -> None:
+    r = rig(store, {"REVIEW": [Message.assistant("Reviewed."), Message.assistant("And yours.")]})
+    held = r.brain.hold("REVIEW", 1)
+    chat = await store.create_conversation()
+    await r.service.send(chat, "REVIEW", background=True)
+    await r.until(lambda: r.brain.asked["REVIEW"] == 1)
+    waits = asyncio.create_task(r.service.send(chat, "mine"))
+    await r.until(lambda: r.service._waiting[chat] == 1)
+    assert r.service.working() == 1  # one chat is at work
+    held.set()
+    await waits
+    await r.service.wait_idle(chat)
+    assert r.service.working() == 0
+
+
+async def test_the_gateway_does_not_stop_itself_while_a_reply_runs(store: Store) -> None:
+    idle: list[bool] = []
+    runner = Runner(Schedule(store.engine), Bus(), tick_s=0.01, on_idle=lambda: idle.append(True))
+    jobs = 1
+    runner.connect(lambda _start: None, lambda: jobs > 0)
+    runner.start()
+    try:
+        await asyncio.sleep(0.1)
+        assert idle == []
+        jobs = 0
+        async with asyncio.timeout(5):
+            while not idle:  # noqa: ASYNC110 - the runner has no event for a tick
+                await asyncio.sleep(0.01)
+    finally:
+        await runner.stop()

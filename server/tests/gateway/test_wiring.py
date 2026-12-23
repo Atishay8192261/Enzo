@@ -2,6 +2,7 @@
 
 import json
 import os
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -51,6 +52,15 @@ async def test_a_sign_in_picks_up_the_request_that_waited(database_url: str) -> 
         service = app.state.service
         (resume,) = [h for h in service._hooks if isinstance(h, SignInResume)]
         assert resume.record in service._finished
+
+
+async def test_a_running_reply_keeps_the_gateway_on(database_url: str) -> None:
+    app = create_app(Settings(env="test", database_url=database_url))
+    async with app.router.lifespan_context(app):
+        runner = app.state.background.runner
+        assert not runner.busy()
+        app.state.service._claimed.add(uuid.uuid4())
+        assert runner.busy()
 
 
 async def test_brains_follow_the_connected_account(
