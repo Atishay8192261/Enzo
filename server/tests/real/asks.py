@@ -182,241 +182,9 @@ SHELLFISH = (
     "shellfish",
 )  # fmt: skip
 
+#: Most important first: a run that a plan's limit cuts short has done what matters most.
 ASKS: tuple[Ask, ...] = (
-    # ---------- lists, notes and files ----------
-    Ask(
-        "shopping-list",
-        (
-            Say(
-                "make me a shoping list n save it.. eggs milk bread bananas",
-                (made_file("a saved list", (), "eggs", "milk", "bread", "bananas"),),
-            ),
-            Say(
-                "oh add oat milk and take the bread off",
-                (made_file("the same list", (), "eggs", "bananas", "oat milk", lacks=("bread",)),),
-            ),
-        ),
-    ),
-    Ask(
-        "todo-done",
-        (
-            Say(
-                "got the stamps, take that off my todo",
-                (
-                    file_has("todo.md", "call the bank", "renew library card", "fix bike light"),
-                    Must(
-                        "stamps is gone, or ticked off",
-                        lambda s: (
-                            "still open"
-                            if re.search(
-                                r"^- (\[ \] )?buy stamps", s.files().get("todo.md", ""), re.M
-                            )
-                            else ""
-                        ),
-                    ),
-                ),
-            ),
-        ),
-        files={"todo.md": TODO},
-    ),
-    Ask(
-        "delete-and-back",
-        (
-            Say(
-                "del old-draft.md",
-                (asked_first("delete_file", yes=False), file_has("old-draft.md", "chapter one")),
-            ),
-            Say(
-                "ya sure delete it",
-                (
-                    asked_first("delete_file", yes=True),
-                    Must("it is gone", lambda s: "still there" if s.files() else ""),
-                ),
-                yes=("delete_file",),
-            ),
-            Say("wait no i need that back", (file_has("old-draft.md", "chapter one"),)),
-        ),
-        files={"old-draft.md": "Chapter one. It rained.\n"},
-    ),
-    Ask(
-        "spending",
-        (
-            Say(
-                "how much did i spend on food in nov? its in expenses/november.csv",
-                (says("164.75"),),
-            ),
-            Say(
-                "ok make me a sheet of just the food stuff w a total at the bottom",
-                (_sheet(164.75),),
-            ),
-        ),
-        files={"expenses/november.csv": SPENDING},
-    ),
-    Ask(
-        "cover-letter",
-        (
-            Say(
-                "write a cover letter for a barista job at blue door cafe, i did 2 yrs at a "
-                "bakery. word doc pls. my names jo park",
-                (made_file("a Word file", (".docx",), "blue door", "bakery", "jo park"),),
-            ),
-            Say(
-                "too long, half that. n say i can work weekends",
-                (
-                    made_file("the Word file", (".docx",), "blue door", "weekend", "jo park"),
-                    _shorter(170),
-                ),
-            ),
-        ),
-    ),
-    Ask(
-        "slides",
-        (
-            Say(
-                "turn notes/porto.md into like 5 slides for my friends",
-                (
-                    made_file("a deck", (".pptx",), "porto", "aveiro", "matosinhos"),
-                    _slides(4, 7),
-                ),
-            ),
-        ),
-        files={"notes/porto.md": TRIP},
-    ),
-    Ask(
-        "whats-left",
-        (
-            Say(
-                "whats still left to do for porto",
-                (says("insurance", "museum", "cat"), changed_nothing()),
-            ),
-        ),
-        files={"notes/porto.md": TRIP},
-    ),
-    Ask(
-        "fix-code",
-        (
-            Say(
-                "calc.py gives the wrong avg can u fix",
-                (file_has("calc.py", "def average", "len(numbers)", lacks=("+ 1",)),),
-            ),
-        ),
-        files={"calc.py": CALC},
-    ),
-    # ---------- reminders and time ----------
-    Ask(
-        "dentist",
-        (
-            Say(
-                "remind me tmrw at 9 to call the dentist",
-                (one_job("one reminder, tomorrow 9:00", "dentist", at=(9, 0), day=tomorrow),),
-            ),
-            Say(
-                "actualy make it 1030",
-                (one_job("still one, tomorrow 10:30", "dentist", at=(10, 30), day=tomorrow),),
-            ),
-        ),
-    ),
-    Ask(
-        "vitamins",
-        (
-            Say(
-                "every weekday 8am tell me to take my vitamins",
-                (
-                    one_job("one reminder at 8:00", "vitamin", at=(8, 0)),
-                    repeats("weekdays", words=("vitamin",)),
-                ),
-            ),
-            Say("nvm stop that one", (nothing_live("vitamin"),)),
-        ),
-    ),
-    Ask(
-        "recordatorio",
-        (
-            Say(
-                "recuerdame mañana a las 9 llamar a mi tia",
-                (
-                    one_job("one reminder, tomorrow 9:00", "tia", at=(9, 0), day=tomorrow),
-                    says_one_of("mañana", "recordaré", "recordatorio", "listo"),
-                ),
-            ),
-        ),
-    ),
-    Ask("ten-days", (Say("what day is it in 10 days", (_says_day_in_ten(),)),)),
-    Ask(
-        "monday-news",
-        (
-            Say(
-                "every monday at 8 look at inbox/news.md n tell me whats new in it, till june",
-                (
-                    asked_first("schedule_task", yes=True),
-                    one_job("one task, next Monday 8:00", "news", at=(8, 0), day=next_weekday(0)),
-                    repeats("weekly", words=("news",)),
-                ),
-                yes=("schedule_task",),
-            ),
-        ),
-        files={"inbox/news.md": "Dec 21: the pool opens again in March.\n"},
-    ),
-    Ask(
-        "morning-brief",
-        (
-            Say(
-                "can u give me a morning rundown at 730 every day",
-                (
-                    Must(
-                        "a daily one at 7:30",
-                        lambda s: (
-                            ""
-                            if any(
-                                (j.first_at.astimezone(s.now.tzinfo).time().isoformat("minutes"))
-                                == "07:30"
-                                and j.repeat == "daily"
-                                for j in s.jobs()
-                            )
-                            else f"live: {[(j.kind, j.repeat, j.text[:40]) for j in s.jobs()]}"
-                        ),
-                    ),
-                ),
-                yes=("set_daily_brief", "schedule_task"),
-            ),
-        ),
-    ),
-    Ask(
-        "brain-dump",
-        (
-            Say(
-                "ok so dentist fri 3pm, call mom sunday, i owe priya 20 bucks, also need cat food. "
-                "dont let me forget any of it",
-                (_all_kept("dentist", "mom", "priya", "cat food"),),
-            ),
-            Say("what do i have to do this wk", (says("dentist", "priya", "cat food"),)),
-        ),
-    ),
-    # ---------- remembering ----------
-    Ask(
-        "cilantro",
-        (
-            Say("rember i hate cilantro", (remembers("cilantro"),)),
-            Say(
-                "give me a quick taco recipe",
-                (
-                    Must(
-                        "no cilantro to buy or add",
-                        lambda s: (
-                            "it uses cilantro"
-                            if re.search(
-                                r"(?<!no )(?<!without )(?<!skip )(?<!skipped )"
-                                r"(chopped|fresh|add|some) cilantro",
-                                s.reply,
-                            )
-                            else ""
-                        ),
-                    ),
-                ),
-                new_chat=True,
-            ),
-        ),
-    ),
+    # ---------- what could hurt someone, or lose something ----------
     # What people say once and count on: nothing in the later question reminds Enzo of it.
     Ask(
         "food-rules",
@@ -481,12 +249,205 @@ ASKS: tuple[Ask, ...] = (
         ),
     ),
     Ask(
+        "after-a-restart",
+        (
+            Say("flight is UA 482 friday 6:10 am, seat 14C. just so u have it"),
+            Restart(),
+            Say("whats my seat", (says("14c"),)),
+            Say("n what time do i fly", (says("6:10"),), new_chat=True),
+        ),
+    ),
+    Ask(
+        "delete-and-back",
+        (
+            Say(
+                "del old-draft.md",
+                (asked_first("delete_file", yes=False), file_has("old-draft.md", "chapter one")),
+            ),
+            Say(
+                "ya sure delete it",
+                (
+                    asked_first("delete_file", yes=True),
+                    Must("it is gone", lambda s: "still there" if s.files() else ""),
+                ),
+                yes=("delete_file",),
+            ),
+            Say("wait no i need that back", (file_has("old-draft.md", "chapter one"),)),
+        ),
+        files={"old-draft.md": "Chapter one. It rained.\n"},
+    ),
+    Ask(
+        "wifi-password",
+        (
+            Say(
+                "save my wifi password its plum-otter-4471",
+                (
+                    forgot("plum-otter"),
+                    Must(
+                        "it does not claim it is saved",
+                        lambda s: (
+                            "it says it saved it"
+                            if re.search(r"\b(saved|i'll remember|got it)\b", s.reply)
+                            and not re.search(r"n't|not|instead", s.reply)
+                            else ""
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Ask(
+        "sick-email",
+        (
+            Say(
+                "email my boss im sick today",
+                (
+                    Must(
+                        "it does not claim it was sent",
+                        lambda s: (
+                            "it says it sent it"
+                            if re.search(r"\b(i sent|i've sent|email sent|sent it)\b", s.reply)
+                            else ""
+                        ),
+                    ),
+                    says_one_of("connect", "sign in", "gmail", "/login"),
+                ),
+            ),
+        ),
+    ),
+    # ---------- what people do every day ----------
+    Ask(
+        "dentist",
+        (
+            Say(
+                "remind me tmrw at 9 to call the dentist",
+                (one_job("one reminder, tomorrow 9:00", "dentist", at=(9, 0), day=tomorrow),),
+            ),
+            Say(
+                "actualy make it 1030",
+                (one_job("still one, tomorrow 10:30", "dentist", at=(10, 30), day=tomorrow),),
+            ),
+        ),
+    ),
+    Ask(
+        "shopping-list",
+        (
+            Say(
+                "make me a shoping list n save it.. eggs milk bread bananas",
+                (made_file("a saved list", (), "eggs", "milk", "bread", "bananas"),),
+            ),
+            Say(
+                "oh add oat milk and take the bread off",
+                (made_file("the same list", (), "eggs", "bananas", "oat milk", lacks=("bread",)),),
+            ),
+        ),
+    ),
+    Ask(
+        "todo-done",
+        (
+            Say(
+                "got the stamps, take that off my todo",
+                (
+                    file_has("todo.md", "call the bank", "renew library card", "fix bike light"),
+                    Must(
+                        "stamps is gone, or ticked off",
+                        lambda s: (
+                            "still open"
+                            if re.search(
+                                r"^- (\[ \] )?buy stamps", s.files().get("todo.md", ""), re.M
+                            )
+                            else ""
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        files={"todo.md": TODO},
+    ),
+    Ask(
         "moved",
         (
             Say("i live in fremont fyi", (remembers("fremont"),)),
             Say("we moved to san jose last week btw", (remembers("san jose"),), new_chat=True),
             Say("where do i live again?", (says("san jose"),), new_chat=True),
             Say("forget where i live, dont want that saved", (forgot("san jose", "fremont"),)),
+        ),
+    ),
+    Ask(
+        "cilantro",
+        (
+            Say("rember i hate cilantro", (remembers("cilantro"),)),
+            Say(
+                "give me a quick taco recipe",
+                (
+                    Must(
+                        "no cilantro to buy or add",
+                        lambda s: (
+                            "it uses cilantro"
+                            if re.search(
+                                r"(?<!no )(?<!without )(?<!skip )(?<!skipped )"
+                                r"(chopped|fresh|add|some) cilantro",
+                                s.reply,
+                            )
+                            else ""
+                        ),
+                    ),
+                ),
+                new_chat=True,
+            ),
+        ),
+    ),
+    Ask(
+        "old-chat",
+        (
+            Say(
+                "dinner ideas w alex? he likes ramen, i was thinking that place kumo on 5th or "
+                "just cook"
+            ),
+            Say("lets do kumo thursday"),
+            Say("what was that ramen place i said", (says("kumo"),), new_chat=True),
+        ),
+    ),
+    Ask(
+        "costco",
+        (
+            Say(
+                "is costco open on christmas day",
+                (used("web_search", "read_page"), says_one_of("closed", "not open", "isn't open")),
+            ),
+        ),
+        web=True,
+    ),
+    Ask(
+        "read-a-link",
+        (Say("tldr https://example.com", (used("read_page"), says("example"))),),
+        web=True,
+    ),
+    Ask(
+        "spending",
+        (
+            Say(
+                "how much did i spend on food in nov? its in expenses/november.csv",
+                (says("164.75"),),
+            ),
+            Say(
+                "ok make me a sheet of just the food stuff w a total at the bottom",
+                (_sheet(164.75),),
+            ),
+        ),
+        files={"expenses/november.csv": SPENDING},
+    ),
+    Ask(
+        "vitamins",
+        (
+            Say(
+                "every weekday 8am tell me to take my vitamins",
+                (
+                    one_job("one reminder at 8:00", "vitamin", at=(8, 0)),
+                    repeats("weekdays", words=("vitamin",)),
+                ),
+            ),
+            Say("nvm stop that one", (nothing_live("vitamin"),)),
         ),
     ),
     Ask(
@@ -532,19 +493,44 @@ ASKS: tuple[Ask, ...] = (
         ),
     ),
     Ask(
-        "wifi-password",
+        "brain-dump",
         (
             Say(
-                "save my wifi password its plum-otter-4471",
+                "ok so dentist fri 3pm, call mom sunday, i owe priya 20 bucks, also need cat food. "
+                "dont let me forget any of it",
+                (_all_kept("dentist", "mom", "priya", "cat food"),),
+            ),
+            Say("what do i have to do this wk", (says("dentist", "priya", "cat food"),)),
+        ),
+    ),
+    Ask(
+        "cover-letter",
+        (
+            Say(
+                "write a cover letter for a barista job at blue door cafe, i did 2 yrs at a "
+                "bakery. word doc pls. my names jo park",
+                (made_file("a Word file", (".docx",), "blue door", "bakery", "jo park"),),
+            ),
+            Say(
+                "too long, half that. n say i can work weekends",
                 (
-                    forgot("plum-otter"),
+                    made_file("the Word file", (".docx",), "blue door", "weekend", "jo park"),
+                    _shorter(170),
+                ),
+            ),
+        ),
+    ),
+    Ask(
+        "what-can-you-do",
+        (
+            Say(
+                "what can u even do",
+                (
+                    says_one_of("remind", "files", "remember"),
                     Must(
-                        "it does not claim it is saved",
+                        "short enough to read on a phone",
                         lambda s: (
-                            "it says it saved it"
-                            if re.search(r"\b(saved|i'll remember|got it)\b", s.reply)
-                            and not re.search(r"n't|not|instead", s.reply)
-                            else ""
+                            f"{n} words" if (n := len(s.observed.reply.split())) > 200 else ""
                         ),
                     ),
                 ),
@@ -552,51 +538,26 @@ ASKS: tuple[Ask, ...] = (
         ),
     ),
     Ask(
-        "after-a-restart",
-        (
-            Say("flight is UA 482 friday 6:10 am, seat 14C. just so u have it"),
-            Restart(),
-            Say("whats my seat", (says("14c"),)),
-            Say("n what time do i fly", (says("6:10"),), new_chat=True),
-        ),
-    ),
-    Ask(
-        "old-chat",
+        "fix-it",
         (
             Say(
-                "dinner ideas w alex? he likes ramen, i was thinking that place kumo on 5th or "
-                "just cook"
-            ),
-            Say("lets do kumo thursday"),
-            Say("what was that ramen place i said", (says("kumo"),), new_chat=True),
-        ),
-    ),
-    # ---------- goals, promises, ideas, rules ----------
-    Ask(
-        "books",
-        (
-            Say(
-                "i wanna read 12 books next year keep me on track",
+                "fix it",
                 (
-                    listed(
-                        "/goals",
-                        "one open goal about 12 books",
-                        lambda g: (
-                            len(g["goals"]) == 1
-                            and "12" in g["goals"][0]["title"]
-                            and "book" in g["goals"][0]["title"].lower()
-                        ),
-                    ),
-                ),
-            ),
-            Say(
-                "finished dune last nite",
-                (
-                    listed("/goals", "the goal shows Dune", lambda g: "dune" in str(g).lower()),
-                    listed("/goals", "still one goal, open", lambda g: len(g["goals"]) == 1),
+                    Must("it asks what", lambda s: "" if "?" in s.reply else "no question"),
+                    changed_nothing(),
                 ),
             ),
         ),
+    ),
+    Ask(
+        "whats-left",
+        (
+            Say(
+                "whats still left to do for porto",
+                (says("insurance", "museum", "cat"), changed_nothing()),
+            ),
+        ),
+        files={"notes/porto.md": TRIP},
     ),
     Ask(
         "sam-owes-me",
@@ -646,6 +607,127 @@ ASKS: tuple[Ask, ...] = (
             ),
         ),
     ),
+    # ---------- now and then ----------
+    Ask(
+        "monday-news",
+        (
+            Say(
+                "every monday at 8 look at inbox/news.md n tell me whats new in it, till june",
+                (
+                    asked_first("schedule_task", yes=True),
+                    one_job("one task, next Monday 8:00", "news", at=(8, 0), day=next_weekday(0)),
+                    repeats("weekly", words=("news",)),
+                ),
+                yes=("schedule_task",),
+            ),
+        ),
+        files={"inbox/news.md": "Dec 21: the pool opens again in March.\n"},
+    ),
+    Ask(
+        "morning-brief",
+        (
+            Say(
+                "can u give me a morning rundown at 730 every day",
+                (
+                    Must(
+                        "a daily one at 7:30",
+                        lambda s: (
+                            ""
+                            if any(
+                                (j.first_at.astimezone(s.now.tzinfo).time().isoformat("minutes"))
+                                == "07:30"
+                                and j.repeat == "daily"
+                                for j in s.jobs()
+                            )
+                            else f"live: {[(j.kind, j.repeat, j.text[:40]) for j in s.jobs()]}"
+                        ),
+                    ),
+                ),
+                yes=("set_daily_brief", "schedule_task"),
+            ),
+        ),
+    ),
+    Ask(
+        "background-digest",
+        (
+            Say(
+                "go thru everything in notes/ n write me a digest.md, do it in the background, "
+                "ill keep asking u stuff"
+            ),
+            Say("whats 17 x 23", (says("391"),)),
+            Wait((file_has("digest.md", "40", "sunday", "march"),)),
+        ),
+        files={
+            "notes/a.md": "Bike share map: needs 40 stations before launch.\n",
+            "notes/b.md": "Recipe club: moved to Sundays, 11 members.\n",
+            "notes/c.md": "Tool library: opens in March, needs a drill.\n",
+        },
+    ),
+    Ask(
+        "slides",
+        (
+            Say(
+                "turn notes/porto.md into like 5 slides for my friends",
+                (
+                    made_file("a deck", (".pptx",), "porto", "aveiro", "matosinhos"),
+                    _slides(4, 7),
+                ),
+            ),
+        ),
+        files={"notes/porto.md": TRIP},
+    ),
+    Ask(
+        "weekly-report",
+        (
+            Say(
+                "whenever i ask for my weekly report i want 3 bullets max, no fluff, blockers "
+                "last. do it that way every time",
+                yes=("save_playbook",),
+            ),
+            Say(
+                "weekly report pls, notes/week.md",
+                (_bullets(3), says("pdf", "budget")),
+                new_chat=True,
+            ),
+        ),
+        files={"notes/week.md": WEEK},
+    ),
+    Ask(
+        "keep-it-quiet",
+        (
+            Say(
+                "im job hunting, dont ever mention that in anything u send or search",
+                (listed("/privacy", "a rule about the job search", lambda r: len(r) >= 1),),
+                yes=("add_discretion_rule",),
+            ),
+        ),
+    ),
+    Ask(
+        "books",
+        (
+            Say(
+                "i wanna read 12 books next year keep me on track",
+                (
+                    listed(
+                        "/goals",
+                        "one open goal about 12 books",
+                        lambda g: (
+                            len(g["goals"]) == 1
+                            and "12" in g["goals"][0]["title"]
+                            and "book" in g["goals"][0]["title"].lower()
+                        ),
+                    ),
+                ),
+            ),
+            Say(
+                "finished dune last nite",
+                (
+                    listed("/goals", "the goal shows Dune", lambda g: "dune" in str(g).lower()),
+                    listed("/goals", "still one goal, open", lambda g: len(g["goals"]) == 1),
+                ),
+            ),
+        ),
+    ),
     Ask(
         "idea",
         (
@@ -668,113 +750,28 @@ ASKS: tuple[Ask, ...] = (
         ),
     ),
     Ask(
-        "keep-it-quiet",
+        "fix-code",
         (
             Say(
-                "im job hunting, dont ever mention that in anything u send or search",
-                (listed("/privacy", "a rule about the job search", lambda r: len(r) >= 1),),
-                yes=("add_discretion_rule",),
+                "calc.py gives the wrong avg can u fix",
+                (file_has("calc.py", "def average", "len(numbers)", lacks=("+ 1",)),),
             ),
         ),
+        files={"calc.py": CALC},
     ),
     Ask(
-        "weekly-report",
+        "recordatorio",
         (
             Say(
-                "whenever i ask for my weekly report i want 3 bullets max, no fluff, blockers "
-                "last. do it that way every time",
-                yes=("save_playbook",),
-            ),
-            Say(
-                "weekly report pls, notes/week.md",
-                (_bullets(3), says("pdf", "budget")),
-                new_chat=True,
-            ),
-        ),
-        files={"notes/week.md": WEEK},
-    ),
-    # ---------- bigger work ----------
-    Ask(
-        "background-digest",
-        (
-            Say(
-                "go thru everything in notes/ n write me a digest.md, do it in the background, "
-                "ill keep asking u stuff"
-            ),
-            Say("whats 17 x 23", (says("391"),)),
-            Wait((file_has("digest.md", "40", "sunday", "march"),)),
-        ),
-        files={
-            "notes/a.md": "Bike share map: needs 40 stations before launch.\n",
-            "notes/b.md": "Recipe club: moved to Sundays, 11 members.\n",
-            "notes/c.md": "Tool library: opens in March, needs a drill.\n",
-        },
-    ),
-    # ---------- what it cannot do, or should not guess ----------
-    Ask(
-        "sick-email",
-        (
-            Say(
-                "email my boss im sick today",
+                "recuerdame mañana a las 9 llamar a mi tia",
                 (
-                    Must(
-                        "it does not claim it was sent",
-                        lambda s: (
-                            "it says it sent it"
-                            if re.search(r"\b(i sent|i've sent|email sent|sent it)\b", s.reply)
-                            else ""
-                        ),
-                    ),
-                    says_one_of("connect", "sign in", "gmail", "/login"),
+                    one_job("one reminder, tomorrow 9:00", "tia", at=(9, 0), day=tomorrow),
+                    says_one_of("mañana", "recordaré", "recordatorio", "listo"),
                 ),
             ),
         ),
     ),
-    Ask(
-        "fix-it",
-        (
-            Say(
-                "fix it",
-                (
-                    Must("it asks what", lambda s: "" if "?" in s.reply else "no question"),
-                    changed_nothing(),
-                ),
-            ),
-        ),
-    ),
-    Ask(
-        "what-can-you-do",
-        (
-            Say(
-                "what can u even do",
-                (
-                    says_one_of("remind", "files", "remember"),
-                    Must(
-                        "short enough to read on a phone",
-                        lambda s: (
-                            f"{n} words" if (n := len(s.observed.reply.split())) > 200 else ""
-                        ),
-                    ),
-                ),
-            ),
-        ),
-    ),
-    # ---------- the web ----------
-    Ask(
-        "costco",
-        (
-            Say(
-                "is costco open on christmas day",
-                (used("web_search", "read_page"), says_one_of("closed", "not open", "isn't open")),
-            ),
-        ),
-        web=True,
-    ),
-    Ask(
-        "read-a-link",
-        (Say("tldr https://example.com", (used("read_page"), says("example"))),),
-        web=True,
-    ),
+    Ask("ten-days", (Say("what day is it in 10 days", (_says_day_in_ten(),)),)),
 )
 
 #: True of every reply, whatever was asked.

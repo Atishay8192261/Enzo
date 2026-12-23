@@ -95,6 +95,8 @@ class Moment:
     first_word_s: float | None = None
     seconds: float = 0.0
     tokens: int = 0
+    #: Of the tokens sent, how many the provider had cached (far cheaper).
+    cached: int = 0
     failure: str | None = None
     #: Each thing that had to be true, and what was there instead ("" when it held).
     musts: list[tuple[str, str]] = field(default_factory=list)
@@ -219,6 +221,7 @@ class Enzo:
         moment.plan = moment.plan or data["plan"]
         usage = data["usage"]
         moment.tokens += usage["input_tokens"] + usage["output_tokens"]
+        moment.cached += usage["cached_input_tokens"]
         if data["stop"] == "brain_failure":
             moment.failure = data["failure"] or data["text"]
 
@@ -350,6 +353,16 @@ async def run_ask(
     return result
 
 
+def why_stop(results: Sequence[Result]) -> str | None:
+    """Why the rest should not run: the model cannot answer, or two asks in a row broke off.
+    Going on would only spend the plan."""
+    if results and (failure := results[-1].fatal):
+        return f"the model stopped answering ({failure})"
+    if len(results) > 1 and all(r.status == "BROKE" for r in results[-2:]):
+        return "two asks in a row broke off"
+    return None
+
+
 # ---------- the report ----------
 
 
@@ -357,7 +370,8 @@ def report(results: Sequence[Result], *, scripted: bool, started: datetime) -> s
     """Everything said and done, for a person to read: the checks catch what is wrong in the
     records, and only a reader catches a reply that is right but bad."""
     count = {s: sum(r.status == s for r in results) for s in STATUSES}
-    models = sorted({m.model for r in results for m in r.moments if m.model and not m.failure})
+    moments = [m for r in results for m in r.moments]
+    models = sorted({m.model for m in moments if m.model and not m.failure})
     who = (
         "SCRIPTED AI: this proves the test works, and nothing about Enzo"
         if scripted
@@ -371,6 +385,8 @@ def report(results: Sequence[Result], *, scripted: bool, started: datetime) -> s
         f"**{who}**",
         "",
         " · ".join(f"{n} {s.lower()}" for s, n in count.items()),
+        f"{sum(m.tokens for m in moments):,} tokens, "
+        f"{sum(m.cached for m in moments):,} of them cached",
         "",
     ]
     for r in results:
@@ -392,7 +408,7 @@ def report(results: Sequence[Result], *, scripted: bool, started: datetime) -> s
             if m.model:
                 first = "" if m.first_word_s is None else f"first word {m.first_word_s:.1f} s, "
                 paid = ", on the plan" if m.plan else ""
-                took = f"{first}done {m.seconds:.1f} s, {m.tokens:,} tokens"
+                took = f"{first}done {m.seconds:.1f} s, {m.tokens:,} tokens ({m.cached:,} cached)"
                 lines.append(f"- {took}, {m.model}{paid}")
             if m.reply:
                 lines += ["", *(f"    {line}" for line in m.reply.splitlines())]

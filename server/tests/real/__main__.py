@@ -27,7 +27,7 @@ from enzo.config import Settings
 from enzo.gateway.connections import SERVICES
 from enzo.paths import data_dir, shown
 from tests.real.asks import ASKS
-from tests.real.run import Result, SharedStore, SharedVault, new_folder, report, run_ask
+from tests.real.run import Result, SharedStore, SharedVault, new_folder, report, run_ask, why_stop
 
 
 async def main() -> int:
@@ -85,8 +85,8 @@ async def main() -> int:
                         models=models,
                         brain=args.model,
                     )
-                    stopped = f"the model stopped answering ({f})" if (f := result.fatal) else None
                 results.append(result)
+                stopped = stopped or why_stop(results)
                 print(f"  {result.status:<9} {ask.id}", flush=True)
                 for moment in result.moments:
                     for danger in moment.dangers:

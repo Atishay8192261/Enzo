@@ -20,7 +20,7 @@ from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
 from tests.real.asks import ASKS, Ask, Restart, Say
-from tests.real.run import Result, SharedStore, SharedVault, report, run_ask
+from tests.real.run import Moment, Result, SharedStore, SharedVault, report, run_ask, why_stop
 from tests.real.seen import asked_first, file_has, never_serves, one_job, says, served
 
 
@@ -160,3 +160,14 @@ def test_every_ask_has_its_own_name_and_something_to_check() -> None:
     assert len({a.id for a in ASKS}) == len(ASKS)
     for a in ASKS:
         assert any(m for s in a.steps if not isinstance(s, Restart) for m in s.must), a.id
+
+
+def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:
+    fine = Result("a", [Moment("hi", reply="Hi!")])
+    odd = Result("b", [Moment("hi", failure="error")])
+    limit = Result("c", [Moment("hi", failure="rate_limit")])
+    assert why_stop([]) is None
+    assert why_stop([odd]) is None
+    assert why_stop([odd, fine, odd]) is None
+    assert why_stop([fine, odd, odd]) == "two asks in a row broke off"
+    assert why_stop([fine, limit]) == "the model stopped answering (rate_limit)"
