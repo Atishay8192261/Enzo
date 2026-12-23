@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { act } from "react";
 import {
   COMMAND_LIST,
@@ -125,6 +125,22 @@ describe("the slash-command list (#34)", () => {
     await press(s, "ESCAPE");
     await gone(s, "/connections");
     expect(s.captureCharFrame()).toContain("❯ /"); // what was typed stays
+  });
+
+  it("/open with something that is not a chat says so, not a raw HTTP error", async () => {
+    const conversation = async (id: string) => {
+      if (id !== "999") return CONVERSATION;
+      throw new GatewayError(
+        "/conversations/999 failed: HTTP 422: path.conversation_id: Input should be a valid UUID",
+        422,
+      );
+    };
+    await using s = await screen(fakeClient({ conversation }));
+    await enter(s, "hello"); // a chat with a message: the opening screen shows no notices
+    await until(s, "you");
+    await enter(s, "/open 999");
+    const frame = await until(s, "That chat isn't there: it may have been deleted.");
+    expect(frame).not.toContain("HTTP 422");
   });
 
   it("/logout and /check only offer accounts that are connected", async () => {
