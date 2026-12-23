@@ -76,7 +76,17 @@ import { ChatMenu } from "./ChatMenu.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { type ControlClient, TakeControl } from "./Control.tsx";
-import { loadDraft, prune, type SavedDraft, saveDraft } from "./draftStore.ts";
+import {
+  clearUnsent,
+  forgetAll,
+  keepUnsent,
+  loadDraft,
+  peekUnsent,
+  prune,
+  received,
+  type SavedDraft,
+  saveDraft,
+} from "./draftStore.ts";
 import { Feedback } from "./Feedback.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { FirstRun, SignedOut } from "./FirstRun.tsx";
@@ -216,6 +226,25 @@ function toSaved(d: Draft): SavedDraft {
   };
 }
 
+/** Drafts as one, in order, each one's words after the last's (as editing waiting messages). */
+function joined(parts: Draft[]): Draft | null {
+  if (parts.length === 0) return null;
+  let text = "";
+  const chosen: FileReference[] = [];
+  for (const part of parts) {
+    if (!part.text) continue;
+    if (text) text += "\n\n";
+    chosen.push(...part.chosen.map((picked) => ({ ...picked, at: picked.at + text.length })));
+    text += part.text;
+  }
+  return {
+    text,
+    chosen,
+    attached: parts.flatMap((p) => p.attached),
+    docs: parts.flatMap((p) => p.docs),
+  };
+}
+
 function fromSaved(d: SavedDraft, key: () => number): Draft {
   return {
     text: d.text,
@@ -335,7 +364,8 @@ export function App({
     if (h?.chat) browserMemory.set(h.chat);
     return h;
   });
-  const chat = useChat(client, browserMemory, "web");
+  // A message Send handed on is kept until Enzo's reply to it starts (case A7).
+  const chat = useChat(client, browserMemory, "web", { received });
   const {
     state,
     decide,
@@ -354,9 +384,13 @@ export function App({
   // of the chat it started in (it holds the setters of the moment it started).
   // Words handed over before the first chat opened belong to it (see `opened` below).
   const nextKey = useRef(0);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
-    handoff?.text ? { "": { ...BLANK, text: handoff.text } } : {},
-  );
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => {
+    // Sent from a new chat that never got an id (Enzo was away): back into the first chat's box.
+    const key = () => nextKey.current++;
+    const handed = handoff?.text ? [{ ...BLANK, text: handoff.text }] : [];
+    const back = joined([...peekUnsent("").map((d) => fromSaved(d, key)), ...handed]);
+    return back ? { "": back } : {};
+  });
   const here = state.conversationId ?? "";
   // What the last export did (EZ-03): saved where, or why not; shown only in its own chat.
   const [exported, setExported] = useState<{ chat: string; ok: boolean; text: string } | null>(
@@ -423,11 +457,16 @@ export function App({
   const [restored, setRestored] = useState<ReadonlySet<string>>(() => new Set());
   if (here && !restored.has(here)) {
     setRestored((done) => new Set(done).add(here));
-    const saved = drafts[here] ? null : loadDraft(here);
-    if (saved) {
-      const back = fromSaved(saved, () => nextKey.current++);
-      setDrafts((all) => (all[here] ? all : { ...all, [here]: back }));
-    }
+    const key = () => nextKey.current++;
+    // What Send handed on that Enzo never took comes first, as it was written first.
+    const unsent = peekUnsent(here).map((d) => fromSaved(d, key));
+    const kept = drafts[here] ? null : loadDraft(here);
+    if (unsent.length > 0 || kept)
+      setDrafts((all) => {
+        const now = all[here] ?? (kept && fromSaved(kept, key));
+        const back = joined([...unsent, ...(now ? [now] : [])]);
+        return back ? { ...all, [here]: back } : all;
+      });
   }
   // Kept as it changes, every chat's (an upload can finish into a chat left meanwhile). A
   // temporary chat's never is: it must not outlive the chat. Sending empties the draft, which
@@ -443,6 +482,12 @@ export function App({
       saveDraft(chat, temporaryChats.current.has(chat) ? null : toSaved(draft));
     }
   }, [drafts]);
+  // Unsent messages read back into a box are now part of its draft (kept above): forget them as
+  // unsent, once the draft that holds them is saved. "" (no id yet) moves to the first chat.
+  useEffect(() => {
+    for (const chat of restored) if (chat && kept.current[chat]) clearUnsent(chat);
+    if (here && kept.current[here]) clearUnsent("");
+  }, [restored, here]);
   // A restored picture has no preview yet: read the kept copy back from the gateway.
   const previewing = useRef(new Set<number>());
   useEffect(() => {
@@ -844,20 +889,32 @@ export function App({
     const quote = replyTo?.chat === here ? replyTo.text : null;
     const lead = quote ? withQuote(quote, "") : "";
     setReplyTo(null);
-    sendOrQueue({
+    const message = {
       text: lead + value,
       chosen: chosen.map((reference) => ({
         ...reference,
         at: reference.at - leading + lead.length,
       })),
-      documents: files,
-      images,
-    });
+    };
+    // Kept in this browser until Enzo's reply to it starts: Enzo may be down or restarting, and
+    // a reload then puts the words back in the box (case A7). Never for a temporary chat.
+    if (!state.temporary)
+      keepUnsent(here, {
+        ...message,
+        images: images.map(({ image }) => image),
+        docs: docs.flatMap((d) => (d.file ? [{ name: d.name, file: d.file }] : [])),
+      });
+    sendOrQueue({ ...message, documents: files, images });
   };
 
   const editWaiting = () => {
     const back = unqueue();
     if (!back) return;
+    // Back in the box, they are its draft now, no longer messages waiting for Enzo.
+    received(
+      here,
+      back.map((part) => part.text),
+    );
     const images = back.flatMap((part) =>
       part.images.map(({ image }) => ({
         key: nextKey.current++,
@@ -1079,7 +1136,7 @@ export function App({
 
   // The gateway wants a token (ADR 0097): this browser has no sign-in cookie yet. `enzo web` gives it.
   if (state.status === "offline" && state.error?.includes("HTTP 401")) {
-    return <SignedOut />;
+    return <SignedOut onShown={forgetAll} />;
   }
 
   const lastUser = state.items.findLastIndex((x) => x.role === "user");
@@ -1209,7 +1266,14 @@ export function App({
     ({
       Accounts: [
         <Accounts key="a" client={client} onChange={() => void refreshBrains()} />,
-        <SignedIn key="b" client={client} onSignedOut={() => window.location.reload()} />,
+        <SignedIn
+          key="b"
+          client={client}
+          onSignedOut={() => {
+            forgetAll(); // a signed-out browser keeps no one's words
+            window.location.reload();
+          }}
+        />,
       ],
       Connections: [
         <Connectors key="c" client={client} onOpenAccounts={() => setSection("Accounts")} />,

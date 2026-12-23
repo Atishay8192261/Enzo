@@ -85,7 +85,9 @@ function FirstSky({ step }: { step: number }) {
 }
 
 /** Shown to a browser with no sign-in yet: the same night sky, and the one command to run. */
-export function SignedOut() {
+export function SignedOut({ onShown }: { onShown?: () => void } = {}) {
+  // A browser that is not signed in keeps no one's unsent words (case A7).
+  useEffect(() => onShown?.(), [onShown]);
   return (
     <div className="first-run signed-out" data-step={0}>
       <FirstSky step={0} />

@@ -161,12 +161,17 @@ async function load(
 async function pump(
   start: () => AsyncIterable<AgentEvent>,
   dispatch: Dispatch<ChatAction>,
-  { sending, chat = null }: { sending: boolean; chat?: string | null },
+  {
+    sending,
+    chat = null,
+    onHeard,
+  }: { sending: boolean; chat?: string | null; onHeard?: () => void },
 ): Promise<void> {
   let heard = false;
   let finished = false;
   try {
     for await (const event of start()) {
+      if (!heard) onHeard?.();
       heard = true;
       if (event.type === "done" || event.type === "error") finished = true;
       dispatch({ type: "event", event, at: Date.now(), chat });
@@ -208,6 +213,12 @@ export interface ChatOptions {
    * pile up (#57). New chats started later are made the same way.
    */
   start?: Start;
+  /**
+   * Called when Enzo has messages a send handed on: its reply to them started. `texts` are the
+   * messages as the app passed them (one per waiting draft). An app that keeps sent words until
+   * Enzo has them (the web app's drafts, case A7) forgets them here.
+   */
+  received?: (chat: string, texts: readonly string[]) => void;
 }
 
 export const HEALTH_EVERY_MS = 3000;
@@ -279,9 +290,11 @@ export function useChat(
   client: ChatClient,
   memory: ConversationMemory,
   device: string,
-  { healthEveryMs = HEALTH_EVERY_MS, start = "last" }: ChatOptions = {},
+  { healthEveryMs = HEALTH_EVERY_MS, start = "last", received }: ChatOptions = {},
 ) {
   const [state, dispatch] = useReducer(reduce, initialState);
+  const heard = useRef(received);
+  heard.current = received;
   // The first open succeeded (a fresh chat has no id yet and is still open).
   const connected = state.status !== "connecting" && state.status !== "offline";
 
@@ -327,7 +340,7 @@ export function useChat(
 
   /** Send a message; `images`: ids of images kept with `uploadImage`, in order. */
   const send = useCallback(
-    async (text: string, images: string[] = []) => {
+    async (text: string, images: string[] = [], texts: readonly string[] = [text]) => {
       if (!connected || (!text.trim() && images.length === 0)) return;
       dispatch({ type: "user_sent", text, at: Date.now(), images });
       let id = state.conversationId;
@@ -350,7 +363,12 @@ export function useChat(
       const chat = id;
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const context = { timezone, device, ...(images.length ? { images } : {}) };
-      await pump(() => client.send(chat, text, context), dispatch, { sending: true, chat });
+      const onHeard = () => heard.current?.(chat, texts);
+      await pump(() => client.send(chat, text, context), dispatch, {
+        sending: true,
+        chat,
+        onHeard,
+      });
     },
     [client, memory, connected, state.conversationId, state.brain, state.temporary, device],
   );
@@ -366,6 +384,7 @@ export function useChat(
       send(
         queuedText(drafts),
         drafts.flatMap(({ images }) => images.map(({ image }) => image.id)),
+        drafts.map((d) => d.text),
       ),
     [send],
   );

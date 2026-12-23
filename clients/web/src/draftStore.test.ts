@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draftChats, loadDraft, prune, saveDraft } from "./draftStore.ts";
+import {
+  clearUnsent,
+  draftChats,
+  forgetAll,
+  keepUnsent,
+  loadDraft,
+  peekUnsent,
+  prune,
+  received,
+  saveDraft,
+} from "./draftStore.ts";
 
 afterEach(() => localStorage.clear());
 
@@ -73,5 +83,25 @@ describe("drafts kept in the browser (case A7)", () => {
     });
     expect(() => saveDraft("c1", { text: "hi", chosen: [], images: [], docs: [] })).not.toThrow();
     set.mockRestore();
+  });
+
+  it("keeps a sent message until Enzo has it, also for a chat with no id yet", () => {
+    const m = (text: string) => ({ text, chosen: [], images: [], docs: [] });
+    keepUnsent("c1", m("one"));
+    keepUnsent("c1", m("two"));
+    keepUnsent("", m("first words"));
+    expect(peekUnsent("c1").map((x) => x.text)).toEqual(["one", "two"]);
+    received("c1", ["two"]);
+    expect(peekUnsent("c1").map((x) => x.text)).toEqual(["one"]);
+    // The new chat got its id with that message: it is found under no id too.
+    received("c9", ["first words"]);
+    expect(peekUnsent("")).toEqual([]);
+    clearUnsent("c1");
+    expect(localStorage.getItem("enzo.unsent.c1")).toBeNull();
+    keepUnsent("c2", m("x"));
+    saveDraft("c3", m("y"));
+    keepUnsent("", m("z"));
+    forgetAll();
+    expect(localStorage.length).toBe(0);
   });
 });
