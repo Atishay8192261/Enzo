@@ -37,6 +37,10 @@ Three ways text Enzo reads could act for its writer without a card:
    After outside content, an address that is not already in the chat (the user's words or a result, a shortened
    result read whole from its stored copy) asks first: "Enzo wrote this address itself after reading outside
    content". An address from a search result or a page's links opens as before.
+   One form of a result's address counts as that address (2026-12-22): `https` for its `http`, and single slashes
+   for doubled ones. Models tidy a search result's `http://peps.python.org//pep-0602` that way, and in both live
+   research runs a step then stopped on a card nobody had reason to expect (`research.cited` timed out). Only that
+   one fully tidied form passes; a mix still asks, so an address carries at most one bit.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted

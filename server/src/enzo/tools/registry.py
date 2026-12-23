@@ -353,6 +353,12 @@ class Retainer(Protocol):
         ...
 
 
+def _tidied(text: str) -> str:
+    """``text`` with its addresses in the one form ``new_address`` takes for the same page: all
+    ``https``, no doubled slash. Only that form: any mix would let an address carry bits out."""
+    return re.sub(r"(?<![:/])/{2,}", "/", text).replace("http://", "https://")
+
+
 class ToolRegistry:
     def __init__(
         self,
@@ -464,11 +470,12 @@ class ToolRegistry:
     def new_address(self, address: str, messages: Sequence[Message]) -> bool:
         """``address`` is not written in the chat: not in the user's words nor in a result (a
         search's, a page's links; a shortened result counts whole). Enzo made it up (ADR
-        0104)."""
+        0104). One written with ``http`` or doubled slashes counts tidied too: models open
+        ``https://a.example/b`` for a result's ``http://a.example//b``."""
         whole = address.split("#", 1)[0]
         bare = whole.rstrip("/")
         for text in self._written(messages):
-            if whole in text or (len(bare) > 8 and bare in text):
+            if whole in text or (len(bare) > 8 and (bare in text or bare in _tidied(text))):
                 return False
         return True
 
