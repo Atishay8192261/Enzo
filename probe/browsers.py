@@ -22,7 +22,7 @@ async def launch(pw, profile):
 async def main():
     root = pathlib.Path(tempfile.mkdtemp())
     async with async_playwright() as pw:
-        for i in range(5):
+        for i in range(3):
             a = time.perf_counter(); c = await launch(pw, root / "warm"); d = time.perf_counter(); await c.close()
             print(f"start {i}: {(d-a)*1000:.0f} ms, close {(time.perf_counter()-d)*1000:.0f} ms", flush=True)
         size = sum(f.stat().st_size for f in (root / "warm").rglob("*") if f.is_file()); a = time.perf_counter(); shutil.copytree(root / "warm", root / "copy", ignore_dangling_symlinks=True); print("profile", size // 2**20, "MB, copy ms", round((time.perf_counter() - a) * 1000))

@@ -2,6 +2,7 @@ name: Sandbox probe
 on:
   push:
     branches: [probe/sandbox]
+concurrency: { group: probe, cancel-in-progress: true }
 permissions:
   contents: read
 jobs:
@@ -10,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-24.04]
+        what: [commands, browsers]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -20,7 +22,5 @@ jobs:
         with:
           working-directory: server
       - run: cd server && uv sync --locked
-      - run: cd server && uv run python ../probe/commands.py
-        if: always()
-      - run: cd server && uv run python ../probe/browsers.py
-        if: always()
+      - run: cd server && uv run python ../probe/${{ matrix.what }}.py
+        timeout-minutes: 3
