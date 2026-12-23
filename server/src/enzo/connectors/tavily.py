@@ -76,6 +76,9 @@ class TavilySignIn:
     def attempt(self, login_id: str) -> Attempt | None:
         return self._sign_ins.attempt(login_id)
 
+    async def cancel(self, login_id: str) -> Attempt | None:
+        return await self._sign_ins.cancel(login_id)
+
     async def finish(self, params: dict[str, str]) -> Attempt | None:
         """The browser came back. The account is saved by the attempt itself (``_save``), whether
         or not the app or the browser still waits."""

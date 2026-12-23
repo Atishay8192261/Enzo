@@ -221,6 +221,9 @@ function client(overrides: Partial<Client> = {}): Client {
     startGitHubSignIn: none,
     gitHubSignIn: none,
     cancelGitHubSignIn: none,
+    cancelChatGPTSignIn: none,
+    cancelGoogleSignIn: none,
+    cancelTavilySignIn: none,
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => [],
     createConversation: async () => conversation,
@@ -1424,6 +1427,34 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     };
     expect(await about(now)).toBe(true);
     expect(await about({ ...now, latest: null })).toBe(false); // offline, or checks turned off
+  });
+
+  it("a chat brought back is in the list again without a reload", async () => {
+    const trip = {
+      id: "t1",
+      title: "Zebra trip",
+      brain: "fast",
+      created_at: "2026-12-20T10:00:00Z",
+      last_active: "2026-12-20T10:00:00Z",
+      messages: 2,
+      pinned: false,
+    };
+    let back = false;
+    const conversations = vi.fn(async () => (back ? [trip] : []));
+    const c = client({
+      conversations,
+      trashedConversations: vi.fn(async () =>
+        back ? [] : [{ ...trip, trashed_at: "2026-12-21T10:00:00Z" }],
+      ),
+      restoreConversation: vi.fn(async () => {
+        back = true;
+      }),
+    });
+    const panel = await openSettings(c, "Deleted chats");
+    const before = conversations.mock.calls.length;
+    fireEvent.click(await within(panel).findByRole("button", { name: /^Restore/ }));
+    await within(panel).findByText(/it's in your chats again/);
+    await waitFor(() => expect(conversations.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("Connections holds Connectors and Logins on one page", async () => {

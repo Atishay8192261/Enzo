@@ -12,7 +12,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-TARGETS = ("darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64")
+TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64")
 folder = Path(sys.argv[1])
 out = Path("server/src/enzo/_release.json")
 meta = json.loads(out.read_text(encoding="utf-8"))

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, params
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
-from enzo.accounts.chatgpt import CALLBACK_PATH, USAGE_URL, ChatGPTSignIn
+from enzo.accounts.chatgpt import CALLBACK_PATH, USAGE_URL, Attempt, ChatGPTSignIn
 from enzo.gateway.connections import AccountsDep
 
 #: The browser comes back here (only the port may vary in OpenAI's loopback rule).
@@ -54,6 +54,14 @@ def sign_in_of(accounts: AccountsDep) -> ChatGPTSignIn:
 SignInDep = Annotated[ChatGPTSignIn, Depends(sign_in_of)]
 
 
+def _out(attempt: Attempt) -> AttemptOut:
+    return AttemptOut(
+        status=attempt.status,
+        message=attempt.message,
+        first_time=attempt.status == "connected" and attempt.registration is None,
+    )
+
+
 def chatgpt_routes(auth: params.Depends, port: int) -> APIRouter:
     router = APIRouter()
     base = f"http://{LOOPBACK}:{port}"
@@ -68,11 +76,14 @@ def chatgpt_routes(auth: params.Depends, port: int) -> APIRouter:
         attempt = sign_in.attempt(login_id)
         if attempt is None:
             raise HTTPException(404, "this sign-in expired: start again with /login chatgpt")
-        return AttemptOut(
-            status=attempt.status,
-            message=attempt.message,
-            first_time=attempt.status == "connected" and attempt.registration is None,
-        )
+        return _out(attempt)
+
+    @router.delete("/connections/openai/chatgpt/{login_id}", dependencies=[auth])
+    def cancel(login_id: str, sign_in: SignInDep) -> AttemptOut:
+        attempt = sign_in.cancel(login_id)
+        if attempt is None:
+            raise HTTPException(404, "this sign-in expired: start again with /login chatgpt")
+        return _out(attempt)
 
     @router.get("/auth/chatgpt/{login_id}", include_in_schema=False, response_model=None)
     def go(login_id: str, sign_in: SignInDep) -> RedirectResponse | HTMLResponse:
