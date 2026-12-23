@@ -22,6 +22,7 @@
   inset: 0;
   opacity: 0;
   transition: opacity 1.6s var(--ease);
+  will-change: opacity;
 }
 .fr-sky-layer.night {
   opacity: 1;
@@ -59,17 +60,30 @@
 .fr-stars {
   position: absolute;
   inset: 0;
-  background-image:
-    radial-gradient(1px 1px at 20% 15%, #fff, transparent),
-    radial-gradient(1px 1px at 70% 8%, #fff, transparent),
-    radial-gradient(1.5px 1.5px at 45% 28%, #fff, transparent),
-    radial-gradient(1px 1px at 85% 32%, #fffa, transparent),
-    radial-gradient(1px 1px at 10% 40%, #fff8, transparent),
-    radial-gradient(1px 1px at 60% 44%, #fff9, transparent),
-    radial-gradient(1.5px 1.5px at 32% 6%, #fffc, transparent),
-    radial-gradient(1px 1px at 92% 18%, #fff9, transparent);
-  animation: fr-twinkle 4s ease-in-out infinite alternate;
   transition: opacity 1.4s var(--ease);
+  will-change: opacity;
+}
+/* The twinkle is opacity on its own layer, which the GPU blends without repainting the stars;
+ * the step's fade sits on the parent, so the two never fight. */
+.fr-stars::before {
+  content: "";
+  position: absolute;
+  /* The stars sit in the top half: a smaller layer is cheaper to blend on every frame. */
+  inset: 0 0 50% 0;
+  background-image:
+    radial-gradient(1px 1px at 20% 30%, #fff, transparent),
+    radial-gradient(1px 1px at 70% 16%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 45% 56%, #fff, transparent),
+    radial-gradient(1px 1px at 85% 64%, #fffa, transparent),
+    radial-gradient(1px 1px at 10% 80%, #fff8, transparent),
+    radial-gradient(1px 1px at 60% 88%, #fff9, transparent),
+    radial-gradient(1.5px 1.5px at 32% 12%, #fffc, transparent),
+    radial-gradient(1px 1px at 92% 36%, #fff9, transparent);
+  animation: fr-twinkle 4s ease-in-out infinite alternate;
+  will-change: opacity;
+}
+.first-run:not([data-step="0"]):not([data-step="1"]) .fr-stars::before {
+  animation: none;
 }
 .first-run[data-step="1"] .fr-stars {
   opacity: 0.35;
@@ -88,6 +102,7 @@
   filter: blur(60px);
   opacity: 0.55;
   transform: translateY(var(--fr-rise, 0));
+  will-change: transform, opacity;
   transition:
     transform 1.8s var(--ease),
     opacity 1.8s var(--ease);
@@ -337,8 +352,9 @@
   padding: 12px 14px;
   border: 1px solid #ffffff80;
   border-radius: 18px;
-  background: #ffffffc0;
-  backdrop-filter: blur(10px);
+  /* Solid enough to read without a backdrop blur, which re-blurs the sky on every frame the
+   * row moves. */
+  background: #ffffffd0;
   color: #1d1d1f;
   font: inherit;
   text-align: left;
@@ -476,7 +492,7 @@
 }
 @keyframes fr-twinkle {
   to {
-    filter: brightness(0.6);
+    opacity: 0.6;
   }
 }
 @keyframes fr-breathe {
