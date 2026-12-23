@@ -376,6 +376,29 @@ async def test_the_browser_closes_with_the_turn_unless_it_waits_for_a_yes(
     assert not browsers.active(conversation)
 
 
+async def test_a_page_asking_for_a_password_stays_open_for_the_user_after_the_turn(
+    tmp_path: Path, real_browser: None, shop: Running
+) -> None:
+    """A run where the reply told the user to sign in in the browser, with no card: the page
+    must still be there for them to take control, and close later on its own."""
+    b = Browsers(tmp_path / "p", headless=True, sandbox=False, idle_close_s=0.5)
+    try:
+        conversation = chat()
+        session = await b.start(conversation, "read", [shop.url], f"{shop.url}/login")
+        assert await session.asks_for_a_secret()
+        await b.turn_ended(conversation, "final_answer")
+        assert b.active(conversation)  # Take control still has a page to act on
+        await asyncio.sleep(2)
+        assert not b.active(conversation)  # and it does not stay open for ever
+        # A page with nothing only the user types closes with the turn, as before.
+        session = await b.start(conversation, "read", [shop.url], f"{shop.url}/")
+        assert not await session.asks_for_a_secret()
+        await b.turn_ended(conversation, "final_answer")
+        assert not b.active(conversation)
+    finally:
+        await b.close_all()
+
+
 async def test_a_task_left_waiting_closes_after_a_while(
     tmp_path: Path, real_browser: None, shop: Running
 ) -> None:
