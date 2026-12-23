@@ -1,0 +1,40 @@
+name: Measure a fresh install (temporary branch)
+on:
+  push:
+    branches: [tmp/measure-install-size]
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install 0.4.1 as a new user would, with nothing there before
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" && export HOME="$RUNNER_TEMP/home"
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin UV_PYTHON_PREFERENCE=only-managed
+          sw_vers 2>/dev/null || true; uname -m
+          curl -fsSL https://github.com/Atishay8192261/Enzo/releases/download/v0.4.1/install.sh -o i.sh
+          time sh i.sh
+          du -sk "$HOME/.cache/uv" "$HOME/.local/share/uv/python" "$HOME/.local/share/uv/tools" "$HOME/.local/bin" "$HOME"
+          find "$HOME/.local/share/uv/tools" -type f | wc -l
+          time "$HOME/.local/bin/enzo" --version
+          time "$HOME/.local/bin/enzo" --version
+          time "$HOME/.local/bin/enzo" doctor || true
+      - name: Footprint
+        if: always()
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          P="$HOME/.local/share/uv/tools/enzo-agent/bin/python"
+          S=$(echo "$HOME"/.local/share/uv/tools/enzo-agent/lib/python3.13/site-packages)
+          "$P" -I .github/measure/sizes.py "$S" 40
+          "$P" -I scripts/footprint.py --out out
+          cat out/*.md
