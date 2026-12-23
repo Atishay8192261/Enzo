@@ -19,6 +19,7 @@ from PIL import Image
 
 from enzo.agent.loop import AgentEvent, ApprovalNeeded, ToolStarted, TurnOutcome
 from enzo.brain import Message
+from enzo.browser.control import ControlError
 from enzo.browser.session import Browsers, BrowserToolError, prepare_profile
 from enzo.browser.tools import ASKS_AGAIN, browser_tools
 from enzo.context import BrowserInUse, brain_var, conversation_var, notice_var
@@ -395,6 +396,67 @@ async def test_a_page_asking_for_a_password_stays_open_for_the_user_after_the_tu
         assert not b.active(conversation)
     finally:
         await b.close_all()
+
+
+async def kept_sign_in(b: Browsers, shop: Running) -> uuid.UUID:
+    """A chat whose turn ended on the shop's sign-in page, kept for the user."""
+    first = uuid.uuid4()
+    await b.start(first, "read", [shop.url], f"{shop.url}/login")
+    await b.turn_ended(first, "final_answer")
+    assert b.active(first)
+    return first
+
+
+async def test_a_kept_page_nobody_took_control_of_gives_way_to_another_chat(
+    browsers: Browsers, shop: Running
+) -> None:
+    """Security review: a page must not hold the one browser for every chat just by showing a
+    password field. Taking control afterwards says what became of the page."""
+    first = await kept_sign_in(browsers, shop)
+    second = uuid.uuid4()
+    await browsers.start(second, "read", [shop.url], f"{shop.url}/")
+    assert browsers.active(second)
+    assert not browsers.active(first)
+    with pytest.raises(ControlError, match="another chat needed the browser before you took"):
+        browsers.take_control(first)
+
+
+async def test_a_kept_page_the_user_controls_stays_and_the_other_chat_waits(
+    browsers: Browsers, shop: Running
+) -> None:
+    first = await kept_sign_in(browsers, shop)
+    browsers.take_control(first)
+    with pytest.raises(BrowserToolError, match="busy with a task in another chat"):
+        await browsers.start(uuid.uuid4(), "read", [shop.url], f"{shop.url}/")
+    assert browsers.active(first)
+    assert browsers.get(first).controller() is not None
+
+
+async def test_take_control_and_another_chat_at_once_never_leave_a_dead_page(
+    browsers: Browsers, shop: Running
+) -> None:
+    """Whichever comes first wins, and the other is told plainly: never both, never neither."""
+    first = await kept_sign_in(browsers, shop)
+    second = uuid.uuid4()
+
+    async def take() -> str:
+        try:
+            browsers.take_control(first)
+        except ControlError as exc:
+            return str(exc)
+        return "took control"
+
+    started, took = await asyncio.gather(
+        browsers.start(second, "read", [shop.url], f"{shop.url}/"), take(), return_exceptions=True
+    )
+    if isinstance(started, BrowserToolError):  # Take control came first: the page is theirs
+        assert took == "took control"
+        assert browsers.active(first)
+        assert not browsers.active(second)
+    else:  # the other chat came first: Take control says why the page is gone
+        assert browsers.active(second)
+        assert not browsers.active(first)
+        assert "another chat needed the browser" in str(took)
 
 
 async def test_a_task_left_waiting_closes_after_a_while(
