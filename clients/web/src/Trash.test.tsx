@@ -121,3 +121,22 @@ describe("Deleted chats (ADR 0018)", () => {
     );
   });
 });
+
+describe("a deleted chat's unsent draft (case A7)", () => {
+  it("goes with Delete forever and with Empty trash", async () => {
+    const kept = JSON.stringify({ text: "words", chosen: [], images: [], docs: [] });
+    for (const id of ["c1", "c2", "c3"]) localStorage.setItem(`enzo.draft.${id}`, kept);
+    const client = fake([chat("c1", "Plan my week"), chat("c2", "Gift ideas")]);
+    render(<DeletedChats client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Plan my week forever" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    await screen.findByText("Deleted “Plan my week” forever.");
+    expect(localStorage.getItem("enzo.draft.c1")).toBeNull();
+    expect(localStorage.getItem("enzo.draft.c2")).toBe(kept);
+    fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete all forever" }));
+    await waitFor(() => expect(localStorage.getItem("enzo.draft.c2")).toBeNull());
+    expect(localStorage.getItem("enzo.draft.c3")).toBe(kept); // not in the trash: kept
+    localStorage.clear();
+  });
+});
