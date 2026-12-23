@@ -470,10 +470,11 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     log = logging.getLogger("enzo.cli")
     began = time.perf_counter()
     url = os.environ.get("ENZO_DATABASE_URL")
+    watch: bundled_db.Watch | None = None
     if url is None:
         first = not bundled_db.set_up(data_dir())
         url = bundled_db.start(data_dir())
-        bundled_db.keep_running(data_dir())
+        watch = bundled_db.Watch(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
     try:
         if (said := backups.settle(url, _backup_folders())) is not None:
@@ -509,6 +510,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
 
     app.state.always_on = service  # updated from the user's computer, never from an app
     app.state.restart = restart_soon
+    app.state.database = watch  # what the apps say while it is down
     try:
         server.run()
     except KeyboardInterrupt:

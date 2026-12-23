@@ -114,5 +114,9 @@
 ## Update (2026-12-23): the gateway brings its database back
 
 Killed or out of memory, Postgres stayed down: every request answered 500 until the user restarted Enzo by hand (run on
-the real gateway). The gateway now looks every 2 s (`bundled_db.keep_running`) and starts it again on the same address, so
-the connection pool goes on. The watch ends before the exit hook that stops the server.
+the real gateway). Now `bundled_db.Watch` looks every 2 s and starts it again on the same address, so the connection pool
+goes on. Whether it runs is judged by pgserver's own check (a postgres process for this folder), so another program that
+got the dead server's number does not count. One that cannot start (a full disk) is tried after 4 s, 8 s … up to a minute;
+the log says so once, and the apps get a 503 in plain words instead of "internal error". The watch ends before the exit
+hook that stops the server. Nothing else in Enzo stops the server while a gateway uses it: backup, restore, remove and
+update work through connections, or after the gateway has stopped.
