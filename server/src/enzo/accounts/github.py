@@ -1,4 +1,8 @@
-"""Sign in with GitHub via OAuth App device flow (ADR 0073).
+"""Sign in with GitHub in the browser: device flow, no client secret (ADR 0073, ADR 0113).
+
+Two kinds of app at GitHub work here. Enzo's own is a **GitHub App** (:class:`GitHubApp`): it has
+no scopes; the user chooses which repositories it reaches, on its install page. A client ID set in
+``ENZO_GITHUB_CLIENT_ID`` is an **OAuth App**, asked for the ``repo`` scope:
 
 GitHub OAuth Apps (default since Dec 2026, required for new apps from Jan 5, 2027) issue
 expiring access tokens and rotating refresh tokens. Enzo uses the device flow with a public
@@ -38,7 +42,7 @@ from enzo.brain.errors import (
     ProviderTimeoutError,
     RateLimitError,
 )
-from enzo.connectors.github import github_login
+from enzo.connectors.github import app_installed, github_login
 
 log = logging.getLogger("enzo.accounts.github")
 
@@ -69,7 +73,25 @@ UNUSABLE_REFRESH = frozenset(
     }
 )
 
+CHOOSE_REPOSITORIES = (
+    "One step left: choose the repositories Enzo may use. In an organization, an owner may have "
+    "to approve it."
+)
 SIGN_IN_AGAIN = "GitHub ended Enzo's access to your account. Sign in again: /login github"
+
+
+@dataclass(frozen=True)
+class GitHubApp:
+    """Enzo's own GitHub App. Both values are public: they are on its page at GitHub."""
+
+    client_id: str
+    #: Its name in GitHub's addresses: github.com/apps/<slug>.
+    slug: str
+
+    @property
+    def install_url(self) -> str:
+        """Where the user chooses the repositories Enzo may use, now or later."""
+        return f"https://github.com/apps/{self.slug}/installations/new"
 
 
 class SignInError(Exception):
@@ -100,6 +122,8 @@ class Attempt:
     message: str | None = None
     finished_at: float | None = None
     consecutive_errors: int = 0
+    #: Signed in, but no repository chosen yet: the page where the user does it.
+    install_url: str | None = None
 
 
 class GitHubSignIn:
@@ -111,6 +135,7 @@ class GitHubSignIn:
         client_id: str,
         http: httpx2.AsyncClient,
         *,
+        app: GitHubApp | None = None,
         on_change: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -118,6 +143,7 @@ class GitHubSignIn:
         self._store = store
         self._client_id = client_id.strip()
         self._http = http
+        self._app = app
         self._on_change = on_change
         self._clock = clock
         self._now = now
@@ -136,7 +162,8 @@ class GitHubSignIn:
         try:
             response = await self._http.post(
                 DEVICE_CODE_URL,
-                data={"client_id": self._client_id, "scope": SCOPE},
+                # A GitHub App has no scopes: its permissions are set at GitHub.
+                data={"client_id": self._client_id, **({} if self._app else {"scope": SCOPE})},
                 headers={"Accept": "application/json"},
             )
         except httpx2.TimeoutException as exc:
@@ -342,6 +369,9 @@ class GitHubSignIn:
             msg = "Could not verify your GitHub account, so nothing was connected."
             raise SignInError(msg) from exc
 
+        install_url = None
+        if self._app and await app_installed(access_token, self._http) is False:
+            install_url = self._app.install_url
         scopes = _parse_scopes(body.get("scope"))
         async with (
             self._renewing,
@@ -367,6 +397,9 @@ class GitHubSignIn:
             )
             attempt.status = "connected"
             attempt.message = f"Signed in to GitHub as {login}."
+            if install_url is not None:
+                attempt.message += f" {CHOOSE_REPOSITORIES}"
+                attempt.install_url = install_url
             attempt.finished_at = self._clock()
             attempt.device_code = ""
             self._on_change()
@@ -431,6 +464,13 @@ class GitHubSignIn:
     def credential(self) -> GitHubCredential | None:
         credential = self._store.credential(PROVIDER)
         return credential if isinstance(credential, GitHubCredential) else None
+
+    def app(self) -> GitHubApp | None:
+        """Enzo's GitHub App, when the current sign-in was made with it."""
+        credential = self.credential()
+        if self._app is None or credential is None:
+            return None
+        return self._app if credential.client_id == self._app.client_id else None
 
     async def access_token(self, *, renew: bool = False) -> str:
         """A valid access token, renewed before expiry with serialized vault rotation."""
@@ -542,7 +582,15 @@ class GitHubSignIn:
         raise AuthError(msg, **ctx)
 
     async def check(self) -> str:
-        """Spec §8.2/§8.4 check: resolve a fresh token and verify GET /user."""
+        """Spec §8.2/§8.4 check, in a sentence: whose account, and whether Enzo reaches anything."""
+        login = await self._check_login()
+        connected = f"Connected to GitHub as {login}."
+        app = self.app()
+        if app is None or await app_installed(await self.access_token(), self._http) is not False:
+            return connected
+        return f"{connected} {CHOOSE_REPOSITORIES} {app.install_url}"
+
+    async def _check_login(self) -> str:
         before = self.credential()
         checked = await self._access_credential()
         try:

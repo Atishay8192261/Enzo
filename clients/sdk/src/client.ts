@@ -1400,6 +1400,8 @@ export interface ProviderConnection {
    * or one from the environment ("configured"). Null: none yet, the user sets one up (ADR 0112).
    */
   sign_in_app?: "enzo" | "yours" | "configured" | null;
+  /** GitHub, through Enzo's own app: where the user chooses the repositories Enzo may use. */
+  repositories_url?: string | null;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */
@@ -1447,6 +1449,8 @@ export interface GitHubSignInStart {
 export interface GitHubSignInStatus {
   status: "pending" | "connected" | "failed";
   message: string | null;
+  /** Connected, but no repository chosen yet: GitHub's page where the user picks them. */
+  install_url?: string | null;
 }
 
 /** What disconnecting did, as facts: each app words it for its own screen. */

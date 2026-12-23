@@ -384,9 +384,9 @@ async def test_connectors_swap_tools_when_the_account_changes(
     registry = ToolRegistry()
 
     async def tools_with_fake(
-        token: Callable[[], str | None], http: httpx2.AsyncClient
+        token: Callable[[], str | None], http: httpx2.AsyncClient, **more: Any
     ) -> list[Any]:
-        return await github_tools(token, http, connect=lambda: client_for(server))
+        return await github_tools(token, http, connect=lambda: client_for(server), **more)
 
     monkeypatch.setattr("enzo.gateway.app.github_tools", tools_with_fake)
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(FakeRest())) as http:
@@ -404,3 +404,72 @@ async def test_connectors_swap_tools_when_the_account_changes(
 
 async def check_key(_cfg: Any, _key: str) -> None:
     return None
+
+
+INSTALL = "https://github.com/apps/enzo-agent/installations/new"
+
+
+async def test_enzos_app_cannot_create_repositories_so_it_does_not_offer_to() -> None:
+    """It would need the right to administer every repository (ADR 0113). A token still may."""
+    server, _ = fake_github()
+
+    async def names(install_url: str | None) -> set[str]:
+        tools = await github_tools(
+            lambda: TOKEN,
+            httpx2.AsyncClient(),
+            connect=lambda: client_for(server),
+            install_url=install_url,
+        )
+        return {t.name for t in tools}
+
+    assert await names(None) - await names(INSTALL) == {"github_create_repository"}
+
+
+@pytest.mark.parametrize(
+    ("refusal", "says"),
+    [
+        ("403 Resource not accessible by integration []", "Enzo may not do this in octo/site"),
+        ("404 Not Found []", "Enzo was not given octo/site"),
+    ],
+)
+async def test_a_repository_enzo_was_not_given_says_where_to_add_it(
+    refusal: str, says: str
+) -> None:
+    server, state = fake_github()
+    state.forbidden = {"list_branches"}
+    state.refusal = refusal
+    tools = await github_tools(
+        lambda: TOKEN,
+        httpx2.AsyncClient(),
+        connect=lambda: client_for(server),
+        install_url=INSTALL,
+    )
+    branches = next(t for t in tools if t.name == "github_list_branches")
+    with pytest.raises(ConnectorError) as refused:
+        await branches.handler(branches.params.model_validate({"owner": "octo", "repo": "site"}))
+    text = str(refused.value)
+    assert says in text
+    assert INSTALL in text
+    assert "an owner may have to approve" in text
+
+
+@pytest.mark.parametrize(
+    ("token", "status", "body", "says"),
+    [
+        ("ghu_app", 404, "Not Found", "Enzo was not given this repository"),
+        ("ghu_app", 403, "Resource not accessible by integration", "was not given this repository"),
+        (TOKEN, 404, "Not Found", "GitHub answered HTTP 404"),
+        (TOKEN, 403, "nope", "GitHub rejected the token"),
+    ],
+)
+async def test_rest_refusals_of_the_app_are_not_called_a_bad_token(
+    token: str, status: int, body: str, says: str
+) -> None:
+    http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(status, json={"message": body}))
+    )
+    release = next(t for t in rest_tools(lambda: token, http) if "release" in t.name)
+    with pytest.raises(ConnectorError, match=says):
+        await release.handler(
+            release.params.model_validate({"owner": "octo", "repo": "site", "tag": "v1"})
+        )

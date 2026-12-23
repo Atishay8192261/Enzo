@@ -25,6 +25,8 @@ class State:
     comments: list[dict[str, object]] = field(default_factory=list)
     #: Calls ("tool" or "tool:method") a fine-grained token may not make: GitHub answers 403.
     forbidden: set[str] = field(default_factory=set)
+    #: What GitHub says to those calls instead: a GitHub App's refusal, or a 404.
+    refusal: str = "403 Resource not accessible by personal access token []"
     branches: list[dict[str, object]] = field(
         default_factory=lambda: [
             {"name": "main", "commit": {"sha": "a1b2c3d4"}, "protected": False}
@@ -56,7 +58,7 @@ def fake_github() -> tuple[MCPServer, State]:
         if name in state.forbidden:  # GitHub's server wraps go-github's error (read 2026-12-02)
             msg = (
                 f"failed to get {name}: GET https://api.github.com/repos/o/r/commits/a1b2c3d4: "
-                "403 Resource not accessible by personal access token []"
+                f"{state.refusal}"
             )
             raise ToolError(msg)
 
@@ -132,6 +134,11 @@ def fake_github() -> tuple[MCPServer, State]:
     def issue_read(owner: str, repo: str, issue_number: int) -> str:
         seen("issue_read")
         return json.dumps({"number": issue_number, "body": PLANTED})
+
+    @server.tool(annotations=ToolAnnotations(title="Create repository"))
+    def create_repository(name: str) -> str:
+        seen("create_repository")
+        return name
 
     @server.tool()  # GitHub's server has it; Enzo's allowlist must keep it out
     def delete_repository(owner: str, repo: str) -> str:

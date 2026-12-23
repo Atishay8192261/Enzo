@@ -18,7 +18,7 @@ from pydantic import SecretStr
 from enzo.accounts.chatgpt import PROVIDER as CHATGPT_PROVIDER
 from enzo.accounts.chatgpt import ChatGPTSignIn
 from enzo.accounts.github import PROVIDER as GITHUB_PROVIDER
-from enzo.accounts.github import GitHubSignIn
+from enzo.accounts.github import GitHubApp, GitHubSignIn
 from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
 from enzo.accounts.google import ClientSource, GoogleClient, GoogleSignIn, describe_access
 from enzo.accounts.revoke import Revocation
@@ -89,6 +89,8 @@ class ProviderStatus:
     #: ("yours") or one from the environment ("configured"). None when there is none yet and the
     #: user must set one up (ADR 0112).
     sign_in_app: ClientSource | None = None
+    #: Signed in with Enzo's GitHub App: where the user chooses its repositories (ADR 0113).
+    repositories_url: str | None = None
 
 
 #: A saved GitHub sign-in this Enzo cannot use (issue #233): it has no OAuth client ID.
@@ -167,8 +169,11 @@ class AccountsService:
         """Advertise the ``github`` sign-in method when ENZO_GITHUB_CLIENT_ID is configured."""
         self._github_configured = configured
 
-    def enable_github(self, client_id: str, http: httpx2.AsyncClient) -> GitHubSignIn | None:
-        """Turn on Sign in with GitHub device flow. None without a vault or client ID."""
+    def enable_github(
+        self, client_id: str, http: httpx2.AsyncClient, *, app: GitHubApp | None = None
+    ) -> GitHubSignIn | None:
+        """Turn on Sign in with GitHub device flow. None without a vault or client ID.
+        ``app``: Enzo's own GitHub App, when the client ID is its."""
         cleaned = client_id.strip()
         if not cleaned or GITHUB_PROVIDER not in self._accounts:
             return None
@@ -179,6 +184,7 @@ class AccountsService:
             self._store,
             cleaned,
             http,
+            app=app,
             on_change=lambda: self._changed(GITHUB_PROVIDER),
         )
         return self.github
@@ -227,6 +233,7 @@ class AccountsService:
     def status(self) -> list[ProviderStatus]:
         connections = self._store.connections() if self._store else {}
         out = []
+        github_app = self.github_app()
         for name, account in self._accounts.items():
             c = connections.get(name)
             from_env = c is None and self._env_key(account) is not None
@@ -247,6 +254,9 @@ class AccountsService:
                     label=c.label if c else None,
                     problem=self.problem(name),
                     sign_in_app=self._sign_in_app(name),
+                    repositories_url=(
+                        github_app.install_url if name == GITHUB_PROVIDER and github_app else None
+                    ),
                 )
             )
         return out
@@ -337,7 +347,7 @@ class AccountsService:
             if self.github is None:
                 raise CheckFailedError(GITHUB_NOT_CONFIGURED)
             try:
-                login = await self.github.check()
+                return await self.github.check()
             except AuthError as exc:
                 raise CheckFailedError(str(exc)) from exc
             except BrainError as exc:
@@ -346,7 +356,6 @@ class AccountsService:
                     "Nothing was checked."
                 )
                 raise CheckFailedError(msg) from exc
-            return f"Connected to GitHub as {login}."
         if "api_key" not in account.methods:
             msg = f"{provider} is not connected"
             raise NotConnectedError(msg)
@@ -400,6 +409,12 @@ class AccountsService:
         if provider == GITHUB_PROVIDER and (self.github is not None or self._github_configured):
             return ("github", "api_key")
         return self._account(provider).methods
+
+    def github_app(self) -> GitHubApp | None:
+        """Enzo's GitHub App, when it is what connects GitHub now."""
+        if self.github is None or not self._signed_in_with("github", GITHUB_PROVIDER):
+            return None
+        return self.github.app()
 
     async def github_token(self) -> str | None:
         """A valid GitHub token (renewing an OAuth sign-in if due), or None when disconnected."""

@@ -590,6 +590,49 @@ describe("accounts", () => {
     await until(s, "Already signed out: openai is not connected.");
   });
 
+  it("/login github with Enzo's app opens the page where the user chooses repositories", async () => {
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const opened: string[] = [];
+    const client = fakeClient({
+      connections: async () => [
+        ...CONNECTIONS,
+        {
+          provider: "github",
+          connected: false,
+          method: null,
+          connected_at: null,
+          methods: ["github", "api_key"],
+          models: [],
+          tools: ["github"],
+          purpose: null,
+          label: null,
+        },
+      ],
+      startGitHubSignIn: mock(async () => ({
+        login_id: "gh1",
+        verification_url: "https://github.com/login/device",
+        user_code: "ABCD-1234",
+        interval: 0.001,
+        expires_in: 900,
+      })),
+      gitHubSignIn: mock(async () => ({
+        status: "connected" as const,
+        message: "Signed in to GitHub as octocat. One step left.",
+        install_url: choose,
+      })),
+    });
+    await using s = await screen(client, {
+      width: 120,
+      openUrl: async (url) => {
+        opened.push(url);
+      },
+    });
+    await enter(s, "/login github");
+    const done = await until(s, "One step left.", 5000);
+    expect(lines(done).some((l) => l.includes(choose))).toBe(true);
+    expect(opened).toEqual(["https://github.com/login/device", choose]);
+  });
+
   it("/login github displays code and link beforehand, opens browser, retains link, and supports /login github token", async () => {
     const opened: string[] = [];
     let resolvePoll: (v: {

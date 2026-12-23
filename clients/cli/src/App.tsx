@@ -776,7 +776,7 @@ export function App({
       });
       if (!result.ok) return { text: result.text, error: true };
       accountsChanged();
-      return result.text;
+      return result.repositoriesUrl ? `${result.text}\n${result.repositoriesUrl}` : result.text;
     },
     signInWithChatGPT: async (newAccount) => {
       card.show("Opening your browser to sign in with ChatGPT…");

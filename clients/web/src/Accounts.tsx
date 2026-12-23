@@ -215,7 +215,14 @@ export function Accounts({
               },
             }),
         });
-        return cancelNotice ?? { text: result.text, error: !result.ok };
+        if (cancelNotice) return cancelNotice;
+        return {
+          text: result.text,
+          error: !result.ok,
+          ...(result.repositoriesUrl
+            ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
+            : {}),
+        };
       } finally {
         if (githubAbort.current === stop) githubAbort.current = null;
       }
@@ -395,6 +402,11 @@ export function Accounts({
                     }
                   />
                 </>
+              )}
+              {c.repositories_url && c.repositories_url !== notice?.link?.href && (
+                <a href={c.repositories_url} target="_blank" rel="noopener noreferrer">
+                  Choose repositories
+                </a>
               )}
               {c.sign_in_app === "enzo" && !needsGoogleClient && (
                 <button

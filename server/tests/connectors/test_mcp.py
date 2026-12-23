@@ -49,6 +49,7 @@ async def test_only_allowed_tools_with_the_right_gates() -> None:
         "github_list_branches",
         "github_list_pull_requests",
         "github_get_file_contents",
+        "github_create_repository",
     }  # delete_repository is not on the allowlist
     assert not tools["github_get_me"].requires_approval  # marked read-only by the server
     assert tools["github_merge_pull_request"].requires_approval  # unmarked: ask (safe default)
