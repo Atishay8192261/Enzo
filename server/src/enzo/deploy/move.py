@@ -139,14 +139,18 @@ def counts(url: str) -> Counts:
         try:
             async with engine.connect() as conn:
 
-                async def one(sql: str) -> int:
-                    return int((await conn.execute(text(sql))).scalar_one())
+                async def one(table: str, where: str = "") -> int:
+                    # Not started since an update, the database lacks tables newer Enzos added.
+                    found = await conn.scalar(text(f"SELECT to_regclass('public.{table}')"))
+                    if found is None:
+                        return 0
+                    return int(await conn.scalar(text(f"SELECT count(*) FROM {table} {where}")))  # noqa: S608 - fixed names
 
                 return Counts(
-                    chats=await one("SELECT count(*) FROM conversations"),
-                    memories=await one("SELECT count(*) FROM memories WHERE status = 'active'"),
-                    goals=await one("SELECT count(*) FROM goals"),
-                    scheduled=await one("SELECT count(*) FROM jobs WHERE status = 'active'"),
+                    chats=await one("conversations"),
+                    memories=await one("memories", "WHERE status = 'active'"),
+                    goals=await one("goals"),
+                    scheduled=await one("jobs", "WHERE status = 'active'"),
                 )
         finally:
             await engine.dispose()
