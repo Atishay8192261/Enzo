@@ -5,6 +5,7 @@ import {
   GITHUB_MANUAL,
   GOOGLE_PERMISSIONS_URL,
   GOOGLE_UNREVIEWED,
+  keyHelp,
   methodName,
   reasonOf,
   signInWithChatGPT,
@@ -437,6 +438,7 @@ export function Accounts({
                       })
                     }
                   />
+                  <GetAKey provider={c.provider} />
                 </>
               )}
               {c.repositories_url && c.repositories_url !== notice?.link?.href && (
@@ -554,6 +556,20 @@ export function signedOut(provider: string, out: Disconnected): Notice {
     error: true,
     link: signIn.link,
   };
+}
+
+/** Why this account takes a key, where that is so, and the page that makes one. */
+function GetAKey({ provider }: { provider: string }) {
+  const help = keyHelp(provider);
+  if (!help) return null;
+  return (
+    <small className="get-a-key">
+      {help.why && `${help.why} `}
+      <a href={help.page} target="_blank" rel="noopener noreferrer">
+        Get a key
+      </a>
+    </small>
+  );
 }
 
 function KeyForm({

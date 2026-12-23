@@ -160,6 +160,34 @@ describe("Accounts", () => {
     open.mockRestore();
   });
 
+  it.each([
+    [
+      "anthropic",
+      "Claude has no sign-in for other apps",
+      "https://platform.claude.com/settings/keys",
+    ],
+    ["xai", "xAI opens its sign-in only to chosen partners", "https://console.x.ai"],
+    [
+      "moonshot",
+      "Kimi has no public sign-in for other apps",
+      "https://platform.kimi.ai/console/api-keys",
+    ],
+    ["maps", "Google bills Maps to your own project", "docs/connectors/maps.md"],
+  ])("says why %s takes a key, and where to get one", async (provider, why, page) => {
+    render(<Accounts client={fake({}, [row(provider, false)])} />);
+    expect(await screen.findByText(new RegExp(why))).toBeTruthy();
+    const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Get a key" });
+    expect(link.href).toContain(page);
+    expect(link.target).toBe("_blank");
+  });
+
+  it("gives no reason for a key where signing in works, and nothing once connected", async () => {
+    render(<Accounts client={fake({}, [row("openai", false), row("xai", true)])} />);
+    const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Get a key" });
+    expect(link.href).toBe("https://platform.openai.com/api-keys");
+    expect(screen.queryByText(/so it takes a key/)).toBeNull();
+  });
+
   it("connects with a password field and clears it at once", async () => {
     const client = fake();
     render(<Accounts client={client} />);
