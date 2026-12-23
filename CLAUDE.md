@@ -359,6 +359,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
   Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
   Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
+- The line for commands (`boxes/line.py`, ADR 0118): `Tool.line` waits for a place before the tool's time limit starts; the step's
+  own words change with a `tool_label` event (`StepSays`). `boxes/limits.py` stops a command that takes too much memory or disk.
+  A tool that runs the user's commands needs `line=boxes.line.place`. One command of a turn runs at a time: a test that needs two sets `turn_var`.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
   keys); under a keeper (`enzo.boxes.keeper`, stdlib only) that stops all it started at the end, on timeout or stop, and when
   Enzo dies (its lifeline pipe closes). Its result starts with `made` (files new or changed

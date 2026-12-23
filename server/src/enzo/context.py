@@ -57,7 +57,15 @@ class ComputerInUse:
     app: str | None
 
 
-type Notice = BrowserInUse | ComputerInUse
+@dataclass(frozen=True, slots=True)
+class StepSays:
+    """A running step's line in the chat now reads ``label`` (it waits in line, ADR 0118)."""
+
+    call_id: str
+    label: str
+
+
+type Notice = BrowserInUse | ComputerInUse | StepSays
 
 #: Sends a live notice to the chat whose run this is, beside the turn's own events (the "Enzo is
 #: using your browser" sign). Set per run by the conversation service; None outside a run.

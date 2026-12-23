@@ -4,6 +4,8 @@ export type AgentEvent =
   | { type: "text"; text: string }
   /** `label` is the step in plain words ("Reading plan.md"); never show `tool` to people. */
   | { type: "tool_started"; id: string; tool: string; label: string }
+  /** A running step now reads `label`: it waits in line for its turn, or its turn came. */
+  | { type: "tool_label"; id: string; label: string }
   | {
       type: "tool_finished";
       id: string;
@@ -220,6 +222,7 @@ type Shape = Record<
 const SHAPES: Record<AgentEvent["type"], Shape> = {
   text: { text: "string" },
   tool_started: { id: "string", tool: "string", label: "string" },
+  tool_label: { id: "string", label: "string" },
   tool_finished: {
     id: "string",
     tool: "string",
