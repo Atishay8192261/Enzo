@@ -135,6 +135,15 @@ describe("the slash-command list (#34)", () => {
     expect(list.some((l) => l.includes("xai"))).toBe(false);
   });
 
+  it("/logout with nothing connected says so instead of an empty list", async () => {
+    const none = CONNECTIONS.map((c) => ({ ...c, connected: false }));
+    await using s = await screen(fakeClient({ connections: async () => none }));
+    await enter(s, "/logout");
+    const frame = await until(s, "No account is connected, so there is nothing to disconnect.");
+    expect(frame).not.toContain("Nothing matches");
+    expect(frame).not.toContain("Disconnect an account");
+  });
+
   it("a whole command typed out runs as typed: /model alone opens the model picker", async () => {
     const chooseBrain = mock(async (_id: string, _choice: string | null) => {});
     // An open chat (`enzo --continue`): the choice is saved on it right away.

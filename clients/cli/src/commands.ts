@@ -504,6 +504,10 @@ export const COMMANDS: Record<string, Command> = {
     optional: true,
     async run(ctx, provider) {
       if (!provider) {
+        // An empty picker only says "Nothing matches": say why instead.
+        if (!(await ctx.client.connections()).some((c) => c.connected)) {
+          return "No account is connected, so there is nothing to disconnect.";
+        }
         ctx.pick("logout");
         return null;
       }
