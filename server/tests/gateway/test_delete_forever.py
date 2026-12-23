@@ -7,6 +7,7 @@ the spending ledger, and images another chat still shows. Checked in the databas
 import asyncio
 import logging
 import os
+import shutil
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -18,14 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from enzo import backup, logs
 from enzo.agent.service import ConversationService
-from enzo.agent.temporary import (
-    DATABASE_ID,
-    FRESH,
-    SWEEP_QUIET,
-    TEMPORARY_DAYS,
-    TemporaryChats,
-    sweep_context,
-)
+from enzo.agent.temporary import FRESH, TEMPORARY_DAYS, TemporaryChats, remove_pending
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextPart
@@ -35,10 +29,11 @@ from enzo.store.schema import (
     BrainCallRow,
     ChunkRow,
     Conversation,
-    InstallationRow,
     MediaGenerationRow,
     MemoryRow,
     MessageRow,
+    PanelRow,
+    PendingRemovalRow,
 )
 from enzo.tools.stored import OutputStore
 from tests.gateway.test_api import client, new_conversation, service
@@ -185,6 +180,7 @@ async def test_delete_forever_takes_only_what_that_chat_held(store: Store, tmp_p
     assert images.get(made.id) is None
     assert not [n for n in os.listdir(tmp_path / "images") if n.startswith((only.id, made.id))]
     assert images.get(shared.id) is not None  # another chat still shows it
+    assert await _pending(store) == []  # everything listed with the delete is gone
 
 
 async def test_empty_trash_deletes_every_trashed_chat_and_nothing_else(
@@ -263,161 +259,160 @@ async def test_files_that_will_not_go_are_logged_and_the_reply_is_still_true(
     assert left[0].levelno == logging.WARNING
     assert getattr(left[0], "files", 0) == 1
     assert not [x for x in caplog.records if SECRET in str(x.__dict__)]
+    assert await _pending(store) == [("folder", str(chat), 1)]  # tried again at the next start
 
 
-async def test_the_next_start_removes_only_folders_whose_chat_is_gone(
-    store: Store, tmp_path: Path
-) -> None:
-    """Security review: the sweep never removes the folder of an open chat, one in the trash,
-    a temporary one, or one being made while it runs."""
-    now = datetime.now(UTC)
-    open_chat, trashed, temporary = (
-        await store.create_conversation(),
-        await store.create_conversation(),
-        await store.create_conversation(temporary=True),
-    )
-    await store.move_to_trash(trashed)
-    gone, recent_gone = uuid.uuid4(), uuid.uuid4()
-    old = (now - SWEEP_QUIET - timedelta(minutes=5)).timestamp()
-    for chat in (open_chat, trashed, temporary, gone, recent_gone):
-        folder = tmp_path / str(chat)
-        folder.mkdir()
-        (folder / "s_0000000000000000.txt").write_text("text")
-        if chat != recent_gone:
-            os.utime(folder / "s_0000000000000000.txt", (old, old))
-            os.utime(folder, (old, old))
-    (tmp_path / "not-a-chat").mkdir()  # never a candidate: not named as a chat
-    os.utime(tmp_path / "not-a-chat", (old, old))
-    elsewhere = tmp_path.parent / f"{tmp_path.name}-outside"
-    elsewhere.mkdir()
-    (elsewhere / "keep.txt").write_text("keep")
-    (tmp_path / str(uuid.uuid4())).symlink_to(elsewhere)  # a link is never followed
-
-    made: list[uuid.UUID] = []
-    real = store.existing_chats
-
-    async def while_a_chat_is_made(ids: list[uuid.UUID]) -> set[uuid.UUID]:
-        """A chat is made, with its first long text, between the listing and the question."""
-        new = await store.create_conversation()
-        (tmp_path / str(new)).mkdir()
-        made.append(new)
-        return await real(ids)
-
-    await _same_database(store, tmp_path)
-    store.existing_chats = while_a_chat_is_made  # type: ignore[method-assign]
-    try:
-        await TemporaryChats(store, tmp_path).recover(now)  # what a start does
-        swept = await sweep_context(store, tmp_path, now)
-    finally:
-        store.existing_chats = real  # type: ignore[method-assign]
-    assert not (tmp_path / str(gone)).exists()
-    for stays in (open_chat, trashed, temporary, recent_gone, *made):
-        assert (tmp_path / str(stays)).exists(), stays
-    assert (tmp_path / "not-a-chat").exists()
-    assert (elsewhere / "keep.txt").exists()
-    assert swept == 0  # the second pass finds nothing more
+async def _pending(store: Store) -> list[tuple[str, str, int]]:
+    async with store.engine.connect() as conn:
+        rows = await conn.execute(
+            select(
+                PendingRemovalRow.kind, PendingRemovalRow.target, PendingRemovalRow.attempts
+            ).order_by(PendingRemovalRow.id)
+        )
+        return [(kind, target, attempts) for kind, target, attempts in rows]
 
 
-async def _same_database(store: Store, stored: Path) -> None:
-    """The folder and the database say they belong together, as after a normal first start."""
-    (stored / DATABASE_ID).write_text(str(await store.database_id()))
-
-
-def _orphan(stored: Path, now: datetime) -> Path:
-    """A long-text folder whose chat is not in this database, unchanged for a while."""
-    folder = stored / str(uuid.uuid4())
-    folder.mkdir(parents=True)
+def _folder(stored: Path, chat: uuid.UUID) -> Path:
+    folder = stored / str(chat)
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "s_0000000000000000.txt").write_text("text")
-    old = (now - SWEEP_QUIET - timedelta(minutes=5)).timestamp()
-    os.utime(folder / "s_0000000000000000.txt", (old, old))
-    os.utime(folder, (old, old))
     return folder
 
 
-async def test_the_sweep_never_runs_against_another_database(store: Store, tmp_path: Path) -> None:
-    """Security review: Enzo started on another database (or a new, empty one) must not take
-    the folders of chats that live in the first one. The folder keeps the id of its database."""
-    now = datetime.now(UTC)
-    await store.create_conversation()  # this database has chats: not the empty case
-    other = uuid.uuid4()
-    (tmp_path / DATABASE_ID).write_text(str(other))
-    live_elsewhere = _orphan(tmp_path, now)
-    assert await sweep_context(store, tmp_path, now) == 0
-    assert live_elsewhere.exists()
-    assert (tmp_path / DATABASE_ID).read_text() == str(other)  # never rewritten to match
+async def _trashed_chat(store: Store, images: ImageStore, root: Path) -> tuple[uuid.UUID, str]:
+    """A chat in the trash with an image only it shows; the image kept long enough ago."""
+    only = images.keep(screenshot(47, 30), source="pasted")
+    _old(images, root)
+    chat = await store.create_conversation()
+    await store.save_turn(chat, messages=[_showing(only), Message.assistant("ok")])
+    await store.move_to_trash(chat)
+    return chat, only.id
 
 
-async def test_the_sweep_never_runs_on_a_database_with_no_chats(
+async def test_a_crash_after_the_commit_leaves_a_list_the_next_start_finishes(
     store: Store, tmp_path: Path
 ) -> None:
-    now = datetime.now(UTC)
-    await _same_database(store, tmp_path)
-    folder = _orphan(tmp_path, now)
-    assert await sweep_context(store, tmp_path, now) == 0
+    """Security review: the files to remove are listed in the delete's own transaction, so
+    Enzo stopping between the commit and the removal leaves the list, and the next start
+    finishes it."""
+    images, stored = ImageStore(tmp_path / "images"), tmp_path / "context"
+    chat, image = await _trashed_chat(store, images, tmp_path / "images")
+    folder = _folder(stored, chat)
+    gone, _loose = await store.erase_trashed(chat)  # committed; the process "stops" here
+    assert gone == [chat]
+    assert {(k, t) for k, t, _n in await _pending(store)} == {
+        ("folder", str(chat)),
+        ("image", image),
+    }
     assert folder.exists()
-
-
-async def test_the_first_start_after_the_update_only_marks_the_folder(
-    store: Store, tmp_path: Path
-) -> None:
-    """No id file yet, and every chat folder is this database's: this start marks the folder
-    and sweeps nothing; a later start sweeps a folder whose chat has gone since."""
-    now = datetime.now(UTC)
-    live = await store.create_conversation()
-    (tmp_path / str(live)).mkdir()
-    assert await sweep_context(store, tmp_path, now) == 0
-    assert (tmp_path / DATABASE_ID).read_text() == str(await store.database_id())
-    folder = _orphan(tmp_path, now)  # a chat deleted forever whose folder would not go
-    assert await sweep_context(store, tmp_path, now) == 1
+    await TemporaryChats(store, stored, images=images).recover(datetime.now(UTC))  # next start
     assert not folder.exists()
-    assert (tmp_path / str(live)).exists()
+    assert images.get(image) is None
+    assert await _pending(store) == []
 
 
-async def test_an_unmarked_folder_beside_another_database_is_never_marked_or_swept(
-    store: Store, tmp_path: Path
+async def test_a_removal_that_fails_twice_then_works_is_kept_until_it_does(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Security review: the first start after the update may be on another database. A folder
-    holding chats that database doesn't know is not marked as its own, so no start sweeps it."""
-    now = datetime.now(UTC)
-    await store.create_conversation()  # another database, with chats of its own
-    live_elsewhere = _orphan(tmp_path, now)  # a live chat of the first database
-    for _start in range(3):
-        assert await sweep_context(store, tmp_path, now) == 0
+    """A temporary chat's clean-up too: a folder that won't go is logged and keeps its entry,
+    and a later try removes it."""
+    stored = tmp_path / "context"
+    chat = await store.create_conversation(temporary=True)
+    await store.save_turn(chat, messages=[Message.user("hi"), Message.assistant("ok")])
+    folder = _folder(stored, chat)
+    real = shutil.rmtree
+    tries = {"n": 0}
+
+    def flaky(path: object, *, onexc: Callable[..., object] | None = None, **kw: object) -> None:
+        tries["n"] += 1
+        if tries["n"] <= 2:
+            assert onexc is not None
+            onexc(os.unlink, path, PermissionError("read-only"))
+            return
+        real(path, onexc=onexc)  # type: ignore[call-overload]
+
+    monkeypatch.setattr("enzo.agent.temporary.shutil.rmtree", flaky)
+    worker = TemporaryChats(store, stored)
+    later = datetime.now(UTC) + timedelta(days=TEMPORARY_DAYS + 1)
+    await worker.tick(later)
+    assert await store.conversation(chat) is None
+    assert await _pending(store) == [("folder", str(chat), 1)]
+    assert folder.exists()
+    await worker.recover(later)  # a start
+    assert await _pending(store) == [("folder", str(chat), 2)]
+    await worker.recover(later)  # the third try works
+    assert not folder.exists()
+    assert await _pending(store) == []
+
+
+async def test_only_listed_folders_ever_go(store: Store, tmp_path: Path) -> None:
+    """Security review: a start never guesses whose folder is whose. On a copied database, on
+    another one or on an empty one, a folder of a live chat that database doesn't know is not on
+    its list and stays; so does a leftover from before this version. A failed delete's folder
+    still goes, because it is listed."""
+    stored = tmp_path / "context"
+    live_elsewhere = _folder(stored, uuid.uuid4())  # a live chat of the database it came from
+    old_leftover = _folder(stored, uuid.uuid4())  # left before deletes were listed
+    worker = TemporaryChats(store, stored)
+    await worker.recover(datetime.now(UTC))  # an empty database: nothing on its list
     assert live_elsewhere.exists()
-    assert not (tmp_path / DATABASE_ID).exists()
+    assert old_leftover.exists()
+    await store.create_conversation()  # a database with chats of its own (a copy, another)
+    deleted = await store.create_conversation()
+    await store.move_to_trash(deleted)
+    failed = _folder(stored, deleted)
+    async with store.engine.begin() as conn:  # erased while its folder would not go
+        await conn.execute(delete(Conversation).where(Conversation.id == deleted))
+        await conn.execute(
+            insert(PendingRemovalRow).values(kind="folder", target=str(deleted), attempts=1)
+        )
+    for _start in range(2):
+        await worker.recover(datetime.now(UTC))
+    assert not failed.exists()
+    assert live_elsewhere.exists()
+    assert old_leftover.exists()
+    assert await _pending(store) == []
 
 
-async def test_a_database_with_no_id_next_to_a_marked_folder_is_not_swept(
-    store: Store, tmp_path: Path
-) -> None:
-    """A database from before the update (a restored old backup, or another one) beside a
-    folder marked by a newer one: they are not known to belong together, so nothing goes."""
-    now = datetime.now(UTC)
-    await store.create_conversation()
-    marked = uuid.uuid4()
-    (tmp_path / DATABASE_ID).write_text(str(marked))
+async def test_a_listed_file_something_holds_again_is_kept(store: Store, tmp_path: Path) -> None:
+    """Checked again before each try: a chat that is back (a restored backup) keeps its folder,
+    and an image a Home panel now shows keeps its file. Their entries go."""
+    images, stored = ImageStore(tmp_path / "images"), tmp_path / "context"
+    back = await store.create_conversation()
+    folder = _folder(stored, back)
+    shown = images.keep(screenshot(48, 30), source="pasted")
+    _old(images, tmp_path / "images")
     async with store.engine.begin() as conn:
-        await conn.execute(delete(InstallationRow))
-    folder = _orphan(tmp_path, now)
-    assert await sweep_context(store, tmp_path, now) == 0
+        await conn.execute(
+            insert(PendingRemovalRow).values(
+                [{"kind": "folder", "target": str(back)}, {"kind": "image", "target": shown.id}]
+            )
+        )
+        await conn.execute(
+            insert(PanelRow).values(
+                title="Moodboard",
+                icon="image",
+                prompt="p",
+                blocks=[{"type": "image", "id": shown.id}],
+            )
+        )
+    await remove_pending(store, stored=stored, images=images, now=datetime.now(UTC))
     assert folder.exists()
-    assert (tmp_path / DATABASE_ID).read_text() == str(marked)
+    assert images.get(shown.id) is not None
+    assert await _pending(store) == []
 
 
-async def test_a_restored_backup_keeps_its_folder_and_database_together(
-    store: Store, tmp_path: Path
+async def test_a_restore_sees_a_fresh_database_as_empty_and_asks_when_the_list_has_rows(
+    store: Store, database_url: str
 ) -> None:
-    """A backup holds the database (with its id) and the folder (with the same id file): after
-    a restore they still match, and a folder only an erased chat had still goes."""
-    now = datetime.now(UTC)
-    await store.create_conversation()
-    await _same_database(store, tmp_path)
-    saved = (tmp_path / DATABASE_ID).read_text()
-    (tmp_path / DATABASE_ID).unlink()  # the restore puts the backup's file back
-    (tmp_path / DATABASE_ID).write_text(saved)
-    folder = _orphan(tmp_path, now)
-    assert await sweep_context(store, tmp_path, now) == 1
-    assert not folder.exists()
+    """The list has no row until a delete, so a fresh database still looks unused to a restore.
+    A database whose list holds rows has had chats: the restore asks before replacing it."""
+    assert not await asyncio.to_thread(backup._any_rows, database_url)
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            insert(PendingRemovalRow).values(kind="folder", target=str(uuid.uuid4()))
+        )
+    assert await asyncio.to_thread(backup._any_rows, database_url)
 
 
 async def test_a_database_failure_halfway_deletes_nothing(
@@ -456,6 +451,7 @@ async def test_a_database_failure_halfway_deletes_nothing(
     assert (context / str(chat)).exists()
     assert images.get(only.id) is not None
     assert images.get(made.id) is not None
+    assert await _pending(store) == []  # the list rolled back with the rest
 
 
 async def test_a_database_error_never_carries_a_chats_words(store: Store) -> None:
@@ -504,21 +500,3 @@ async def test_enzos_log_file_holds_no_chat_text(store: Store, tmp_path: Path) -
     assert "trash.erased" in written  # the file is the one Enzo wrote to
     assert SECRET not in written
     assert REPLY not in written
-
-
-async def test_the_database_id_alone_does_not_make_a_database_look_used(
-    store: Store, database_url: str
-) -> None:
-    """A restore asks before replacing saved things. The id row is not one of them, so a fresh
-    Enzo that only started once still takes a backup without a question."""
-    await store.database_id()
-    assert not await asyncio.to_thread(backup._any_rows, database_url)
-
-
-async def test_a_new_install_marks_its_folder_at_its_first_start(
-    store: Store, tmp_path: Path
-) -> None:
-    """The folder is marked by the database that first used it, even before any long text."""
-    stored = tmp_path / "context"
-    await TemporaryChats(store, stored).recover(datetime.now(UTC))
-    assert (stored / DATABASE_ID).read_text() == str(await store.database_id())

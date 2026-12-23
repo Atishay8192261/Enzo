@@ -37,7 +37,7 @@ from enzo.agent.service import (
     TurnInProgressError,
     TurnMeta,
 )
-from enzo.agent.temporary import forget_files
+from enzo.agent.temporary import remove_pending
 from enzo.agent.used import Used
 from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
@@ -471,9 +471,9 @@ def _trash(router: APIRouter) -> None:
 async def _erase(s: ConversationService, conversation_id: uuid.UUID | None) -> list[uuid.UUID]:
     """Chats in the trash, deleted for good with what they kept on disk (see Store.erase_trashed).
     Memories, people, goals and the files in the user's Enzo folder stay."""
-    gone, loose = await s.store.erase_trashed(conversation_id)
+    gone, _loose = await s.store.erase_trashed(conversation_id)
     stored = s.outputs.root if s.outputs is not None else None
-    await forget_files(gone, loose, stored=stored, images=s.images, now=datetime.now(UTC))
+    await remove_pending(s.store, stored=stored, images=s.images, now=datetime.now(UTC))
     if gone:
         log.info("trash.erased", extra={"chats": len(gone)})
     return gone

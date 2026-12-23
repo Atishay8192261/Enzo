@@ -34,13 +34,14 @@ from enzo.store.schema import (
     DiscretionRuleRow,
     HelperRow,
     HookRow,
-    InstallationRow,
     JobRow,
     MediaGenerationRow,
     MessageRow,
     PanelRow,
+    PendingRemovalRow,
     ReplyRecallRow,
     ToolCallRow,
+    WorkflowRunRow,
 )
 from enzo.tools.registry import ToolOutcome
 from enzo.tools.stored import IDS
@@ -496,53 +497,74 @@ class Store:
             )
             mine = {i for chat, ids in named if chat in gone for i in ids}
             loose = {i for i in sorted(mine) if not await self._image_held(session, i)}
+            # What is left on disk is listed in this same transaction: a crash before the files
+            # go leaves the list, never a file nobody knows about.
+            left = [{"kind": "folder", "target": str(chat)} for chat in gone]
+            left += [{"kind": "image", "target": i} for i in sorted(loose)]
+            if left:
+                await session.execute(
+                    insert(PendingRemovalRow)
+                    .values(left)
+                    .on_conflict_do_nothing(
+                        index_elements=[PendingRemovalRow.kind, PendingRemovalRow.target]
+                    )
+                )
             return gone, loose
 
-    async def database_id(self) -> uuid.UUID:
-        """This database's own id, made the first time it is asked for (see InstallationRow)."""
+    async def pending_removals(self, limit: int = 1000) -> list[tuple[int, str, str]]:
+        """Files deleted chats left to remove, oldest first: (entry, kind, target)."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(PendingRemovalRow.id, PendingRemovalRow.kind, PendingRemovalRow.target)
+                .order_by(PendingRemovalRow.id)
+                .limit(limit)
+            )
+            return [(n, kind, target) for n, kind, target in rows]
+
+    async def removal_still_needed(self, kind: str, target: str) -> bool:
+        """Checked again just before each try: a folder only while its chat is not in this
+        database, an image only while nothing here holds it (a chat, a summary, a picture's
+        record, a Home panel, a workflow run or a helper's brief or report)."""
+        async with self._sessions() as session:
+            if kind == "folder":
+                try:
+                    chat = uuid.UUID(target)
+                except ValueError:
+                    return False
+                found = await session.scalar(select(exists().where(Conversation.id == chat)))
+                return not found
+            return not await self._image_held(session, target)
+
+    async def removal_done(self, entry: int) -> None:
+        async with self._sessions.begin() as session:
+            await session.execute(delete(PendingRemovalRow).where(PendingRemovalRow.id == entry))
+
+    async def removal_failed(self, entry: int) -> None:
         async with self._sessions.begin() as session:
             await session.execute(
-                insert(InstallationRow)
-                .values(database_id=uuid.uuid4())
-                .on_conflict_do_nothing(index_elements=[InstallationRow.one])
+                update(PendingRemovalRow)
+                .where(PendingRemovalRow.id == entry)
+                .values(attempts=PendingRemovalRow.attempts + 1)
             )
-            found: uuid.UUID | None = await session.scalar(select(InstallationRow.database_id))
-        if found is None:  # pragma: no cover - the row was written just above
-            msg = "the database id could not be read back"
-            raise RuntimeError(msg)
-        return found
-
-    async def database_id_if_made(self) -> uuid.UUID | None:
-        """This database's id, or None when no start has made one yet."""
-        async with self._sessions() as session:
-            found: uuid.UUID | None = await session.scalar(select(InstallationRow.database_id))
-            return found
-
-    async def has_chats(self) -> bool:
-        """Whether this database holds any chat at all (an empty one is never trusted to sweep)."""
-        async with self._sessions() as session:
-            return bool(await session.scalar(select(exists().where(Conversation.id.is_not(None)))))
-
-    async def existing_chats(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
-        """Which of these chats are still in the database, whatever their state (open, in the
-        trash, temporary)."""
-        if not ids:
-            return set()
-        async with self._sessions() as session:
-            found = await session.scalars(select(Conversation.id).where(Conversation.id.in_(ids)))
-            return set(found)
 
     @staticmethod
     async def _image_held(session: AsyncSession, found: str) -> bool:
-        """Whether a chat that stays still names this image: in its transcript, its summary, or
-        a picture Enzo made for it (ADR 0065). Matching the id as text keeps too much, never too
-        little."""
-        text = (cast(MessageRow.body, Text), cast(CompactionRow.summary, Text))
+        """Whether anything that stays still names this image: a chat's transcript or summary, a
+        picture Enzo made, a Home panel, a workflow run, or a helper's brief or report (ADR 0065).
+        Matching the id as text keeps too much, never too little."""
+        text = (
+            cast(MessageRow.body, Text),
+            cast(CompactionRow.summary, Text),
+            cast(PanelRow.blocks, Text),
+            cast(WorkflowRunRow.inputs, Text),
+            WorkflowRunRow.result,
+            HelperRow.brief,
+            HelperRow.report,
+        )
         held = await session.scalar(
             select(
                 or_(
-                    exists().where(text[0].contains(found, autoescape=True)),
-                    exists().where(text[1].contains(found, autoescape=True)),
+                    *(exists().where(t.contains(found, autoescape=True)) for t in text),
                     exists().where(MediaGenerationRow.image_id == found),
                 )
             )
