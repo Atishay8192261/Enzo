@@ -5,6 +5,7 @@ reached (scripts/check_sign_ins.py does that, by hand)."""
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
@@ -213,6 +214,32 @@ async def test_one_click_connects_and_web_search_uses_the_account(
 async def row(c: httpx2.AsyncClient) -> dict[str, Any]:
     rows: list[dict[str, Any]] = (await c.get("/connections")).json()
     return next(r for r in rows if r["provider"] == "tavily")
+
+
+@pytest.mark.parametrize("path", ["/auth/tavily/callback", "/auth/mcp/callback"])
+async def test_the_access_log_never_holds_what_a_sign_in_comes_back_with(
+    database_url: str, tmp_path: Path, caplog: pytest.LogCaptureFixture, path: str
+) -> None:
+    """A real server writing its real access log, set up as ``enzo serve`` does."""
+    caplog.set_level(logging.INFO, logger="uvicorn.access")
+    accounts = accounts_on(tmp_path, "http://127.0.0.1:9/mcp")
+    app = create_app(Settings(env="test", database_url=database_url), accounts=accounts)
+    port = free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None))
+    task = asyncio.create_task(server.serve())
+    await until(lambda: server.started)
+    try:
+        async with httpx2.AsyncClient(base_url=f"http://127.0.0.1:{port}") as c:
+            for prefix in ("", "/api"):
+                await c.get(prefix + path, params={"code": "c0de-one", "state": "st4te"})
+            await c.get("/connections", params={"seen": "yes"})
+    finally:
+        server.should_exit = True
+        await task
+    lines = [r.getMessage() for r in caplog.records if r.name == "uvicorn.access"]
+    assert any("seen=yes" in line for line in lines)  # the access log is on and has queries
+    assert sum(f"{path}?[redacted]" in line for line in lines) == 2
+    assert not any("c0de-one" in line or "st4te" in line for line in caplog.text.splitlines())
 
 
 async def test_a_cancelled_or_unknown_return_connects_nothing(
