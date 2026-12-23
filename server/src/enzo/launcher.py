@@ -240,6 +240,28 @@ def forget_own_pid(state: Path) -> None:
             path.unlink()
 
 
+def revive(state: Path, port: int) -> bool:
+    """Start the gateway again when the one the launcher started died under an open app (#421):
+    its pid file is still there, but nothing runs under that pid and nothing answers. A gateway
+    stopped on purpose never matches: `enzo stop`, its idle stop and a normal exit remove the
+    pid file, and a restart after an update keeps its pid. True: it was started again."""
+    with _locked(state):
+        try:
+            pid = int((state / GATEWAY_PID).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if _alive(pid) or health(port) is not None:
+            return False
+        child = _children.pop(pid, None)
+        if child is not None:
+            child.wait(timeout=5)  # reap the dead one
+        (state / GATEWAY_PID).unlink(missing_ok=True)
+        if port_taken(port):
+            return False  # something else took the port meanwhile: leave it to the user
+        _start(state, port, START_TIMEOUT_S)
+        return True
+
+
 def _start(state: Path, port: int, timeout_s: float = START_TIMEOUT_S) -> None:
     # The gateway logs to its own file once it is up; what it prints before that (a crash at
     # start) lands here, kept for the latest start only.

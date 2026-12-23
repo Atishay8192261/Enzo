@@ -522,6 +522,33 @@ describe("GatewayClient", () => {
     await expect(client.send("c-1", "hi").next()).rejects.toBeInstanceOf(GatewayUnreachableError);
   });
 
+  it("says plainly when the gateway dies while answering, never the socket's own words (#421)", async () => {
+    const reset = Object.assign(
+      new Error(
+        "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+      ),
+      { code: "ECONNRESET" },
+    );
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(": open\n\n"));
+        c.error(reset);
+      },
+    });
+    const client = new GatewayClient({
+      baseUrl: "http://127.0.0.1:8881",
+      fetch: fakeFetch(
+        () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      ),
+    });
+    const failure = await client
+      .send("c-1", "hi")
+      .next()
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(GatewayUnreachableError);
+    expect(failure).toMatchObject({ message: "Can't reach Enzo at 127.0.0.1:8881", cause: reset });
+  });
+
   it("leaves a request the caller stopped as it is, not as a connection problem", async () => {
     const stop = new AbortController();
     const aborted = new DOMException("The operation was aborted.", "AbortError");
