@@ -53,6 +53,20 @@ class Gone:
     unsure: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Space:
+    """What one command is given besides its text."""
+
+    boxes: "Boxes"
+    #: The folder it may change: the Enzo folder, or a project.
+    top: Path
+    internet: bool = False
+    #: The user said yes to running it without a box.
+    outside_box: bool = False
+    #: ``top`` is the Enzo folder: the files Enzo reads back in it are not the command's to change.
+    own_words: bool = False
+
+
 def can_box() -> bool:
     """This computer can box a command: a Mac, or Linux with Landlock (5.13 and later)."""
     if keeper.LINUX:
@@ -80,7 +94,7 @@ class Boxes:
         name = secrets.token_hex(8)
         own = private_dir(private_dir(self.root) / name).resolve()
         tmp = private_dir(own / "tmp")
-        mark = f"/private/var/enzo-box/{name}"  # never made: only the box's rule about it counts
+        mark = f"enzo.box.{name}"
         about = {"turn": turn_var.get(), "kind": "command", "mark": mark, "boot": _boot()}
         (own / "box.json").write_text(json.dumps(about), encoding="utf-8")
         box: dict[str, Any] | None = None

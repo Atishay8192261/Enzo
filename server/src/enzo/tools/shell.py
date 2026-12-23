@@ -32,7 +32,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.boxes import keeper
-from enzo.boxes.manager import Boxes, can_box, settle
+from enzo.boxes.kept import kept
+from enzo.boxes.manager import Boxes, Space, can_box, settle
 from enzo.boxes.reach import named_paths, reach_of, refused
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
@@ -151,7 +152,11 @@ def shell_tools(
             return Prepared(params.model_copy(update={"files": {}, "opens": []}))
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         opens = opened(params.command, folder)
-        return Prepared(params.model_copy(update={"files": pins, "opens": opens}))
+        extra = opens_words(params.command, folder, root, outside_box=params.outside_box)
+        return Prepared(
+            params.model_copy(update={"files": pins, "opens": opens}),
+            summary=_summary(params) + extra,
+        )
 
     def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
         """The exact same command in the same folder (ADR 0049)."""
@@ -199,10 +204,7 @@ def shell_tools(
             params.command,
             folder,
             params.timeout_s,
-            boxes=boxes,
-            top=top,
-            internet=params.internet,
-            outside_box=params.outside_box,
+            Space(boxes, top, params.internet, params.outside_box, own_words=True),
         )
         changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
@@ -326,8 +328,8 @@ def command_rule(
 
 
 def opened(command: str, folder: Path) -> list[str]:
-    """Where each path that ``command`` names leads now."""
-    return [str(p) for p in named_paths(command, folder)]
+    """Where each path that ``command`` names leads now, and whether it can be boxed."""
+    return [str(p) for p in named_paths(command, folder)] + ([] if can_box() else ["no box"])
 
 
 def check_opens(opens: list[str] | None, command: str, folder: Path) -> None:
@@ -337,6 +339,14 @@ def check_opens(opens: list[str] | None, command: str, folder: Path) -> None:
             "command was not run. Ask again if it should run."
         )
         raise FileToolError(msg)
+
+
+def opens_words(command: str, folder: Path, top: Path, *, outside_box: bool) -> str:
+    """What an approval card adds under the command: each place it opens beyond its folder."""
+    if outside_box or not can_box():
+        return ""
+    named = reach_of(command, folder, top=top).named
+    return f"\nIt also opens: {', '.join(shown(p) for p in named)}" if named else ""
 
 
 def box_words(*, internet: bool, outside_box: bool) -> str:
@@ -417,21 +427,22 @@ class _ProcessProtocol(asyncio.subprocess.SubprocessStreamProtocol):
 _KEEPER_STOP_S = keeper.STOP_S + 2
 
 
-async def run(
-    command: str,
-    folder: Path,
-    timeout_s: float,
-    *,
-    boxes: Boxes,
-    top: Path,
-    internet: bool = False,
-    outside_box: bool = False,
-) -> CommandResult:
-    """Run ``command`` with ``sh -c`` in ``folder``, in a box that opens ``top`` (the Enzo folder or
-    the project) and what the command names, under a keeper that stops all it started on timeout,
-    on cancellation, and when Enzo dies (ADR 0118)."""
-    boxed = not outside_box and can_box()
-    reach = reach_of(command, folder, top=top, private=boxes.private) if boxed else None
+async def run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
+    """Run ``command`` with ``sh -c`` in ``folder``, in a box that opens ``space.top`` and what the
+    command names, under a keeper that stops all it started on timeout, on cancellation, and when
+    Enzo dies (ADR 0118)."""
+    async with kept(space.top, own_words=space.own_words) as put_back:
+        result = await _run(command, folder, timeout_s, space)
+    if put_back.undone:
+        undone = ", ".join(put_back.undone)
+        result.refused = f"Enzo put back what a command may not change: {undone}."
+    return result
+
+
+async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
+    boxes, internet = space.boxes, space.internet
+    boxed = not space.outside_box and can_box()
+    reach = reach_of(command, folder, top=space.top, private=boxes.private) if boxed else None
     job = await asyncio.to_thread(boxes.make, command, folder, _env(), reach, internet=internet)
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
@@ -503,8 +514,7 @@ async def _ended(
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
         await exited.wait()
-    if own.exists():
-        await asyncio.to_thread(settle, own, now=True)
+    await asyncio.to_thread(settle, own, now=True)
     if not (await asyncio.wait({reader}, timeout=1))[0]:
         reader.cancel()
 

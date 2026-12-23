@@ -200,22 +200,25 @@ def _family() -> list[int]:
 
 
 def marked(mark: str) -> list[int]:
-    """macOS: the processes in the box whose profile refuses to read ``mark``, wherever they went:
-    a box is inherited and cannot be left."""
-    size = _libc.proc_listallpids(None, 0)
-    pids = (ctypes.c_int * (size + 256))()
+    """macOS: every process in the box whose profile allows the service name ``mark`` (nothing has
+    that name: the rule itself is the mark). A box is inherited and cannot be left or replaced, so
+    this finds a program wherever it went. Outside every box all names are allowed, in another box
+    neither is."""
+    count = _libc.proc_listallpids(None, 0)
+    pids = (ctypes.c_int * (count + 256))()
     count = _libc.proc_listallpids(pids, ctypes.sizeof(pids))
     check = _libc.sandbox_check
     check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]  # the rest is variadic (arm64)
-    path, no_report = 1, 0x40000000  # SANDBOX_FILTER_PATH, SANDBOX_CHECK_NO_REPORT
+    by_service, quietly = 2, 0x40000000  # SANDBOX_FILTER_GLOBAL_NAME, SANDBOX_CHECK_NO_REPORT
 
-    def refused(pid: int, name: str) -> bool:
-        return bool(check(pid, b"file-read-data", path | no_report, ctypes.c_char_p(name.encode())))
+    def allowed(pid: int, name: str) -> bool:
+        service = ctypes.c_char_p(name.encode())
+        return check(pid, b"mach-lookup", by_service | quietly, service) == 0
 
     return [
         pid
         for pid in pids[:count]
-        if pid > 0 and refused(pid, mark) and not refused(pid, "/private/var/enzo-no-box")
+        if pid > 0 and not allowed(pid, "enzo.box.none") and allowed(pid, mark)
     ]
 
 

@@ -4,6 +4,8 @@ Everything is refused unless a line allows it, and the last line that fits decid
 opened in three layers: all of the system, then nothing of the user's (``closed``), then what this
 command needs (``read``, ``write``), and last what is never opened (``never``)."""
 
+import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -53,6 +55,17 @@ _INTERNET = """\
 """
 
 
+#: ``confstr``'s name for the user's own temporary folder, which some programs use whatever
+#: ``TMPDIR`` says. Only the names ``mktemp`` makes and Apple's compiler cache are opened in it.
+_USER_TEMP = 65537
+
+
+def _temporary() -> str:
+    folder = os.path.realpath(os.confstr(_USER_TEMP) or "/private/tmp")
+    names = rf"^{re.escape(folder)}/(tmp\.[A-Za-z0-9]+|xcrun_db[^/]*)(/|$)"
+    return f'(allow file-read-data file-read-xattr file-write* (regex #"{names}"))\n'
+
+
 def _quoted(path: Path | str) -> str:
     text = str(path).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{text}"'
@@ -68,8 +81,8 @@ _READ = "file-read-data file-read-xattr"
 
 
 def profile(reach: Reach, own: Path, mark: str, *, internet: bool) -> str:
-    """``own``: the command's temporary folder. ``mark``: a path nothing uses; only this box refuses
-    to read it, so the keeper finds every process in it by asking the system."""
+    """``own``: the command's temporary folder. ``mark``: a service name nothing has; only this box
+    allows it, so the keeper finds every process in it by asking the system."""
     opened = [*reach.read, *reach.write, own]
     above = dict.fromkeys(folder for path in opened for folder in path.parents)
     return "".join(
@@ -81,9 +94,10 @@ def profile(reach: Reach, own: Path, mark: str, *, internet: bool) -> str:
             _line(f"allow {_READ}", opened),
             _line("allow file-write*", reach.write),
             _line("deny file-write*", reach.fixed),
+            _temporary(),
             _line(f"deny {_READ} file-write*", reach.never),
             _line(f"allow {_READ} file-write*", [own]),
-            f"(deny file-read-data (literal {_quoted(mark)}))\n",
+            f"(allow mach-lookup (global-name {_quoted(mark)}))\n",
             _INTERNET if internet else "",
         ]
     )

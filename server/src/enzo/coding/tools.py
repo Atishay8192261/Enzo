@@ -27,7 +27,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from enzo.boxes.manager import Boxes
+from enzo.boxes.manager import Boxes, Space
 from enzo.coding.git import git, head, is_repo
 from enzo.coding.notes import ProjectNotes, read_notes
 from enzo.coding.projects import Project, ProjectError, Projects, inside, secret_file
@@ -55,6 +55,7 @@ from enzo.tools.shell import (
     check_opens,
     command_rule,
     opened,
+    opens_words,
     refuse_private,
     run,
 )
@@ -582,7 +583,12 @@ def code_tools(  # noqa: PLR0915 - closures
             args.command, folder, internet=args.internet, outside_box=args.outside_box
         )
         opens = opened(args.command, folder)
-        return Prepared(args.model_copy(update={"opens": opens}), session=rule)
+        extra = opens_words(args.command, folder, project.path, outside_box=args.outside_box)
+        return Prepared(
+            args.model_copy(update={"opens": opens}),
+            summary=_command_words(args) + extra,
+            session=rule,
+        )
 
     @tool(
         name="run_in_project",
@@ -595,10 +601,7 @@ def code_tools(  # noqa: PLR0915 - closures
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
         local_output=True,
-        summary=lambda a: (
-            f"Run this command in {_where(a)}"
-            f"{box_words(internet=a.internet, outside_box=a.outside_box)}: {a.command}"
-        ),
+        summary=_command_words,
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
@@ -614,10 +617,7 @@ def code_tools(  # noqa: PLR0915 - closures
             args.command,
             folder,
             args.timeout_s,
-            boxes=boxes,
-            top=project.path,
-            internet=args.internet,
-            outside_box=args.outside_box,
+            Space(boxes, project.path, args.internet, args.outside_box),
         )
         return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 
@@ -828,6 +828,11 @@ def _shown(folder: str) -> str:
 
 def _out(p: Project) -> ProjectOut:
     return ProjectOut(number=p.id, name=p.name, folder=p.shown)
+
+
+def _command_words(a: CommandParams) -> str:
+    box = box_words(internet=a.internet, outside_box=a.outside_box)
+    return f"Run this command in {_where(a)}{box}: {a.command}"
 
 
 def _folder(project: Project, folder: str) -> Path:

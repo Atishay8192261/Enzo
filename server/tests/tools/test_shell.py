@@ -15,7 +15,7 @@ import pytest
 
 from enzo.agent.delivery import Delivery
 from enzo.agent.loop import AgentEvent, ApprovalNeeded, TurnDone, run_turn
-from enzo.boxes.manager import Boxes
+from enzo.boxes.manager import Boxes, Space
 from enzo.brain import Message, ToolCall
 from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
@@ -40,7 +40,7 @@ def root(tmp_path: Path) -> Path:
 
 
 async def run(command: str, folder: Path, timeout_s: float) -> sh.CommandResult:
-    return await sh.run(command, folder, timeout_s, boxes=Boxes(), top=folder)
+    return await sh.run(command, folder, timeout_s, Space(Boxes(), folder))
 
 
 @pytest.fixture(autouse=True)
@@ -135,8 +135,8 @@ async def test_a_command_ends_with_enzo_even_when_enzo_is_killed(root: Path) -> 
     must still stop, with what it put in the background."""
     host = (
         "import asyncio, sys; from pathlib import Path; from enzo.tools.shell import run; "
-        "from enzo.boxes.manager import Boxes; root = Path(sys.argv[2]); "
-        "asyncio.run(run(sys.argv[1], root, 60, boxes=Boxes(), top=root))"
+        "from enzo.boxes.manager import Boxes, Space; root = Path(sys.argv[2]); "
+        "asyncio.run(run(sys.argv[1], root, 60, Space(Boxes(), root)))"
     )
     command = "(sleep 3; touch late) & touch started; sleep 3; touch late"
     enzo = await asyncio.create_subprocess_exec(sys.executable, "-c", host, command, str(root))
@@ -164,7 +164,8 @@ async def test_a_command_ends_with_enzo_even_when_enzo_is_killed(root: Path) -> 
 )
 async def test_a_command_that_kills_its_keeper_does_not_live_on(root: Path, command: str) -> None:
     started = time.monotonic()
-    out = await sh.run(command, root, 30)
+    # Outside a box: in one, the system refuses the kill (Linux 6.12 and later, macOS).
+    out = await sh.run(command, root, 30, Space(Boxes(), root, outside_box=True))
     assert time.monotonic() - started < 2
     assert out.exit_code == 137
     await asyncio.sleep(2.5)
