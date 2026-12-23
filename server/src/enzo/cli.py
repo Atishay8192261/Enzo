@@ -454,6 +454,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     logs to its file only and never stops on its own."""
     import uvicorn  # noqa: PLC0415 - only the gateway process needs the server stack
 
+    from enzo import backup as backups  # noqa: PLC0415
     from enzo import bundled_db  # noqa: PLC0415
     from enzo.gateway.app import create_app  # noqa: PLC0415
     from enzo.store.migrate import upgrade  # noqa: PLC0415
@@ -472,6 +473,13 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         first = not bundled_db.set_up(data_dir())
         url = bundled_db.start(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
+    try:
+        if (said := backups.settle(url, _backup_folders())) is not None:
+            log.warning("restore.settled", extra={"said": said})
+            print(said, file=sys.stderr)
+    except backups.BackupError as e:
+        print(f"{BAD} {e}", file=sys.stderr)
+        return 1
     upgrade(url)  # every start: `enzo update` needs no separate migration step
     settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
     if managed:

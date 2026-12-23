@@ -48,6 +48,8 @@ enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
 - A backup from an older Enzo is brought up to date. One from a newer Enzo is refused: run `enzo update` first.
 - Files in the backup replace the same files here; other files are left alone. They are all written beside their places
   before the database changes, so a full disk or a stop halfway leaves everything as it was.
+- A restore that is cut off (a kill, a power cut) leaves nothing half done: the next start finishes it, or drops its
+  files when the database had not changed yet, and says which.
 - Enzo is then as it was that day, and the restore says which: what you deleted or asked Enzo to forget since then is
   back.
 - Then start Enzo (`enzo`) and sign in again (`/login`, or Accounts on the web).

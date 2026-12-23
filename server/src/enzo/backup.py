@@ -21,7 +21,6 @@ import os
 import re
 import secrets
 import shutil
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -71,8 +70,10 @@ CONFIG_PARTS = (
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
-#: A restored file written beside its place, until the database is in (``_staged``).
+#: A restored file written beside its place, until the database is in (``_stage``).
 STAGED = ".enzo-restore-"
+#: In the settings folder while a restore changes things: what to finish if it is cut (``settle``).
+PENDING = "restore.pending"
 #: The lock a backup holds in its folder while publishing and removing (`_locked`).
 LOCK = ".enzo-backup.lock"
 #: Tries when files change while a backup is made (the dump and the files must agree).
@@ -185,6 +186,7 @@ def make(
         msg = "--keep needs at least 1: it would remove the backup just made."
         raise BackupError(msg)
     target = _folder((to or default_folder()).expanduser().resolve())
+    settle(url, folders)  # never half of a restore that was cut
     migration = _migration(url)
     notes = _notes(url)
     for _ in range(TRIES):
@@ -334,6 +336,7 @@ def restore(
         if not trust and not _is_ours(folders, manifest):
             raise BackupError(_NOT_OURS.format(file=shown(archive)))
         _check_places(folders, manifest)
+        settle(url, folders)  # an earlier restore that was cut
         upgrade(url)  # a fresh database gets its tables first, so it can be counted
         held = _held(url, folders, manifest)
         safety = None
@@ -345,16 +348,15 @@ def restore(
                 )
                 raise BackupError(msg)
             safety = make(url, folders, to=safety_to).path
-        with _staged(root, folders, manifest) as staged:
-            _load(url, root / DUMP)
-            for temp, dest in staged:
-                os.replace(temp, dest)
+        with _pending(url, folders) as pending:
+            files = _stage(root, folders, manifest, pending)
+            _load(url, root / DUMP, pending)
         upgrade(url)
         notes = manifest.get("notes_folders")
         notes = notes if type(notes) is int and notes > 0 else 0
         return Restored(
             counts=counts(url),
-            files=len(staged),
+            files=files,
             safety=safety,
             notes=notes,
             made_at=_made_at(manifest),
@@ -445,7 +447,7 @@ def _sources(folders: Folders) -> Iterator[tuple[Path, str]]:
 def _private_config_file(path: Path, config: Path) -> bool:
     name = path.name
     return (
-        name in (KEY_FILE, LOCK, "logins.vault")
+        name in (KEY_FILE, LOCK, PENDING, "logins.vault")
         or name.startswith((f".{KEY_FILE}-", ".logins.vault."))
     ) and path.parent.resolve() == config
 
@@ -532,7 +534,7 @@ def _add(
     with path.open("rb") as handle:
         info = tarfile.TarInfo(name)
         info.size = os.fstat(handle.fileno()).st_size
-        info.mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
+        info.mode = os.fstat(handle.fileno()).st_mode & 0o777
         info.mtime = int(path.stat().st_mtime)
         reader = _Hashing(handle)
         tar.addfile(info, reader)
@@ -722,9 +724,29 @@ def _check_files(root: Path, files: object) -> None:
             raise BackupError(msg)
 
 
-def _load(url: str, dump: Path) -> None:
+@dataclass(slots=True)
+class _Pending:
+    """What a running restore changes, on record before it does: its token, which the database
+    gets in the same transaction as the backup's data, then each file's place."""
+
+    token: str
+    record: IO[str]
+    count: int = 0
+
+    def add(self, dest: Path) -> Path:
+        self.record.write(json.dumps(str(dest)) + "\n")
+        self.record.flush()
+        self.count += 1
+        return _temp(dest, self.token, self.count)
+
+
+def _temp(dest: Path, token: str, number: int) -> Path:
+    return dest.parent / f"{STAGED}{token}-{number}"
+
+
+def _load(url: str, dump: Path, pending: _Pending) -> None:
     """Empty the database and load the dump in one transaction: if anything fails, what was
-    there stays."""
+    there stays. The restore's token goes in with it, as the schema's comment (``settle``)."""
     try:
         pg_restore, psql = tool("pg_restore"), tool("psql")
     except MoveError as e:
@@ -745,12 +767,21 @@ def _load(url: str, dump: Path) -> None:
             "CREATE SCHEMA public",
             "-f",
             str(script),
+            "-c",
+            f"COMMENT ON SCHEMA public IS '{pending.token}'",
             libpq(url),
         ],
     ]
     for step in steps:
+        # The tools hold the record's lock too: a restore that is killed leaves them running, and
+        # nothing may settle it before they end.
         done = subprocess.run(  # noqa: S603 - Postgres's own tools, fixed arguments
-            step, capture_output=True, text=True, check=False, env=pg_env(url)
+            step,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=pg_env(url),
+            pass_fds=(pending.record.fileno(),),
         )
         if done.returncode != 0:
             msg = f"The backup's database could not be loaded: {done.stderr.strip()[-300:]}"
@@ -834,16 +865,11 @@ def _any_rows(url: str) -> bool:
     return asyncio.run(read())
 
 
-@contextlib.contextmanager
-def _staged(
-    root: Path, folders: Folders, manifest: dict[str, object]
-) -> Iterator[list[tuple[Path, Path]]]:
-    """Every file written beside its place, for the caller to move over it once the database is
-    in: same names are replaced, others are left alone. A full disk or a stop while writing
-    leaves the database and the files as they were. (With the database already replaced and an
-    old Memory.md still in place, the next start read that file as the user's edits and forgot
-    the memories it did not list.)"""
-    staged: list[tuple[Path, Path]] = []
+def _stage(root: Path, folders: Folders, manifest: dict[str, object], pending: _Pending) -> int:
+    """Every file written beside its place, to move over it once the database is in: same names
+    are replaced, others are left alone. A full disk or a stop while writing leaves the database
+    and the files as they were. How many there are."""
+    count = 0
     try:
         for name, base, dest in _destinations(folders, manifest):
             workspace = name.partition("/")[0] == WORKSPACE
@@ -853,25 +879,114 @@ def _staged(
                 parts = dest.parent.relative_to(base).parts
                 for depth in range(len(parts) + 1):
                     private_dir(base.joinpath(*parts[:depth]))
-            handle, temp = tempfile.mkstemp(prefix=STAGED, dir=dest.parent)
-            os.close(handle)
-            staged.append((Path(temp), dest))
-            shutil.copyfile(root / name, Path(temp))
+            temp = pending.add(dest)
+            os.close(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            shutil.copyfile(root / name, temp)
             if workspace:  # as private, or as shared, as it was (0600 in older backups)
-                Path(temp).chmod(stat.S_IMODE((root / name).stat().st_mode))
+                temp.chmod((root / name).stat().st_mode & 0o777)
+            _sync(temp)
+            count += 1
+        os.fsync(pending.record.fileno())
+        _sync(folders.config)
     except OSError as e:
-        _remove(staged)
         msg = f"The files could not be put back: {e.strerror or e}. Nothing was restored."
         raise BackupError(msg) from e
+    return count
+
+
+def _sync(path: Path) -> None:
+    """On the disk itself, so a power cut after the next step does not lose this one."""
+    handle = os.open(path, os.O_RDONLY)
     try:
-        yield staged
+        os.fsync(handle)
     finally:
-        _remove(staged)
+        os.close(handle)
 
 
-def _remove(staged: list[tuple[Path, Path]]) -> None:
-    for temp, _dest in staged:
-        temp.unlink(missing_ok=True)  # moved already: nothing there
+@contextlib.contextmanager
+def _pending(url: str, folders: Folders) -> Iterator[_Pending]:
+    """The record of a restore, locked while it runs, and settled at its end however it ends."""
+    path = private_dir(folders.config) / PENDING
+    try:
+        with os.fdopen(
+            os.open(path, os.O_CREAT | os.O_RDWR, 0o600), "r+", encoding="utf-8"
+        ) as record:
+            _hold(record)
+            if os.fstat(record.fileno()).st_nlink == 0:  # another restore just ended
+                raise BackupError(_RUNNING)
+            record.truncate(0)
+            pending = _Pending(secrets.token_hex(16), record)
+            record.write(pending.token + "\n")
+            record.flush()
+            yield pending
+    except BaseException:
+        with contextlib.suppress(Exception):  # else the next start does it
+            settle(url, folders)
+        raise
+    settle(url, folders)
+
+
+_RUNNING = "A restore is running: wait for it to end, then try again."
+
+
+def _hold(record: IO[str]) -> None:
+    try:
+        fcntl.flock(record, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as e:
+        raise BackupError(_RUNNING) from e
+
+
+def settle(url: str, folders: Folders) -> str | None:
+    """Finish a restore, or drop its files: at its end, and at the next start when it was cut (a
+    kill, a power cut). The backup's database beside the old Memory.md would read as the user's
+    own edits, and Enzo would forget what that file does not list. What it did, in words."""
+    path = folders.config / PENDING
+    try:
+        with path.open(encoding="utf-8") as record:
+            _hold(record)
+            token, *lines = record.read().split("\n")
+            # The last piece is what a cut left of a line: that file was not written yet.
+            places = [Path(json.loads(line)) for line in lines[:-1]]
+            staged = [(_temp(dest, token, n), dest) for n, dest in enumerate(places, 1)]
+            finished = bool(lines) and _token(url) == token
+            for temp, dest in staged:
+                if not finished:
+                    temp.unlink(missing_ok=True)
+                elif temp.exists():  # else it was moved before the cut
+                    os.replace(temp, dest)
+            if finished:
+                for folder in {dest.parent for dest in places}:
+                    _sync(folder)
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        msg = (
+            f"A restore was cut off, and its files could not be put back: {e.strerror or e} "
+            f"({shown(Path(e.filename)) if e.filename else shown(path)}). Fix that, then start "
+            "Enzo again: it finishes the restore."
+        )
+        raise BackupError(msg) from e
+    if finished:
+        return "A restore was cut off: Enzo finished it."
+    return "A restore was cut off before it changed anything: run enzo restore again."
+
+
+def _token(url: str) -> str | None:
+    """The token of the restore this database came from (``_load`` leaves it on the schema)."""
+
+    async def read() -> str | None:
+        engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
+        try:
+            async with engine.connect() as conn:
+                found = await conn.scalar(
+                    text("SELECT obj_description(to_regnamespace('public'), 'pg_namespace')")
+                )
+                return None if found is None else str(found)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
 
 
 def _size(size: int) -> str:
