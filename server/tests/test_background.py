@@ -5,9 +5,11 @@ import asyncio
 import os
 import signal
 import socket
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx2
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -61,6 +63,64 @@ def test_a_watch_that_is_on_keeps_it_on_too(state: Path, monkeypatch: pytest.Mon
     assert said[-1].startswith(
         "Enzo stays on in the background for your 1 scheduled item and 1 watch"
     )
+
+
+@pytest.mark.parametrize(
+    ("jobs", "due", "words"),
+    [
+        (1, None, "to finish 1 running job"),
+        (
+            3,
+            (1, "Fri 21 Nov 09:00"),
+            "to finish 3 jobs, and for your 1 scheduled item (next: Fri 21 Nov 09:00)",
+        ),
+    ],
+)
+def test_work_that_is_going_on_keeps_it_on(
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    jobs: int,
+    due: tuple[int, str] | None,
+    words: str,
+) -> None:
+    """Closing the last window used to stop a reply midway and lose it."""
+    stopped: list[int] = []
+    said: list[str] = []
+    gateway_running(monkeypatch, stopped)
+    monkeypatch.setattr(launcher, "upcoming", lambda _port, _headers=None: due)
+    monkeypatch.setattr(launcher, "working", lambda _port, _headers=None: jobs)
+    launcher.release(state, 8787, say=said.append)
+    assert stopped == []
+    assert said == [f"Enzo stays on in the background {words}. `enzo stop` turns it off."]
+    assert (state / launcher.BACKGROUND).exists()
+
+
+def answering(answer: httpx2.Response | Exception) -> Callable[..., httpx2.Response]:
+    def get(url: str, **_: object) -> httpx2.Response:
+        assert url == "http://127.0.0.1:8787/working"
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return get
+
+
+@pytest.mark.parametrize(
+    ("answer", "jobs"),
+    [
+        (httpx2.Response(200, json={"jobs": 2}), 2),
+        (httpx2.Response(200, json={"jobs": 0}), 0),
+        (httpx2.ReadTimeout("slow"), 1),  # too busy to answer: never cut off
+        (httpx2.ConnectError("gone"), 0),
+        (httpx2.Response(404, json={"detail": "Not Found"}), 0),  # an older gateway
+        (httpx2.Response(200, json={"jobs": "many"}), 0),
+    ],
+)
+def test_what_the_gateway_says_it_works_on(
+    monkeypatch: pytest.MonkeyPatch, answer: httpx2.Response | Exception, jobs: int
+) -> None:
+    monkeypatch.setattr(httpx2, "get", answering(answer))
+    assert launcher.working(8787) == jobs
 
 
 def test_with_nothing_due_the_last_app_stops_it(
