@@ -56,6 +56,8 @@ check_platform() {
     *) fail "$arch processors aren't supported yet (x64 and arm64 are)." ;;
   esac
   if [ "$os" = Darwin ]; then
+    # Where sysctl is, for the checks here and in uv's own installer (some shells leave it out).
+    PATH="$PATH:/usr/sbin:/sbin"
     apple_silicon || fail "Enzo needs a Mac with Apple silicon (M1 or newer), and this one has an Intel processor. Nothing was downloaded."
     macos=$(SYSTEM_VERSION_COMPAT=0 sw_vers -productVersion 2>/dev/null || true)
     case "${macos%%.*}" in
@@ -69,8 +71,7 @@ check_platform() {
 # The hardware decides, not the shell: under Rosetta (an Intel terminal or Homebrew) `uname -m`
 # says x86_64 on an Apple silicon Mac too.
 apple_silicon() {
-  [ "$(uname -m)" = arm64 ] ||
-    [ "$(PATH="$PATH:/usr/sbin:/sbin" sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]
+  [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]
 }
 
 # Enzo installs for whoever runs this. Under sudo that is root, not you: the files would belong to
