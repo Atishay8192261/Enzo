@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx2
 from fastapi import APIRouter, HTTPException, Request, params
 from fastapi.responses import HTMLResponse, RedirectResponse
 from jsonschema.exceptions import SchemaError
@@ -138,7 +137,7 @@ class UserConnectors:
         return McpConnector(
             server_of(spec, reads, pin=pin),
             client_factory(spec, key, cwd=self._cwd, auth=auth),
-            secrets=[key] if key else [],
+            secrets=auth.secrets if auth else [key] if key else [],
         )
 
     def _sign_in_of(self, spec: ServerSpec) -> Provider:
@@ -275,9 +274,11 @@ class UserConnectors:
         return await self._begin(saved, again=True)
 
     async def _begin(self, spec: ServerSpec, *, again: bool) -> SignInStarted:
-        def connector_for(auth: httpx2.Auth) -> McpConnector:
+        def connector_for(auth: Provider) -> McpConnector:
             return McpConnector(
-                server_of(spec), client_factory(spec, None, cwd=self._cwd, auth=auth)
+                server_of(spec),
+                client_factory(spec, None, cwd=self._cwd, auth=auth),
+                secrets=auth.secrets,
             )
 
         attempt = await self.sign_ins.start(spec, connector_for, again=again)

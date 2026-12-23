@@ -13,8 +13,15 @@ from typing import Any
 import httpx2
 import pytest
 import uvicorn
+from mcp import Client
 
-from enzo.connectors.mcp import ConnectorError
+from enzo.connectors.mcp import (
+    Bearer,
+    ConnectorError,
+    McpConnector,
+    McpServer,
+    http_transport,
+)
 from enzo.gateway.custom_connectors import UserConnectors
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
@@ -250,6 +257,85 @@ async def test_after_a_restart_the_sign_in_is_renewed_at_the_services_own_addres
         assert out is not None
         assert (out.state, out.detail) == ("working", None)
         assert there.oauth.refreshed == 1
+
+
+async def test_tokens_from_another_host_than_the_services_own(store: Store, tmp_path: Path) -> None:
+    """The service sends people to its account host for tokens: the first ones, a renewal while
+    Enzo runs, and one after a restart all go there."""
+    there = Service(OAuth(expires_in=1, token_host="localhost", token_path="/oauth/token"))
+    custom = connectors(tmp_path)
+    async with there.up() as url, app_with(service(store, {}), custom) as c:
+        await connect(c, url)
+        await asyncio.sleep(1.1)
+        there.oauth.access.clear()
+        assert await ask(custom) == "pasta: Buy basil."
+        await asyncio.sleep(1.1)
+        there.oauth.access.clear()
+        restarted = UserConnectors(custom.servers, ToolRegistry([]), cwd=tmp_path)
+        assert (await restarted.check("notes")).state == "working"  # type: ignore[union-attr]
+        assert there.oauth.refreshed == 2
+        assert there.oauth.asked_at == ["localhost"] * 3
+
+
+def tokens_of(custom: UserConnectors) -> tuple[str, str]:
+    tokens = json.loads(custom.servers.key("notes") or "{}")["tokens"]
+    return tokens["access_token"], tokens["refresh_token"]
+
+
+async def test_a_service_that_repeats_a_token_never_gets_it_shown(
+    store: Store, tmp_path: Path
+) -> None:
+    """In an error, in a refused check, and after a renewal: the current tokens and the ones just
+    replaced stay out of every word the person or the model reads."""
+    there, custom = Service(OAuth(expires_in=1)), connectors(tmp_path)
+    async with there.up() as url, app_with(service(store, {}), custom) as c:
+        await connect(c, url)
+        first = tokens_of(custom)
+
+        def repeats(*tokens: str) -> Answer:
+            said = {"error": f"no access for {' and '.join(tokens)}"}
+            return 403, json.dumps(said).encode(), "application/json"
+
+        there.answers["/mcp"] = repeats(*first)
+        said = [await ask(custom)]
+        said.append((await c.post("/connectors/notes/check")).json()["detail"])
+        assert all("no access for [redacted] and [redacted]" in s for s in said)
+
+        there.answers.clear()
+        assert (await c.post("/connectors/notes/check")).json()["state"] == "working"
+        await asyncio.sleep(1.1)
+        there.oauth.access.clear()
+        assert await ask(custom) == "pasta: Buy basil."  # renewed
+        second = tokens_of(custom)
+        assert not set(first) & set(second)
+        there.answers["/mcp"] = repeats(*first, *second)
+        said.append(await ask(custom))
+        said.append((await c.post("/connectors/notes/check")).json()["detail"])
+        assert not [t for t in (*first, *second) for s in said if t in s]
+
+
+async def test_googles_and_githubs_tokens_are_hidden_the_same_way() -> None:
+    there = Service()
+    tokens = ["first-access-token-0001", "second-access-token-0002"]
+
+    async def token() -> str:
+        return tokens[0]
+
+    auth = Bearer(token)
+    connector = McpConnector(
+        McpServer(name="gmail", label="Gmail"),
+        lambda: Client(http_transport(there.url, {}, auth=auth)),
+        secrets=auth.sent,
+    )
+    repeated = json.dumps({"error": f"no access for {' or '.join(tokens)}"}).encode()
+    there.answers["/mcp"] = (403, repeated, "application/json")
+    async with there.up():
+        for _ in range(2):
+            with pytest.raises(ConnectorError) as said:
+                await connector.call("search_notes", {"query": "x"})
+            assert said.value.outside_words  # still fenced as the service's own words
+            tokens.reverse()  # renewed
+        assert "no access for [redacted] or [redacted]" in str(said.value)
 
 
 async def test_a_check_never_uses_up_the_renewal_a_running_chat_holds(
