@@ -40,6 +40,8 @@ jobs:
       - name: Desktop test packages
         run: sudo apt-get install -y -qq xvfb xdotool dbus at-spi2-core python3-gi gir1.2-gtk-3.0
       - run: uv sync --locked
+      - name: What an install downloads stays under its limit, and is ready-made for every computer
+        run: uv run python ../.github/release/check_sizes.py
       - name: Migrations apply cleanly
         run: uv run alembic upgrade head
       - run: uv run ruff format --check .

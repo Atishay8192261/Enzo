@@ -49,3 +49,13 @@ def test_a_bad_wheel_stops_the_release_without_printing_the_values(
     assert out.returncode == 1
     assert says in out.stderr
     assert not any(value in out.stdout + out.stderr for value in GOOGLE.values())
+
+
+def test_a_wheel_over_its_size_limit_stops_the_release(tmp_path: Path) -> None:
+    heavy = tmp_path / "enzo.whl"
+    heavy.write_bytes(b"0" * 4_000_001)
+    out = subprocess.run(  # noqa: S603 - our own script
+        [sys.executable, str(SCRIPT), str(heavy)], capture_output=True, text=True, check=False
+    )
+    assert out.returncode == 1
+    assert "over its limit" in out.stderr
