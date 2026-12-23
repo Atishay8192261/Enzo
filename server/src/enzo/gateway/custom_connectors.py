@@ -22,13 +22,13 @@ from enzo.connectors.custom import (
     ToolInfo,
     check_key,
     client_factory,
-    limit_of,
     list_tools,
     run_folder,
     server_of,
     short_name,
     tool_infos,
 )
+from enzo.connectors.limits import limit_for
 from enzo.connectors.mcp import McpConnector
 from enzo.connectors.sign_in import CALLBACK_PATH, Attempt, SignIns, SignInStorage, saved_provider
 from enzo.gateway.chatgpt import _NO_STORE, LOOPBACK, _page
@@ -147,7 +147,7 @@ class UserConnectors:
         return self._preview(spec, tools)
 
     def _preview(self, spec: ServerSpec, tools: list[Tool[Any, Any]]) -> Preview:
-        limit = limit_of(spec)
+        limit = limit_for(spec.url)
         return Preview(
             name=spec.name,
             label=spec.label,

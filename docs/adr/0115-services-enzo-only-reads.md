@@ -17,10 +17,11 @@ are other people's code. A card before each change is not enough here: one wrong
 2. **Blocked means it can't be called**, not only that it isn't listed. The connector checks the list right before it sends
    any call, so a call by name is refused with nothing sent. A yes on a card doesn't change that. This now holds for every
    connector with an allow list: Google, GitHub, Maps and Tavily too.
-3. **The list goes by the server's address**, not by the button or the connector's name. Typing the same address by hand
-   with a sign-in is limited as well, and so is a connector saved before this.
-4. **A pasted key is not limited.** The user makes it at the service and sets what it may do there. Every change still asks
-   on a card, as before (ADR 0062).
+3. **The list goes by the server's address**, not by the button, the connector's name, or how the user connected. A pasted
+   key gets the same list as a sign-in, and so does a connector saved before this. (In the security review's test, one yes
+   let `send_money` run with a pasted key.)
+4. **A program on the user's own computer gets no list.** A command such as `mcp-remote` or Stripe's local package has no
+   address Enzo can check. Every change it makes still asks on a card (ADR 0062), and the guide says so.
 5. **Todoist is a normal connector.** Anything its server doesn't mark as only reading asks on a card.
 6. **A stopped sign-in shows "Sign in again"** in the web app, one click. Stripe ends every sign-in after 14 days.
 
@@ -32,4 +33,7 @@ are other people's code. A card before each change is not enough here: one wrong
 ## Consequences
 
 - When a service renames a reading tool, Enzo loses it until the list is updated. That is the safe side.
+- Someone who used Stripe's writing tools here with a pasted key loses them.
+- Hugging Face's list holds only names from its documents and source. Its button stays hidden until one real sign-in has
+  recorded its tools and their read-only marks. `hf_fs`, its main tool, is left out until then.
 - Not tested: the real services, and which of these tools they mark as only reading. One that isn't marked asks on a card.

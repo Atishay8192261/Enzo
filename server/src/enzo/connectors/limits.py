@@ -1,13 +1,14 @@
-"""Services Enzo only reads when it signs in to them (ADR 0115).
+"""Services Enzo only reads (ADR 0115).
 
 Some hosted MCP servers offer tools that move money or start paid work beside the ones that read.
-Signing in gives Enzo all of them at once, so for these services Enzo keeps an allow list: a tool
+Connecting gives Enzo all of them at once, so for these services Enzo keeps an allow list: a tool
 that is not on it is never listed, and never sent if something calls it by name. A tool the service
 adds later is blocked until someone adds it here.
 
-The list goes by the server's address, not by the button or the name the user gave it, so adding
-the same address by hand with a sign-in is limited too. A key the user made and pasted is theirs to
-limit at the service, and stays as it was (ADR 0062).
+The list goes by the server's address, not by the button, the name the user gave it, or whether
+they signed in or pasted a key. A program the user runs on their own computer (``mcp-remote``,
+Stripe's local package) has no address here, so it gets no list: each change it makes still asks on
+a card (ADR 0062).
 """
 
 from collections.abc import Mapping
@@ -38,13 +39,13 @@ STRIPE = Limit(
     note="Enzo can only read here: it can't refund, charge, send money or change anything.",
 )
 
-#: github.com/huggingface/hf-mcp-server, read 2026-12-22: ``hf_fs`` only reads (``hf_fs_write`` is
-#: the one that writes). Left out: Jobs and Sandboxes (billed by the minute), making and writing
-#: repositories, and Spaces, which run other people's code.
+#: From Hugging Face's documents and source, read 2026-12-22. No real sign-in has shown its tools
+#: yet: until one does, its button stays hidden and ``hf_fs`` is left out, because its documents do
+#: not say that it only reads. Left out for good: Jobs and Sandboxes (billed by the minute), making
+#: and writing repositories, and Spaces, which run other people's code.
 HUGGING_FACE = Limit(
     allow=frozenset(
         {
-            "hf_fs",
             "hub_repo_search",
             "hub_repo_details",
             "hf_doc_search",

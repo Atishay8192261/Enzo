@@ -61,8 +61,9 @@ passes.
 
 ### Services Enzo only reads (ADR 0115)
 
-When you **sign in** to these, Enzo keeps to a short list of their tools. The others are not listed, and Enzo refuses to
-call them even by name, whatever name you gave the connector. A tool the service adds later is blocked too.
+At these addresses Enzo keeps to a short list of the service's tools, whether you **sign in** or **paste a key**. The
+others are not listed, and Enzo refuses to call them even by name, whatever name you gave the connector. A tool the
+service adds later is blocked too.
 
 - **Stripe** (`https://mcp.stripe.com`): reading and searching only. No refunds, charges, payment links or transfers. Start
   with a sandbox, which you pick on Stripe's sign-in page. Stripe ends every sign-in after 14 days. Then press **Sign in
@@ -70,7 +71,12 @@ call them even by name, whatever name you gave the connector. A tool the service
 - **Hugging Face** (`https://huggingface.co/mcp?login`): searching and reading the Hub only. No Jobs or Sandboxes (they cost
   money), no repository changes, and no Spaces (they run other people's code).
 
-Their buttons, and Todoist's, are in `popular.json` but `hidden` until the script passes for them.
+**A program you run on your own computer gets no list.** That is a connector added as a command, such as `mcp-remote` or
+Stripe's local package: Enzo can't see which service is behind it. It can offer every tool, the ones that send money
+included. Each one that changes something still asks you on a card first, so read the card before you say yes.
+
+Their buttons, and Todoist's, are in `popular.json` but `hidden` until the script passes for them. Hugging Face's also waits for one real sign-in, which must
+show its tools' real names and which of them only read.
 
 These cannot be on it today (their docs, read 2026-12-23):
 
