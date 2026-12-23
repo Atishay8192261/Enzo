@@ -151,23 +151,28 @@ jobs:
       - name: The connection is lost halfway through a deploy, then it is run again
         run: |
           set -x
-          enzo deploy remove --yes || enzo deploy remove
-          ssh target 'rm -rf ~/.local/share/uv ~/.local/bin/enzo ~/.cache/enzo ~/.cache/uv'  # a fresh install, nothing cached, to cut into
-          ( enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 & echo $! > half.pid )
-          for i in $(seq 1 240); do grep -q "Installing Enzo" half.log && break; sleep 0.25; done
-          sleep 3
-          docker network disconnect bridge target
-          echo "connection cut $(date +%T) while: $(tail -n 1 half.log)"
-          for i in $(seq 1 60); do kill -0 "$(cat half.pid)" 2>/dev/null || break; sleep 1; done
-          kill -0 "$(cat half.pid)" 2>/dev/null && echo "deploy still waiting after 60 s: stopping it" && kill "$(cat half.pid)"
-          wait || true
-          docker network connect bridge target
-          echo "--- what the cut deploy printed:"; cat half.log
-          ssh target 'ls ~/.local/bin/enzo 2>&1; XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active enzo || true' || true
-          for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
-          time enzo deploy target --package "$WHEEL" --yes
-          enzo deploy status
-          time enzo ask --no-stdin --json "Reply with exactly: after the lost connection"
+          cut_at() {  # $1: the line after which the network to the server goes away
+            enzo deploy remove --yes || true
+            ssh target 'rm -rf ~/.local/share/uv ~/.local/bin/enzo ~/.cache/enzo ~/.cache/uv'
+            rm -f half.log
+            enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 &
+            pid=$!
+            for i in $(seq 1 400); do grep -q "$1" half.log && break; sleep 0.05; done
+            docker network disconnect bridge target
+            echo "CUT after '$1' at $(date +%T.%N | cut -c1-12)"
+            for i in $(seq 1 90); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+            if kill -0 "$pid" 2>/dev/null; then echo "deploy still waiting after 90 s: stopping it"; kill "$pid"; fi
+            wait "$pid"; echo "the cut deploy exited $?"
+            echo "--- it printed:"; cat half.log
+            docker network connect bridge target
+            for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
+            echo "--- run again:"
+            time enzo deploy target --package "$WHEEL" --yes
+            enzo deploy status
+            enzo ask --no-stdin --json "Reply with exactly: after a cut" | head -c 120; echo
+          }
+          cut_at "Installing Enzo"
+          cut_at "Setting it up to stay on"
       - name: Remove leaves nothing running or installed there
         run: |
           set -x
