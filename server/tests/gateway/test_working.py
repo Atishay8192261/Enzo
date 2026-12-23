@@ -1,11 +1,13 @@
 """The gateway says what it works on, so closing the last window never cuts it off (spec §9.2)."""
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 
 from enzo.brain import Message
 from enzo.schedule import Runner, Schedule
 from enzo.schedule.bus import Bus
+from enzo.schedule.store import Delivery, TaskEnd
 from enzo.store.repository import Store
 from tests.gateway.test_feed import Rig
 from tests.subagents.fakes import rig
@@ -36,11 +38,27 @@ async def test_the_users_message_that_waits_for_a_turn_counts_too(store: Store) 
     assert r.service.working() == 0
 
 
-async def test_the_gateway_does_not_stop_itself_while_a_reply_runs(store: Store) -> None:
+class NothingDue(Schedule):
+    """No database: the runner is stopped at any moment here, a query it runs included."""
+
+    def __init__(self) -> None:
+        pass
+
+    async def recover(self, *_: object) -> list[TaskEnd]:
+        return []
+
+    async def claim_due(self, now: datetime | None = None) -> list[Delivery]:
+        return []
+
+    async def next_due(self) -> datetime | None:
+        return None
+
+
+async def test_the_gateway_does_not_stop_itself_while_a_reply_runs() -> None:
     idle: list[bool] = []
-    runner = Runner(Schedule(store.engine), Bus(), tick_s=0.01, on_idle=lambda: idle.append(True))
+    runner = Runner(NothingDue(), Bus(), tick_s=0.01, on_idle=lambda: idle.append(True))
     jobs = 1
-    runner.connect(lambda _start: None, lambda: jobs > 0)
+    runner._busy = lambda: jobs > 0
     runner.start()
     try:
         await asyncio.sleep(0.1)
