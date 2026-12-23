@@ -46,6 +46,8 @@ class MemoryOut(BaseModel):
     source: str
     #: The user asked Enzo not to bring it up unasked (ADR 0094).
     quiet: bool
+    #: Why it comes with every message (ADR 0121); null: only when a message is about it.
+    always: Literal["safety", "diet", "self", "manner"] | None
 
 
 class NameIn(BaseModel):
@@ -67,6 +69,12 @@ class QuietIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     quiet: StrictBool
+
+
+class AlwaysIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    always: StrictBool
 
 
 class MemoryListOut(BaseModel):
@@ -201,6 +209,14 @@ def memory_routes(auth: params.Depends) -> APIRouter:
         except MemoryRefusedError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
 
+    @router.put("/{memory_id}/always")
+    async def set_always(memory_id: int, body: AlwaysIn, s: ServiceDep) -> MemoryOut:
+        """Typed or tapped by the user: only they take a fact off what always comes along."""
+        try:
+            return _out(await _memory(s.memory).set_always(memory_id, body.always))
+        except MemoryRefusedError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+
     @router.delete("/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def forget(memory_id: int, s: ServiceDep) -> None:
         try:
@@ -230,6 +246,7 @@ def _out(f: Fact) -> MemoryOut:
         conversation_id=f.conversation_id,
         source=provenance(f),
         quiet=f.quiet,
+        always=f.always,
     )
 
 

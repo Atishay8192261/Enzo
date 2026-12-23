@@ -71,13 +71,15 @@ function Keep({ onKeep }: { onKeep: () => void }) {
 export function RememberedList({
   client,
 }: {
-  client: Pick<MemoryClient, "memories" | "setMemoryQuiet" | "forgetMemory">;
+  client: Pick<MemoryClient, "memories" | "setMemoryQuiet" | "setMemoryAlways" | "forgetMemory">;
 }) {
   const [items, setItems] = useState<Remembered[] | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Taken off "always in mind" while this list is open: the button stays, to put one back. */
+  const [off, setOff] = useState<ReadonlySet<number>>(new Set());
   const trash = useRef(new Map<number, HTMLButtonElement>());
   const heading = useRef<HTMLHeadingElement>(null);
   const focusNext = useRef<number | "heading" | null>(null);
@@ -99,10 +101,17 @@ export function RememberedList({
     else trash.current.get(target)?.focus();
   }, [items, asking]);
 
-  const change = (m: Remembered) => {
+  const change = (m: Remembered) => save(client.setMemoryQuiet(m.id, !m.quiet));
+
+  const keepInMind = (m: Remembered) => {
+    if (m.always) setOff((all) => new Set(all).add(m.id));
+    save(client.setMemoryAlways(m.id, !m.always));
+  };
+
+  const save = (saving: Promise<Remembered>) => {
     setError(null);
     setSaid(null);
-    client.setMemoryQuiet(m.id, !m.quiet).then(
+    saving.then(
       (saved) => setItems((all) => all?.map((x) => (x.id === saved.id ? saved : x)) ?? null),
       (e: unknown) => setError(reasonOf(e)),
     );
@@ -148,6 +157,12 @@ export function RememberedList({
         “Don't bring up” keeps a memory but stops Enzo mentioning it unasked. It still answers when
         you ask about it.
       </p>
+      {items?.some((m) => m.always || off.has(m.id)) && (
+        <p className="muted">
+          “Always in mind” goes with every message, like an allergy. “Not always” sends one only
+          when you talk about it.
+        </p>
+      )}
       {items?.length === 0 && <p className="muted">Nothing yet.</p>}
       {items && items.length > 0 && (
         <ul className="mem-list">
@@ -161,6 +176,12 @@ export function RememberedList({
                     <>
                       {" · "}
                       <span className="mem-quiet">quiet</span>
+                    </>
+                  )}
+                  {m.always && (
+                    <>
+                      {" · "}
+                      <span className="mem-always">always in mind</span>
                     </>
                   )}
                 </small>
@@ -191,6 +212,15 @@ export function RememberedList({
                 </fieldset>
               ) : (
                 <span className="mem-actions">
+                  {(m.always || off.has(m.id)) && (
+                    <button
+                      type="button"
+                      className="ghost mem-toggle"
+                      onClick={() => keepInMind(m)}
+                    >
+                      {m.always ? "Not always" : "Always"}
+                    </button>
+                  )}
                   <button type="button" className="ghost mem-toggle" onClick={() => change(m)}>
                     {m.quiet ? "May bring up" : "Don't bring up"}
                   </button>

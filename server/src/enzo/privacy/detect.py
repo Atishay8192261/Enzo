@@ -346,6 +346,9 @@ class Known:
     places: tuple[tuple[float, float], ...] = ()
     memories: tuple[Remembered, ...] = ()
     rules: tuple[RuleTerms, ...] = ()
+    #: Health words Enzo knows from its records that the user did not say in this chat: in a
+    #: search they came from the records (ADR 0121).
+    health: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +474,11 @@ def _topics(text: str) -> list[Finding]:
         for kind, pattern in _TOPICS.items()
         for m in pattern.finditer(text)
     ]
+
+
+def health_words(text: str) -> frozenset[str]:
+    """The health words in ``text``, by their start: "allergic" and "allergy" are one."""
+    return frozenset(m.group().casefold()[:6] for m in _TOPICS["health"].finditer(text))
 
 
 def _identifiers(text: str, known: Known, channel: Channel) -> list[Finding]:
@@ -653,7 +661,8 @@ def _for_channel(found: Sequence[Finding], outgoing: Outgoing, known: Known) -> 
         if rule is not None:  # the user's own rule: always said, whatever the field asks
             out.append(_with(f, rule=rule, asks=True))
             continue
-        if not _counts(f.kind, channel, personal=personal):
+        from_records = f.kind == "health" and bool(health_words(f.words or "") & known.health)
+        if not _counts(f.kind, channel, personal=personal or from_records):
             continue
         if channel == "field" and _field_asks(f.kind, outgoing.field):
             continue
