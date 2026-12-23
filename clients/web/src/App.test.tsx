@@ -929,6 +929,22 @@ describe("App", () => {
     return { ...client, createConversation: () => client.conversation("c1") };
   }
 
+  it("shows the browser and Take control in a reopened chat whose card needs them", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:page");
+    URL.revokeObjectURL = vi.fn();
+    const client = waitingOn({
+      conversation: async () => ({
+        ...CONVERSATION,
+        pending_approvals: [{ ...CARD, tool: "browser_ask_control", summary: "Take control" }],
+        browser: "shop.test",
+      }),
+      browserPreview: async () => new Blob(["x"], { type: "image/png" }),
+      takeBrowserControl: vi.fn(),
+    } as Partial<Client>);
+    render(<App client={client} />);
+    expect(await screen.findByRole("button", { name: "Take control" })).toBeTruthy();
+  });
+
   it("sends a card's answer once: its buttons wait while it is on its way (#139)", async () => {
     let answer = () => {};
     const decide = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));

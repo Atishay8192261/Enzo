@@ -41,6 +41,7 @@ from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
 from enzo.brain.router import CantSeeImagesError
 from enzo.browser.held import login_card
+from enzo.browser.session import Browsers
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
@@ -159,6 +160,9 @@ class ConversationOut(BaseModel):
     pinned: bool = False
     #: Enzo learns nothing from it and deletes it later (ADR 0065).
     temporary: bool = False
+    #: The site its open browser task is on, so a reopened app shows the browser again
+    #: (a card may be asking the user to take control there, ADR 0111).
+    browser: str | None = None
 
 
 class ForkIn(_In):
@@ -212,6 +216,12 @@ class TurnIn(_In):
             msg = "images must be image ids from POST /images"
             raise ValueError(msg)
         return self
+
+
+def _browser_site(request: Request, conversation: uuid.UUID) -> str | None:
+    browsers: Browsers | None = getattr(request.app.state, "browsers", None)
+    task = browsers.peek(conversation) if browsers is not None else None
+    return task.site if task is not None else None
 
 
 def conversation_routes(auth: params.Depends) -> APIRouter:
@@ -269,7 +279,9 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         s.grants.end(conversation_id)  # what was approved for its session ends with it
 
     @router.get("/{conversation_id}")
-    async def get_conversation(conversation_id: uuid.UUID, s: ServiceDep) -> ConversationOut:
+    async def get_conversation(
+        conversation_id: uuid.UUID, request: Request, s: ServiceDep
+    ) -> ConversationOut:
         info = await _require(s, conversation_id)
         pending = await s.pending_approvals(conversation_id)
         return ConversationOut(
@@ -294,6 +306,7 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
             running=s.running(conversation_id),
             pinned=info.pinned,
             temporary=info.temporary,
+            browser=_browser_site(request, conversation_id),
         )
 
     @router.post("/{conversation_id}/stop")

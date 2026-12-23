@@ -561,6 +561,8 @@ export type ChatAction =
       temporary?: boolean;
       pinned?: boolean;
       context?: ContextUse | null;
+      /** The site its open browser task is on. */
+      browser?: string | null;
     }
   | { type: "offline"; error: string; refused?: boolean }
   /** A fresh chat was created by its first message. */
@@ -714,7 +716,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         totals: action.totals ?? NO_USAGE,
         turnStartedAt: null,
         firstWordAt: null,
-        browser: null,
+        browser: action.browser ?? null,
         computer: null,
         temporary: action.temporary ?? false,
         pinned: action.pinned ?? false,
