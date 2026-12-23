@@ -63,7 +63,7 @@ export function DeletedChats({ client }: { client: TrashClient }) {
 
   const n = chats?.length ?? 0;
   return (
-    <div className="deleted-chats">
+    <div className="library deleted-chats">
       <p className="muted">
         Chats you delete wait here. Delete forever removes a chat's messages, its pictures and what
         Enzo kept from it to search. What Enzo made from it stays, like memories, goals, scheduled
