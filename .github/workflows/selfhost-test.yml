@@ -156,7 +156,7 @@ jobs:
             enzo deploy remove --yes || true
             ssh target 'rm -rf ~/.local/share/uv ~/.local/bin/enzo ~/.cache/enzo ~/.cache/uv'
             rm -f half.log
-            enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 &
+            PYTHONUNBUFFERED=1 enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 &
             pid=$!
             for i in $(seq 1 400); do grep -q "$1" half.log && break; sleep 0.05; done
             if [ "$2" = kill ]; then pkill -f "ssh.*target" || true; else drop -I; fi
