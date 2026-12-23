@@ -48,7 +48,8 @@ Web: Settings → Connections → Connectors: a name, the address or command, th
 
 ## Popular services in one click (#230 D13)
 
-**Notion**, **Linear**, **Atlassian** (Jira and Confluence) and **Sentry** need nothing but your account there.
+**Notion**, **Linear**, **Atlassian** (Jira and Confluence), **Sentry**, **Todoist** and **Stripe** (reading only) need
+nothing but your account there.
 
 - Web: Settings → Connections → **Connect**. The service's sign-in page opens in a new tab. If your browser opened no
   tab, paste the link Enzo shows.
@@ -75,8 +76,8 @@ service adds later is blocked too.
 Stripe's local package: Enzo can't see which service is behind it. It can offer every tool, the ones that send money
 included. Each one that changes something still asks you on a card first, so read the card before you say yes.
 
-Their buttons, and Todoist's, are in `popular.json` but `hidden` until the script passes for them. Hugging Face's also waits for one real sign-in, which must
-show its tools' real names and which of them only read.
+Hugging Face has no button yet. It is `hidden` in `popular.json` until one real sign-in has shown its tools' real names
+and which of them only read.
 
 These cannot be on it today (their docs, read 2026-12-23):
 

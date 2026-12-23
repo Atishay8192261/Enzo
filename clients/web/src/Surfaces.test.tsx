@@ -2243,6 +2243,11 @@ describe("Connectors", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     const popular = await within(panel).findByRole("list", { name: "Popular connectors" });
     expect(within(popular).queryByRole("button", { name: "Connect Linear" })).toBeNull();
+    expect(within(popular).getByRole("button", { name: "Connect Todoist" })).toBeTruthy();
+    const stripe = within(popular).getByRole("button", { name: "Connect Stripe" }).closest("li");
+    expect(stripe?.textContent).toContain("reading only");
+    expect(stripe?.textContent).toContain("Start with a sandbox");
+    expect(within(popular).queryByText("Hugging Face")).toBeNull(); // not proven yet (ADR 0115)
     const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
     const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     fireEvent.click(within(popular).getByRole("button", { name: "Connect Notion" }));

@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
+import { tipFor } from "@enzo/chat";
 import type { Connector, ConnectorSpec } from "@enzo/sdk";
-import { connectorsReply, parseConnector } from "./commands.ts";
+import { connectorsReply, parseConnector, signInWords } from "./commands.ts";
 import { arrow, enter, fakeClient, gone, paste, press, screen, settle, until } from "./testing.tsx";
 
 const working = (more: Partial<Connector> = {}): Connector => ({
@@ -76,7 +77,17 @@ describe("a popular service by its name alone (#230 D13)", () => {
       needsKey: false,
     });
     expect(parseConnector(["my-own-server"])).toHaveProperty("error"); // not one Enzo knows
-    expect(parseConnector(["stripe"])).toHaveProperty("error"); // not offered yet (ADR 0115)
+    expect(parseConnector(["stripe"])).toEqual({
+      spec: { name: "stripe", url: "https://mcp.stripe.com", sign_in: true },
+      needsKey: false,
+    });
+    expect(parseConnector(["huggingface"])).toHaveProperty("error"); // not offered yet (ADR 0115)
+  });
+
+  it("says a service's tip while the user signs in there", () => {
+    const words = signInWords("stripe", "http://x/auth", tipFor("https://mcp.stripe.com"));
+    expect(words).toContain("Start with a sandbox");
+    expect(words.split("\n").at(-1)).toBe("http://x/auth"); // the link keeps its own line
   });
 });
 

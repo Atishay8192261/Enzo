@@ -1,6 +1,7 @@
 # ADR 0115 — Services Enzo only reads: Stripe and Hugging Face
 
-- **Status:** Accepted (2026-12-23), from a security review. The buttons stay hidden until the check script passes for each.
+- **Status:** Accepted (2026-12-23), from a security review. Todoist's and
+  Stripe's buttons show since the check script passed for them (one run, 2026-12-22). Hugging Face's stays hidden.
 - **Spec:** §8.2, §12.3, §12.5. Builds on ADR 0062 (user connectors) and 0098 (signing in to MCP servers).
 
 ## Context
