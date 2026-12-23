@@ -21,7 +21,7 @@ matched (a theatre note answered a plane-seat question). Past chats could not be
 | Anthropic | No embedding model; recommends Voyage AI (`voyage-4` family): a new account. | platform.claude.com embeddings page |
 | xAI, Moonshot | Docs unreachable from the cloud session: unverified, not offered. | — |
 | Local | all-MiniLM-L6-v2 (Apache-2.0, 22M params, 384 dims, 256-token input) as ONNX: 83 MB download, 90 MB on disk; 0.2 s to load, ~3 ms per question, ~70 ms per 800-char chunk on one core; ~110 MB extra memory once loaded. Archive pinned by SHA-256 as in chromadb 1.5.9's source; revision 7dbbc90. | measured here; `chroma-onnx-models.s3.amazonaws.com` |
-| Runtime | onnxruntime 1.32.0 (MIT) + tokenizers 0.23.3. onnxruntime has no Intel-Mac wheel since 1.24 and needs macOS 14 on Apple silicon: `>=1.23.2` lets `uv tool install` pick 1.23.2 there (checked with `uv pip compile --python-platform`). fastembed was not used: it pins its own downloads (no hash), pulls Pillow, and caches in a temp folder. | PyPI JSON, uv |
+| Runtime | onnxruntime 1.32.0 (MIT) + tokenizers 0.23.3. onnxruntime has no Intel-Mac wheel since 1.24 and needs macOS 14 on Apple silicon: `>=1.23.2` lets `uv tool install` pick 1.23.2 there (checked with `uv pip compile --python-platform`). fastembed was not used: it pins its own downloads (no hash), pulls Pillow, and caches in a temp folder. Amended 2026-12-23: tokenizers is gone; it brought Hugging Face's download client along (8 MB to download, 28 MB on disk on Linux), which Enzo never uses. Enzo's own WordPiece (`enzo.semantic.wordpiece`, about 100 lines) gives the same numbers, compared with the package character by character in `tests/semantic/test_wordpiece.py`, so stored vectors still fit. | PyPI JSON, uv |
 
 ## Decisions
 
@@ -89,7 +89,7 @@ matched (a theatre note answered a plane-seat question). Past chats could not be
 
 - `/memory` says whether search by meaning is on; `enzo doctor` checks the model;
   `scripts/dev.sh` checks pgvector (FIX: `postgresql-16-pgvector`; on macOS the pgvector install page).
-- About 100 MB more installed (onnxruntime, numpy, tokenizers) and 90 MB of model data.
+- About 100 MB more installed (onnxruntime, numpy) and 90 MB of model data.
 - Exact search scales to tens of thousands of chunks; an HNSW index (with pgvector 0.8's iterative
   scans for filters) is the next step if it grows past that.
 - English-only (the model and the full-text configuration). Evals still run memory on words (no
