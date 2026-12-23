@@ -15,7 +15,6 @@ from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
 from enzo.brain import ToolCall
-from enzo.connectors.custom import ServerSpec
 from enzo.connectors.limits import HUGGING_FACE, STRIPE, limit_for
 from enzo.connectors.mcp import ConnectorError
 from enzo.gateway.custom_connectors import UserConnectors
@@ -23,7 +22,7 @@ from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
 from tests.connectors.notes_server import Notes
 from tests.connectors.oauth_server import OAuth, oauth_notes_app
-from tests.connectors.test_custom import app_with, connectors
+from tests.connectors.test_custom import app_with, connectors, http_notes
 from tests.connectors.test_sign_in import consent
 from tests.fakes import fake_key
 from tests.gateway.test_api import service
@@ -176,13 +175,32 @@ def test_the_limit_goes_by_the_address_however_it_is_written_and_whatever_its_na
         assert limit_for(free) is None, free
 
 
-async def test_a_key_the_user_made_is_theirs_to_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_pasted_key_gets_the_same_list_as_a_sign_in(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Security review of ADR 0115: with a pasted key, one yes to a card let ``send_money`` run."""
     monkeypatch.setattr("enzo.connectors.limits.LIMITS", {"127.0.0.1": STRIPE})
-    spec = ServerSpec(name="stripe", url="http://127.0.0.1:9/mcp")
-    connector = connectors(tmp_path)._connector(spec, fake_key("stripe"))
-    assert connector.server.allow is None  # as before: every change still asks on a card
+    state, key = Service(), fake_key("stripe")
+    for name in OFFERED:
+        state.offer(name)
+    registry = ToolRegistry([])
+    custom = connectors(tmp_path, registry)
+    async with http_notes(Notes(key=key), state.mcp) as url:
+        body = {"name": "pay", "url": url, "key": key, "reads": list(OFFERED)}
+        async with app_with(service(store, {}), custom) as c:
+            preview = (await c.post("/connectors/check", json=body)).json()
+            assert (await c.post("/connectors", json=body)).status_code == 200
+        outcome = await registry.execute(call("pay_send_money"), approved=True)
+        assert (outcome.status != "ok", state.called) == (True, [])
+        with pytest.raises(ConnectorError, match="nothing was sent"):
+            await custom._live["pay"].call("send_money", {"what": "x"}, confirmed=True)
+        assert state.called == []
+        assert [t["name"] for t in preview["tools"]] == [
+            "stripe_api_read",
+            "get_stripe_account_info",
+        ]
+        assert preview["note"] == STRIPE.note
+        assert (await registry.execute(call("pay_stripe_api_read"))).status == "ok"
 
 
 def test_nothing_that_changes_things_or_costs_money_is_allowed() -> None:
