@@ -86,7 +86,7 @@ def shoot(code_for, mode: str, phone: bool) -> None:
             page.wait_for_timeout(800)
             settings.first.click()
             page.get_by_role("button", name="Deleted chats").click()
-            page.get_by_text("Chats you delete wait here").wait_for()
+            page.get_by_text("Delete forever removes a chat for good").wait_for()
             page.get_by_text(TITLES[0]).wait_for()
             page.wait_for_timeout(600)  # the page's own motion settles
             page.screenshot(path=OUT / f"1-list-{name}.png")
