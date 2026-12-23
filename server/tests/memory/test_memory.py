@@ -274,7 +274,7 @@ async def test_the_tools_save_search_and_forget(memory: Memory) -> None:
     bad = await registry.execute(remember("c4", "x", kind="secret"))
     assert bad.status == "invalid_arguments"  # checked before anything runs
     gone = await registry.execute(ToolCall(id="c5", name="forget", arguments_json='{"id": 1}'))
-    assert json.loads(gone.result.content)["text"] == "Prefers short answers."
+    assert json.loads(gone.result.content)["text"] == "[forgotten]"  # its words are gone
     assert await memory.all() == []
 
 

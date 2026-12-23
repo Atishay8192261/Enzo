@@ -241,7 +241,7 @@ async def test_a_saved_server_that_is_down_shows_why_and_comes_back_on_a_check(
     down = await custom.check("notes")  # the server is gone now
     assert down is not None
     assert down.state == "failed"
-    assert "could not connect" in (down.detail or "")
+    assert "Enzo could not reach Notes" in (down.detail or "")
     assert custom._registry.all() == []  # its tools are not offered while it is down
 
 

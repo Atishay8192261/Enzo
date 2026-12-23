@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import tempfile
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -29,6 +30,7 @@ from typing import TYPE_CHECKING, Literal
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.context import current_conversation, turn_var
 from enzo.memory.facts import (
     HAND_EDIT,
@@ -43,8 +45,8 @@ from enzo.memory.facts import (
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, parse, render
 from enzo.memory.sensitive import KeepOut, Topic
-from enzo.store.recalled import take_out_recalled
-from enzo.store.schema import Conversation, MemoryRow
+from enzo.store.recalled import FORGOTTEN, Gone, take_out
+from enzo.store.schema import Conversation, MemoryRow, MessageRow
 
 if TYPE_CHECKING:
     from enzo.semantic import SemanticIndex
@@ -249,6 +251,20 @@ class Memory:
             self._changed()
             await self._write_file()
         return found[0]
+
+    async def tidy(self, conversation_id: uuid.UUID, newest: int) -> int:
+        """After a turn's save: a memory forgotten while the turn ran leaves what it just saved
+        (its recall line, a tool's result naming it). The lock is held for this check only,
+        never while the model works, so a forget waits at most for one save's check."""
+        if newest <= 0:
+            return 0
+        async with self._lock, self._sessions.begin() as session:
+            gone = await gone_since(session, conversation_id, newest)
+            if not gone:
+                return 0
+            changed = await take_out(session, gone_memories(gone, chats=[conversation_id]))
+        log.info("memory.tidied", extra={"memories": gone, "messages": changed})
+        return changed
 
     async def set_quiet(self, memory_id: int, quiet: bool) -> Fact:
         """Turn quiet on or off for a current memory, in place (ADR 0094): not a new version."""
@@ -584,23 +600,85 @@ class _Merge:
 
 
 async def _forget(session: AsyncSession, memory_id: int) -> int:
-    """Delete a memory and every version before it; how many rows went. Their lines go from
-    every chat they were recalled into, in the same transaction (``take_out_recalled``): the
-    one path for /forget, the web's Delete, the brain's ``forget`` and a line removed by hand."""
+    """Delete a memory and every version before it; how many rows went. Their words go from
+    every chat they reached, in the same transaction (``enzo.store.recalled``): the one path for
+    /forget, the web's Delete, the brain's ``forget`` and a line removed by hand."""
     chain = [memory_id]
+    texts: list[str] = []
     row = await session.get(MemoryRow, memory_id)
-    while row is not None and row.replaces is not None:
+    while row is not None:
+        texts += [t for t in (row.text, row.about) if t]
+        if row.replaces is None:
+            break
         chain.append(row.replaces)
         row = await session.get(MemoryRow, row.replaces)
     await session.execute(delete(MemoryRow).where(MemoryRow.id.in_(chain)))
-    starts = tuple(memory_line_start(i) for i in chain)
-    await take_out_recalled(
-        session,
+    await take_out(session, gone_memories(chain, texts))
+    return len(chain)
+
+
+def gone_memories(
+    ids: Sequence[int], texts: Sequence[str] = (), chats: Sequence[uuid.UUID] | None = None
+) -> Gone:
+    """Where deleted memories' words can be in a saved chat: their recall lines, the memory
+    tools' results and ``remember``'s own arguments (ADR 0007)."""
+    starts = tuple(memory_line_start(i) for i in ids)
+    return Gone(
         heading=MEMORY_HEADING,
         marks=[s.removeprefix("- ") for s in starts],
-        gone=lambda line: line.startswith(starts),
+        record=lambda line: line.startswith(starts),
+        tools=MEMORY_TOOLS,
+        in_result=lambda shown: _forgotten(shown, set(ids)),
+        arguments_of=("remember",),
+        card=lambda args: args.get("id") in set(ids),
+        texts=texts,
+        chats=chats,
     )
-    return len(chain)
+
+
+async def gone_since(session: AsyncSession, conversation_id: uuid.UUID, newest: int) -> list[int]:
+    """Memories the chat's ``newest`` saved messages name that no longer exist: forgotten while
+    the turn that saved them ran (security review, 2026-12-23)."""
+    rows = await session.scalars(
+        select(MessageRow.body)
+        .where(MessageRow.conversation_id == conversation_id, MessageRow.role.in_(("user", "tool")))
+        .order_by(MessageRow.seq.desc())
+        .limit(newest)
+    )
+    named: set[int] = set()
+    for body in rows:
+        named |= _named(Message.model_validate(body))
+    if not named:
+        return []
+    known = set(await session.scalars(select(MemoryRow.id).where(MemoryRow.id.in_(named))))
+    return sorted(named - known)
+
+
+def _forgotten(shown: dict[str, object], ids: set[int]) -> dict[str, object] | None:
+    """A memory as a memory tool showed it (``{"id": 3, "text": …}``), its words forgotten."""
+    if shown.get("id") not in ids or "text" not in shown:
+        return None
+    return {
+        k: FORGOTTEN if k in ("text", "about") and isinstance(v, str) else v
+        for k, v in shown.items()
+    }
+
+
+def _named(message: Message) -> set[int]:
+    out: set[int] = set()
+    for part in message.parts[1:] if message.role == "user" else message.parts:
+        if isinstance(part, TextPart) and part.text.startswith(MEMORY_HEADING):
+            out |= {int(m) for m in _LINE.findall(part.text)}
+        elif isinstance(part, ToolResult) and part.name in MEMORY_TOOLS:
+            out |= {int(m) for m in _RESULT_ID.findall(part.content)}
+    return out
+
+
+#: A recalled memory's line, and a memory's number in a memory tool's result.
+_LINE = re.compile(r"^- #(\d+) ", re.MULTILINE)
+_RESULT_ID = re.compile(r'"id":\s*(\d+)')
+#: The tools whose results name memories by number.
+MEMORY_TOOLS = ("remember", "forget", "search_memory")
 
 
 def _keepable(lines: Sequence[str]) -> tuple[list[str], list[str]]:

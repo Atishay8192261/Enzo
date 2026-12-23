@@ -44,8 +44,25 @@ for `/forget`, the web's Delete, the brain's `forget` and a line removed from Me
   those.
 - The other choice, not saving recall with the message, would change every turn's history (a
   cache miss and the same thinking problem on every turn) and leave old chats as they were.
+- The memory tools' results (`remember`, `search_memory`, `forget`), `remember`'s arguments, the
+  step ledger's label and the approval card lose the words too: they become `[forgotten]`, and
+  every call keeps its result. `forget`'s own result never says the words.
+- A turn that runs while a memory is deleted saves after the delete: after each save, Enzo checks
+  under the memory lock (held only for that check, never during a model call) whether that save
+  names a memory that is gone, and takes it out. Two deletes at once take turns (an advisory
+  lock) and lock rows in id order.
+- A reply that was only thinking gets "(This reply had no words.)", since an empty reply is
+  refused.
+- Enzo's own words stay: its replies, its summaries of long chats and chat search can still say
+  what a deleted memory said. The delete question and the privacy notes say so.
+- Measured: one forget over 50,000 saved messages takes 1.1 s (2.9 s when the memory was
+  recalled into every chat).
 - The same holds for people (ADR 0036): forgetting a person takes their record out of saved
   messages, with the ties other people's records showed to them; forgetting one fact takes its
-  line. Goals and tracked items can only be closed, not deleted, so their lines stay. An other
+  line (only the mark Enzo writes after it counts, so a fact whose words hold "(#12; …" is not
+  fact 12). The people tools' results, `note_person`'s arguments, the step label and the card
+  lose the words too, and a person or fact forgotten during a turn leaves that turn's save, the
+  same way as memories. Goals and tracked items can only be closed, not deleted, so their lines
+  stay. An other
   name forgotten on its own stays in old messages' "(also …)" for now. Excerpts of a chat
   deleted forever, recalled into another chat, belong with Delete forever (ADR 0018).

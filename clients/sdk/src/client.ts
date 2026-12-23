@@ -81,6 +81,11 @@ export interface ChatSummary {
   pinned?: boolean;
 }
 
+/** How many chats were deleted for good. */
+interface Erased {
+  chats: number;
+}
+
 /** A chat in the trash (ADR 0018): kept, so it can be brought back. */
 export interface TrashedChat extends ChatSummary {
   trashed_at: string;
@@ -1637,6 +1642,20 @@ export class GatewayClient {
   /** Chats in the trash, most recently deleted first (ADR 0018). */
   trashedConversations(limit = 30): Promise<TrashedChat[]> {
     return this.#json("GET", `/conversations/trash?limit=${limit}`) as Promise<TrashedChat[]>;
+  }
+
+  /** Deletes a chat in the trash for good, with what only it held (its messages, its long
+   * texts, the images only it showed). Memories and files in ~/Enzo stay. Can't be undone:
+   * ask the user first. */
+  async deleteForever(id: string): Promise<number> {
+    const r = (await this.#json("DELETE", `/conversations/trash/${enc(id)}`)) as Erased;
+    return r.chats;
+  }
+
+  /** Deletes every chat in the trash for good; how many went. Can't be undone: ask first. */
+  async emptyTrash(): Promise<number> {
+    const r = (await this.#json("DELETE", "/conversations/trash")) as Erased;
+    return r.chats;
   }
 
   /** Takes a chat out of the trash, back in the list as it was. */

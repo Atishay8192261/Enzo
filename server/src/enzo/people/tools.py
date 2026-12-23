@@ -25,6 +25,7 @@ from enzo.people.records import (
 from enzo.people.store import NewFact, NewTie, People
 from enzo.people.tracked import KEEP, Tracked, TrackedItem, TrackedKind, TrackedRefusedError
 from enzo.schedule.tools import user_zone
+from enzo.store.recalled import FORGOTTEN
 from enzo.today import not_yet, user_today
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
@@ -459,7 +460,10 @@ def people_tools(
             gone = await people.forget(p.person, fact=p.fact, alias=p.alias)
         except PeopleRefusedError as exc:
             raise ValueError(str(exc)) from None
-        return ForgotOut(forgotten=gone.what, cancelled_reminders=list(gone.cancelled))
+        # A forgotten person's or fact's words are gone from every chat: this result that stays
+        # in this one never says them (another name forgotten alone is not taken out yet).
+        what = gone.what if p.alias is not None else FORGOTTEN
+        return ForgotOut(forgotten=what, cancelled_reminders=list(gone.cancelled))
 
     def birthday(p: BirthdayParams) -> str:
         who = p.person if isinstance(p.person, str) else f"#{p.person}"

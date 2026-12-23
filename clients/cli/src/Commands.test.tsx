@@ -778,6 +778,8 @@ describe("accounts", () => {
 
     await enter(s, "/logout github");
     const frame = await until(s, "Enzo had no way to ask GitHub");
+    expect(frame).toContain("Authorized GitHub Apps");
+    expect(frame).toContain("Installed GitHub Apps");
     expect(lines(frame).some((l) => l.includes("│ https://github.com/settings/applications"))).toBe(
       true,
     );

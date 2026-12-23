@@ -26,9 +26,12 @@ Everything Enzo keeps is on the computer that runs it:
 
 Enzo remembers what you tell it about yourself so it can help, including personal things such as your health,
 beliefs or money you owe. The first time it keeps one of those, it tells you. These memories stay on the computer
-that runs Enzo, and Enzo never puts them in an email, form, post or search unless you ask it to. You can see and
-remove any memory with `/memory` or in the web app under Settings, Memories, or ask Enzo to forget it. `/memory
-sensitive on` stops Enzo keeping these topics at all.
+that runs Enzo, and Enzo never puts them in an email, form, post or search unless you ask it to. You can see every
+memory with `/memory` or in the web app under Settings, Memories. Delete any memory in Settings > Memories, or
+with `/forget`. Deleting a memory also takes its words out of every chat where Enzo used it: the memory note sent
+with your message and the results of Enzo's memory tools. What you typed yourself stays until you delete the chat,
+and Enzo's own replies, its summaries of long chats and chat search keep what they already said. Backups made
+before still hold it, and the database keeps deleted text on disk until it reuses the space. Forgetting a person, or one fact about them, works the same way. `/memory sensitive on` stops Enzo keeping these topics at all.
 
 What you give Enzo (what you type, upload or let it read) is yours to decide. Enzo does not scan your pictures or
 files for private details before using them.
