@@ -12,6 +12,10 @@ him, may push. Never put the values in the repository, an issue or a chat. The "
 Google whether it accepts them (with a code nobody was given, so nobody is signed in), and stops the release if they are
 missing or refused. It says why, never the values.
 
+To ask Google without releasing, for example before a release or after changing the secret, push a tag that starts with
+`v0.0.0-signin-check` (`git tag v0.0.0-signin-check-1 origin/main && git push origin v0.0.0-signin-check-1`). It runs
+only that check (`.github/workflows/check-sign-in.yml`) and builds and publishes nothing. Delete the tag afterwards.
+
 ## Changing the secret
 
 Google allows two secrets at once, so nobody has to be cut off.

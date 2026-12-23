@@ -10,7 +10,7 @@ The check asks Google to exchange a code nobody was given, so it can never sign 
 says `invalid_client` for a client it does not accept (seen 2026-12-23 with a made-up one) and
 `invalid_grant` when only the code is wrong. That proves the secret only if Google looks at it
 before the code, so a made-up secret goes first and must be refused.
-Usage: python pin_sign_in.py
+Usage: python pin_sign_in.py [--check]   (--check: ask Google only, on a v0.0.0-signin-check tag)
 """
 
 import http.client
@@ -21,6 +21,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 ID = re.compile(r"[0-9A-Za-z._-]+\.apps\.googleusercontent\.com")
@@ -76,7 +77,10 @@ def check(client_id: str, secret: str) -> None:
         )
 
 
-def main() -> None:
+def main(args: Sequence[str] = ()) -> None:
+    """``--check``: ask Google only, and write nothing."""
+    if list(args) not in ([], ["--check"]):
+        sys.exit("usage: python pin_sign_in.py [--check]")
     names = ("ENZO_GOOGLE_CLIENT_ID", "ENZO_GOOGLE_CLIENT_SECRET")
     client_id, secret = (os.environ.get(name, "").strip() for name in names)
     missing = [name for name, value in zip(names, (client_id, secret), strict=True) if not value]
@@ -87,6 +91,9 @@ def main() -> None:
     if not SECRET.fullmatch(secret):
         sys.exit("ENZO_GOOGLE_CLIENT_SECRET is not a Google client secret")
     check(client_id, secret)
+    if args:
+        print("Google accepts Enzo's sign-in: nothing was built or written")
+        return
     out = Path("server/src/enzo/_release.json")
     meta = json.loads(out.read_text(encoding="utf-8"))
     meta["google_client"] = {"client_id": client_id, "client_secret": secret}
@@ -95,4 +102,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

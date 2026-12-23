@@ -16,7 +16,8 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # Not the tag that only asks Google about the sign-in (check-sign-in.yml).
+    tags: ["v*", "!v0.0.0-signin-check*"]
   pull_request:
     paths:
       - .github/workflows/release.yml

@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 SCRIPT = Path(__file__).parents[2] / ".github" / "release" / "pin_sign_in.py"
 ID = "12-enzo.apps.googleusercontent.com"
@@ -211,3 +212,47 @@ def test_no_answer_stops_the_release(
         port = closed.getsockname()[1]
     monkeypatch.setattr(script, "TOKEN_URL", f"http://127.0.0.1:{port}/token")
     assert "could not ask Google" in stops(script, capsys)
+
+
+def test_a_check_alone_writes_nothing(
+    script: ModuleType, google: Google, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script.main(["--check"])
+    assert "google_client" not in meta()
+    assert len(google.asked) == 2
+    assert SECRET not in capsys.readouterr().out
+
+
+def test_a_check_alone_stops_on_a_wrong_pair(
+    script: ModuleType, google: Google, capsys: pytest.CaptureFixture[str]
+) -> None:
+    google.right = WRONG
+    with pytest.raises(SystemExit, match="does not accept"):
+        script.main(["--check"])
+
+
+def test_an_unknown_argument_stops(script: ModuleType, google: Google) -> None:
+    """Never a release's step by mistake: a typed-wrong check must not write the package."""
+    with pytest.raises(SystemExit, match="usage"):
+        script.main(["--chekc"])
+    assert google.asked == []
+
+
+def test_the_check_tag_can_never_release() -> None:
+    """A tag that only checks (v0.0.0-signin-check…) must not reach the build, the GitHub release
+    or PyPI, and its workflow may only read the code."""
+    folder = SCRIPT.parents[1] / "workflows"
+    release = yaml.safe_load((folder / "release.yml").read_text())
+    check = yaml.safe_load((folder / "check-sign-in.yml").read_text())
+    # YAML 1.1 reads the key `on` as true.
+    assert release[True]["push"] == {"tags": ["v*", "!v0.0.0-signin-check*"]}
+    assert check[True] == {"push": {"tags": ["v0.0.0-signin-check*"]}}
+    assert check["permissions"] == {"contents": "read"}
+    ((_, job),) = check["jobs"].items()
+    assert "permissions" not in job
+    assert job["environment"] == "release"
+    steps = [step.get("uses", step.get("run")) for step in job["steps"]]
+    assert [step.split("@")[0] for step in steps] == [
+        "actions/checkout",
+        "python3 .github/release/pin_sign_in.py --check",
+    ]
