@@ -49,7 +49,7 @@ from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, shown, state_dir
-from enzo.store.reach import DatabaseUnreachableError
+from enzo.store.reach import DatabaseUnreachableError, NewerDatabaseError
 from enzo.updates import INSTALL
 
 if TYPE_CHECKING:
@@ -331,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         SshError,
         TunnelError,
         DatabaseUnreachableError,
+        NewerDatabaseError,
     ) as exc:
         print(f"{BAD} {exc}", file=sys.stderr)
         return 1
@@ -472,6 +473,23 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         first = not bundled_db.set_up(data_dir())
         url = bundled_db.start(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
+    # A new version about to change the database backs it up first (the last two are kept):
+    # going back to the older Enzo must never depend on the user having made a backup.
+    from enzo import backup as backups  # noqa: PLC0415
+
+    try:
+        before = backups.before_update(url, _backup_folders())
+    except backups.BackupError as e:
+        log.error("database.backup_before_update_failed")
+        print(f"{BAD} {e}", file=sys.stderr)
+        return 1
+    if before is not None:
+        line = (
+            f"Enzo {__version__} changes its database on this start: backed it up first to"
+            f" {shown(before.path)} ({backups.size_words(before.size)})."
+        )
+        log.info("database.backed_up_before_update", extra={"bytes": before.size})
+        print(line, file=sys.stderr)
     upgrade(url)  # every start: `enzo update` needs no separate migration step
     settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
     if managed:
