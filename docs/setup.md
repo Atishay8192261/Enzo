@@ -17,10 +17,17 @@ Run this as yourself, not with `sudo`:
 curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh
 ```
 
-It installs uv if you don't have it (uv brings Python), then Enzo, all inside your home folder. The
-end of the output looks like this:
+It installs uv if you don't have it (uv brings Python), then Enzo, all inside your home folder.
+Every package is checked against the SHA-256 the release pins before anything is installed. The
+output looks like this (the long list of packages is left out):
 
 ```text
+Installing Enzo…
+Using uv at /home/you/.local/bin/uv
+Downloading Enzo and checking every file against the SHA-256 this release pins…
+Resolved 101 packages in 21ms
+Prepared 101 packages in 4ms
+Installed 101 packages in 49ms
 Installed 2 executables: enzo, enzo-server
 
 Enzo is installed. Start it with:  enzo
@@ -183,12 +190,13 @@ at the provider until you delete them there.
 
 ## What this guide was checked on
 
-Run on Dec 23, 2026, on a clean Linux x64 machine as a normal user, with Enzo 0.4.0:
+Run on Dec 23, 2026, on a clean Linux x64 machine as a normal user, with Enzo 0.4.0, then the
+install and update steps again with 0.4.1 once it was released:
 
 - **Tested:** the curl install, `enzo --version`, `enzo doctor` before and after the first start, the
   first `enzo` (terminal app download and the setup screen above), `enzo web` starting, `enzo ask`
   with no account, `enzo logs`, `enzo backup`, `enzo update`, `enzo stop`, running the installer
-  again, and the remove steps.
+  again (it moved 0.4.0 to 0.4.1), and the remove steps.
 - **Not tested in this pass:** macOS, Sign in with ChatGPT, real API keys, Google, GitHub, the web
   first run in a browser (the picture above is from the web app's own screenshot checks), and
   `uv tool install enzo-agent`.
