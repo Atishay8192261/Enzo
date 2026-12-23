@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Literal
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from enzo.boxes.kept import reading_waits, wrote
 from enzo.context import current_conversation, turn_var
 from enzo.memory.facts import same_key
 from enzo.memory.guard import secret_reason
@@ -426,7 +427,7 @@ class People:
 
     async def _read_back(self) -> FileEdits | None:
         path = self.file
-        if path is None:
+        if path is None or reading_waits(path):  # a command could be writing it (ADR 0118)
             return None
         try:
             return await self._reconcile(path)
@@ -523,6 +524,7 @@ class People:
             everyone = await _load(session)
         body = render(everyone, written_at=datetime.now(UTC), kept=self._kept, notes=self._notes)
         self._seen = await asyncio.to_thread(_write_whole, path, body)
+        wrote(path, body)
 
 
 def replace_text(fact: NewFact, text: str) -> NewFact:

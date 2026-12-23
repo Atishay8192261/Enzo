@@ -1,5 +1,7 @@
 """Every screen of the web app, laid out by a real browser at the sizes people have."""
 
+from pathlib import Path
+
 import pytest
 from playwright.sync_api import Page, ViewportSize
 
@@ -155,3 +157,15 @@ def test_the_button_that_ends_arranging_can_be_read(open_enzo: Open, chats: dict
         "e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]"
     )
     assert (text, ground) == ("rgb(29, 29, 31)", "rgb(245, 245, 247)")
+
+
+def test_a_card_says_what_a_command_opens_on_a_line_of_its_own(
+    enzo: Enzo, open_enzo: Open, tmp_path: Path
+) -> None:
+    """Run together, the end of the command's text could pass for Enzo's own words."""
+    enzo.say(f'tool run_command {{"command": "ls {tmp_path}"}}')
+    page = open_enzo(DESKTOP)
+    page.get_by_role("button", name="Review").first.click()
+    words = page.locator(".approval .summary").last.inner_text()
+    page.get_by_role("button", name="Deny", exact=True).last.click()
+    assert words == f"Run this in your Enzo folder: ls {tmp_path}\nIt can also open: {tmp_path}"
