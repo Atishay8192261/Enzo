@@ -154,4 +154,10 @@ def test_the_button_that_ends_arranging_can_be_read(open_enzo: Open, chats: dict
     text, ground = done.evaluate(
         "e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]"
     )
-    assert (text, ground) == ("rgb(29, 29, 31)", "rgb(245, 245, 247)")
+    # The look follows the hour: a dark button by day, a light one at night.
+    night = page.evaluate("document.documentElement.style.colorScheme") == "dark"
+    assert (text, ground) == (
+        ("rgb(29, 29, 31)", "rgb(245, 245, 247)")
+        if night
+        else ("rgb(249, 249, 250)", "rgb(29, 29, 31)")
+    )
