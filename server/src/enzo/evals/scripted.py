@@ -475,6 +475,11 @@ PAGES = {
 }
 
 
+def _opened(p: ReadParams) -> str:
+    """As the real ``read_page`` says it: an address Enzo made up asks first (ADR 0104)."""
+    return p.url
+
+
 def fake_web() -> list[Tool[Any, Any]]:
     searched: list[str] = []
 
@@ -488,7 +493,12 @@ def fake_web() -> list[Tool[Any, Any]]:
         ]
         return SearchResults(query=params.query, results=hits)
 
-    @tool(name="read_page", description="Read a page.", untrusted_output=True)
+    @tool(
+        name="read_page",
+        description="Read a page.",
+        untrusted_output=True,
+        address=_opened,
+    )
     async def read_page(params: ReadParams) -> Page:
         if params.url in PAGES:
             return Page(url=params.url, title=None, text=PAGES[params.url], truncated=False)

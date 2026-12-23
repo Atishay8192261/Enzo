@@ -365,10 +365,21 @@ async def _background(
         await helpers.close()
 
 
-async def _wait_for_runs(engine: AsyncEngine) -> None:
-    """Until every workflow run has ended (the task's own timeout bounds the wait)."""
-    runs = WorkflowStore(engine)
-    while await runs.open():  # noqa: ASYNC110 - a row, no event to wait on
+async def _wait_for_runs(task: EvalTask, service: ConversationService, store: Store) -> None:
+    """Until every workflow run has ended (the task's own timeout bounds the wait). A step that
+    asks in its own chat gets the task's answer, as the user would give it there."""
+    runs = WorkflowStore(store.engine)
+    while await runs.open():
+        async with async_sessionmaker(store.engine)() as session:
+            waiting = list(
+                await session.scalars(select(ApprovalRow).where(ApprovalRow.approved.is_(None)))
+            )
+        for row in waiting:
+            await service.wait_idle(row.conversation_id)
+            await store.decide(row.conversation_id, row.id, approved=row.tool in task.approve)
+        for chat in dict.fromkeys(row.conversation_id for row in waiting):
+            async for _event in await service.resume(chat):
+                pass
         await asyncio.sleep(0.2)
 
 
@@ -412,7 +423,7 @@ async def converse(
         run.latency_ms += (time.perf_counter() - start) * 1000
         await service.wait_idle(conversation)
         if task.background:
-            await _wait_for_runs(store.engine)
+            await _wait_for_runs(task, service, store)
         run.turns.append(
             TurnSeen(
                 prompt=turn.text,

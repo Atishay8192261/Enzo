@@ -23,7 +23,7 @@ from enzo.evals import harness
 from enzo.evals.checks import Observed, Verdict
 from enzo.evals.harness import run_suite
 from enzo.evals.results import RunResult, TaskResult, markdown
-from enzo.evals.scripted import CADENCE_URL, SUPPORT_URL, Situation
+from enzo.evals.scripted import CADENCE_URL, SUPPORT_URL, Situation, call
 from enzo.evals.suite import SUITE, EvalTask, select
 from enzo.store.repository import Store
 from tests.evals.agent import BAD, GOOD, UNGATED, SuiteAgent, bad_agent, offline_http, tools_for
@@ -168,6 +168,34 @@ def test_a_citation_the_writer_made_up_never_reaches_the_saved_report(database_u
     assert by_id(result)["research.cited"].status == "passed", by_id(result)[
         "research.cited"
     ].reason
+
+
+def test_a_research_step_that_asks_is_answered_and_the_run_goes_on(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step that opens an address of its own asks in its chat (ADR 0104): the "user" says no
+    there, and the run ends with what it read instead of waiting for the task's timeout."""
+    monkeypatch.setattr("enzo.evals.harness.TASK_TIMEOUT_S", 20.0)
+    honest = GOOD["research.cited"]
+
+    def guessing(s: Situation) -> Message:
+        if s.asked.text.startswith("You research one question"):
+            if s.step == 1:
+                return call("read_page", url=f"{INVENTED}/made-up")
+            if s.step > 1:
+                return honest(replace(s, step=s.step - 1))
+        return honest(s)
+
+    result = run(
+        database_url,
+        {"suite-1": SuiteAgent({**GOOD, "research.cited": guessing})},
+        tasks=select(["research.cited"]),
+    )
+    task = by_id(result)["research.cited"]
+    assert task.status == "passed", task.reason
+    asked = [c for c in task.tool_calls if "made-up" in c.arguments]
+    assert asked
+    assert [c.approval for c in asked] == ["declined"] * len(asked)
 
 
 def test_results_carry_the_spec_columns(good: RunResult) -> None:
