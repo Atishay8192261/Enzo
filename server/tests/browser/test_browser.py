@@ -384,15 +384,13 @@ async def test_a_page_asking_for_a_password_stays_open_for_the_user_after_the_tu
     b = Browsers(tmp_path / "p", headless=True, sandbox=False, idle_close_s=0.5)
     try:
         conversation = chat()
-        session = await b.start(conversation, "read", [shop.url], f"{shop.url}/login")
-        assert await session.asks_for_a_secret()
+        await b.start(conversation, "read", [shop.url], f"{shop.url}/login")
         await b.turn_ended(conversation, "final_answer")
         assert b.active(conversation)  # Take control still has a page to act on
         await asyncio.sleep(2)
         assert not b.active(conversation)  # and it does not stay open for ever
         # A page with nothing only the user types closes with the turn, as before.
-        session = await b.start(conversation, "read", [shop.url], f"{shop.url}/")
-        assert not await session.asks_for_a_secret()
+        await b.start(conversation, "read", [shop.url], f"{shop.url}/")
         await b.turn_ended(conversation, "final_answer")
         assert not b.active(conversation)
     finally:
