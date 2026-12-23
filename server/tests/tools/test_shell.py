@@ -111,15 +111,36 @@ async def test_a_program_that_left_the_group_is_stopped_too(root: Path) -> None:
     assert not (root / "late").exists()
 
 
-def test_leftovers_are_found_by_their_mark_only(tmp_path: Path) -> None:
-    for pid, environ in (("101", b"PATH=/bin\0ENZO_RUN=abc\0"), ("102", b"ENZO_RUN=abcd\0")):
-        (tmp_path / pid).mkdir()
-        (tmp_path / pid / "environ").write_bytes(environ)
-    (tmp_path / "self").mkdir()
-    if sys.platform.startswith("linux"):
-        assert sh.strays("abc", tmp_path) == [101]
-    else:
-        assert sh.strays("abc", tmp_path) == []
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="orphans are adopted on Linux")
+async def test_a_program_that_left_and_hid_its_settings_is_stopped_too(root: Path) -> None:
+    hidden = "(env -i setsid /bin/sh -c 'sleep 2; echo > late' &) ; sleep 0.3; echo done"
+    out = await sh.run(hidden, root, 30)
+    assert (out.exit_code, out.output) == (0, "done\n")
+    await asyncio.sleep(2.5)
+    assert not (root / "late").exists()
+
+
+async def test_a_command_ends_with_enzo_even_when_enzo_is_killed(root: Path) -> None:
+    """``kill -9`` of Enzo (or out of memory): no code of Enzo's runs any more, and the command
+    must still stop, with what it put in the background."""
+    host = (
+        "import asyncio, sys; from pathlib import Path; from enzo.tools.shell import run; "
+        "asyncio.run(run(sys.argv[1], Path(sys.argv[2]), 60))"
+    )
+    command = "(sleep 3; touch late) & touch started; sleep 3; touch late"
+    enzo = await asyncio.create_subprocess_exec(sys.executable, "-c", host, command, str(root))
+    async with asyncio.timeout(20):
+        while not (root / "started").exists():  # noqa: ASYNC110 - another process makes it
+            await asyncio.sleep(0.05)
+    enzo.kill()
+    await enzo.wait()
+    await asyncio.sleep(3.5)
+    assert not (root / "late").exists()
+
+
+async def test_a_command_ended_by_a_signal_says_so_like_a_shell(root: Path) -> None:
+    out = await sh.run("kill -TERM $$", root, 30)
+    assert (out.exit_code, out.timed_out) == (143, False)
 
 
 async def test_stopping_the_turn_stops_the_command(root: Path) -> None:
