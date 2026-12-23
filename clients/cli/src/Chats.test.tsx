@@ -213,7 +213,7 @@ describe("past chats (#38)", () => {
     const deleteForever = mock(async (_id: string) => 1);
     await using s = await screen(fakeClient({ trashedConversations, deleteForever }));
     await enter(s, "/trash");
-    await until(s, "/trash delete <number>");
+    await until(s, "What Enzo made from a chat stays (memories, goals, tasks, Library files)");
     await enter(s, "/trash delete 3");
     await until(s, "There is no chat 3 in the trash: see /trash.");
     await enter(s, "/trash delete 2");

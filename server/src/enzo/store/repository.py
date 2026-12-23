@@ -140,7 +140,9 @@ class Store:
 
     @classmethod
     def from_url(cls, url: str) -> "Store":
-        return cls(create_async_engine(url, pool_pre_ping=True))
+        # The statement's values stay out of its errors: they are logged with their traceback, and
+        # a message's words would be in them.
+        return cls(create_async_engine(url, pool_pre_ping=True, hide_parameters=True))
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -494,6 +496,15 @@ class Store:
             mine = {i for chat, ids in named if chat in gone for i in ids}
             loose = {i for i in sorted(mine) if not await self._image_held(session, i)}
             return gone, loose
+
+    async def existing_chats(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Which of these chats are still in the database, whatever their state (open, in the
+        trash, temporary)."""
+        if not ids:
+            return set()
+        async with self._sessions() as session:
+            found = await session.scalars(select(Conversation.id).where(Conversation.id.in_(ids)))
+            return set(found)
 
     @staticmethod
     async def _image_held(session: AsyncSession, found: str) -> bool:

@@ -48,6 +48,10 @@ describe("Deleted chats (ADR 0018)", () => {
     render(<DeletedChats client={client} />);
     expect(await screen.findByText("Plan my week")).toBeTruthy();
     expect(screen.getByText("Untitled chat")).toBeTruthy();
+    // Says plainly what stays: a promise it can't keep would mislead.
+    expect(screen.getByText(/What Enzo made from it stays/).textContent).toContain(
+      "A backup made earlier still has it.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Restore Plan my week" }));
     await screen.findByText("Brought back “Plan my week”: it's in your chats again.");
     expect(client.restoreConversation).toHaveBeenCalledWith("c1");

@@ -80,6 +80,10 @@ class TemporaryChats:
 
     async def recover(self, now: datetime) -> None:
         await self.tick(now)  # what expired while Enzo was off goes now
+        # A chat deleted forever whose folder could not be removed then (a full or read-only
+        # disk): its folder goes now.
+        if self.stored is not None:
+            await sweep_context(self.store, self.stored, now)
 
     async def tick(self, now: datetime) -> None:
         gone, loose = await self.store.expire_temporary(now - self.keep_for)
@@ -104,15 +108,88 @@ async def forget_files(
     now: datetime,
 ) -> int:
     """What deleted chats kept on disk: their long texts (one folder each) and the images only
-    they held. Returns how many images were forgotten."""
+    they held. Returns how many images were forgotten.
+
+    The chats are already gone from the database, so a file that can't be removed never undoes
+    that: it is logged (counts and the error's kind, never a name or a chat's text), and a
+    chat's folder is removed at the next start (``sweep_context``)."""
+    left = 0
     for chat in gone:
         if stored is not None:
-            shutil.rmtree(stored / str(chat), ignore_errors=True)
-    if images is None or not loose:
+            left += await asyncio.to_thread(_remove, stored / str(chat))
+    forgotten = 0
+    if images is not None and loose:
+        forgotten, failed = await asyncio.to_thread(_forget, images, loose, now - FRESH)
+        left += failed
+    if left:
+        log.warning("chats.files_left", extra={"chats": len(gone), "files": left})
+    return forgotten
+
+
+#: A folder is never swept while this new: its chat may be on its way to the database.
+SWEEP_QUIET = timedelta(hours=1)
+
+
+async def sweep_context(store: Store, stored: Path, now: datetime) -> int:
+    """Remove the long-text folders whose chat no longer exists. Returns how many went.
+
+    Only a folder named exactly as a chat id is a candidate, and only one unchanged for
+    ``SWEEP_QUIET``. The folders are listed before the database is asked, and a chat's row is
+    written before its first long text, so a chat being made, open, in the trash or temporary
+    always has its row by then and keeps its folder."""
+    cutoff = (now - SWEEP_QUIET).timestamp()
+    candidates = await asyncio.to_thread(_quiet_chat_folders, stored, cutoff)
+    if not candidates:
         return 0
-    return await asyncio.to_thread(_forget, images, loose, now - FRESH)
+    alive = await store.existing_chats(list(candidates))
+    orphans = [candidates[c] for c in candidates if c not in alive]
+    left = sum([await asyncio.to_thread(_remove, folder) for folder in orphans])
+    if orphans:
+        log.info("chats.folders_swept", extra={"folders": len(orphans), "files": left})
+    return len(orphans)
 
 
-def _forget(images: ImageStore, loose: set[str], fresh: datetime) -> int:
-    """Forget the images no chat holds now, except one kept again since ``fresh``."""
-    return sum(images.forget(i) for i in sorted(loose) if not images.kept_since(i, fresh))
+def _quiet_chat_folders(stored: Path, cutoff: float) -> dict[uuid.UUID, Path]:
+    found: dict[uuid.UUID, Path] = {}
+    if not stored.is_dir():
+        return found
+    for entry in stored.iterdir():
+        try:
+            chat = uuid.UUID(entry.name)
+        except ValueError:
+            continue
+        if str(chat) != entry.name or entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            newest = max([entry.stat().st_mtime, *(f.stat().st_mtime for f in entry.iterdir())])
+        except OSError:
+            continue
+        if newest < cutoff:
+            found[chat] = entry
+    return found
+
+
+def _remove(folder: Path) -> int:
+    """Remove a folder and what is in it; how many entries could not be removed."""
+    failed = 0
+
+    def count(*_: object) -> None:
+        nonlocal failed
+        failed += 1
+
+    if folder.exists() or folder.is_symlink():
+        shutil.rmtree(folder, onexc=count)
+    return failed
+
+
+def _forget(images: ImageStore, loose: set[str], fresh: datetime) -> tuple[int, int]:
+    """Forget the images no chat holds now, except one kept again since ``fresh``. Returns how
+    many were forgotten, and how many could not be (a file that would not go)."""
+    forgotten = failed = 0
+    for i in sorted(loose):
+        try:
+            if not images.kept_since(i, fresh):
+                forgotten += images.forget(i)
+        except OSError:
+            failed += 1
+    return forgotten, failed

@@ -4,15 +4,26 @@ What only that chat held goes: its messages, steps, search rows, long texts on d
 only it showed and the prompts of pictures Enzo made for it. What the user keeps stays: memories,
 the spending ledger, and images another chat still shows. Checked in the database and on disk."""
 
+import logging
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from sqlalchemy import func, insert, select
+from sqlalchemy.exc import IntegrityError
 
+from enzo import logs
 from enzo.agent.service import ConversationService
-from enzo.agent.temporary import FRESH, TEMPORARY_DAYS, TemporaryChats
+from enzo.agent.temporary import (
+    FRESH,
+    SWEEP_QUIET,
+    TEMPORARY_DAYS,
+    TemporaryChats,
+    sweep_context,
+)
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextPart
@@ -29,6 +40,10 @@ from enzo.store.schema import (
 from enzo.tools.stored import OutputStore
 from tests.gateway.test_api import client, new_conversation, service
 from tests.images.pictures import screenshot
+
+#: Words a chat holds that must never reach a log line.
+SECRET = "zebra-quartz-71 my plan to leave my job"
+REPLY = "violet-anchor-42 noted"
 
 
 def _showing(*kept: StoredImage) -> Message:
@@ -215,3 +230,171 @@ async def test_a_temporary_chat_takes_the_pictures_enzo_made_for_it(
     async with store.engine.connect() as conn:
         prompt = await conn.scalar(select(MediaGenerationRow.prompt))
     assert prompt == ""
+
+
+async def test_files_that_will_not_go_are_logged_and_the_reply_is_still_true(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Security review: the chat is gone from the database, so a folder that can't be removed
+    (a full or read-only disk) is logged, by count only, never with the chat's words."""
+    svc, _images, context = _with_disk(store, tmp_path)
+
+    def stuck(path: object, *, onexc: Callable[..., object] | None = None, **_: object) -> None:
+        assert onexc is not None  # errors are counted, never ignored
+        onexc(os.unlink, path, PermissionError("read-only"))
+
+    async with client(svc) as c:
+        chat = uuid.UUID(await new_conversation(c))
+        await store.save_turn(chat, messages=[Message.user(SECRET), Message.assistant("ok")])
+        (context / str(chat)).mkdir(parents=True)
+        (context / str(chat) / "s_0000000000000000.txt").write_text(SECRET)
+        assert (await c.delete(f"/conversations/{chat}")).status_code == 204
+        monkeypatch.setattr("enzo.agent.temporary.shutil.rmtree", stuck)
+        with caplog.at_level(logging.INFO, logger="enzo"):
+            r = await c.delete(f"/conversations/trash/{chat}")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"chats": 1}  # it is gone: the folder is cleared at the next start
+    assert await store.conversation(chat) is None
+    left = [x for x in caplog.records if x.getMessage() == "chats.files_left"]
+    assert len(left) == 1
+    assert left[0].levelno == logging.WARNING
+    assert getattr(left[0], "files", 0) == 1
+    assert not [x for x in caplog.records if SECRET in str(x.__dict__)]
+
+
+async def test_the_next_start_removes_only_folders_whose_chat_is_gone(
+    store: Store, tmp_path: Path
+) -> None:
+    """Security review: the sweep never removes the folder of an open chat, one in the trash,
+    a temporary one, or one being made while it runs."""
+    now = datetime.now(UTC)
+    open_chat, trashed, temporary = (
+        await store.create_conversation(),
+        await store.create_conversation(),
+        await store.create_conversation(temporary=True),
+    )
+    await store.move_to_trash(trashed)
+    gone, recent_gone = uuid.uuid4(), uuid.uuid4()
+    old = (now - SWEEP_QUIET - timedelta(minutes=5)).timestamp()
+    for chat in (open_chat, trashed, temporary, gone, recent_gone):
+        folder = tmp_path / str(chat)
+        folder.mkdir()
+        (folder / "s_0000000000000000.txt").write_text("text")
+        if chat != recent_gone:
+            os.utime(folder / "s_0000000000000000.txt", (old, old))
+            os.utime(folder, (old, old))
+    (tmp_path / "not-a-chat").mkdir()  # never a candidate: not named as a chat
+    os.utime(tmp_path / "not-a-chat", (old, old))
+    elsewhere = tmp_path.parent / f"{tmp_path.name}-outside"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("keep")
+    (tmp_path / str(uuid.uuid4())).symlink_to(elsewhere)  # a link is never followed
+
+    made: list[uuid.UUID] = []
+    real = store.existing_chats
+
+    async def while_a_chat_is_made(ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """A chat is made, with its first long text, between the listing and the question."""
+        new = await store.create_conversation()
+        (tmp_path / str(new)).mkdir()
+        made.append(new)
+        return await real(ids)
+
+    store.existing_chats = while_a_chat_is_made  # type: ignore[method-assign]
+    try:
+        await TemporaryChats(store, tmp_path).recover(now)  # what a start does
+        swept = await sweep_context(store, tmp_path, now)
+    finally:
+        store.existing_chats = real  # type: ignore[method-assign]
+    assert not (tmp_path / str(gone)).exists()
+    for stays in (open_chat, trashed, temporary, recent_gone, *made):
+        assert (tmp_path / str(stays)).exists(), stays
+    assert (tmp_path / "not-a-chat").exists()
+    assert (elsewhere / "keep.txt").exists()
+    assert swept == 0  # the second pass finds nothing more
+
+
+async def test_a_database_failure_halfway_deletes_nothing(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review: the database work is one transaction and the files go only after it
+    commits, so a failure in the middle leaves the chat, its rows and its files as they were."""
+    svc, images, context = _with_disk(store, tmp_path)
+    only, made = (images.keep(screenshot(40 + n, 30), source="pasted") for n in range(2))
+    _old(images, tmp_path / "images")
+    async with client(svc) as c:
+        chat = uuid.UUID(await new_conversation(c))
+        await store.save_turn(chat, messages=[_showing(only), Message.assistant("ok")])
+        await _held_by(store, chat, made)
+        (context / str(chat)).mkdir(parents=True)
+        assert (await c.delete(f"/conversations/{chat}")).status_code == 204
+
+        async def broken(*_: object) -> bool:
+            raise RuntimeError("the database went away")
+
+        # After the pictures' prompts are blanked and the chat's rows are deleted, before commit.
+        monkeypatch.setattr(Store, "_image_held", staticmethod(broken))
+        with pytest.raises(RuntimeError, match="went away"):
+            await c.delete(f"/conversations/trash/{chat}")
+        monkeypatch.undo()
+        trash = {x["id"] for x in (await c.get("/conversations/trash")).json()}
+        assert str(chat) in trash  # still in the trash, to restore or delete again
+    assert await store.conversation(chat) is not None
+    assert await _count(store, MessageRow, chat) == 2
+    assert await _count(store, ChunkRow, chat) == 1
+    async with store.engine.connect() as conn:
+        picture = (
+            await conn.execute(select(MediaGenerationRow.prompt, MediaGenerationRow.image_id))
+        ).one()
+    assert tuple(picture) == ("my sister's wedding dress", made.id)
+    assert (context / str(chat)).exists()
+    assert images.get(only.id) is not None
+    assert images.get(made.id) is not None
+
+
+async def test_a_database_error_never_carries_a_chats_words(store: Store) -> None:
+    """Enzo's logs hold no chat text: an error from the database is logged with its traceback,
+    and by default SQLAlchemy writes the statement's values into it."""
+    missing = uuid.uuid4()  # no such chat: the insert breaks its foreign key
+    row = {"conversation_id": missing, "seq": 0, "role": "user"}
+    with pytest.raises(IntegrityError) as caught:
+        async with store.engine.begin() as conn:
+            await conn.execute(
+                insert(MessageRow).values(**row, body=Message.user(SECRET).model_dump(mode="json"))
+            )
+    assert SECRET not in str(caught.value)
+    assert "hidden due to hide_parameters" in str(caught.value)
+
+
+async def test_enzos_log_file_holds_no_chat_text(store: Store, tmp_path: Path) -> None:
+    """A chat's turn, its trash and its deletion forever, logged the way an installed Enzo logs:
+    none of its words are in the file."""
+    file = tmp_path / "logs" / "enzo.log"
+    logs.configure(file=file, stream=None)
+    try:
+        svc = service(store, {"m-main": ScriptedBrain([Message.assistant(REPLY)] * 3)})
+        async with client(svc) as c:
+            chat = await new_conversation(c)
+            r = await c.post(f"/conversations/{chat}/turns", json={"message": SECRET})
+            assert r.status_code == 200, r.text
+            assert REPLY in r.text
+            await c.patch(f"/conversations/{chat}", json={"title": SECRET})
+            await c.get("/conversations/search", params={"q": SECRET})  # words in an address
+            assert (await c.delete(f"/conversations/{chat}")).status_code == 204
+            assert (await c.delete(f"/conversations/trash/{chat}")).status_code == 200
+        # The HTTP server's own line for a request with words in its address.
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "127.0.0.1:5000",
+            "GET",
+            f"/conversations/search?q={SECRET}",
+            "1.1",
+            200,
+        )
+    finally:
+        logs.configure(file=None, stream=None)
+    written = file.read_text()
+    assert '"path": "/conversations/search"' in written
+    assert "trash.erased" in written  # the file is the one Enzo wrote to
+    assert SECRET not in written
+    assert REPLY not in written
