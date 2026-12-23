@@ -9,25 +9,28 @@ from collections.abc import Sequence
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-#: Asks needed for a rhythm, and how close (minutes) the times of day must be.
+#: Days with an ask needed for a rhythm (three asks in one evening are one day), and how close
+#: (minutes) the times of day must be.
 MIN_ASKS = 3
 SPREAD_MIN = 60
 _DAY = 24 * 60
 
 
 def routine(asked: Sequence[datetime], tz: ZoneInfo) -> dict[str, str] | None:
-    """``{"weekday": "Monday"}`` when three or more asks fell on one weekday; else
-    ``{"time": "09:00"}`` when three or more were within an hour of the same time of day."""
+    """``{"weekday": "Monday"}`` when asks on three or more days fell on one weekday; else
+    ``{"time": "09:00"}`` when asks on three or more days were within an hour of the same time."""
     local = [a.astimezone(tz) for a in asked]
-    days = Counter(a.weekday() for a in local)
+    days = Counter(d.weekday() for d in {a.date() for a in local})
     if days and (top := max(days.values())) >= MIN_ASKS:
         first = min(d for d, n in days.items() if n == top)  # a tie: the earlier day
         return {"weekday": next(a for a in local if a.weekday() == first).strftime("%A")}
-    minutes = sorted(a.hour * 60 + a.minute for a in local)
+    minutes = sorted((a.hour * 60 + a.minute, a.date()) for a in local)
     best: int | None = None
     most = 0
-    for centre in minutes:
-        near = sum(min((m - centre) % _DAY, (centre - m) % _DAY) <= SPREAD_MIN for m in minutes)
+    for centre, _ in minutes:
+        near = len(
+            {d for m, d in minutes if min((m - centre) % _DAY, (centre - m) % _DAY) <= SPREAD_MIN}
+        )
         if near > most:
             best, most = centre, near
     if best is None or most < MIN_ASKS:

@@ -32,6 +32,10 @@ class OAuth:
     refuse_refresh: bool = False
     #: Where the token endpoint is, as the metadata says (Sentry's, for one, is not at /token).
     token_path: str = "/token"
+    #: The token endpoint's host, when it is not the service's own ("localhost" is another name
+    #: for this computer); and the hosts it was asked at.
+    token_host: str | None = None
+    asked_at: list[str] = field(default_factory=list)
     #: Every issued token that still works.
     access: set[str] = field(default_factory=set)
     refresh: set[str] = field(default_factory=set)
@@ -55,6 +59,10 @@ def oauth_notes_app(  # noqa: PLR0915 - one small server
     def base_of(request: Request) -> str:
         return f"http://{request.headers['host']}"
 
+    def token_base_of(request: Request) -> str:
+        port = request.url.port
+        return f"http://{oauth.token_host}:{port}" if oauth.token_host else base_of(request)
+
     async def resource(request: Request) -> Response:
         base = base_of(request)
         return JSONResponse({"resource": f"{base}/mcp", "authorization_servers": [base]})
@@ -64,7 +72,7 @@ def oauth_notes_app(  # noqa: PLR0915 - one small server
         body: dict[str, Any] = {
             "issuer": base,
             "authorization_endpoint": f"{base}/authorize",
-            "token_endpoint": f"{base}{oauth.token_path}",
+            "token_endpoint": f"{token_base_of(request)}{oauth.token_path}",
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
@@ -94,6 +102,7 @@ def oauth_notes_app(  # noqa: PLR0915 - one small server
 
     async def token(request: Request) -> Response:
         form = {k: str(v) for k, v in (await request.form()).items()}
+        oauth.asked_at.append(request.url.hostname or "")
         if form.get("grant_type") == "authorization_code":
             challenge, client_id = oauth._codes.pop(form.get("code", ""), ("", ""))
             digest = hashlib.sha256(form.get("code_verifier", "").encode()).digest()

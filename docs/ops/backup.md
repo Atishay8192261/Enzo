@@ -15,10 +15,10 @@ enzo backup
 
 **In it:** your chats and everything Enzo remembers (memories, goals, people, reminders and tasks, the Library, Ideas),
 the Enzo folder (`~/Enzo`), long results and pictures kept with chats, your playbooks, About you, your own connectors'
-settings, and what the Feed has shown you.
+settings, quiet hours, how you arranged Home (and the weather's place), and what the Feed has shown you.
 
-**Never in it:** API keys, sign-ins, the vault, the browser profile Enzo uses (its cookies). A setting that looks like it
-holds a key is left out, and the backup says so. Sign in to your accounts again after a restore.
+**Never in it:** API keys, sign-ins, your saved website logins, the vault, the browser profile Enzo uses (its cookies).
+A setting that looks like it holds a key is left out, and the backup says so. Sign in to your accounts again after a restore.
 
 The file is not encrypted: it holds your chats in the clear. Keep it somewhere private. The backup is readable only by
 you, except on a drive that cannot keep files private (a FAT32 or exFAT USB stick): there `enzo backup` says anyone who
@@ -46,7 +46,12 @@ enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
   `--replace`. Then it first backs up what is
   there and says where.
 - A backup from an older Enzo is brought up to date. One from a newer Enzo is refused: run `enzo update` first.
-- Files in the backup replace the same files here; other files are left alone.
+- Files in the backup replace the same files here; other files are left alone. They are all written beside their places
+  before the database changes, so a full disk or a stop halfway leaves everything as it was.
+- A restore that is cut off (a kill, a power cut) leaves nothing half done: the next start finishes it, or drops its
+  files when the database had not changed yet, and says which.
+- Enzo is then as it was that day, and the restore says which: what you deleted or asked Enzo to forget since then is
+  back.
 - Then start Enzo (`enzo`) and sign in again (`/login`, or Accounts on the web).
 
 ## Moving to a new computer

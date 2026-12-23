@@ -41,9 +41,10 @@ from enzo.memory.facts import (
     SaidBy,
     memory_line_start,
     provenance,
+    same_key,
 )
 from enzo.memory.guard import secret_reason
-from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, parse, render
+from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, before_ends, parse, render
 from enzo.memory.sensitive import KeepOut, Topic
 from enzo.store.recalled import FORGOTTEN, Gone, take_out
 from enzo.store.schema import Conversation, MemoryRow, MessageRow
@@ -133,6 +134,8 @@ class Memory:
         #: Reading edits back and writing the file never interleave (one gateway per database).
         self._lock = asyncio.Lock()
         self._seen: _Seen | None = None
+        #: What hand edits read at the start did: for the next message (``renew_file``).
+        self._waiting: FileEdits | None = None
         #: The user's lines Enzo could not read, and its notes: they stay in the file.
         self._kept: list[str] = []
         self._notes: list[str] = []
@@ -172,6 +175,11 @@ class Memory:
             raise MemoryRefusedError(why)
         async with self._lock:
             await self._read_back()  # a hand edit made meanwhile counts first, then this
+            if replaces is None:
+                key = (same_key(text), same_key(about or ""))
+                for known in await self._facts():
+                    if (same_key(known.text), same_key(known.about or "")) == key:
+                        return known  # said again: one memory, not two
             async with self._sessions.begin() as session:
                 if replaces is not None:
                     old = await session.get(MemoryRow, replaces, with_for_update=True)
@@ -363,7 +371,24 @@ class Memory:
         if self.file is None:
             return None
         async with self._lock:
-            return await self._read_back()
+            found = await self._read_back()
+            waiting, self._waiting = self._waiting, None
+            if found is None:
+                return waiting
+            if waiting is not None:
+                found.notes = waiting.notes + found.notes
+            return found
+
+    async def renew_file(self) -> None:
+        """At the gateway's start: a copy from before Enzo wrote a last line is written once more
+        with one, so a cut is noticed from now on. Hand edits in it are read first, and what they
+        did waits for the next message."""
+        path = self.file
+        if path is None:
+            return
+        async with self._lock:
+            if await asyncio.to_thread(_before_ends, path):
+                self._waiting = await self._read_back()
 
     async def _read_back(self) -> FileEdits | None:
         path = self.file
@@ -413,7 +438,10 @@ class Memory:
         if edits.changed or edits.added or edits.removed or edits.notes:
             await self._write_file()
             return edits
-        self._seen = stat  # only the layout changed: the user's file stays as they left it
+        if before_ends(body):
+            await self._write_file()
+        else:
+            self._seen = stat  # only the layout changed: the user's file stays as they left it
         return None
 
     def _changed(self) -> None:
@@ -591,9 +619,9 @@ class _Merge:
         missing = [r for r in self.active if r.id not in self.stands]
         if missing and written_at is None:
             self.note(
-                "Memory.md had lost the line near its top that tells Enzo which copy it is, so "
-                "nothing was removed from memory. To make Enzo forget something, delete just its "
-                "line."
+                "Memory.md was cut short, or had lost one of the two lines (near its top, and its "
+                "last) that tell Enzo which copy it is, so nothing was removed from memory. To "
+                "make Enzo forget something, delete just its line."
             )
             return []
         return [r for r in missing if written_at is not None and r.created_at <= written_at]
@@ -695,6 +723,13 @@ def _keepable(lines: Sequence[str]) -> tuple[list[str], list[str]]:
         else:
             kept.append(line)
     return kept, notes
+
+
+def _before_ends(path: Path) -> bool:
+    try:
+        return before_ends(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):  # missing or unreadable: the next read says so
+        return False
 
 
 def _stat(path: Path) -> _Seen | None:

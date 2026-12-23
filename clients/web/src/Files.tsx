@@ -1,4 +1,4 @@
-import { type FilesClient, fileSize } from "@enzo/chat";
+import { type FilesClient, fileSize, reasonOf } from "@enzo/chat";
 import { type DeliveredFile, GatewayError } from "@enzo/sdk";
 import { useEffect, useState } from "react";
 import { Lightbox } from "./Thread.tsx";
@@ -45,8 +45,7 @@ export function Files({ files, client }: { files: DeliveredFile[]; client: Files
         setFailed(`${file.name} is no longer in your Enzo folder: it was moved or deleted.`);
         return;
       }
-      const why = e instanceof Error ? e.message : String(e);
-      setFailed(`Couldn't save ${file.name}: ${why}`);
+      setFailed(`Couldn't save ${file.name}: ${reasonOf(e)}`);
     }
   };
 

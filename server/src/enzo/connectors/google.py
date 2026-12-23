@@ -53,6 +53,7 @@ from enzo.accounts.google import (
 from enzo.accounts.service import CheckFailedError
 from enzo.brain.errors import AuthError, BrainError
 from enzo.connectors.mcp import (
+    Bearer,
     CallFn,
     ConfirmationNeededError,
     ConnectorError,
@@ -595,17 +596,6 @@ def drive_server(granted: frozenset[str]) -> McpServer:
 # ---------- connecting ----------
 
 
-class _Bearer(httpx2.Auth):
-    """Adds a valid access token to every request (renewed by the sign-in when due)."""
-
-    def __init__(self, token: Callable[[], Any]) -> None:
-        self._token = token
-
-    async def async_auth_flow(self, request: httpx2.Request) -> Any:  # noqa: ANN401 - httpx flow
-        request.headers["Authorization"] = f"Bearer {await self._token()}"
-        yield request
-
-
 class _StatusParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -633,6 +623,8 @@ class GoogleConnectors:
         self._gmail: McpConnector | None = None
         self._calendar: McpConnector | None = None
         self._drive: McpConnector | None = None
+        #: The last listing left a service out because it could not be reached: why.
+        self.unreached: Exception | None = None
 
     def _build(self, sign_in: GoogleSignIn) -> tuple[McpConnector, McpConnector, McpConnector]:
         granted = sign_in.granted()
@@ -650,11 +642,13 @@ class GoogleConnectors:
                 raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
                 msg = f"could not reach Google to renew the sign-in ({exc.kind}); nothing was done"
-                raise ConnectorError(msg) from exc
+                raise ConnectorError(msg, temporary=True) from exc
+
+        auth = Bearer(token)
 
         def factory(url: str) -> Callable[[], Client]:
             def connect() -> Client:
-                streams = http_transport(url, {}, auth=_Bearer(token), transport=self._transport)
+                streams = http_transport(url, {}, auth=auth, transport=self._transport)
                 # Pinned, so no discovery round trip. The callback only declares form
                 # elicitation: Google's questions come back to Enzo as results (McpConnector).
                 return Client(
@@ -667,7 +661,7 @@ class GoogleConnectors:
 
         def connector(server: McpServer, url: str) -> McpConnector:
             server = replace(server, rate_limit_advice=advice)
-            return McpConnector(server, factory(url), ready=ready)
+            return McpConnector(server, factory(url), ready=ready, secrets=auth.sent)
 
         gmail_url, calendar_url, drive_url = self._urls
         return (
@@ -680,6 +674,7 @@ class GoogleConnectors:
         """The tools the granted access allows; none when Google is not connected. A service that
         cannot be listed is left out and logged; the other still works."""
         sign_in = self._sign_in()
+        self.unreached = None
         if sign_in is None or sign_in.credential() is None:
             self._gmail = self._calendar = self._drive = None
             return []
@@ -691,6 +686,7 @@ class GoogleConnectors:
             try:
                 out.extend(await connector.tools())
             except Exception as exc:  # unreachable: keep the rest of Enzo working
+                self.unreached = exc
                 log.warning(
                     "connector unavailable",
                     extra={"connector": connector.server.name, "error": str(exc)},

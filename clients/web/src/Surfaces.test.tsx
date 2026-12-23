@@ -221,6 +221,9 @@ function client(overrides: Partial<Client> = {}): Client {
     startGitHubSignIn: none,
     gitHubSignIn: none,
     cancelGitHubSignIn: none,
+    cancelChatGPTSignIn: none,
+    cancelGoogleSignIn: none,
+    cancelTavilySignIn: none,
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => [],
     createConversation: async () => conversation,
@@ -1292,6 +1295,20 @@ async function openSettings(c: Client, section: string) {
 }
 
 describe("Settings as a modal page, and the keyboard", () => {
+  it("keeps the keyboard's place going into a section and back", async () => {
+    render(<App client={client()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const panel = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Spending" }));
+    expect(document.activeElement).toBe(
+      await within(panel).findByRole("button", { name: "Back to Settings" }),
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(
+      await within(panel).findByRole("button", { name: "Spending" }),
+    );
+  });
+
   it("gives focus back to the avatar that opened it, after Escape or ×", async () => {
     render(<App client={client()} />);
     const avatar = await screen.findByRole("button", { name: "Settings" });
@@ -1388,6 +1405,56 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     fireEvent.change(again, { target: { value: "repo" } });
     fireEvent.submit(again);
     expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
+  });
+
+  it("About Enzo says newest only when a check found nothing newer", async () => {
+    const now = {
+      current: "0.4.1",
+      latest: "0.4.1",
+      available: false,
+      can_update: false,
+      how: null,
+      notes: "",
+    };
+    const about = async (update: typeof now | (Omit<typeof now, "latest"> & { latest: null })) => {
+      const c = client();
+      c.update = vi.fn(async () => update);
+      const panel = await openSettings(c, "About Enzo");
+      await within(panel).findByText("Enzo 0.4.1");
+      const said = within(panel).queryByText("This is the newest Enzo.") !== null;
+      cleanup();
+      return said;
+    };
+    expect(await about(now)).toBe(true);
+    expect(await about({ ...now, latest: null })).toBe(false); // offline, or checks turned off
+  });
+
+  it("a chat brought back is in the list again without a reload", async () => {
+    const trip = {
+      id: "t1",
+      title: "Zebra trip",
+      brain: "fast",
+      created_at: "2026-12-20T10:00:00Z",
+      last_active: "2026-12-20T10:00:00Z",
+      messages: 2,
+      pinned: false,
+    };
+    let back = false;
+    const conversations = vi.fn(async () => (back ? [trip] : []));
+    const c = client({
+      conversations,
+      trashedConversations: vi.fn(async () =>
+        back ? [] : [{ ...trip, trashed_at: "2026-12-21T10:00:00Z" }],
+      ),
+      restoreConversation: vi.fn(async () => {
+        back = true;
+      }),
+    });
+    const panel = await openSettings(c, "Deleted chats");
+    const before = conversations.mock.calls.length;
+    fireEvent.click(await within(panel).findByRole("button", { name: /^Restore/ }));
+    await within(panel).findByText(/it's in your chats again/);
+    await waitFor(() => expect(conversations.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("Connections holds Connectors and Logins on one page", async () => {

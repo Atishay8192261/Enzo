@@ -15,7 +15,7 @@ NEEDED = (
     "enzo/migrations/env.py",
     "enzo/brain/brains.toml",
 )
-TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
+TARGETS = ["darwin-arm64", "linux-arm64", "linux-x64"]
 
 with zipfile.ZipFile(sys.argv[1]) as wheel:
     names = wheel.namelist()

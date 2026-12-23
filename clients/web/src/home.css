@@ -169,6 +169,10 @@ button.wide-cell {
   gap: 8px;
   margin-top: 12px;
 }
+/* Dismiss, in the size of the keycaps beside it. */
+.hcard .buttons button.ghost {
+  font-size: 12px;
+}
 
 /* Panels */
 .hcard.bpanel > header {
@@ -709,7 +713,9 @@ button.wide-cell {
   padding: 4px 12px;
   border-radius: 999px;
 }
-.widgets-head .arrange.on {
+/* Hovered too: the mouse is on it right after Arrange, and the ghost's hover hid the word. */
+.widgets-head .arrange.on,
+.widgets-head .arrange.on:hover:not(:disabled) {
   background: var(--solid);
   color: var(--on-solid);
 }

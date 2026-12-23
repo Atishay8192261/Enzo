@@ -275,7 +275,9 @@ button.link {
   padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: var(--glass);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(40px) saturate(1.4);
+  backdrop-filter: blur(40px) saturate(1.4);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -661,6 +663,9 @@ button.link {
   border: 1px solid var(--line);
   background: var(--glass-strong);
 }
+.account .get-a-key {
+  margin: 6px 0 0;
+}
 /* Sections under the accounts: images and videos (the daily limit), code projects. */
 .settings {
   margin-top: 22px;
@@ -698,8 +703,10 @@ button.link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
 }
 .quiet-form input {
+  min-width: 0;
   padding: 4px 8px;
   border-radius: 10px;
   border: 1px solid var(--line);

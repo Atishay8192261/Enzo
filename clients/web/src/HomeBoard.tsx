@@ -433,7 +433,12 @@ export function HomeBoard({
 
   const builtInCard = (panel: Panel) => (
     <PanelCard
-      panel={panel.key === "automations" && panel.items?.length ? { ...panel, blocks: [] } : panel}
+      // These two list their rows below, each with its own actions: once, not twice.
+      panel={
+        panel.key === "ideas" || (panel.key === "automations" && panel.items?.length)
+          ? { ...panel, blocks: [] }
+          : panel
+      }
       actions={panelActions(panel)}
       empty={
         (panel.key === "automations" && panel.items?.length) ||

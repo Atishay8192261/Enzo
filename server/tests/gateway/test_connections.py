@@ -107,7 +107,7 @@ async def test_a_rejected_key_is_422_and_not_saved(c: httpx2.AsyncClient, checke
     checker.error = AuthError(f"invalid key {KEY}", provider="anthropic", model="m")
     r = await c.put("/connections/anthropic", json={"api_key": KEY})
     assert r.status_code == 422
-    assert r.json()["detail"] == "anthropic rejected this key"
+    assert r.json()["detail"] == "Anthropic rejected this key"
     assert KEY not in r.text  # even when the provider's error message quotes the key
     assert not (await status(c))["anthropic"]["connected"]
 
@@ -116,7 +116,7 @@ async def test_an_unreachable_provider_is_502(c: httpx2.AsyncClient, checker: Ch
     checker.error = ProviderConnectionError("refused", provider="anthropic", model="m")
     r = await c.put("/connections/anthropic", json={"api_key": KEY})
     assert r.status_code == 502
-    assert r.json()["detail"] == "could not check the key with anthropic (connection)"
+    assert r.json()["detail"] == "could not check the key with Anthropic (connection)"
 
 
 async def test_a_revoked_key_reports_not_ok(c: httpx2.AsyncClient, checker: Checker) -> None:
@@ -124,16 +124,16 @@ async def test_a_revoked_key_reports_not_ok(c: httpx2.AsyncClient, checker: Chec
     checker.error = AuthError("revoked", provider="xai", model="m")
     r = await c.post("/connections/xai/check")
     assert r.status_code == 200
-    assert r.json() == {"ok": False, "detail": "xai rejected this key"}
+    assert r.json() == {"ok": False, "detail": "xAI rejected this key"}
     checker.error = RateLimitError("slow down", provider="xai", model="m")
     r = await c.post("/connections/xai/check")
-    assert r.json() == {"ok": False, "detail": "could not check the key with xai (rate_limit)"}
+    assert r.json() == {"ok": False, "detail": "could not check the key with xAI (rate_limit)"}
 
 
 async def test_checking_an_unconnected_provider_is_409(c: httpx2.AsyncClient) -> None:
     r = await c.post("/connections/xai/check")
     assert r.status_code == 409
-    assert r.json()["detail"] == "xai is not connected: run /login xai"
+    assert r.json()["detail"] == "xAI is not connected: run /login xai"
 
 
 @pytest.mark.parametrize(

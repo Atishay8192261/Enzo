@@ -101,12 +101,12 @@ export const MAC_SETTINGS = {
   access: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
 };
 
-/** Model providers by their account id: the name people know, and where to make a key. */
-const MODEL_PROVIDERS: Record<string, { name: string; keys: string }> = {
-  anthropic: { name: "Claude", keys: "https://platform.claude.com/settings/keys" },
-  openai: { name: "OpenAI", keys: "https://platform.openai.com/api-keys" },
-  xai: { name: "Grok (xAI)", keys: "https://console.x.ai" },
-  moonshot: { name: "Kimi (Moonshot)", keys: "https://platform.kimi.ai/console/api-keys" },
+/** Model providers by their account id: the name people know. */
+const MODEL_PROVIDERS: Record<string, string> = {
+  anthropic: "Claude",
+  openai: "OpenAI",
+  xai: "Grok (xAI)",
+  moonshot: "Kimi (Moonshot)",
 };
 
 /** Accounts that give Enzo models (services unlock tools instead). */
@@ -116,12 +116,7 @@ export function modelAccounts(all: ProviderConnection[]): ProviderConnection[] {
 
 /** A model provider's name for people, e.g. "Claude" for anthropic. */
 export function providerName(provider: string): string {
-  return MODEL_PROVIDERS[provider]?.name ?? provider;
-}
-
-/** Where to make an API key for this provider, if Enzo knows. */
-export function keyPage(provider: string): string | null {
-  return MODEL_PROVIDERS[provider]?.keys ?? null;
+  return MODEL_PROVIDERS[provider] ?? provider;
 }
 
 /** How an account is connected, for the ✓ line: "ChatGPT plan (ada@example.com)". */
