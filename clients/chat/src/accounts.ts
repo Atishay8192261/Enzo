@@ -103,6 +103,8 @@ export interface SignInResult {
   text: string;
   /** On success: where the user reviews and limits Enzo's use of their plan. */
   usageUrl?: string;
+  /** GitHub, on success, when no repository is chosen yet: the page where the user picks them. */
+  repositoriesUrl?: string;
 }
 
 export interface SignInOptions {
@@ -276,7 +278,14 @@ export async function signInWithGitHub(
       if (options.signal?.aborted) return { ok: false, text: "GitHub sign-in cancelled." };
       const attempt = await client.gitHubSignIn(started.login_id);
       if (attempt.status === "connected") {
-        return { ok: true, text: attempt.message ?? "Signed in with GitHub." };
+        const text = attempt.message ?? "Signed in with GitHub.";
+        if (!attempt.install_url) return { ok: true, text };
+        try {
+          await options.open?.(attempt.install_url);
+        } catch {
+          // No browser could be opened: the visible link still works.
+        }
+        return { ok: true, text, repositoriesUrl: attempt.install_url };
       }
       if (attempt.status === "failed") {
         return { ok: false, text: attempt.message ?? "GitHub sign-in failed." };

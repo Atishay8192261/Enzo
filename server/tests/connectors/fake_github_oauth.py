@@ -50,6 +50,8 @@ class FakeGitHubOAuth:
         self.grants: list[IssuedGrant] = []
         self.requests: list[tuple[str, str, dict[str, str]]] = []
         self.refreshes = 0
+        #: How many accounts gave the GitHub App repositories; None: GitHub fails to say.
+        self.installations: int | None = 1
         self._seq = 0
         self._on_token_poll: object = None
 
@@ -97,6 +99,10 @@ class FakeGitHubOAuth:
             return self._access_token(form)
         if request.method == "GET" and path == "/user":
             return self._user(request)
+        if request.method == "GET" and path == "/user/installations":
+            if self.installations is None:
+                return httpx2.Response(502)
+            return httpx2.Response(200, json={"total_count": self.installations})
         return httpx2.Response(404, json={"message": "Not Found"})
 
     def _device_code(self, form: dict[str, str]) -> httpx2.Response:

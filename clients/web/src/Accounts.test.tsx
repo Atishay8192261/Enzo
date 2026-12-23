@@ -447,6 +447,31 @@ describe("Accounts", () => {
     open.mockRestore();
   });
 
+  it("leads to choosing repositories after signing in with Enzo's GitHub App", async () => {
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const ghRow = { ...row("github", false), methods: ["github", "api_key"] };
+    let rows: ProviderConnection[] = [ghRow];
+    const client = fake(
+      {
+        connections: async () => rows,
+        gitHubSignIn: vi.fn(async () => {
+          rows = [{ ...ghRow, connected: true, method: "github", repositories_url: choose }];
+          return {
+            status: "connected" as const,
+            message: "Signed in to GitHub as octocat. One step left.",
+            install_url: choose,
+          };
+        }),
+      },
+      rows,
+    );
+    render(<Accounts client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with GitHub" }));
+    await screen.findByText(/One step left/, {}, { timeout: 3000 });
+    const links = screen.getAllByRole("link", { name: "Choose repositories" });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([choose]); // said once
+  });
+
   it("omits Continue with GitHub when only api_key fallback is configured and supports cancel", async () => {
     const fallbackOnly: ProviderConnection = {
       ...row("github", false),

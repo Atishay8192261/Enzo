@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, params
 from pydantic import BaseModel
 
-from enzo.accounts.github import GitHubSignIn, SignInError, ThrottledError
+from enzo.accounts.github import Attempt, GitHubSignIn, SignInError, ThrottledError
 from enzo.gateway.connections import AccountsDep
 
 
@@ -26,6 +26,14 @@ class StartOut(BaseModel):
 class AttemptOut(BaseModel):
     status: Literal["pending", "connected", "failed"]
     message: str | None
+    #: Signed in with Enzo's GitHub App, but no repository chosen yet: where to choose them.
+    install_url: str | None = None
+
+
+def _out(attempt: Attempt) -> AttemptOut:
+    return AttemptOut(
+        status=attempt.status, message=attempt.message, install_url=attempt.install_url
+    )
 
 
 def sign_in_of(accounts: AccountsDep) -> GitHubSignIn:
@@ -67,13 +75,13 @@ def github_routes(auth: params.Depends) -> APIRouter:
         attempt = await sign_in.poll(login_id)
         if attempt is None:
             raise HTTPException(404, "this sign-in expired: start again with /login github")
-        return AttemptOut(status=attempt.status, message=attempt.message)
+        return _out(attempt)
 
     @router.delete("/connections/github/sign-in/{login_id}")
     async def cancel(login_id: str, sign_in: SignInDep) -> AttemptOut:
         attempt = sign_in.cancel(login_id)
         if attempt is None:
             raise HTTPException(404, "this sign-in expired: start again with /login github")
-        return AttemptOut(status=attempt.status, message=attempt.message)
+        return _out(attempt)
 
     return router

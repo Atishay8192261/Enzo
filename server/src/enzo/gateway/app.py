@@ -23,10 +23,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from enzo import __version__
 from enzo.about import About
+from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
 from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
-from enzo.accounts.shipped import shipped_google
 from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
@@ -627,9 +627,9 @@ def _accounts_and_brains(
     if acct.chatgpt is None:
         acct.enable_chatgpt(host_id(cfg.config_dir), http)
     if acct.google is None:
-        acct.enable_google(http, configured=_google_client(cfg), shipped=shipped_google())
-    if acct.github is None and cfg.github_client_id and cfg.github_client_id.strip():
-        acct.enable_github(cfg.github_client_id, http)
+        acct.enable_google(http, configured=_google_client(cfg), shipped=shipped.shipped_google())
+    if acct.github is None:
+        enable_github(acct, cfg, http)
     google = GoogleConnectors(lambda: acct.google)
     acct.set_google_check(google.check)
     env = os.environ if cfg.use_env_keys else None  # opt-in only (#24)
@@ -841,6 +841,14 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     return Background(schedule, runner.bus, runner, watcher, briefs), watcher
 
 
+def enable_github(acct: AccountsService, cfg: Settings, http: httpx2.AsyncClient) -> None:
+    """Sign in with GitHub, through the user's own OAuth App when they set one, else Enzo's App."""
+    if cfg.github_client_id and cfg.github_client_id.strip():
+        acct.enable_github(cfg.github_client_id, http)
+    elif (app := shipped.GITHUB_APP) is not None:
+        acct.enable_github(app.client_id, http, app=app)
+
+
 def _google_client(cfg: Settings) -> GoogleClient | None:
     """A Google OAuth client from configuration (ADR 0026), when one is set."""
     if not cfg.google_client_id:
@@ -918,7 +926,11 @@ class Connectors:
         try:
             key = functools.partial(self._accounts.api_key, name)
             loaded = (
-                await github_tools(self._accounts.github_token, self._http)
+                await github_tools(
+                    self._accounts.github_token,
+                    self._http,
+                    install_url=app.install_url if (app := self._accounts.github_app()) else None,
+                )
                 if name == "github"
                 else await maps_tools(key)
             )

@@ -11,11 +11,13 @@ import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
 
+from enzo.accounts import shipped
+from enzo.accounts.github import GitHubApp
 from enzo.accounts.service import GITHUB_NOT_CONFIGURED, AccountsService
 from enzo.brain.config import BrainConfig, load_config
 from enzo.config import Settings
 from enzo.connectors.github import _Bearer, github_tools
-from enzo.gateway.app import Connectors, create_app
+from enzo.gateway.app import Connectors, create_app, enable_github
 from enzo.gateway.connections import SERVICES
 from enzo.tools.registry import ToolRegistry
 from tests.accounts.vaults import file_store
@@ -99,13 +101,18 @@ async def test_gateway_finishes_sign_in_without_client_polling(tmp_path: Path) -
             completion_won = {
                 "status": "connected",
                 "message": "Signed in to GitHub as octocat.",
+                "install_url": None,
             }
             assert (await c.post(url)).json() == completion_won
             assert (await c.delete(url)).json() == completion_won
 
             started = (await c.post("/connections/github/sign-in")).json()
             url = f"/connections/github/sign-in/{started['login_id']}"
-            cancelled = {"status": "failed", "message": "GitHub sign-in cancelled."}
+            cancelled = {
+                "status": "failed",
+                "message": "GitHub sign-in cancelled.",
+                "install_url": None,
+            }
             assert (await c.delete(url)).json() == cancelled
             status = await c.post(url)
             assert status.json() == cancelled
@@ -134,12 +141,16 @@ async def test_gateway_sign_in_check_sign_out_and_pat_replacement(tmp_path: Path
         assert (started["interval"], started["expires_in"]) == (5, 900)
 
         p1 = (await c.post(f"/connections/github/sign-in/{login_id}")).json()
-        assert p1 == {"status": "pending", "message": None}
+        assert p1 == {"status": "pending", "message": None, "install_url": None}
 
         fake.approve_latest()
         clock.advance(5.0)
         p2 = (await c.post(f"/connections/github/sign-in/{login_id}")).json()
-        assert p2 == {"status": "connected", "message": "Signed in to GitHub as octocat."}
+        assert p2 == {
+            "status": "connected",
+            "message": "Signed in to GitHub as octocat.",
+            "install_url": None,
+        }
 
         rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
         assert (rows["github"]["connected"], rows["github"]["method"], rows["github"]["label"]) == (
@@ -219,8 +230,8 @@ async def test_connector_resolves_fresh_rotated_token_and_mounts_at_runtime(
 
     registry = ToolRegistry()
 
-    async def tools_with_fake(token: Any, http: httpx2.AsyncClient) -> list[Any]:
-        return await github_tools(token, http, connect=lambda: client_for(server))
+    async def tools_with_fake(token: Any, http: httpx2.AsyncClient, **more: Any) -> list[Any]:
+        return await github_tools(token, http, connect=lambda: client_for(server), **more)
 
     monkeypatch.setattr("enzo.gateway.app.github_tools", tools_with_fake)
 
@@ -345,3 +356,63 @@ async def test_saved_sign_in_without_client_id_says_why_issue_233(tmp_path: Path
         rows_after = accounts.status()
         assert next(s for s in rows_after if s.provider == "github").problem is None
         await hub.close()
+
+
+async def test_enzos_github_app_signs_in_and_leads_to_choosing_repositories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enzo's own GitHub App (ADR 0113): no client ID to set up, no scopes, no secret; the user
+    picks the repositories on GitHub's page."""
+    ours = GitHubApp("Iv1.0123456789abcdef", "enzo-agent")
+    monkeypatch.setattr(shipped, "GITHUB_APP", ours)
+    fake = FakeGitHubOAuth(client_id=ours.client_id)
+    fake.installations = 0
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept, services=SERVICES)
+    settings = Settings(env="test", api_token=None, github_client_id=None)
+    enable_github(accounts, settings, fake.client())
+    assert accounts.github is not None  # turned on with nothing configured
+    app = create_app(settings, accounts=accounts)
+    clock = FakeClock(100.0)
+    accounts.github._clock = clock.monotonic
+    choose = "https://github.com/apps/enzo-agent/installations/new"
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://enzo"
+    ) as c:
+        row = next(r for r in (await c.get("/connections")).json() if r["provider"] == "github")
+        assert (row["methods"], row["repositories_url"]) == (["github", "api_key"], None)
+
+        login = (await c.post("/connections/github/sign-in")).json()["login_id"]
+        assert fake.requests[-1][2] == {"client_id": ours.client_id}  # no scope, no secret
+        fake.approve_latest()
+        clock.advance(5.0)
+        done = (await c.post(f"/connections/github/sign-in/{login}")).json()
+        assert (done["status"], done["install_url"]) == ("connected", choose)
+        assert "choose the repositories" in done["message"]
+
+        row = next(r for r in (await c.get("/connections")).json() if r["provider"] == "github")
+        assert row["repositories_url"] == choose
+        checked = (await c.post("/connections/github/check")).json()
+        assert checked["ok"]
+        assert choose in checked["detail"]
+
+        fake.installations = 1
+        checked = (await c.post("/connections/github/check")).json()
+        assert checked == {"ok": True, "detail": "Connected to GitHub as octocat."}
+
+        fake.installations = None  # GitHub does not say: never called unfinished
+        checked = (await c.post("/connections/github/check")).json()
+        assert checked == {"ok": True, "detail": "Connected to GitHub as octocat."}
+    await accounts.github.close()
+
+
+async def test_a_client_id_of_the_users_own_wins_over_enzos_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shipped, "GITHUB_APP", GitHubApp("Iv1.enzo", "enzo-agent"))
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept, services=SERVICES)
+    fake = FakeGitHubOAuth(client_id="Ov1.mine")
+    enable_github(accounts, Settings(env="test", github_client_id="Ov1.mine"), fake.client())
+    assert accounts.github is not None
+    await accounts.github.start()
+    assert fake.requests[-1][2] == {"client_id": "Ov1.mine", "scope": "repo"}
