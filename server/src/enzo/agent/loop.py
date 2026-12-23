@@ -615,7 +615,10 @@ async def _ask_for(
         session = tool.session(args)
     rule = session if isinstance(session, SessionRule) else None
     always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
-    if own is not None:  # Enzo wrote it after outside content: only this yes counts
+    # A session's yes is not a yes to a second go of what may already have been done.
+    again = "it may already have gone through"
+    own = own or (again if registry.may_be_done(call.name, history) else None)
+    if own is not None:  # or Enzo wrote it after outside content: only this yes counts
         rule, always = None, always or own
     if tainted or remote:  # text from outside may have asked for this: only this yes counts
         rule, always = None, always or AFTER_OUTSIDE_CONTENT

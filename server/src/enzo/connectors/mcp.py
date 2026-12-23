@@ -37,7 +37,15 @@ from pydantic import BaseModel, JsonValue
 
 from enzo.brain.models import TOOL_NAME_PATTERN
 from enzo.context import approved_var
-from enzo.tools.registry import AlwaysAsks, JsonArgs, Outgoing, Prepared, Tool, ToolNotRunError
+from enzo.tools.registry import (
+    MAY_BE_DONE,
+    AlwaysAsks,
+    JsonArgs,
+    Outgoing,
+    Prepared,
+    Tool,
+    ToolNotRunError,
+)
 
 log = logging.getLogger("enzo.connectors.mcp")
 
@@ -268,7 +276,7 @@ def refusal(label: str, what: str, failure: HttpFailure, *, lost: bool = False) 
 
 def may_be_done(label: str, why: str) -> str:
     """A change was sent and its answer got lost: "try again" could do it twice."""
-    return f"{why}. It may have gone through: check {label} before trying again"
+    return f"{why}. {MAY_BE_DONE}: check {label} before trying again"
 
 
 def never_sent(exc: BaseException) -> bool:
