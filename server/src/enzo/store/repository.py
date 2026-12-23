@@ -242,7 +242,7 @@ NO_PICTURE: frozenset[str] = frozenset(
         *(f"chunks.{c}" for c in ("source", "key", "stored_id", "digest", "model")),
         "compactions.brain",
         "compactions.turn_id",
-        *(f"conversations.{c}" for c in ("kind", "brain", "affinity")),
+        *(f"conversations.{c}" for c in ("kind", "brain", "affinity", "started_calls")),
         "discretion_rules.kinds",
         "discretion_rules.turn_id",
         "goal_events.source",
