@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, delete, func, or_, select, update
@@ -127,6 +128,25 @@ async def keep_turn(session: AsyncSession, job: uuid.UUID, ends: Ended | None) -
         await _end(session, job, ends)
 
 
+class TakenBackError(Exception):
+    """A message that was about to join a turn does not wait any more."""
+
+
+async def join_turn(session: AsyncSession, job: uuid.UUID, taken: Collection[uuid.UUID]) -> None:
+    """Part of the save that puts messages sent while ``job`` ran in its chat: from here they
+    are the turn's, so a crash can neither lose them nor use them twice."""
+    if not taken:
+        return
+    joined = await session.scalars(
+        update(TurnRow)
+        .where(TurnRow.id.in_(taken), TurnRow.state == "waiting")
+        .values(state="running", joined_to=job, body=None, started_at=func.now())
+        .returning(TurnRow.id)
+    )
+    if set(joined) != set(taken):
+        raise TakenBackError
+
+
 async def go_on_after(session: AsyncSession, conversation_id: uuid.UUID) -> uuid.UUID:
     """Part of the save of the user's answer: the turn that acts on it is in the line."""
     turn = uuid.uuid4()
@@ -160,6 +180,7 @@ class Turns:
         asked: Asked | None,
         *,
         busy: bool = False,
+        later: bool = False,
     ) -> tuple[Job, bool]:
         """Save a message or job at the end of its chat's line. Returns it, and True when it is
         new: the same id again (an app that never heard "got it") is the one that is here.
@@ -204,6 +225,7 @@ class Turns:
                     origin=origin,
                     body=asked.body() if asked is not None else None,
                     digest=digest,
+                    later=later,
                 )
                 .returning(TurnRow)
             )
@@ -219,6 +241,19 @@ class Turns:
             .order_by(TurnRow.seq)
         )
         return list(rows)
+
+    async def sent_meanwhile(self, conversation_id: uuid.UUID) -> list[Job]:
+        """The user's messages that wait to join the turn that runs, oldest first. One that is
+        to go later holds back what was sent after it: the order never changes."""
+        async with self._sessions() as session:
+            found = []
+            for row in await self._open(session, conversation_id):
+                if row.state != "waiting" or row.origin != "user":
+                    continue
+                if row.later:
+                    break
+                found.append(Job.of(row))
+            return found
 
     async def start_next(self, conversation_id: uuid.UUID, card: datetime | None = None) -> Next:
         """Start what comes next in a chat where nothing runs: what a crash cut, then the turn
@@ -286,6 +321,9 @@ def _pick(waiting: Sequence[TurnRow], card: datetime | None) -> list[TurnRow]:
     if card is not None and not any(r.created_at > card for r in waiting if r.origin != "handoff"):
         return []
     typed = [r for r in waiting if r.origin == "user"]
+    if typed and typed[0].later:  # a job of its own
+        return typed[:1]
+    typed = list(takewhile(lambda r: not r.later, typed))
     if not typed:
         return [r for r in waiting if card is None or r.created_at > card][:1]
     # Only from one app: what a script sent never runs on what the user approved (ADR 0075).

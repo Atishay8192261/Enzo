@@ -83,9 +83,20 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
+from enzo.steer import STEER_NOTE
 from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
-from enzo.store.turns import ANSWER, GOES_ON, RESUME, Asked, BusyError, Ended, Job, Turns
+from enzo.store.turns import (
+    ANSWER,
+    GOES_ON,
+    RESUME,
+    Asked,
+    BusyError,
+    Ended,
+    Job,
+    TakenBackError,
+    Turns,
+)
 from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
@@ -157,7 +168,17 @@ class AlreadyAnswered:
     """The message was sent again and its turn is over: the chat holds how it ended."""
 
 
-type ServiceEvent = AgentEvent | TurnFailed | AlreadyAnswered | BrowserInUse | ComputerInUse
+@dataclass(frozen=True, slots=True)
+class Joined:
+    """A message sent while a turn ran is in it now: ``turn`` answers it."""
+
+    message: uuid.UUID
+    turn: uuid.UUID
+
+
+type ServiceEvent = (
+    AgentEvent | TurnFailed | AlreadyAnswered | Joined | BrowserInUse | ComputerInUse
+)
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
 #: user's own message run again after the sign-in it waited for (ADR 0088).
@@ -165,6 +186,8 @@ type Origin = Literal["user", "schedule", "brief", "handoff", "watch", "signin"]
 #: Enzo's own turns that are pointless once something else runs in the chat: helpers' reports ride
 #: with the user's message instead, and a newer message replaces the one that waited for a sign-in.
 _NEVER_WAITS: frozenset[Origin] = frozenset({"handoff", "signin"})
+#: Whose turns the user's messages join while they run (ADR 0117).
+STEERED: frozenset[Origin] = frozenset({"user", "brief", "signin"})
 #: How the row of a turn ends, by why the turn stopped (every other stop: done).
 _ENDS: Mapping[StopReason, Ended] = {"cancelled": "stopped", "brain_failure": "failed"}
 #: A turn cut off by this many crashes is not tried again: one bad turn never keeps Enzo down.
@@ -436,10 +459,12 @@ class ConversationService:
         origin: Origin = "user",
         images: Sequence[str] = (),
         turn: uuid.UUID | None = None,
+        later: bool = False,
     ) -> AsyncGenerator[ServiceEvent]:
         """Save a new message in the chat's line, and return its turn's event stream. It runs at
-        once in a free chat; else it waits its turn, and what the user sent meanwhile goes with
-        it. When this returns, the message outlives a crash.
+        once in a free chat. While a turn runs, the user's message joins it after its current
+        step; ``later``, or when no step is left, it is the next turn. When this returns, the
+        message outlives a crash.
 
         If an approval is still open, the user has moved on: its calls are closed as "not run" and
         the open approval is dropped, so nothing runs unasked and the history stays valid (#39).
@@ -459,14 +484,25 @@ class ConversationService:
             raise ConversationNotFoundError(str(conversation_id))
         meta = meta or TurnMeta()
         asked = Asked(text, tuple(images), meta.timezone, meta.device, meta.note, meta.received_at)
-        return await self._accept(conversation_id, turn or uuid.uuid4(), origin, asked)
+        return await self._accept(conversation_id, turn or uuid.uuid4(), origin, asked, later=later)
 
     async def _accept(
-        self, conversation_id: uuid.UUID, turn: uuid.UUID, origin: str, asked: Asked | None
+        self,
+        conversation_id: uuid.UUID,
+        turn: uuid.UUID,
+        origin: str,
+        asked: Asked | None,
+        *,
+        later: bool = False,
     ) -> AsyncGenerator[ServiceEvent]:
         try:
             job, new = await self.line.add(
-                conversation_id, turn, origin, asked, busy=conversation_id in self._running
+                conversation_id,
+                turn,
+                origin,
+                asked,
+                busy=conversation_id in self._running,
+                later=later,
             )
         except KeyError as exc:
             raise ConversationNotFoundError(str(conversation_id)) from exc
@@ -1070,6 +1106,8 @@ class ConversationService:
         """Run the loop over ``prompt``, saving as it goes; how the turn ended. ``quiet``: when
         it ends for want of any news; every event moves it."""
         steps = 0  # that run now
+        # What the user sends joins work they asked for, not Enzo's own in their chat.
+        steers = origin_var.get() in STEERED
         # A discretion rule is saved only from the user's own words in this message (ADR 0029).
         said = next(reversed(list(user_words(prompt))), None)
         said_var.set(said)
@@ -1104,6 +1142,33 @@ class ConversationService:
             except Exception:  # the turn goes on; its end saves everything
                 log.exception("turn.checkpoint_failed")
 
+        async def steer(progress: Progress) -> Sequence[Message]:
+            """What the user sent since the last step: saved as this turn's, then used."""
+            try:
+                came = await self._meanwhile(info, prompt)
+                if not came:
+                    return ()
+                messages = [self._steered(asked) for _, asked in came]
+                await self._save(
+                    info.id,
+                    saved,
+                    [*progress.messages, *messages],
+                    calls=progress.brain_calls,
+                    tools=progress.tool_outcomes,
+                    compactions=window.made,
+                    job=job.id,
+                    running=True,
+                    taken=[turn for turn, _ in came],
+                )
+            except TakenBackError:  # the user took one back just now: look again
+                return await steer(progress)
+            except Exception:  # it waits on, and is the next turn
+                log.exception("turn.steer_failed")
+                return ()
+            said_var.set("\n\n".join(asked.text for _, asked in came))
+            self._joined(live, job.id, [turn for turn, _ in came])
+            return messages
+
         async for event in run_turn(
             self.router,
             self._tools_for(plan, info),
@@ -1120,6 +1185,7 @@ class ConversationService:
             declined=await self.store.declined_calls(info.id),
             checkpoint=checkpoint,
             before_calls=keep,  # if it fails, nothing runs
+            steer=steer if steers else None,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
@@ -1146,6 +1212,44 @@ class ConversationService:
             steps += isinstance(event, ToolStarted) - isinstance(event, ToolFinished)
             quiet.reschedule(None if steps else asyncio.get_running_loop().time() + QUIET_S)
         return done
+
+    async def _meanwhile(
+        self, info: ConversationInfo, prompt: Sequence[Message]
+    ) -> list[tuple[uuid.UUID, Asked]]:
+        """The messages that join the running turn now, in order. One that cannot holds back
+        those after it: a playbook is a job of its own, a script's message never joins a
+        person's turn (ADR 0075), and a picture needs a model that sees."""
+        script = _turn_device(prompt) == SCRIPT_DEVICE
+        came = []
+        for job in await self.line.sent_meanwhile(info.id):
+            asked = job.asked
+            if asked is None or (asked.device == SCRIPT_DEVICE) != script:
+                break
+            if self.playbooks and playbook_run(asked.text, self.playbooks.skills()):
+                break
+            if asked.images and not self.router.can_see(
+                "streaming", override=info.brain, affinity=info.routes_as
+            ):
+                break
+            came.append((job.id, asked))
+        return came
+
+    def _joined(
+        self, live: LiveTurn[ServiceEvent], turn: uuid.UUID, messages: Sequence[uuid.UUID]
+    ) -> None:
+        """Say so where the turn is followed, and to whoever waited with the message itself."""
+        self._waiting[live.chat] -= len(messages)
+        for message in messages:
+            waited = self._turns.pop(message, None)
+            for window in (live, waited):
+                if window is not None:
+                    window.put(Joined(message, turn))
+            if waited is not None:
+                waited.end()
+
+    def _steered(self, asked: Asked) -> Message:
+        note = " ".join(n for n in (asked.note, STEER_NOTE) if n)
+        return self._typed(replace(asked, note=note))
 
     def _classified(self, prompt: list[Message], *, resume: bool) -> TaskKind:
         task, why = classify(self.router.config, prompt)
@@ -1227,6 +1331,7 @@ class ConversationService:
         running: bool = False,
         job: uuid.UUID,
         ends: Ended | None = None,
+        taken: Collection[uuid.UUID] = (),
     ) -> None:
         """Save what is new since this turn's last save. ``running``: the turn goes on;
         ``ends``: how it ended, saved with its last words."""
@@ -1239,6 +1344,7 @@ class ConversationService:
             pending=pending,
             job=job,
             ends=ends,
+            taken=taken,
             # Which saved message someone other than the user wrote (counted within this save).
             marked=None if marked is None else (marked[0] - saved.messages, marked[1]),
             recalled=None if used is None else (used[0] - saved.messages, used[1]),

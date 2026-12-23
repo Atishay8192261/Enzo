@@ -33,6 +33,7 @@ from enzo.agent.service import (
     ConversationNotFoundError,
     ConversationService,
     ImageNotFoundError,
+    Joined,
     ServiceEvent,
     TurnFailed,
     TurnInProgressError,
@@ -213,6 +214,9 @@ class TurnIn(_In):
     #: The app's own id for this message. Sent again with it (the answer never arrived), the
     #: message is not run twice: the reply streams from its start again (ADR 0117).
     id: uuid.UUID | None = None
+    #: "Send later": it waits until Enzo has finished what it does now. Without it, a message
+    #: sent while Enzo works joins that work after the step that runs.
+    later: bool = False
     #: Images kept with ``POST /images`` first, in the order the user attached them.
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES)
 
@@ -357,7 +361,14 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     ) -> AsyncIterator[ServiceEvent]:
         meta = TurnMeta(timezone=body.timezone, device=body.device)
         return await _guard(
-            s.send(conversation_id, body.message, meta, images=body.images, turn=body.id)
+            s.send(
+                conversation_id,
+                body.message,
+                meta,
+                images=body.images,
+                turn=body.id,
+                later=body.later,
+            )
         )
 
     async def start_resume(
@@ -717,6 +728,10 @@ def _sse(  # noqa: PLR0911 - one return per event kind
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
+        case Joined(message=message, turn=turn):  # sent while Enzo worked: it has it now
+            return ServerSentEvent(
+                event="joined", data={"message": str(message), "turn": str(turn)}
+            )
         case AlreadyAnswered():  # the app reads the chat again
             return ServerSentEvent(event="answered", data={})
         case TextDelta(text=text):

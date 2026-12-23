@@ -298,6 +298,8 @@ class TurnRow(Base):
     state: Mapped[str] = mapped_column(Text, server_default="waiting")
     #: The message and what came with it, only until the chat holds it.
     body: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: "Send later": it waits until the turn that runs is over, and never joins it.
+    later: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: Says whether the same id came with the same message.
     digest: Mapped[str] = mapped_column(Text)
     #: The turn that answered it: messages that waited together go as one.
