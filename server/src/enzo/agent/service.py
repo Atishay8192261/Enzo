@@ -176,8 +176,25 @@ class Joined:
     turn: uuid.UUID
 
 
+@dataclass(frozen=True, slots=True)
+class TakenBack:
+    """The user took the message back before Enzo had it."""
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """A message of the user's that waits in its chat's line."""
+
+    id: uuid.UUID
+    text: str = field(repr=False)
+    images: tuple[str, ...]
+    since: datetime
+    #: "Send later": it goes when the work that runs is over, not into it.
+    later: bool
+
+
 type ServiceEvent = (
-    AgentEvent | TurnFailed | AlreadyAnswered | Joined | BrowserInUse | ComputerInUse
+    AgentEvent | TurnFailed | AlreadyAnswered | Joined | TakenBack | BrowserInUse | ComputerInUse
 )
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
@@ -347,6 +364,7 @@ class ConversationService:
         #: Per chat: the task that runs its turn, how to stop it, and how many turns wait.
         self._running: dict[uuid.UUID, asyncio.Task[None]] = {}
         self._stops: dict[uuid.UUID, asyncio.Event] = {}
+        self._doing: dict[uuid.UUID, uuid.UUID] = {}
         self._waiting: Counter[uuid.UUID] = Counter()
         #: Per chat: the turn the user's answer set going, until the app follows it.
         self._answered: dict[uuid.UUID, LiveTurn[ServiceEvent]] = {}
@@ -354,6 +372,9 @@ class ConversationService:
         self._added: set[uuid.UUID] = set()
         #: Set when Enzo closes: nothing new starts, and what runs goes on at the next start.
         self._closing = False
+        #: Told when a turn starts or ends in a chat, or what waits there changes: every open
+        #: window shows the same. Set by the gateway.
+        self.on_change: Callable[[uuid.UUID], None] | None = None
         self._paused: list[uuid.UUID] = []
         self._note_sources: tuple[NoteSource, ...] = ()
         #: Told how each turn ended, with the user's words and who wrote them (ADR 0088).
@@ -517,7 +538,62 @@ class ConversationService:
         self._waiting[conversation_id] += 1
         self._added.add(conversation_id)
         self._next(conversation_id)
+        self._changed(conversation_id)
         return live
+
+    def _changed(self, conversation_id: uuid.UUID) -> None:
+        if self.on_change is not None:
+            self.on_change(conversation_id)
+
+    async def waiting(self, conversation_id: uuid.UUID) -> list[Waiting]:
+        """The user's messages that wait here, in the order they go."""
+        return [
+            Waiting(j.id, j.asked.text, j.asked.images, j.created_at, j.later)
+            for j in await self.line.waiting(conversation_id)
+            if j.asked is not None
+        ]
+
+    async def take_back(self, conversation_id: uuid.UUID, message: uuid.UUID) -> Waiting | None:
+        """Out of the line and back to the user; None when Enzo has it already."""
+        asked = await self.line.take_back(conversation_id, message)
+        if asked is None:
+            return None
+        self._waiting[conversation_id] -= 1
+        if (live := self._turns.pop(message, None)) is not None:
+            live.put(TakenBack())
+            live.end()
+        self._changed(conversation_id)
+        return Waiting(message, asked.text, asked.images, asked.received_at, later=False)
+
+    async def change_waiting(
+        self,
+        conversation_id: uuid.UUID,
+        message: uuid.UUID,
+        *,
+        text: str | None = None,
+        later: bool | None = None,
+    ) -> bool:
+        changed = await self.line.change(conversation_id, message, text=text, later=later)
+        if changed:
+            self._changed(conversation_id)
+        return changed
+
+    async def reorder_waiting(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
+        await self.line.reorder(conversation_id, order)
+        self._changed(conversation_id)
+
+    def turn(self, conversation_id: uuid.UUID) -> uuid.UUID | None:
+        """The turn that runs here."""
+        return self._doing.get(conversation_id)
+
+    def follow(
+        self, conversation_id: uuid.UUID, messages: int
+    ) -> AsyncGenerator[ServiceEvent] | None:
+        """The running turn's events for a window that has read ``messages`` of the chat: from
+        there on, then live. None: nothing runs."""
+        turn = self._doing.get(conversation_id)
+        live = self._turns.get(turn) if turn is not None else None
+        return live.follow(messages) if live is not None else None
 
     def _next(self, conversation_id: uuid.UUID) -> None:
         """Run what waits next in this chat, unless a turn runs: its end calls this again."""
@@ -562,6 +638,8 @@ class ConversationService:
         for other in found.joined:
             if (waited := self._turns.get(other)) is not None:
                 waited.join(live)
+        self._doing[conversation_id] = found.job.id
+        self._changed(conversation_id)
         run = self._run(found.job, live, stop, lambda: self._release(conversation_id, mine))
         try:
             await asyncio.get_running_loop().create_task(run, context=live.context)
@@ -1011,12 +1089,25 @@ class ConversationService:
         log.info("chat.forked", extra={"conversation": str(conversation_id), "fork": str(forked)})
         return forked
 
-    async def stop(self, conversation_id: uuid.UUID) -> bool:
-        """Ask the running turn to stop (#46), and end what it left running (the browser).
-        What already streamed is kept. False: nothing was running."""
+    async def stop(
+        self,
+        conversation_id: uuid.UUID,
+        *,
+        turn: uuid.UUID | None = None,
+        reply_only: bool = False,
+    ) -> bool:
+        """Ask the running turn to stop (#46), and end what it left running: the browser, and
+        the helpers it handed work to. What already streamed is kept, and what waits goes next.
+        ``turn``: the one the user saw; if it is over, a late press never stops the next.
+        ``reply_only``: "Stop and send", which ends the reply and nothing else.
+        False: nothing was running."""
+        if turn is not None and self._doing.get(conversation_id) != turn:
+            return False
         stop = self._stops.get(conversation_id)
         if stop is not None:
             stop.set()
+        if reply_only:
+            return stop is not None
         stopped = [await hook.stop(conversation_id) for hook in self._hooks]
         return stop is not None or any(stopped)
 
@@ -1091,6 +1182,8 @@ class ConversationService:
         if task is not None and self._running.get(conversation_id) is task:
             self._running.pop(conversation_id, None)
             self._stops.pop(conversation_id, None)
+            if self._doing.pop(conversation_id, None) is not None:
+                self._changed(conversation_id)
 
     async def _drive(  # noqa: PLR0913, PLR0917 - one turn's parts
         self,
@@ -1246,6 +1339,7 @@ class ConversationService:
                     window.put(Joined(message, turn))
             if waited is not None:
                 waited.end()
+        self._changed(live.chat)
 
     def _steered(self, asked: Asked) -> Message:
         note = " ".join(n for n in (asked.note, STEER_NOTE) if n)
@@ -1336,7 +1430,7 @@ class ConversationService:
         """Save what is new since this turn's last save. ``running``: the turn goes on;
         ``ends``: how it ended, saved with its last words."""
         marked, used = saved.marked, saved.recalled
-        await self.store.save_turn(
+        held = await self.store.save_turn(
             conversation_id,
             messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
             brain_calls=calls[saved.calls :],
@@ -1355,6 +1449,8 @@ class ConversationService:
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
         saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
         saved.kept = True
+        if (live := self._turns.get(job)) is not None:
+            live.saved(held)
         if self.index is not None and not running:  # searchable once it is whole
             self.index.wake()
 

@@ -16,6 +16,9 @@ class LiveTurn[E]:
         self.context = context
         self._events: list[E] = []
         self._over = False
+        #: How many messages the chat held at a save, and the events up to it: a window that
+        #: read that many goes on from there, and hears nothing twice.
+        self._saves: list[tuple[int, int]] = []
         #: The turn that answers this message, once it went together with others.
         self._into: LiveTurn[E] | None = None
         self._more = asyncio.Event()
@@ -23,6 +26,9 @@ class LiveTurn[E]:
     def put(self, event: E) -> None:
         self._events.append(event)
         self._wake()
+
+    def saved(self, messages: int) -> None:
+        self._saves.append((messages, len(self._events)))
 
     def end(self) -> None:
         self._over = True
@@ -32,8 +38,9 @@ class LiveTurn[E]:
         self._into = other
         self._wake()
 
-    async def follow(self) -> AsyncGenerator[E]:
-        at = 0
+    async def follow(self, messages: int = 0) -> AsyncGenerator[E]:
+        """From its first event, or from where a window that read ``messages`` of the chat is."""
+        at = max((n for held, n in self._saves if held <= messages), default=0)
         while True:
             for event in self._events[at:]:
                 yield event

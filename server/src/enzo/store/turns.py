@@ -87,6 +87,7 @@ class Job:
     cut: bool
     #: The turn that answers this message, when it went together with others.
     joined_to: uuid.UUID | None = None
+    later: bool = False
 
     @classmethod
     def of(cls, row: TurnRow) -> "Job":
@@ -100,6 +101,7 @@ class Job:
             created_at=row.created_at,
             cut=row.state == "waiting" and row.started_at is not None,
             joined_to=row.joined_to,
+            later=row.later,
         )
 
 
@@ -255,6 +257,54 @@ class Turns:
                 found.append(Job.of(row))
             return found
 
+    async def waiting(self, conversation_id: uuid.UUID) -> list[Job]:
+        """The user's messages that wait here, in the order they will go."""
+        async with self._sessions() as session:
+            rows = await self._open(session, conversation_id)
+            return [Job.of(r) for r in rows if _takeable(r)]
+
+    async def take_back(self, conversation_id: uuid.UUID, turn: uuid.UUID) -> Asked | None:
+        """Remove a message that still waits, and return it. None: it went already."""
+        async with self._sessions.begin() as session:
+            body = await session.scalar(
+                delete(TurnRow).where(*_waits(conversation_id, turn)).returning(TurnRow.body)
+            )
+            return Asked.of(body) if body is not None else None
+
+    async def change(
+        self,
+        conversation_id: uuid.UUID,
+        turn: uuid.UUID,
+        *,
+        text: str | None = None,
+        later: bool | None = None,
+    ) -> bool:
+        """Change a message that still waits. False: it went already."""
+        async with self._sessions.begin() as session:
+            row = await session.scalar(
+                select(TurnRow).where(*_waits(conversation_id, turn)).with_for_update()
+            )
+            if row is None or row.body is None:
+                return False
+            if text is not None:
+                asked = replace(Asked.of(row.body), text=text)
+                row.body, row.digest = asked.body(), asked.digest()
+            if later is not None:
+                row.later = later
+            return True
+
+    async def reorder(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
+        """Put the messages that still wait in this order; one that is not named keeps its
+        place after them."""
+        async with self._sessions.begin() as session:
+            await session.get(Conversation, conversation_id, with_for_update=True)
+            rows = [r for r in await self._open(session, conversation_id) if _takeable(r)]
+            places = [r.seq for r in rows]
+            at = {turn: n for n, turn in enumerate(order)}
+            rows.sort(key=lambda r: at.get(r.id, len(at)))
+            for row, place in zip(rows, places, strict=True):
+                row.seq = place
+
     async def start_next(self, conversation_id: uuid.UUID, card: datetime | None = None) -> Next:
         """Start what comes next in a chat where nothing runs: what a crash cut, then the turn
         that goes on, then the user's messages (all that wait, as one, ADR 0060), then Enzo's
@@ -310,6 +360,22 @@ class Turns:
                 select(TurnRow).where(TurnRow.state == "waiting").order_by(TurnRow.seq)
             )
             return [Job.of(r) for r in rows if r.joined_to is None]
+
+
+def _takeable(row: TurnRow) -> bool:
+    """It is the user's, and nothing has been done with it yet."""
+    return row.origin == "user" and row.state == "waiting" and row.started_at is None
+
+
+def _waits(conversation_id: uuid.UUID, turn: uuid.UUID) -> tuple[ColumnElement[bool], ...]:
+    """``_takeable`` for one row, as conditions: taking it back and starting it never both win."""
+    return (
+        TurnRow.id == turn,
+        TurnRow.conversation_id == conversation_id,
+        TurnRow.origin == "user",
+        TurnRow.state == "waiting",
+        TurnRow.started_at.is_(None),
+    )
 
 
 def _pick(waiting: Sequence[TurnRow], card: datetime | None) -> list[TurnRow]:

@@ -893,7 +893,7 @@ class Store:
         recalled: tuple[int, Recalled] | None = None,
         starting: Sequence[Starting] = (),
         running: bool = False,
-    ) -> None:
+    ) -> int:
         """Persist one turn atomically: all of it or none of it (its summaries included).
 
         ``marked``: the position (in ``messages``) of a message the user did not type, and who
@@ -903,6 +903,7 @@ class Store:
         result ends their record. ``running``: the turn goes on after this save (ADR 0116).
         ``job``: the turn's row in the line; ``ends``: how it ended, with this save (ADR 0117).
         ``taken``: messages from the line that are among ``messages``: they are ``job``'s now.
+        Returns how many messages the chat holds.
         """
         turn_id = str(job) if job is not None else None
         async with self._sessions.begin() as session:
@@ -1018,6 +1019,7 @@ class Store:
             if job is not None:
                 await join_turn(session, job, taken)
                 await keep_turn(session, job, ends)
+            return start + len(messages)
 
     async def said_so_far(self, conversation_id: uuid.UUID, text: str) -> None:
         """Keep the words of the reply being written, so they outlive a crash (ADR 0116)."""
