@@ -152,10 +152,10 @@ jobs:
         run: |
           set -x
           enzo deploy remove --yes || enzo deploy remove
-          ssh target 'rm -rf ~/.local/share/uv/tools/enzo-agent ~/.local/bin/enzo ~/.cache/enzo'  # a fresh install to cut into
+          ssh target 'rm -rf ~/.local/share/uv ~/.local/bin/enzo ~/.cache/enzo ~/.cache/uv'  # a fresh install, nothing cached, to cut into
           ( enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 & echo $! > half.pid )
-          for i in $(seq 1 120); do grep -q "Installing Enzo" half.log && break; sleep 0.5; done
-          sleep 2
+          for i in $(seq 1 240); do grep -q "Installing Enzo" half.log && break; sleep 0.25; done
+          sleep 3
           docker network disconnect bridge target
           echo "connection cut $(date +%T) while: $(tail -n 1 half.log)"
           for i in $(seq 1 60); do kill -0 "$(cat half.pid)" 2>/dev/null || break; sleep 1; done
