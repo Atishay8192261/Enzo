@@ -76,6 +76,13 @@ there was no file the user could keep.
    `Memory.md`; the next start read that file as the user's edits and forgot what it did not list. The Enzo folder's
    files keep their modes (`Memory.md` and `People.md` came back readable by everyone). `quiet.json` and `home.json`
    joined the settings. A restore says which day it brings back.
+9. **A restore that is cut settles itself (2026-12-23).** A kill between the load and the last rename left the same
+   mix as #8. So `restore.pending` in the settings folder is written first and locked while the restore runs: a token,
+   then each file's place. The token goes into the database in the load's own transaction (the comment on schema
+   `public`). At its end, or at the next start before anything reads `Memory.md`, `settle` compares the two: the token
+   is there, so the files left are moved; it is not, so they are deleted. psql holds the lock too: while it still
+   works after a kill, a start or another restore is refused. Files are synced before the load (a power cut). Restored
+   modes keep read, write and run only, never setuid, setgid or sticky.
 
 ## Not done
 
