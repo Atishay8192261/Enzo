@@ -5,9 +5,11 @@ tool, loading its toolbox first as a real model has to. It proves the app around
 what a real model would say.
 """
 
+import contextlib
 import json
 import re
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -62,6 +64,8 @@ def answer(body: dict[str, Any]) -> dict[str, Any]:
             "status": "completed",
         }
     text = "Done with that." if asked else TABLE if "table" in said else f"You said: {said}"
+    if "long story" in said:
+        text = " ".join(f"Sentence {n} of a long story." for n in range(1, 60))
     return {
         "type": "message",
         "id": f"msg_{uuid.uuid4().hex}",
@@ -98,14 +102,16 @@ def events(item: dict[str, Any], model: str) -> Iterator[dict[str, Any]]:
     }
     yield {"type": "response.output_item.added", "output_index": 0, "item": item}
     if item["type"] == "message":
-        yield {
-            "type": "response.output_text.delta",
-            "item_id": item["id"],
-            "output_index": 0,
-            "content_index": 0,
-            "delta": item["content"][0]["text"],
-            "logprobs": [],
-        }
+        for words in item["content"][0]["text"].splitlines(keepends=True):
+            for sentence in re.findall(r".*?\. |.+", words, re.DOTALL) or [words]:
+                yield {
+                    "type": "response.output_text.delta",
+                    "item_id": item["id"],
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": sentence,
+                    "logprobs": [],
+                }
     yield {"type": "response.output_item.done", "output_index": 0, "item": item}
     yield {"type": "response.completed", "response": whole}
 
@@ -126,11 +132,16 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/input_tokens"):
             self._send(200, b'{"object":"response.input_tokens","input_tokens":1000}')
             return
-        stream = "".join(
-            f"event: {e['type']}\ndata: {json.dumps({**e, 'sequence_number': n})}\n\n"
-            for n, e in enumerate(events(answer(body), body["model"]))
-        )
-        self._send(200, stream.encode(), "text/event-stream")
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        # A long story takes seconds, sentence by sentence, so it can be stopped on the way.
+        with contextlib.suppress(OSError):  # the reader stopped listening
+            for n, e in enumerate(events(answer(body), body["model"])):
+                data = json.dumps({**e, "sequence_number": n})
+                self.wfile.write(f"event: {e['type']}\ndata: {data}\n\n".encode())
+                if n > 20:
+                    time.sleep(0.1)
 
     def _send(self, code: int, body: bytes, kind: str = "application/json") -> None:
         self.send_response(code)
