@@ -395,6 +395,101 @@ def test_restore_over_an_enzo_with_chats_needs_replace_and_backs_it_up_first(
     assert chats(database) == ["Newer chat", "Trip to Lisbon"]
 
 
+def test_a_restore_goes_over_the_read_only_goals_file(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Enzo writes Goals.md read-only. A restore stopped there with the database already replaced
+    and Memory.md not yet, so the next start forgot the very memory the restore brought back."""
+    fill(database, folders)
+    asyncio.run(_goals_file(database, folders.workspace))
+    goals = folders.workspace / "Goals.md"
+    assert goals.stat().st_mode & 0o777 == 0o400
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    (folders.workspace / "Memory.md").write_text("newer")
+    backup.restore(
+        made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+    )
+    assert "Run a 10k" in goals.read_text()
+
+
+async def _goals_file(url: str, workspace: Path) -> None:
+    store = Store.from_url(url)
+    try:
+        await Goals(store.engine, workspace).create("Learn the cello")
+    finally:
+        await store.close()
+
+
+def test_no_room_for_the_files_leaves_the_database_and_the_files_as_they_were(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The files are all written beside their places before the database changes: a full disk
+    halfway never leaves the backup's database with today's files."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    asyncio.run(_add_chat(database, "Newer chat"))
+    itinerary = folders.workspace / "Documents" / "itinerary.md"
+    itinerary.write_text("Day 1: Belem\n")
+    before = sorted(p for f in (folders.workspace, folders.data) for p in f.rglob("*"))
+    real, left = shutil.copyfile, iter(range(3))
+
+    def full(src: Path, dst: Path) -> object:
+        if next(left, None) is None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(src, dst)
+
+    monkeypatch.setattr("enzo.backup.shutil.copyfile", full)
+    with pytest.raises(backup.BackupError, match=r"No space left on device.*Nothing was restored"):
+        backup.restore(
+            made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+        )
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]
+    assert itinerary.read_text() == "Day 1: Belem\n"
+    after = sorted(p for f in (folders.workspace, folders.data) for p in f.rglob("*"))
+    assert after == before  # no half-written copy is left behind
+
+
+def test_private_files_come_back_private(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Memory.md and People.md are the user's only: they came back readable by everyone."""
+    fill(database, folders)
+    modes = {"Memory.md": 0o600, "run.sh": 0o755, "shared.md": 0o644}
+    for name, mode in modes.items():
+        (folders.workspace / name).write_text("x")
+        (folders.workspace / name).chmod(mode)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    assert {n: (folders.workspace / n).stat().st_mode & 0o777 for n in modes} == modes
+
+
+def test_quiet_hours_and_home_come_back(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Quiet hours, the order of Home and the weather's place are the user's settings too."""
+    quiet, home = folders.config / "quiet.json", folders.config / "home.json"
+    quiet.write_text('{"start": "22:30", "end": "07:15", "held": 0, "days": ["sun"]}')
+    home.write_text('{"hidden": ["weather"], "layout": {"order": ["goals"], "wide": []}}')
+    kept = quiet.read_text(), home.read_text()
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    assert (quiet.read_text(), home.read_text()) == kept
+
+
+def test_a_restore_says_which_day_it_brings_back(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    said = " ".join(backup.restore(made.path, database, folders, ports=[]).words())
+    today = datetime.now().astimezone()
+    assert f"Enzo is as it was on {today:%-d %B %Y}" in said
+    assert "asked Enzo to forget since then is back" in said
+
+
 async def _add_chat(url: str, title: str) -> None:
     store = Store.from_url(url)
     try:
