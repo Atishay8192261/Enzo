@@ -1025,6 +1025,16 @@ describe("when the gateway can't be reached (#44)", () => {
     s = reduce(s, { type: "gateway", online: true });
     expect(plain(s.items)).toEqual([{ role: "notice", text: BACK_ONLINE }]);
   });
+
+  it("remembers a refused token until the chat opens, and an outage is not a refusal", () => {
+    let s = reduce(initialState, { type: "offline", error: "HTTP 401", refused: true });
+    expect([s.status, s.refused]).toEqual(["offline", true]);
+    s = reduce(s, { type: "offline", error: "Can't reach Enzo at 127.0.0.1:8787" });
+    expect(s.refused).toBe(false);
+    s = reduce(s, { type: "offline", error: "HTTP 401", refused: true });
+    s = reduce(s, { type: "connected", conversationId: "c1", brains: [], brain: null, items: [] });
+    expect([s.status, s.refused]).toEqual(["ready", false]);
+  });
 });
 
 describe("formatCost", () => {

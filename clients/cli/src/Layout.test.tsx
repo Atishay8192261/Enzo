@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import { GatewayUnreachableError } from "@enzo/sdk";
+import { GatewayError, GatewayUnreachableError } from "@enzo/sdk";
 import {
   BRAINS,
   done,
@@ -202,6 +202,21 @@ describe("when Enzo can't be reached (#44)", () => {
     up = true;
     await until(s, "● connected");
     expect(s.captureCharFrame()).toContain("Connected to Enzo again.");
+  });
+
+  it("a refused token says so, not that Enzo can't be reached", async () => {
+    const brains = async (): Promise<never> => {
+      throw new GatewayError("HTTP 401: missing or wrong token", 401);
+    };
+    await using s = await screen(fakeClient({ brains }), {
+      healthEveryMs: 50,
+      ready: "refused this app's token",
+    });
+    const frame = s.captureCharFrame();
+    expect(frame).toContain("Enzo at 127.0.0.1:8787 answered but refused this app's token.");
+    expect(frame).toContain("Quit (ctrl+d) and start it with enzo, which passes the right token.");
+    expect(frame).not.toContain("Can't reach Enzo");
+    expect(frame).not.toContain("retrying");
   });
 
   it("starting while Enzo is down shows the opening screen, then connects when it is up", async () => {
