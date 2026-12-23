@@ -574,18 +574,46 @@ def test_enzo_does_not_start_while_a_restore_runs(database: str, folders: backup
             pass
 
 
+@pytest.mark.parametrize("damage", ["not json", "5", "\xff"])
+def test_a_damaged_record_of_a_restore_never_stops_a_start_that_can_go_on(
+    damage: str, database: str, folders: backup.Folders
+) -> None:
+    record = folders.config / backup.PENDING
+    record.write_text(f"{'0' * 32}\n{damage}\n", encoding="latin-1")
+    said = backup.settle(database, folders)  # the database never got that restore's token
+    assert said is not None
+    assert "before it changed anything" in said
+    assert not record.exists()
+
+    record.write_text(f"{'0' * 32}\n{damage}\n", encoding="latin-1")
+    asyncio.run(_comment(database, "0" * 32))
+    with pytest.raises(backup.BackupError, match=r"restore\.pending\) is damaged.*Move that file"):
+        backup.settle(database, folders)
+    assert record.exists()  # the next start says it again
+
+
+async def _comment(url: str, words: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"COMMENT ON SCHEMA public IS '{words}'"))
+    finally:
+        await engine.dispose()
+
+
 def test_a_restored_file_never_runs_as_someone_else(
     database: str, folders: backup.Folders, tmp_path: Path
 ) -> None:
-    """Read, write and run come back; setuid, setgid and sticky do not, whatever the backup says."""
+    """Read, write and run come back; setuid, setgid, sticky and writing for others do not,
+    whatever the backup says."""
     fill(database, folders)
     script = folders.workspace / "run.sh"
     script.write_text("x")
-    script.chmod(0o6755)
+    script.chmod(0o6777)
     made = backup.make(database, folders, to=tmp_path / "backups")
     with tarfile.open(made.path) as tar:
         assert tar.getmember("workspace/run.sh").mode == 0o755
-    raised = _rewrite(made.path, tmp_path / "raised.tar.gz", mode=0o7755)
+    raised = _rewrite(made.path, tmp_path / "raised.tar.gz", mode=0o7777)
     backup.restore(
         raised, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[], trust=True
     )

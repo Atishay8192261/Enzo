@@ -532,7 +532,7 @@ def _add(
     with path.open("rb") as handle:
         info = tarfile.TarInfo(name)
         info.size = os.fstat(handle.fileno()).st_size
-        info.mode = os.fstat(handle.fileno()).st_mode & 0o777
+        info.mode = os.fstat(handle.fileno()).st_mode & 0o755
         info.mtime = int(path.stat().st_mtime)
         reader = _Hashing(handle)
         tar.addfile(info, reader)
@@ -880,8 +880,8 @@ def _stage(root: Path, folders: Folders, manifest: dict[str, object], pending: _
             temp = pending.add(dest)
             os.close(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
             shutil.copyfile(root / name, temp)
-            if workspace:  # as private, or as shared, as it was (0600 in older backups)
-                temp.chmod((root / name).stat().st_mode & 0o777)
+            if workspace:  # as private, or readable by others, as it was
+                temp.chmod((root / name).stat().st_mode & 0o755)
             _sync(temp)
             count += 1
         os.fsync(pending.record.fileno())
@@ -924,6 +924,11 @@ def _pending(url: str, folders: Folders) -> Iterator[_Pending]:
     settle(url, folders)
 
 
+_DAMAGED = (
+    "A restore was cut off, and Enzo's record of it ({file}) is damaged, so Enzo cannot tell which "
+    "files are left to put back. Move that file away, then restore the same backup again before "
+    "you start Enzo: enzo restore FILE --replace."
+)
 _RUNNING = "A restore is running: wait for it to end, then try again."
 
 
@@ -940,13 +945,18 @@ def settle(url: str, folders: Folders) -> str | None:
     own edits, and Enzo would forget what that file does not list. What it did, in words."""
     path = folders.config / PENDING
     try:
-        with path.open(encoding="utf-8") as record:
+        with path.open(encoding="utf-8", errors="replace") as record:
             _hold(record)
             token, *lines = record.read().split("\n")
-            # The last piece is what a cut left of a line: that file was not written yet.
-            places = [Path(json.loads(line)) for line in lines[:-1]]
-            staged = [(_temp(dest, token, n), dest) for n, dest in enumerate(places, 1)]
             finished = bool(lines) and _token(url) == token
+            try:
+                # The last piece is what a cut left of a line: that file was not written yet.
+                places = [Path(json.loads(line)) for line in lines[:-1]]
+            except (ValueError, TypeError) as e:  # damaged since: not Enzo's own lines
+                if finished:
+                    raise BackupError(_DAMAGED.format(file=shown(path))) from e
+                places = []
+            staged = [(_temp(dest, token, n), dest) for n, dest in enumerate(places, 1)]
             for temp, dest in staged:
                 if not finished:
                     temp.unlink(missing_ok=True)

@@ -82,7 +82,8 @@ there was no file the user could keep.
    `public`). At its end, or at the next start before anything reads `Memory.md`, `settle` compares the two: the token
    is there, so the files left are moved; it is not, so they are deleted. psql holds the lock too: while it still
    works after a kill, a start or another restore is refused. Files are synced before the load (a power cut). Restored
-   modes keep read, write and run only, never setuid, setgid or sticky.
+   modes keep read, write and run for the user, and read and run at most for others: never setuid, setgid or sticky.
+   A record damaged since is dropped when the database never got its token; else the start stops and says what to do.
 
 ## Not done
 
