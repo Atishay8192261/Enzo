@@ -41,6 +41,7 @@ from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
+from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
 from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
@@ -886,6 +887,9 @@ async def _invalid_request(_request: Request, exc: RequestValidationError) -> JS
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
+_LABELS = {"github": "GitHub", "maps": "Google Maps", "google": "Google"}
+
+
 class Connectors:
     """Keeps each connector's tools in step with its account: they appear when it connects and
     go away when it disconnects. A connector that cannot be reached is logged, never fatal."""
@@ -910,26 +914,40 @@ class Connectors:
         self._tasks: set[asyncio.Task[None]] = set()
         #: Per connector, the latest refresh: an older one still listing changes nothing.
         self._latest: dict[str, int] = {}
+        #: Out of reach when its tools were listed: tried again by itself.
+        self._again = TryAgain(self.refresh)
 
     async def refresh(self, name: str) -> None:
         run = self._latest[name] = self._latest.get(name, 0) + 1
+        self._again.hold(name)
+        failed: Exception | None = None
         if name == "google" and self._google is not None:
             loaded = await self._google.tools()  # never raises
+            failed = self._google.unreached
         elif name in ("github", "maps"):
-            loaded = await self._listed(name)
+            loaded, failed = await self._listed(name)
         else:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
             self._registry.replace_group(name, loaded)
             problem = None if loaded or name == "google" else self._accounts.problem(name)
+            if failed is not None:
+                why, passes = why_not(_LABELS[name], failed)
+                if passes:
+                    why = f"{why.rstrip('.')}. {KEEPS_TRYING}"
+                    self._again.later(name, busy=busy(failed))
+                else:
+                    self._again.stop(name)
+                problem = problem or (why if not loaded else None)
+            else:
+                self._again.stop(name)
             if problem is None:
                 self._registry.unusable.pop(name, None)
             else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)
                 self._registry.unusable[name] = problem
 
-    async def _listed(self, name: str) -> list[Tool[Any, Any]]:
+    async def _listed(self, name: str) -> tuple[list[Tool[Any, Any]], Exception | None]:
         try:
-            key = functools.partial(self._accounts.api_key, name)
             loaded = (
                 await github_tools(
                     self._accounts.github_token,
@@ -937,12 +955,12 @@ class Connectors:
                     install_url=app.install_url if (app := self._accounts.github_app()) else None,
                 )
                 if name == "github"
-                else await maps_tools(key)
+                else await maps_tools(functools.partial(self._accounts.api_key, name))
             )
         except Exception as exc:  # unreachable or rejected: keep running without these tools
             log.warning("connector unavailable", extra={"connector": name, "error": str(exc)})
-            loaded = []
-        return loaded
+            return [], exc
+        return loaded, None
 
     async def _changed(self, name: str) -> None:
         await self.refresh(name)
@@ -959,6 +977,7 @@ class Connectors:
             await self._accounts.github.close()
         if self._accounts.tavily is not None:
             await self._accounts.tavily.close()
+        await self._again.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

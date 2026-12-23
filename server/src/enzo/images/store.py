@@ -395,8 +395,8 @@ def clean(data: bytes) -> tuple[bytes, MediaType, int, int, tuple[str, ...]]:
     except UnidentifiedImageError:
         msg = f"That file isn't an image Enzo can read: use {READS_WORDS}."
         raise ImageError(msg, 415) from None
-    except (OSError, ValueError, SyntaxError) as exc:
-        msg = f"That image could not be read ({type(exc).__name__}); it may be damaged."
+    except (OSError, ValueError, SyntaxError):
+        msg = "That image could not be read: it may be damaged."
         raise ImageError(msg) from None
     if max(pixels.size) > KEEP_EDGE:
         pixels.thumbnail((KEEP_EDGE, KEEP_EDGE), Image.Resampling.LANCZOS)
