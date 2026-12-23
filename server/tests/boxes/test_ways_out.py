@@ -202,13 +202,16 @@ async def test_a_server_of_its_own_needs_its_own_yes(run: Run) -> None:
 @pytest.fixture
 def setting() -> Iterator[str]:
     name = f"enzo.test.{uuid.uuid4().hex}"
-    subprocess.run(["/usr/bin/defaults", "write", name, "token", "TOKEN"], check=True)
+    subprocess.run(["/usr/bin/defaults", "write", name, "token", "TOKEN"], check=True)  # noqa: S603
     yield name
-    subprocess.run(["/usr/bin/defaults", "delete", name], check=False)
+    subprocess.run(["/usr/bin/defaults", "delete", name], check=False)  # noqa: S603
 
 
 @pytest.mark.skipif(LINUX, reason="macOS keeps settings behind a service")
-async def test_other_programs_settings_stay_closed_on_a_mac(run: Run, setting: str) -> None:
+async def test_other_programs_settings_stay_closed_on_a_mac(
+    run: Run, setting: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", pwd.getpwuid(os.getuid()).pw_dir)  # where they really are
     out = await run(f"defaults read {setting}; echo done")
     assert "TOKEN" not in out.output
     assert out.output.endswith("done\n")

@@ -20,7 +20,6 @@ def test_cards(enzo: Enzo, open_enzo: Open, tmp_path_factory) -> None:
         try:
             said = "tool run_command " + json.dumps(args)
             chats[name] = enzo.say(said, chats["refused"] if name == "outside" else None)
-            page.get_by_role("button", name="Home", exact=True).click() if page.get_by_role("button", name="Home", exact=True).count() else None
             page.get_by_role("button", name="Review").first.click()
             page.get_by_role("button", name="Allow", exact=True).last.wait_for()
             page.wait_for_timeout(400)

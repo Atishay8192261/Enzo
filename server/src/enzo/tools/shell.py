@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import operator
 import os
 import re
 import shlex
@@ -78,10 +79,12 @@ _CACHES = frozenset({"__pycache__", "node_modules"})
 #: What a command says it needs beyond its box, the same for the Enzo folder and for projects.
 INTERNET: Any = Field(
     default=False,
+    exclude_if=operator.not_,  # the card's exact details show only what the command asks for
     description="True when the command needs the internet (a download, an install, git fetch).",
 )
 THIS_COMPUTER: Any = Field(
     default=False,
+    exclude_if=operator.not_,
     description=(
         "True when the command must reach a program on this computer: a local database, or a "
         "server that it starts and calls."
@@ -89,6 +92,7 @@ THIS_COMPUTER: Any = Field(
 )
 HIDDEN: Any = Field(
     default=[],
+    exclude_if=operator.not_,
     max_length=5,
     description=(
         "Hidden files or folders outside the folder that the command must read, in full "
@@ -98,6 +102,7 @@ HIDDEN: Any = Field(
 )
 OUTSIDE_SANDBOX: Any = Field(
     default=False,
+    exclude_if=operator.not_,
     description=(
         "Commands run in a sandbox: they reach the folder they run in, installed tools, and paths "
         "outside it that the command itself names in full (~/Downloads/a.pdf). The last way out, "
@@ -107,6 +112,7 @@ OUTSIDE_SANDBOX: Any = Field(
 )
 WHY_OUTSIDE: Any = Field(
     default=None,
+    exclude_if=operator.not_,
     max_length=200,
     description="With outside_sandbox: what the sandbox kept from it, in a few words for the user.",
 )
