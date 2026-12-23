@@ -73,9 +73,10 @@ UNUSABLE_REFRESH = frozenset(
     }
 )
 
-CHOOSE_REPOSITORIES = (
-    "One step left: choose the repositories Enzo may use. In an organization, an owner may have "
-    "to approve it."
+USE_A_TOKEN = "connect a GitHub token instead: /login github token"  # noqa: S105 - words, not a token
+#: Enzo's own app was refused, which the user cannot fix at GitHub.
+APP_REFUSED = (
+    f"GitHub did not accept Enzo's sign-in. Run enzo update and try again, or {USE_A_TOKEN}"
 )
 SIGN_IN_AGAIN = "GitHub ended Enzo's access to your account. Sign in again: /login github"
 
@@ -87,11 +88,23 @@ class GitHubApp:
     client_id: str
     #: Its name in GitHub's addresses: github.com/apps/<slug>.
     slug: str
+    #: The name GitHub's pages show.
+    name: str
 
     @property
     def install_url(self) -> str:
         """Where the user chooses the repositories Enzo may use, now or later."""
         return f"https://github.com/apps/{self.slug}/installations/new"
+
+    @property
+    def choose_repositories(self) -> str:
+        """What is left after signing in, and the way on when GitHub refuses it: Enzo sees only
+        that no repository was given, never why."""
+        return (
+            "One step left: choose the repositories Enzo may use. GitHub calls it "
+            f"{self.name}. In an organization, an owner may have to approve it. If GitHub won't "
+            f"install it, {USE_A_TOKEN}"
+        )
 
 
 class SignInError(Exception):
@@ -187,12 +200,12 @@ class GitHubSignIn:
             )
             if error in ("device_flow_disabled", "unauthorized_client"):
                 msg = "GitHub Device Flow is not enabled for this OAuth app."
-                raise SignInError(msg)
+                raise SignInError(APP_REFUSED if self._app else msg)
             if error in ("incorrect_client_credentials", "invalid_client") or (
                 response.status_code == httpx2.codes.NOT_FOUND
             ):
                 msg = "GitHub did not accept the configured OAuth client ID."
-                raise SignInError(msg)
+                raise SignInError(APP_REFUSED if self._app else msg)
             msg = f"GitHub refused to start sign-in ({error or response.status_code})."
             raise SignInError(msg)
 
@@ -331,13 +344,17 @@ class GitHubSignIn:
                 attempt.interval += 5
             attempt.next_poll_at = self._clock() + attempt.interval
             return
-        messages = {
-            "expired_token": "That GitHub sign-in expired. Start again: /login github",
-            "access_denied": "The GitHub sign-in was cancelled, so nothing was connected.",
+        app_refused = {
             "device_flow_disabled": "GitHub Device Flow is not enabled for this OAuth app.",
             "incorrect_client_credentials": "GitHub did not accept the configured OAuth client ID.",
             "unauthorized_client": "GitHub did not accept the configured OAuth client ID.",
             "invalid_client": "GitHub did not accept the configured OAuth client ID.",
+        }
+        if error in app_refused:
+            raise SignInError(APP_REFUSED if self._app else app_refused[error])
+        messages = {
+            "expired_token": "That GitHub sign-in expired. Start again: /login github",
+            "access_denied": "The GitHub sign-in was cancelled, so nothing was connected.",
         }
         if error in messages:
             raise SignInError(messages[error])
@@ -397,8 +414,8 @@ class GitHubSignIn:
             )
             attempt.status = "connected"
             attempt.message = f"Signed in to GitHub as {login}."
-            if install_url is not None:
-                attempt.message += f" {CHOOSE_REPOSITORIES}"
+            if self._app and install_url is not None:
+                attempt.message += f" {self._app.choose_repositories}"
                 attempt.install_url = install_url
             attempt.finished_at = self._clock()
             attempt.device_code = ""
@@ -588,7 +605,7 @@ class GitHubSignIn:
         app = self.app()
         if app is None or await app_installed(await self.access_token(), self._http) is not False:
             return connected
-        return f"{connected} {CHOOSE_REPOSITORIES} {app.install_url}"
+        return f"{connected} {app.choose_repositories}. GitHub's page: {app.install_url}"
 
     async def _check_login(self) -> str:
         before = self.credential()

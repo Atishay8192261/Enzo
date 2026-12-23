@@ -479,6 +479,7 @@ describe("Accounts", () => {
     expect(alert.textContent).toContain(
       "Signed out of GitHub (octocat) on this computer, but GitHub did not confirm the sign-in ended",
     );
+    expect(alert.textContent).toContain("Authorized GitHub Apps, named Enzo Personal Agent");
     expect(
       screen.getByRole("link", { name: "GitHub Settings → Applications" }).getAttribute("href"),
     ).toBe("https://github.com/settings/applications");

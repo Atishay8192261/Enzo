@@ -114,7 +114,7 @@ signing out: [Provider accounts](ops/provider-accounts.md).
 | --- | --- | --- |
 | Tavily (free) | More web searches. Search works without it, but searches without an account run out fast. | `/login tavily`, or Sign in with Tavily in the setup's Search step: your browser opens Tavily's page. A key works too: `/login tavily key` |
 | Google | Read Gmail, Calendar and Drive. Sending, changing or saving waits for your yes. | Google's quick setup (about 2 minutes), then paste the client ID and secret: [Google setup](connectors/google.md) |
-| GitHub | Issues, pull requests and CI on the repositories you pick. Every write waits for your yes. | A fine-grained token, then `/login github`: [GitHub setup](connectors/github.md) |
+| GitHub | Issues, pull requests and CI on the repositories you pick. Every write waits for your yes. | `/login github`, then pick the repositories (from 0.4.2; before that, a fine-grained token): [GitHub setup](connectors/github.md) |
 | Mac apps | Enzo can click and type in your Mac's apps, after your yes for each task. | Screen Recording and Accessibility for your terminal app: [Desktop apps](ops/desktop.md) |
 
 On the web, the Google card in **Settings → Accounts** shows the same quick setup as steps, with a box

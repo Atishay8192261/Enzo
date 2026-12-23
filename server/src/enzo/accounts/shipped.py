@@ -19,8 +19,10 @@ from enzo.accounts.google import GoogleClient
 log = logging.getLogger("enzo.accounts.shipped")
 
 #: Enzo's GitHub App: a public client ID and name, no secret (the device flow needs none). None
-#: until it is registered: then GitHub connects with a token, or the user's own OAuth App.
-GITHUB_APP: GitHubApp | None = None
+#: turns it off: then GitHub connects with a token, or the user's own OAuth App.
+GITHUB_APP: GitHubApp | None = GitHubApp(
+    client_id="Iv23liGZiBgqJJbhhawF", slug="enzo-personal-agent", name="Enzo Personal Agent"
+)
 
 
 def shipped_google() -> GoogleClient | None:
