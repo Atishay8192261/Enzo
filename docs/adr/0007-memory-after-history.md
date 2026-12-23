@@ -26,3 +26,21 @@ was sent: every turn's prompt extends the previous one, byte for byte.
 - Old memory snippets stay in old turns (as they were at the time); the newest sits next to the
   newest message. Clients show only the user's words (`toItems` already hides extra parts).
 - A deliberate, recorded departure from the order spec §3 lists. The information sent is the same.
+
+## Forgetting a memory (security review, 2026-12-23)
+
+"Old memory snippets stay in old turns" held for forgotten memories too: a deleted memory's words
+stayed in every chat it was recalled into, and the model read them again on that chat's next
+turn. Now forgetting a memory (and every version before it) takes its lines out of those saved
+messages in the same transaction (`enzo.store.recalled.take_out_recalled`). This is the one path
+for `/forget`, the web's Delete, the brain's `forget` and a line removed from Memory.md by hand.
+
+- Only parts after the user's own words that start with the memory heading change; what the user
+  typed is never touched, even when it says the same words.
+- Editing an old message breaks append-only for that chat once: its next turn misses the prompt
+  cache. Enzo's replies after the edited message lose their saved provider-native parts (Claude's
+  thinking, OpenAI's reasoning items), since a provider may refuse or drop thinking that follows
+  an edited history; their words and tool calls stay, and both adapters build the history from
+  those.
+- The other choice, not saving recall with the message, would change every turn's history (a
+  cache miss and the same thinking problem on every turn) and leave old chats as they were.

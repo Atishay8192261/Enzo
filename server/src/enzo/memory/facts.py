@@ -65,3 +65,13 @@ def provenance(fact: Fact) -> str:
     if fact.chat:
         parts.append(f"in “{fact.chat}”")
     return ", ".join(parts)
+
+
+#: How the memories recalled for a message start, in the part that rides with it (ADR 0007).
+#: Forgetting a memory finds its line under this heading in saved chats and takes it out.
+MEMORY_HEADING = "Relevant memory from Enzo's records:"
+
+
+def memory_line_start(memory_id: int) -> str:
+    """How a recalled memory's line starts (``- #12 Prefers aisle seats …``)."""
+    return f"- #{memory_id} "

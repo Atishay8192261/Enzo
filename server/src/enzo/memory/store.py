@@ -30,10 +30,20 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
-from enzo.memory.facts import HAND_EDIT, KINDS, Fact, Kind, SaidBy, provenance
+from enzo.memory.facts import (
+    HAND_EDIT,
+    KINDS,
+    MEMORY_HEADING,
+    Fact,
+    Kind,
+    SaidBy,
+    memory_line_start,
+    provenance,
+)
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, parse, render
 from enzo.memory.sensitive import KeepOut, Topic
+from enzo.store.recalled import take_out_recalled
 from enzo.store.schema import Conversation, MemoryRow
 
 if TYPE_CHECKING:
@@ -574,13 +584,22 @@ class _Merge:
 
 
 async def _forget(session: AsyncSession, memory_id: int) -> int:
-    """Delete a memory and every version before it; how many rows went."""
+    """Delete a memory and every version before it; how many rows went. Their lines go from
+    every chat they were recalled into, in the same transaction (``take_out_recalled``): the
+    one path for /forget, the web's Delete, the brain's ``forget`` and a line removed by hand."""
     chain = [memory_id]
     row = await session.get(MemoryRow, memory_id)
     while row is not None and row.replaces is not None:
         chain.append(row.replaces)
         row = await session.get(MemoryRow, row.replaces)
     await session.execute(delete(MemoryRow).where(MemoryRow.id.in_(chain)))
+    starts = tuple(memory_line_start(i) for i in chain)
+    await take_out_recalled(
+        session,
+        heading=MEMORY_HEADING,
+        marks=[s.removeprefix("- ") for s in starts],
+        gone=lambda line: line.startswith(starts),
+    )
     return len(chain)
 
 
