@@ -48,9 +48,12 @@ describe("Deleted chats (ADR 0018)", () => {
     render(<DeletedChats client={client} />);
     expect(await screen.findByText("Plan my week")).toBeTruthy();
     expect(screen.getByText("Untitled chat")).toBeTruthy();
-    // Says plainly what stays: a promise it can't keep would mislead.
-    expect(screen.getByText(/What Enzo made from it stays/).textContent).toContain(
-      "A backup made earlier still has it.",
+    // Two short lines, and the whole truth one tap away: a promise it can't keep would mislead.
+    expect(screen.getByText(/Delete forever removes a chat for good/).textContent).toContain(
+      "Things Enzo made from it stay, and so do earlier backups.",
+    );
+    expect(screen.getByText("What stays?").closest("details")?.textContent).toContain(
+      "helpers' work and workflow runs started from it",
     );
     fireEvent.click(screen.getByRole("button", { name: "Restore Plan my week" }));
     await screen.findByText("Brought back “Plan my week”: it's in your chats again.");
@@ -63,6 +66,7 @@ describe("Deleted chats (ADR 0018)", () => {
     render(<DeletedChats client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Delete Plan my week forever" }));
     expect(screen.getByText("Delete it forever? This can't be undone.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep" }));
     fireEvent.click(screen.getByRole("button", { name: "Keep" }));
     expect(client.deleteForever).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Delete Plan my week forever" }));
@@ -79,6 +83,7 @@ describe("Deleted chats (ADR 0018)", () => {
     render(<DeletedChats client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
     expect(screen.getByText("Delete all 2 chats forever? This can't be undone.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep" }));
     fireEvent.click(screen.getByRole("button", { name: "Keep" }));
     expect(client.emptyTrash).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
