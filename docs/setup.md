@@ -19,16 +19,12 @@ curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/insta
 
 It installs uv if you don't have it (uv brings Python), then Enzo, all inside your home folder.
 Every package is checked against the SHA-256 the release pins before anything is installed. The
-output looks like this (the long list of packages is left out):
+output looks like this:
 
 ```text
 Installing Enzo…
 Using uv at /home/you/.local/bin/uv
 Downloading Enzo and checking every file against the SHA-256 this release pins…
-Resolved 101 packages in 21ms
-Prepared 101 packages in 4ms
-Installed 101 packages in 49ms
-Installed 2 executables: enzo, enzo-server
 
 Enzo is installed. Start it with:  enzo
 Check everything with:  enzo doctor
