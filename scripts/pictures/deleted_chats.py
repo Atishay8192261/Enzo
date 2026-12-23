@@ -78,12 +78,13 @@ def shoot(code_for, mode: str, phone: bool) -> None:
         page = ctx.new_page()
         try:
             page.goto(f"{BASE}/auth/web?code={code_for()}")
-            page.wait_for_load_state("networkidle")
-            settings = page.get_by_role("button", name="Settings", exact=True)
-            if not settings.is_visible():
-                page.get_by_role("button", name="Settings, update available").click()
-            else:
-                settings.click()
+            # The app keeps a live stream open, so the network is never idle: wait for the button.
+            settings = page.get_by_role("button", name="Settings", exact=True).or_(
+                page.get_by_role("button", name="Settings, update available")
+            )
+            settings.first.wait_for(timeout=30_000)
+            page.wait_for_timeout(800)
+            settings.first.click()
             page.get_by_role("button", name="Deleted chats").click()
             page.get_by_text("Chats you delete wait here").wait_for()
             page.get_by_text(TITLES[0]).wait_for()
