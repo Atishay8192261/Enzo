@@ -1,7 +1,18 @@
 import { reasonOf, type TrashClient } from "@enzo/chat";
 import type { TrashedChat } from "@enzo/sdk";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ago } from "./Feed.tsx";
+
+/** The safe answer, focused as the question opens: a stray Enter or Space keeps the chat. */
+function Keep({ onKeep }: { onKeep: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), []);
+  return (
+    <button type="button" ref={button} onClick={onKeep}>
+      Keep
+    </button>
+  );
+}
 
 /** What the confirm row is asking about: one chat, or the whole trash. */
 type Asking = { chat: TrashedChat } | "all" | null;
@@ -64,11 +75,19 @@ export function DeletedChats({ client }: { client: TrashClient }) {
   const n = chats?.length ?? 0;
   return (
     <div className="library deleted-chats">
-      <p className="muted">
-        Chats you delete wait here. Delete forever removes a chat's messages, its pictures and what
-        Enzo kept from it to search. What Enzo made from it stays, like memories, goals, scheduled
-        tasks, helpers' work and Library files. A backup made earlier still has it.
+      <p className="muted deleted-intro">
+        Delete forever removes a chat for good. Things Enzo made from it stay, and so do earlier
+        backups.
       </p>
+      <details className="what-stays">
+        <summary>What stays?</summary>
+        <p className="muted">
+          Gone: the chat's messages, its pictures, its long texts and what Enzo kept from it to
+          search. Staying: memories, people, goals, scheduled tasks, watches, ideas, tracked items,
+          Home panels, Library files, helpers' work and workflow runs started from it, and what Enzo
+          spent. A backup made before still has the whole chat.
+        </p>
+      </details>
       {said && <p role="status">{said}</p>}
       {error && <p role="alert">{error}</p>}
       {chats === null && !error && <p className="muted">Loading…</p>}
@@ -89,9 +108,7 @@ export function DeletedChats({ client }: { client: TrashClient }) {
                 >
                   Delete forever
                 </button>
-                <button type="button" onClick={() => setAsking(null)}>
-                  Keep
-                </button>
+                <Keep onKeep={() => setAsking(null)} />
               </fieldset>
             ) : (
               <div className="buttons">
@@ -105,7 +122,6 @@ export function DeletedChats({ client }: { client: TrashClient }) {
                 </button>
                 <button
                   type="button"
-                  className="ghost"
                   disabled={busy}
                   aria-label={`Delete ${title(c)} forever`}
                   onClick={() => setAsking({ chat: c })}
@@ -126,18 +142,11 @@ export function DeletedChats({ client }: { client: TrashClient }) {
             <button type="button" className="danger" disabled={busy} onClick={() => void empty()}>
               Delete all forever
             </button>
-            <button type="button" onClick={() => setAsking(null)}>
-              Keep
-            </button>
+            <Keep onKeep={() => setAsking(null)} />
           </fieldset>
         ) : (
           <div className="buttons">
-            <button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={() => setAsking("all")}
-            >
+            <button type="button" disabled={busy} onClick={() => setAsking("all")}>
               Empty trash
             </button>
           </div>
