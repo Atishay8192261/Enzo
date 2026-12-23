@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import InstrumentedAttribute
 
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.history import NEVER_ANSWERED, close_open_calls
@@ -443,6 +444,26 @@ class Store:
             .scalar_subquery()
         )
         due = (Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
+        return await self._erase(*due)
+
+    async def erase_trashed(
+        self, conversation_id: uuid.UUID | None = None
+    ) -> tuple[list[uuid.UUID], set[str]]:
+        """Delete for good one chat in the trash, or every chat in it (``None``): what
+        ``expire_temporary`` deletes with a chat goes with it, and memories, people, goals,
+        scheduled tasks, Library files and the spending ledger stay, with no chat. A chat not in
+        the trash is never touched. Returns their ids, and the images only they held."""
+        due = [Conversation.archived_at.is_not(None), ~Conversation.temporary]
+        if conversation_id is not None:
+            due.append(Conversation.id == conversation_id)
+        return await self._erase(*due)
+
+    async def _erase(
+        self, *due: ColumnElement[bool] | InstrumentedAttribute[bool]
+    ) -> tuple[list[uuid.UUID], set[str]]:
+        """Delete the chats that match ``due``: their messages, steps, approvals, summaries and
+        search chunks go with them (the foreign keys cascade); rows that only point at a chat
+        keep their row with no chat. Returns their ids, and the images only they held."""
         async with self._sessions.begin() as session:
             # Read first: the delete takes the messages with it. A chat a turn keeps is left out
             # below, so what it holds is never counted.
@@ -453,6 +474,20 @@ class Store:
                 )
             )
             named = [(chat, named_in(body)) for chat, body in held]
+            # A picture Enzo made for one of them: its prompt is the chat's words, so it goes,
+            # and the picture is freed like one the chat was sent; the spending row stays.
+            theirs = MediaGenerationRow.conversation_id.in_(select(Conversation.id).where(*due))
+            made = await session.execute(
+                select(MediaGenerationRow.conversation_id, MediaGenerationRow.image_id).where(
+                    theirs, MediaGenerationRow.image_id.is_not(None)
+                )
+            )
+            named += [(chat, {i}) for chat, i in made if i is not None]
+            await session.execute(
+                update(MediaGenerationRow)
+                .where(theirs)
+                .values(prompt="", revised_prompt=None, image_id=None)
+            )
             gone = list(
                 await session.scalars(delete(Conversation).where(*due).returning(Conversation.id))
             )

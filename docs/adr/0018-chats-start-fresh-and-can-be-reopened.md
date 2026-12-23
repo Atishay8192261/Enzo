@@ -44,10 +44,23 @@
      session stays ended: approvals are not brought back.
    - The terminal: `/trash` shows a numbered list, `/trash restore <number>` brings one back.
      `/delete` now says where to find it.
+8. **Delete forever (added Dec 2026):**
+   - `DELETE /conversations/trash/{id}` deletes one chat in the trash for good (404 if it is not
+     in the trash); `DELETE /conversations/trash` deletes every chat in it. Both answer
+     `{"chats": n}`. A chat that is not in the trash is never touched.
+   - What goes: the chat's messages, steps, approvals, summaries and search rows (the foreign
+     keys cascade), its long texts on disk (`context/<chat id>/`), the images only it showed,
+     and the prompt of any picture Enzo made for it (the picture goes too, unless another chat
+     shows it). Temporary chats now take that prompt and picture with them too.
+   - What stays: memories, people, goals and scheduled tasks made in it (they lose the link to
+     the chat), the spending ledger, and every file in the Enzo folder.
+   - Nothing is deleted forever on its own. The terminal asks first (`/trash delete <number>`,
+     `/trash empty`), with "No" first; closing the question without an answer is a no. The web
+     app has Settings > Deleted chats: Restore, Delete forever and Empty trash, each asking first.
 
 ## Consequences
 
-- The web app has no trash view yet; the terminal and the API do.
+- The web app shows the trash in Settings > Deleted chats.
 - "Also open in another window" is not shown. With fresh starts, two windows share a chat only
   when the user opens the same one on purpose.
 - Search covers titles only, not the messages inside chats (later, with memory, spec §6).

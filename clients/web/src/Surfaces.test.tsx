@@ -22,6 +22,7 @@ import type {
   QuietClient,
   RunningClient,
   SpendingClient,
+  TrashClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import type {
@@ -79,6 +80,7 @@ const VOICE_OFF = {
 };
 
 type Client = ChatClient &
+  TrashClient &
   ApprovalsClient &
   AccountsClient &
   ImagesClient &
@@ -277,6 +279,10 @@ function client(overrides: Partial<Client> = {}): Client {
     findFiles: vi.fn(async (): Promise<FoundFile[]> => []),
     renameConversation: vi.fn(async () => {}),
     deleteConversation: vi.fn(async () => {}),
+    trashedConversations: vi.fn(async () => []),
+    restoreConversation: vi.fn(async () => {}),
+    deleteForever: vi.fn(async () => 1),
+    emptyTrash: vi.fn(async () => 0),
     pinConversation: vi.fn(async () => {}),
     // No brief here: an older gateway, or Google not connected (the front page leaves it out).
     brief: vi.fn(async () => {
@@ -1329,6 +1335,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
       "Enzo",
       "About you",
       "Memories",
+      "Deleted chats",
       "Quiet hours",
       "Spending",
       "Images and videos",

@@ -4,6 +4,7 @@ deletes it some days after its last message."""
 import asyncio
 import logging
 import shutil
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -82,12 +83,7 @@ class TemporaryChats:
 
     async def tick(self, now: datetime) -> None:
         gone, loose = await self.store.expire_temporary(now - self.keep_for)
-        for chat in gone:
-            if self.stored is not None:
-                shutil.rmtree(self.stored / str(chat), ignore_errors=True)
-        forgotten = 0
-        if self.images is not None and loose:
-            forgotten = await asyncio.to_thread(_forget, self.images, loose, now - FRESH)
+        forgotten = await forget_files(gone, loose, stored=self.stored, images=self.images, now=now)
         if gone:
             log.info("temporary.deleted", extra={"chats": len(gone), "images": forgotten})
 
@@ -97,6 +93,24 @@ class TemporaryChats:
 
     def busy(self) -> bool:
         return False
+
+
+async def forget_files(
+    gone: list[uuid.UUID],
+    loose: set[str],
+    *,
+    stored: Path | None,
+    images: ImageStore | None,
+    now: datetime,
+) -> int:
+    """What deleted chats kept on disk: their long texts (one folder each) and the images only
+    they held. Returns how many images were forgotten."""
+    for chat in gone:
+        if stored is not None:
+            shutil.rmtree(stored / str(chat), ignore_errors=True)
+    if images is None or not loose:
+        return 0
+    return await asyncio.to_thread(_forget, images, loose, now - FRESH)
 
 
 def _forget(images: ImageStore, loose: set[str], fresh: datetime) -> int:

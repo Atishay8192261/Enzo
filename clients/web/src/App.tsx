@@ -39,6 +39,7 @@ import {
   reasonOf,
   type SpendingClient,
   TEMPORARY_SIGN,
+  type TrashClient,
   uncheckedWords,
   useChat,
   userText,
@@ -112,6 +113,7 @@ import {
   splitQuote,
   withQuote,
 } from "./Thread.tsx";
+import { DeletedChats } from "./Trash.tsx";
 import { takeHandoff, UpdateCard, type UpdateClient, useUpdate } from "./Update.tsx";
 import { Used } from "./Used.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
@@ -289,6 +291,7 @@ export function App({
       | "deleteConversation"
       | "pinConversation"
     > &
+    TrashClient &
     HomeBoardClient &
     PreviewClient &
     VoiceClient &
@@ -1128,6 +1131,7 @@ export function App({
         <RememberedList key="r" client={client} />,
         <ImportMemories key="i" client={client} />,
       ],
+      "Deleted chats": [<DeletedChats key="d" client={client} />],
       "Quiet hours": [<Quiet key="q" client={client} />],
       Spending: [<Spending key="s" client={client} />],
       "Images and videos": [<Media key="m" client={client} />],
