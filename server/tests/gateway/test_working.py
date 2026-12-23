@@ -1,8 +1,11 @@
 """The gateway says what it works on, so closing the last window never cuts it off (spec §9.2)."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 from enzo.brain import Message
 from enzo.schedule import Runner, Schedule
@@ -10,7 +13,15 @@ from enzo.schedule.bus import Bus
 from enzo.schedule.store import Delivery, TaskEnd
 from enzo.store.repository import Store
 from tests.gateway.test_feed import Rig
-from tests.subagents.fakes import rig
+from tests.subagents.fakes import close_all, rig
+
+
+@pytest.fixture(autouse=True)
+async def _helpers_end_with_their_test(store: Store) -> AsyncIterator[None]:
+    """Left open, a later test's cleanup asks this test's closed database for them, and the
+    connection that opens is never closed."""
+    yield
+    await close_all()
 
 
 async def test_a_reply_counts_until_it_is_saved(store: Store, tmp_path: Path) -> None:
