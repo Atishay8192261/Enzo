@@ -31,6 +31,8 @@ UV_VERSION="0.11.32"
 # Enzo's installs are tested with.
 UV_MIN_VERSION="0.11.0"
 UV_INSTALLER_SHA256="43aff33a967fe40e8c17949d8c85c65bc43f3b5c94742393c957f56ab5ba80f4"
+# The oldest macOS that every package Enzo needs is built for (PyAV and ONNX Runtime: 14).
+MACOS_MIN=14
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -53,6 +55,23 @@ check_platform() {
     x86_64 | amd64 | arm64 | aarch64) ;;
     *) fail "$arch processors aren't supported yet (x64 and arm64 are)." ;;
   esac
+  if [ "$os" = Darwin ]; then
+    # Where sysctl is, for the checks here and in uv's own installer (some shells leave it out).
+    PATH="$PATH:/usr/sbin:/sbin"
+    apple_silicon || fail "Enzo needs a Mac with Apple silicon (M1 or newer), and this one has an Intel processor. Nothing was downloaded."
+    macos=$(SYSTEM_VERSION_COMPAT=0 sw_vers -productVersion 2>/dev/null || true)
+    case "${macos%%.*}" in
+      "" | *[!0-9]*) ;;
+      *) [ "${macos%%.*}" -ge "$MACOS_MIN" ] ||
+        fail "Enzo needs macOS $MACOS_MIN or newer, and this Mac has $macos. Update macOS, then run this again. Nothing was downloaded." ;;
+    esac
+  fi
+}
+
+# The hardware decides, not the shell: under Rosetta (an Intel terminal or Homebrew) `uname -m`
+# says x86_64 on an Apple silicon Mac too.
+apple_silicon() {
+  [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]
 }
 
 # Enzo installs for whoever runs this. Under sudo that is root, not you: the files would belong to
@@ -68,12 +87,12 @@ check_user() {
   say "A normal user account is safer: create one and run this there." >&2
 }
 
-# The Python to ask uv for. On an Apple Silicon Mac, a native arm64 one, even when an Intel
+# The Python to ask uv for. On a Mac, a native arm64 one, even when an Intel
 # (x86_64) Python is on PATH (Intel Homebrew) or this shell runs under Rosetta: Enzo would
 # otherwise run under Rosetta, where search by meaning cannot run (no ONNX Runtime build, #84).
 # uv downloads that Python if the Mac has none.
 python_request() {
-  if [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+  if [ "$(uname -s)" = Darwin ]; then
     echo cpython-3.13-macos-aarch64
   else
     echo 3.13

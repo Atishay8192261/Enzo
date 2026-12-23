@@ -213,6 +213,7 @@ describe("guided setup (ADR 0048)", () => {
     await until(s, "esc cancel the sign-in");
     await press(s, "ESCAPE");
     await until(s, "Cancelled. Nothing was changed.");
+    expect(client.cancelChatGPTSignIn).toHaveBeenCalledTimes(1); // ended in Enzo too
     await pick(s, "Skip for now"); // the choices are back, and the old wait never returns
     await pick(s, "Skip");
     await pick(s, "Skip");

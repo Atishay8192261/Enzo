@@ -54,9 +54,9 @@ jobs:
       - run: uv run pytest
 
   boxes-macos:
-    name: commands (macos)
+    name: commands and database (macos)
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: server
@@ -72,6 +72,8 @@ jobs:
       - run: uv sync --locked
       # How a command is started and stopped differs on a Mac; nothing here needs a database.
       - run: uv run pytest tests/boxes tests/tools/test_shell.py
+      # The Postgres Enzo ships runs on people's Macs, not only on Linux.
+      - run: uv run pytest tests/test_bundled_db.py -v
 
   clients:
     name: clients (web + cli + sdk)

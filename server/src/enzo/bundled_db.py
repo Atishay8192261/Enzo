@@ -18,6 +18,7 @@ included. So as root the database lives under ``/var/lib/enzo-db`` instead (``pg
 the folders above it hold nothing else; one made earlier in the data folder is moved there.
 """
 
+import atexit
 import hashlib
 import json
 import logging
@@ -25,6 +26,7 @@ import os
 import shutil
 import stat
 import tempfile
+import threading
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,6 +46,13 @@ DATABASE = "enzo"
 ROOT_DATABASES = Path("/var/lib/enzo-db")
 
 log = logging.getLogger("enzo.database")
+
+#: How often the gateway looks whether its database still runs.
+WATCH_S = 2.0
+#: The longest wait between two tries to start one that fails.
+WATCH_MOST_S = 60.0
+#: Failed tries before the apps say it needs the user.
+TELL_AFTER = 3
 
 
 def set_up(data: Path) -> bool:
@@ -119,10 +128,79 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
     return url
 
 
+class Watch:
+    """Starts the bundled server again whenever it dies under a running gateway (killed, out of
+    memory): until then every request fails. Its address stays the same, so the pool reconnects.
+    A server that cannot start (a full disk) is tried less and less often, up to a minute apart."""
+
+    def __init__(self, data: Path, *, every_s: float = WATCH_S) -> None:
+        from pixeltable_pgserver.postgres_server import PostgresServer  # noqa: PLC0415 - heavy
+
+        self._server = PostgresServer._instances[pgdata(data)]
+        self._every = every_s
+        self._ending = threading.Event()
+        self._failures = 0
+        self._down = False
+        self._thread = threading.Thread(target=self._run, name="database-watch", daemon=True)
+        self._thread.start()
+        atexit.register(self.end)  # after the server's own hook, so it runs before it
+
+    @property
+    def problem(self) -> str | None:
+        """What the apps say while the database is down; None while it runs."""
+        if not self._down:
+            return None
+        if self._failures < TELL_AFTER:
+            return "Enzo's database stopped and is starting again. Try again in a moment."
+        return (
+            "Enzo's database can't start. Check that the disk isn't full, then restart Enzo. "
+            "`enzo logs` says why."
+        )
+
+    def end(self) -> None:
+        self._ending.set()
+        self._thread.join()
+
+    def _run(self) -> None:
+        wait = self._every
+        while not self._ending.wait(wait):
+            wait = self._every
+            if self._runs():
+                self._is_back()
+                continue
+            if not self._down:
+                log.error("database.died")
+                self._down = True
+            try:
+                with self._server._lock:
+                    if not self._ending.is_set():
+                        self._server.ensure_postgres_running()
+                self._is_back()
+            except Exception:
+                self._failures += 1
+                if self._failures == 1:  # the reason, once; Postgres's own log has every try
+                    log.exception("database.start_failed")
+                wait = min(self._every * 2**self._failures, WATCH_MOST_S)
+
+    def _is_back(self) -> None:
+        if self._down:
+            log.info("database.back", extra={"failures": self._failures})
+            self._down, self._failures = False, 0
+
+    def _runs(self) -> bool:
+        """Our own server, not another program that has its old number since."""
+        from pixeltable_pgserver.utils import PostmasterInfo  # noqa: PLC0415 - heavy
+
+        info = PostmasterInfo.read_from_pgdata(self._server.pgdata)
+        return info is not None and info.is_running()
+
+
 def _keep_memory_private(server: "PostgresServer") -> None:
     """Postgres shares memory between its processes through ``/dev/shm`` (or macOS's own list),
     which every program of this user can open, a command in its sandbox too. In its own folder
-    instead, from its next start; on a new database that is now."""
+    instead: from its next start, which is now when no other Enzo uses it."""
+    if "mmap" in server.psql("SHOW dynamic_shared_memory_type;"):
+        return
     server.psql("ALTER SYSTEM SET dynamic_shared_memory_type = 'mmap';")
     if server.global_process_id_list._get() == [os.getpid()]:
         with server._lock:

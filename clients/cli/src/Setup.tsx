@@ -1,6 +1,7 @@
 import {
   type AccountsClient,
   googleWaiting,
+  keyHelp,
   reasonOf,
   type SetupClient,
   signInWithChatGPT,
@@ -15,7 +16,6 @@ import { KeyPrompt } from "./KeyPrompt.tsx";
 import {
   connectedAs,
   GOOGLE_READY,
-  keyPage,
   MAC_SETTINGS,
   modelAccounts,
   providerName,
@@ -218,7 +218,7 @@ export function Setup({
         setMarks((m) => ({ ...m, [step]: m[step] === "done" ? "done" : "skipped" }));
         return next();
       case "key": {
-        const page = step === "model" ? keyPage(action.provider) : null;
+        const page = step === "model" ? keyHelp(action.provider)?.page : null;
         setHint(
           page
             ? [`Make your ${providerName(action.provider)} API key at:`, page]
@@ -264,7 +264,7 @@ export function Setup({
           `Finish signing in with ChatGPT in your browser. If no page opened, go to:\n${url}`,
         ),
     });
-    if (signal.aborted) return;
+    if (signal.aborted && !result.ok) return; // else it connected just before the cancel
     if (!result.ok) return failed("model", result.text);
     await check("model", "openai", "your ChatGPT plan");
   };
@@ -277,7 +277,7 @@ export function Setup({
       signal,
       waiting: (url) => waitForBrowser(googleWaiting(url, googleReady === "enzo")),
     });
-    if (signal.aborted) return;
+    if (signal.aborted && !result.ok) return; // else it connected just before the cancel
     if (result.needsClient) {
       setNote(null);
       setHint([
@@ -299,7 +299,7 @@ export function Setup({
           `Finish signing in with Tavily in your browser. If no page opened, go to:\n${url}`,
         ),
     });
-    if (signal.aborted) return;
+    if (signal.aborted && !result.ok) return; // else it connected just before the cancel
     if (!result.ok) return failed("search", result.text);
     await check("search", "tavily", "Tavily");
   };
@@ -311,18 +311,14 @@ export function Setup({
       signal,
       // Code and link get their own lines so a terminal never wraps the URL; yield so the
       // terminal draws them before the browser opens.
-      waiting: async ({ login_id, user_code, verification_url }) => {
-        // GitHub's sign-in is asked for by the gateway, which would go on asking.
-        signal.addEventListener("abort", () => {
-          void client.cancelGitHubSignIn(login_id).catch(() => {});
-        });
+      waiting: async ({ user_code, verification_url }) => {
         waitForBrowser(
           `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
         );
         await new Promise((r) => setTimeout(r, 20));
       },
     });
-    if (signal.aborted) return;
+    if (signal.aborted && !result.ok) return; // else it connected just before the cancel
     if (!result.ok) return failed("github", result.text);
     await check("github", "github", "GitHub");
   };
