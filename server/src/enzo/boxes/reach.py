@@ -363,7 +363,8 @@ def refusal(output: str, reach: Reach, *, internet: bool, this_computer: bool) -
     """What the sandbox seems to have kept from a command that failed, from what the command
     printed, and the way on. None when its output does not look like that."""
     lines = output.splitlines()[-200:]
-    denied = [line for line in lines if _REFUSED.search(line)]
+    # "/bin/sh: line 1: /etc/x: Permission denied": the program's own name is not what was refused.
+    denied = [re.sub(r"^/[^\s:]+: ", "", line) for line in lines if _REFUSED.search(line)]
     paths = [Path(p) for line in denied for p in _IN_OUTPUT.findall(line)]
     outside = [p for p in paths if not _under(p, [reach.top])]
     roots = _ROOTS | {Path.home().resolve()}
@@ -376,7 +377,7 @@ def refusal(output: str, reach: Reach, *, internet: bool, this_computer: bool) -
         ),
         (
             [p for p in paths if _under(p, [*reach.hidden, *reach.tools, *reach.fixed])],
-            "changing {}: it may only read there.",
+            "{}: it may read and run what is there, never change it or get rights from it.",
             False,
         ),
         (
@@ -403,6 +404,12 @@ def refusal(output: str, reach: Reach, *, internet: bool, this_computer: bool) -
                 f"The sandbox kept the command from {words.format(_few(found))}", narrower
             )
     text = "\n".join(lines)
+    if denied and re.search(r"unix:|\.sock\b", text):
+        return Refusal(
+            "The sandbox kept the command from a program on this computer that would act for it "
+            "(Docker is one). Only a command outside the sandbox can use it.",
+            narrower=False,
+        )
     if not this_computer and denied and _THIS_COMPUTER.search(text):
         return Refusal(
             "The sandbox kept the command from programs on this computer. If the task needs one "

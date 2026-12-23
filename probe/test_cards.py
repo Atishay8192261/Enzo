@@ -20,14 +20,14 @@ def test_cards(enzo: Enzo, open_enzo: Open, tmp_path_factory) -> None:
         try:
             said = "tool run_command " + json.dumps(args)
             chats[name] = enzo.say(said, chats["refused"] if name == "outside" else None)
-            page.get_by_role("button", name="Projects", exact=True).click()
-            page.locator(".projects-page .room").filter(has_text=args["command"][:18]).first.click()
+            page.get_by_role("button", name="Home", exact=True).click() if page.get_by_role("button", name="Home", exact=True).count() else None
+            page.get_by_role("button", name="Review").first.click()
             page.get_by_role("button", name="Allow", exact=True).last.wait_for()
             page.wait_for_timeout(400)
             shot(page.locator("section.approval").last, name)
-            if name in ("refused", "plain"):
-                page.get_by_role("button", name="Allow", exact=True).last.click()
-                page.get_by_text("Done with that.").last.wait_for(); page.wait_for_timeout(400)
+            page.get_by_role("button", name="Allow", exact=True).last.click()
+            page.get_by_text("Done with that.").last.wait_for(); page.wait_for_timeout(400)
+            if name in ("refused", "plain", "outside"):
                 shot(page, name + "-after")
         except Exception as why:
             shot(page, name + "-error"); print("ERR", name, str(why)[:300], file=sys.__stdout__)

@@ -25,7 +25,6 @@ _BASE = """\
 (allow ipc-posix-sem)
 (allow ipc-posix-shm-read* (ipc-posix-name-prefix "apple."))
 (allow ipc-posix-shm (ipc-posix-name-regex #"^/?(psm_|mp-|pym-)"))
-(allow user-preference-read (preference-domain "kCFPreferencesAnyApplication"))
 (allow file-read*)
 (allow file-ioctl file-read* file-write-data
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
@@ -35,10 +34,7 @@ _BASE = """\
   (global-name "com.apple.system.opendirectoryd.membership")
   (global-name "com.apple.system.logger")
   (global-name "com.apple.system.notification_center")
-  (global-name "com.apple.logd")
-  (global-name "com.apple.cfprefsd.daemon")
-  (global-name "com.apple.cfprefsd.agent")
-  (local-name "com.apple.cfprefsd.agent"))
+  (global-name "com.apple.logd"))
 """
 #: Names are looked up through mDNSResponder's socket; certificates are checked by trustd. This
 #: computer's own ports are closed again unless the card said them.

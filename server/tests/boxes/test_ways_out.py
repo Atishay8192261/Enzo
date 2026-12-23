@@ -3,6 +3,7 @@ still work after closing them (ADR 0118)."""
 
 import shlex
 import socket
+import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
@@ -193,6 +194,24 @@ async def test_a_server_of_its_own_needs_its_own_yes(run: Run) -> None:
     assert refused is not None
     assert "this_computer: true" in refused
     assert (await run(f"{PY} -c {shlex.quote(serve)}", this_computer=True)).output == "REACHED\n"
+
+
+# -- what macOS programs tell each other --------------------------------------------------------
+
+
+@pytest.fixture
+def setting() -> Iterator[str]:
+    name = f"enzo.test.{uuid.uuid4().hex}"
+    subprocess.run(["/usr/bin/defaults", "write", name, "token", "TOKEN"], check=True)
+    yield name
+    subprocess.run(["/usr/bin/defaults", "delete", name], check=False)
+
+
+@pytest.mark.skipif(LINUX, reason="macOS keeps settings behind a service")
+async def test_other_programs_settings_stay_closed_on_a_mac(run: Run, setting: str) -> None:
+    out = await run(f"defaults read {setting}; echo done")
+    assert "TOKEN" not in out.output
+    assert out.output.endswith("done\n")
 
 
 # -- hidden files, with a yes of their own -----------------------------------------------------
