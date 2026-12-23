@@ -9,7 +9,7 @@ enzo doctor    check this installation, with a fix for each problem
 enzo logs      what Enzo did, from its log (-f to keep watching; attach it to a bug report)
 enzo trace     one task step by step: models, tokens, tools and approvals (last, or a turn id)
 enzo eval      measure Enzo on a fixed set of tasks with your models; --compare two runs
-enzo verify    run the build checklist (spec §17) end to end and write the evidence report
+enzo verify    run the build checklist end to end and write the evidence report
 enzo backup    copy chats, memories, files and settings into one file (never keys or sign-ins)
 enzo restore   put a backup back (--replace over an Enzo with chats; --trust for one made elsewhere)
 enzo update    update to the latest release
@@ -22,10 +22,12 @@ import argparse
 import atexit
 import contextlib
 import dataclasses
+import difflib
 import json
 import logging
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -34,7 +36,7 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 from urllib.parse import urlsplit
 
 import httpx2
@@ -56,8 +58,23 @@ if TYPE_CHECKING:
 OK, BAD, NOTE = "✓", "✗", "·"
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """A mistyped command: the one it could be, not a list of all of them."""
+        wrong = re.match(
+            r"argument command: invalid choice: '([^']*)' \(choose from (.*)\)", message
+        )
+        if wrong is None:
+            super().error(message)
+        near = difflib.get_close_matches(wrong[1], re.findall(r"'([^']+)'", wrong[2]), n=1)
+        meant = f" Did you mean: enzo {near[0]}?" if near else ""
+        self.exit(
+            2, f"{BAD} There is no command '{wrong[1]}'.{meant} See them all with: enzo --help\n"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser for every command
-    parser = argparse.ArgumentParser(prog="enzo", description="Enzo, your personal AI agent.")
+    parser = _Parser(prog="enzo", description="Enzo, your personal AI agent.")
     parser.add_argument("--version", action="version", version=f"enzo {__version__}")
     parser.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="reopen your last chat"
@@ -70,22 +87,25 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "--local", action="store_true", help="open this computer's own Enzo, even when deployed"
     )
     commands = parser.add_subparsers(dest="command", metavar="command")
-    chat_parser = commands.add_parser("chat", help="open the terminal app (what `enzo` alone does)")
+
+    def command(name: str, *, help: str, description: str | None = None) -> argparse.ArgumentParser:
+        about = description or f"{help[0].upper()}{help[1:]}."
+        return commands.add_parser(name, help=help, description=about)
+
+    chat_parser = command("chat", help="open the terminal app (what `enzo` alone does)")
     chat_parser.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="reopen your last chat"
     )
-    connect_parser = commands.add_parser(
+    connect_parser = command(
         "connect", help="open your always-on Enzo through SSH (what `enzo` does once deployed)"
     )
     connect_parser.add_argument("host", nargs="?", help="where it runs (default: the deployed one)")
     connect_parser.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="reopen your last chat"
     )
-    commands.add_parser(
-        "setup", help="the guided setup: your model account, then search, Google and GitHub"
-    )
-    commands.add_parser("web", help="open the web app in your browser")
-    ask_parser = commands.add_parser(
+    command("setup", help="the guided setup: your model account, then search, Google and GitHub")
+    command("web", help="open the web app in your browser")
+    ask_parser = command(
         "ask", help="send one message, print the reply and exit (for scripts and other agents)"
     )
     ask_parser.add_argument("words", nargs="*", help="the message (text piped in is added)")
@@ -98,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     ask_chat.add_argument(
         "-c", "--continue", dest="last", action="store_true", help="continue your last chat"
     )
-    notes_parser = commands.add_parser(
+    notes_parser = command(
         "notes",
         help="manage folders Enzo can search read-only",
         description="Folders Enzo can search read-only. With no action, lists them.",
@@ -109,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     notes_add.add_argument("folder", metavar="FOLDER")
     notes_remove = notes_actions.add_parser("remove", help="revoke access to a folder")
     notes_remove.add_argument("folder", metavar="NUMBER_OR_FOLDER")
-    deploy_parser = commands.add_parser(
+    deploy_parser = command(
         "deploy",
         help="keep Enzo working while this computer sleeps: run it on a machine you own (SSH)",
         description=(
@@ -139,24 +159,22 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     )
     deploy_parser.add_argument("-f", "--follow", action="store_true", help="logs: keep watching")
     deploy_parser.add_argument("--json", action="store_true", help="logs: the lines as written")
-    commands.add_parser("doctor", help="check this installation and say how to fix problems")
-    logs_parser = commands.add_parser("logs", help="show what Enzo did, from its log")
+    command("doctor", help="check this installation and say how to fix problems")
+    logs_parser = command("logs", help="show what Enzo did, from its log")
     logs_parser.add_argument(
         "-n", "--lines", type=_count, default=40, metavar="N", help="how many lines (default 40)"
     )
     logs_parser.add_argument("-f", "--follow", action="store_true", help="keep showing new lines")
     logs_parser.add_argument("--json", action="store_true", help="the lines as written (JSON)")
     logs_parser.add_argument("--path", action="store_true", help="only say where the log is")
-    trace_parser = commands.add_parser(
-        "trace", help="one task step by step: models, tokens, tools, approvals"
-    )
+    trace_parser = command("trace", help="one task step by step: models, tokens, tools, approvals")
     trace_parser.add_argument(
         "turn", nargs="?", default="last", help="a turn id from `enzo logs` (t_…); default: last"
     )
     trace_parser.add_argument("--full", action="store_true", help="whole arguments and results")
     trace_parser.add_argument("--json", action="store_true", help="the trace as JSON")
     trace_parser.add_argument("--log", type=Path, metavar="PATH", help="read this log file")
-    eval_parser = commands.add_parser("eval", help="measure Enzo on a fixed set of tasks")
+    eval_parser = command("eval", help="measure Enzo on a fixed set of tasks")
     eval_parser.add_argument(
         "--brain",
         action="append",
@@ -181,8 +199,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         help="compare two saved runs (ids, paths, last, previous); exit 1 if the pass rate dropped",
     )
     eval_parser.add_argument("--runs", action="store_true", help="list the saved runs")
-    verify_parser = commands.add_parser(
-        "verify", help="run the build checklist (spec §17) with evidence"
+    verify_parser = command(
+        "verify", help="check that everything Enzo promises works, with evidence"
     )
     verify_parser.add_argument(
         "--brain",
@@ -199,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         action="store_true",
         help="a scripted brain plays the model: checks Enzo itself, no account or network",
     )
-    backup_parser = commands.add_parser(
+    backup_parser = command(
         "backup", help="copy your chats, memories, files and settings into one file"
     )
     backup_parser.add_argument(
@@ -208,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     backup_parser.add_argument(
         "--keep", type=int, default=None, help="keep only this many backups there, newest first"
     )
-    restore_parser = commands.add_parser("restore", help="put a backup back")
+    restore_parser = command("restore", help="put a backup back")
     restore_parser.add_argument("file", type=Path, help="the backup (.tar.gz)")
     restore_parser.add_argument(
         "--replace",
@@ -223,15 +241,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             "Only your own: a backup can run programs here"
         ),
     )
-    commands.add_parser("token", help="print the token your scripts send to Enzo's gateway")
-    commands.add_parser("update", help="update Enzo to the latest release")
-    commands.add_parser("stop", help="stop Enzo running in the background (for reminders)")
-    serve = commands.add_parser("serve", help="run the gateway in the foreground")
+    command("token", help="print the token your scripts send to Enzo's gateway")
+    command("update", help="update Enzo to the latest release")
+    command("stop", help="stop Enzo running in the background (for reminders)")
+    serve = command("serve", help="run the gateway in the foreground")
     serve.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
-    service_parser = commands.add_parser(
-        "service", help="keep Enzo on at all times on this machine (enzo deploy sets it up)"
-    )
+    service_parser = command("service", help="keep Enzo on at all times on this machine")
     service_parser.add_argument(
         "action", choices=["install", "status", "start", "stop", "remove", "restore"]
     )
@@ -241,8 +257,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         "--delete-data", action="store_true", help="remove: also delete Enzo's data here"
     )
     service_parser.add_argument("--replace", action="store_true", help=argparse.SUPPRESS)
-    demo_parser = commands.add_parser(
-        "demo", help="run the hosted demo here: one private Enzo per invited visitor"
+    demo_parser = commands.add_parser(  # no `help`: not a user's command, so not in the list
+        "demo", description="Run the hosted demo here: one private Enzo per invited visitor."
     )
     demo_parser.add_argument("action", choices=["serve", "invite", "list", "renew", "revoke"])
     demo_parser.add_argument("name", nargs="?", help="invite, renew, revoke: the visitor's name")
@@ -1301,7 +1317,10 @@ def _check_always_on() -> tuple[str, str]:
     if dep is None:
         port = service.recorded_port()
         if port is None:
-            return NOTE, "Always on: not set up (`enzo deploy user@host` keeps Enzo working 24/7)"
+            return NOTE, (
+                "Always on: not set up (`enzo service install` keeps Enzo on while this computer "
+                "is awake; `enzo deploy user@host` on one that never sleeps)"
+            )
         found = service.status()
         mark = OK if found.state == "running" and found.boot else BAD
         return mark, f"Always on here: {found.state} ({found.manager}), port {port}"
