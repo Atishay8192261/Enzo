@@ -29,7 +29,11 @@ export function KeyPrompt({
   };
 
   useKeyboard((e) => {
-    if (e.name === "escape" || (e.ctrl && e.name === "c")) return onCancel();
+    if (e.name === "escape" || (e.ctrl && e.name === "c")) {
+      // Used here: Ctrl+C closes the box and never also quits the app behind it (#418).
+      e.preventDefault();
+      return onCancel();
+    }
     if (e.name === "return" || e.name === "enter" || e.name === "linefeed") {
       const value = exact ? key.current : key.current.trim();
       update("");
