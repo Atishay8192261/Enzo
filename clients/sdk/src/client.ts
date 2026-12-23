@@ -2021,8 +2021,9 @@ export class GatewayClient {
   }
 
   /** Stop the reply being written in this conversation (#46). False: none was running. */
-  async stop(id: string): Promise<boolean> {
-    const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`)) as {
+  async stop(id: string, { replyOnly = false } = {}): Promise<boolean> {
+    const body = replyOnly ? { reply_only: true } : undefined;
+    const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`, body)) as {
       stopping: boolean;
     };
     return out.stopping;

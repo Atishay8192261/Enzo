@@ -56,7 +56,7 @@ from enzo.store.schema import (
     StartedCallRow,
     ToolCallRow,
 )
-from enzo.store.turns import Ended, go_on_after, keep_turn
+from enzo.store.turns import Ended, go_on_after, join_turn, keep_turn
 from enzo.tools.registry import ToolOutcome
 from enzo.tools.stored import IDS
 
@@ -890,13 +890,14 @@ class Store:
         pending: Sequence[ApprovalRequest] = (),
         job: uuid.UUID | None = None,
         ends: Ended | None = None,
+        taken: Collection[uuid.UUID] = (),
         marked: tuple[int, str] | None = None,
         compactions: Sequence[Compaction] = (),
         origin: str = "schedule",
         recalled: tuple[int, Recalled] | None = None,
         starting: Sequence[Starting] = (),
         running: bool = False,
-    ) -> None:
+    ) -> int:
         """Persist one turn atomically: all of it or none of it (its summaries included).
 
         ``marked``: the position (in ``messages``) of a message the user did not type, and who
@@ -905,6 +906,8 @@ class Store:
         put in its prompt. ``starting``: calls about to run, on record before they do; a saved
         result ends their record. ``running``: the turn goes on after this save (ADR 0116).
         ``job``: the turn's row in the line; ``ends``: how it ended, with this save (ADR 0117).
+        ``taken``: messages from the line that are among ``messages``: they are ``job``'s now.
+        Returns how many messages the chat holds.
         """
         turn_id = str(job) if job is not None else None
         async with self._sessions.begin() as session:
@@ -1019,7 +1022,9 @@ class Store:
                     .on_conflict_do_nothing()
                 )
             if job is not None:
+                await join_turn(session, job, taken)
                 await keep_turn(session, job, ends)
+            return start + len(messages)
 
     async def said_so_far(self, conversation_id: uuid.UUID, text: str) -> None:
         """Keep the words of the reply being written, so they outlive a crash (ADR 0116)."""
