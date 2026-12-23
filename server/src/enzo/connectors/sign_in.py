@@ -29,12 +29,14 @@ from mcp.shared.auth import (
     AuthorizationCodeResult,
     OAuthClientInformationFull,
     OAuthClientMetadata,
+    OAuthMetadata,
     OAuthToken,
+    ProtectedResourceMetadata,
 )
-from pydantic import AnyUrl, BaseModel
+from pydantic import AnyUrl, BaseModel, ValidationError
 
 from enzo.connectors.custom import CustomError, ServerSpec, _safe_url, list_tools
-from enzo.connectors.mcp import McpConnector
+from enzo.connectors.mcp import McpConnector, passes
 from enzo.tools.registry import Tool
 
 log = logging.getLogger("enzo.connectors.sign_in")
@@ -52,6 +54,10 @@ class _Held(BaseModel):
     client: OAuthClientInformationFull | None = None
     #: When the access token runs out (the SDK forgets this over a restart).
     expires_at: float | None = None
+    #: What the service said about itself when the person signed in: where to renew, and for what
+    #: (the SDK forgets these too, and would guess the address).
+    server: OAuthMetadata | None = None
+    resource: ProtectedResourceMetadata | None = None
 
 
 class SignInStorage:
@@ -82,12 +88,87 @@ class SignInStorage:
         self._held.expires_at = time.time() + tokens.expires_in if tokens.expires_in else None
         self._changed()
 
+    @property
+    def expires_at(self) -> float | None:
+        return self._held.expires_at
+
+    @property
+    def service(self) -> tuple[OAuthMetadata | None, ProtectedResourceMetadata | None]:
+        return self._held.server, self._held.resource
+
+    def set_service(
+        self, server: OAuthMetadata | None, resource: ProtectedResourceMetadata | None
+    ) -> None:
+        self._held.server, self._held.resource = server, resource
+        self._changed()
+
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         return self._held.client
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         self._held.client = client_info
         self._changed()
+
+
+class Provider(OAuthClientProvider):
+    """The SDK's provider, for a sign-in that must last:
+
+    - loaded from the vault, it knows when the access token runs out and where to renew it (the
+      SDK keeps neither, so the first token to run out would end the sign-in);
+    - only a real refusal ends it. The SDK forgets the sign-in whenever a refresh fails, also when
+      the server is only down or busy: here that fails one request, and the next one tries again
+      with the same tokens."""
+
+    def __init__(
+        self,
+        url: str,
+        metadata: OAuthClientMetadata,
+        storage: SignInStorage,
+        redirect: Callable[[str], Awaitable[None]],
+        callback: Callable[[], Awaitable[AuthorizationCodeResult]],
+    ) -> None:
+        super().__init__(url, metadata, storage, redirect, callback)
+        self._kept = storage
+
+    def reload(self) -> None:
+        """Read the vault again before the next request (a sign-in that ended may be back)."""
+        self._initialized = False
+
+    async def _initialize(self) -> None:
+        await super()._initialize()
+        context = self.context
+        context.token_expiry_time = self._kept.expires_at
+        server, resource = self._kept.service
+        if server is not None:
+            context.oauth_metadata = server
+        if resource is not None:
+            context.protected_resource_metadata = resource
+            context.auth_server_url = self._select_authorization_server(
+                [str(url) for url in resource.authorization_servers]
+            )
+
+    async def _handle_token_response(self, response: httpx2.Response) -> None:
+        await super()._handle_token_response(response)
+        self._kept.set_service(
+            self.context.oauth_metadata, self.context.protected_resource_metadata
+        )
+
+    async def _handle_refresh_response(self, response: httpx2.Response) -> bool:
+        if passes(response.status_code):
+            msg = "the server could not renew the sign-in right now"
+            raise SignInUnavailableError(msg)
+        if response.status_code == httpx2.codes.OK:
+            await response.aread()
+            try:
+                OAuthToken.model_validate_json(response.content)
+            except ValidationError:  # a proxy's page, not an answer
+                msg = "the server's answer to renewing the sign-in could not be read"
+                raise SignInUnavailableError(msg) from None
+        return await super()._handle_refresh_response(response)
+
+
+class SignInUnavailableError(httpx2.TransportError):
+    """The sign-in could not be renewed for now; it has not ended."""
 
 
 def provider(
@@ -97,7 +178,7 @@ def provider(
     *,
     redirect: Callable[[str], Awaitable[None]],
     callback: Callable[[], Awaitable[AuthorizationCodeResult]],
-) -> OAuthClientProvider:
+) -> Provider:
     """Enzo as a public client with PKCE, registered by dynamic client registration."""
     metadata = OAuthClientMetadata(
         client_name="Enzo",
@@ -105,12 +186,21 @@ def provider(
         grant_types=["authorization_code", "refresh_token"],
         token_endpoint_auth_method="none",  # noqa: S106 - a public client: PKCE, no secret
     )
-    return OAuthClientProvider(url, metadata, storage, redirect, callback)
+    return Provider(url, metadata, storage, redirect, callback)
+
+
+def _not_signed_in(label: str, error: str | None) -> str:
+    """Why the browser came back without a code (OAuth's error codes, RFC 6749 §4.1.2.1)."""
+    if error in ("server_error", "temporarily_unavailable"):
+        return f"{label} is having trouble right now, so nothing was connected. Try again later."
+    if error in (None, "", "access_denied"):
+        return "The sign-in was cancelled, so nothing was connected."
+    return f"{label} refused the sign-in, so nothing was connected. Try again."
 
 
 def saved_provider(
     spec: ServerSpec, callback_url: str, storage: SignInStorage, *, again: str | None = None
-) -> OAuthClientProvider:
+) -> Provider:
     """For a saved server in use: refreshes by itself, never opens a browser. ``again``: what to
     tell the user when only they can sign in again."""
     ended = again or f"sign in again: /connectors check {spec.name}"
@@ -245,7 +335,7 @@ class SignIns:
             return None
         if params.get("error") is not None or not params.get("code"):
             attempt.code.set_exception(
-                CustomError("The sign-in was cancelled, so nothing was connected.")
+                CustomError(_not_signed_in(attempt.spec.label, params.get("error")))
             )
         else:
             attempt.code.set_result(

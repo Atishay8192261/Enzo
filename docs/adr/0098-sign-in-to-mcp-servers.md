@@ -50,6 +50,11 @@ sign-in link, and how the code comes back.
    (the refresh is refused), the connector stops like a rejected key does today. Its words are "sign in again:
    `/connectors check <name>`", and `check` on a sign-in server starts a new attempt instead of reconnecting.
    Background work never opens a browser.
+   **Only a refusal ends it (corrected 2026-12-23).** The SDK keeps neither when an access token runs out nor what the
+   service said about itself, and it forgets the tokens whenever a refresh fails. So every sign-in ended at its first
+   expiry, and an outage ended one too. Now the vault entry also holds the expiry and the service's OAuth metadata
+   (nothing secret). A refresh that meets an outage (5xx, 408, 429, or a page instead of an answer) fails that request
+   only. All connectors of one saved server share one sign-in, because a refresh token works once.
 6. **Nothing else changes.** Tools, approvals, fencing, read-only rules and the installation pin (ADR 0062) work the
    same with a signed-in server.
 
