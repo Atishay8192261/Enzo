@@ -11,7 +11,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-from enzo.memory.always import always_of
+from enzo.memory.always import always_of, kept
 
 revision: str = "0047"
 down_revision: str | Sequence[str] | None = "0043"
@@ -31,8 +31,10 @@ def upgrade() -> None:
         sa.Column("safety", sa.Boolean(), server_default="false", nullable=False),
     )
     db = op.get_bind()
-    for memory in db.execute(sa.text("SELECT id, text, kind FROM memories")).all():
-        if (why := always_of(memory.text, memory.kind)) is not None:
+    for memory in db.execute(sa.text("SELECT id, text, kind, said_by FROM memories")).all():
+        guess = memory.said_by == "inferred"
+        why = kept(None, memory.text, memory.kind, None, guess=guess)
+        if why is not None:
             db.execute(
                 sa.text("UPDATE memories SET always = :why WHERE id = :id"),
                 {"why": why, "id": memory.id},

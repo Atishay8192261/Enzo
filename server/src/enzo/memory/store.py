@@ -193,7 +193,7 @@ class Memory:
                     turn_id=turn_var.get(),
                     imported_from=imported_from,
                     quiet=quiet,
-                    always=kept(always, text, kind, before),
+                    always=kept(always, text, kind, before, guess=said_by == "inferred"),
                 )
                 session.add(row)
                 await session.flush()
@@ -272,12 +272,13 @@ class Memory:
 
     async def _mark(self, fact: Fact, always: Always | None) -> Fact:
         """The brain's own mark on a memory that has none: never over the user's "off"."""
-        if always is None:
+        mark = kept(always, fact.text, fact.kind, None, guess=fact.said_by == "inferred")
+        if always is None or mark is None:
             return fact
         async with self._sessions.begin() as session:
             row = await session.get(MemoryRow, fact.id, with_for_update=True)
             if row is not None and row.always is None:
-                row.always = always
+                row.always = mark
         (found,) = await self._facts(MemoryRow.id == fact.id)
         return found
 

@@ -127,12 +127,16 @@ def always_of(text: str, kind: str | None = None) -> Always | None:
     return None
 
 
-def kept(given: Always | None, text: str, kind: str | None, old: str | None) -> str | None:
+def kept(
+    given: Always | None, text: str, kind: str | None, old: str | None, *, guess: bool = False
+) -> str | None:
     """What a new version of a memory is marked with: the user's own "off" stays; else what the
-    brain said, or the words say, or the version before had."""
+    brain said, or the words say, or the version before had. A ``guess`` of Enzo's is marked only
+    for what could hurt: who they are and how to answer is theirs to say."""
     if old == OFF:
         return OFF
-    return given or always_of(text, kind) or old
+    why = given or always_of(text, kind)
+    return old if guess and why in ("self", "manner") else why or old
 
 
 def why_sent(always: str | None, text: str, quiet: bool) -> Always | None:
@@ -141,7 +145,7 @@ def why_sent(always: str | None, text: str, quiet: bool) -> Always | None:
     out, it could hurt them."""
     if always is None or always == OFF:
         return None
-    if quiet and always != "diet" and _HARM.search(text) is None:
+    if quiet and always != "diet" and not (_HARM.search(text) or _DIET.search(text)):
         return None
     return next(why for why in ORDER if why == always)
 

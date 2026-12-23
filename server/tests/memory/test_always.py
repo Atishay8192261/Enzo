@@ -179,12 +179,27 @@ async def test_the_brain_and_a_hand_edit_can_both_add_it(memory: Memory) -> None
 
 async def test_a_quiet_allergy_is_followed_and_not_mentioned(memory: Memory) -> None:
     await memory.remember("Is allergic to nuts.", kind="fact", quiet=True)
+    await memory.remember("Never eats pork.", kind="preference", quiet=True, always="safety")
     await memory.remember("Lost a pregnancy in 2024.", kind="fact", quiet=True)
     note = always_note(await memory.always())
     assert note is not None
     assert "nuts" in note
+    assert "pork" in note  # whichever mark the brain gave it
     assert "follow it, don't mention it" in note
     assert "pregnancy" not in note  # leaving it out harms no one: it is never brought up
+
+
+async def test_a_guess_never_says_how_to_answer_or_who_they_are(memory: Memory) -> None:
+    """A line Enzo only guessed would shape every reply; an allergy it guessed is still kept."""
+    guess = await memory.remember(
+        "Prefers short answers.", kind="preference", said_by="inferred", always="manner"
+    )
+    await memory.remember("Speaks Hindi.", kind="about", said_by="inferred", always="self")
+    await memory.remember("Is allergic to cats.", kind="fact", said_by="inferred")
+    assert [f.text for f in await memory.always()] == ["Is allergic to cats."]
+    await memory.remember("Prefers short answers.", kind="preference", always="manner")
+    assert len(await memory.always()) == 1  # said again, the memory is still the guess
+    assert (await memory.set_always(guess.id, True)).always == "manner"  # the user's own choice
 
 
 async def test_when_there_is_no_room_safety_stays_and_the_rest_is_said(memory: Memory) -> None:
@@ -276,7 +291,7 @@ async def test_an_edit_read_in_a_scheduled_run_is_still_told_to_the_user(memory:
     ("said", "query", "asks"),
     [
         ("find restaurants near me", "restaurants near me", False),
-        ("find restaurants near me", "restaurants near me for a peanut allergy", True),
+        ("find restaurants near me", "restaurants in Austin for a peanut allergy", True),
         ("find a place that is fine with my allergy", "restaurants peanut allergy", False),
         ("find restaurants near me", "vegetarian restaurants near me", False),
     ],
@@ -289,6 +304,27 @@ async def test_a_search_never_carries_a_health_word_from_memory_unasked(
         [Outgoing(query, "search")], [Message.user(said)]
     )
     assert verdict.ask is asks
+
+
+@pytest.mark.parametrize(
+    ("known", "query"),
+    [
+        ("Has type 1 diabetes.", "restaurants in Austin for diabetics"),
+        ("Has type 1 diabetes.", "restaurants that store insulin"),
+        ("Is badly allergic to peanuts.", "epipen pharmacy Austin"),
+        ("Is badly allergic to peanuts.", "peanut anaphylaxis restaurants"),
+        ("Is coeliac.", "bakeries for coeliacs"),
+    ],
+)
+async def test_other_words_for_the_same_condition_ask_too(
+    known: str, query: str, store: Store, memory: Memory
+) -> None:
+    await memory.remember(known, kind="fact")
+    check = Discretion(Rules(store.engine), memory)
+    history = [Message.user("find places near me")]
+    assert (await check.check([Outgoing(query, "search")], history)).ask
+    said = [Message.user(f"{known} Find places near me")]
+    assert not (await check.check([Outgoing(query, "search")], said)).ask
 
 
 async def test_a_mail_with_it_says_so_on_its_card(store: Store, memory: Memory) -> None:
