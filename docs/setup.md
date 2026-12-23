@@ -148,6 +148,29 @@ Enzo 0.4.0 · Python 3.13.18 · linux-x64
 On a Mac, the vault line should say `system keychain`, and the desktop lines check Screen Recording
 and Accessibility (from the code; not run on a Mac for this guide).
 
+## 6. Optional: keep Enzo on
+
+By default Enzo runs while you use it. When you close the apps, it keeps going only while a
+reminder or scheduled task is due, then stops itself. That suits most people.
+
+To keep Enzo on all the time on this computer, so scheduled work and watches never wait for you to
+open it:
+
+```bash
+enzo service install    # a LaunchAgent on macOS, a systemd user service on Linux
+enzo service status     # is it running, and does it start at login
+enzo service stop       # off until you start it again
+enzo service start
+enzo service remove     # take it out (your data stays; --delete-data deletes it)
+```
+
+It still sleeps when your computer sleeps. On a Mac, the test session measured it using about the
+same memory as the plain install (about 490 MB idle), and launchd brought it back about 5 seconds
+after it was killed ([issue #129](https://github.com/Atishay8192261/Enzo/issues/129)).
+
+For a machine that never sleeps, `enzo deploy me@myserver` runs the same private Enzo on a server
+you own and reaches it over SSH: [Always on](ops/deploy.md). That path is still being tested.
+
 ## Everyday commands
 
 | Command | What it does |
@@ -196,7 +219,8 @@ install and update steps again with 0.4.1 once it was released:
 - **Tested:** the curl install, `enzo --version`, `enzo doctor` before and after the first start, the
   first `enzo` (terminal app download and the setup screen above), `enzo web` starting, `enzo ask`
   with no account, `enzo logs`, `enzo backup`, `enzo update`, `enzo stop`, running the installer
-  again (it moved 0.4.0 to 0.4.1), and the remove steps.
-- **Not tested in this pass:** macOS, Sign in with ChatGPT, real API keys, Google, GitHub, the web
+  again (it moved 0.4.0 to 0.4.1), `enzo service status`, and the remove steps.
+- **Not tested in this pass:** `enzo service install` (this machine has no systemd user session; on
+  the Mac it was run by the test session, issue #129), `enzo deploy`, macOS, Sign in with ChatGPT, real API keys, Google, GitHub, the web
   first run in a browser (the picture above is from the web app's own screenshot checks), and
   `uv tool install enzo-agent`.
