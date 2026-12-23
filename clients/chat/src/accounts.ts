@@ -5,6 +5,7 @@ import {
   type GoogleAccess,
   type ProviderConnection,
 } from "@enzo/sdk";
+import { reasonOf } from "./present.ts";
 
 /** What the account screens need from the gateway. */
 export type AccountsClient = Pick<
@@ -179,7 +180,7 @@ export async function signInWithChatGPT(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That ChatGPT sign-in expired. Start again: /login chatgpt" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 
@@ -236,7 +237,7 @@ export async function signInWithGoogle(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That Google sign-in expired. Start again: /login google" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 
@@ -275,7 +276,7 @@ export async function signInWithTavily(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That Tavily sign-in expired. Start again: /login tavily" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 
@@ -351,6 +352,6 @@ export async function signInWithGitHub(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That GitHub sign-in expired. Start again: /login github" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }

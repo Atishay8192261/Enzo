@@ -58,7 +58,11 @@ export function KeyPrompt({
       title={`Paste your ${what ?? `${provider} API key`} (hidden) · Enter saves · Esc cancels`}
       height={3}
     >
-      <text>{length ? `${"•".repeat(Math.min(length, 40))} ${length} characters` : " "}</text>
+      <text>
+        {length
+          ? `${"•".repeat(Math.min(length, 40))} ${length} character${length === 1 ? "" : "s"}`
+          : " "}
+      </text>
     </box>
   );
 }
