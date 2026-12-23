@@ -316,7 +316,7 @@ describe("accounts", () => {
     expect(frame).not.toContain("failed:");
   });
 
-  it("/login google asks for the user's own client file, hidden, then signs in", async () => {
+  it("/login google asks for the user's own client, hidden, then signs in", async () => {
     const SETUP = "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md";
     const FILE =
       '{"installed": {"client_id": "1-x.apps.googleusercontent.com", "client_secret": "not-a-secret"}}';
@@ -347,7 +347,7 @@ describe("accounts", () => {
       },
     });
     await enter(s, "/login google read");
-    const asked = await until(s, "Paste your Google OAuth client file (hidden)");
+    const asked = await until(s, "Paste your client ID + secret (hidden)");
     expect(lines(asked).some((l) => l.includes(`│ ${SETUP}`))).toBe(true); // the link stays whole
     expect(opened).toEqual([]); // nothing opens before there is a client
     await paste(s, FILE);
@@ -358,6 +358,31 @@ describe("accounts", () => {
     expect(setGoogleClient).toHaveBeenCalledWith(FILE.replace(/\s+/g, ""));
     expect(startGoogleSignIn.mock.calls.map((c) => c[0])).toEqual(["read", "read"]);
     expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
+  });
+
+  it("/login google takes the client ID, then the secret, pasted one after the other", async () => {
+    const setGoogleClient = mock(async (_client: string) => {});
+    const startGoogleSignIn = mock(async () => ({
+      login_id: null,
+      url: null,
+      needs_client: true,
+      message: "Google needs a sign-in app of your own first.",
+    }));
+    await using s = await screen(fakeClient({ setGoogleClient, startGoogleSignIn }), {
+      width: 80,
+    });
+    await enter(s, "/login google");
+    const asked = await until(s, "Paste your client ID + secret (hidden)");
+    expect(asked).toContain("Enter saves · Esc cancels"); // the whole line fits 80 columns
+    await paste(s, "1-x.apps.googleusercontent.com\n");
+    await paste(s, " GOCSPX-not-a-real-secret\n");
+    const frame = await until(s, "characters");
+    expect(frame).not.toContain("GOCSPX");
+    await press(s, "RETURN");
+    await until(s, "Google needs a sign-in app of your own first.");
+    expect(setGoogleClient).toHaveBeenCalledWith(
+      "1-x.apps.googleusercontent.comGOCSPX-not-a-real-secret",
+    );
   });
 
   it("/check google says what was checked live", async () => {
