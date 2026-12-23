@@ -747,6 +747,7 @@ class GoogleConnectors:
                 "(a schedule or a watch). Read-only."
             ),
             activity=lambda _p: "Checking your Google connection",
+            reads=True,
         )
         async def status(_params: _StatusParams) -> GoogleStatus:
             try:

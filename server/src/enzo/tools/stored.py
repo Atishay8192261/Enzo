@@ -282,6 +282,7 @@ def stored_tools(store: OutputStore) -> list[Tool[Any, Any]]:
         ),
         untrusted_output=True,
         activity=_activity,
+        reads=True,
     )
     async def read_stored_output(params: ReadStoredParams) -> StoredSlice:
         return read_slice(store, params)

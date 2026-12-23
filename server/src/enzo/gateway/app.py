@@ -501,26 +501,52 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
+    unsure = await service.recover(await helpers.chats())
+    runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
-    await helpers.recover()  # helpers that were working pick up where they stopped
+    await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
     try:
         yield
     finally:
-        await flows.close()
-        await helpers.close()
-        await index.close()
-        await runner.stop()
-        await tasks.stop()
-        await panels.stop()
-        await mailbox.stop()
-        await app.state.background.close()  # watches and briefs
-        await _close_apps(browsers, desktops)
-        await connectors.close()
-        await http.aclose()
-        await web.aclose()
-        await store.close()
+        await _close(
+            flows.close,
+            helpers.close,
+            index.close,
+            runner.stop,
+            tasks.stop,
+            panels.stop,
+            mailbox.stop,
+            service.close,
+            app.state.background.close,  # watches and briefs
+            functools.partial(_close_apps, browsers, desktops),
+            connectors.close,
+            http.aclose,
+            web.aclose,
+            store.close,
+        )
+
+
+#: How long closing may take altogether: the launcher kills a gateway after 20 s.
+CLOSE_S = 10.0
+
+
+async def _close(*parts: Callable[[], Awaitable[object]]) -> None:
+    """Close the gateway's parts in order. A database that hangs must not keep Enzo from ending:
+    once ``CLOSE_S`` is over the rest get a moment each, and the log names what was cut. The
+    next start settles what that left (ADR 0116)."""
+    now = asyncio.get_running_loop().time
+    deadline = now() + CLOSE_S
+    for part in parts:
+        try:
+            async with asyncio.timeout_at(max(deadline, now() + 0.2)):
+                await part()
+        except TimeoutError:
+            log.error("gateway.close_cut", extra={"part": getattr(part, "__qualname__", "apps")})
+        except Exception:  # one part that breaks must not leave the rest open
+            log.exception("gateway.close_failed")
 
 
 async def _connectors(

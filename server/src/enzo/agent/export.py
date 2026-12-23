@@ -194,7 +194,7 @@ def _status(result: ToolResult) -> str:
         kind = json.loads(result.content).get("error")
     except (ValueError, AttributeError):
         return "failed"
-    if kind == "stopped":
+    if kind in ("stopped", "unknown"):
         return "stopped"
     return "skipped" if kind in ("declined", "not_run") else "failed"
 

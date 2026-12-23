@@ -317,6 +317,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   "stopped". `service.stop` is async; `ConversationService` hooks (`turn_ended`, `moved_on`, `stop`) end what a turn
   left running. Browser tests use a real Chrome/Edge/Chromium (or `ENZO_BROWSER_PATH`) and `tests/browser/shop.py`;
   with `CI` set and no browser they fail, never skip.
+- At most once (ADR 0116, migration 0044): a call is on record (`started_calls`) before it runs; cut off, it is `unknown` and
+  never repeated by Enzo unless its tool is marked `reads=True`. A new tool that only looks something up gets that mark, one
+  that changes anything does not. `enzo.agent.unfinished.settle` closes a cut turn; `service.recover()` runs first at a start.
+  A test that leaves a rig working ends with `idle()`; closing waits for turns to be written down (`service.close`).
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
 - `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word

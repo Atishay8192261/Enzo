@@ -11,7 +11,7 @@ run is recorded when it ends; the next run never starts on top of one still goin
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -555,25 +555,35 @@ class Schedule:
         )
         return end
 
-    async def recover(self, now: datetime | None = None) -> list[TaskEnd]:
-        """After a restart: a run that was going when Enzo stopped is recorded as failed."""
+    async def recover(
+        self,
+        now: datetime | None = None,
+        unsure: Mapping[uuid.UUID, str] | None = None,
+    ) -> list[TaskEnd]:
+        """After a restart: a run that was going when Enzo stopped is recorded as failed.
+        ``unsure``: by chat, that it was in the middle of an action (ADR 0116)."""
         async with self._sessions() as session:
-            ids = list(
-                await session.scalars(select(JobRow.id).where(JobRow.running_since.is_not(None)))
+            rows = await session.execute(
+                select(JobRow.id, JobRow.running_since, JobRow.next_run_at, JobRow.chat_id).where(
+                    JobRow.running_since.is_not(None)
+                )
             )
-            starts = {
-                i: await session.scalar(select(JobRow.running_since).where(JobRow.id == i))
-                for i in ids
-            }
+            cut = rows.all()
         ended = []
-        for job_id, since in starts.items():
+        for job_id, since, again, chat in cut:
+            if chat is not None and unsure and chat in unsure:
+                summary = unsure[chat]
+            elif again is not None:
+                summary = "Enzo stopped while this run was going; the next run will try again."
+            else:
+                summary = "Enzo stopped while this run was going, and it was the last one."
             ended.append(
                 await self.finish_run(
                     job_id,
                     due_at=since or now or datetime.now(UTC),
                     late=False,
                     outcome="failed",
-                    summary="Enzo stopped while this run was going; the next run will try again.",
+                    summary=summary,
                     now=now,
                 )
             )

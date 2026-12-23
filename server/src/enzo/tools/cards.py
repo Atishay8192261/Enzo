@@ -150,6 +150,7 @@ def card_tools() -> list[Tool[Any, Any]]:
             "holds the items."
         ),
         activity=_showing,
+        reads=True,
     )
     async def show_card(p: CardParams) -> Shown:
         return Shown(shown=True, card=make_card(p))

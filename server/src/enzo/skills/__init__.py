@@ -135,5 +135,6 @@ def skill_tools(skills: list[Skill] | None = None) -> list[Tool[Any, Any]]:
         returns=Playbook,
         handler=load,
         activity=following,
+        reads=True,
     )
     return [use_skill]

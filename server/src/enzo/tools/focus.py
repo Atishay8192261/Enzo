@@ -147,7 +147,7 @@ def load_tool(
         listed = " and ".join([", ".join(what[:-1]), what[-1]] if len(what) > 1 else what)
         return f"Getting ready to work with {listed}"
 
-    @tool(name=LOAD_TOOLS, description=description, activity=loading)
+    @tool(name=LOAD_TOOLS, description=description, activity=loading, reads=True)
     async def load_tools(p: LoadParams) -> Loaded:
         unknown = list(dict.fromkeys(b for b in p.toolboxes if b not in catalog))
         if unknown:
