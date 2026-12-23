@@ -426,7 +426,7 @@ class Research:
             for call in await self.store.tool_calls(helper.chat_id):
                 if call.tool != "read_page" or call.is_error or call.status != "ok":
                     continue
-                page = self._whole(helper.chat_id, call.result) or _page(call.result)
+                page = self._whole(helper.chat_id, call.result) or page_of(call.result)
                 for url in (_argument_url(call.arguments_json), page.get("url")):
                     if isinstance(url, str) and url:
                         for form in read_as(url):
@@ -441,7 +441,7 @@ class Research:
             return {}
         token = conversation_var.set(str(chat))
         try:
-            return _page(self.outputs.text(found.group(1)))
+            return page_of(self.outputs.text(found.group(1)))
         except StoredTextError:
             return {}
         finally:
@@ -484,7 +484,7 @@ def _argument_url(arguments: str) -> str | None:
     return url if isinstance(url, str) else None
 
 
-def _page(result: str) -> dict[str, object]:
+def page_of(result: str) -> dict[str, object]:
     """The page a read gave back (its address after redirects, its text), from the result's
     own JSON inside the fence: the page's text is a value in it, so it cannot add an address."""
     start, end = result.find("{"), result.rfind("}")
