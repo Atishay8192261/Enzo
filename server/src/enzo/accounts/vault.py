@@ -246,6 +246,17 @@ def open_vault(config_dir: Path, vault_key: str | None, *, make_key: bool = Fals
     raise VaultUnavailableError(msg)
 
 
+def makes_key_on_start(config_dir: Path, vault_key: str | None) -> bool:
+    """Whether the gateway's first start makes ``vault.key`` itself: no key set or saved, no real
+    keychain, and nothing saved that a new key would hide (see ``open_vault``)."""
+    return (
+        not vault_key
+        and not (config_dir / KEY_FILE).exists()
+        and not _is_secure(keyring.get_keyring())
+        and not _saved_elsewhere(config_dir)
+    )
+
+
 def _saved_elsewhere(config_dir: Path) -> bool:
     """Credentials Enzo saved before but cannot open now: a ``vault.json`` with no key, or a
     connection list whose secrets are in a keychain that is not running. A new key would hide

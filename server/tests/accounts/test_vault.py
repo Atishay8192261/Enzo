@@ -282,6 +282,28 @@ def test_no_keychain_makes_a_private_key_file_once_and_warns(
     assert SECRET not in (config / "vault.json").read_text()
 
 
+def test_doctor_before_the_first_start_says_the_key_file_comes_then(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh install with no keychain: doctor notes the key file is made on the first start,
+    makes none itself, and still fails when a new key would hide credentials saved before."""
+    from enzo import cli  # noqa: PLC0415
+
+    no_keychain(monkeypatch)
+    monkeypatch.delenv("ENZO_VAULT_KEY", raising=False)
+    monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path))
+    assert cli._check_vault() == (
+        "·",
+        "Credential vault: not made yet. There is no keychain here, so Enzo makes a private key "
+        "file (vault.key) on its first start.",
+    )
+    assert not (tmp_path / v.KEY_FILE).exists()
+    (tmp_path / "vault.json").write_text('{"version": 1, "entries": {}}')
+    mark, line = cli._check_vault()
+    assert mark == "✗"
+    assert "Set ENZO_VAULT_KEY" in line
+
+
 def test_no_key_file_is_made_without_asking_for_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
