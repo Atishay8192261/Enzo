@@ -381,6 +381,8 @@ class Accounts:
 
 
 class NoGoogleTools:
+    unreached = None
+
     async def tools(self) -> list[Any]:
         return []
 

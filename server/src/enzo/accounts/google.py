@@ -48,6 +48,8 @@ from enzo.brain.errors import (
 
 log = logging.getLogger("enzo.accounts.google")
 
+_CANCELLED = "The Google sign-in was cancelled, so nothing was connected."
+
 PROVIDER = "google"
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - an address, not a secret
@@ -366,6 +368,14 @@ class GoogleSignIn:
         self._forget_stale()
         return self._attempts.get(login_id)
 
+    def cancel(self, login_id: str) -> Attempt | None:
+        """The user changed their mind: a page left open in the browser connects nothing now."""
+        attempt = self.attempt(login_id)
+        if attempt is not None and attempt.status == "pending":
+            attempt.status, attempt.message = "failed", _CANCELLED
+            attempt.state = ""
+        return attempt
+
     def authorize_url(self, attempt: Attempt) -> str:
         """Google's consent page for this attempt. Carries one-time values, never a token."""
         params = {
@@ -406,8 +416,7 @@ class GoogleSignIn:
     async def _complete(self, attempt: Attempt, params: Mapping[str, str]) -> str:
         if (error := params.get("error")) is not None:
             if error == "access_denied":
-                msg = "The Google sign-in was cancelled, so nothing was connected."
-                raise SignInError(msg)
+                raise SignInError(_CANCELLED)
             msg = f"Google sign-in failed ({_code(error)}). Nothing was connected."
             raise SignInError(msg)
         code = params.get("code")
@@ -438,6 +447,8 @@ class GoogleSignIn:
         # Under the renewal lock: a renewal in flight would otherwise store the old account's
         # token over this sign-in, or end it, when its answer comes back.
         async with self._renewing:
+            if attempt.status != "pending":  # cancelled while the tokens were on their way
+                raise SignInError(_CANCELLED)
             self._store.connect(PROVIDER, credential, label=label, scopes=sorted(services))
         self._on_change()
         asked = set(ACCESS[attempt.access]) & SERVICE_SCOPES

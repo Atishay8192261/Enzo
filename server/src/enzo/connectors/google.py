@@ -623,6 +623,8 @@ class GoogleConnectors:
         self._gmail: McpConnector | None = None
         self._calendar: McpConnector | None = None
         self._drive: McpConnector | None = None
+        #: The last listing left a service out because it could not be reached: why.
+        self.unreached: Exception | None = None
 
     def _build(self, sign_in: GoogleSignIn) -> tuple[McpConnector, McpConnector, McpConnector]:
         granted = sign_in.granted()
@@ -640,7 +642,7 @@ class GoogleConnectors:
                 raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
                 msg = f"could not reach Google to renew the sign-in ({exc.kind}); nothing was done"
-                raise ConnectorError(msg) from exc
+                raise ConnectorError(msg, temporary=True) from exc
 
         auth = Bearer(token)
 
@@ -672,6 +674,7 @@ class GoogleConnectors:
         """The tools the granted access allows; none when Google is not connected. A service that
         cannot be listed is left out and logged; the other still works."""
         sign_in = self._sign_in()
+        self.unreached = None
         if sign_in is None or sign_in.credential() is None:
             self._gmail = self._calendar = self._drive = None
             return []
@@ -683,6 +686,7 @@ class GoogleConnectors:
             try:
                 out.extend(await connector.tools())
             except Exception as exc:  # unreachable: keep the rest of Enzo working
+                self.unreached = exc
                 log.warning(
                     "connector unavailable",
                     extra={"connector": connector.server.name, "error": str(exc)},

@@ -119,6 +119,15 @@ describe("the update card", () => {
     expect(await screen.findByText("Enzo 0.3.1 is out")).toBeTruthy();
   });
 
+  it("Later hides the card after a failed install too", async () => {
+    const applyUpdate = vi.fn().mockRejectedValue(new Error("no network"));
+    render(<UpdateBanner client={fake(OUT, { applyUpdate })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Update now" }));
+    await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByText("Enzo 0.3.0 is out")).toBeNull();
+  });
+
   it("where it can't install, it says how instead of offering a button", async () => {
     const how =
       "This is your always-on Enzo: on your computer, run `enzo update`, then `enzo deploy update`.";

@@ -72,10 +72,12 @@ LIST_TIMEOUT_S = 20.0
 class CustomError(ValueError):
     """A server that cannot be added or used, in words the user can act on."""
 
-    def __init__(self, message: str, *, temporary: bool = False) -> None:
+    def __init__(self, message: str, *, temporary: bool = False, status: int | None = None) -> None:
         super().__init__(message)
         #: It may well work later as it is (the server is down, busy or out of reach).
         self.temporary = temporary
+        #: The HTTP status behind it, if one.
+        self.status = status
 
 
 class ServerSpec(BaseModel):
@@ -376,13 +378,16 @@ async def list_tools(
         words = redact(str(exc), [key] if key else [])
         if exc.sign_in and not key:
             words += ". This server asks you to sign in: add it again with Sign in"
-        raise CustomError(words, temporary=exc.temporary) from exc
+        raise CustomError(words, temporary=exc.temporary, status=exc.status) from exc
     except Exception as exc:  # the SDK wraps failures in exception groups
         if flow := _flow_failure(label, exc):
             raise flow from exc
         if away := unreachable(label, exc):
             raise CustomError(away, temporary=True) from exc
         found = leaf(exc)
+        if isinstance(found, FileNotFoundError):  # a local one, started by its command
+            msg = f"could not start {label}: this computer has no such program. Check the command"
+            raise CustomError(msg) from exc
         words = f"{type(found).__name__}: {found}" if str(found) else type(found).__name__
         msg = f"could not connect to {label} ({words[:300]})"
         raise CustomError(redact(msg, [key] if key else [])) from exc
@@ -402,7 +407,9 @@ def _flow_failure(
     if not isinstance(found, OAuthFlowError):
         return None
     if answered is not None and answered.temporary:
-        return CustomError(f"The sign-in did not finish. {answered}", temporary=True)
+        return CustomError(
+            f"The sign-in did not finish. {answered}", temporary=True, status=answered.status
+        )
     if isinstance(found, OAuthRegistrationError):
         return CustomError("This server needs a client registered by hand; use a key for now")
     # The SDK's own words hold status codes, JSON and parser errors: they go to the log.

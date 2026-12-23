@@ -294,6 +294,13 @@ describe("accounts", () => {
     await until(s, "Message Enzo"); // back to chat
   });
 
+  it("says why an account takes a key, and where to get one", async () => {
+    await using s = await screen(fakeClient());
+    await enter(s, "/login xai");
+    await until(s, "so it takes a key.");
+    await until(s, "│ https://console.x.ai");
+  });
+
   it("takes a bracketed paste of a key and trims the newline", async () => {
     const connect = mock(async () => ({ replaced: null }));
     await using s = await screen(fakeClient({ connect }));
@@ -425,7 +432,7 @@ describe("accounts", () => {
     );
     await enter(s, "/login google");
     const frame = await until(s, "/login google own");
-    expect(frame).toContain("Google hasn't reviewed Enzo yet");
+    expect(frame.replace(/[\s│]+/g, " ")).toContain("Google hasn't reviewed Enzo yet");
     expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
     done = true;
     await until(s, "Connected Google as ada@example.com.");
