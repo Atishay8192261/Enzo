@@ -77,6 +77,38 @@ async def test_an_unconfirmed_email_is_tried_again_after_3_days(
     assert [d.message_id for d in drafts.drafted(now)] == ["m1"]
 
 
+async def test_five_unconfirmed_drafts_in_a_day_stop_drafting_until_it_clears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gmail saving drafts but never confirming them must not mean unlimited drafts."""
+    now = datetime.now(UTC)
+    clock = [now]
+    drafts = DraftReplies(tmp_path, lambda name: None, clock=lambda: clock[0])
+    drafts.set(True)
+    calls: list[str] = []
+
+    async def target(message_id: str) -> Target:
+        return Target(message_id, "to@example.com", "Re: hello")
+
+    async def unconfirmed(name: str, **kwargs: object) -> dict[str, Any]:
+        calls.append(str(kwargs["replyToMessageId"]))
+        return {}  # saved, perhaps, but no draft ID back
+
+    monkeypatch.setattr(drafts, "target", target)
+    monkeypatch.setattr(drafts, "_call", unconfirmed)
+    for i in range(1, 6):
+        with pytest.raises(DraftRefusedError, match="did not confirm"):
+            await drafts.save(f"m{i}", "Hello")
+    stopped = "5 reply drafts in the last day, so Enzo stopped drafting"
+    with pytest.raises(DraftRefusedError, match=stopped):
+        await drafts.save("m6", "Hello")
+    assert calls == ["m1", "m2", "m3", "m4", "m5"]
+    clock[0] = now + timedelta(days=1, minutes=1)
+    with pytest.raises(DraftRefusedError, match="did not confirm a reply draft for this email"):
+        await drafts.save("m6", "Hello")
+    assert calls[-1] == "m6"
+
+
 async def test_three_confirmed_drafts_still_stop_the_day(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

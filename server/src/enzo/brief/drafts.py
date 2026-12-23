@@ -38,6 +38,9 @@ DRAFTS_FILE = "brief.json"
 WORKFLOW = "draft-replies"
 #: Drafts saved in any 24 hours, by this tool, whoever asked.
 MAX_A_DAY = 3
+#: Unconfirmed tries in 24 hours that stop drafting until the oldest is a day old. They don't
+#: count toward MAX_A_DAY, but Gmail may have saved each one, so they can't be unlimited.
+MAX_UNCONFIRMED_A_DAY = 5
 #: Only an email this recent gets a draft: yesterday's mail, read the morning after.
 MAX_AGE = timedelta(days=2)
 #: What was drafted is kept this long: past it, the email is too old for a draft anyway.
@@ -176,6 +179,14 @@ class DraftReplies:
                 raise DraftRefusedError(UNCONFIRMED)
             if any(d.message_id == message_id and d.confirmed for d in made):
                 msg = "A reply draft for that email was already saved: it is in Gmail Drafts."
+                raise DraftRefusedError(msg)
+            unconfirmed = sum(not d.confirmed and now - d.at < timedelta(days=1) for d in made)
+            if unconfirmed >= MAX_UNCONFIRMED_A_DAY:
+                msg = (
+                    f"Gmail did not confirm {unconfirmed} reply drafts in the last day, so "
+                    "Enzo stopped drafting until a day has passed. Check Gmail Drafts: they may "
+                    "be there."
+                )
                 raise DraftRefusedError(msg)
             # Only drafts Gmail confirmed count toward the day's cap: an unconfirmed one blocks
             # just its own email (above), for as long as its record is kept.
