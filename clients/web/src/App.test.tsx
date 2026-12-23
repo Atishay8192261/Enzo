@@ -42,7 +42,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { App, CANT_SEE } from "./App.tsx";
+import { App, CANT_SEE, initialsOf } from "./App.tsx";
 import { specOf } from "./Connectors.tsx";
 import { Files } from "./Files.tsx";
 import type { HomeBoardClient } from "./HomeBoard.tsx";
@@ -151,7 +151,8 @@ type Client = ChatClient &
     | "webSessions"
     | "endWebSession"
     | "endOtherWebSessions"
-  >;
+  > &
+  Partial<Pick<GatewayClient, "setup" | "name">>;
 
 /** An idea as the gateway sends it (ADR 0059). */
 const IDEA: Idea = {
@@ -2910,5 +2911,70 @@ describe("the chat's new look (step 3)", () => {
     fireEvent.change(box, { target: { value: "one" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("first run polish", () => {
+  const named = (text: string) =>
+    ({ id: 1, text, kind: "about", about: "name", said_by: "user" }) as unknown as Awaited<
+      ReturnType<NonNullable<Client["name"]>>
+    >;
+
+  it("makes initials from the name the user gave, and E until then", () => {
+    expect(initialsOf("Goes by Atie.")).toBe("A");
+    expect(initialsOf("Goes by Ada Lovelace.")).toBe("AL");
+    expect(initialsOf("Goes by mary jane watson.")).toBe("MW");
+    expect(initialsOf(undefined)).toBe("E");
+    expect(initialsOf("Likes tea.")).toBe("E");
+  });
+
+  it("shows the user's initial on the avatar once they gave a name", async () => {
+    const name = vi.fn(async () => named("Goes by Atie."));
+    render(<App client={fakeClient({ name })} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Settings" }).textContent).toBe("A"),
+    );
+  });
+
+  it("covers Home until the gateway says whether the first run shows", async () => {
+    let answer: (s: { done: boolean; finished_at: null; mac: boolean }) => void = () => {};
+    const setup = vi.fn(
+      () =>
+        new Promise<{ done: boolean; finished_at: null; mac: boolean }>((r) => {
+          answer = r;
+        }),
+    );
+    render(<App client={fakeClient({ setup })} />);
+    expect(document.querySelector(".boot-hold")).not.toBeNull();
+    await waitFor(() => expect(setup).toHaveBeenCalled());
+    answer({ done: true, finished_at: null, mac: false });
+    await waitFor(() => expect(document.querySelector(".boot-hold")).toBeNull());
+    expect(localStorage.getItem("enzo.setup.done")).toBe("1");
+  });
+
+  it("shows Home at once in a browser that saw setup done", () => {
+    localStorage.setItem("enzo.setup.done", "1");
+    const setup = vi.fn(() => new Promise<never>(() => {}));
+    render(<App client={fakeClient({ setup })} />);
+    expect(document.querySelector(".boot-hold")).toBeNull();
+  });
+
+  it("keeps the first run's buttons and marks readable on hover and in dark mode", () => {
+    const css = readFileSync(`${process.cwd()}/src/firstrun.css`, "utf8");
+    const rule = (selector: string) => {
+      const at =
+        css.indexOf(`${selector} {`) >= 0
+          ? css.indexOf(`${selector} {`)
+          : css.indexOf(`${selector},`);
+      expect(at, selector).toBeGreaterThanOrEqual(0);
+      return css.slice(at, css.indexOf("}", at));
+    };
+    // The app's `button:hover:not(:disabled)` turns a button see-through unless the rule beats it.
+    expect(rule(".fr-go:hover:not(:disabled)")).toContain("background: #fff");
+    expect(rule(".fr-go.dark:hover:not(:disabled)")).toContain("background: #111");
+    expect(rule(".fr-link:hover:not(:disabled)")).toContain("background: none");
+    expect(css).toContain(".fr-row:hover:not(:disabled) {");
+    // White tiles: the mark is dark in both modes (the app's ink is light in dark mode).
+    expect(rule(".fr-row .brand-mark")).toContain("color: #1d1d1f");
   });
 });
