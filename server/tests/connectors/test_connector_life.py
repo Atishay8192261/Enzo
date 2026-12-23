@@ -53,11 +53,14 @@ class Service:
         self.oauth = oauth or OAuth()
         #: By path: the answer to give instead.
         self.answers: dict[str, Answer] = {}
+        #: By path: seconds before it answers.
+        self.slow: dict[str, float] = {}
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}/mcp"
         self._inner = oauth_notes_app(Notes(), self.oauth)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        await asyncio.sleep(self.slow.get(scope.get("path", ""), 0))
         answer = self.answers.get(scope.get("path", ""))
         if answer is None:
             await self._inner(scope, receive, send)
@@ -69,6 +72,7 @@ class Service:
 
     @asynccontextmanager
     async def up(self) -> AsyncIterator[str]:
+        self._inner = oauth_notes_app(Notes(), self.oauth)  # the SDK's server starts only once
         server = uvicorn.Server(
             uvicorn.Config(self, host="127.0.0.1", port=self.port, log_config=None)
         )
@@ -140,7 +144,8 @@ async def test_a_service_out_of_reach_is_said_in_plain_words(store: Store, tmp_p
             await connect(c, url)
         away = "Enzo could not reach Notes. Check your internet connection, then try again"
         assert await ask(custom) == away
-        assert (await c.post("/connectors/notes/check")).json()["detail"] == away
+        checked = (await c.post("/connectors/notes/check")).json()
+        assert checked["detail"] == f"{away}. Enzo keeps trying by itself"
 
 
 @pytest.mark.parametrize(
