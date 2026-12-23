@@ -183,7 +183,7 @@ def browser(folder: Path) -> str:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with sync_playwright() as driver:
-        window = driver.chromium.launch(executable_path=launch.path, headless=True)
+        window = driver.chromium.launch(executable_path=launch.executable, headless=True)
         page = window.new_page()
         page.goto(f"http://127.0.0.1:{server.server_port}/page.html")
         seen = page.locator("body").aria_snapshot(mode="ai")
