@@ -1,11 +1,11 @@
 """Try the sign-in of every popular connector, and of Tavily, as far as it goes without an account.
 
-For each address in clients/chat/src/popular.json, and Tavily's (or those given as arguments),
-this runs Enzo's own sign-in code (enzo.connectors.sign_in): find the server's sign-in service,
-register Enzo with it, and get its sign-in page. Then it opens that page once, without following
-it into a browser, to see that the service accepts the client and the address it returns to.
-Nobody signs in, nothing is saved and no browser opens. Registering leaves an unused "Enzo"
-client at the service, as any first sign-in does.
+For each address in clients/chat/src/popular.json (hidden ones too), and Tavily's, or those given
+as arguments, this runs Enzo's own sign-in code (enzo.connectors.sign_in): find the server's
+sign-in service, register Enzo with it, and get its sign-in page. Then it opens that page once,
+without following it into a browser, to see that the service accepts the client and the address it
+returns to. Nobody signs in, nothing is saved and no browser opens. Registering leaves an unused
+"Enzo" client at the service, as any first sign-in does.
 
     uv run --project server python scripts/check_sign_ins.py [name=url ...]
 

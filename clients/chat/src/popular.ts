@@ -7,18 +7,40 @@ export interface PopularConnector {
   url: string;
   /** What Enzo reaches there, in a few words. */
   what: string;
+  /** Worth knowing before signing in there. */
+  tip?: string;
+  /** Not offered yet: its sign-in has not passed `scripts/check_sign_ins.py` (ADR 0115). */
+  hidden?: boolean;
 }
 
 /**
  * Popular services that sign in with one click (#230 D13): each runs its own hosted MCP server
  * with dynamic client registration, so Connect is the whole setup. The list is JSON so
  * `scripts/check_sign_ins.py` tries the same addresses. Slack, Asana, Canva and Figma are not
- * here: their servers take only apps registered (or approved) by hand.
+ * here: their servers take only apps registered (or approved) by hand. Take `hidden` off a service
+ * once the script passes for it. What Enzo may do at each is the gateway's to decide, not this list's.
  */
-export const POPULAR: readonly PopularConnector[] = list;
+export const EVERY_POPULAR: readonly PopularConnector[] = list;
+
+/** The ones Enzo offers now. */
+export const POPULAR = EVERY_POPULAR.filter((p) => !p.hidden);
 
 /** The popular service with this name, however it is typed ("Notion", "notion"). */
-export function popular(name: string): PopularConnector | undefined {
+export function popular(name: string, among = POPULAR): PopularConnector | undefined {
   const wanted = name.toLowerCase();
-  return POPULAR.find((p) => p.name === wanted);
+  return among.find((p) => p.name === wanted);
+}
+
+/** Its tip, for the server at this address (null: none), while the user signs in there. */
+export function tipFor(url: string | undefined): string | null {
+  return EVERY_POPULAR.find((p) => p.url === url)?.tip ?? null;
+}
+
+/** Whether a connector stopped because its sign-in ended: one click signs in again. */
+export function signInEnded(c: {
+  sign_in: boolean;
+  state: string;
+  detail: string | null;
+}): boolean {
+  return c.sign_in && c.state !== "working" && /sign in again/i.test(c.detail ?? "");
 }

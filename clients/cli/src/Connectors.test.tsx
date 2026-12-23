@@ -76,6 +76,7 @@ describe("a popular service by its name alone (#230 D13)", () => {
       needsKey: false,
     });
     expect(parseConnector(["my-own-server"])).toHaveProperty("error"); // not one Enzo knows
+    expect(parseConnector(["stripe"])).toHaveProperty("error"); // not offered yet (ADR 0115)
   });
 });
 

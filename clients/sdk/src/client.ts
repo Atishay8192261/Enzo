@@ -863,6 +863,8 @@ export interface ConnectorPreview {
   name: string;
   label: string;
   tools: ConnectorTool[];
+  /** What Enzo keeps to at this service, e.g. that it can only read there (ADR 0115). */
+  note?: string | null;
 }
 
 /** A server the user added, and how it is doing. */

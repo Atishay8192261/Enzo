@@ -56,6 +56,7 @@ import {
   signInWithTavily,
   TEMPORARY_SIGN,
   type TrashClient,
+  tipFor,
   toolsWord,
   useChat,
   usesEnzosGoogle,
@@ -1306,7 +1307,7 @@ export function App({
     card.show(`Opening your browser to sign in to ${spec.name}…`);
     const result = await signInToConnector(client, () => client.startConnectorSignIn(spec), {
       open: openUrl,
-      waiting: (url) => card.show(signInWords(spec.name, url)),
+      waiting: (url) => card.show(signInWords(spec.name, url, tipFor(spec.url))),
     });
     if (!result.ok) return { text: result.text, error: true };
     if (!result.preview) return { text: "The server did not list its tools.", error: true };
