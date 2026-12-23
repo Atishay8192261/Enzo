@@ -59,7 +59,9 @@ describe("Deleted chats (ADR 0018)", () => {
       "privacy rules you set in it for every chat",
     );
     // Two short parts, not one block: what goes, then what stays (read on a phone).
-    const parts = [...(screen.getByText("What stays?").closest("details")?.querySelectorAll("p") ?? [])];
+    const parts = [
+      ...(screen.getByText("What stays?").closest("details")?.querySelectorAll("p") ?? []),
+    ];
     expect(parts.map((p) => p.querySelector("strong")?.textContent)).toEqual(["Gone:", "Stays:"]);
     expect(parts[0].textContent).toContain("pictures no other chat shows");
     expect(parts[1].textContent).toContain("A picture that a scheduled task, a memory");
