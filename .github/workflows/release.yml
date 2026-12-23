@@ -463,7 +463,10 @@ jobs:
             { echo; cat "docs/releases/${VERSION}.md"; } >> notes.md
           fi
           gh release create "v$VERSION" dist/tui/* dist/pgvector/* dist/model/* dist/install/* \
-            --repo "$GITHUB_REPOSITORY" --title "Enzo $VERSION" --notes-file notes.md --verify-tag
+            --repo "$GITHUB_REPOSITORY" --title "Enzo $VERSION" --notes-file notes.md --verify-tag \
+            --latest=false
+          # Not latest yet: releases/latest/download/install.sh still gives the last release, whose
+          # package PyPI already serves. The `latest` job marks this one once PyPI serves it too.
 
   pypi:
     name: publish to PyPI
@@ -482,3 +485,30 @@ jobs:
           name: python
           path: dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  latest:
+    name: mark the release latest once PyPI serves it
+    if: github.ref_type == 'tag'
+    needs: [version, pypi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait until PyPI's index serves this version (up to 10 minutes)
+        run: sh .github/release/wait_installable.sh "$VERSION" 40 15
+      - name: Install it as a new user would, with this release's install.sh
+        run: |
+          export HOME="$RUNNER_TEMP/home" UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
+          mkdir -p "$HOME"
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/v$VERSION/install.sh" | sh
+          "$HOME/.local/bin/enzo" --version | tee version.txt
+          grep -qx "enzo $VERSION" version.txt
+      - name: Mark the release latest
+        run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --latest
