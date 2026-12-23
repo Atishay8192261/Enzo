@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from enzo.agent.service import ConversationService
-from enzo.brain import Message, RateLimitError, ToolCall
+from enzo.brain import Message, ProviderConnectionError, RateLimitError, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
 from enzo.context import job_var
@@ -291,6 +291,68 @@ async def test_a_failing_run_is_reported_and_the_task_goes_on(
     end = await tasks.run((await schedule.claim_tasks(la(21, 8)))[0])
     assert (end.outcome, end.stopped) == ("failed", False)
     assert len(shown) == 1
+
+
+async def test_an_outage_never_ends_a_task_and_is_said_once(
+    store: Store, schedule: Schedule
+) -> None:
+    """A night with no internet is not the task's fault: it goes on once the model answers."""
+    down = [ProviderConnectionError("no route", provider="fake", model="m-main")]
+    works = [Message.assistant("Sunny.")]
+    brain = ScriptedBrain([*down * 5, *works, *down])
+    _svc, _runner, tasks, _bus, shown = runner_for(store, brain, schedule)
+    tid = await task(schedule, repeat="hourly", max_runs=20)
+    ends = [await tasks.run((await schedule.claim_tasks(la(21, h)))[0]) for h in range(8, 13)]
+    assert [(e.outcome, e.stopped) for e in ends] == [("failed", False)] * 5
+    assert len(shown) == 1  # five runs, one notification
+    assert shown[0].endswith("It tries again at its next time.")
+    assert (await schedule.get(tid)).status == "active"  # type: ignore[union-attr]
+    await tasks.run((await schedule.claim_tasks(la(21, 13)))[0])
+    assert shown[1:] == ["Check the weather: Sunny."]
+    await tasks.run((await schedule.claim_tasks(la(21, 14)))[0])
+    assert len(shown) == 3  # a new outage is news again
+
+
+async def test_an_outage_does_not_hide_a_task_that_really_fails(schedule: Schedule) -> None:
+    tid = await task(schedule, repeat="hourly", max_runs=10)
+    ends = []
+    for hour, outage in ((8, False), (9, True), (10, False), (11, True), (12, False)):
+        (start,) = await schedule.claim_tasks(la(21, hour))
+        ends.append(
+            await schedule.finish_run(
+                tid,
+                due_at=start.due_at,
+                late=False,
+                outcome="failed",
+                summary="x",
+                outage=outage,
+            )
+        )
+    assert [e.stopped for e in ends] == [False, False, False, False, True]
+
+
+async def test_a_run_no_model_answered_is_not_one_of_its_runs(schedule: Schedule) -> None:
+    """ "Three times" means three answers: an outage at the last one must not end the task."""
+    tid = await task(schedule, repeat="hourly", max_runs=2)
+
+    async def run(hour: int, *, outage: bool) -> bool:
+        (start,) = await schedule.claim_tasks(la(21, hour))
+        end = await schedule.finish_run(
+            tid,
+            due_at=start.due_at,
+            late=False,
+            outcome="failed" if outage else "reported",
+            summary="x",
+            outage=outage,
+            now=la(21, hour),
+        )
+        return end.stopped
+
+    assert [await run(8, outage=True), await run(9, outage=False)] == [False, False]
+    assert not await run(10, outage=True)  # it was the last one
+    job = await schedule.get(tid)
+    assert (job.runs, job.next_run_at) == (1, la(21, 11))  # type: ignore[union-attr]
+    assert await run(11, outage=False)
 
 
 async def test_the_runner_starts_due_tasks_and_is_busy_while_they_run(
