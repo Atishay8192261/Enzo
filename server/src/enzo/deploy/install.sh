@@ -186,6 +186,8 @@ main() {
     say "Enzo is installed in $bin."
     say "Open a new terminal (or run: export PATH=\"$bin:\$PATH\"), then start it with:  enzo"
   fi
+  say "Enzo runs while you use it, and stays on for the reminders you set."
+  say "Optional, to keep it on all the time while this computer is awake:  enzo service install"
   say "Check everything with:  enzo doctor"
 }
 

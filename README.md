@@ -36,8 +36,9 @@ Python, and Enzo sets up bundled PostgreSQL and fetches the terminal app on firs
 Connect a [model account](docs/ops/provider-accounts.md) in guided setup and leave routing on
 **Auto** for everyday use. Connect Google or GitHub separately for tasks that need those accounts.
 
-Want to try it first? Ask Atishay for a link to the hosted demo, which runs Enzo for you
-([how the demo runs](docs/ops/demo.md)).
+Enzo runs while you use it, and stays on for the reminders you set. To keep it on all the time
+while your computer is awake, run `enzo service install` once (`enzo service remove` undoes it).
+For a machine that never sleeps, such as your own server, use [`enzo deploy`](docs/ops/deploy.md).
 
 | Command | What it does |
 | --- | --- |
@@ -46,6 +47,7 @@ Want to try it first? Ask Atishay for a link to the hosted demo, which runs Enzo
 | `enzo doctor` | Check the installation and see how to resolve problems |
 | `enzo update` | Update your installation |
 | `enzo stop` | Stop the background gateway and scheduled work |
+| `enzo service install` | Optional: keep Enzo on all the time on this computer |
 
 ## What you can do
 
