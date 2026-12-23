@@ -1,6 +1,7 @@
 import { type ImportClient, importedWords, type MemoryClient, reasonOf } from "@enzo/chat";
 import type { ImportRow, Remembered } from "@enzo/sdk";
 import { useEffect, useState } from "react";
+import { Icon } from "./Shell.tsx";
 
 const SOURCES = ["ChatGPT", "Claude", "Gemini", "Another assistant"];
 
@@ -48,15 +49,20 @@ export function SensitiveTopics({ client }: { client: ImportClient }) {
 }
 
 /**
- * What Enzo remembers, each with a button to keep it but not bring it up unasked (ADR 0094). A
- * quiet memory is marked; Enzo still finds it when the user asks about it.
+ * What Enzo remembers, one row each like Scheduled tasks: the memory and where it came from on the
+ * left, quiet actions on the right. "Don't bring up" keeps it but stops Enzo mentioning it unasked
+ * (ADR 0094). Delete asks first, then forgets it the way `/forget` does: out of the list, out of
+ * Memory.md and out of search, with every older version of it.
  */
 export function RememberedList({
   client,
 }: {
-  client: Pick<MemoryClient, "memories" | "setMemoryQuiet">;
+  client: Pick<MemoryClient, "memories" | "setMemoryQuiet" | "forgetMemory">;
 }) {
   const [items, setItems] = useState<Remembered[] | null>(null);
+  const [asking, setAsking] = useState<number | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,9 +74,28 @@ export function RememberedList({
 
   const change = (m: Remembered) => {
     setError(null);
+    setSaid(null);
     client.setMemoryQuiet(m.id, !m.quiet).then(
       (saved) => setItems((all) => all?.map((x) => (x.id === saved.id ? saved : x)) ?? null),
       (e: unknown) => setError(reasonOf(e)),
+    );
+  };
+
+  const remove = (m: Remembered) => {
+    setError(null);
+    setSaid(null);
+    setBusy(m.id);
+    client.forgetMemory(m.id).then(
+      () => {
+        setAsking(null);
+        setBusy(null);
+        setItems((all) => all?.filter((x) => x.id !== m.id) ?? null);
+        setSaid(`Deleted: ${m.text}`);
+      },
+      (e: unknown) => {
+        setBusy(null);
+        setError(`Couldn't delete it: ${reasonOf(e)}`);
+      },
     );
   };
 
@@ -82,17 +107,60 @@ export function RememberedList({
         you ask about it.
       </p>
       {items?.length === 0 && <p className="muted">Nothing yet.</p>}
-      <ul>
-        {items?.map((m) => (
-          <li key={m.id}>
-            {m.about ? `${m.about}: ${m.text}` : m.text}{" "}
-            {m.quiet && <span className="muted">quiet</span>}{" "}
-            <button type="button" onClick={() => change(m)}>
-              {m.quiet ? "May bring up" : "Don't bring up"}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {items && items.length > 0 && (
+        <ul className="mem-list">
+          {items.map((m) => (
+            <li key={m.id} className={m.quiet ? "mem-item quiet" : "mem-item"}>
+              <span className="mem-text">
+                <span>{m.about ? `${m.about}: ${m.text}` : m.text}</span>
+                <small>
+                  {m.source}
+                  {m.quiet && (
+                    <>
+                      {" · "}
+                      <span className="mem-quiet">quiet</span>
+                    </>
+                  )}
+                </small>
+              </span>
+              {asking === m.id ? (
+                <fieldset className="mem-ask" aria-label={`Delete ${m.text}?`}>
+                  <span className="mem-ask-q">Delete for good?</span>
+                  <button type="button" className="ghost" onClick={() => setAsking(null)}>
+                    No, keep it
+                  </button>
+                  <button type="button" disabled={busy === m.id} onClick={() => remove(m)}>
+                    Yes, delete it
+                  </button>
+                </fieldset>
+              ) : (
+                <span className="mem-actions">
+                  <button type="button" className="ghost mem-toggle" onClick={() => change(m)}>
+                    {m.quiet ? "May bring up" : "Don't bring up"}
+                  </button>
+                  <button
+                    type="button"
+                    className="round ghost"
+                    aria-label={`Delete ${m.text}`}
+                    title="Delete"
+                    onClick={() => {
+                      setSaid(null);
+                      setAsking(m.id);
+                    }}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {said && (
+        <p className="muted" role="status">
+          {said}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

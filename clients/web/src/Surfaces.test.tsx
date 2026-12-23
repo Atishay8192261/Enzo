@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type {
   AboutClient,
   AccountsClient,
@@ -1601,6 +1602,90 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     fireEvent.click(within(priya).getByRole("button", { name: "May bring up" }));
     await waitFor(() => expect(within(priya).queryByText("quiet")).toBeNull());
     expect(setMemoryQuiet).toHaveBeenLastCalledWith(5, false);
+  });
+
+  it("deletes a memory only after asking, the way /forget does", async () => {
+    const forgetMemory = vi.fn(async (_id: number) => {});
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister." };
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        forgetMemory,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    // The first press only asks.
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    expect(forgetMemory).not.toHaveBeenCalled();
+    const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
+    expect(within(ask).getByText("Delete for good?")).toBeTruthy();
+    // No keeps it.
+    fireEvent.click(within(ask).getByRole("button", { name: "No, keep it" }));
+    expect(forgetMemory).not.toHaveBeenCalled();
+    expect(within(list).getByText("Saw Dr. Lee about my knee.")).toBeTruthy();
+    // Yes deletes that one memory and nothing else.
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    fireEvent.click(within(list).getByRole("button", { name: "Yes, delete it" }));
+    await waitFor(() => expect(within(list).queryByText("Saw Dr. Lee about my knee.")).toBeNull());
+    expect(forgetMemory).toHaveBeenCalledTimes(1);
+    expect(forgetMemory).toHaveBeenCalledWith(4);
+    expect(within(list).getByText("Priya is my sister.")).toBeTruthy();
+    expect(within(list).getByRole("status").textContent).toBe(
+      "Deleted: Saw Dr. Lee about my knee.",
+    );
+  });
+
+  it("keeps the memory and says why when the delete fails", async () => {
+    const forgetMemory = vi.fn(async (_id: number) => {
+      throw new Error("HTTP 404: There is no current memory 4.");
+    });
+    const panel = await openSettings(
+      client({ memories: vi.fn(async () => ({ memories: [KNEE], file: null })), forgetMemory }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    fireEvent.click(within(list).getByRole("button", { name: "Yes, delete it" }));
+    expect((await within(list).findByRole("alert")).textContent).toContain("Couldn't delete it");
+    expect(within(list).getByText("Saw Dr. Lee about my knee.")).toBeTruthy();
+    expect(within(list).queryByRole("status")).toBeNull();
+  });
+
+  it("shows each memory as a row: the memory and its source on the left, the actions apart on the right", async () => {
+    const panel = await openSettings(
+      client({ memories: vi.fn(async () => ({ memories: [KNEE], file: null })) }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    const words = await within(list).findByText("Saw Dr. Lee about my knee.");
+    const row = words.closest("li");
+    if (!row) throw new Error("no row");
+    const text = row.querySelector(".mem-text");
+    const actions = row.querySelector(".mem-actions");
+    expect(text?.contains(words)).toBe(true);
+    expect(within(text as HTMLElement).getByText("you said, 20 Nov 2026")).toBeTruthy();
+    // The buttons are not in the line of text, so they can't wrap into the middle of it.
+    expect(text?.querySelector("button")).toBeNull();
+    expect(
+      within(actions as HTMLElement).getByRole("button", { name: "Don't bring up" }),
+    ).toBeTruthy();
+    const css = readFileSync(`${process.cwd()}/src/shell.css`, "utf8");
+    const rule = (selector: string) => {
+      const at = css.indexOf(`${selector} {`);
+      return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
+    };
+    expect(rule(".mem-item")).toContain("display: flex");
+    expect(rule(".mem-text")).toContain("min-width: 0");
+    expect(rule(".mem-toggle")).toContain("white-space: nowrap");
   });
 });
 
