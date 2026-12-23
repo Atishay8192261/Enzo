@@ -44,10 +44,50 @@ def test_only_a_desktop_app_client_file_is_taken() -> None:
     with pytest.raises(ClientFileError, match="Desktop app client"):
         parse_client(web)
     with pytest.raises(ClientFileError, match="not the client file"):
-        parse_client("GOCSPX-just-a-secret")
+        parse_client("{not json")
     odd = json.dumps({"installed": {"client_id": "not-google", "client_secret": "x"}})
     with pytest.raises(ClientFileError, match="does not look like"):
         parse_client(odd)
+
+
+ID = "123-abc.apps.googleusercontent.com"
+SECRET = "GOCSPX-abcdefghijklmnopqrstuv"
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        f"{ID} {SECRET}",
+        f"{ID}\n{SECRET}",
+        f'"{ID}", "{SECRET}"',
+        f"  {SECRET}\n{ID}  ",
+        f"{ID}{SECRET}",
+    ],
+)
+def test_the_client_id_and_secret_can_be_pasted_alone(pasted: str) -> None:
+    client = parse_client(pasted)
+    assert client.client_id == ID
+    assert client.client_secret is not None
+    assert client.client_secret.get_secret_value() == SECRET
+
+
+@pytest.mark.parametrize(
+    ("pasted", "says"),
+    [
+        ("", "Paste the client file"),
+        (SECRET, "only the client secret"),
+        (ID, "Add the client secret"),
+        ("hello", "client ID doesn't look right"),
+        (f"{ID} GOCSPX-x", "client secret doesn't look right"),
+        (f"{ID} {SECRET} {SECRET}", "one client ID and one client secret"),
+        (f"bad id.apps.googleusercontent.com {SECRET}", "one client ID and one client secret"),
+        (f"b@d.apps.googleusercontent.com {SECRET}", "client ID doesn't look right"),
+    ],
+)
+def test_a_wrong_client_id_or_secret_is_said_plainly(pasted: str, says: str) -> None:
+    with pytest.raises(ClientFileError, match=says) as raised:
+        parse_client(pasted)
+    assert SECRET not in str(raised.value)  # a pasted secret never comes back in a message
 
 
 async def test_no_client_means_no_sign_in(tmp_path: Path) -> None:

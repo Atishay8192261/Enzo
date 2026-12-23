@@ -264,13 +264,17 @@ describe("guided setup (ADR 0048)", () => {
     const steps = await until(s, "Gmail, Google Calendar and Drive (optional)");
     // The link a user must open is whole, on a line of its own, at 80 columns.
     expect(
-      lines(steps).some((l) => l.trim() === "https://console.cloud.google.com/projectcreate"),
+      lines(steps).some(
+        (l) =>
+          l.trim() === "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md",
+      ),
     ).toBe(true);
     expect(steps).toContain("Desktop app");
+    expect(steps).toContain("No redirect URL");
     // Google refuses its MCP servers to a client without this box (2026-12-11).
     expect(steps).toContain("AI-powered agent");
     await pick(s, "Sign in with Google");
-    await until(s, "Paste your Google OAuth client file (hidden)");
+    await until(s, "Paste your client ID and secret (hidden)");
     await paste(s, '{"installed":{"client_id":"x"}}');
     await press(s, "RETURN");
     const ok = await until(s, "✓ Google: Gmail works. Google Calendar works.", 5000);

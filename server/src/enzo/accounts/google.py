@@ -136,8 +136,42 @@ class GoogleClient(BaseModel):
 type ClientSource = Literal["yours", "configured", "enzo"]
 
 
+_CLIENT_ID = re.compile(r"^[0-9A-Za-z._-]+\.apps\.googleusercontent\.com$")
+# New secrets start with GOCSPX-; older ones are a plain run of letters, digits, - and _.
+_CLIENT_SECRET = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+_ID_END = ".apps.googleusercontent.com"
+_NOTHING = "Paste the client file you downloaded, or the client ID and the client secret."
+_MISSING_ID = (
+    "That is only the client secret. Paste the client ID too: it ends in "
+    ".apps.googleusercontent.com and is on the same page in Google Cloud."
+)
+_MISSING_PAIR = (
+    "Add the client secret too. Google shows it once, when you make the client: if it is gone, "
+    "open the client in Google Cloud and choose Add secret."
+)
+_BAD_ID = "That client ID doesn't look right: copy it again, it ends in " + _ID_END + "."
+_BAD_PAIR = (
+    "That client secret doesn't look right: copy it again. It is one word of letters, numbers, "
+    "- and _, and new ones start with GOCSPX-."
+)
+
+
 def parse_client(text: str) -> GoogleClient:
-    """The client file Google's console downloads (``{"installed": {...}}``)."""
+    """The user's Desktop app client, as the file Google's console downloads
+    (``{"installed": {...}}``) or as the client ID and secret pasted on their own.
+
+    Errors say what is wrong in plain words and never repeat what was pasted: a secret pasted
+    in the wrong place must not come back in a message.
+    """
+    text = text.strip()
+    if not text:
+        raise ClientFileError(_NOTHING)
+    if text.startswith(("{", "[")):
+        return _client_file(text)
+    return _client_pair(text)
+
+
+def _client_file(text: str) -> GoogleClient:
     try:
         data = json.loads(text)
     except ValueError as exc:
@@ -146,7 +180,7 @@ def parse_client(text: str) -> GoogleClient:
     if isinstance(data, dict) and "web" in data:
         msg = (
             "That is a Web application client. Enzo needs a Desktop app client: create one in "
-            "Google Cloud (Credentials, Create OAuth client, Desktop app) and paste its file."
+            "Google Cloud (Clients, Create client, Desktop app) and paste its file."
         )
         raise ClientFileError(msg)
     installed = data.get("installed") if isinstance(data, dict) else None
@@ -161,6 +195,28 @@ def parse_client(text: str) -> GoogleClient:
     except ValidationError as exc:
         msg = "The client id in that file does not look like a Google OAuth client id."
         raise ClientFileError(msg) from exc
+
+
+def _client_pair(text: str) -> GoogleClient:
+    """The client ID and secret, pasted apart (by a space, a comma or a new line), either order."""
+    # A terminal paste drops spaces, so an ID pasted right before its secret runs into it.
+    text = text.replace(_ID_END, _ID_END + " ")
+    words = [w.strip("\"'") for w in re.split(r"[\s,;]+", text) if w.strip("\"'")]
+    ids = [w for w in words if w.endswith(_ID_END)]
+    others = [w for w in words if not w.endswith(_ID_END)]
+    if not ids:
+        alone = len(words) == 1 and _CLIENT_SECRET.fullmatch(words[0])
+        raise ClientFileError(_MISSING_ID if alone else _BAD_ID)
+    if len(ids) > 1 or len(others) > 1:
+        msg = "Paste one client ID and one client secret, nothing else."
+        raise ClientFileError(msg)
+    if not others:
+        raise ClientFileError(_MISSING_PAIR)
+    if not _CLIENT_ID.fullmatch(ids[0]):
+        raise ClientFileError(_BAD_ID)
+    if not _CLIENT_SECRET.fullmatch(others[0]):
+        raise ClientFileError(_BAD_PAIR)
+    return GoogleClient(client_id=ids[0], client_secret=SecretStr(others[0]))
 
 
 def challenge(verifier: str) -> str:

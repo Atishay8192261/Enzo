@@ -12,6 +12,7 @@ import {
 import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
+import { GoogleSetup } from "./GoogleSetup.tsx";
 
 interface Notice {
   text: string;
@@ -84,7 +85,7 @@ export function Accounts({
   /** Why the list of accounts could not be read: said, never an endless "Loading". */
   const [unread, setUnread] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  /** Google asked for the user's own OAuth client file: show where to paste it. */
+  /** Google asked for the user's own OAuth client: show the setup steps and where to paste it. */
   const [needsGoogleClient, setNeedsGoogleClient] = useState(false);
   const githubAbort = useRef<AbortController | null>(null);
 
@@ -142,7 +143,7 @@ export function Accounts({
       });
       if (result.needsClient) {
         setNeedsGoogleClient(true);
-        return withLink(result.text, "Setup steps");
+        return withLink(result.text, "Full setup guide");
       }
       setNeedsGoogleClient(false);
       return result.ok
@@ -346,12 +347,9 @@ export function Accounts({
                     Continue with Google
                   </button>
                   {needsGoogleClient && (
-                    <KeyForm
-                      provider={c.provider}
-                      label="Google OAuth client file"
-                      placeholder="Paste the client file (JSON)"
+                    <GoogleSetup
                       disabled={busy !== null}
-                      onSubmit={async (file) => continueWithGoogle(file)}
+                      onSubmit={async (found) => continueWithGoogle(found)}
                     />
                   )}
                 </>
