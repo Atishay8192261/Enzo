@@ -2978,3 +2978,24 @@ describe("first run polish", () => {
     expect(rule(".fr-row .brand-mark")).toContain("color: #1d1d1f");
   });
 });
+
+describe("first run frames", () => {
+  it("draws no app sky under the first run, which paints its own", async () => {
+    const setup = vi.fn(async () => ({ done: false, finished_at: null, mac: false }));
+    const finishSetup = vi.fn(async () => ({ done: true, finished_at: null, mac: false }));
+    render(<App client={fakeClient({ setup, finishSetup })} />);
+    await waitFor(() => expect(document.querySelector(".first-run")).not.toBeNull());
+    expect(document.querySelector(".sky")).toBeNull();
+  });
+
+  it("animates only what the GPU can blend: no repainting filters or blurs that move", () => {
+    const firstRun = readFileSync(`${process.cwd()}/src/firstrun.css`, "utf8");
+    const app = readFileSync(`${process.cwd()}/src/App.css`, "utf8");
+    const twinkle = firstRun.slice(firstRun.indexOf("@keyframes fr-twinkle"));
+    expect(twinkle.slice(0, twinkle.indexOf("}\n}"))).not.toContain("filter");
+    expect(firstRun).not.toContain("backdrop-filter");
+    expect(app).toContain(
+      '.sky-look[data-on="false"] .sky-clouds {\n  animation-play-state: paused;',
+    );
+  });
+});
