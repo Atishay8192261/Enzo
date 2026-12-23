@@ -78,8 +78,8 @@ jobs:
           ls -la ~/.config/systemd/user/ || true
           test ! -e ~/.config/systemd/user/enzo.service
           sleep 3
-          ! pgrep -af "enzo serve"
-          ! pgrep -af "pgserver.*postgres"
+          ! pgrep -af "[e]nzo serve"
+          ! pgrep -af "[p]gserver"
           ! curl -fsS http://127.0.0.1:8789/healthz
           ls ~/.local/share/enzo
       - if: always()
@@ -111,7 +111,7 @@ jobs:
             --tmpfs /run --tmpfs /run/lock --add-host=host.docker.internal:host-gateway -p 2222:22 enzo-target
           printf 'Host target\n  HostName 127.0.0.1\n  Port 2222\n  User me\n  IdentityFile ~/.ssh/enzo_test\n  StrictHostKeyChecking accept-new\n' >> ~/.ssh/config
           for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
-          ssh target 'uname -a; systemctl is-system-running; free -m | head -2'
+          ssh target 'uname -a; systemctl is-system-running; free -m | head -2; loginctl show-user me -p Linger'
       - name: Model stand-in, reachable from the server
         run: |
           PY="$(dirname "$(readlink -f "$(command -v enzo)")")/python"
@@ -124,6 +124,7 @@ jobs:
           set -x
           time enzo deploy target --package "$WHEEL" --yes
           enzo deploy status
+          ssh target 'loginctl show-user me -p Linger; ps -o rss=,args= -u me | sort -rn | head -4'
       - name: A turn on the server, through the tunnel
         run: |
           set -x
@@ -151,13 +152,18 @@ jobs:
         run: |
           set -x
           enzo deploy remove --yes || enzo deploy remove
+          ssh target 'rm -rf ~/.local/share/uv/tools/enzo-agent ~/.local/bin/enzo ~/.cache/enzo'  # a fresh install to cut into
           ( enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 & echo $! > half.pid )
-          sleep 12
+          for i in $(seq 1 120); do grep -q "Installing Enzo" half.log && break; sleep 0.5; done
+          sleep 2
           docker network disconnect bridge target
-          sleep 20
-          kill "$(cat half.pid)" || true
+          echo "connection cut $(date +%T) while: $(tail -n 1 half.log)"
+          for i in $(seq 1 60); do kill -0 "$(cat half.pid)" 2>/dev/null || break; sleep 1; done
+          kill -0 "$(cat half.pid)" 2>/dev/null && echo "deploy still waiting after 60 s: stopping it" && kill "$(cat half.pid)"
+          wait || true
           docker network connect bridge target
-          cat half.log
+          echo "--- what the cut deploy printed:"; cat half.log
+          ssh target 'ls ~/.local/bin/enzo 2>&1; XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active enzo || true' || true
           for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
           time enzo deploy target --package "$WHEEL" --yes
           enzo deploy status
@@ -166,8 +172,9 @@ jobs:
         run: |
           set -x
           enzo deploy remove --yes || enzo deploy remove
-          ssh target 'ls -la ~/.config/systemd/user/ || true; test ! -e ~/.config/systemd/user/enzo.service; ! pgrep -af "enzo serve"; ls ~/.local/share/enzo || true'
-          enzo deploy status || true
+          ssh target 'ls -la ~/.config/systemd/user/; ls ~/.local/share/enzo; ps -eo pid,user,args | grep -E "[e]nzo serve|[p]ostgres" || echo "no enzo or postgres process"'
+          ssh target 'test ! -e ~/.config/systemd/user/enzo.service && ! pgrep -f "[e]nzo serve" && ! pgrep -f "[p]gserver"'
+          ! enzo deploy status
       - if: always()
         name: Logs
         run: |
