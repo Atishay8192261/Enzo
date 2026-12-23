@@ -34,8 +34,15 @@ from pydantic.json_schema import SkipJsonSchema
 
 from enzo.boxes import keeper
 from enzo.boxes.kept import kept
-from enzo.boxes.manager import Boxes, Space, can_box, settle
-from enzo.boxes.reach import named_paths, reach_of, refusal
+from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
+from enzo.boxes.reach import (
+    MAC,
+    hidden_names,
+    named_paths,
+    never_opened,
+    reach_of,
+    refusal,
+)
 from enzo.context import conversation_var
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
@@ -73,7 +80,23 @@ INTERNET: Any = Field(
     default=False,
     description="True when the command needs the internet (a download, an install, git fetch).",
 )
-OUTSIDE_BOX: Any = Field(
+THIS_COMPUTER: Any = Field(
+    default=False,
+    description=(
+        "True when the command must reach a program on this computer: a local database, or a "
+        "server that it starts and calls."
+    ),
+)
+HIDDEN: Any = Field(
+    default=[],
+    max_length=5,
+    description=(
+        "Hidden files or folders outside the folder that the command must read, in full "
+        "(~/.claude/settings.json). They are closed otherwise, because programs keep keys there. "
+        "Read only."
+    ),
+)
+OUTSIDE_SANDBOX: Any = Field(
     default=False,
     description=(
         "Commands run in a sandbox: they reach the folder they run in, installed tools, and paths "
@@ -85,7 +108,7 @@ OUTSIDE_BOX: Any = Field(
 WHY_OUTSIDE: Any = Field(
     default=None,
     max_length=200,
-    description="With outside_box: what the sandbox kept from it, in a few words for the user.",
+    description="With outside_sandbox: what the sandbox kept from it, in a few words for the user.",
 )
 
 type Stamps = dict[str, tuple[int, int]]
@@ -111,7 +134,9 @@ class ShellParams(BaseModel):
         description="Stop the command after this many seconds.",
     )
     internet: bool = INTERNET
-    outside_box: bool = OUTSIDE_BOX
+    this_computer: bool = THIS_COMPUTER
+    hidden: list[str] = HIDDEN
+    outside_sandbox: bool = OUTSIDE_SANDBOX
     why_outside: str | None = WHY_OUTSIDE
     #: The files the command names, as they were when the user was asked (path: SHA-256),
     #: pinned before the call asks or runs, never from the brain (security review M1).
@@ -160,10 +185,11 @@ def shell_tools(
             return Prepared(params.model_copy(update={"files": {}, "opens": []}))
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         last_way_out(params)
-        opens = opened(params.command, folder)
+        refuse_hidden(params, folder, root, private)
+        opens = opened(params, folder)
         return Prepared(
             params.model_copy(update={"files": pins, "opens": opens}),
-            summary=card_words(_where(params.folder), params, folder, root),
+            summary=card_words(_where(params.folder), params, folder, root, private),
         )
 
     def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
@@ -172,9 +198,7 @@ def shell_tools(
             folder = workspace.resolve(params.folder, folder_ok=True)
         except FileToolError:
             return None
-        return command_rule(
-            params.command, folder, internet=params.internet, outside_box=params.outside_box
-        )
+        return command_rule(params, folder)
 
     @tool(
         name="run_command",
@@ -183,10 +207,12 @@ def shell_tools(
             "what it printed and its exit code. For tasks that need a program: converting "
             "files, counting, checking a project. Not for reading or writing files (use the "
             "file tools) or for the web (use the web tools). A file the command makes goes "
-            "with your reply only if the command names it (python chart.py chart.png)."
+            "with your reply only if the command names it (python chart.py chart.png). Temporary "
+            "files go in $TMPDIR."
         ),
         requires_approval=True,
         reports_made=True,
+        ended=how_it_ended,
         # The command's own limit is what stops it; this only backs it up.
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
@@ -205,14 +231,14 @@ def shell_tools(
             raise FileToolError(msg)
         if params.files is not None:
             await asyncio.to_thread(check_pins, params.files)
-        check_opens(params.opens, params.command, folder)
+        check_opens(params.opens, params, folder)
         top = workspace.resolve(".", folder_ok=True)
         before = await asyncio.to_thread(stamps, top)
         result = await run(
             params.command,
             folder,
             params.timeout_s,
-            Space(boxes, top, params.internet, params.outside_box, own_words=True),
+            space_for(params, boxes, top, own_words=True),
         )
         changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
@@ -317,31 +343,45 @@ def refuse_private(command: str, private: Sequence[Path]) -> None:
         raise FileToolError(msg)
 
 
-def command_rule(
-    command: str, folder: Path, *, internet: bool = False, outside_box: bool = False
-) -> SessionRule | AlwaysAsks:
-    """What approving ``command`` for the session covers: that exact text in that folder, never a
-    command that deletes, sends, pushes, merges or publishes, or that runs outside its box (it
-    asks every time, ADR 0049)."""
-    text = command.strip()
-    if outside_box:
+class Asked(Protocol):
+    """What the Enzo folder's command and a project's have in common."""
+
+    command: str
+    internet: bool
+    this_computer: bool
+    hidden: list[str]
+    outside_sandbox: bool
+    why_outside: str | None
+
+
+def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
+    """What approving a command for the session covers: that exact text in that folder, never a
+    command that deletes, sends, pushes, merges or publishes, that reads hidden files, or that runs
+    outside the sandbox (it asks every time, ADR 0049)."""
+    text = asked.command.strip()
+    if asked.outside_sandbox:
         return AlwaysAsks("runs outside the sandbox")
+    if asked.hidden:
+        return AlwaysAsks("reads hidden files")
     if why := risk(text):
         return AlwaysAsks(why)
     first = text.splitlines()[0][:120] if text else ""
     pins = "".join(f"\n{p}:{_digest(p)}" for p in _named_files(text, folder))
-    online = "\ninternet" if internet else ""
-    words = f"{first} in {shown(folder)}" + (", with internet access" if internet else "")
-    return SessionRule(key=f"command\n{folder}\n{text}{pins}{online}", words=words)
+    network = _network(asked)
+    return SessionRule(
+        key=f"command\n{folder}\n{text}{pins}" + (f"\n{network}" if network else ""),
+        words=f"{first} in {shown(folder)}{network}",
+    )
 
 
-def opened(command: str, folder: Path) -> list[str]:
-    """Where each path that ``command`` names leads now, and whether it can be boxed."""
-    return [str(p) for p in named_paths(command, folder)] + ([] if can_box() else ["no box"])
+def opened(asked: Asked, folder: Path) -> list[str]:
+    """Where each path that the command names leads now, and whether it can be boxed."""
+    paths = [*named_paths(asked.command, folder), *_hidden_paths(asked)]
+    return [str(p) for p in paths] + ([] if can_box() else ["no sandbox"])
 
 
-def check_opens(opens: list[str] | None, command: str, folder: Path) -> None:
-    if opens is not None and opens != opened(command, folder):
+def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
+    if opens is not None and opens != opened(asked, folder):
         msg = (
             "a path in the command leads somewhere else than when the user was asked, so the "
             "command was not run. Ask again if it should run."
@@ -349,33 +389,84 @@ def check_opens(opens: list[str] | None, command: str, folder: Path) -> None:
         raise FileToolError(msg)
 
 
-def card_words(where: str, asked: "Asked", folder: Path, top: Path) -> str:
+def space_for(asked: Asked, boxes: Boxes, top: Path, *, own_words: bool = False) -> Space:
+    return Space(
+        boxes,
+        top,
+        internet=asked.internet,
+        this_computer=asked.this_computer,
+        hidden=tuple(_hidden_paths(asked)),
+        outside_sandbox=asked.outside_sandbox,
+        own_words=own_words,
+    )
+
+
+def _hidden_paths(asked: Asked) -> list[Path]:
+    return [Path(h).expanduser().resolve() for h in asked.hidden]
+
+
+def refuse_hidden(asked: Asked, folder: Path, top: Path, private: Sequence[Path]) -> None:
+    """Refuses a command that names a hidden file it could not read, before the user is asked."""
+    if asked.outside_sandbox or not can_box():
+        return
+    said, never = _hidden_paths(asked), never_opened(private)
+    named = hidden_names(asked.command, folder, top=top)
+    if keys := [p for p in (*named, *said) if any(p.is_relative_to(n) for n in never)]:
+        _may_leave(asked.command)
+        msg = f"{shown(keys[0])} is where keys are. Only a command outside the sandbox can use it."
+        raise FileToolError(msg)
+    if closed := [p for p in named if not any(p.is_relative_to(h) for h in said)]:
+        msg = (
+            f"{shown(closed[0])} is hidden, so it is closed: programs keep settings and keys in "
+            "hidden files. If the task needs to read it, ask again with it in `hidden`."
+        )
+        raise FileToolError(msg)
+
+
+def how_it_ended(result: CommandResult) -> str | None:
+    """For the step's own line in the chat: a command the sandbox stopped must not look done."""
+    return "the sandbox stopped part of it" if result.refused else None
+
+
+def card_words(
+    where: str, asked: Asked, folder: Path, top: Path, private: Sequence[Path] = ()
+) -> str:
     """The approval card for one command: where it runs, what it may reach beyond that, and the
     exact text."""
-    if asked.outside_box:
+    if asked.outside_sandbox:
         why = f"\nWhy: {plain_words(asked.why_outside, 200)}" if asked.why_outside else ""
         return (
             f"Run this in {where}, outside the sandbox, so it can reach everything on your "
             f"computer: {asked.command}{why}"
         )
-    online = ", with internet access" if asked.internet else ""
+    network = _network(asked)
     if not can_box():
         return (
-            f"Run this in {where}{online} (no sandbox on this computer, so it can reach "
+            f"Run this in {where}{network} (no sandbox on this computer, so it can reach "
             f"everything on it): {asked.command}"
         )
-    named = reach_of(asked.command, folder, top=top).named
-    also = f"\nIt can also open: {', '.join(shown(p) for p in named)}" if named else ""
-    return f"Run this in {where}{online}: {asked.command}{also}"
+    lines = [f"Run this in {where}{network}: {asked.command}"]
+    reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
+    if reach.named:
+        lines.append(f"It can also open: {', '.join(shown(p) for p in reach.named)}")
+    if reach.hidden:
+        hidden = ", ".join(shown(p) for p in reach.hidden)
+        lines.append(
+            f"It can also read: {hidden}. That is hidden, because programs keep their settings "
+            "there, and sometimes passwords or keys."
+        )
+    if "internet" in network:
+        lines.append(f"With the internet, it could send out files from {where}.")
+    return "\n".join(lines)
 
 
-class Asked(Protocol):
-    """What the Enzo folder's command and a project's have in common."""
-
-    command: str
-    internet: bool
-    outside_box: bool
-    why_outside: str | None
+def _network(asked: Asked) -> str:
+    """What a command may connect to, as the system can really keep it."""
+    local = asked.this_computer or (asked.internet and not shuts_off_this_computer())
+    internet = asked.internet or (asked.this_computer and not MAC)
+    has = ["internet access"] if internet else []
+    has += ["access to programs on this computer"] if local else []
+    return f", with {' and '.join(has)}" if has else ""
 
 
 #: Commands that failed in the sandbox though neither a path nor the internet would help, per
@@ -384,12 +475,23 @@ MAX_FAILED = 1_000
 _failed: OrderedDict[tuple[str | None, str], None] = OrderedDict()
 
 
+def _may_leave(command: str) -> None:
+    _failed[(conversation_var.get(), command)] = None
+    if len(_failed) > MAX_FAILED:
+        _failed.popitem(last=False)
+
+
 def last_way_out(asked: Asked) -> None:
     """Refuses a command that asks to run outside the sandbox before it failed inside it."""
-    if asked.outside_box and can_box() and (conversation_var.get(), asked.command) not in _failed:
+    if (
+        asked.outside_sandbox
+        and can_box()
+        and (conversation_var.get(), asked.command) not in _failed
+    ):
         msg = (
-            "Run this in the sandbox first (outside_box: false), with the path it needs "
-            "in the command or internet: true. Ask to run it outside only if it still fails."
+            "Run this in the sandbox first (outside_sandbox: false), with the path it needs "
+            "in the command, internet: true or this_computer: true. Ask to run it outside only "
+            "if it still fails."
         )
         raise FileToolError(msg)
 
@@ -476,10 +578,15 @@ async def run(command: str, folder: Path, timeout_s: float, space: Space) -> Com
 
 
 async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
-    boxes, internet = space.boxes, space.internet
-    boxed = not space.outside_box and can_box()
-    reach = reach_of(command, folder, top=space.top, private=boxes.private) if boxed else None
-    job = await asyncio.to_thread(boxes.make, command, folder, _env(), reach, internet=internet)
+    boxes = space.boxes
+    network = {"internet": space.internet, "this_computer": space.this_computer}
+    boxed = not space.outside_sandbox and can_box()
+    reach = (
+        reach_of(command, folder, top=space.top, private=boxes.private, hidden=space.hidden)
+        if boxed
+        else None
+    )
+    job = await asyncio.to_thread(boxes.make, command, folder, _env(), reach, **network)
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
@@ -523,11 +630,9 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
-    kept_from = refusal(text, reach, internet=internet) if reach and code else None
+    kept_from = refusal(text, reach, **network) if reach and code else None
     if reach and code and not (kept_from and kept_from.narrower):
-        _failed[(conversation_var.get(), command)] = None
-        if len(_failed) > MAX_FAILED:
-            _failed.popitem(last=False)
+        _may_leave(command)
     truncated = len(text) > MAX_OUTPUT_CHARS
     if truncated:
         text = text[-MAX_OUTPUT_CHARS:]

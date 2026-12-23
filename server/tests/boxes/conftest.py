@@ -1,10 +1,14 @@
 """A home folder of the test's own, with keys in it, an Enzo folder, and Enzo's own folders."""
 
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from enzo.boxes.manager import Boxes
+from enzo.boxes.manager import Boxes, Space
+from enzo.tools import shell
+from enzo.tools.shell import CommandResult
 
 
 @pytest.fixture
@@ -28,3 +32,17 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def boxes(home: Path) -> Boxes:
     return Boxes(private=(home / ".config" / "enzo",))
+
+
+type Run = Callable[..., Coroutine[Any, Any, CommandResult]]
+
+
+@pytest.fixture
+def run(home: Path, boxes: Boxes) -> Run:
+    """Runs a command in the Enzo folder, as ``run_command`` does after the yes."""
+
+    async def go(command: str, **more: Any) -> CommandResult:
+        folder = home / "Enzo"
+        return await shell.run(command, folder, 20, Space(boxes, folder, own_words=True, **more))
+
+    return go

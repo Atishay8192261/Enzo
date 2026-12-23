@@ -45,6 +45,10 @@ _FS_EXECUTE, _FS_WRITE_FILE, _FS_READ_FILE, _FS_READ_DIR = 1, 2, 4, 8
 _FS_CHANGE = 0x1FF0  # remove and make: every kind of entry (bits 4 to 12)
 _FS_REFER, _FS_TRUNCATE, _FS_IOCTL_DEV, _FS_UNIX = 1 << 13, 1 << 14, 1 << 15, 1 << 16
 _SCOPE_ABSTRACT_UNIX, _SCOPE_SIGNAL = 1, 2
+_NET_CONNECT_TCP = 2
+#: The internet without this computer's own programs: Linux tells connections apart by port only
+#: (Landlock 4, Linux 6.7). The web, its names over TCP, and git.
+INTERNET_PORTS = (80, 443, 53, 9418)
 _ON_FILES = _FS_EXECUTE | _FS_WRITE_FILE | _FS_READ_FILE | _FS_TRUNCATE | _FS_IOCTL_DEV | _FS_UNIX
 _PR_SET_PDEATHSIG, _PR_SET_SECCOMP, _PR_SET_CHILD_SUBREAPER, _PR_SET_NO_NEW_PRIVS = 1, 22, 36, 38
 
@@ -67,9 +71,10 @@ def landlock_version() -> int:
         return 0
 
 
-def _landlock(version: int, read: list[str], write: list[str]) -> None:
+def _landlock(version: int, read: list[str], write: list[str], *, few_ports: bool) -> None:
     """Only ``read`` may be read and run, only ``write`` changed. Listing a folder stays allowed
-    everywhere: names can be seen, what is inside the files cannot."""
+    everywhere: names can be seen, what is inside the files cannot. ``few_ports``: connect only to
+    ``INTERNET_PORTS``."""
     handled = _FS_EXECUTE | _FS_WRITE_FILE | _FS_READ_FILE | _FS_CHANGE
     if version >= 2:
         handled |= _FS_REFER
@@ -78,7 +83,8 @@ def _landlock(version: int, read: list[str], write: list[str]) -> None:
     if version >= 9:
         handled |= _FS_UNIX
     scoped = _SCOPE_ABSTRACT_UNIX | _SCOPE_SIGNAL if version >= 6 else 0
-    attr = struct.pack("QQQ", handled, 0, scoped)
+    ports = INTERNET_PORTS if few_ports and version >= 4 else ()
+    attr = struct.pack("QQQ", handled, _NET_CONNECT_TCP if ports else 0, scoped)
     size = 24 if version >= 6 else 16 if version >= 4 else 8
     rules = _call(_CREATE_RULESET, ctypes.c_char_p(attr), size, 0)
     for paths, rights in (
@@ -99,44 +105,57 @@ def _landlock(version: int, read: list[str], write: list[str]) -> None:
                 _call(_ADD_RULE, rules, 1, ctypes.c_char_p(rule), 0)
             finally:
                 os.close(fd)
+    for port in ports:
+        _call(_ADD_RULE, rules, 2, ctypes.c_char_p(struct.pack("QQ", _NET_CONNECT_TCP, port)), 0)
     _call(_RESTRICT_SELF, rules, 0)
     os.close(rules)
 
 
-#: Per machine: its audit architecture and its number of ``socket``.
-MACHINES = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
+#: Per machine: its audit architecture and its numbers of ``socket``, ``sendto``, ``sendmsg`` and
+#: ``sendmmsg``.
+MACHINES = {
+    "x86_64": (0xC000003E, 41, 44, 46, 307),
+    "aarch64": (0xC00000B7, 198, 206, 211, 269),
+}
 
 
-def _seccomp(*, network: bool, unix: bool) -> None:
+def _seccomp(*, network: bool, few_ports: bool, unix: bool) -> None:
     """No sockets to other computers (or this one) without ``network``; without ``unix``, none to
-    programs outside the box either (the desktop bus or Docker would run things for it)."""
-    arch, sock = MACHINES[os.uname().machine]
-    deny, allow = 0x00050000 | 1, 0x7FFF0000  # EPERM
+    programs outside the box either (the desktop bus or Docker would run things for it).
+    ``few_ports``: also none of the ways to connect that Landlock's port rules do not see."""
+    arch, sock, sendto, sendmsg, sendmmsg = MACHINES[os.uname().machine]
     families = [] if network else [2, 10]  # AF_INET, AF_INET6
     if not unix:
         families.append(1)  # AF_UNIX (socketpair is another call, and stays)
     families += [17, 40]  # raw packets, virtual machine sockets: never
-    ld, jeq, jge, ret = 0x20, 0x15, 0x35, 0x06
-    n = len(families)
+    ld, jeq, jset, jge, ret = 0x20, 0x15, 0x45, 0x35, 0x06
+    deny = -1  # a jump to the last line, which refuses
+    number, of_arch, first, third, fourth = 0, 4, 16, 32, 40  # where the filter finds them
+
+    def when(call: int, body: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+        return [(jeq, 0, len(body) + 1, call), *body, (ret, 0, 0, allow)]
+
+    allow = 0x7FFF0000
+    checks = [(ld, 0, 0, first), *[(jeq, deny, 0, family) for family in families]]
+    if few_ports:  # multipath TCP and SCTP; and TCP that connects while it sends (MSG_FASTOPEN)
+        checks += [(ld, 0, 0, third), (jeq, deny, 0, 262), (jeq, deny, 0, 132)]
     code = [
-        (ld, 0, 0, 4),
-        (jeq, 1, 0, arch),
-        (ret, 0, 0, deny),  # a 32-bit program has other call numbers: refused whole
-        (ld, 0, 0, 0),
-        (jge, n + 4, 0, 0x40000000),  # x32: the same
-        (
-            jeq,
-            n + 3,
-            0,
-            425,
-        ),  # io_uring_setup, the same everywhere: it opens sockets without calling socket()
-        (jeq, 0, n + 1, sock),
-        (ld, 0, 0, 16),
-        *[(jeq, n - i, 0, family) for i, family in enumerate(families)],
-        (ret, 0, 0, allow),
-        (ret, 0, 0, deny),
+        (ld, 0, 0, of_arch),
+        (jeq, 0, deny, arch),  # a 32-bit program has other call numbers: refused whole
+        (ld, 0, 0, number),
+        (jge, deny, 0, 0x40000000),  # x32: the same
+        (jeq, deny, 0, 425),  # io_uring_setup, everywhere: opens sockets without socket()
+        *when(sock, checks),
     ]
-    raw = b"".join(struct.pack("HBBI", *step) for step in code)
+    if few_ports:
+        for call, flags in ((sendto, fourth), (sendmsg, third), (sendmmsg, fourth)):
+            code += when(call, [(ld, 0, 0, flags), (jset, deny, 0, 0x20000000)])
+    code += [(ret, 0, 0, allow), (ret, 0, 0, 0x00050000 | 1)]  # EPERM
+    last = len(code) - 1
+    raw = b"".join(
+        struct.pack("HBBI", op, *(last - at - 1 if j == deny else j for j in (yes, no)), value)
+        for at, (op, yes, no, value) in enumerate(code)
+    )
     buf = ctypes.create_string_buffer(raw, len(raw))
     prog = struct.pack("HxxxxxxP", len(code), ctypes.addressof(buf))
     if _libc.prctl(_PR_SET_SECCOMP, 2, ctypes.c_char_p(prog), 0, 0) != 0:
@@ -170,8 +189,10 @@ def _start(job: dict[str, Any]) -> int:
                 version = landlock_version()
                 if version == 0 or _libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
                     raise OSError(ctypes.get_errno(), "this system has no sandbox")
-                _landlock(version, box["read"], box["write"])
-                _seccomp(network=box["internet"], unix=version >= 9)
+                few = box["internet"] and not box["this_computer"]
+                network = box["internet"] or box["this_computer"]
+                _landlock(version, box["read"], box["write"], few_ports=few)
+                _seccomp(network=network, few_ports=few, unix=version >= 9)
         elif box is not None:
             argv = ["/usr/bin/sandbox-exec", "-p", box["profile"], *argv]
         os.chdir(job["folder"])

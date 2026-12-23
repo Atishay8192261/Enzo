@@ -10,7 +10,6 @@ import signal
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,7 @@ from enzo.agent.loop import AgentEvent, ApprovalNeeded, run_turn
 from enzo.boxes import keeper
 from enzo.boxes.kept import reading_waits, wrote
 from enzo.boxes.manager import Boxes, Space, can_box
-from enzo.boxes.reach import reach_of
+from enzo.boxes.reach import _nobody_shares_memory, reach_of
 from enzo.brain import Message, ToolCall
 from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
@@ -30,22 +29,11 @@ from enzo.brain.router import Router
 from enzo.context import conversation_var, turn_var
 from enzo.tools import ToolRegistry
 from enzo.tools import shell as sh
-from enzo.tools.shell import CommandResult
+from tests.boxes.conftest import Run
 
 pytestmark = pytest.mark.skipif(not can_box(), reason="this system cannot box a command")
 LINUX = sys.platform.startswith("linux")
 PY = shlex.quote(sys.executable)
-
-type Run = Callable[..., Coroutine[Any, Any, CommandResult]]
-
-
-@pytest.fixture
-def run(home: Path, boxes: Boxes) -> Run:
-    async def go(command: str, *, internet: bool = False, outside: bool = False) -> CommandResult:
-        folder = home / "Enzo"
-        return await sh.run(command, folder, 20, Space(boxes, folder, internet, outside, True))
-
-    return go
 
 
 def running(what: str) -> list[int]:
@@ -160,6 +148,8 @@ async def test_everyday_commands_work(run: Run, home: Path) -> None:
 
 
 async def test_python_and_its_processes_work(run: Run) -> None:
+    if LINUX and not _nobody_shares_memory():
+        pytest.skip("another program shares memory here, so the folder for that stays closed")
     code = (
         "from multiprocessing import Pool\n"
         "if __name__ == '__main__': print(sum(Pool(2).map(abs, [-1, -2])))"
@@ -185,11 +175,11 @@ async def test_a_path_the_command_names_is_open(run: Run, home: Path) -> None:
     assert (home / "Documents" / "diary.txt").read_text() == "DIARY\nmore\n"
 
 
-@pytest.mark.parametrize("later", [".zshrc", "Library/LaunchAgents/x.plist", ".local/bin/git"])
+@pytest.mark.parametrize("later", [".local/bin/git", "bin/tool", "go/bin/lint"])
 async def test_what_runs_later_is_never_changed_even_when_named(
     run: Run, home: Path, monkeypatch: pytest.MonkeyPatch, later: str
 ) -> None:
-    monkeypatch.setenv("PATH", f"{home}/.local/bin:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{home}/.local/bin:{home}/bin:{os.environ['PATH']}")
     file = home / later
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text("mine\n")
@@ -209,17 +199,17 @@ async def test_the_path_opens_only_its_own_folders(
     assert not {"BESIDE", "DIARY"} & set(out.output.split())
 
 
-async def test_with_the_internet_it_can_connect(run: Run) -> None:
+async def test_with_a_yes_it_reaches_a_program_on_this_computer(run: Run) -> None:
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.settimeout(5)
         port = server.getsockname()[1]
         dial = f"import socket; socket.create_connection(('127.0.0.1', {port}), 2)"
-        out = await run(f"{PY} -c {shlex.quote(dial)}", internet=True)
+        out = await run(f"{PY} -c {shlex.quote(dial)}", this_computer=True)
         assert (out.exit_code, out.output) == (0, "")
 
 
 async def test_outside_the_box_it_reaches_everything(run: Run) -> None:
-    assert (await run("cd; cat .ss*/id_test", outside=True)).output == "FAKE-KEY\n"
+    assert (await run("cd; cat .ss*/id_test", outside_sandbox=True)).output == "FAKE-KEY\n"
 
 
 async def test_a_refusal_says_what_and_the_way_on(run: Run, home: Path) -> None:
@@ -265,7 +255,7 @@ async def test_a_turn_is_gone_for_sure_after_its_keeper_was_killed(
     turn_var.set("t_cut")
     folder = home / "Enzo"
     reach = reach_of("x", folder, top=folder, private=boxes.private)
-    job = boxes.make(AWAY.format(n=7343) + "sleep 73434", folder, sh._env(), reach, internet=False)
+    job = boxes.make(AWAY.format(n=7343) + "sleep 73434", folder, sh._env(), reach)
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
@@ -413,7 +403,8 @@ async def test_the_card_lists_what_it_opens_and_a_changed_link_stops_it(home: Pa
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
     assert asked.request.summary == (
         "Run this in your Enzo folder, with internet access: cat ~/out/diary.txt\n"
-        "It can also open: ~/Documents/diary.txt"
+        "It can also open: ~/Documents/diary.txt\n"
+        "With the internet, it could send out files from your Enzo folder."
     )
     link.unlink()
     link.symlink_to(home / ".config")
@@ -429,15 +420,41 @@ async def _asks(home: Path, **arguments: object) -> tuple[ToolRegistry, list[Age
     return registry, [e async for e in run_turn(_router(brain), registry, [Message.user("go")])]
 
 
+async def test_a_hidden_file_has_its_own_card_and_a_key_has_none(home: Path) -> None:
+    (home / ".new-tool").mkdir()
+    (home / ".new-tool" / "settings.json").write_text("{}")
+    conversation_var.set("hidden")
+    read = {"command": "cat ~/.new-tool/settings.json"}
+    _, events = await _asks(home, **read)
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]
+    _, events = await _asks(home, **read, hidden=["~/.new-tool/settings.json"])
+    (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
+    assert asked.request.summary == (
+        "Run this in your Enzo folder: cat ~/.new-tool/settings.json\n"
+        "It can also read: ~/.new-tool/settings.json. That is hidden, because programs keep their "
+        "settings there, and sometimes passwords or keys."
+    )
+    assert asked.request.session is None  # asked every time
+
+    key = {"command": "cat ~/.ssh/id_test"}
+    _, events = await _asks(home, **key, hidden=["~/.ssh"])
+    assert not [e for e in events if isinstance(e, ApprovalNeeded)]
+    _, events = await _asks(home, **key, outside_sandbox=True)  # nothing narrower would help
+    assert [e for e in events if isinstance(e, ApprovalNeeded)]
+
+
 async def test_running_outside_the_sandbox_is_the_last_way_out(run: Run, home: Path) -> None:
     conversation_var.set("last-way-out")
-    outside = {"command": "cat $HOME/.s*/id_test", "outside_box": True}
+    outside = {"command": "cat $HOME/.s*/id_test", "outside_sandbox": True}
     _, events = await _asks(home, **outside)
     assert not [e for e in events if isinstance(e, ApprovalNeeded)]  # not tried inside yet
 
     # A path or the internet may be enough: asking for those comes first.
     await run("cd; cat Doc*/diary.txt; cat $PWD/Documents/diary.txt")
-    wide = {"command": "cd; cat Doc*/diary.txt; cat $PWD/Documents/diary.txt", "outside_box": True}
+    wide = {
+        "command": "cd; cat Doc*/diary.txt; cat $PWD/Documents/diary.txt",
+        "outside_sandbox": True,
+    }
     _, events = await _asks(home, **wide)
     assert not [e for e in events if isinstance(e, ApprovalNeeded)]
 
@@ -450,6 +467,20 @@ async def test_running_outside_the_sandbox_is_the_last_way_out(run: Run, home: P
         "computer: cat $HOME/.s*/id_test\nWhy: It needs your SSH key"
     )
     assert asked.request.session is None  # asked every time
+
+
+async def test_the_step_says_that_the_sandbox_stopped_it(home: Path) -> None:
+    conversation_var.set("step")
+    asks = ToolCall(
+        id="c", name="run_command", arguments_json='{"command": "cd; cat D*/diary.txt"}'
+    )
+    brain = ScriptedBrain([Message.assistant(tool_calls=(asks,)), Message.assistant("ok")])
+    registry = ToolRegistry(sh.shell_tools(home / "Enzo"))
+    messages = [Message.user("go")]
+    events = [e async for e in run_turn(_router(brain), registry, messages)]
+    (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
+    done = await registry.execute(asked.request.call)
+    assert done.label == "Running a command: cd; cat D*/diary.txt (the sandbox stopped part of it)"
 
 
 async def test_a_key_is_named_as_one_and_not_as_a_path_to_ask_for(run: Run) -> None:

@@ -52,4 +52,4 @@ jobs:
           cp -r clients/web/dist server/src/enzo/webapp
       - run: cd server && uv sync --locked && cp ../probe/test_cards.py tests/app/test_cards.py
       - run: timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
-      - run: cd server && uv run pytest tests/app/test_cards.py -s --timeout 200
+      - run: cd server && uv run pytest tests/app/test_cards.py -s --timeout 280

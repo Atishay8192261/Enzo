@@ -4,7 +4,8 @@ Each box has a folder of its own (``<state>/boxes/<id>``), written before its fi
 
 - ``box.json``: which turn it belongs to, and the mark its processes carry. Its keeper holds a
   lock on it for as long as the keeper lives;
-- ``tmp/``: the command's temporary folder and caches, gone with it.
+- ``tmp/``: the command's temporary folder and caches, gone with it;
+- ``gitconfig``: the user's git settings that run nothing, name nothing secret and lead nowhere.
 
 The keeper deletes the folder once nothing of the command is left. So no folder means gone, a locked
 one means its keeper is still stopping it, and one nobody holds has lost its keeper: then Enzo looks
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from enzo.boxes import keeper, mac
+from enzo.boxes.kept import harmless_git_settings
 from enzo.boxes.reach import Reach, openings
 from enzo.context import turn_var
 from enzo.paths import data_dir, private_dir, state_dir
@@ -42,6 +44,8 @@ _CACHES = {
     "UV_CACHE_DIR": "uv",
     "npm_config_cache": "npm",
 }
+#: Settings of the user's that may hold keys: closed, and the tools told not to look for them.
+_NO_SETTINGS = {"PIP_CONFIG_FILE": os.devnull, "npm_config_userconfig": os.devnull}
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +65,12 @@ class Space:
     #: The folder it may change: the Enzo folder, or a project.
     top: Path
     internet: bool = False
+    #: Programs on this computer (a local database, a server the command starts).
+    this_computer: bool = False
+    #: Hidden files the user said yes to: read, never changed.
+    hidden: tuple[Path, ...] = ()
     #: The user said yes to running it without a box.
-    outside_box: bool = False
+    outside_sandbox: bool = False
     #: ``top`` is the Enzo folder: the files Enzo reads back in it are not the command's to change.
     own_words: bool = False
 
@@ -72,6 +80,12 @@ def can_box() -> bool:
     if keeper.LINUX:
         return keeper.landlock_version() > 0 and os.uname().machine in keeper.MACHINES
     return mac.SANDBOX_EXEC.exists()
+
+
+def shuts_off_this_computer() -> bool:
+    """A command with the internet can be kept from programs on this computer: a Mac, or Linux
+    from 6.7."""
+    return not keeper.LINUX or keeper.landlock_version() >= 4
 
 
 class Boxes:
@@ -87,7 +101,8 @@ class Boxes:
         env: dict[str, str],
         reach: Reach | None,
         *,
-        internet: bool,
+        internet: bool = False,
+        this_computer: bool = False,
     ) -> dict[str, Any]:
         """A new box for ``command``: what its keeper is told. ``reach`` None: no box (the user
         said yes to that), but still a keeper and a folder of its own."""
@@ -97,12 +112,17 @@ class Boxes:
         mark = f"enzo.box.{name}"
         about = {"turn": turn_var.get(), "kind": "command", "mark": mark, "boot": _boot()}
         (own / "box.json").write_text(json.dumps(about), encoding="utf-8")
+        network = {"internet": internet, "this_computer": this_computer}
         box: dict[str, Any] | None = None
-        if reach is not None and keeper.LINUX:
-            read, write = openings(reach, tmp)
-            box = {"read": read, "write": write, "internet": internet}
-        elif reach is not None:
-            box = {"profile": mac.profile(reach, tmp, mark, internet=internet)}
+        if reach is not None:
+            settings = own / "gitconfig"
+            settings.write_text(harmless_git_settings(), encoding="utf-8")
+            env = env | _NO_SETTINGS | {"GIT_CONFIG_GLOBAL": str(settings)}
+            if keeper.LINUX:
+                read, write = openings(reach, own)
+                box = {"read": read, "write": write, **network}
+            else:
+                box = {"profile": mac.profile(reach, own, mark, **network)}
         env = env | {MARK: name, "TMPDIR": str(tmp)}
         env |= {setting: str(tmp / part) for setting, part in _CACHES.items()}
         return {

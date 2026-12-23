@@ -52,14 +52,25 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   command names.
 - **The card lists** each place opened beyond the folder ("It can also open: ~/Documents/a.pdf") and says "with internet access".
   The yes covers where those paths lead now: a link changed before the run stops it.
-- **Never opened, named or not:** Enzo's own folders; keys and sign-ins (`~/.ssh`, cloud sign-ins, keychains, browser
-  profiles, mail). Naming a folder above them opens the rest, not them.
-- **Never changed, named or not:** what runs later outside a box: shell start files, LaunchAgents and other autostart places,
-  folders on `PATH`, `~/.gitconfig`.
+- **Hidden files are closed, also when named** (a name that starts with a dot, and `~/Library` on a Mac), at any depth of a folder that
+  the command names: programs keep keys there, and what runs later by itself (shell start files, git hooks, LaunchAgents). No list of
+  known keys is ever complete (security review), so it is the other way round: a short list of tool folders is open for reading,
+  and any other hidden file only on **a card of its own** that says what hidden means. It asks every time, and opens for reading only.
+- **Never opened at all:** Enzo's own folders, and the best known places for keys (`~/.ssh`, cloud sign-ins, keychains, browser
+  profiles, mail). **Never changed:** the system, installed tools, folders on `PATH`.
+- **The home folder itself is never opened**, named or not, only its list of names. The same for every folder above it.
+- **git gets a cleaned copy of the user's settings** (name, email, how it merges): no helpers, aliases, rewritten addresses, hooks or
+  included files. pip and npm are told not to look for theirs.
 - **Undone when the command ends** (Linux cannot close one file inside an open folder, so both systems do it this way): changes to
   Memory.md, People.md and Goals.md, which Enzo reads back as the user's own words (nothing reads them while a command runs, and the changed copy is kept
-  beside them); git hooks; and git settings that make git run something. Names, remotes and branches stay.
-- **Network:** off, unless the command asks (`internet`) and the card says so.
+  beside them); git hooks, and git settings that make git run something, in every folder that git could take for a repository, at any depth, also in
+  one the command made. Names, remotes and branches stay, and so do hooks that a moved repository already had.
+- **Network:** off, unless the command asks and the card says so. Two different yeses: `internet`, and `this_computer` for programs on this
+  computer (a local database, a server it starts). macOS tells them apart by address. Linux can only by port, from 6.7: with
+  `internet` a command connects to web, name and git ports only, and `this_computer` gives both. Before 6.7 `internet` gives both. The card says
+  what is really open, and that a command with the internet could send out files from the folder.
+- **Shared memory:** Linux programs share memory in `/dev/shm`, which opens whole or not at all. It opens only while no other program of
+  this user has something there; Python's `multiprocessing` needs it. Enzo's own database keeps its shared memory in its own folder.
 - **Something was refused:** the result says what ("The sandbox kept the command from ~/Music/a.mp3") and the way on. Wider
   access is a new card that names it. When neither a path nor the internet helps (Docker, Homebrew, opening an app, a key), the
   command can ask to run **outside the sandbox**, on a card that says it can reach everything on the computer, and why. That is the last
@@ -139,8 +150,11 @@ person once ("a program it started may still run: go on?") and goes on with thei
 - **A new file outside the folder:** Linux can only open the folder it goes in, so `> ~/Desktop/a.csv` opens the Desktop, and
   the card says so. macOS opens just that file. Directly in the home folder Linux refuses.
 - **Linux before 6.12:** a command can signal the user's other programs, Enzo included.
-- **Local servers:** without the internet a command cannot use this computer's own ports, so a test suite that starts a server
-  needs `internet`, and with it the command can also reach other local ports. Enzo's own need a token or a password.
+- **Local servers:** with `this_computer` a command reaches every local port, not only its own. Enzo's own need a token or a password.
+- **Linux with `internet`:** a program on this computer that listens on a web port (80, 443) can be reached, and other ports of
+  other computers cannot (a remote database): that needs `this_computer`.
+- **A named folder with hidden files in it (Linux):** what is beside them opens one by one, so no new file can be made there.
+- **A company's own package index** set in pip's, npm's or cargo's settings is not used: that needs outside the sandbox.
 - **Files that run later in an editor** (`.vscode`, `.envrc`, a `Makefile`) inside a project can still be changed.
 - **No virtual machine:** a hole in the system's kernel is a hole in the box.
 - **`sandbox-exec`** is marked deprecated by Apple; Codex and Claude Code rely on it too.
@@ -153,7 +167,9 @@ person once ("a program it started may still run: go on?") and goes on with thei
 | `git push` over SSH, `gh`, `aws` | their keys are closed: outside its box, every time |
 | Docker, Homebrew, `open`, `osascript`, `sudo` | outside its box |
 | A script that reads `~/Documents` without naming it | refused, with the path; asked again with the path in the command |
-| `pytest` with a local database or server | with the internet |
+| `pytest` with a local database or server | asks with access to programs on this computer |
+| A file in `/tmp` | refused: `$TMPDIR`, or the folder it runs in |
+| Reads `~/.zshrc`, or `.env` in another project | asks on its own card for a hidden file |
 
 ## Rejected
 
@@ -174,11 +190,11 @@ person once ("a program it started may still run: go on?") and goes on with thei
 
 ## Verified
 
-- **Ways out that must fail, each with its test** (`tests/boxes/test_box.py`), on Linux and in CI on macOS: reading files and keys without naming them, by
+- **Ways out that must fail, each with its test** (`tests/boxes/test_box.py`, `test_ways_out.py`: 31 of its 32 failed on the first version), on Linux and in CI on macOS: reading files and keys without naming them, by
   a glob, a link, a parent folder or a comment; Enzo's own folders; writing elsewhere; start files, LaunchAgents and `PATH`; a local port; a
   socket file; killing Enzo or the keeper; Enzo's settings through `/proc`; changing Memory.md; git hooks and settings; a link changed after the yes.
 - **Everyday work that must not break:** files, `mktemp`, Python with `multiprocessing`, git, a named file outside the folder, the internet.
 - **Leftovers:** programs that left the group in three ways, one with a cleared environment; an endless fork loop; the keeper killed too.
-- **Cost, Linux:** 42 ms to start and stop a boxed command (45 ms with 5,000 files in the folder), 3 ms before. macOS 26 on an
+- **Cost, Linux:** 42 ms to start and stop a boxed command, 58 ms with everything around it (83 ms with 20,000 files in the folder); 3 ms before. macOS 26 on an
   M5: `sandbox-exec` alone takes 60 ms, against 24 ms for a plain `sh`.
 - **Not tested:** Linux before 6.12, Linux on ARM, and macOS before 26.

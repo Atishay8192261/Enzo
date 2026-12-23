@@ -55,7 +55,8 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | You see | What to do |
 | --- | --- |
 | `The sandbox kept the command from: <path>` | The command tried to use something its card did not list. Ask Enzo to run it again with that path in the command, if you want it to. |
-| `The sandbox kept the command off the internet.` | Ask Enzo to run it with internet access. The card then says "with internet access". |
+| `The sandbox kept the command off the network.` | Ask Enzo to run it with internet access, or with access to programs on this computer (a local database). The card then says so. |
+| A card that says `That is hidden` | The command wants to read a file that programs hide, because it holds settings and sometimes keys. Look at the path, and say yes only if you know what is in it. |
 | A card that says `outside the sandbox` | The command failed in the sandbox and can now reach everything on your computer. Docker, Homebrew and `git push` with your SSH key need that. Approve it only if you would type it yourself. |
 
 ## Model accounts

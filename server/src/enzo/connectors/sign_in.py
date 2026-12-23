@@ -18,6 +18,7 @@ import contextlib
 import logging
 import secrets
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -67,6 +68,8 @@ class SignInStorage:
     def __init__(self, held: str | None = None, save: Callable[[str], None] | None = None) -> None:
         self._held = _Held.model_validate_json(held) if held else _Held()
         self._save = save
+        #: Tokens replaced lately: a slow answer may still name one.
+        self._replaced: deque[str] = deque(maxlen=6)
 
     def dump(self) -> str:
         return self._held.model_dump_json(exclude_none=True)
@@ -83,7 +86,24 @@ class SignInStorage:
             return tokens.model_copy(update={"access_token": ""})
         return tokens
 
+    def secrets(self) -> list[str]:
+        """What must never be shown: the tokens now, the ones just replaced, and the client's
+        secret if the service gave one."""
+        now = self._held.tokens
+        client = self._held.client
+        return [
+            s
+            for s in (
+                *((now.access_token, now.refresh_token) if now else ()),
+                client.client_secret if client else None,
+                *self._replaced,
+            )
+            if s
+        ]
+
     async def set_tokens(self, tokens: OAuthToken) -> None:
+        if (old := self._held.tokens) is not None:
+            self._replaced += [t for t in (old.access_token, old.refresh_token) if t]
         self._held.tokens = tokens
         self._held.expires_at = time.time() + tokens.expires_in if tokens.expires_in else None
         self._changed()
@@ -129,6 +149,9 @@ class Provider(OAuthClientProvider):
     ) -> None:
         super().__init__(url, metadata, storage, redirect, callback)
         self._kept = storage
+
+    def secrets(self) -> list[str]:
+        return self._kept.secrets()
 
     def reload(self) -> None:
         """Read the vault again before the next request (a sign-in that ended may be back)."""
@@ -252,7 +275,7 @@ class Attempt:
         return await self.code
 
 
-type ConnectorFor = Callable[[httpx2.Auth], McpConnector]
+type ConnectorFor = Callable[[Provider], McpConnector]
 
 
 class SignIns:

@@ -165,7 +165,7 @@ async def test_a_command_ends_with_enzo_even_when_enzo_is_killed(root: Path) -> 
 async def test_a_command_that_kills_its_keeper_does_not_live_on(root: Path, command: str) -> None:
     started = time.monotonic()
     # Outside a box: in one, the system refuses the kill (Linux 6.12 and later, macOS).
-    out = await sh.run(command, root, 30, Space(Boxes(), root, outside_box=True))
+    out = await sh.run(command, root, 30, Space(Boxes(), root, outside_sandbox=True))
     assert time.monotonic() - started < 2
     assert out.exit_code == 137
     await asyncio.sleep(2.5)

@@ -35,6 +35,7 @@ from enzo.brain.errors import (
     RateLimitError,
 )
 from enzo.connectors.mcp import (
+    Bearer,
     CallFn,
     ClientFactory,
     ConnectorError,
@@ -209,17 +210,6 @@ def github_server(install_url: str | None = None) -> McpServer:
 type TokenProvider = Callable[[], str | Awaitable[str | None] | None]
 
 
-class _Bearer(httpx2.Auth):
-    """Adds a valid access token to every request (resolved/renewed per request)."""
-
-    def __init__(self, token: Callable[[], Awaitable[str]]) -> None:
-        self._token = token
-
-    async def async_auth_flow(self, request: httpx2.Request) -> Any:  # noqa: ANN401 - httpx flow
-        request.headers["Authorization"] = f"Bearer {await self._token()}"
-        yield request
-
-
 async def _resolve(token: TokenProvider) -> str | None:
     value = token()
     if inspect.isawaitable(value):
@@ -261,14 +251,17 @@ async def github_tools(
             msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
             raise ConnectorError(msg) from exc
 
+    auth = Bearer(require_token)
     factory = connect or (
         lambda: Client(
-            http_transport(MCP_URL, MCP_HEADERS, auth=_Bearer(require_token)),
+            http_transport(MCP_URL, MCP_HEADERS, auth=auth),
             client_info=info,
         )
     )
     return [
-        *await McpConnector(github_server(install_url), factory, ready=ready).tools(),
+        *await McpConnector(
+            github_server(install_url), factory, ready=ready, secrets=auth.sent
+        ).tools(),
         *rest_tools(token, http),
     ]
 

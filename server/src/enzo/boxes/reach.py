@@ -4,15 +4,18 @@
   command names. The rest of the home folder, other programs' temporary files and other drives are
   closed.
 - **Change:** the folder it works in, a temporary folder of its own, and what the command names.
-- **Never changed, even when named:** what runs later by itself, outside any box (shell start files,
-  autostart places, the folders on ``PATH``).
-- **Never opened at all:** Enzo's own folders, and where keys and sign-ins live. A command that
-  truly needs one runs outside its box, on a card that says so.
+- **Hidden files are closed by themselves, also when named** (a name that starts with a dot, and
+  ``~/Library`` on a Mac): programs keep keys there, and what runs later by itself. No list of
+  known keys is ever complete, so the rule is turned around: a short list of tool folders is
+  open for reading, and any other hidden file only when the user said yes to reading that one.
+- **Never opened at all:** Enzo's own folders, and the best known places for keys and sign-ins. A
+  command that truly needs one runs outside its box, on a card that says so.
 """
 
 import os
 import re
 import shlex
+import subprocess
 import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -20,91 +23,70 @@ from pathlib import Path
 
 MAC = sys.platform == "darwin"
 
-#: Where keys and sign-ins live, inside the home folder: closed whatever a command names.
+#: Where keys and sign-ins live, inside the home folder: closed even to a yes for a hidden file.
 KEYS = (
-    ".ssh",
     ".aws",
     ".azure",
+    ".bitcoin",
+    ".boto",
     ".cargo/credentials",
     ".cargo/credentials.toml",
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    ".config/BraveSoftware",
+    ".config/chromium",
     ".config/gcloud",
     ".config/gh",
+    ".config/git/credentials",
+    ".config/google-chrome",
+    ".config/hub",
+    ".config/microsoft-edge",
     ".config/op",
+    ".config/rclone",
+    ".config/sops",
     ".docker",
+    ".electrum",
+    ".ethereum",
     ".git-credentials",
     ".gnupg",
     ".gradle/gradle.properties",
-    ".m2/settings.xml",
-    ".local/share/uv/credentials",
+    ".cache/huggingface/token",
     ".kube",
+    ".local/share/keyrings",
+    ".local/share/uv/credentials",
+    ".m2/settings.xml",
+    ".mozilla",
     ".netrc",
     ".npmrc",
+    ".oci",
     ".okta",
+    ".ollama",
     ".password-store",
     ".pypirc",
+    ".s3cfg",
+    ".ssh",
     ".terraform.d",
     ".vault-token",
-    ".local/share/keyrings",
-    ".mozilla",
-    ".config/google-chrome",
-    ".config/chromium",
-    ".config/microsoft-edge",
-    ".config/BraveSoftware",
-    "Library/Keychains",
-    "Library/Cookies",
-    "Library/Messages",
-    "Library/Mail",
-    "Library/Safari",
-    "Library/Application Support/Google",
-    "Library/Application Support/Firefox",
-    "Library/Application Support/BraveSoftware",
-    "Library/Application Support/Microsoft Edge",
     "Library/Application Support/Arc",
-)
-#: What runs later, outside any box, inside the home folder: never changed, named or not.
-LATER = (
-    ".bash_login",
-    ".bash_logout",
-    ".bash_profile",
-    ".bashrc",
-    ".config/autostart",
-    ".config/environment.d",
-    ".config/fish",
-    ".config/git",
-    ".config/nvim",
-    ".config/systemd",
-    ".emacs",
-    ".emacs.d",
-    ".envrc",
-    ".gitconfig",
-    ".local/share/applications",
-    ".login",
-    ".pam_environment",
-    ".profile",
-    ".tmux.conf",
-    ".vim",
-    ".vimrc",
-    ".vscode",
-    ".xinitrc",
-    ".xprofile",
-    ".xsession",
-    ".zlogin",
-    ".zlogout",
-    ".zprofile",
-    ".zshenv",
-    ".zshrc",
-    "Library/LaunchAgents",
-    "Library/Application Support/Code",
-    "Library/Application Support/com.apple.backgroundtaskmanagementagent",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/Google",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Cookies",
+    "Library/Keychains",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/Safari",
 )
 #: Where language tools keep what they run, inside the home folder: read, never changed.
 TOOLS = (
     ".asdf",
     ".bun",
-    ".cargo",
+    ".cargo/bin",
+    ".cargo/registry",
+    ".config/git/attributes",
+    ".config/git/ignore",
     ".deno",
-    ".gitconfig",
-    ".config/git",
     ".local/bin",
     ".local/lib",
     ".local/pipx",
@@ -117,11 +99,14 @@ TOOLS = (
     ".rustup",
     ".sdkman",
     ".volta",
-    "go",
+    "Applications",
+    "Library/Python",
     "Library/pnpm",
+    "go",
 )
 #: Closed outside the home folder: other programs' temporary files, sockets and other drives.
 _ELSEWHERE = (
+    "/dev/shm",  # noqa: S108
     "/tmp",  # noqa: S108
     "/var/tmp",  # noqa: S108
     "/private/tmp",
@@ -132,65 +117,141 @@ _ELSEWHERE = (
     "/media",
     f"/run/user/{os.getuid()}",
 )
-#: What every program may write to (``/dev/shm``: how Python's multiprocessing makes its locks).
-DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/tty", "/dev/ptmx", "/dev/pts", "/dev/shm")  # noqa: S108
+#: The system and installed programs: what runs later comes from here, so it is never changed.
+_SYSTEM = (
+    "/Applications",
+    "/Library",
+    "/System",
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/lib64",
+    "/nix",
+    "/opt",
+    "/private/etc",
+    "/private/var",
+    "/sbin",
+    "/snap",
+    "/usr",
+    "/var",
+)
+#: What every program may write to.
+DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/tty", "/dev/ptmx", "/dev/pts")
+#: Where Linux programs share memory (Python's multiprocessing makes its locks there).
+SHARED_MEMORY = Path("/dev/shm")  # noqa: S108
+#: Hidden files that say nothing about anyone and run nothing.
+HARMLESS = (
+    ".DS_Store",
+    ".directory",
+    ".editorconfig",
+    ".gitattributes",
+    ".gitignore",
+    ".gitkeep",
+    ".localized",
+)
 #: A path in a command's text, wherever it stands (in quotes, after ``=`` or ``>``): from the
 #: root, the home folder, or up and out of the folder.
 _PATH = re.compile(r"(?<![\w.:/~-])(?:~|\$HOME\b|\$\{HOME\}|\.\.(?=/|$|\s)|/)[^\s'\"`;|&<>()]*")
+
+
+class NotOpenedError(Exception):
+    """A folder that cannot be opened as asked: the command is not run."""
 
 
 @dataclass(frozen=True, slots=True)
 class Reach:
     """Real paths only: the system compares where a path leads, not how it is written."""
 
-    #: Closed, except for what ``read`` and ``write`` name inside.
+    #: Closed, except for what the others name inside.
     closed: tuple[Path, ...]
-    read: tuple[Path, ...]
-    write: tuple[Path, ...]
-    #: Never opened, whatever ``read`` and ``write`` say.
-    never: tuple[Path, ...]
-    #: Never changed, whatever ``write`` says.
-    fixed: tuple[Path, ...]
-    #: What the command's text opened beyond its folder: for the card.
+    #: The Enzo folder or the project: open whole, its own hidden files too.
+    top: Path
+    #: Installed tools.
+    tools: tuple[Path, ...]
+    #: What the command names: to read and change, without the hidden files inside.
     named: tuple[Path, ...]
+    #: Hidden files the user said yes to: read, never changed.
+    hidden: tuple[Path, ...]
+    #: Never opened, whatever the others say.
+    never: tuple[Path, ...]
+    #: Never changed, whatever the others say.
+    fixed: tuple[Path, ...]
 
 
-def reach_of(command: str, folder: Path, *, top: Path, private: Iterable[Path] = ()) -> Reach:
+def is_hidden(path: Path) -> bool:
+    """A name on the way to ``path`` starts with a dot, or it is in ``~/Library``."""
+    home = Path.home().resolve()
+    parts = path.relative_to(home).parts if path.is_relative_to(home) else path.parts
+    library = path.is_relative_to(home) and parts[:1] == ("Library",)
+    return library or any(part.startswith(".") for part in parts)
+
+
+def reach_of(
+    command: str,
+    folder: Path,
+    *,
+    top: Path,
+    private: Iterable[Path] = (),
+    hidden: Iterable[Path] = (),
+) -> Reach:
     """What ``command`` may touch when it runs in ``folder``, inside ``top`` (the Enzo folder or a
-    project). ``private``: Enzo's own folders."""
+    project). ``private``: Enzo's own folders. ``hidden``: the hidden files the user said yes to."""
     home, top = Path.home().resolve(), top.resolve()
-    read = [home / t for t in TOOLS]
-    bins: list[Path] = []
+    tools, fixed = [home / t for t in TOOLS], [home / t for t in TOOLS]
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         if entry.startswith("/") and not home.is_relative_to(bin_ := Path(entry).resolve()):
-            bins.append(bin_)  # exactly that folder, not what lies beside it
-            if (bin_.parent / "pyvenv.cfg").is_file():  # a Python environment is one whole
-                read.append(bin_.parent)
-    never = [p.expanduser().resolve() for p in private] + [home / k for k in KEYS]
-    fixed = [*(home / f for f in LATER), *(b for b in bins if not b.is_relative_to(top))]
-    write, named = [top], []
+            # Exactly that folder, not what lies beside it; a Python environment is one whole.
+            whole = (bin_.parent / "pyvenv.cfg").is_file() or (bin_.parent / "conda-meta").is_dir()
+            tools.append(bin_.parent if whole else bin_)
+            if not bin_.is_relative_to(top):
+                fixed.append(tools[-1])
+    never = never_opened(private)
+    named = []
     for path in named_paths(command, folder):
-        if path.is_relative_to(top) or _under(path, never):
+        if path.is_relative_to(top) or home.is_relative_to(path) or is_hidden(path):
+            continue  # the home folder itself, or above it: its names can be seen, no more
+        closed = _under(path, map(Path, _ELSEWHERE))
+        if _under(path, [*never, SHARED_MEMORY]) or (
+            _under(path, map(Path, _SYSTEM)) and not closed
+        ):
             continue
         opened = path
-        if home.is_relative_to(path) or _under(path, fixed):  # home, or above it: only to look at
-            read.append(path)
-        elif path.exists() or MAC:
-            write.append(path)
-        elif (opened := path.parent).is_dir() and not home.is_relative_to(opened):
-            write.append(opened)  # a new file: Linux can only open the folder it goes in
-        else:
-            continue
-        if _under(opened, [home, *map(Path, _ELSEWHERE)]) or home.is_relative_to(opened):
-            named.append(opened)
+        if not path.exists() and not MAC:  # Linux can only open the folder a new file goes in
+            opened = path.parent
+            if not opened.is_dir() or home.is_relative_to(opened) or opened in _ROOTS:
+                continue
+        named.append(opened)
     return Reach(
         closed=(home, *map(Path, _ELSEWHERE)),
-        read=tuple(dict.fromkeys([*read, *bins])),
-        write=tuple(dict.fromkeys(write)),
+        top=top,
+        tools=tuple(dict.fromkeys(tools)),
+        named=tuple(dict.fromkeys(named)),
+        hidden=tuple(p for p in dict.fromkeys(hidden) if not _under(p, never)),
         never=tuple(never),
         fixed=tuple(dict.fromkeys(fixed)),
-        named=tuple(dict.fromkeys(named)),
     )
+
+
+#: Never opened whole for one new file in them.
+_ROOTS = {Path("/"), *map(Path, _ELSEWHERE)}
+
+
+def never_opened(private: Iterable[Path]) -> list[Path]:
+    home = Path.home().resolve()
+    return [p.expanduser().resolve() for p in private] + [home / k for k in KEYS]
+
+
+def hidden_names(command: str, folder: Path, *, top: Path) -> list[Path]:
+    """The hidden files outside ``top`` that ``command`` names and that no tool list opens."""
+    home, top = Path.home().resolve(), top.resolve()
+    tools = [home / t for t in TOOLS]
+    return [
+        path
+        for path in named_paths(command, folder)
+        if is_hidden(path) and path.exists() and not _under(path, [top, *tools])
+    ]
 
 
 def _under(path: Path, folders: Iterable[Path]) -> bool:
@@ -218,10 +279,10 @@ def named_paths(command: str, folder: Path) -> Iterator[Path]:
 
 def openings(reach: Reach, own: Path) -> tuple[list[str], list[str]]:
     """For Linux, which can only open, never close inside what it opened: the folders and files to
-    open for reading and for changing, going around everything closed. ``own``: the command's
-    temporary folder."""
+    open for reading and for changing, going around everything closed. ``own``: the command's own
+    folder, with ``tmp`` and the cleaned git settings in it."""
     never = {str(p) for p in reach.never}
-    outside = {str(p) for p in reach.closed} | never
+    fixed = {str(p) for p in reach.fixed}
 
     def around(path: Path, shut: set[str]) -> Iterator[str]:
         name = str(path)
@@ -238,14 +299,45 @@ def openings(reach: Reach, own: Path) -> tuple[list[str], list[str]]:
             if not entry.is_symlink():  # what a link leads to is opened, or not, where it is
                 yield from around(Path(entry.path), shut)
 
-    read = [*around(Path("/"), outside), str(own)]
-    write = [*DEVICES, str(own)]
-    for path in reach.read:
+    read = [*around(Path("/"), {str(p) for p in reach.closed} | never)]
+    read.append(str(own / "gitconfig"))
+    write = [*DEVICES, str(own / "tmp"), *around(reach.top, never | fixed)]
+    for path in (reach.top, *reach.tools, *reach.hidden):
         read += around(path, never)
-    for path in reach.write:
-        write += around(path, never | {str(p) for p in reach.fixed})
-        read += around(path, never)
-    return list(dict.fromkeys([*read, *DEVICES])), list(dict.fromkeys(write))
+    for path in reach.named:
+        opened = list(around(path, never | fixed | _hidden_in(path)))
+        read, write = read + opened, write + opened
+    if _nobody_shares_memory():
+        write.append(str(SHARED_MEMORY))
+    return list(dict.fromkeys([*read, *write])), list(dict.fromkeys(write))
+
+
+#: How long looking for hidden files in a folder that a command names may take.
+_LOOK_S = 10
+
+
+def _hidden_in(folder: Path) -> set[str]:
+    """The hidden files at any depth in ``folder`` (a repository's ``.git``, ``.env``)."""
+    if not folder.is_dir():
+        return set()
+    args = ["find", str(folder), "-mindepth", "1", "-name", ".*", "-prune", "-print0"]
+    try:
+        done = subprocess.run(args, capture_output=True, check=False, timeout=_LOOK_S)  # noqa: S603
+    except subprocess.TimeoutExpired:
+        msg = f"{folder} holds too much to look through for hidden files; name a folder inside it"
+        raise NotOpenedError(msg) from None
+    names = [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    return {name for name in names if os.path.basename(name) not in HARMLESS}
+
+
+def _nobody_shares_memory() -> bool:
+    """No other program has memory there that this user can open. A folder is opened whole, so
+    otherwise the command could read and change a running program's memory (a database's)."""
+    try:
+        names = os.listdir(SHARED_MEMORY)
+        return not any(os.access(SHARED_MEMORY / n, how) for n in names for how in (4, 2))
+    except OSError:
+        return False
 
 
 #: How programs say that the system refused them a file.
@@ -255,7 +347,9 @@ _OFFLINE = re.compile(
     r"|network is unreachable|failed to connect|couldn't connect|no matching distribution",
     re.IGNORECASE,
 )
-_IN_OUTPUT = re.compile(r"/[^\s'\"`:;,()\]]+")
+_THIS_COMPUTER = re.compile(r"localhost|127\.0\.0\.1|::1", re.IGNORECASE)
+_CONNECTING = re.compile(r"socket|connect", re.IGNORECASE)
+_IN_OUTPUT = re.compile(r"(?<![\w.~-])/[^\s'\"`:;,()\]]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,31 +359,61 @@ class Refusal:
     narrower: bool
 
 
-def refusal(output: str, reach: Reach, *, internet: bool) -> Refusal | None:
+def refusal(output: str, reach: Reach, *, internet: bool, this_computer: bool) -> Refusal | None:
     """What the sandbox seems to have kept from a command that failed, from what the command
     printed, and the way on. None when its output does not look like that."""
     lines = output.splitlines()[-200:]
     denied = [line for line in lines if _REFUSED.search(line)]
     paths = [Path(p) for line in denied for p in _IN_OUTPUT.findall(line)]
-    keys = [str(p) for p in paths if _under(p, reach.never)]
-    if keys:
+    outside = [p for p in paths if not _under(p, [reach.top])]
+    roots = _ROOTS | {Path.home().resolve()}
+    kept_from = [
+        (
+            [p for p in paths if _under(p, reach.never)],
+            "{}, where keys or Enzo's own files are. Only a command outside the sandbox can use "
+            "those.",
+            False,
+        ),
+        (
+            [p for p in paths if _under(p, [*reach.hidden, *reach.tools, *reach.fixed])],
+            "changing {}: it may only read there.",
+            False,
+        ),
+        (
+            [p for p in outside if is_hidden(p)],
+            "{}: hidden files, where programs keep settings and keys. If the task needs to read "
+            "one, ask again with it in `hidden`.",
+            True,
+        ),
+        (
+            [p for p in outside if p.parent in roots and not p.exists()],
+            "making {}. Use $TMPDIR for a temporary file, the folder the command runs in, or a "
+            "folder that it names.",
+            True,
+        ),
+        (
+            [p for p in outside if _under(p, reach.closed) and not _under(p, reach.named)],
+            "{}. If the task needs it, ask again with a command that names that path in full.",
+            True,
+        ),
+    ]
+    for found, words, narrower in kept_from:
+        if found:
+            return Refusal(
+                f"The sandbox kept the command from {words.format(_few(found))}", narrower
+            )
+    text = "\n".join(lines)
+    if not this_computer and denied and _THIS_COMPUTER.search(text):
         return Refusal(
-            f"The sandbox kept the command from {_few(keys)}, where keys or Enzo's own files are. "
-            "Only a command outside the sandbox can use those.",
-            narrower=False,
-        )
-    inside = [*reach.write, *reach.read]
-    closed = [str(p) for p in paths if _under(p, reach.closed) and not _under(p, inside)]
-    if closed:
-        return Refusal(
-            f"The sandbox kept the command from {_few(closed)}. If the task needs it, ask again "
-            "with a command that names that path in full.",
+            "The sandbox kept the command from programs on this computer. If the task needs one "
+            "(a local database, a server it starts), ask again with this_computer: true.",
             narrower=True,
         )
-    if not internet and any(_OFFLINE.search(line) for line in lines):
+    offline = _OFFLINE.search(text) or (denied and _CONNECTING.search(text))
+    if offline and not internet and not this_computer:
         return Refusal(
-            "The sandbox kept the command off the internet. If the task needs it, ask again with "
-            "internet: true.",
+            "The sandbox kept the command off the network. If the task needs it, ask again "
+            "with internet: true, or this_computer: true for a program on this computer.",
             narrower=True,
         )
     if denied:
@@ -301,5 +425,5 @@ def refusal(output: str, reach: Reach, *, internet: bool) -> Refusal | None:
     return None
 
 
-def _few(paths: list[str]) -> str:
-    return ", ".join(list(dict.fromkeys(paths))[:3])
+def _few(paths: list[Path]) -> str:
+    return ", ".join(list(dict.fromkeys(map(str, paths)))[:3])

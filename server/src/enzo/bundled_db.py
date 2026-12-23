@@ -114,8 +114,20 @@ def start(data: Path, *, http: httpx2.Client | None = None) -> str:
     exists = server.psql("SELECT 1 FROM pg_database WHERE datname = 'enzo';")
     if "(1 row)" not in exists:
         server.psql("CREATE DATABASE enzo;")
+    _keep_memory_private(server)
     url: str = server.get_uri(database=DATABASE, driver="asyncpg")
     return url
+
+
+def _keep_memory_private(server: "PostgresServer") -> None:
+    """Postgres shares memory between its processes through ``/dev/shm`` (or macOS's own list),
+    which every program of this user can open, a command in its sandbox too. In its own folder
+    instead, from its next start; on a new database that is now."""
+    server.psql("ALTER SYSTEM SET dynamic_shared_memory_type = 'mmap';")
+    if server.global_process_id_list._get() == [os.getpid()]:
+        with server._lock:
+            server._stop()
+            server.ensure_postgres_running()
 
 
 def runtime_dir() -> Path:
