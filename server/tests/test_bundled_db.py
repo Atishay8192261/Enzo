@@ -6,6 +6,7 @@ import itertools
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -176,7 +177,7 @@ def test_a_database_that_cannot_start_is_tried_less_often_and_the_apps_say_so(
                 words.add(watch.problem)
                 time.sleep(0.005)
             waits = [b - a for a, b in itertools.pairwise(server.tries)]
-            assert all(later > sooner * 1.5 for sooner, later in itertools.pairwise(waits)), waits
+            assert all(w >= 0.02 * 2 ** (n + 1) for n, w in enumerate(waits)), waits
             assert any("starting again" in (w or "") for w in words)
             assert "can't start" in (watch.problem or "")
             server.fixed = True
@@ -205,11 +206,15 @@ print(len(list(PostgresServer.runtime_path.glob("*/.s.PGSQL.5432"))))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root's database folder is short (pgdata)")
-def test_a_socket_moved_out_of_a_long_data_folder_stays_private(tmp_path: Path) -> None:
+def test_a_socket_moved_out_of_a_long_data_folder_stays_private(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
     pgdata = tmp_path / ("d" * 60) / ("e" * 60) / "postgres"
     pgdata.parent.mkdir(parents=True)
-    temp = tmp_path / "t"
-    temp.mkdir(mode=0o777)
+    # Short, whatever pytest's folder is: a socket's path has room for about 100 letters.
+    temp = Path(tempfile.mkdtemp(dir="/tmp"))
+    request.addfinalizer(lambda: shutil.rmtree(temp, ignore_errors=True))
+    temp.chmod(0o777)
     env = {**os.environ, "TMPDIR": str(temp)}
     env.pop("XDG_RUNTIME_DIR", None)
     done = subprocess.run(  # noqa: S603 - this test's own script
