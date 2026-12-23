@@ -38,12 +38,13 @@ gives Enzo write access to every repository the user can reach.
 - Anyone can use the public client ID to show GitHub's page with Enzo's name. They still need the user to type the
   code and approve, so Enzo's own screens show the code only after the user asked to sign in.
 - Signing out forgets the tokens here. Ending the access at GitHub is the user's step, in GitHub's settings, as before.
-  A GitHub App is listed there under Authorized GitHub Apps, by its own name, so the message says both.
+  That page opens on another tab, so the message names Authorized GitHub Apps, Revoke and the app's name, and says that
+  taking away its repositories is separate (Installed GitHub Apps).
 - Enzo cannot see why an install failed at GitHub, only that no repository was given. So the sign-in and Check say what
   is left, and name the token as the way on when GitHub refuses. If GitHub refuses the app itself, Enzo says to update
   or use a token, and never blames a client ID the user did not set.
-- GitHub's settings page asks for a private key before the app can be installed. Its documents do not say so. A key
-  can act as the app at every account that installed it, and Enzo needs none, so if GitHub insists, one is made and
-  its file deleted at once: nobody holds it.
+- **No private key is made.** Enzo needs none, and one can act as the app at every account that installed it. GitHub does
+  not let an app's only key be deleted, so making one can't be undone. GitHub's settings page asks for a key before the
+  app can be installed, but its documents do not say so: an install from a second account decides, once 0.4.2 is out.
 - **Not tested yet:** the real app, and its token against GitHub's hosted MCP server. GitHub's documents say the server
   accepts sign-ins from GitHub Apps, and name only the browser flow, not the device flow.
