@@ -162,7 +162,7 @@ jobs:
             echo "CUT after '$1' at $(date +%T.%N | cut -c1-12)"
             for i in $(seq 1 90); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
             if kill -0 "$pid" 2>/dev/null; then echo "deploy still waiting after 90 s: stopping it"; kill "$pid"; fi
-            wait "$pid"; echo "the cut deploy exited $?"
+            rc=0; wait "$pid" || rc=$?; echo "the cut deploy exited $rc"
             echo "--- it printed:"; cat half.log
             docker network connect bridge target
             for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
