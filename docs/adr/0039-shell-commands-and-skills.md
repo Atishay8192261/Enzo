@@ -39,9 +39,9 @@ them apart is a losing game.
    **Update (2026-12-23):** each command runs under a small keeper process (`enzo.boxes.keeper`, standard library only)
    that holds a pipe from Enzo. When the pipe closes, the keeper stops everything the command started. So a command also ends
    when Enzo is killed outright (`kill -9`, out of memory); before, it kept running with nobody to stop it. On Linux the
-   keeper adopts orphans, so a program that left the group is stopped whatever it did to its environment (this replaces the
-   `ENZO_RUN` mark), and a full memory takes the command before Enzo or its database. On macOS a program that starts its own
-   session is still not found. The keeper adds about 30 ms to a command (3 ms before). A command ended by a signal now
+   keeper adopts orphans, so a program that left the group is stopped whatever it did to its environment, and a full memory takes the command before Enzo or its database. On macOS a program that starts its own
+   session is still not found. A command can kill its keeper (it runs as the same user): then Enzo
+   stops the command's group itself, and on Linux what carries the `ENZO_RUN` mark. The keeper adds about 30 ms to a command (3 ms before). A command ended by a signal now
    reports 128 + the signal's number, as a shell does.
 6. **Output:** stdout and stderr together, as in a terminal, the last 200,000 characters kept
    (`truncated` says so), the exit code (null when it timed out), and how long it took. It is

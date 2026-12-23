@@ -138,6 +138,28 @@ async def test_a_command_ends_with_enzo_even_when_enzo_is_killed(root: Path) -> 
     assert not (root / "late").exists()
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "kill -9 $PPID; sleep 2; touch late",
+        "(sleep 2; touch late) & kill -9 $PPID; sleep 5",
+        pytest.param(
+            "setsid sh -c 'sleep 2; touch late' & sleep 0.3; kill -9 $PPID; sleep 5",
+            marks=pytest.mark.skipif(
+                not sys.platform.startswith("linux"), reason="found by its mark on Linux"
+            ),
+        ),
+    ],
+)
+async def test_a_command_that_kills_its_keeper_does_not_live_on(root: Path, command: str) -> None:
+    started = time.monotonic()
+    out = await sh.run(command, root, 30)
+    assert time.monotonic() - started < 2
+    assert out.exit_code == 137
+    await asyncio.sleep(2.5)
+    assert not (root / "late").exists()
+
+
 async def test_a_command_ended_by_a_signal_says_so_like_a_shell(root: Path) -> None:
     out = await sh.run("kill -TERM $$", root, 30)
     assert (out.exit_code, out.timed_out) == (143, False)
