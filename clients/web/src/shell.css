@@ -815,7 +815,12 @@ button.row .icon:last-child {
     right: 16px;
   }
   .shell.is-wide .conversation {
-    padding-top: 124px;
+    padding-top: 140px;
+  }
+  /* The chat fades out above the ••• too, so a card never shows under its corner. */
+  .shell.is-wide .thread {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 112px, #000 140px);
+    mask-image: linear-gradient(to bottom, transparent 112px, #000 140px);
   }
 }
 .shell.is-wide > .page {
@@ -826,19 +831,29 @@ button.row .icon:last-child {
   scrollbar-width: none;
 }
 
-/* Narrow: the page scrolls under the floating controls. A soft band of blurred sky behind them keeps
-   bubbles from running into the capsule, fading out so no hard edge shows (design section 5). */
-.shell:not(.is-wide)::before {
-  content: "";
-  position: fixed;
+/* Narrow: the page scrolls under the floating controls. A strip of the same sky (Sky.tsx, `band`)
+   lies over the top of the page, solid behind the controls and fading out below them, so what
+   scrolls up fades into the sky with no edge and no blurred smudge (design section 5). On Home it
+   is clear by the first card (76px); in a chat it also covers the ••• (68 to 112px), so a card
+   never shows under its corner, and the chat starts below it. */
+.sky.band {
   inset: 0 0 auto;
-  height: 120px;
+  height: 76px;
   z-index: 14;
-  pointer-events: none;
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 60px, transparent 76px);
+  mask-image: linear-gradient(to bottom, #000 60px, transparent 76px);
+}
+.sky.band .sky-look {
+  inset: 0 0 auto;
+  height: 100dvh;
+}
+.shell:not(.is-wide):has(.chat-more) .sky.band {
+  height: 140px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 116px, transparent 140px);
+  mask-image: linear-gradient(to bottom, #000 116px, transparent 140px);
+}
+.shell:not(.is-wide) .conversation {
+  padding-top: 140px;
 }
 .settings-search:focus-within {
   border-color: var(--ink-2);

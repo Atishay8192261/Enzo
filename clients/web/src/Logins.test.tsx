@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { LoginsClient } from "@enzo/chat";
 import type { LoginMethod, LoginVault } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -173,5 +174,19 @@ describe("the Logins panel (ADR 0093)", () => {
       (screen.getByLabelText("Password", { selector: "input[type=password]" }) as HTMLInputElement)
         .value,
     ).toBe("");
+  });
+
+  it("gives the passphrase box the whole row under its label, so a phone can show what is typed", async () => {
+    render(<Logins client={fake({ set_up: false, unlocked: false, logins: [] })} />);
+    const box = await screen.findByLabelText(/Choose a vault passphrase/);
+    expect(box.closest("form")?.classList.contains("vault-form")).toBe(true);
+    const css = readFileSync(`${process.cwd()}/src/App.css`, "utf8");
+    const rule = (selector: string) => {
+      const at = css.indexOf(`${selector} {`);
+      return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
+    };
+    expect(rule(".logins .vault-form label")).toContain("display: grid");
+    expect(rule(".logins .vault-form label")).toContain("flex: 1 1 100%");
+    expect(rule(".logins .vault-form input")).toContain("width: 100%");
   });
 });

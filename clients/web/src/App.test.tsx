@@ -3024,3 +3024,76 @@ describe("first run frames", () => {
     );
   });
 });
+
+describe("the top of the screen as the page scrolls under it", () => {
+  const shell = () => readFileSync(`${process.cwd()}/src/shell.css`, "utf8");
+  const rule = (css: string, selector: string) => {
+    const at = css.indexOf(`${selector} {`);
+    if (at < 0) return "";
+    return css.slice(at, css.indexOf("}", at));
+  };
+  const px = (text: string, pattern: RegExp) => Number(pattern.exec(text)?.[1] ?? Number.NaN);
+
+  it("lays a strip of the same sky over the top of a phone, so nothing shows through as a smudge", async () => {
+    render(<App client={fakeClient()} />);
+    await waitFor(() => expect(document.querySelector(".sky.band")).not.toBeNull());
+    const band = document.querySelector(".sky.band");
+    const sky = document.querySelector(".sky:not(.band)");
+    if (!band || !sky) throw new Error("no sky");
+    // The same look, cross-fading the same way.
+    const on = (el: Element) => el.querySelector('.sky-look[data-on="true"]')?.className;
+    expect(on(band)).toBe(on(sky));
+    // Its clouds keep time with the ones behind: both start from the page's clock.
+    const delay = (el: Element) =>
+      Number.parseFloat((el.querySelector(".sky-clouds") as HTMLElement).style.animationDelay);
+    expect(Math.abs(delay(band) - delay(sky))).toBeLessThan(1);
+    // No blur band: a blur of a bright card is the smudge.
+    expect(rule(shell(), ".shell:not(.is-wide)::before")).toBe("");
+  });
+
+  it("draws no strip on a wide screen, where the chat column fades itself", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((media: string) => ({
+        matches: media === "(min-width: 1024px)",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    render(<App client={fakeClient()} />);
+    await waitFor(() => expect(document.querySelector(".sky")).not.toBeNull());
+    expect(document.querySelector(".sky.band")).toBeNull();
+  });
+
+  it("keeps a chat card out from under ••• on a phone and a tablet", () => {
+    const css = shell();
+    // ••• sits 68px down and is 44px tall on a phone and a tablet.
+    const more = rule(css, ".chat-more");
+    expect(px(more, /top: (\d+)px/)).toBe(68);
+    const bottom = 68 + 44;
+    // Phone: the strip is solid down past •••, and the chat starts below the strip.
+    const chat = rule(css, ".shell:not(.is-wide):has(.chat-more) .sky.band");
+    const solid = px(chat, /#000 (\d+)px/);
+    const clear = px(chat, /transparent (\d+)px/);
+    expect(solid).toBeGreaterThanOrEqual(bottom);
+    expect(px(rule(css, ".shell:not(.is-wide) .conversation"), /padding-top: (\d+)px/)).toBe(clear);
+    // Tablet: the chat column itself is see-through down past •••.
+    const tablet = css.slice(css.indexOf("@media (max-width: 1023px)"));
+    const thread = rule(tablet, "  .shell.is-wide .thread");
+    expect(px(thread, /transparent (\d+)px/)).toBeGreaterThanOrEqual(bottom);
+    expect(px(rule(tablet, "  .shell.is-wide .conversation"), /padding-top: (\d+)px/)).toBe(
+      px(thread, /#000 (\d+)px/),
+    );
+  });
+
+  it("leaves Home's first card clear on a phone", () => {
+    const band = rule(shell(), ".sky.band");
+    const page = rule(shell(), ".page");
+    expect(px(band, /transparent (\d+)px/)).toBeLessThanOrEqual(px(page, /padding: (\d+)px/));
+    // Solid behind Search, the capsule and Settings (16px down, 44px tall).
+    expect(px(band, /#000 (\d+)px/)).toBeGreaterThanOrEqual(60);
+  });
+});
