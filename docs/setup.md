@@ -5,7 +5,7 @@ check. Stuck at any step? See [Troubleshooting](troubleshooting.md).
 
 **You need:**
 
-- macOS or Linux, on an x64 or arm64 processor. On Windows, use WSL and run everything inside it.
+- A Mac with Apple silicon (M1 or later), or Linux on an x64 or arm64 processor. Intel Macs aren't supported. On Windows, use WSL and run everything inside it.
 - A model account: a ChatGPT plan, or an API key from Anthropic (Claude), OpenAI, xAI (Grok) or
   Moonshot (Kimi). Enzo ships no model and has no demo mode. Your plan or your key pays.
 

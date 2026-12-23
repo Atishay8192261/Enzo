@@ -70,15 +70,41 @@ def test_an_apple_silicon_mac_gets_a_native_arm64_python(tmp_path: Path, arch: s
     ]
 
 
-@pytest.mark.parametrize(
-    ("os_name", "arch", "arm64"),
-    [("Darwin", "x86_64", ""), ("Darwin", "x86_64", "0"), ("Linux", "x86_64", "")],
-)
-def test_other_computers_get_any_python_3_13(
-    tmp_path: Path, os_name: str, arch: str, arm64: str
-) -> None:
-    asked = install(tmp_path, os_name=os_name, arch=arch, arm64=arm64)
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_linux_gets_any_python_3_13(tmp_path: Path, arch: str) -> None:
+    asked = install(tmp_path, os_name="Linux", arch=arch)
     assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
+
+
+@pytest.mark.parametrize("arm64", ["", "0"])
+def test_an_intel_mac_is_refused_up_front(tmp_path: Path, arm64: str) -> None:
+    """Intel Macs aren't supported: say so before anything is downloaded or installed."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in {
+        "uv": FAKE_UV,
+        "uname": FAKE_UNAME,
+        "sysctl": FAKE_SYSCTL,
+        "id": FAKE_ID,
+    }.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    log = tmp_path / "uv.log"
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "FAKE_LOG": str(log),
+        "FAKE_OS": "Darwin",
+        "FAKE_ARCH": "x86_64",
+        "FAKE_ARM64": arm64,
+    }
+    done = subprocess.run(  # noqa: S603 - our own script, fixed arguments
+        [SH, str(SCRIPT)], env=env, capture_output=True, text=True, check=False, timeout=30
+    )
+    assert done.returncode == 1
+    assert "Intel processor aren't supported" in done.stderr
+    assert "Apple silicon (M1 or later)" in done.stderr
+    assert not log.exists()
 
 
 # curl that saves a canned file for `-o PATH URL` and logs the URL.

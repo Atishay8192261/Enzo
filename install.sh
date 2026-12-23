@@ -53,6 +53,11 @@ check_platform() {
     x86_64 | amd64 | arm64 | aarch64) ;;
     *) fail "$arch processors aren't supported yet (x64 and arm64 are)." ;;
   esac
+  # A Mac with an Intel processor: Enzo needs Apple silicon (M1 or later). A shell under Rosetta
+  # also says x86_64, so the hardware decides: only Apple silicon knows hw.optional.arm64.
+  if [ "$os" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
+    fail "Macs with an Intel processor aren't supported. Enzo needs a Mac with Apple silicon (M1 or later)."
+  fi
 }
 
 # Enzo installs for whoever runs this. Under sudo that is root, not you: the files would belong to
