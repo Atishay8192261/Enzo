@@ -415,7 +415,8 @@ export function App({
 
   const [cards, setCards] = useState<Card[]>([]);
   const nextCard = useRef(0);
-  // `google`: the prompt takes the user's Google OAuth client file, then signs in with that access.
+  // `google`: the prompt takes the user's Google client ID and secret (the client file works too),
+  // then signs in with that access.
   const [login, setLogin] = useState<{
     provider: string;
     card: CardHandle;
@@ -1724,7 +1725,7 @@ export function App({
   ) : login ? (
     <KeyPrompt
       provider={login.provider}
-      {...(login.google ? { what: "Google OAuth client file" } : {})}
+      {...(login.google ? { what: "client ID + secret" } : {})}
       {...(login.provider === "github" && !login.connector ? { what: "GitHub token" } : {})}
       {...(login.connector ? { what: `key for ${login.connector.name}` } : {})}
       {...(login.secret ? { what: login.what, exact: true } : {})}
