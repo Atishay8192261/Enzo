@@ -143,3 +143,15 @@ def test_a_step_shows_its_letters_whole(open_enzo: Open, chats: dict[str, str]) 
     _open_chat(page, "create_file")
     step = page.locator(".pill-step .line").filter(has_text="packing.md")
     assert step.evaluate("e => e.scrollHeight <= e.clientHeight")
+
+
+def test_the_button_that_ends_arranging_can_be_read(open_enzo: Open, chats: dict[str, str]) -> None:
+    """The mouse is still on it after Arrange: the hover's look hid the word Done."""
+    page = open_enzo(DESKTOP)
+    page.get_by_role("button", name="Home full window").click()
+    page.get_by_role("button", name="Arrange").click()
+    done = page.get_by_role("button", name="Done", exact=True)
+    text, ground = done.evaluate(
+        "e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]"
+    )
+    assert (text, ground) == ("rgb(29, 29, 31)", "rgb(245, 245, 247)")
