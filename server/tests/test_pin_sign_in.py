@@ -34,6 +34,8 @@ class Google:
         #: The reply to the right secret, and to any other.
         self.right: tuple[int, str] = RIGHT
         self.wrong: tuple[int, str] = WRONG
+        #: Close halfway through the reply's body, or before its first line.
+        self.cut: str | None = None
         google = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -42,9 +44,13 @@ class Google:
                 form = {k: v[0] for k, v in parse_qs(raw).items()}
                 google.asked.append(form)
                 status, body = google.right if form["client_secret"] == SECRET else google.wrong
+                if google.cut == "first line":
+                    self.wfile.write(b"not http\r\n")
+                    return
                 self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body.encode())
+                self.wfile.write(body[: len(body) // 2 if google.cut else None].encode())
 
             def log_message(self, format: str, *args: Any) -> None:
                 pass
@@ -187,6 +193,14 @@ def test_a_check_that_cannot_tell_a_wrong_secret_stops_the_release(
     """If Google looked at the code before the secret, the right answer would prove nothing."""
     google.wrong = RIGHT
     assert "made-up secret" in stops(script, capsys)
+
+
+@pytest.mark.parametrize("cut", ["body", "first line"])
+def test_an_answer_cut_off_stops_the_release_cleanly(
+    script: ModuleType, google: Google, capsys: pytest.CaptureFixture[str], cut: str
+) -> None:
+    google.cut = cut
+    stops(script, capsys)
 
 
 def test_no_answer_stops_the_release(
