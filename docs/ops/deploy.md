@@ -63,3 +63,28 @@ Nothing listens on the network: the gateway there and the tunnel here use 127.0.
 
 File an issue (label `user-testing`) for any step that fails, with `enzo deploy status` and
 `enzo deploy logs --json -n 100`.
+
+## In a container (not an official setup)
+
+Enzo ships no container image, and the steps above are the supported ways to keep it on. If you
+run it in Docker anyway (`install.sh` inside a plain `python:3.13-slim` image works), two things
+were found when testing it (2026-12-23, Linux, Enzo 0.4.0 and 0.4.1):
+
+- **Make Enzo's folders in the image first**, as the user Enzo runs as:
+  `mkdir -p ~/.local/share/enzo ~/.local/state/enzo ~/.config/enzo ~/Enzo`. A named volume
+  mounted on a folder the image doesn't have belongs to root, and Enzo stops at start with
+  `PermissionError: … ~/.local/state/enzo/logs`. With the folders made, chats, memories and the
+  vault key stay on the volumes: a stop and start, and a new container on 0.4.1 over 0.4.0's
+  volumes, kept the chat and its messages.
+- **Enzo listens only on 127.0.0.1 inside the container**, so `docker run -p` can't reach it.
+  Setting `ENZO_HOST=0.0.0.0` makes it listen on the container's network. Publish it on your own
+  computer only: `-p 127.0.0.1:8787:8787`. A bare `-p 8787:8787` puts Enzo on your network, over
+  plain HTTP. What still protects it then: every request needs the gateway token (`enzo token`;
+  without it the answer is 401), and requests that name another host (such as your computer's IP
+  address) are refused (400). The token travels unencrypted on the network, though, so anyone who
+  can watch that traffic could take it. Don't open the port beyond your own computer.
+
+Also in a container: no keychain (the vault key is a file on the config volume), no desktop apps,
+no notifications, and no browser tasks unless the image has Chrome or Chromium. Memory is the
+same as a normal install (about 430 MB idle on Linux), plus Docker's own programs (about 170 MB on
+Linux; on a Mac, Docker's whole Linux VM).
