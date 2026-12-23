@@ -60,6 +60,17 @@ export function RisingMark({ size = 88 }: { size?: number }) {
   );
 }
 
+/** How long the step being left takes to slide away (firstrun.css, fr-leave). */
+const LEAVE_MS = 360;
+
+/** Motion is on: no "reduce motion" setting, and a browser that can tell. */
+function moves(): boolean {
+  return (
+    typeof window.matchMedia === "function" &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 /** The night sky the first run starts in, with its stars and the glow of the coming sun. */
 function FirstSky({ step }: { step: number }) {
   return (
@@ -128,8 +139,24 @@ export function FirstRun({
     if (at > 0) heading.current?.focus();
   }, [at]);
 
-  const next = () => setAt((n) => Math.min(n + 1, STEPS.length - 1));
-  const back = () => setAt((n) => Math.max(n - 1, 0));
+  // The step being left stays a moment, sliding away while the next one comes in, so the steps
+  // flow into each other. Not with reduced motion, where each step simply replaces the last.
+  const [leaving, setLeaving] = useState<{ step: Step; dir: "on" | "back" } | null>(null);
+  const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => clearTimeout(leave.current ?? undefined), []);
+  const moveTo = (to: number) => {
+    const from = at;
+    const target = Math.max(0, Math.min(to, STEPS.length - 1));
+    if (target === from) return;
+    if (moves()) {
+      clearTimeout(leave.current ?? undefined);
+      setLeaving({ step: STEPS[from] ?? "hello", dir: target > from ? "on" : "back" });
+      leave.current = setTimeout(() => setLeaving(null), LEAVE_MS);
+    }
+    setAt(target);
+  };
+  const next = () => moveTo(at + 1);
+  const back = () => moveTo(at - 1);
   const finish = (then: () => void) => {
     void client.finishSetup().catch(() => undefined);
     then();
@@ -344,7 +371,19 @@ export function FirstRun({
           Skip setup
         </button>
       </div>
-      <main className="fr-page" key={step} data-step-name={step}>
+      {leaving && leaving.step !== step && (
+        <main
+          className="fr-page fr-leaving"
+          key={`leaving-${leaving.step}`}
+          data-step-name={leaving.step}
+          data-dir={leaving.dir}
+          aria-hidden="true"
+          inert
+        >
+          {body[leaving.step]}
+        </main>
+      )}
+      <main className="fr-page" key={step} data-step-name={step} data-dir={leaving?.dir ?? "on"}>
         {body[step]}
       </main>
       <ol className="fr-dots" aria-label={`Step ${at + 1} of ${STEPS.length}`}>

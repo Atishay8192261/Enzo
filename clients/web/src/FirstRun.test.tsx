@@ -1,5 +1,5 @@
 import { GatewayError } from "@enzo/sdk";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIRST_ASKS, FirstRun, type FirstRunClient, SignedOut } from "./FirstRun.tsx";
 
@@ -141,5 +141,48 @@ describe("SignedOut", () => {
   it("gives the one command that signs this browser in", async () => {
     render(<SignedOut />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("enzo web"));
+  });
+});
+
+describe("steps flow into each other", () => {
+  const motion = (reduce: boolean) =>
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({ matches: reduce && query.includes("reduce"), media: query })),
+    );
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("keeps the step being left a moment, sliding away, hidden and inert", () => {
+    vi.useFakeTimers();
+    motion(false);
+    run();
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    const leaving = document.querySelector(".fr-leaving");
+    expect(leaving?.getAttribute("data-step-name")).toBe("hello");
+    expect(leaving?.getAttribute("aria-hidden")).toBe("true");
+    expect(leaving?.hasAttribute("inert")).toBe(true);
+    expect(screen.getByRole("heading", { name: "What should I call you?" })).toBeDefined();
+    act(() => vi.advanceTimersByTime(400));
+    expect(document.querySelector(".fr-leaving")).toBeNull();
+  });
+
+  it("goes back the other way", () => {
+    vi.useFakeTimers();
+    motion(false);
+    run();
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(document.querySelector(".fr-leaving")?.getAttribute("data-dir")).toBe("back");
+  });
+
+  it("with reduced motion, each step simply replaces the last", () => {
+    motion(true);
+    run();
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    expect(document.querySelector(".fr-leaving")).toBeNull();
   });
 });
