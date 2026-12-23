@@ -109,16 +109,17 @@ def provider(
 
 
 def saved_provider(
-    spec: ServerSpec, callback_url: str, storage: SignInStorage
+    spec: ServerSpec, callback_url: str, storage: SignInStorage, *, again: str | None = None
 ) -> OAuthClientProvider:
-    """For a saved server in use: refreshes by itself, never opens a browser."""
+    """For a saved server in use: refreshes by itself, never opens a browser. ``again``: what to
+    tell the user when only they can sign in again."""
+    ended = again or f"sign in again: /connectors check {spec.name}"
 
     async def redirect(_url: str) -> None:
-        msg = f"sign in again: /connectors check {spec.name}"
-        raise CustomError(msg)
+        raise CustomError(ended)
 
     async def callback() -> AuthorizationCodeResult:  # never reached: redirect stops first
-        raise CustomError(f"sign in again: /connectors check {spec.name}")
+        raise CustomError(ended)
 
     return provider(spec.url or "", callback_url, storage, redirect=redirect, callback=callback)
 

@@ -213,6 +213,8 @@ function client(overrides: Partial<Client> = {}): Client {
     startGoogleSignIn: none,
     googleSignIn: none,
     setGoogleClient: vi.fn(none),
+    startTavilySignIn: none,
+    tavilySignIn: none,
     startGitHubSignIn: none,
     gitHubSignIn: none,
     cancelGitHubSignIn: none,

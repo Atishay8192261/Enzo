@@ -19,8 +19,12 @@ for. Design: ADR 0009.
 | Tavily | Raises web search limits (1,000 free searches a month, no card) | Search still works, keyless and rate-limited |
 | GitHub | Issues, pull requests, CI and releases on your repos (fine-grained token, setup in `docs/connectors/github.md`) | No GitHub tools |
 
-Connect with `/login tavily` or the web Accounts panel, like a model provider. The key is checked
-with Tavily's usage endpoint (no credits spent), then kept in the vault.
+Connect Tavily with `/login tavily` or **Continue with Tavily** in the web Accounts panel: you sign
+in on Tavily's own page, with no key to copy (ADR 0114). The sign-in is kept in the vault. A pasted
+key works too (`/login tavily key`): it is checked with Tavily's usage endpoint (no credits spent)
+first. Signing out forgets the sign-in on this computer. Tavily keeps a key named
+`mcp_auth_default` in your account, which every app signed in to Tavily shares: delete it there to
+end them all.
 
 ## Setup
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
@@ -43,8 +44,11 @@ class OAuth:
         self.refresh.clear()
 
 
-def oauth_notes_app(state: Notes, oauth: OAuth) -> Any:  # noqa: PLR0915 - one small server
-    inner = notes_app(state)
+def oauth_notes_app(  # noqa: PLR0915 - one small server
+    state: Notes, oauth: OAuth, server: MCPServer | None = None
+) -> Any:
+    """``server``: other tools than the notes server's."""
+    inner = notes_app(state, server)
 
     def base_of(request: Request) -> str:
         return f"http://{request.headers['host']}"

@@ -143,6 +143,17 @@ describe("the slash-command list (#34)", () => {
     expect(frame).not.toContain("HTTP 422");
   });
 
+  it("an error on a chat with no messages yet still shows on the opening screen", async () => {
+    const conversation = async (id: string) => {
+      if (id !== "999") return CONVERSATION;
+      throw new Error("/conversations/999 failed: Enzo could not open it");
+    };
+    await using s = await screen(fakeClient({ conversation }));
+    await enter(s, "/open 999");
+    const frame = await until(s, "Enzo could not open it");
+    expect(frame).toContain("your personal agent"); // still the opening screen
+  });
+
   it("/logout and /check only offer accounts that are connected", async () => {
     await using s = await screen(fakeClient());
     await type(s, "/logout ");
@@ -701,6 +712,28 @@ describe("accounts", () => {
     await press(s2, "RETURN");
     await until(s2, "Connected github.");
     expect(connect).toHaveBeenCalledWith("github", "ghp-fake-000000000000");
+  });
+
+  it("/login tavily signs in in the browser, and /login tavily key still takes a key", async () => {
+    const tavily = {
+      provider: "tavily",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["tavily", "api_key"],
+      models: [],
+      tools: ["web_search"],
+      purpose: "optional: raises web search limits (search works without it)",
+      label: null,
+    };
+    const client = fakeClient({ connections: async () => [tavily] });
+    await using s = await screen(client);
+    await enter(s, "/login tavily");
+    await until(s, "Signed in with Tavily: web search uses your account's limits now.", 5000);
+    expect(client.startTavilySignIn).toHaveBeenCalledTimes(1);
+    await enter(s, "/login tavily key");
+    await until(s, "Paste your tavily API key (hidden)");
+    expect(client.startTavilySignIn).toHaveBeenCalledTimes(1);
   });
 
   it("/login github falls back to token prompt when only api_key is configured, and /logout github is honest", async () => {

@@ -55,6 +55,9 @@ def browser_control_routes(auth: params.Depends, *, demo: bool = False) -> APIRo
         if conversation_id not in await s.store.titles([conversation_id]):
             raise HTTPException(404, "conversation not found")
         browsers: Browsers | None = getattr(request.app.state, "browsers", None)
+        gone = browsers.gave_way(conversation_id) if browsers is not None else None
+        if gone is not None and browsers is not None and browsers.peek(conversation_id) is None:
+            raise HTTPException(409, gone)  # not a dead button: say what became of the page
         if browsers is None or browsers.peek(conversation_id) is None:
             raise HTTPException(404, "no browser task is running in this chat")
         return browsers

@@ -75,7 +75,8 @@ class ConnectionOut(BaseModel):
 class DisconnectOut(BaseModel):
     """What disconnecting did, as facts: each app words it for its own screen (#47)."""
 
-    #: How the account was connected: "api_key", "chatgpt", "google", "github"; None: not connected.
+    #: How the account was connected: "api_key", "chatgpt", "google", "github",
+    #: "tavily"; None: not connected.
     method: str | None
     #: The signed-in account, e.g. its email.
     label: str | None

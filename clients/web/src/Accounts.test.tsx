@@ -91,6 +91,16 @@ function fake(
     },
     setGoogleClient: vi.fn(async () => {}),
     forgetGoogleClient: vi.fn(async () => {}),
+    startTavilySignIn: vi.fn(async () => ({
+      login_id: "t1",
+      url: "http://127.0.0.1:8787/auth/tavily/t1",
+    })),
+    tavilySignIn: async () => {
+      rows = rows.map((r) =>
+        r.provider === "tavily" ? { ...r, connected: true, method: "tavily" } : r,
+      );
+      return { status: "connected" as const, message: "Signed in with Tavily." };
+    },
     startGitHubSignIn: vi.fn(async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",
@@ -293,6 +303,34 @@ describe("Accounts", () => {
     consented = true;
     await screen.findByText(/Connected Google as ada@example.com/, {}, { timeout: 3000 });
     expect(tab.close).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("signs in with Tavily in one click, keeps the key as the other way, and signs out honestly", async () => {
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const client = fake(
+      {
+        disconnect: async () => ({
+          method: "tavily",
+          label: null,
+          remote_sign_out: "not_confirmed",
+          remote_failure: null,
+        }),
+      },
+      [{ ...row("tavily", false), models: [], methods: ["tavily", "api_key"] }],
+    );
+    render(<Accounts client={client} />);
+    const button = await screen.findByRole("button", { name: "Continue with Tavily" });
+    expect(screen.getByLabelText("tavily API key")).toBeTruthy();
+    fireEvent.click(button);
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
+    await waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/tavily/t1"));
+    await screen.findByText("Signed in with Tavily.", {}, { timeout: 3000 });
+    expect(screen.getByText("Connected").getAttribute("title")).toBe("Tavily sign-in");
+    await leave("Sign out", "Sign out of Tavily?");
+    const said = await screen.findByText(/Enzo had no way to ask Tavily/);
+    expect(said.textContent).toContain("delete the key named mcp_auth_default");
     open.mockRestore();
   });
 
