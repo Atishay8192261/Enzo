@@ -24,7 +24,7 @@ from enzo.library import Library
 from enzo.panels.blocks import validate_blocks
 from enzo.schedule import Background
 from enzo.store.repository import Store
-from enzo.store.schema import HookRow, JobRow
+from enzo.store.schema import HookRow, JobRow, LibraryItemRow
 from tests.agent import tools as t
 from tests.gateway.test_api import config
 from tests.gateway.test_feed import Rig, at, open_card
@@ -324,6 +324,23 @@ async def test_goals_and_saved_panels_come_from_enzos_records(rig: Rig, tmp_path
     for p in panels.values():
         if p["blocks"]:  # a panel with nothing yet is drawn empty
             validate_blocks(p["blocks"])  # the same blocks a user panel holds
+
+
+async def test_saved_shows_the_users_own_day_and_plain_words(rig: Rig, tmp_path: Path) -> None:
+    """Kept in the evening in California, when UTC is a day ahead: shown as that evening's day."""
+    service = rig.helpers.service
+    assert service.library is not None
+    (tmp_path / "enzo" / "moon.html").write_text("<title>The Moon</title>")
+    item = await service.library.keep("moon.html", origin="marked")
+    evening = datetime(2026, 12, 23, 0, 40, tzinfo=UTC)  # 22 December, 16:40 in Los Angeles
+    async with service.store.engine.begin() as db:
+        await db.execute(
+            update(LibraryItemRow).where(LibraryItemRow.id == item.id).values(updated_at=evening)
+        )
+    async with rig.client() as c:
+        body = (await c.get("/home", params={"timezone": "America/Los_Angeles"})).json()
+    row = next(p for p in body["panels"] if p["key"] == "saved")["blocks"][0]["rows"][0]
+    assert (row["detail"], row["value"]) == ("web page", "22 Dec")
 
 
 async def test_a_built_in_panel_can_be_hidden_and_shown_again(rig: Rig) -> None:
