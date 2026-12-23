@@ -24,7 +24,7 @@ merging pull requests.
 
 ## Quick start
 
-On macOS or Linux, run the installer:
+On a Mac with Apple silicon (macOS 14 or newer) or on Linux, run the installer:
 
 ```bash
 curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/install.sh | sh

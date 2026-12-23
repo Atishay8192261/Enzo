@@ -262,6 +262,8 @@ class Attempt:
     #: Set when the attempt ended.
     done: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
+    #: The tokens are being kept (``keep``), or were.
+    saving: bool = False
     #: Run once signed in, before the attempt says so (keep the tokens); a CustomError fails it.
     keep: Callable[["Attempt"], Awaitable[None]] | None = None
 
@@ -337,6 +339,7 @@ class SignIns:
         try:
             attempt.tools = await list_tools(connector, None, wait_s=ATTEMPT_TTL_S)
             if attempt.keep is not None:
+                attempt.saving = True
                 await attempt.keep(attempt)
             attempt.status = "connected"
         except CustomError as exc:
@@ -388,6 +391,23 @@ class SignIns:
         for attempt in list(self._attempts.values()):
             await self._end(attempt)
         self._attempts.clear()
+
+    async def cancel(self, login_id: str) -> Attempt | None:
+        """The user changed their mind: a page left open in the browser connects nothing now. A
+        finished sign-in that nothing used yet is forgotten, tokens and all. Too late when the
+        tokens are being kept: the attempt then says how it ended."""
+        attempt = self.attempt(login_id)
+        if attempt is None:
+            return None
+        if attempt.saving:
+            await attempt.done.wait()
+        elif attempt.status == "pending":
+            await self._end(attempt)
+            attempt.status = "failed"
+            attempt.message = "The sign-in was cancelled, so nothing was connected."
+        elif attempt.status == "connected":
+            self.forget(login_id)
+        return attempt
 
     def forget(self, login_id: str) -> None:
         self._attempts.pop(login_id, None)

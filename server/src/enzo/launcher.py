@@ -12,6 +12,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -254,7 +255,36 @@ def forget_own_pid(state: Path) -> None:
             path.unlink()
 
 
-def _start(state: Path, port: int, timeout_s: float = START_TIMEOUT_S) -> None:
+def revive(state: Path, port: int, cancel: threading.Event | None = None) -> bool:
+    """Start the gateway again when the one the launcher started died under an open app (#421):
+    its pid file is still there, but nothing runs under that pid and nothing answers. A gateway
+    stopped on purpose never matches: `enzo stop`, its idle stop and a normal exit remove the
+    pid file, and a restart after an update keeps its pid. True: it was started again."""
+    with _locked(state):
+        try:
+            pid = int((state / GATEWAY_PID).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if _alive(pid) or health(port) is not None:
+            return False
+        child = _children.pop(pid, None)
+        if child is not None:
+            child.wait(timeout=5)  # reap the dead one
+        (state / GATEWAY_PID).unlink(missing_ok=True)
+        if port_taken(port):
+            return False  # something else took the port meanwhile: leave it to the user
+        _start(state, port, START_TIMEOUT_S, cancel)
+        return True
+
+
+def _start(
+    state: Path,
+    port: int,
+    timeout_s: float = START_TIMEOUT_S,
+    cancel: threading.Event | None = None,
+) -> None:
+    """Start the gateway and wait until it answers. ``cancel``: set, the start is given up and
+    what it began is stopped (an app that restarts a crashed gateway closes meanwhile)."""
     # The gateway logs to its own file once it is up; what it prints before that (a crash at
     # start) lands here, kept for the latest start only.
     logs = private_dir(log_dir(state))
@@ -277,6 +307,10 @@ def _start(state: Path, port: int, timeout_s: float = START_TIMEOUT_S) -> None:
                 return
             if process.poll() is not None:
                 break
+            if cancel is not None and cancel.is_set():
+                _stop(state, process.pid)
+                msg = "The start was given up: the app closed."
+                raise LauncherError(msg)
             time.sleep(0.25)
     except KeyboardInterrupt:
         # Ctrl+C while it starts (the first start sets up the database): stop what this start
