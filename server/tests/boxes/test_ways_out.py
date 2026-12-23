@@ -1,6 +1,8 @@
 """The ways out that the security review of PR 437 found, each as it was tried, and what must
 still work after closing them (ADR 0118)."""
 
+import os
+import pwd
 import shlex
 import socket
 import subprocess
