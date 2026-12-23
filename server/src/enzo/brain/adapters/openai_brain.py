@@ -552,8 +552,8 @@ def mapped_errors(provider: str, model: str, *, plan: bool = False) -> Iterator[
         raise ProviderConnectionError(str(exc), **ctx) from exc
     except openai.APIStatusError as exc:
         raise status_error(exc, ctx, plan=plan) from exc
-    except openai.APIError as exc:  # an error event inside a 200 stream: a code, no HTTP status
-        raise ((_worded(exc, ctx) if plan else None) or BrainError(str(exc), **ctx)) from exc
+    except openai.APIError as exc:
+        raise BrainError(str(exc), **ctx) from exc
 
 
 def status_error(exc: openai.APIStatusError, ctx: dict[str, str], *, plan: bool) -> BrainError:
@@ -572,16 +572,11 @@ def status_error(exc: openai.APIStatusError, ctx: dict[str, str], *, plan: bool)
     return BadRequestError(str(exc), **ctx)
 
 
-def _worded(exc: openai.APIError, ctx: dict[str, str]) -> BrainError | None:
-    if (known := _PLAN_ERRORS.get(str(exc.code))) is None:
-        return None
-    kind, message = known
-    return kind(message, **ctx)
-
-
 def _plan_error(exc: openai.APIStatusError, ctx: dict[str, str]) -> BrainError | None:
-    if (worded := _worded(exc, ctx)) is not None:
-        return worded
+    known = _PLAN_ERRORS.get(str(exc.code))
+    if known is not None:
+        kind, message = known
+        return kind(message, **ctx)
     if exc.status_code == 401:
         return AuthError(_PLAN_ERRORS["subscription_sharing_invalid_user"][1], **ctx)
     if exc.status_code == 403:

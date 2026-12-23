@@ -511,6 +511,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         await tasks.stop()
         await panels.stop()
         await mailbox.stop()
+        await service.close()  # after the helpers and tasks: those go on after a restart
         await app.state.background.close()  # watches and briefs
         await _close_apps(browsers, desktops)
         await connectors.close()

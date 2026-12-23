@@ -148,6 +148,8 @@ class Progress:
 
 #: Called after each finished step (the brain's calls and their results are in the history).
 type Checkpoint = Callable[[Progress], Awaitable[None]]
+#: Called right before calls run, with their ids: if it raises, none of them runs.
+type Starting = Callable[[Progress, Collection[str]], Awaitable[None]]
 
 
 #: ``Compacted``: older turns were summarized before a brain call (spec §5.2).
@@ -208,6 +210,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     privacy: OutboundCheck | None = None,
     declined: Collection[str] = (),
     checkpoint: Checkpoint | None = None,
+    starting: Starting | None = None,
     granted: Container[str] | None = (),
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
@@ -222,6 +225,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     ``declined``: calls the user said no to; they never run, whatever their check says now.
     ``checkpoint``: awaited after each finished step, while the history is consistent (every call
     answered), so a turn saved there can be resumed from that step.
+    ``starting``: awaited right before a step's calls run, so what may have happened is on record
+    if Enzo dies during it (#433).
     ``granted``: the kinds of action the user approved for this session in this chat (session
     rule keys, read live: a revoked one stops counting at once). A call of such a kind runs
     without a card; one that asks every time (risky, or carrying a private detail) never does.
@@ -278,7 +283,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             for request in covered:
                 yield SessionApproved(request)
             yes = {**known, **{r.id: True for r in covered}}
-            async for event in _execute(offered, unanswered, gates, yes, turn, stop):
+            async for event in _execute(offered, unanswered, gates, yes, turn, stop, starting):
                 yield event
                 if isinstance(event, TurnDone):
                     return
@@ -700,6 +705,7 @@ async def _execute(
     decided: Mapping[str, bool],
     turn: _Turn,
     stop: asyncio.Event | None = None,
+    starting: Starting | None = None,
 ) -> AsyncIterator[AgentEvent]:
     runnable: list[ToolCall] = []
     approved: set[str] = set()  # the user said yes to these calls' own cards
@@ -726,6 +732,8 @@ async def _execute(
     # A call to a tool that was not offered is refused before it runs, and the brain loads its
     # toolbox: plumbing, not a step the user needs to see fail (ADR 0040). It is still recorded.
     unseen = {c.id for c in runnable if registry.not_offered(c.name)}
+    if starting is not None and (going := {c.id for c in runnable} - unseen):
+        await starting(turn.progress(), going)
     for call in runnable:
         if call.id not in unseen:
             yield ToolStarted(call, registry.activity(call))

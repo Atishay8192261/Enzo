@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -518,7 +518,9 @@ class Store:
                 )
             )
             closing = close_open_calls(
-                [Message.model_validate(r.body) for r in copied[-1:]], NEVER_ANSWERED
+                [Message.model_validate(r.body) for r in copied[-1:]],
+                NEVER_ANSWERED,
+                started=old.started_calls or (),
             )
             if closing is not None:
                 session.add(
@@ -884,13 +886,15 @@ class Store:
         compactions: Sequence[Compaction] = (),
         origin: str = "schedule",
         recalled: tuple[int, Recalled] | None = None,
+        started: Collection[str] = (),
     ) -> None:
-        """Persist one turn atomically: all of it or none of it (its summaries included).
+        """Persist a part of a turn atomically: all of it or none of it (its summaries included).
 
         ``marked``: the position (in ``messages``) of a message the user did not type, and who
-        wrote it ("schedule", "watch", "brief", "handoff"). A long turn may be saved in several
-        parts. ``recalled``: the position of the user's message in ``messages`` and what recall
-        put in its prompt.
+        wrote it ("schedule", "watch", "brief", "handoff"). A turn is saved in several parts
+        (ADR 0005 #3). ``started``: the calls that run next, until the next save.
+        ``recalled``: the position of the user's message in ``messages`` and what recall put in
+        its prompt.
         """
         async with self._sessions.begin() as session:
             # Lock the conversation so two turns cannot interleave their message numbers.
@@ -898,6 +902,7 @@ class Store:
             if locked is None:
                 msg = f"no conversation {conversation_id}"
                 raise KeyError(msg)
+            locked.started_calls = sorted(started) or None
             if locked.title is None:
                 # A new chat is named after its first message (#38); a rename is never undone.
                 first = next((m for m in messages if m.role == "user"), None)
@@ -1106,6 +1111,13 @@ class Store:
                 .limit(limit)
             )
             return list(rows)
+
+    async def started_calls(self, conversation_id: uuid.UUID) -> set[str]:
+        """The calls that were running at the last save: with no turn running, Enzo stopped
+        during them and nobody knows how they ended (#433)."""
+        async with self._sessions() as session:
+            row = await session.get(Conversation, conversation_id)
+            return set(row.started_calls or ()) if row else set()
 
     async def drop_pending(self, conversation_id: uuid.UUID) -> int:
         """Forget approvals nobody answered: the user moved on, so they are no longer asked.

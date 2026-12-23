@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
@@ -24,8 +24,10 @@ from enzo.agent.grants import Grant, SessionGrants
 from enzo.agent.history import close_open_calls, open_calls, repair
 from enzo.agent.loop import (
     AgentEvent,
+    Checkpoint,
     Progress,
     SessionApproved,
+    Starting,
     StopReason,
     TurnDone,
     TurnOutcome,
@@ -148,6 +150,8 @@ type ServiceEvent = AgentEvent | TurnFailed | BrowserInUse | ComputerInUse
 #: user's own message run again after the sign-in it waited for (ADR 0088).
 type Origin = Literal["user", "schedule", "brief", "handoff", "watch", "signin"]
 _END = object()
+#: How long a shutdown waits for stopped replies to be saved.
+CLOSE_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,8 +162,6 @@ class TurnPlan:
     notes: tuple[str, ...] = ()
     #: Steps the turn may take; None: the service's own limit.
     max_steps: int | None = None
-    #: Save after every step, so a restart picks the turn up from its last finished step.
-    checkpoint: bool = False
     #: The reports this turn hands to the brain (helper ids), to mark as delivered once it ends.
     carrying: tuple[int, ...] = ()
     #: The only tools the turn may use (a workflow step, ADR 0032); None: every tool.
@@ -193,7 +195,7 @@ class TurnPlanner(Protocol):
 
 @dataclass(slots=True)
 class _Saved:
-    """How much of a running turn is saved already (it is saved step by step when planned)."""
+    """How much of a running turn is saved already (it is saved step by step, ADR 0005 #3)."""
 
     messages: int
     calls: int = 0
@@ -413,7 +415,7 @@ class ConversationService:
         for hook in self._hooks:
             await hook.moved_on(conversation_id)
         history = await self.store.history(conversation_id)
-        closing = close_open_calls(history)
+        closing = close_open_calls(history, started=await self.store.started_calls(conversation_id))
         if closing is not None:
             history.append(closing)
             dropped = await self.store.drop_pending(conversation_id)
@@ -594,6 +596,12 @@ class ConversationService:
             # And in the user's zone, as when it started: an approved tool runs now (PR #103).
             timezone_var.set(_zone_of(stored[last]) if last is not None else None)
             history = repair(self._restored(conversation_id, stored))
+            # Enzo stopped while these ran: they are never run again on the old yes (#433).
+            started = await self.store.started_calls(conversation_id)
+            cut_off = close_open_calls(history, started=started) if started else None
+            if cut_off is not None:
+                history.append(cut_off)
+                log.info("turn.cut_off", extra={"calls": len(started)})
             # After a restart the snapshot is gone: the instructions as they read now.
             at = self._developer_at
             developer = at[conversation_id] if conversation_id in at else self._developer_now()
@@ -606,7 +614,11 @@ class ConversationService:
             )
             plan = await self._plan(conversation_id, message=False)
             return self._start(
-                info, prompt, first_new=len(prompt), plan=plan, background=background
+                info,
+                prompt,
+                first_new=len(prompt) - (1 if cut_off is not None else 0),
+                plan=plan,
+                background=background,
             )
         finally:
             self._claimed.discard(conversation_id)
@@ -650,6 +662,15 @@ class ConversationService:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    async def close(self) -> None:
+        """The gateway is shutting down: stop the replies still being written, so what the user
+        already saw of them is kept (#419)."""
+        tasks = list(self._running.values())
+        for stop in self._stops.values():
+            stop.set()
+        if tasks:
+            await asyncio.wait(tasks, timeout=CLOSE_S)
 
     def running(self, conversation_id: uuid.UUID) -> bool:
         return conversation_id in self._running or conversation_id in self._claimed
@@ -796,26 +817,10 @@ class ConversationService:
                 "turn.start",
                 extra={"task": task, "why": why, "messages": len(prompt), "resume": resume},
             )
-            if plan.checkpoint and not resume:  # its message is kept before any work starts
+            if not resume:  # the message is kept before any work starts (#419)
                 await self._save(info.id, saved, prompt, turn_id=turn_id)
 
-            async def checkpoint(progress: Progress) -> None:
-                """A step finished: keep it, so a restart goes on from here (ADR 0028)."""
-                try:
-                    await self._save(
-                        info.id,
-                        saved,
-                        progress.messages,
-                        calls=progress.brain_calls,
-                        tools=progress.tool_outcomes,
-                        compactions=window.made,
-                        turn_id=turn_id,
-                    )
-                    if self.planner is not None:
-                        await self.planner.step_saved(info.id)
-                except Exception:  # the turn goes on; its end saves everything
-                    log.exception("turn.checkpoint_failed")
-
+            checkpoint, starting = self._recording(info.id, saved, window, turn_id)
             async for event in run_turn(
                 self.router,
                 self._tools_for(plan, info),
@@ -830,7 +835,8 @@ class ConversationService:
                 window=window,
                 privacy=self.discretion,
                 declined=declined,
-                checkpoint=checkpoint if plan.checkpoint else None,
+                checkpoint=checkpoint,
+                starting=starting,
                 granted=None
                 if _turn_device(prompt) == SCRIPT_DEVICE
                 else self.grants.keys(info.id),
@@ -868,6 +874,36 @@ class ConversationService:
                     await self.planner.turn_done(info.id, plan, done)
                 except Exception:  # a planner must never break the turn that ended
                     log.exception("turn planner failed")
+
+    def _recording(
+        self, conversation_id: uuid.UUID, saved: _Saved, window: ContextWindow, turn_id: str
+    ) -> tuple[Checkpoint, Starting]:
+        """How a running turn is saved after each step, and right before one starts."""
+
+        async def save(progress: Progress, started: Collection[str] = ()) -> None:
+            await self._save(
+                conversation_id,
+                saved,
+                progress.messages,
+                calls=progress.brain_calls,
+                tools=progress.tool_outcomes,
+                compactions=window.made,
+                turn_id=turn_id,
+                started=started,
+            )
+
+        async def checkpoint(progress: Progress) -> None:
+            """A step finished: keep it, so a restart goes on from here (ADR 0028)."""
+            try:
+                await save(progress)
+                if self.planner is not None:
+                    await self.planner.step_saved(conversation_id)
+            except Exception:  # the turn goes on; its end saves everything
+                log.exception("turn.checkpoint_failed")
+
+        # On record before it runs, so a crash during it is never taken for "not run" (#433).
+        # If that save fails, it raises and nothing runs.
+        return checkpoint, save
 
     async def _on_record(self, conversation_id: uuid.UUID, event: AgentEvent) -> None:
         """A call the user's session rule lets through is on record before it runs (ADR 0049)."""
@@ -928,8 +964,9 @@ class ConversationService:
         compactions: Sequence[Compaction] = (),
         pending: Sequence[ApprovalRequest] = (),
         turn_id: str,
+        started: Collection[str] = (),
     ) -> None:
-        """Save what is new since this turn's last save (all of it, for most turns)."""
+        """Save what is new since this turn's last save."""
         marked, used = saved.marked, saved.recalled
         await self.store.save_turn(
             conversation_id,
@@ -942,6 +979,7 @@ class ConversationService:
             marked=None if marked is None else (marked[0] - saved.messages, marked[1]),
             recalled=None if used is None else (used[0] - saved.messages, used[1]),
             compactions=compactions[saved.compactions :],
+            started=started,
         )
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
         saved.compactions, saved.marked, saved.recalled = len(compactions), None, None

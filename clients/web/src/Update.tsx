@@ -108,7 +108,6 @@ export function useUpdate(
     if (latest === null) return;
     setLater(latest);
     remember(latest);
-    setStep({ kind: "offer" });
   };
   return { found, step, pending, install, dismiss };
 }

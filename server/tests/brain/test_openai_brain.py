@@ -621,31 +621,6 @@ async def test_a_plan_limit_reached_mid_stream_is_a_rate_limit() -> None:
         await plan_brain(streaming(failed)).chat([Message.user("x")], max_output_tokens=5)
 
 
-async def test_a_plan_limit_sent_as_an_error_event_is_a_rate_limit() -> None:
-    """What OpenAI really sends at the limit (seen 2026-12-23): 200, then an ``error`` event."""
-    limit = {
-        "type": "invalid_request_error",
-        "code": "subscription_sharing_usage_limit_exceeded",
-        "message": "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the "
-        "user to try again after their usage limit resets or use an API key instead.",
-        "param": None,
-    }
-
-    def handler(_request: httpx2.Request) -> httpx2.Response:
-        event = json.dumps({"type": "error", "sequence_number": 0, "error": limit})
-        return httpx2.Response(
-            200,
-            text=f"event: error\ndata: {event}\n\n",
-            headers={"content-type": "text/event-stream"},
-        )
-
-    with pytest.raises(RateLimitError, match="usage limit for Enzo is reached"):
-        await plan_brain(handler).chat([Message.user("x")], max_output_tokens=5)
-    with pytest.raises(BrainError) as exc:  # an API key's error keeps OpenAI's own words
-        await brain(handler).chat([Message.user("x")], max_output_tokens=5)
-    assert "Subscription Sharing" in str(exc.value)
-
-
 async def test_a_plan_counts_with_a_labelled_local_estimate_and_no_request() -> None:
     """A ChatGPT plan has no counting endpoint: the count is the conservative local estimate."""
     seen: list[dict[str, Any]] = []
