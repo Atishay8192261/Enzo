@@ -1106,6 +1106,7 @@ def _check_vault() -> tuple[str, str]:
     from enzo.accounts.vault import (  # noqa: PLC0415
         EncryptedFileVault,
         VaultUnavailableError,
+        makes_key_on_start,
         open_vault,
     )
 
@@ -1114,6 +1115,12 @@ def _check_vault() -> tuple[str, str]:
     try:
         vault = open_vault(cfg.config_dir, key)
     except VaultUnavailableError as exc:
+        if makes_key_on_start(cfg.config_dir, key):
+            # A fresh install with no keychain (Linux, WSL, a container): nothing is wrong yet.
+            return NOTE, (
+                "Credential vault: not made yet. There is no keychain here, so Enzo makes a "
+                "private key file (vault.key) on its first start."
+            )
         return BAD, f"Credential vault: {exc}"
     if not isinstance(vault, EncryptedFileVault):
         return OK, "Credential vault: system keychain"
