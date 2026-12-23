@@ -84,8 +84,9 @@ export function DeletedChats({ client }: { client: TrashClient }) {
         <p className="muted">
           Gone: the chat's messages, its pictures, its long texts and what Enzo kept from it to
           search. Staying: memories, people, goals, scheduled tasks, watches, ideas, tracked items,
-          Home panels, Library files, helpers' work and workflow runs started from it, and what Enzo
-          spent. A backup made before still has the whole chat.
+          Home panels, Library files, privacy rules you set in it for every chat, helpers' work and
+          workflow runs started from it, and what Enzo spent. A backup made before still has the
+          whole chat, and the database can keep deleted text on disk until it reuses the space.
         </p>
       </details>
       {said && <p role="status">{said}</p>}
