@@ -27,16 +27,14 @@
     "name": "todoist",
     "label": "Todoist",
     "url": "https://ai.todoist.net/mcp",
-    "what": "tasks and projects",
-    "hidden": true
+    "what": "tasks and projects"
   },
   {
     "name": "stripe",
     "label": "Stripe",
     "url": "https://mcp.stripe.com",
     "what": "payments and customers, reading only",
-    "tip": "Start with a sandbox: you pick one on Stripe's page. Stripe asks you to sign in again every 14 days.",
-    "hidden": true
+    "tip": "Start with a sandbox: you pick one on Stripe's page. Stripe asks you to sign in again every 14 days."
   },
   {
     "name": "huggingface",

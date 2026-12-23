@@ -9,7 +9,7 @@ export interface PopularConnector {
   what: string;
   /** Worth knowing before signing in there. */
   tip?: string;
-  /** Not offered yet: its sign-in has not passed `scripts/check_sign_ins.py` (ADR 0115). */
+  /** Not offered yet: what Enzo may use there is not proven (ADR 0115). */
   hidden?: boolean;
 }
 
@@ -17,8 +17,8 @@ export interface PopularConnector {
  * Popular services that sign in with one click (#230 D13): each runs its own hosted MCP server
  * with dynamic client registration, so Connect is the whole setup. The list is JSON so
  * `scripts/check_sign_ins.py` tries the same addresses. Slack, Asana, Canva and Figma are not
- * here: their servers take only apps registered (or approved) by hand. Take `hidden` off a service
- * once the script passes for it. What Enzo may do at each is the gateway's to decide, not this list's.
+ * here: their servers take only apps registered (or approved) by hand. Hugging Face stays
+ * `hidden` until one real sign-in has shown its tools' names and which only read. What Enzo may do at each is the gateway's to decide, not this list's.
  */
 export const EVERY_POPULAR: readonly PopularConnector[] = list;
 
@@ -26,9 +26,9 @@ export const EVERY_POPULAR: readonly PopularConnector[] = list;
 export const POPULAR = EVERY_POPULAR.filter((p) => !p.hidden);
 
 /** The popular service with this name, however it is typed ("Notion", "notion"). */
-export function popular(name: string, among = POPULAR): PopularConnector | undefined {
+export function popular(name: string): PopularConnector | undefined {
   const wanted = name.toLowerCase();
-  return among.find((p) => p.name === wanted);
+  return POPULAR.find((p) => p.name === wanted);
 }
 
 /** Its tip, for the server at this address (null: none), while the user signs in there. */

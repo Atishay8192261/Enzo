@@ -3,15 +3,18 @@ import { EVERY_POPULAR, POPULAR, popular, signInEnded, tipFor } from "./popular.
 import { offerWords } from "./present.ts";
 
 describe("popular services (#230 D13, ADR 0115)", () => {
-  it("keeps a service hidden until its sign-in is proven", () => {
-    expect(EVERY_POPULAR.filter((p) => p.hidden).map((p) => p.name)).toEqual([
+  it("keeps a service hidden until what Enzo may use there is proven", () => {
+    expect(EVERY_POPULAR.filter((p) => p.hidden).map((p) => p.name)).toEqual(["huggingface"]);
+    expect(POPULAR.map((p) => p.name)).toEqual([
+      "notion",
+      "linear",
+      "atlassian",
+      "sentry",
       "todoist",
       "stripe",
-      "huggingface",
     ]);
-    expect(POPULAR.map((p) => p.name)).toEqual(["notion", "linear", "atlassian", "sentry"]);
-    expect(popular("Stripe")).toBeUndefined();
-    expect(popular("Stripe", [...EVERY_POPULAR])?.url).toBe("https://mcp.stripe.com");
+    expect(popular("Stripe")?.url).toBe("https://mcp.stripe.com");
+    expect(popular("huggingface")).toBeUndefined();
   });
 
   it("suggests a Stripe sandbox first, and says the sign-in ends", () => {
