@@ -15,13 +15,12 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-import httpx2
 from pydantic import SecretStr
 
 from enzo.accounts.store import CredentialStore, TavilyCredential
 from enzo.connectors.custom import CustomError, ServerSpec, client_factory, list_tools
 from enzo.connectors.mcp import ConnectorError, McpConnector, McpResult, McpServer
-from enzo.connectors.sign_in import Attempt, SignIns, SignInStorage, saved_provider
+from enzo.connectors.sign_in import Attempt, Provider, SignIns, SignInStorage, saved_provider
 from enzo.tools.web import SearchHit, SearchParams, SearchResults, WebToolError, citation
 
 log = logging.getLogger("enzo.connectors.tavily")
@@ -131,8 +130,9 @@ class TavilySignIn:
     async def close(self) -> None:
         await self._sign_ins.close()
 
-    def _connector(self, auth: httpx2.Auth) -> McpConnector:
-        return McpConnector(SERVER, client_factory(self._spec, None, auth=auth))
+    def _connector(self, auth: Provider) -> McpConnector:
+        factory = client_factory(self._spec, None, auth=auth)
+        return McpConnector(SERVER, factory, secrets=auth.secrets)
 
     def _saved(self) -> McpConnector:
         if self._live is None:

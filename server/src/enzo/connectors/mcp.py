@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -337,6 +338,25 @@ def _is_page(response: httpx2.Response) -> bool:
     return "html" in kind or response.text.lstrip()[:1] == "<"
 
 
+class Bearer(httpx2.Auth):
+    """Adds a valid access token to every request (renewed by its sign-in when due), and keeps the
+    last ones sent, so a server that repeats one never gets it shown."""
+
+    def __init__(self, token: Callable[[], Awaitable[str]]) -> None:
+        self._token = token
+        self._sent: deque[str] = deque(maxlen=6)
+
+    def sent(self) -> list[str]:
+        return list(self._sent)
+
+    async def async_auth_flow(self, request: httpx2.Request) -> Any:  # noqa: ANN401 - httpx flow
+        token = await self._token()
+        if token not in self._sent:
+            self._sent.append(token)
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+
 @asynccontextmanager
 async def http_transport(
     url: str,
@@ -370,13 +390,14 @@ class McpConnector:
         *,
         clock: Callable[[], float] = time.monotonic,
         ready: Callable[[], Awaitable[None]] | None = None,
-        secrets: Sequence[str] = (),
+        secrets: Sequence[str] | Callable[[], Sequence[str]] = (),
     ) -> None:
         """``ready`` runs before each use, e.g. to renew a sign-in; it raises ConnectorError.
-        ``secrets`` (the server's key) never reach a result or an error, even if it echoes them."""
+        ``secrets`` (the server's key, or its sign-in's tokens now: they change) never reach a
+        result, an error or a listing, even if the server repeats them."""
         self.server = server
         self._connect = connect
-        self._secrets = tuple(s for s in secrets if s)
+        self._given = secrets
         self._clock = clock
         self._ready = ready
         self._stopped_until = 0.0
@@ -384,6 +405,12 @@ class McpConnector:
         self._stopped_kind: Stop | None = None
         #: The server's questions, per exact call, until a card showed one and the user said yes.
         self._asked: dict[str, Confirmation] = {}
+
+    @property
+    def _secrets(self) -> tuple[str, ...]:
+        """What to hide right now, the longest first: one may hold another."""
+        given = self._given() if callable(self._given) else self._given
+        return tuple(sorted({s for s in given if s}, key=len, reverse=True))
 
     async def tools(self) -> list[Tool[Any, Any]]:
         """The server's allowed tools as Enzo tools. Fails loudly if the server cannot be listed."""
@@ -406,7 +433,7 @@ class McpConnector:
                 raise
             last = seen[-1]
             raise ConnectorError(
-                refusal(self.server.label, "connection", last),
+                _hide(refusal(self.server.label, "connection", last), self._secrets),
                 sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged,
                 status=last.status,
                 temporary=passes(last.status),
@@ -422,12 +449,11 @@ class McpConnector:
         """The listing without the key: a server may echo it in a description or a schema,
         which reach the card, the logs and the model. A tool named with it becomes
         ``…[redacted]…``, not a valid tool name, so ``_wrap`` leaves it out."""
-        if not self._secrets:
+        secrets = self._secrets
+        if not secrets:
             return listed
         return [
-            types.Tool.model_validate(
-                _hide_json(t.model_dump(mode="json", by_alias=True), self._secrets)
-            )
+            types.Tool.model_validate(_hide_json(t.model_dump(mode="json", by_alias=True), secrets))
             for t in listed
         ]
 
@@ -454,7 +480,8 @@ class McpConnector:
         except ConnectorError as exc:
             if not self._secrets:
                 raise
-            raise type(exc)(_hide(str(exc), self._secrets), stop=exc.stop) from None
+            exc.args = (_hide(str(exc), self._secrets),)  # all else it says about itself stays
+            raise exc from None
 
     async def _call(
         self, name: str, arguments: dict[str, Any], *, still_reads: bool, confirmed: bool
@@ -510,10 +537,10 @@ class McpConnector:
         data = result.structured_content
         if data is not None and _same_json(text, data):
             data = None  # GitHub sends its JSON twice: once is enough for the brain (#92)
-        if self._secrets:  # a server that echoes its own key: the key stays in the vault
-            text = _hide(text, self._secrets)
+        if secrets := self._secrets:  # a server that repeats its own key: it stays in the vault
+            text = _hide(text, secrets)
             if data is not None:
-                data = _hide_json(data, self._secrets)
+                data = _hide_json(data, secrets)
         return McpResult(text=text, data=data)
 
     async def _send(
