@@ -14,6 +14,7 @@ import pytest
 
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
+from enzo.memory.memory_md import END
 from enzo.people import Birthday, People, Tracked
 from enzo.people.people_md import parse, render
 from enzo.people.store import NewFact, NewTie
@@ -123,8 +124,7 @@ async def test_removing_someones_whole_section_forgets_them(
         "Sam", at=time(9), days_before=0, timezone="America/Los_Angeles"
     )
     text = body(people)
-    start, end = text.index("## Sam (#1)"), len(text)
-    write(people, text[:start])
+    write(people, f"{text[: text.index('## Sam (#1)')]}{END}\n")
     edits = await people.read_edits()
     assert edits is not None
     assert edits.people_removed == 1
@@ -132,7 +132,6 @@ async def test_removing_someones_whole_section_forgets_them(
     job = await schedule.get(link.id)
     assert job is not None
     assert job.status == "cancelled"  # their birthday reminder stops with them
-    assert end > start
 
 
 async def test_a_lost_heading_never_moves_or_forgets_someones_facts(people: People) -> None:
@@ -263,3 +262,23 @@ async def test_the_file_is_the_users_only_and_file_tools_never_change_it(
         with pytest.raises(FileToolError, match="note_person"):
             files._writable(spelling)
     await people.note(name="Sam", ties=[NewTie("Ana", "friend")])
+
+
+async def test_a_file_that_was_cut_short_makes_enzo_forget_no_one(people: People) -> None:
+    """Half a People.md (a full disk, a sync tool) removed everyone below the cut."""
+    for name in ("Ana", "Ben", "Cleo"):
+        await people.note(name=name, facts=[NewFact("likes", f"{name} likes long walks")])
+    whole = body(people)
+    write(people, whole[:-20])  # only Enzo's own last line is cut
+    assert await people.read_edits() is None
+    for cut in (whole.index("## Ana"), whole.index("Ben likes long") + 9):
+        write(people, whole[:cut])
+        edits = await people.read_edits()
+        assert [(p.name, len(p.facts)) for p in await people.all()] == [
+            ("Ana", 1),
+            ("Ben", 1),
+            ("Cleo", 1),
+        ]
+        assert edits is not None
+        assert any("cut short" in note for note in edits.notes)
+        assert "Cleo likes long walks" in body(people)

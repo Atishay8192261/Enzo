@@ -570,9 +570,9 @@ class _Merge:
         missing = [r for r in self.active if r.id not in self.stands]
         if missing and written_at is None:
             self.note(
-                "Memory.md had lost the line near its top that tells Enzo which copy it is, so "
-                "nothing was removed from memory. To make Enzo forget something, delete just its "
-                "line."
+                "Memory.md was cut short, or had lost one of the two lines (near its top, and its "
+                "last) that tell Enzo which copy it is, so nothing was removed from memory. To "
+                "make Enzo forget something, delete just its line."
             )
             return []
         return [r for r in missing if written_at is not None and r.created_at <= written_at]

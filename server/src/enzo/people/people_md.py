@@ -11,6 +11,7 @@ back before the next message, the way it reads Memory.md (ADR 0023). The format:
   with where it came from and its number: ``- Likes: dark chocolate _(you said, …; #7)_``;
 - a comment near the top says when Enzo wrote this copy, so lines missing from an older copy are
   never taken as removed;
+- a comment on the last line shows that the copy is whole, as in Memory.md;
 - lines Enzo cannot read are kept for the user under "Not saved", with Enzo's notes.
 """
 
@@ -19,6 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from enzo.memory.memory_md import END, cut_short, ends, stamped
 from enzo.people.records import (
     LABELS,
     ORDER,
@@ -104,7 +106,8 @@ class Section:
 
 @dataclass(slots=True)
 class Parsed:
-    #: When Enzo wrote the copy the user edited; None when that line is gone.
+    #: When Enzo wrote the copy the user edited; None when that line is gone, or the file was
+    #: cut short: nothing is removed then.
     written_at: datetime | None = None
     sections: list[Section] = field(default_factory=list)
     #: The user's lines that Enzo cannot read, kept for them under "Not saved".
@@ -175,7 +178,7 @@ def parse(body: str) -> Parsed:  # noqa: PLR0915 - one pass over the lines, case
             item.append(stripped)  # a long line the editor wrapped
             continue
         close()
-        if stripped in _OWN:
+        if stripped in _OWN or ends(stripped):
             continue
         if in_not_saved and stripped.startswith(">"):
             out.notes.append(stripped)
@@ -183,6 +186,16 @@ def parse(body: str) -> Parsed:  # noqa: PLR0915 - one pass over the lines, case
         out.kept.append(stripped)
         out.moved = out.moved or not in_not_saved
     close()
+    return _half(out) if cut_short(body) else out
+
+
+def _half(out: Parsed) -> Parsed:
+    """A file that was cut short: nothing is removed, and its last line may be half a fact."""
+    out.written_at = None
+    last = out.sections[-1].lines if out.sections else []
+    if last and last[-1].id is None:
+        out.kept.append(f"- {last.pop().raw}")
+        out.moved = True
     return out
 
 
@@ -248,11 +261,7 @@ def render(
     notes: Sequence[str] = (),
 ) -> str:
     """Everyone, by name, each with their other names and facts; then what was not saved."""
-    stamp = (
-        f"<!-- Enzo wrote this copy at {written_at.isoformat()}. Leave this line as it is: it "
-        "tells your edits apart from Enzo's. -->"
-    )
-    lines = [TITLE, "", stamp, "", *INTRO]
+    lines = [TITLE, "", stamped(written_at), "", *INTRO]
     if not people:
         lines += ["", EMPTY]
     for person in sorted(people, key=lambda p: (p.name.casefold(), p.id)):
@@ -268,7 +277,7 @@ def render(
             lines += ["", *notes]
         if kept:
             lines += ["", *kept]
-    return "\n".join(lines) + "\n"
+    return "\n".join([*lines, "", END]) + "\n"
 
 
 __all__ = ["LABELS", "PEOPLE_FILE", "FactLine", "Parsed", "Section", "parse", "render"]
