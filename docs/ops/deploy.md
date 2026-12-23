@@ -79,9 +79,9 @@ were found when testing it (2026-12-23, Linux, Enzo 0.4.0 and 0.4.1):
 - **Enzo listens only on 127.0.0.1 inside the container**, so `docker run -p` can't reach it.
   Setting `ENZO_HOST=0.0.0.0` makes it listen on the container's network. Publish it on your own
   computer only: `-p 127.0.0.1:8787:8787`. A bare `-p 8787:8787` puts Enzo on your network, over
-  plain HTTP. What still protects it then: every request needs the gateway token (`enzo token`;
-  without it the answer is 401), and requests that name another host (such as your computer's IP
-  address) are refused (400). The token travels unencrypted on the network, though, so anyone who
+  plain HTTP. What still protects it then: Enzo's API answers 401 without the gateway token
+  (`enzo token`), the web app opens only through a sign-in link from `enzo web`, and requests that
+  name another host (such as your computer's IP address) are refused (400). The token travels unencrypted on the network, though, so anyone who
   can watch that traffic could take it. Don't open the port beyond your own computer.
 
 Also in a container: no keychain (the vault key is a file on the config volume), no desktop apps,
