@@ -91,7 +91,7 @@ def shoot(code_for, mode: str, phone: bool) -> None:
             page.wait_for_timeout(600)  # the page's own motion settles
             page.screenshot(path=OUT / f"1-list-{name}.png")
             page.get_by_text("What stays?").click()
-            page.get_by_text("Staying: memories").wait_for()
+            page.get_by_text("pictures no other chat shows").wait_for()
             page.wait_for_timeout(300)
             page.screenshot(path=OUT / f"4-what-stays-{name}.png")
             page.get_by_text("What stays?").click()
