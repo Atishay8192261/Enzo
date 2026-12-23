@@ -46,7 +46,8 @@ When you connect your Google Account, Enzo asks Google only for the access the f
 
 To answer you, Enzo sends the relevant parts of that data to the AI model provider you chose in Enzo's settings (for
 example Anthropic or OpenAI), under your own account with that provider, or to a model running on your own computer.
-That provider's terms govern what it keeps. Nothing is sent anywhere else.
+That provider's terms govern what it keeps. Otherwise it goes only where
+you tell Enzo to send it, such as an email you approve.
 
 Enzo's use and transfer of information received from Google APIs adheres to the
 [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including
@@ -54,8 +55,8 @@ the Limited Use requirements. In particular:
 
 - Google user data is used only to provide the features you see in Enzo.
 - It is not sold, not used for advertising, and not used to build user profiles for anyone else.
-- It is not used to train or improve AI or machine-learning models, Enzo's or anyone else's.
-- No person reads it. Enzo's developers never receive it.
+- Enzo does not use it to train or improve AI or machine-learning models.
+- Enzo's developers do not read it. They never receive it.
 
 Signing in uses a Google app registered by Enzo's developer, or one of your own if you set it up. Either way Google sends
 the sign-in to your computer, and Enzo keeps it there. The developer gets no sign-in and none of your data. Google shows
@@ -76,8 +77,11 @@ notification relay, never the content of your email, events or chats.
 
 - `/logout google` (or Accounts, Google, Disconnect or Sign out in the web app) removes Enzo's Google tokens and asks
   Google to end Enzo's access. You can also remove Enzo at <https://myaccount.google.com/connections>.
+- What Enzo read from Google for an answer stays with that chat, on your computer. Deleting a chat moves it to Enzo's
+  trash; its text stays in the database until you delete Enzo's folders.
 - `/memory`, `/people` and the web app let you see and delete what Enzo remembers.
-- Uninstalling Enzo and deleting its folders removes everything it stored.
+- Uninstalling Enzo and deleting its folders (`~/.local/share/enzo`, `~/.local/state/enzo`, `~/.config/enzo` and your
+  files in `~/Enzo`) removes everything it stored.
 
 ## Changes and contact
 
