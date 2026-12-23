@@ -322,7 +322,7 @@ describe("Accounts", () => {
     expect(screen.getByLabelText("Google sign-in link")).toHaveProperty("value", url);
     writeText.mockRejectedValueOnce(new Error("Clipboard blocked"));
     fireEvent.click(copy);
-    await screen.findByText("Could not copy. Select and copy the link manually.");
+    await screen.findByText("Could not copy. Select and copy it by hand.");
     fireEvent.click(copy);
     await screen.findByText("Copied.");
     expect(writeText).toHaveBeenCalledWith(url);
@@ -382,7 +382,8 @@ describe("Accounts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue with GitHub" }));
     expect(open).not.toHaveBeenCalled(); // user chooses browser rather than eager popup
     await screen.findByText("ABCD-1234");
-    const link = screen.getByRole("link", { name: "https://github.com/login/device" });
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Open GitHub" });
     expect(link.getAttribute("href")).toBe("https://github.com/login/device");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");

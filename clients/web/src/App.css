@@ -1881,6 +1881,11 @@ button.danger,
     radial-gradient(46% 26% at 72% 92%, rgb(var(--cloud) / var(--cloud-b)), transparent 70%);
   filter: blur(36px);
   animation: sky-drift 120s linear infinite alternate;
+  will-change: transform;
+}
+/* Only the sky that shows drifts: the hidden ones would cost frames for nothing. */
+.sky-look[data-on="false"] .sky-clouds {
+  animation-play-state: paused;
 }
 .sky-look {
   --cloud: 255 255 255;

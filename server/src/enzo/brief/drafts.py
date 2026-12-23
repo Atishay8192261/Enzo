@@ -38,10 +38,23 @@ DRAFTS_FILE = "brief.json"
 WORKFLOW = "draft-replies"
 #: Drafts saved in any 24 hours, by this tool, whoever asked.
 MAX_A_DAY = 3
+#: Unconfirmed tries in 24 hours that stop drafting until the oldest is a day old. They don't
+#: count toward MAX_A_DAY, but Gmail may have saved each one, so they can't be unlimited.
+MAX_UNCONFIRMED_A_DAY = 5
 #: Only an email this recent gets a draft: yesterday's mail, read the morning after.
 MAX_AGE = timedelta(days=2)
 #: What was drafted is kept this long: past it, the email is too old for a draft anyway.
 _KEEP = timedelta(days=3)
+#: Why an email gets no reply draft after Gmail did not confirm one for it: its record is kept
+#: (``_KEEP``), and no second draft is tried meanwhile, so none is ever made twice.
+UNCONFIRMED = (
+    "Gmail did not confirm a reply draft for this email, so Enzo won't draft it again for "
+    "3 days. Check Gmail Drafts: it may be there."
+)
+UNCONFIRMED_IN_RUN = (
+    "Gmail did not confirm one reply draft: check Gmail Drafts, it may be there. Enzo won't "
+    "draft that email again for 3 days."
+)
 #: Gmail tools the drafting needs: the find step's two, and the two this tool calls.
 NEEDS = ("gmail_search_threads", "gmail_get_thread", "gmail_get_message", "gmail_create_draft")
 LOGIN = "/login google"
@@ -57,17 +70,18 @@ type ToolLookup = Callable[[str], Tool[Any, Any] | None]
 
 
 class DraftRefusedError(ValueError):
-    """Why no draft was saved, in plain words for the brain and the user."""
+    """Why a draft could not be safely completed, in plain words."""
 
 
 @dataclass(frozen=True, slots=True)
 class Drafted:
-    """A reply draft this tool saved."""
+    """A draft attempt, confirmed only when Gmail answers."""
 
     message_id: str
     at: datetime
     to: str
     subject: str
+    confirmed: bool = True
 
     def words(self) -> str:
         return f"Draft ready in Gmail: {self.subject} (to {self.to})"
@@ -121,6 +135,10 @@ class DraftReplies:
 
     def drafted(self, since: datetime) -> list[Drafted]:
         """The drafts saved since then, oldest first."""
+        return [d for d in self._read()[1] if d.confirmed and d.at >= since]
+
+    def attempts(self, since: datetime) -> list[Drafted]:
+        """All draft attempts since the given time, oldest first."""
         return [d for d in self._read()[1] if d.at >= since]
 
     # Saving one.
@@ -155,10 +173,24 @@ class DraftReplies:
         async with self._lock:
             _, made = self._read()
             now = self._clock()
-            if any(d.message_id == message_id for d in made):
+            if any(
+                d.message_id == message_id and not d.confirmed and now - d.at < _KEEP for d in made
+            ):
+                raise DraftRefusedError(UNCONFIRMED)
+            if any(d.message_id == message_id and d.confirmed for d in made):
                 msg = "A reply draft for that email was already saved: it is in Gmail Drafts."
                 raise DraftRefusedError(msg)
-            if sum(now - d.at < timedelta(days=1) for d in made) >= MAX_A_DAY:
+            unconfirmed = sum(not d.confirmed and now - d.at < timedelta(days=1) for d in made)
+            if unconfirmed >= MAX_UNCONFIRMED_A_DAY:
+                msg = (
+                    f"Gmail did not confirm {unconfirmed} reply drafts in the last day, so "
+                    "Enzo stopped drafting until a day has passed. Check Gmail Drafts: they may "
+                    "be there."
+                )
+                raise DraftRefusedError(msg)
+            # Only drafts Gmail confirmed count toward the day's cap: an unconfirmed one blocks
+            # just its own email (above), for as long as its record is kept.
+            if sum(d.confirmed and now - d.at < timedelta(days=1) for d in made) >= MAX_A_DAY:
                 msg = (
                     f"{MAX_A_DAY} reply drafts were saved in the last day: no more until tomorrow."
                 )
@@ -173,13 +205,29 @@ class DraftReplies:
             if revocations != self._revocations:
                 msg = "Draft replies were turned off, so no reply draft was saved."
                 raise DraftRefusedError(msg)
-            await self._call("gmail_create_draft", **args)
+            pending = Drafted(message_id, now, where.to, where.subject, confirmed=False)
+            on, latest = self._read()
+            self._write(on, [*latest, pending])
+            try:
+                response = await self._call("gmail_create_draft", **args)
+                draft_id = response.get("id")
+                if not isinstance(draft_id, str) or not draft_id:
+                    raise ValueError("Gmail did not return a draft ID")
+            except Exception as exc:
+                raise DraftRefusedError(UNCONFIRMED) from exc
             saved = Drafted(message_id, now, where.to, where.subject)
             on, latest = self._read()
-            self._write(on, [*latest, saved])
+            try:
+                self._write(on, [d for d in latest if d.message_id != message_id] + [saved])
+            except Exception as exc:
+                msg = "Gmail may have saved it; Enzo could not record it. Check Gmail Drafts."
+                raise DraftRefusedError(msg) from exc
         log.info(
             "drafts.saved",
-            extra={"drafted_today": 1 + sum(now - d.at < timedelta(days=1) for d in made)},
+            extra={
+                "drafted_today": 1
+                + sum(d.confirmed and now - d.at < timedelta(days=1) for d in made)
+            },
         )
         return saved
 
@@ -217,7 +265,13 @@ class DraftReplies:
         body = {
             "drafts": on,
             "drafted": [
-                {"id": d.message_id, "at": d.at.isoformat(), "to": d.to, "subject": d.subject}
+                {
+                    "id": d.message_id,
+                    "at": d.at.isoformat(),
+                    "to": d.to,
+                    "subject": d.subject,
+                    "confirmed": d.confirmed,
+                }
                 for d in made
                 if d.at >= cutoff
             ],
@@ -235,7 +289,15 @@ def _made(raw: object) -> list[Drafted]:
     for item in raw["drafted"]:
         try:
             at = datetime.fromisoformat(item["at"])
-            made.append(Drafted(str(item["id"]), at, str(item["to"]), str(item["subject"])))
+            made.append(
+                Drafted(
+                    str(item["id"]),
+                    at,
+                    str(item["to"]),
+                    str(item["subject"]),
+                    item.get("confirmed", True) is True,
+                )
+            )
         except (KeyError, TypeError, ValueError):
             continue
     return made
@@ -392,10 +454,14 @@ def finisher(drafts: DraftReplies) -> Finisher:
     """The run's result in code, from the drafts really saved: never the model's own account."""
 
     async def finish(run: Run, _rows: Sequence[StepRun], _result: str | None) -> str:
-        made = drafts.drafted(run.created_at)
-        if not made:
+        attempts = drafts.attempts(run.created_at)
+        made = [d for d in attempts if d.confirmed]
+        uncertain = any(not d.confirmed for d in attempts)
+        if not made and not uncertain:
             return "No email needed an answer: no reply drafts were saved."
         lines = [d.words() for d in made]
+        if uncertain:
+            lines.append(UNCONFIRMED_IN_RUN)
         return "\n".join([*lines, "Nothing was sent: open Gmail Drafts to send or change them."])
 
     return finish

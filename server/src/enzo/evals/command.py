@@ -128,8 +128,13 @@ def choose(
     connected = [n for n, c in config.brains.items() if usable(c)]
     if not connected:
         providers = list(dict.fromkeys(c.provider_name for c in config.brains.values()))
-        logins = ", ".join(f"/login {p}" for p in providers)
-        msg = f"No model account is connected, so there is nothing to test. Connect one: {logins}"
+        keys = ", ".join(p for p in providers if p != "chatgpt")
+        # A shell has no /login: it is the terminal app's, so say where to type it.
+        msg = (
+            "No model account is connected, so there is nothing to test. Connect one in the "
+            "terminal app: run `enzo`, then /login chatgpt (your ChatGPT plan, no key needed) "
+            f"or /login with an API key ({keys})."
+        )
         raise LookupError(msg)
     if "all" in wanted:
         return connected

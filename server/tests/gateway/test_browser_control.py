@@ -293,3 +293,12 @@ async def test_a_turn_that_ends_leaves_the_page_to_the_user_in_control(
     await browsers.turn_ended(chat, "final_answer")
     assert browsers.active(chat)  # kept for the user, closed later if left
     assert chat in browsers._idle
+
+
+async def test_a_reopened_chat_says_which_site_its_browser_is_on(
+    web: Any, browsers: Browsers, chat: uuid.UUID, page: Page
+) -> None:
+    """A card may ask the user to take control: after a reload the app must find the browser."""
+    assert (await web.get(f"/conversations/{chat}")).json()["browser"] == "shop.test"
+    browsers._sessions.clear()
+    assert (await web.get(f"/conversations/{chat}")).json()["browser"] is None

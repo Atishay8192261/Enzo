@@ -1,0 +1,26 @@
+[
+  {
+    "name": "notion",
+    "label": "Notion",
+    "url": "https://mcp.notion.com/mcp",
+    "what": "pages and databases"
+  },
+  {
+    "name": "linear",
+    "label": "Linear",
+    "url": "https://mcp.linear.app/mcp",
+    "what": "issues and projects"
+  },
+  {
+    "name": "atlassian",
+    "label": "Atlassian",
+    "url": "https://mcp.atlassian.com/v2/mcp",
+    "what": "Jira and Confluence"
+  },
+  {
+    "name": "sentry",
+    "label": "Sentry",
+    "url": "https://mcp.sentry.dev/mcp",
+    "what": "errors in your apps"
+  }
+]

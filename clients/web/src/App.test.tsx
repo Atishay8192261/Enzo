@@ -929,6 +929,22 @@ describe("App", () => {
     return { ...client, createConversation: () => client.conversation("c1") };
   }
 
+  it("shows the browser and Take control in a reopened chat whose card needs them", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:page");
+    URL.revokeObjectURL = vi.fn();
+    const client = waitingOn({
+      conversation: async () => ({
+        ...CONVERSATION,
+        pending_approvals: [{ ...CARD, tool: "browser_ask_control", summary: "Take control" }],
+        browser: "shop.test",
+      }),
+      browserPreview: async () => new Blob(["x"], { type: "image/png" }),
+      takeBrowserControl: vi.fn(),
+    } as Partial<Client>);
+    render(<App client={client} />);
+    expect(await screen.findByRole("button", { name: "Take control" })).toBeTruthy();
+  });
+
   it("sends a card's answer once: its buttons wait while it is on its way (#139)", async () => {
     let answer = () => {};
     const decide = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
@@ -2266,7 +2282,10 @@ describe("Connectors: signing in (ADR 0098)", () => {
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.click(await within(panel).findByRole("button", { name: "Check Notes again" }));
-    await within(panel).findByText("http://127.0.0.1:8787/auth/mcp/l2");
+    expect(await within(panel).findByLabelText("Connector sign-in link")).toHaveProperty(
+      "value",
+      "http://127.0.0.1:8787/auth/mcp/l2",
+    );
     expect(signInAgainConnector).toHaveBeenCalledWith("notes");
     finish?.();
     await within(panel).findByText("Notes works.");
@@ -2976,5 +2995,26 @@ describe("first run polish", () => {
     expect(css).toContain(".fr-row:hover:not(:disabled) {");
     // White tiles: the mark is dark in both modes (the app's ink is light in dark mode).
     expect(rule(".fr-row .brand-mark")).toContain("color: #1d1d1f");
+  });
+});
+
+describe("first run frames", () => {
+  it("draws no app sky under the first run, which paints its own", async () => {
+    const setup = vi.fn(async () => ({ done: false, finished_at: null, mac: false }));
+    const finishSetup = vi.fn(async () => ({ done: true, finished_at: null, mac: false }));
+    render(<App client={fakeClient({ setup, finishSetup })} />);
+    await waitFor(() => expect(document.querySelector(".first-run")).not.toBeNull());
+    expect(document.querySelector(".sky")).toBeNull();
+  });
+
+  it("animates only what the GPU can blend: no repainting filters or blurs that move", () => {
+    const firstRun = readFileSync(`${process.cwd()}/src/firstrun.css`, "utf8");
+    const app = readFileSync(`${process.cwd()}/src/App.css`, "utf8");
+    const twinkle = firstRun.slice(firstRun.indexOf("@keyframes fr-twinkle"));
+    expect(twinkle.slice(0, twinkle.indexOf("}\n}"))).not.toContain("filter");
+    expect(firstRun).not.toContain("backdrop-filter");
+    expect(app).toContain(
+      '.sky-look[data-on="false"] .sky-clouds {\n  animation-play-state: paused;',
+    );
   });
 });

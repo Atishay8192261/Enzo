@@ -47,6 +47,16 @@ def catalog() -> BrainsConfig:
     )
 
 
+def test_no_account_says_where_to_connect_one_from_a_shell() -> None:
+    with pytest.raises(LookupError) as refused:
+        command.choose(catalog(), [], lambda _c: False)
+    assert str(refused.value) == (
+        "No model account is connected, so there is nothing to test. Connect one in the terminal "
+        "app: run `enzo`, then /login chatgpt (your ChatGPT plan, no key needed) or /login with "
+        "an API key (anthropic, openai)."
+    )
+
+
 def test_by_default_each_account_is_tested_on_its_everyday_brain() -> None:
     config = catalog()
     assert command.choose(config, [], lambda _c: True) == [

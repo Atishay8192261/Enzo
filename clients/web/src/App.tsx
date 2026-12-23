@@ -1169,7 +1169,9 @@ export function App({
         .join(" ")}
       inert={panel !== null}
     >
-      <Sky look={sky} />
+      {/* The first run paints its own sky over the whole screen: the one under it would only
+          cost frames. */}
+      {!firstRun && setupKnown && <Sky look={sky} />}
       {!setupKnown && <div className="boot-hold" aria-hidden="true" />}
       {firstRun && (
         <FirstRun

@@ -137,6 +137,14 @@ def _download(http: httpx2.Client, url: str, asset: Asset, target: Path) -> None
             raise TuiError(msg)
         Path(tmp).chmod(0o700)  # runnable by the user only, like the rest of Enzo's files
         os.replace(tmp, target)
+    except httpx2.HTTPError as exc:
+        # Offline, a proxy, a dropped connection: say so, never a traceback.
+        Path(tmp).unlink(missing_ok=True)
+        msg = (
+            "Could not download the terminal app: GitHub could not be reached. Check your "
+            "connection, then run enzo again."
+        )
+        raise TuiError(msg) from exc
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

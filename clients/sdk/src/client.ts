@@ -63,6 +63,8 @@ export interface Conversation {
   /** Enzo learns nothing from it, never lists or finds it, and deletes it some days after its
    * last message, unless kept (EZ-09, ADR 0065). */
   temporary?: boolean;
+  /** The site its open browser task is on, so a reopened app shows the browser again. */
+  browser?: string | null;
 }
 
 /** One past chat in the list (#38). */

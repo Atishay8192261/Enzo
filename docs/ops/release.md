@@ -38,8 +38,13 @@ the `pypi` environment is created on the first release. To approve each publish 
      and checks the archive and each file Enzo keeps against the pinned SHA-256
      (`.github/release/fetch_model.py`). Enzo downloads it from the release first (ADR 0048).
    - It rehearses the install on Linux and macOS, including the model download from a mirror.
-   - It creates the GitHub release with the binaries, the model and `install.sh`, then publishes
-     to PyPI.
+   - It creates the GitHub release with the binaries, the model and `install.sh`, not yet marked
+     latest, then publishes to PyPI.
+   - It waits until PyPI's index serves the new version (up to 10 minutes), installs it with the
+     release's own `install.sh` as a new user would, and only then marks the release latest. Until
+     then `releases/latest/download/install.sh` still gives the previous release, which PyPI already
+     serves, so new installs never land in the gap between the two. If this job fails, the release
+     stays published but not latest: fix the cause and re-run the job.
 
 If any step fails, nothing is published after it. Fix it, delete the tag, and tag again. A version
 that reached PyPI can never be uploaded again: release the next version instead.
