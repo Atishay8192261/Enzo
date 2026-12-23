@@ -2,6 +2,7 @@
 saved with their source, secrets and orders never, people to People, and no model or tool sees
 the paste."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,10 @@ from enzo.agent.service import ConversationService
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
 from enzo.memory import Memory, memory_tools
+from enzo.memory import store as memory_store
 from enzo.memory.importing import HIDDEN, MAX_BYTES, PROMPT, candidates, kind_of
 from enzo.people import People
+from enzo.people import store as people_store
 from enzo.people.records import provenance
 from enzo.people.store import NewFact
 from enzo.store.repository import Store
@@ -282,3 +285,47 @@ async def test_a_fact_imported_again_with_other_end_punctuation_is_not_added_twi
     # Only imports compare this loosely: the user's own words keep People's ordinary check.
     told = await people.note(name="Ana", facts=[NewFact("other", "My sister Ana is a doctor!")])
     assert len(told.added) == 1
+
+
+NAMES = [
+    "Aria",
+    "Bram",
+    "Cleo",
+    "Dara",
+    "Elio",
+    "Fenn",
+    "Gia",
+    "Hale",
+    "Ivo",
+    "Juno",
+    "Kira",
+    "Lior",
+]
+
+
+async def test_a_long_import_writes_memory_md_and_people_md_once_each(
+    store: Store, memory: Memory, people: People, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rewriting both files after every line made a 400-line import slower with each line (found
+    2026-12-23 under load: 8 s per 100 people at the start, 62 s per 100 after 800)."""
+    writes = {"Memory.md": 0, "People.md": 0}
+
+    def counted(real: Callable[[Path, str], object]) -> Callable[[Path, str], object]:
+        def write(path: Path, body: str) -> object:
+            writes[path.name] += 1
+            return real(path, body)
+
+        return write
+
+    monkeypatch.setattr(memory_store, "_write_whole", counted(memory_store._write_whole))
+    monkeypatch.setattr(people_store, "_write_whole", counted(people_store._write_whole))
+    facts = [f"- Keeps notebook number {i} on the top shelf" for i in range(len(NAMES))]
+    kin = [f"- My cousin {name} lives in Leeds" for name in NAMES]
+    paste = "\n".join(facts + kin)
+    body = {"source": "ChatGPT", "paste": paste, "picked": list(range(1, 2 * len(NAMES) + 1))}
+    async with client(service(store, memory, people)) as c:
+        out = (await c.post("/memory/import/save", json=body)).json()
+    assert (out["memories"], out["people"]) == (len(NAMES), len(NAMES))
+    assert writes == {"Memory.md": 1, "People.md": 1}
+    assert "notebook number 11" in (memory.file or Path()).read_text()
+    assert "Lior" in (people.file or Path()).read_text()

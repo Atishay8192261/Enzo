@@ -1,5 +1,6 @@
 """``/memory``: what Enzo remembers, with where each fact came from, and forgetting one (§15.2)."""
 
+import contextlib
 import logging
 import uuid
 from datetime import date, datetime
@@ -257,31 +258,37 @@ async def _save(body: SaveImportIn, s: ConversationService) -> ImportedOut:
     picked = set(body.picked)
     saved: set[int] = set()
     out = ImportedOut(memories=0, people=0, skipped=[])
-    for row in rows:
-        if row.n not in picked:
-            continue
-        never = row.mark in ("secret", "instruction")  # a paste never gives Enzo orders
-        if never or row.memory is not None or row.same_as in saved:
-            out.skipped.append(f"line {row.n}: {row.note}")
-            continue
-        try:
-            if row.person and s.people is not None:  # a repeated person line too
-                noted = await s.people.note(
-                    name=row.person,
-                    relation=row.relation,
-                    facts=[NewFact("other", row.text)],
-                    imported_from=body.source.strip(),
-                )
-                if not noted.added:
-                    out.skipped.append(f"line {row.n}: People already has this")
-                    continue
-                out.people += 1
-            else:
-                await memory.remember(row.text, kind=row.kind, imported_from=body.source.strip())
-                out.memories += 1
-            saved.add(row.n)
-        except (MemoryRefusedError, PeopleRefusedError) as exc:
-            out.skipped.append(f"line {row.n}: {exc}")
+    async with contextlib.AsyncExitStack() as writes:  # each file written once, not per line
+        await writes.enter_async_context(memory.one_write())
+        if s.people is not None:
+            await writes.enter_async_context(s.people.one_write())
+        for row in rows:
+            if row.n not in picked:
+                continue
+            never = row.mark in ("secret", "instruction")  # a paste never gives Enzo orders
+            if never or row.memory is not None or row.same_as in saved:
+                out.skipped.append(f"line {row.n}: {row.note}")
+                continue
+            try:
+                if row.person and s.people is not None:  # a repeated person line too
+                    noted = await s.people.note(
+                        name=row.person,
+                        relation=row.relation,
+                        facts=[NewFact("other", row.text)],
+                        imported_from=body.source.strip(),
+                    )
+                    if not noted.added:
+                        out.skipped.append(f"line {row.n}: People already has this")
+                        continue
+                    out.people += 1
+                else:
+                    await memory.remember(
+                        row.text, kind=row.kind, imported_from=body.source.strip()
+                    )
+                    out.memories += 1
+                saved.add(row.n)
+            except (MemoryRefusedError, PeopleRefusedError) as exc:
+                out.skipped.append(f"line {row.n}: {exc}")
     log.info(
         "memory.imported",
         extra={"memories": out.memories, "people": out.people, "skipped": len(out.skipped)},
