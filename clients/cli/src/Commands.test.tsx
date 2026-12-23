@@ -127,6 +127,17 @@ describe("the slash-command list (#34)", () => {
     expect(s.captureCharFrame()).toContain("❯ /"); // what was typed stays
   });
 
+  it("an error on a chat with no messages yet still shows on the opening screen", async () => {
+    const conversation = async (id: string) => {
+      if (id !== "999") return CONVERSATION;
+      throw new Error("/conversations/999 failed: Enzo could not open it");
+    };
+    await using s = await screen(fakeClient({ conversation }));
+    await enter(s, "/open 999");
+    const frame = await until(s, "Enzo could not open it");
+    expect(frame).toContain("your personal agent"); // still the opening screen
+  });
+
   it("/logout and /check only offer accounts that are connected", async () => {
     await using s = await screen(fakeClient());
     await type(s, "/logout ");
