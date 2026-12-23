@@ -1,4 +1,4 @@
-# ADR 0116 — A connector that was out of reach comes back by itself
+# ADR 0119 — A connector that was out of reach comes back by itself
 
 - **Status:** Accepted (2026-12-23), from the connector test runs Atishay asked for the same day.
 - **Spec:** §8.2 (status in plain words), §8.3 (failures). Builds on ADR 0012, 0026, 0062, 0098.

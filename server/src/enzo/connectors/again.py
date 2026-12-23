@@ -1,4 +1,4 @@
-"""Trying a connector again by itself after it was out of reach (ADR 0116).
+"""Trying a connector again by itself after it was out of reach (ADR 0119).
 
 Enzo lists a connector's tools when it starts and on a check. Offline at that moment (a laptop
 opened before its network is up, a service that is down) used to mean no tools until the person
