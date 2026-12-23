@@ -1,0 +1,175 @@
+# Self-host checks on a real Linux machine: always-on with systemd, and `enzo deploy` over SSH to
+# a second, clean Linux server (a container). A model stand-in answers turns: no keys, no cost.
+name: Self-host test
+
+on:
+  push:
+    branches: ["test/selfhost-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  always-on:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Build and install this commit as a user would (install.sh with the wheel)
+        run: |
+          set -x
+          (cd server && uv build --wheel)
+          WHEEL=$(ls "$PWD"/server/dist/*.whl)
+          ENZO_PACKAGE="$WHEEL" sh install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Model stand-in
+        run: |
+          PY="$(dirname "$(readlink -f "$(command -v enzo)")")/python"
+          nohup "$PY" -I .github/selfhost/standin.py 127.0.0.1 18999 http://127.0.0.1:18999/v1 "$HOME/brains.toml" > standin.log 2>&1 &
+          sleep 2; cat standin.log
+      - name: The user's systemd before install
+        run: |
+          set -x
+          id; loginctl show-user "$USER" || true
+          ls -ld /run/systemd/system
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --user show-environment | head -3 || true
+      - name: enzo service install
+        run: |
+          set -x
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          printf 'ENZO_BRAINS_CONFIG=%s\nENZO_USE_ENV_KEYS=1\nOPENAI_API_KEY=stand-in\nENZO_EMBEDDINGS=off\nENZO_UPDATE_CHECK=off\n' "$HOME/brains.toml" > ~/.config/environment.d/enzo-test.conf
+          systemctl --user daemon-reexec || true
+          time enzo service install
+          enzo service status
+          loginctl show-user "$USER" -p Linger
+      - name: A turn through the service
+        run: |
+          set -x
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          time enzo ask --no-stdin --json "Reply with exactly: hello"
+      - name: kill -9 the gateway; systemd starts it again
+        run: |
+          set -x
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          PID=$(systemctl --user show -p MainPID --value enzo)
+          kill -9 "$PID"
+          for i in $(seq 1 60); do NEW=$(systemctl --user show -p MainPID --value enzo); [ "$NEW" != 0 ] && [ "$NEW" != "$PID" ] && curl -fsS http://127.0.0.1:8789/healthz && break; sleep 1; done
+          echo "old $PID new $NEW after ${i}s"
+          systemctl --user show -p NRestarts enzo
+          enzo service status
+      - name: Restart the user's systemd (as after a reboot, with linger on)
+        run: |
+          set -x
+          sudo systemctl restart "user@$(id -u).service"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8789/healthz && break; sleep 1; done
+          echo "answered after ${i}s"
+          enzo service status
+          time enzo ask --no-stdin --json "Reply with exactly: hello again"
+      - name: enzo service remove leaves nothing running or installed
+        run: |
+          set -x
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          enzo service remove
+          ls -la ~/.config/systemd/user/ || true
+          test ! -e ~/.config/systemd/user/enzo.service
+          sleep 3
+          ! pgrep -af "enzo serve"
+          ! pgrep -af "pgserver.*postgres"
+          ! curl -fsS http://127.0.0.1:8789/healthz
+          ls ~/.local/share/enzo
+      - if: always()
+        name: Logs
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          journalctl --user -u enzo --no-pager -n 80 || true
+          tail -n 40 ~/.local/state/enzo/logs/gateway.log || true
+
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Build and install this commit here (the laptop)
+        run: |
+          set -x
+          (cd server && uv build --wheel)
+          echo "WHEEL=$(ls "$PWD"/server/dist/*.whl)" >> "$GITHUB_ENV"
+          ENZO_PACKAGE="$(ls "$PWD"/server/dist/*.whl)" sh install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: A clean Linux server (container with systemd and sshd), a throwaway key
+        run: |
+          set -x
+          ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/enzo_test
+          docker build -q -t enzo-target --build-arg KEY="$(cat ~/.ssh/enzo_test.pub)" -f .github/selfhost/target.Dockerfile .github/selfhost
+          docker run -d --name target --hostname target --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --tmpfs /run --tmpfs /run/lock --add-host=host.docker.internal:host-gateway -p 2222:22 enzo-target
+          printf 'Host target\n  HostName 127.0.0.1\n  Port 2222\n  User me\n  IdentityFile ~/.ssh/enzo_test\n  StrictHostKeyChecking accept-new\n' >> ~/.ssh/config
+          for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
+          ssh target 'uname -a; systemctl is-system-running; free -m | head -2'
+      - name: Model stand-in, reachable from the server
+        run: |
+          PY="$(dirname "$(readlink -f "$(command -v enzo)")")/python"
+          nohup "$PY" -I .github/selfhost/standin.py 0.0.0.0 18999 http://host.docker.internal:18999/v1 "$PWD/brains.toml" > standin.log 2>&1 &
+          sleep 2; cat standin.log
+          scp -q brains.toml target:brains.toml
+          ssh target 'mkdir -p ~/.config/environment.d && printf "ENZO_BRAINS_CONFIG=%s\nENZO_USE_ENV_KEYS=1\nOPENAI_API_KEY=stand-in\nENZO_EMBEDDINGS=off\nENZO_UPDATE_CHECK=off\n" "$HOME/brains.toml" > ~/.config/environment.d/enzo-test.conf'
+      - name: First deploy
+        run: |
+          set -x
+          time enzo deploy target --package "$WHEEL" --yes
+          enzo deploy status
+      - name: A turn on the server, through the tunnel
+        run: |
+          set -x
+          time enzo ask --no-stdin --json "Reply with exactly: hello"
+      - name: A crash there (kill -9)
+        run: |
+          set -x
+          ssh target 'kill -9 $(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show -p MainPID --value enzo)'
+          sleep 15
+          enzo deploy status
+          ssh target 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show -p NRestarts enzo'
+      - name: The server restarts
+        run: |
+          set -x
+          docker restart target
+          for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
+          for i in $(seq 1 90); do enzo deploy status && break; sleep 2; done
+          time enzo ask --no-stdin --json "Reply with exactly: after the restart"
+      - name: Redeploy (same version)
+        run: |
+          set -x
+          time enzo deploy target --package "$WHEEL" --yes
+          enzo deploy status
+      - name: The connection is lost halfway through a deploy, then it is run again
+        run: |
+          set -x
+          enzo deploy remove --yes || enzo deploy remove
+          ( enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 & echo $! > half.pid )
+          sleep 12
+          docker network disconnect bridge target
+          sleep 20
+          kill "$(cat half.pid)" || true
+          docker network connect bridge target
+          cat half.log
+          for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
+          time enzo deploy target --package "$WHEEL" --yes
+          enzo deploy status
+          time enzo ask --no-stdin --json "Reply with exactly: after the lost connection"
+      - name: Remove leaves nothing running or installed there
+        run: |
+          set -x
+          enzo deploy remove --yes || enzo deploy remove
+          ssh target 'ls -la ~/.config/systemd/user/ || true; test ! -e ~/.config/systemd/user/enzo.service; ! pgrep -af "enzo serve"; ls ~/.local/share/enzo || true'
+          enzo deploy status || true
+      - if: always()
+        name: Logs
+        run: |
+          cat standin.log || true
+          ssh target 'XDG_RUNTIME_DIR=/run/user/$(id -u) journalctl --user -u enzo --no-pager -n 80; tail -n 40 ~/.local/state/enzo/logs/gateway.log' || true
