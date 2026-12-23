@@ -262,6 +262,8 @@ class Attempt:
     #: Set when the attempt ended.
     done: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
+    #: Run once signed in, before the attempt says so (keep the tokens); a CustomError fails it.
+    keep: Callable[["Attempt"], Awaitable[None]] | None = None
 
     async def redirect(self, url: str) -> None:
         if not _safe_url(url):  # the server chose it: never send the browser to javascript: etc.
@@ -291,13 +293,18 @@ class SignIns:
         return self._attempts.get(login_id)
 
     async def start(
-        self, spec: ServerSpec, connector_for: ConnectorFor, *, again: bool = False
+        self,
+        spec: ServerSpec,
+        connector_for: ConnectorFor,
+        *,
+        again: bool = False,
+        keep: Callable[[Attempt], Awaitable[None]] | None = None,
     ) -> Attempt:
         """Begin signing in: the attempt runs in the background, listing the tools through the
         SDK's provider. Returns once the server's sign-in page is known; a CustomError if the
         server could not be reached or asks for no sign-in."""
         self._forget_stale()
-        attempt = Attempt(secrets.token_urlsafe(16), spec, self._clock(), again)
+        attempt = Attempt(secrets.token_urlsafe(16), spec, self._clock(), again, keep=keep)
         auth = provider(
             spec.url or "",
             self.callback_url,
@@ -329,6 +336,8 @@ class SignIns:
     async def _run(self, attempt: Attempt, connector: McpConnector) -> None:
         try:
             attempt.tools = await list_tools(connector, None, wait_s=ATTEMPT_TTL_S)
+            if attempt.keep is not None:
+                await attempt.keep(attempt)
             attempt.status = "connected"
         except CustomError as exc:
             attempt.status, attempt.message = "failed", str(exc)
@@ -341,7 +350,8 @@ class SignIns:
 
     async def finish(self, params: dict[str, str]) -> Attempt | None:
         """The browser came back. None for an unknown state (nothing is touched then). Each
-        state is accepted once."""
+        state is accepted once. Still "pending" when the service is slow: the attempt goes on, and
+        only the browser stops waiting."""
         state = params.get("state", "")
         attempt = next(
             (
@@ -367,9 +377,6 @@ class SignIns:
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(DISCOVERY_TIMEOUT_S):
                 await attempt.done.wait()
-        if attempt.status == "pending":
-            attempt.status = "failed"
-            attempt.message = "The server took too long to finish signing in. Try again."
         return attempt
 
     async def _end(self, attempt: Attempt) -> None:

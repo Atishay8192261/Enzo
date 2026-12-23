@@ -71,6 +71,12 @@ def tavily_routes(auth: params.Depends, port: int) -> APIRouter:
                 f"{attempt.message} You can close this tab and go back to Enzo.",
                 link=_LINK,
             )
+        if attempt.status == "pending":
+            return _page(
+                "Still finishing",
+                "Tavily is slow to answer. You can close this tab: Enzo goes on by itself.",
+                link=_LINK,
+            )
         return _page("Tavily sign-in did not finish", attempt.message or "Try again.", 400, _LINK)
 
     @router.get("/auth/tavily/{login_id}", include_in_schema=False, response_model=None)
