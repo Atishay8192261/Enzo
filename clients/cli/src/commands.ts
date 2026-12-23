@@ -1738,9 +1738,7 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     "To change one, just tell Enzo. /forget removes one.",
     "/memory quiet <number> keeps one but never brings it up; /memory unquiet <number> undoes it.",
     ...(memories.some((m) => m.always)
-      ? [
-          "“Always in mind” goes with every message: /memory always <number> off stops it.",
-        ]
+      ? ["“Always in mind” goes with every message: /memory always <number> off stops it."]
       : []),
     ...copy,
     ...meaning,
