@@ -1573,8 +1573,9 @@ export function parseConnector(
 }
 
 /** The link while the user signs in to a server (its own line: a terminal must never wrap it). */
-export function signInWords(name: string, url: string): string {
-  return `Finish signing in to ${name} in your browser. If no page opened, go to:\n${url}`;
+export function signInWords(name: string, url: string, tip: string | null = null): string {
+  const finish = `Finish signing in to ${name} in your browser.${tip ? ` ${tip}` : ""}`;
+  return `${finish} If no page opened, go to:\n${url}`;
 }
 
 /** What a server offers, before the user decides: reads run, changes ask first. */

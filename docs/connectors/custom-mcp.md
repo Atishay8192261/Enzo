@@ -40,7 +40,7 @@ copy); once you allow it, Enzo lists the tools and you confirm the reads as usua
 - The sign-in (tokens) lives in the vault entry `connector:<name>`, not in `mcp-servers.json`. Enzo refreshes it by
   itself and keeps the new one.
 - If the server stops accepting it (you revoked Enzo's access, or the refresh is refused), the connector pauses with
-  "sign in again". `/connectors check <name>` (web: **Check again**) signs in again.
+  "sign in again". `/connectors check <name>` (web: **Sign in again**) signs in again.
 - Enzo never opens a browser by itself in the background.
 
 Web: Settings → Connections → Connectors: a name, the address or command, the key if it needs one (or Sign in), then
@@ -58,6 +58,19 @@ You still see its tools and press **Add** before anything is saved. A service al
 The addresses are in `clients/chat/src/popular.json`. `scripts/check_sign_ins.py` tries each one as far as it goes
 without an account: it registers Enzo there and opens the sign-in page once. A service goes on the list only after that
 passes.
+
+### Services Enzo only reads (ADR 0115)
+
+When you **sign in** to these, Enzo keeps to a short list of their tools. The others are not listed, and Enzo refuses to
+call them even by name, whatever name you gave the connector. A tool the service adds later is blocked too.
+
+- **Stripe** (`https://mcp.stripe.com`): reading and searching only. No refunds, charges, payment links or transfers. Start
+  with a sandbox, which you pick on Stripe's sign-in page. Stripe ends every sign-in after 14 days. Then press **Sign in
+  again**, or run `/connectors check stripe`.
+- **Hugging Face** (`https://huggingface.co/mcp?login`): searching and reading the Hub only. No Jobs or Sandboxes (they cost
+  money), no repository changes, and no Spaces (they run other people's code).
+
+Their buttons, and Todoist's, are in `popular.json` but `hidden` until the script passes for them.
 
 These cannot be on it today (their docs, read 2026-12-23):
 

@@ -22,5 +22,27 @@
     "label": "Sentry",
     "url": "https://mcp.sentry.dev/mcp",
     "what": "errors in your apps"
+  },
+  {
+    "name": "todoist",
+    "label": "Todoist",
+    "url": "https://ai.todoist.net/mcp",
+    "what": "tasks and projects",
+    "hidden": true
+  },
+  {
+    "name": "stripe",
+    "label": "Stripe",
+    "url": "https://mcp.stripe.com",
+    "what": "payments and customers, reading only",
+    "tip": "Start with a sandbox: you pick one on Stripe's page. Stripe asks you to sign in again every 14 days.",
+    "hidden": true
+  },
+  {
+    "name": "huggingface",
+    "label": "Hugging Face",
+    "url": "https://huggingface.co/mcp?login",
+    "what": "models, datasets and papers, reading only",
+    "hidden": true
   }
 ]

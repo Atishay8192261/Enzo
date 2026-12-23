@@ -179,7 +179,8 @@ class McpServer:
     name: str
     #: Shown to the user, e.g. "GitHub".
     label: str
-    #: Server-side tool names to expose. Keep it to what Enzo needs: fewer tools, better choices.
+    #: Server-side tool names to use: no other is listed or called. Keep it to what Enzo needs:
+    #: fewer tools, better choices.
     allow: frozenset[str] | None = None
     #: Per server-side tool: make a gated call exact before asking (e.g. pin a merge to a commit).
     prepare: Mapping[str, PrepareFn] = field(default_factory=dict)
@@ -399,6 +400,10 @@ class McpConnector:
     async def _call(
         self, name: str, arguments: dict[str, Any], *, still_reads: bool, confirmed: bool
     ) -> McpResult:
+        # Not only left out of the list: a tool Enzo does not offer is never sent, whoever asks.
+        if self.server.allow is not None and name not in self.server.allow:
+            msg = f"Enzo does not use {self.server.label}'s “{name}”, so nothing was sent."
+            raise ConnectorError(msg)
         self._check_running()
         if self._ready is not None:
             await self._ready()

@@ -2266,6 +2266,44 @@ describe("Connectors", () => {
     );
   });
 
+  it("offers one click to sign in again when a sign-in ended", async () => {
+    const stopped = {
+      name: "linear",
+      label: "Linear",
+      transport: "http" as const,
+      where: "https://mcp.linear.app/mcp",
+      has_key: false,
+      sign_in: true,
+      state: "stopped" as const,
+      detail: "Linear rejected the sign-in or token: sign in again with /connectors check linear.",
+      tools: [],
+    };
+    const works = { ...stopped, state: "working" as const, detail: null };
+    let signed = false;
+    const signInAgainConnector = vi.fn(async () => ({ login_id: "l2", url: "http://x/auth" }));
+    const panel = await openSettings(
+      client({
+        connectors: vi.fn(async () => [signed ? works : stopped]),
+        signInAgainConnector,
+        connectorSignIn: vi.fn(async () => {
+          signed = true;
+          return { status: "connected" as const, message: null, preview: null };
+        }),
+        recheckConnector: vi.fn(async () => works),
+      }),
+      "Connectors",
+    );
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const button = await within(panel).findByRole("button", { name: "Sign in to Linear again" });
+    expect(button.textContent).toBe("Sign in again");
+    fireEvent.click(button);
+    await within(panel).findByText("Linear works.", {}, { timeout: 3000 });
+    open.mockRestore();
+    expect(signInAgainConnector).toHaveBeenCalledWith("linear");
+    expect(within(panel).getByRole("button", { name: "Check Linear again" })).toBeTruthy();
+  });
+
   it("cannot be kept once the removal has started", async () => {
     const notes = {
       name: "notes",

@@ -22,6 +22,7 @@ from enzo.connectors.custom import (
     ToolInfo,
     check_key,
     client_factory,
+    limit_of,
     list_tools,
     run_folder,
     server_of,
@@ -50,6 +51,8 @@ class Preview(BaseModel):
     name: str
     label: str
     tools: list[ToolInfo]
+    #: What Enzo keeps to at this service (ADR 0115), e.g. that it can only read there.
+    note: str | None = None
 
 
 class SignInStarted(BaseModel):
@@ -144,7 +147,13 @@ class UserConnectors:
         return self._preview(spec, tools)
 
     def _preview(self, spec: ServerSpec, tools: list[Tool[Any, Any]]) -> Preview:
-        return Preview(name=spec.name, label=spec.label, tools=tool_infos(tools, spec.name))
+        limit = limit_of(spec)
+        return Preview(
+            name=spec.name,
+            label=spec.label,
+            tools=tool_infos(tools, spec.name),
+            note=limit.note if limit else None,
+        )
 
     async def add(
         self,

@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from enzo import __version__
 from enzo.accounts.vault import Vault, write_private
+from enzo.connectors.limits import Limit, limit_for
 from enzo.connectors.mcp import (
     ClientFactory,
     ConnectorError,
@@ -274,10 +275,13 @@ def server_of(
 ) -> McpServer:
     """Every tool the server lists; arguments it does not list are refused (§12.3). With
     ``reads``, only those may run unasked (what the user saw); a read's words are checked for
-    private details, as the server is a third party (§12.5). ``pin``: this installation."""
+    private details, as the server is a third party (§12.5). ``pin``: this installation. A
+    service Enzo only reads (ADR 0115) keeps to its allow list."""
+    limit = limit_of(spec)
     return McpServer(
         name=spec.name,
         label=spec.label,
+        allow=limit.allow if limit else None,
         strict=True,
         login=f"/connectors check {spec.name}",
         reconnect="sign in again with" if spec.sign_in else "reconnect with",
@@ -285,6 +289,11 @@ def server_of(
         check_reads=True,
         pin=pin,
     )
+
+
+def limit_of(spec: ServerSpec) -> Limit | None:
+    """What Enzo keeps to at this server when it signs in there (ADR 0115)."""
+    return limit_for(spec.url) if spec.sign_in else None
 
 
 def child_env(spec: ServerSpec, key: str | None) -> dict[str, str]:

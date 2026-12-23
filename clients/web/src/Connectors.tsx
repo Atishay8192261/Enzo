@@ -6,7 +6,9 @@ import {
   type PopularConnector,
   readsOf,
   reasonOf,
+  signInEnded,
   signInToConnector,
+  tipFor,
   toolsWord,
 } from "@enzo/chat";
 import type {
@@ -225,6 +227,7 @@ export function Connectors({
           Finish the sign-in in the new tab; this page goes on by itself. No tab? Paste this link
           into a browser on the computer running Enzo:
           <SignInLink url={link} label="Connector sign-in link" />
+          {tipFor(where.trim())}
         </p>
       )}
       <fieldset className="modes connection-tabs" aria-label="Show">
@@ -312,7 +315,9 @@ export function Connectors({
                 <div className="buttons">
                   <button
                     type="button"
-                    aria-label={`Check ${c.label} again`}
+                    aria-label={
+                      signInEnded(c) ? `Sign in to ${c.label} again` : `Check ${c.label} again`
+                    }
                     disabled={busy}
                     onClick={() => {
                       const tab = c.sign_in ? blankTab() : null;
@@ -326,7 +331,7 @@ export function Connectors({
                       });
                     }}
                   >
-                    Check again
+                    {signInEnded(c) ? "Sign in again" : "Check again"}
                   </button>
                   <button
                     type="button"
@@ -399,6 +404,7 @@ export function Connectors({
                     <BrandMark name={p.name} label={p.label} />
                     <span className="connector-name">
                       <strong>{p.label}</strong> <span className="muted">· {p.what}</span>
+                      {p.tip && <span className="muted connector-sub">{p.tip}</span>}
                     </span>
                     <button
                       type="button"
