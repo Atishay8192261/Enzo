@@ -218,8 +218,8 @@
   box-sizing: border-box;
 }
 /* Narrow: fill the column. Centered with auto margins, a page is otherwise only as wide as its
-   content, and a wide input row pushed it past a 360px screen. */
-.shell:not(.is-wide) > section.page {
+   content: a wide input row on Home, or one long chat name in Projects, pushed it past the screen. */
+.shell:not(.is-wide) > .page {
   width: 100%;
 }
 section.page {
@@ -391,6 +391,9 @@ fieldset.menu {
   top: 52px;
   right: 0;
   min-width: 260px;
+  /* A phone: the longest model name must not push it past the left side. */
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
   margin: 0;
   padding: 8px;
   display: flex;
