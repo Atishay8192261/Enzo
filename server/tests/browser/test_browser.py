@@ -429,7 +429,9 @@ async def test_a_kept_page_the_user_controls_stays_and_the_other_chat_waits(
     with pytest.raises(BrowserToolError, match="busy with a task in another chat"):
         await browsers.start(uuid.uuid4(), "read", [shop.url], f"{shop.url}/")
     assert browsers.active(first)
-    assert browsers.get(first).controller() is not None
+    kept = browsers.peek(first)  # get() refuses while the user has control, as it should
+    assert kept is not None
+    assert kept.controller() is not None
 
 
 async def test_take_control_and_another_chat_at_once_never_leave_a_dead_page(
