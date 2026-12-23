@@ -6,6 +6,7 @@ On Linux a full memory takes the command first anyway (``oom_score_adj``), never
 
 import asyncio
 import contextlib
+import ctypes
 import shutil
 from collections.abc import Iterable
 from pathlib import Path
@@ -13,6 +14,8 @@ from pathlib import Path
 import psutil
 
 from enzo.boxes import keeper
+
+_libc = ctypes.CDLL(None)
 
 GB = 1024**3
 LOOK_S = 1.0
@@ -45,17 +48,25 @@ def _free(folder: Path) -> int:
 
 
 def memory_of(keeper_pid: int, mark: str, most: int) -> int:
-    """The memory of everything the command started. Memory that programs share is counted once
-    for each of them, which is quick, and exactly only when that sum is past ``most``."""
+    """The memory of everything the command started. On Linux, memory that programs share is
+    counted once for each of them, which is quick, and exactly only when that sum is past
+    ``most``."""
     found: dict[int, psutil.Process] = {}
     with contextlib.suppress(psutil.Error):
         found = {p.pid: p for p in psutil.Process(keeper_pid).children(recursive=True)}
     if not keeper.LINUX:  # one that left the group is no child of the keeper there
-        for pid in keeper.marked(mark):
-            with contextlib.suppress(psutil.Error):
-                found[pid] = psutil.Process(pid)
+        return sum(_footprint(pid) for pid in {*found, *keeper.marked(mark)})
     used = _sum(found.values(), exact=False)
     return used if used <= most else _sum(found.values(), exact=True)
+
+
+def _footprint(pid: int) -> int:
+    """macOS: a program's memory as Activity Monitor shows it, with what the system compressed.
+    Not psutil's exact count: that opens the other program, and macOS holds the call for good."""
+    info = (ctypes.c_uint64 * 12)()  # struct rusage_info_v0: an id of 16 bytes, then ten numbers
+    if _libc.proc_pid_rusage(pid, 0, info) != 0:  # gone since
+        return 0
+    return int(info[9])  # ri_phys_footprint
 
 
 def _sum(processes: Iterable[psutil.Process], *, exact: bool) -> int:

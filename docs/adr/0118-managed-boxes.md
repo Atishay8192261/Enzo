@@ -100,7 +100,7 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   the first and 60 to 110 MB for each more; real pages need far more, so the limit is set by memory, not by that number.
 - **Commands:** as many as the computer has processors, from 2 to 8.
 - **Memory:** a command box may use a quarter of the computer's memory (at least 1 GB). Past it the box is stopped, and the
-  answer says why. Neither Seatbelt nor Landlock does this: Enzo adds up the box's processes every second, on both systems (memory that they share counts once). On Linux a full memory takes the command first, never Enzo or its database.
+  answer says why. Neither Seatbelt nor Landlock does this: Enzo adds up the box's processes every second, on both systems (memory that they share counts once; on macOS it is what Activity Monitor shows, compressed memory too). On Linux a full memory takes the command first, never Enzo or its database.
 - **Disk:** a command that took more than 200 MB and left less than 1 GB free is stopped, before Enzo's database has no room.
 - **Computer nearly full:** with less than 1.5 GB free, no second browser starts and no more than two commands run; the
   rest wait, and look again every second. Work already running is never stopped to make room.
