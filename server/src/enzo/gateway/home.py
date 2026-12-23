@@ -555,7 +555,7 @@ async def _happened(request: Request, s: ConversationService, cfg: Settings) -> 
     ]
 
 
-async def _built_in(s: ConversationService, key: str) -> list[Block]:
+async def _built_in(s: ConversationService, key: str, tz: ZoneInfo) -> list[Block]:
     """What a built-in panel shows, from Enzo's records (no model call)."""
     blocks: list[Block] = []
     if key == "goals" and s.goals is not None:
@@ -569,7 +569,14 @@ async def _built_in(s: ConversationService, key: str) -> list[Block]:
         blocks += [ListBlock(type="list", rows=own[:MAX_LIST_ROWS])] if own else []
     elif key == "saved" and s.library is not None:
         items = await s.library.items(limit=SAVED_SHOWN)
-        rows = [Row(title=i.title, detail=i.kind, value=f"{i.updated_at:%-d %b}") for i in items]
+        rows = [
+            Row(
+                title=i.title,
+                detail=i.kind.replace("_", " "),
+                value=f"{i.updated_at.astimezone(tz):%-d %b}",
+            )
+            for i in items
+        ]
         blocks += [ListBlock(type="list", rows=rows)] if rows else []
     return blocks
 
@@ -616,7 +623,7 @@ async def _panels(
                     if key in hidden
                     else [ListBlock(type="list", rows=rows[:MAX_LIST_ROWS])]
                     if rows
-                    else await _built_in(s, key)
+                    else await _built_in(s, key, zone(timezone))
                 ),
                 hidden=key in hidden,
                 items=items,

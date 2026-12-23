@@ -1,0 +1,88 @@
+name: Tester report
+description: Something broke, confused you, or worked well while testing Enzo.
+title: "Tester: "
+labels: ["user-testing"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Enzo. One report per problem, please.
+        **Never paste an API key, password or code here.** Read logs before pasting them.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of report is this?
+      options:
+        - Something broke
+        - Something confused me
+        - Something was slow
+        - An idea
+        - Something worked well
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try?
+      description: The steps, or the words you typed to Enzo.
+      placeholder: "1. Ran enzo web\n2. Asked: Remind me in 2 minutes to stretch"
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you saw. Copy any message word for word. Drag a screenshot in here if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where were you?
+      options:
+        - Installing
+        - Terminal app (enzo)
+        - Web app (enzo web)
+        - A command (enzo doctor, enzo ask, …)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your computer
+      description: The system and its version, e.g. macOS 26.1 on an M3, or Ubuntu 24.04.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Enzo version
+      description: What `enzo --version` prints.
+      placeholder: enzo 0.4.1
+  - type: dropdown
+    id: model
+    attributes:
+      label: Model account
+      options:
+        - ChatGPT sign-in
+        - Claude API key
+        - OpenAI API key
+        - Grok (xAI) API key
+        - Kimi (Moonshot) API key
+        - None yet
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `enzo doctor`
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines (optional)
+      description: From `enzo logs -n 100`. The log never holds your messages or keys, but read it first.
+      render: text
