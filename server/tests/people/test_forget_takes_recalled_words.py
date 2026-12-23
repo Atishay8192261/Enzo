@@ -18,6 +18,7 @@ from enzo.brain.router import Router
 from enzo.memory import Memory, memory_tools
 from enzo.people import People, Tracked, people_tools
 from enzo.people.store import NewFact, NewTie
+from enzo.people.tools import ForgetParams
 from enzo.store.repository import Store
 from enzo.store.schema import ApprovalRow, MessageRow
 from enzo.tools.registry import ToolRegistry
@@ -304,3 +305,33 @@ async def test_only_the_deleted_persons_own_cards_change(store: Store, people: P
         "other": "Bea met Al at work",
         "by-name": "Note about Al",
     }
+
+
+async def test_the_card_that_asked_to_forget_someone_by_name_loses_their_words_too(
+    store: Store, people: People
+) -> None:
+    """The card lists everything known about them, and the model often gives a name, not a
+    number. Without the number on the card, all of it stayed there after the yes."""
+    await people.note(name="Tamsin", facts=[NewFact("likes", "collects typewriters")])
+    tools = people_tools(people, Tracked(store.engine))
+    (forget,) = [t for t in tools if t.name == "forget_person"]
+    assert forget.prepare is not None
+    asked = await forget.prepare(ForgetParams(person="Tamsin"))
+    assert asked.summary is not None
+    assert "collects typewriters" in asked.summary
+    chat = await store.create_conversation()
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            ApprovalRow.__table__.insert().values(  # type: ignore[attr-defined]
+                id="a1",
+                conversation_id=chat,
+                tool="forget_person",
+                arguments=asked.args.model_dump(mode="json"),
+                summary=asked.summary,
+            )
+        )
+    await people.forget("Tamsin")
+    summary = (await _summaries(store))["a1"]
+    assert summary is not None
+    assert "typewriters" not in summary
+    assert "Tamsin" not in summary

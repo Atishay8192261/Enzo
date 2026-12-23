@@ -369,7 +369,9 @@ async def _looking(people: People, p: ForgetParams) -> Prepared[ForgetParams]:
         words = f"Forget {who.name} for good, with everything about them" + (
             f" ({known})" if known else ""
         )
-    return Prepared(p, summary=words)
+    # By number from here on: it is this person even if a name changes while the card waits, and
+    # the card loses their words once they are forgotten (a name can be someone else's).
+    return Prepared(p.model_copy(update={"person": who.id}), summary=words)
 
 
 def people_tools(
