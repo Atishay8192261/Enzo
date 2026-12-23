@@ -2,7 +2,6 @@ name: Sandbox probe
 on:
   push:
     branches: [probe/sandbox]
-concurrency: { group: probe, cancel-in-progress: true }
 permissions:
   contents: read
 jobs:
@@ -20,6 +19,14 @@ jobs:
           cache-dependency-glob: server/uv.lock
       - run: cd server && uv sync --locked
       - run: cd server && uv run pytest -q tests/boxes tests/tools/test_shell.py --timeout 60
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 probe/check.py
   browsers:
     runs-on: macos-latest
     timeout-minutes: 8
