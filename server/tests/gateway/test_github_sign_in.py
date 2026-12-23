@@ -47,6 +47,15 @@ def github_app(
     return app, fake, accounts
 
 
+def test_bundled_client_id_can_be_replaced_or_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ENZO_GITHUB_CLIENT_ID", raising=False)
+    assert Settings().github_client_id == "Ov23liYdf54Lx3XaNHNb"
+    monkeypatch.setenv("ENZO_GITHUB_CLIENT_ID", "custom-app")
+    assert Settings().github_client_id == "custom-app"
+    monkeypatch.setenv("ENZO_GITHUB_CLIENT_ID", "")
+    assert Settings().github_client_id == ""
+
+
 async def test_methods_advertised_only_when_client_id_configured(tmp_path: Path) -> None:
     app_no_id, _, _ = github_app(tmp_path / "none", client_id=None, token=None)
     async with httpx2.AsyncClient(
