@@ -573,7 +573,8 @@ button.row .icon:last-child {
   font-size: 14px;
   padding: 8px 10px;
 }
-/* Asking: a line of its own under the memory, the question on the left, the answers on the right. */
+/* Asking: a line of its own under the memory, as in Deleted chats: the question on its own line,
+   both answers together under it, right-aligned. */
 .mem-ask {
   flex: 1 1 100%;
   display: flex;
@@ -581,19 +582,23 @@ button.row .icon:last-child {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  margin: 0;
   padding: 0 0 6px;
-  border: 0;
-  min-width: 0;
+}
+.mem-ask > span {
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--ink-2);
 }
 .mem-ask > button {
   font-size: 14px;
-  padding: 8px 12px;
+  padding: 8px 14px;
 }
-.mem-ask-q {
-  margin-right: auto;
-  font-size: 14px;
-  color: var(--ink-2);
+.remembered > h2:focus {
+  outline: none;
+}
+.remembered > h2:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 2px;
 }
 .sched-detail > .link {
   justify-self: start;

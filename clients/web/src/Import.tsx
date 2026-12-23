@@ -1,6 +1,6 @@
 import { type ImportClient, importedWords, type MemoryClient, reasonOf } from "@enzo/chat";
 import type { ImportRow, Remembered } from "@enzo/sdk";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Shell.tsx";
 
 const SOURCES = ["ChatGPT", "Claude", "Gemini", "Another assistant"];
@@ -48,11 +48,25 @@ export function SensitiveTopics({ client }: { client: ImportClient }) {
   );
 }
 
+/** The safe answer, focused as the question opens: a stray Enter or Space keeps the memory. The
+ * same answer, in the same place, as Delete forever in Deleted chats. */
+function Keep({ onKeep }: { onKeep: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), []);
+  return (
+    <button type="button" ref={button} onClick={onKeep}>
+      Keep
+    </button>
+  );
+}
+
 /**
  * What Enzo remembers, one row each like Scheduled tasks: the memory and where it came from on the
  * left, quiet actions on the right. "Don't bring up" keeps it but stops Enzo mentioning it unasked
- * (ADR 0094). Delete asks first, then forgets it the way `/forget` does: out of the list, out of
- * Memory.md and out of search, with every older version of it.
+ * (ADR 0094). Delete asks first, as Deleted chats does (red Delete, Keep focused, Escape keeps),
+ * then forgets it the way `/forget` does: out of the list, out of Memory.md and out of search, with
+ * every older version of it. The keyboard never loses its place: Keep goes back to the trash
+ * button, and a delete moves on to the next memory (or the heading when none is left).
  */
 export function RememberedList({
   client,
@@ -61,9 +75,12 @@ export function RememberedList({
 }) {
   const [items, setItems] = useState<Remembered[] | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const trash = useRef(new Map<number, HTMLButtonElement>());
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusNext = useRef<number | "heading" | null>(null);
 
   useEffect(() => {
     client.memories().then(
@@ -71,6 +88,16 @@ export function RememberedList({
       (e: unknown) => setError(`Couldn't load your memories: ${reasonOf(e)}`),
     );
   }, [client]);
+
+  // After Keep or a delete, once the row is drawn again: put the focus where it was asked to go.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after each change to the rows
+  useEffect(() => {
+    const target = focusNext.current;
+    if (target === null) return;
+    focusNext.current = null;
+    if (target === "heading") heading.current?.focus();
+    else trash.current.get(target)?.focus();
+  }, [items, asking]);
 
   const change = (m: Remembered) => {
     setError(null);
@@ -81,19 +108,28 @@ export function RememberedList({
     );
   };
 
+  const keep = (m: Remembered) => {
+    focusNext.current = m.id;
+    setAsking(null);
+  };
+
   const remove = (m: Remembered) => {
     setError(null);
     setSaid(null);
-    setBusy(m.id);
+    setBusy(true);
     client.forgetMemory(m.id).then(
       () => {
+        const all = items ?? [];
+        const at = all.findIndex((x) => x.id === m.id);
+        const next = all[at + 1] ?? all[at - 1];
+        focusNext.current = next ? next.id : "heading";
         setAsking(null);
-        setBusy(null);
-        setItems((all) => all?.filter((x) => x.id !== m.id) ?? null);
-        setSaid(`Deleted: ${m.text}`);
+        setBusy(false);
+        setItems(all.filter((x) => x.id !== m.id));
+        setSaid("Deleted.");
       },
       (e: unknown) => {
-        setBusy(null);
+        setBusy(false);
         setError(`Couldn't delete it: ${reasonOf(e)}`);
       },
     );
@@ -101,7 +137,9 @@ export function RememberedList({
 
   return (
     <section className="settings remembered" aria-label="What Enzo remembers">
-      <h2>What Enzo remembers</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        What Enzo remembers
+      </h2>
       <p className="muted">
         “Don't bring up” keeps a memory but stops Enzo mentioning it unasked. It still answers when
         you ask about it.
@@ -124,14 +162,28 @@ export function RememberedList({
                 </small>
               </span>
               {asking === m.id ? (
-                <fieldset className="mem-ask" aria-label={`Delete ${m.text}?`}>
-                  <span className="mem-ask-q">Delete for good?</span>
-                  <button type="button" className="ghost" onClick={() => setAsking(null)}>
-                    No, keep it
+                <fieldset
+                  className="buttons confirm mem-ask"
+                  aria-label={`Delete ${m.text}?`}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape") return;
+                    e.stopPropagation();
+                    keep(m);
+                  }}
+                >
+                  <span>
+                    Delete it for good?
+                    {m.conversation_id !== null && " The chat it came from stays."}
+                  </span>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => remove(m)}
+                  >
+                    Delete
                   </button>
-                  <button type="button" disabled={busy === m.id} onClick={() => remove(m)}>
-                    Yes, delete it
-                  </button>
+                  <Keep onKeep={() => keep(m)} />
                 </fieldset>
               ) : (
                 <span className="mem-actions">
@@ -143,8 +195,13 @@ export function RememberedList({
                     className="round ghost"
                     aria-label={`Delete ${m.text}`}
                     title="Delete"
+                    ref={(el) => {
+                      if (el) trash.current.set(m.id, el);
+                      else trash.current.delete(m.id);
+                    }}
                     onClick={() => {
                       setSaid(null);
+                      setError(null);
                       setAsking(m.id);
                     }}
                   >
