@@ -150,6 +150,15 @@ def wipe(folders: backup.Folders, url: str, *, keep_key: bool = True) -> None:
     command.upgrade(alembic_config(url), "head")
 
 
+def test_a_database_from_before_memories_is_backed_up(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Updated, not started yet: the database is still the older Enzo's."""
+    command.downgrade(alembic_config(database), "0003")
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    assert made.counts == move.Counts(chats=0, memories=0, goals=0, scheduled=0)
+
+
 def test_a_backup_comes_back_whole_on_an_empty_enzo(
     database: str, folders: backup.Folders, tmp_path: Path
 ) -> None:
