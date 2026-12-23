@@ -729,9 +729,10 @@ def _atomic_write(path: Path, text: str) -> None:
 
 
 def _atomic_write_bytes(path: Path, data: bytes, *, like: Path | None = None) -> None:
-    """A file keeps who may read or run it; a copy takes that from the file it is ``like``."""
+    """A file keeps who may read or run it; a copy takes that from the file it is ``like``.
+    Never setuid, setgid or sticky: those were given to the old words, not to these."""
     source = like or path
-    mode = stat.S_IMODE(source.stat().st_mode) if source.exists() else 0o644
+    mode = source.stat().st_mode & 0o777 if source.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as f:

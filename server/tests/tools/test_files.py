@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
@@ -322,6 +323,20 @@ def test_an_edit_and_its_undo_keep_who_may_read_or_run_the_file(ws: Workspace, m
     assert (ws.root / kept).stat().st_mode & 0o777 == mode
     ws.undo(ws.last_change().id)
     assert (file.read_text(), file.stat().st_mode & 0o777) == ("one\n", mode)
+
+
+@pytest.mark.parametrize("special", [stat.S_ISUID, stat.S_ISGID, stat.S_ISVTX])
+def test_changed_words_never_keep_a_special_permission(ws: Workspace, special: int) -> None:
+    """A program that runs as its owner must not do so with words Enzo wrote."""
+    ws.create("tool.sh", "one\n")
+    file = ws.root / "tool.sh"
+    file.chmod(0o755 | special)
+    assert stat.S_IMODE(file.stat().st_mode) == 0o755 | special
+    kept = ws.edit("tool.sh", "one", "two").previous_version
+    assert stat.S_IMODE(file.stat().st_mode) == 0o755
+    assert stat.S_IMODE((ws.root / kept).stat().st_mode) == 0o755
+    ws.undo(ws.last_change().id)
+    assert (file.read_text(), stat.S_IMODE(file.stat().st_mode)) == ("one\n", 0o755)
 
 
 def test_a_file_the_user_made_read_only_is_not_changed(ws: Workspace) -> None:
