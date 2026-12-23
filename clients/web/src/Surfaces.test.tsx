@@ -1390,6 +1390,28 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(await within(panel).findByRole("region", { name: "Code projects" })).toBeTruthy();
   });
 
+  it("About Enzo says newest only when a check found nothing newer", async () => {
+    const now = {
+      current: "0.4.1",
+      latest: "0.4.1",
+      available: false,
+      can_update: false,
+      how: null,
+      notes: "",
+    };
+    const about = async (update: typeof now | (Omit<typeof now, "latest"> & { latest: null })) => {
+      const c = client();
+      c.update = vi.fn(async () => update);
+      const panel = await openSettings(c, "About Enzo");
+      await within(panel).findByText("Enzo 0.4.1");
+      const said = within(panel).queryByText("This is the newest Enzo.") !== null;
+      cleanup();
+      return said;
+    };
+    expect(await about(now)).toBe(true);
+    expect(await about({ ...now, latest: null })).toBe(false); // offline, or checks turned off
+  });
+
   it("Connections holds Connectors and Logins on one page", async () => {
     const panel = await openSettings(client(), "Connections");
     expect(await within(panel).findByRole("region", { name: "Connectors" })).toBeTruthy();

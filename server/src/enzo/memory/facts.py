@@ -51,6 +51,11 @@ class Fact:
     quiet: bool = False
 
 
+def same_key(text: str) -> str:
+    """Two lines are the same up to case, spacing and end punctuation ("$1.50" is not "$150")."""
+    return " ".join(text.casefold().split()).rstrip(".!?;:, ")
+
+
 def provenance(fact: Fact) -> str:
     """Where a memory came from, in words: "you said, 20 Nov 2026, in “Trip to NYC”"."""
     if fact.edited_by_hand:
@@ -59,7 +64,7 @@ def provenance(fact: Fact) -> str:
         who = f"imported from {fact.imported_from}"
     else:
         who = "you said" if fact.said_by == "user" else "Enzo inferred"
-    parts = [who, f"{fact.learned_at:%-d %b %Y}"]
+    parts = [who, f"{fact.learned_at.astimezone():%-d %b %Y}"]
     if fact.happened_on:
         parts.append(f"happened {fact.happened_on:%-d %b %Y}")
     if fact.chat:

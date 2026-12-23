@@ -1153,7 +1153,7 @@ export function App({
           key="a"
           version={update.found?.current ?? null}
           card={<UpdateCard update={update} />}
-          upToDate={!update.pending}
+          upToDate={update.found?.latest != null && !update.found.available}
         />,
         <Feedback key="f" version={update.found?.current ?? null} />,
       ],
