@@ -22,7 +22,8 @@ describe("Send feedback", () => {
     const url = new URL(link.href);
     expect(`${url.origin}${url.pathname}`).toBe(`${FEEDBACK_REPO}/issues/new`);
     expect(url.searchParams.get("title")).toBe("Bug: Search froze");
-    expect(url.searchParams.get("labels")).toBe("bug");
+    // No label: the link works whether or not the repo has one (it has no "feedback" label).
+    expect(url.searchParams.has("labels")).toBe(false);
     expect(url.searchParams.get("body")).toContain("after typing a long word");
     expect(url.searchParams.get("body")).toContain("Enzo 0.4.1");
 
@@ -31,7 +32,7 @@ describe("Send feedback", () => {
       (screen.getByRole("link", { name: "Open on GitHub" }) as HTMLAnchorElement).href,
     );
     expect(other.searchParams.get("title")).toBe("Feedback: Search froze");
-    expect(other.searchParams.get("labels")).toBe("feedback");
+    expect(other.searchParams.has("labels")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(form.isConnected).toBe(false);

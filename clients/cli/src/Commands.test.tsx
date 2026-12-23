@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { act } from "react";
 import {
   COMMAND_LIST,
@@ -127,12 +127,48 @@ describe("the slash-command list (#34)", () => {
     expect(s.captureCharFrame()).toContain("❯ /"); // what was typed stays
   });
 
+  it("/open with something that is not a chat says so, not a raw HTTP error", async () => {
+    const conversation = async (id: string) => {
+      if (id !== "999") return CONVERSATION;
+      throw new GatewayError(
+        "/conversations/999 failed: HTTP 422: path.conversation_id: Input should be a valid UUID",
+        422,
+      );
+    };
+    await using s = await screen(fakeClient({ conversation }));
+    await enter(s, "hello"); // a chat with a message: the opening screen shows no notices
+    await until(s, "you");
+    await enter(s, "/open 999");
+    const frame = await until(s, "That chat isn't there: it may have been deleted.");
+    expect(frame).not.toContain("HTTP 422");
+  });
+
+  it("an error on a chat with no messages yet still shows on the opening screen", async () => {
+    const conversation = async (id: string) => {
+      if (id !== "999") return CONVERSATION;
+      throw new Error("/conversations/999 failed: Enzo could not open it");
+    };
+    await using s = await screen(fakeClient({ conversation }));
+    await enter(s, "/open 999");
+    const frame = await until(s, "Enzo could not open it");
+    expect(frame).toContain("your personal agent"); // still the opening screen
+  });
+
   it("/logout and /check only offer accounts that are connected", async () => {
     await using s = await screen(fakeClient());
     await type(s, "/logout ");
     const frame = await until(s, "anthropic · API key");
     const list = lines(frame).filter((l) => l.includes("│ "));
     expect(list.some((l) => l.includes("xai"))).toBe(false);
+  });
+
+  it("/logout with nothing connected says so instead of an empty list", async () => {
+    const none = CONNECTIONS.map((c) => ({ ...c, connected: false }));
+    await using s = await screen(fakeClient({ connections: async () => none }));
+    await enter(s, "/logout");
+    const frame = await until(s, "No account is connected, so there is nothing to disconnect.");
+    expect(frame).not.toContain("Nothing matches");
+    expect(frame).not.toContain("Disconnect an account");
   });
 
   it("a whole command typed out runs as typed: /model alone opens the model picker", async () => {
@@ -360,6 +396,44 @@ describe("accounts", () => {
     expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
   });
 
+  it("/login google signs in at once with the app Enzo ships, and says what Google shows", async () => {
+    const opened: string[] = [];
+    const google = {
+      provider: "google",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["google"],
+      models: [],
+      tools: ["gmail"],
+      purpose: null,
+      label: null,
+      sign_in_app: "enzo" as const,
+    };
+    let done = false;
+    const forgetGoogleClient = mock(async () => {});
+    await using s = await screen(
+      fakeClient({
+        connections: async () => [google],
+        forgetGoogleClient,
+        googleSignIn: async () =>
+          done
+            ? { status: "connected" as const, message: "Connected Google as ada@example.com." }
+            : { status: "pending" as const, message: null },
+      }),
+      { openUrl: async (url) => void opened.push(url) },
+    );
+    await enter(s, "/login google");
+    const frame = await until(s, "/login google own");
+    expect(frame).toContain("Google hasn't reviewed Enzo yet");
+    expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
+    done = true;
+    await until(s, "Connected Google as ada@example.com.");
+    await enter(s, "/login google own");
+    await until(s, "Your own Google setup takes about 2 minutes");
+    expect(forgetGoogleClient).not.toHaveBeenCalled();
+  });
+
   it("/login google takes the client ID, then the secret, pasted one after the other", async () => {
     const setGoogleClient = mock(async (_client: string) => {});
     const startGoogleSignIn = mock(async () => ({
@@ -527,6 +601,49 @@ describe("accounts", () => {
     await until(s, "Already signed out: openai is not connected.");
   });
 
+  it("/login github with Enzo's app opens the page where the user chooses repositories", async () => {
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const opened: string[] = [];
+    const client = fakeClient({
+      connections: async () => [
+        ...CONNECTIONS,
+        {
+          provider: "github",
+          connected: false,
+          method: null,
+          connected_at: null,
+          methods: ["github", "api_key"],
+          models: [],
+          tools: ["github"],
+          purpose: null,
+          label: null,
+        },
+      ],
+      startGitHubSignIn: mock(async () => ({
+        login_id: "gh1",
+        verification_url: "https://github.com/login/device",
+        user_code: "ABCD-1234",
+        interval: 0.001,
+        expires_in: 900,
+      })),
+      gitHubSignIn: mock(async () => ({
+        status: "connected" as const,
+        message: "Signed in to GitHub as octocat. One step left.",
+        install_url: choose,
+      })),
+    });
+    await using s = await screen(client, {
+      width: 120,
+      openUrl: async (url) => {
+        opened.push(url);
+      },
+    });
+    await enter(s, "/login github");
+    const done = await until(s, "One step left.", 5000);
+    expect(lines(done).some((l) => l.includes(choose))).toBe(true);
+    expect(opened).toEqual(["https://github.com/login/device", choose]);
+  });
+
   it("/login github displays code and link beforehand, opens browser, retains link, and supports /login github token", async () => {
     const opened: string[] = [];
     let resolvePoll: (v: {
@@ -595,6 +712,28 @@ describe("accounts", () => {
     await press(s2, "RETURN");
     await until(s2, "Connected github.");
     expect(connect).toHaveBeenCalledWith("github", "ghp-fake-000000000000");
+  });
+
+  it("/login tavily signs in in the browser, and /login tavily key still takes a key", async () => {
+    const tavily = {
+      provider: "tavily",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["tavily", "api_key"],
+      models: [],
+      tools: ["web_search"],
+      purpose: "optional: raises web search limits (search works without it)",
+      label: null,
+    };
+    const client = fakeClient({ connections: async () => [tavily] });
+    await using s = await screen(client);
+    await enter(s, "/login tavily");
+    await until(s, "Signed in with Tavily: web search uses your account's limits now.", 5000);
+    expect(client.startTavilySignIn).toHaveBeenCalledTimes(1);
+    await enter(s, "/login tavily key");
+    await until(s, "Paste your tavily API key (hidden)");
+    expect(client.startTavilySignIn).toHaveBeenCalledTimes(1);
   });
 
   it("/login github falls back to token prompt when only api_key is configured, and /logout github is honest", async () => {

@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from enzo import __version__
 from enzo.about import About
+from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
 from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
@@ -55,7 +56,7 @@ from enzo.gateway.approvals import approval_routes
 from enzo.gateway.browser_control import browser_control_routes
 from enzo.gateway.browser_preview import browser_preview_routes
 from enzo.gateway.chat_search import search_routes
-from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
+from enzo.gateway.chatgpt import LOOPBACK, RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
 from enzo.gateway.custom_connectors import (
@@ -94,6 +95,7 @@ from enzo.gateway.quiet import quiet_routes
 from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
+from enzo.gateway.tavily import tavily_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
@@ -344,6 +346,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(github_routes(auth))
+    app.include_router(tavily_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
     app.include_router(home_routes(auth, cfg))
@@ -403,6 +406,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             tracked=tracked,
             http=web,
             tavily_key=lambda: acct.api_key("tavily"),
+            tavily_account=acct.tavily_search,
             on_set=runner.poke,
             index=index,
             private=(cfg.config_dir,),
@@ -626,9 +630,11 @@ def _accounts_and_brains(
     if acct.chatgpt is None:
         acct.enable_chatgpt(host_id(cfg.config_dir), http)
     if acct.google is None:
-        acct.enable_google(http, configured=_google_client(cfg))
-    if acct.github is None and cfg.github_client_id and cfg.github_client_id.strip():
-        acct.enable_github(cfg.github_client_id, http)
+        acct.enable_google(http, configured=_google_client(cfg), shipped=shipped.shipped_google())
+    if acct.github is None:
+        enable_github(acct, cfg, http)
+    if acct.tavily is None:
+        acct.enable_tavily(f"http://{LOOPBACK}:{cfg.port}")
     google = GoogleConnectors(lambda: acct.google)
     acct.set_google_check(google.check)
     env = os.environ if cfg.use_env_keys else None  # opt-in only (#24)
@@ -840,6 +846,14 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     return Background(schedule, runner.bus, runner, watcher, briefs), watcher
 
 
+def enable_github(acct: AccountsService, cfg: Settings, http: httpx2.AsyncClient) -> None:
+    """Sign in with GitHub, through the user's own OAuth App when they set one, else Enzo's App."""
+    if cfg.github_client_id and cfg.github_client_id.strip():
+        acct.enable_github(cfg.github_client_id, http)
+    elif (app := shipped.GITHUB_APP) is not None:
+        acct.enable_github(app.client_id, http, app=app)
+
+
 def _google_client(cfg: Settings) -> GoogleClient | None:
     """A Google OAuth client from configuration (ADR 0026), when one is set."""
     if not cfg.google_client_id:
@@ -917,7 +931,11 @@ class Connectors:
         try:
             key = functools.partial(self._accounts.api_key, name)
             loaded = (
-                await github_tools(self._accounts.github_token, self._http)
+                await github_tools(
+                    self._accounts.github_token,
+                    self._http,
+                    install_url=app.install_url if (app := self._accounts.github_app()) else None,
+                )
                 if name == "github"
                 else await maps_tools(key)
             )
@@ -939,6 +957,8 @@ class Connectors:
     async def close(self) -> None:
         if self._accounts.github is not None:
             await self._accounts.github.close()
+        if self._accounts.tavily is not None:
+            await self._accounts.tavily.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

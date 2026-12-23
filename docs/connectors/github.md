@@ -1,6 +1,6 @@
 # GitHub connector: setup and operations
 
-Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0073. Issue #2.
+Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0073, ADR 0113. Issue #2.
 
 ## What Enzo can do on GitHub
 
@@ -16,7 +16,16 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 
 ## Setup
 
-Enzo supports two ways to connect GitHub:
+### Sign in with Enzo's GitHub App (from the release that ships it)
+
+1. **Accounts → GitHub → Continue with GitHub**, or `/login github`. Copy the code, paste it on GitHub's page, approve.
+2. Choose the repositories Enzo may use, on the page that follows (**Choose repositories** in Accounts opens it again).
+   In an organization, an owner may have to approve it.
+
+Enzo reaches only those repositories, and can't create new ones with this sign-in. For that, connect a token (Option B)
+that has **Administration: read and write**. If Enzo says it was not given a repository, add it on the same page.
+
+Until a release ships the app, or if you would rather use your own, there are two other ways:
 
 ### Option A: Sign in with GitHub in your browser (when `ENZO_GITHUB_CLIENT_ID` is configured)
 

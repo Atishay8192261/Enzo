@@ -251,6 +251,18 @@ def test_a_normal_user_gets_no_warning(tmp_path: Path) -> None:
     assert asked == ["tool install --upgrade --python 3.13 enzo-agent"]
 
 
+def test_it_ends_with_how_to_start_and_the_optional_always_on_step(tmp_path: Path) -> None:
+    """The default is to run Enzo while it is used; always-on is one optional command
+    (Atishay, 2026-12-23, after measuring each way to run it)."""
+    done, _, _ = run_script(tmp_path, SCRIPT.read_text())
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.endswith("start it with:  enzo"))
+    always = next(i for i, line in enumerate(lines) if "enzo service install" in line)
+    assert start < always
+    assert lines[always].startswith("Optional")
+
+
 def pinned_installer_script(version: str = "") -> str:
     """install.sh, with the fake uv installer's SHA-256 pinned (and a release stamped)."""
     digest = hashlib.sha256(INSTALLER.encode()).hexdigest()

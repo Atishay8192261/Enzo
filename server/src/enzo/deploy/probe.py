@@ -38,7 +38,7 @@ case "$(uname -s)" in
     awk '/^MemTotal:/ {print "mem_kb=" $2}' /proc/meminfo 2>/dev/null
     [ -r /etc/os-release ] && . /etc/os-release && echo "distro=$PRETTY_NAME"
     getconf GNU_LIBC_VERSION >/dev/null 2>&1 && echo "glibc=1"
-    if command -v systemctl >/dev/null 2>&1; then
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
       echo "systemd=1"
       run="/run/user/$(id -u)"
       [ -z "$XDG_RUNTIME_DIR" ] && [ -d "$run" ] && export XDG_RUNTIME_DIR="$run"

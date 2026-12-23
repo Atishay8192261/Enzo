@@ -82,6 +82,8 @@ async def test_connect_list_check_and_disconnect(
         "tools",
         "purpose",
         "label",
+        "sign_in_app",
+        "repositories_url",
         "problem",
     }
     assert row["label"] is None

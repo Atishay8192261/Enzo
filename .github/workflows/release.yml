@@ -5,8 +5,9 @@ name: Release
 #      pgvector is built for the bundled Postgres on each platform, portable to any processor;
 #   2. the web app is built; the search-by-meaning model is downloaded from its source and checked
 #      against the hashes Enzo pins (ADR 0048);
-#   3. the Python package `enzo-agent` is built with the web app inside and the SHA-256 of every
-#      terminal-app and pgvector build pinned in it, then installed and checked on Linux and macOS;
+#   3. the Python package `enzo-agent` is built with the web app inside, the SHA-256 of every
+#      terminal-app and pgvector build pinned in it and, for a tag, Enzo's Google sign-in
+#      (ADR 0112), then installed and checked on Linux and macOS;
 #   4. a GitHub release gets the terminal-app and pgvector builds, the model, install.sh (stamped
 #      with this version), the dependency versions this release was tested with, and the SHA-256
 #      of every package install.sh downloads (enzo-agent's own wheel included);
@@ -225,6 +226,10 @@ jobs:
     needs: [version, tui, pgvector, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Only a tag may read the values of Enzo's Google sign-in (ADR 0112). The `release` environment
+    # holds them, takes only v* tags and waits for Atishay's approval. A pull request's rehearsal
+    # has no environment, so it builds without them.
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -250,23 +255,17 @@ jobs:
         run: |
           python3 .github/release/pin_tui.py dist/tui "$VERSION"
           python3 .github/release/pin_pgvector.py dist/pgvector
+      - name: Put Enzo's Google sign-in in the package (left out when there is none)
+        if: github.ref_type == 'tag'
+        env:
+          ENZO_GOOGLE_CLIENT_ID: ${{ secrets.ENZO_GOOGLE_CLIENT_ID }}
+          ENZO_GOOGLE_CLIENT_SECRET: ${{ secrets.ENZO_GOOGLE_CLIENT_SECRET }}
+        run: python3 .github/release/pin_sign_in.py
       - name: Build
         working-directory: server
         run: uv build --out-dir ../dist/python
       - name: Check what the wheel carries
-        run: |
-          wheel=$(ls dist/python/enzo_agent-"$VERSION"-py3-none-any.whl)
-          python3 - "$wheel" <<'PY'
-          import json, sys, zipfile
-          names = zipfile.ZipFile(sys.argv[1]).namelist()
-          for needed in ("enzo/_release.json", "enzo/webapp/index.html", "enzo/migrations/env.py", "enzo/brain/brains.toml"):
-              assert needed in names, f"{needed} missing from the wheel"
-          meta = json.loads(zipfile.ZipFile(sys.argv[1]).read("enzo/_release.json"))
-          targets = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
-          assert sorted(meta["tui"]) == targets, meta
-          assert sorted(meta["pgvector"]["builds"]) == targets, meta
-          print("wheel ok:", len(names), "files")
-          PY
+        run: python3 .github/release/check_wheel.py dist/python/enzo_agent-"$VERSION"-py3-none-any.whl
       - name: The dependency versions and the SHA-256 of every package install.sh downloads
         run: |
           python3 .github/release/install_files.py "$VERSION" \

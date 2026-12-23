@@ -2,10 +2,11 @@
 
 OAuth 2.0 for installed apps, as Google documents it for desktop programs:
 
-1. An OAuth client of the "Desktop app" type. Whose client it is is configuration (ADR 0026): the
-   user's own, pasted in the app (``/login google``), else ``ENZO_GOOGLE_CLIENT_ID`` /
-   ``ENZO_GOOGLE_CLIENT_SECRET``, else one Enzo ships (none yet). An installed app's client secret
-   is not a secret to Google; it is kept in the vault all the same.
+1. An OAuth client of the "Desktop app" type. Whose client it is is configuration (ADR 0112): the
+   user's own, pasted in the app, else ``ENZO_GOOGLE_CLIENT_ID`` / ``ENZO_GOOGLE_CLIENT_SECRET``,
+   else the one a release of Enzo ships (``enzo.accounts.shipped``), so signing in is one click.
+   An installed app's client secret is not a secret to Google; the user's own is kept in the
+   vault all the same.
 2. Authorization code + PKCE (S256) in the system browser, with fresh ``state``, ``nonce`` and
    verifier per attempt. The callback is the gateway itself,
    ``http://127.0.0.1:<port>/auth/google/callback``: Google accepts any loopback port and path
@@ -95,9 +96,6 @@ SERVICE_SCOPES = frozenset(
     | {CALENDAR_WRITE, DRIVE_READ, DRIVE_FILE}
 )
 
-#: Set this when Enzo ships its own verified OAuth client (Atishay's decision, ADR 0026).
-BUNDLED_CLIENT: "GoogleClient | None" = None
-
 ATTEMPT_TTL_S = 10 * 60
 REFRESH_MARGIN = timedelta(minutes=2)
 _RECORD = "google-client"
@@ -105,6 +103,11 @@ _RECORD = "google-client"
 SIGN_IN_AGAIN = (
     "Google ended Enzo's access to your account (it was removed, or it expired: an OAuth app in "
     "Testing mode gives 7-day sign-ins). Sign in again: /login google"
+)
+#: Google refuses the client this Enzo ships: it was replaced (ADR 0112, rotation).
+SHIPPED_ENDED = (
+    "Google no longer accepts the sign-in this version of Enzo came with. Run enzo update, or use "
+    "your own Google setup (Settings > Accounts, or /login google own)"
 )
 
 
@@ -262,6 +265,8 @@ class Attempt:
     redirect_uri: str
     client: GoogleClient
     access: Access
+    #: Signing in with the client Enzo ships, not one of the user's.
+    shipped: bool
     started: float
     status: Literal["pending", "connected", "failed"] = "pending"
     message: str | None = None
@@ -276,6 +281,7 @@ class GoogleSignIn:
         http: httpx2.AsyncClient,
         *,
         configured: GoogleClient | None = None,
+        shipped: GoogleClient | None = None,
         on_change: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -283,6 +289,7 @@ class GoogleSignIn:
         self._store = store
         self._http = http
         self._configured = configured
+        self._shipped = shipped
         self._on_change = on_change
         self._clock = clock
         self._now = now
@@ -304,9 +311,14 @@ class GoogleSignIn:
                 log.warning("stored google client unreadable")
         if self._configured is not None:
             return self._configured, "configured"
-        if BUNDLED_CLIENT is not None:
-            return BUNDLED_CLIENT, "enzo"
+        if self._shipped is not None:
+            return self._shipped, "enzo"
         return None
+
+    def uses_shipped(self) -> bool:
+        """Signing in uses the client Enzo ships, which every user shares (its limits too)."""
+        found = self.client()
+        return found is not None and found[1] == "enzo"
 
     async def set_client(self, text: str) -> GoogleClient:
         """Keep the user's own client. A sign-in made with another client ends first."""
@@ -317,6 +329,17 @@ class GoogleSignIn:
             self._on_change()
         self._store.keep_record(_RECORD, client.secret_json())
         return client
+
+    async def forget_client(self) -> None:
+        """Forget the user's own client, so signing in uses Enzo's again. A sign-in made with it
+        ends first: its tokens only work with that client."""
+        if self._store.record(_RECORD) is None:
+            return
+        found, current = self.client(), self.credential()
+        if current is not None and found is not None and current.client_id == found[0].client_id:
+            await self.sign_out()
+            self._on_change()
+        self._store.forget_record(_RECORD)
 
     # ---------- signing in ----------
 
@@ -333,6 +356,7 @@ class GoogleSignIn:
             redirect_uri=redirect_uri,
             client=found[0],
             access=access,
+            shipped=found[1] == "enzo",
             started=self._clock(),
         )
         self._attempts[attempt.id] = attempt
@@ -447,6 +471,8 @@ class GoogleSignIn:
                 msg = "That sign-in expired before Enzo could finish it. Start it again."
                 raise SignInError(msg)
             if error in ("invalid_client", "unauthorized_client"):
+                if attempt.shipped:
+                    raise SignInError(SHIPPED_ENDED)
                 msg = (
                     "Google did not accept the OAuth client. Check it is a Desktop app client "
                     "and paste its file again (docs/connectors/google.md)."
@@ -593,6 +619,9 @@ class GoogleSignIn:
         log.warning(
             "google renewal refused", extra={"status": response.status_code, "error": error}
         )
+        if error in ("invalid_client", "unauthorized_client") and found[1] == "enzo":
+            # Keep the tokens: an update brings the client's new secret, and they work again.
+            raise AuthError(SHIPPED_ENDED, **ctx)
         if error in ("invalid_grant", "invalid_client", "unauthorized_client"):
             self._end()  # over for good: forget the tokens, say how to come back
             raise AuthError(SIGN_IN_AGAIN, **ctx)

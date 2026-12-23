@@ -654,6 +654,10 @@ def show_trace(
     if log is not None and not log.is_file():
         print(f"{BAD} There is no log file at {shown(log)}. See where Enzo's is: enzo logs --path")
         return 1
+    if turn != "last" and not tracing.TURN_ID.match(turn):
+        # Said the same with or without a database: a fresh install must not hide a typo.
+        print(f"{BAD} {turn!r} is not a turn id: they look like t_9f2c41aa01bc (see `enzo logs`)")
+        return 1
     url = bundled_db.url_for_command(data_dir(), create=False)
     if url is None:
         print(f"{NOTE} Nothing to trace yet: Enzo has no database until it first starts.")
@@ -723,8 +727,20 @@ def stop() -> int:
             "Stopped Enzo. Reminders wait until you open Enzo again; any missed meanwhile "
             "arrive then, marked late."
         )
-    else:
-        print("Enzo is not running in the background.")
+        return 0
+    from enzo.deploy.service import recorded_port  # noqa: PLC0415
+
+    own = recorded_port()
+    if own is not None and launcher.health(own) is not None:
+        print(f"{BAD} Enzo runs as a service on this machine. To stop it: enzo service stop")
+        return 1
+    if launcher.health(Settings().port) is not None:
+        print(
+            f"{BAD} Enzo is running, but it was started by hand (enzo serve), so it was not "
+            "stopped. Press Ctrl+C in the terminal it runs in."
+        )
+        return 1
+    print("Enzo is not running in the background.")
     return 0
 
 

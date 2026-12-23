@@ -6,8 +6,10 @@ sends the browser back to ``/auth/google/callback`` on this gateway; the app pol
 The two browser routes carry no bearer token (a browser can't send one): each attempt's random id
 and single-use state protect them, and access logs drop their query string.
 
-Without an OAuth client the start answers ``needs_client``: the app then asks for the user's own
-client file (docs/connectors/google.md) and sends it to ``PUT /connections/google/client``.
+A release ships Enzo's own OAuth client, so signing in is one click (ADR 0112). A copy without it,
+and without the user's own, answers the start with ``needs_client``: the app then asks for the
+user's own client file (docs/connectors/google.md) and sends it to
+``PUT /connections/google/client``. ``DELETE`` there goes back to Enzo's.
 """
 
 from typing import Annotated, Literal
@@ -78,6 +80,10 @@ def google_routes(auth: params.Depends, port: int) -> APIRouter:
             await sign_in.set_client(body.client)
         except ClientFileError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @router.delete("/connections/google/client", dependencies=[auth], status_code=204)
+    async def forget_client(sign_in: SignInDep) -> None:
+        await sign_in.forget_client()
 
     @router.post("/connections/google/sign-in", dependencies=[auth])
     def start(sign_in: SignInDep, body: StartIn | None = None) -> StartOut:

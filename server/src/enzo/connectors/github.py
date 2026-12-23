@@ -16,6 +16,7 @@ user connects with ``/login github``; it is checked against ``GET /user`` and ke
 import inspect
 import json
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any, Literal, Self
 from urllib.parse import quote
 
@@ -45,6 +46,10 @@ from enzo.tools.registry import Outgoing, Prepared, Tool, tool
 
 MCP_URL = "https://api.githubcopilot.com/mcp/"
 REST = "https://api.github.com"
+#: Where a user sees and changes which repositories a GitHub App reaches.
+INSTALLATIONS_URL = "https://github.com/settings/installations"
+#: How the token of someone signed in with a GitHub App begins.
+_FROM_APP = "ghu_"
 #: The version GitHub selects by default (checked 2026-11-18 via X-GitHub-Api-Version-Selected).
 API_VERSION = "2022-11-28"
 MAX_DIFF_CHARS = 20_000
@@ -170,13 +175,34 @@ def explain_refusal(tool_name: str, args: dict[str, Any], text: str) -> str | No
     )
 
 
-def github_server() -> McpServer:
+def explain_app_refusal(
+    install_url: str, tool_name: str, args: dict[str, Any], text: str
+) -> str | None:
+    """A refusal of Enzo's GitHub App in plain words (ADR 0113): it reaches only the repositories
+    it was given, and GitHub answers "not found" for a private one it was not."""
+    lowered = text.lower()
+    if "owner" not in args or "repo" not in args:
+        return None
+    where = f"{args['owner']}/{args['repo']}"
+    add = f"The user adds it at {install_url}. In an organization, an owner may have to approve it."
+    if "not accessible by integration" in lowered:
+        needed = _PERMISSIONS.get(tool_name)
+        lacks = f" ({needed})" if needed else ""
+        return f"Enzo may not do this in {where}{lacks}. {add}"
+    if "404" in lowered or "not found" in lowered:
+        return f"This is not there, or Enzo was not given {where}: GitHub does not say which. {add}"
+    return None
+
+
+def github_server(install_url: str | None = None) -> McpServer:
+    """``install_url``: signed in with Enzo's GitHub App, whose repositories the user picks there.
+    The App may not create repositories: that needs the right to administer them all."""
     return McpServer(
         name="github",
         label="GitHub",
-        allow=ALLOWED,
+        allow=ALLOWED - {"create_repository"} if install_url else ALLOWED,
         prepare={"merge_pull_request": pin_merge},
-        explain=explain_refusal,
+        explain=partial(explain_app_refusal, install_url) if install_url else explain_refusal,
     )
 
 
@@ -210,6 +236,7 @@ async def github_tools(
     http: httpx2.AsyncClient,
     *,
     connect: ClientFactory | None = None,
+    install_url: str | None = None,
 ) -> list[Tool[Any, Any]]:
     """All GitHub tools for the connected token, or none when GitHub is not connected."""
     if not await _resolve(token):
@@ -241,7 +268,7 @@ async def github_tools(
         )
     )
     return [
-        *await McpConnector(github_server(), factory, ready=ready).tools(),
+        *await McpConnector(github_server(install_url), factory, ready=ready).tools(),
         *rest_tools(token, http),
     ]
 
@@ -273,6 +300,18 @@ async def github_login(api_key: str, *, http_client: httpx2.AsyncClient | None =
     if not isinstance(login, str) or not login.strip():
         raise ProviderServerError("GitHub /user response had no login", **ctx)
     return login.strip()
+
+
+async def app_installed(token: str, http_client: httpx2.AsyncClient) -> bool | None:
+    """Whether the user gave Enzo's GitHub App any account's repositories. None: GitHub did not
+    say, which is never a reason to call the sign-in incomplete."""
+    try:
+        response = await _request(http_client, token, "GET", "/user/installations?per_page=1")
+        body = response.json() if response.status_code == httpx2.codes.OK else None
+    except (httpx2.HTTPError, ValueError):
+        return None
+    total = body.get("total_count") if isinstance(body, dict) else None
+    return total > 0 if isinstance(total, int) else None
 
 
 async def check_github_token(
@@ -552,6 +591,15 @@ async def _json(
         raise ConnectorError(msg) from exc
     if response.status_code == 204:
         return {}
+    if "not accessible by integration" in response.text.lower() or (
+        response.status_code == httpx2.codes.NOT_FOUND and key.startswith(_FROM_APP)
+    ):
+        msg = (
+            f"GitHub refused {method} {path}: it is not there, or Enzo was not given this "
+            f"repository. The user chooses Enzo's repositories at {INSTALLATIONS_URL}; in an "
+            "organization, an owner may have to approve it"
+        )
+        raise ConnectorError(msg)
     if response.status_code in (401, 403) and response.headers.get("x-ratelimit-remaining") != "0":
         msg = "GitHub rejected the token: reconnect with /login github"
         raise ConnectorError(msg)

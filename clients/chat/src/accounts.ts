@@ -18,6 +18,9 @@ export type AccountsClient = Pick<
   | "startGoogleSignIn"
   | "googleSignIn"
   | "setGoogleClient"
+  | "forgetGoogleClient"
+  | "startTavilySignIn"
+  | "tavilySignIn"
   | "startGitHubSignIn"
   | "gitHubSignIn"
   | "cancelGitHubSignIn"
@@ -32,8 +35,45 @@ export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 /** Where users see, and remove, what Enzo may do with their Google account. */
 export const GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/connections";
 
+/**
+ * Said while signing in with the Google app Enzo ships (ADR 0112): Google has not reviewed it yet,
+ * so it warns first, and it stops new sign-ins once the app has had its 100 users.
+ */
+export const GOOGLE_UNREVIEWED =
+  "Google hasn't reviewed Enzo yet, so it may show a warning: choose Advanced, then Go to Enzo. If Google blocks the sign-in, use your own Google setup.";
+
+/** The steps for a user's own Google client. */
+export const GOOGLE_SETUP_DOC =
+  "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md";
+
+/** Whether signing in to Google uses the app Enzo ships. Not known (an error): no. */
+export async function usesEnzosGoogle(
+  client: Pick<AccountsClient, "connections">,
+): Promise<boolean> {
+  try {
+    const rows = await client.connections();
+    return rows.find((c) => c.provider === "google")?.sign_in_app === "enzo";
+  } catch {
+    return false;
+  }
+}
+
+/** The words while a terminal waits for Google: the link has a line of its own, never wrapped. */
+export function googleWaiting(url: string, enzos: boolean): string {
+  const finish = "Finish signing in with Google in your browser.";
+  const own = `${GOOGLE_UNREVIEWED.replace(/\.$/, "")}: /login google own`;
+  return `${enzos ? `${finish} ${own}` : finish}\nIf no page opened, go to:\n${url}`;
+}
+
 /** Where users see, and remove, what Enzo may do with their GitHub account. */
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
+
+/** Where users see their Tavily keys; a sign-in uses the one Tavily names `mcp_auth_default`. */
+export const TAVILY_ACCOUNT_URL = "https://app.tavily.com";
+
+/** How to end a Tavily sign-in at Tavily, which Enzo cannot do itself (ADR 0114). */
+export const TAVILY_MANUAL =
+  "To be sure, delete the key named mcp_auth_default in your Tavily account. Other apps signed in to Tavily use it too.";
 
 /** One plain line per provider: state, how to fix it, and which models it unlocks. */
 export function describeConnection(c: ProviderConnection): string {
@@ -50,7 +90,9 @@ export function describeConnection(c: ProviderConnection): string {
       ? "/login google (or /login google read: reading only)"
       : c.methods.includes("github")
         ? "/login github (or /login github token)"
-        : `/login ${c.provider}`;
+        : c.methods.includes("tavily")
+          ? "/login tavily (or /login tavily key)"
+          : `/login ${c.provider}`;
   const state = c.connected ? `connected (${how})` : `not connected: ${login}`;
   const unlocks = c.models.length > 0 ? c.models.join(", ") : (c.purpose ?? c.tools.join(", "));
   const line = `${c.provider}: ${state} · ${unlocks}`;
@@ -63,6 +105,7 @@ export function methodName(method: string | null): string {
   if (method === "chatgpt") return "ChatGPT plan";
   if (method === "google") return "Google sign-in";
   if (method === "github") return "GitHub sign-in";
+  if (method === "tavily") return "Tavily sign-in";
   if (method === "environment") return "environment variable";
   return method ?? "unknown";
 }
@@ -72,6 +115,8 @@ export interface SignInResult {
   text: string;
   /** On success: where the user reviews and limits Enzo's use of their plan. */
   usageUrl?: string;
+  /** GitHub, on success, when no repository is chosen yet: the page where the user picks them. */
+  repositoriesUrl?: string;
 }
 
 export interface SignInOptions {
@@ -191,6 +236,45 @@ export async function signInWithGoogle(
   }
 }
 
+/**
+ * Sign in with Tavily (more web searches) from any surface: start, open the browser, then wait
+ * for the gateway to hear back from Tavily. Never throws: the result says what happened.
+ */
+export async function signInWithTavily(
+  client: Pick<AccountsClient, "startTavilySignIn" | "tavilySignIn">,
+  options: Omit<SignInOptions, "newAccount">,
+): Promise<SignInResult> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const pollMs = options.pollMs ?? 1000;
+  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+  try {
+    const { login_id, url } = await client.startTavilySignIn();
+    try {
+      await options.open(url);
+    } catch {
+      // No browser could be opened: the link below still works.
+    }
+    options.waiting?.(url);
+    while (Date.now() < deadline) {
+      if (options.signal?.aborted) return { ok: false, text: "Tavily sign-in cancelled." };
+      await sleep(pollMs);
+      const attempt = await client.tavilySignIn(login_id);
+      if (attempt.status === "connected") {
+        return { ok: true, text: attempt.message ?? "Signed in with Tavily." };
+      }
+      if (attempt.status === "failed") {
+        return { ok: false, text: attempt.message ?? "Tavily sign-in failed." };
+      }
+    }
+    return { ok: false, text: "The Tavily sign-in timed out. Start again: /login tavily" };
+  } catch (e: unknown) {
+    if (e instanceof GatewayError && e.status === 404) {
+      return { ok: false, text: "That Tavily sign-in expired. Start again: /login tavily" };
+    }
+    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export interface GitHubSignInOptions {
   /** Display the code and verification link before any browser opens. */
   waiting?(started: GitHubSignInStart): void | Promise<void>;
@@ -245,7 +329,14 @@ export async function signInWithGitHub(
       if (options.signal?.aborted) return { ok: false, text: "GitHub sign-in cancelled." };
       const attempt = await client.gitHubSignIn(started.login_id);
       if (attempt.status === "connected") {
-        return { ok: true, text: attempt.message ?? "Signed in with GitHub." };
+        const text = attempt.message ?? "Signed in with GitHub.";
+        if (!attempt.install_url) return { ok: true, text };
+        try {
+          await options.open?.(attempt.install_url);
+        } catch {
+          // No browser could be opened: the visible link still works.
+        }
+        return { ok: true, text, repositoriesUrl: attempt.install_url };
       }
       if (attempt.status === "failed") {
         return { ok: false, text: attempt.message ?? "GitHub sign-in failed." };

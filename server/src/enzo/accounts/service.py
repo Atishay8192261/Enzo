@@ -5,7 +5,8 @@ Two kinds of account share one flow (key checked first, then kept in the vault, 
 - **model providers** (Anthropic, OpenAI, …), from ``brains.toml``: they unlock models;
 - **services** a tool uses (e.g. Tavily for web search): they unlock or extend tools.
 
-Some accounts connect by signing in instead of a key: ChatGPT (ADR 0013) and Google (ADR 0026).
+Some accounts connect by signing in instead of a key: ChatGPT (ADR 0013), Google (ADR 0026),
+GitHub (ADR 0073) and Tavily (ADR 0114).
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -18,15 +19,20 @@ from pydantic import SecretStr
 from enzo.accounts.chatgpt import PROVIDER as CHATGPT_PROVIDER
 from enzo.accounts.chatgpt import ChatGPTSignIn
 from enzo.accounts.github import PROVIDER as GITHUB_PROVIDER
-from enzo.accounts.github import GitHubSignIn
+from enzo.accounts.github import GitHubApp, GitHubSignIn
 from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
-from enzo.accounts.google import GoogleClient, GoogleSignIn, describe_access
+from enzo.accounts.google import ClientSource, GoogleClient, GoogleSignIn, describe_access
 from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import ApiKeyCredential, Connection, CredentialStore
 from enzo.accounts.vault import Vault, VaultUnavailableError
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.errors import AuthError, BrainError
 from enzo.brain.factory import Auth, PlanLogin
+from enzo.connectors.custom import CustomError
+from enzo.connectors.tavily import MCP_URL as TAVILY_MCP_URL
+from enzo.connectors.tavily import PROVIDER as TAVILY_PROVIDER
+from enzo.connectors.tavily import TavilySignIn
+from enzo.tools.web import AccountSearch
 
 type KeyChecker = Callable[[BrainConfig, str], Awaitable[None]]
 
@@ -85,6 +91,12 @@ class ProviderStatus:
     label: str | None = None
     #: Why a saved connection cannot be used now, and how to fix it; None when it can.
     problem: str | None = None
+    #: Google only: whose sign-in app is used: Enzo's ("enzo", one click), the user's own
+    #: ("yours") or one from the environment ("configured"). None when there is none yet and the
+    #: user must set one up (ADR 0112).
+    sign_in_app: ClientSource | None = None
+    #: Signed in with Enzo's GitHub App: where the user chooses its repositories (ADR 0113).
+    repositories_url: str | None = None
 
 
 #: A saved GitHub sign-in this Enzo cannot use (issue #233): it has no OAuth client ID.
@@ -95,7 +107,7 @@ GITHUB_NOT_CONFIGURED = (
 )
 
 #: Ways of connecting that sign in at the provider: disconnecting also ends the session there.
-SIGN_INS = frozenset({"chatgpt", "google", "github"})
+SIGN_INS = frozenset({"chatgpt", "google", "github", "tavily"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +168,8 @@ class AccountsService:
         #: Sign in with GitHub (device flow), once enabled when ENZO_GITHUB_CLIENT_ID is set.
         self.github: GitHubSignIn | None = None
         self._github_configured = False
+        #: Sign in with Tavily (web search limits), once the gateway enables it.
+        self.tavily: TavilySignIn | None = None
         #: The live Gmail and Calendar check (the connectors supply it, §8.2).
         self._google_check: Callable[[], Awaitable[str]] | None = None
 
@@ -163,8 +177,11 @@ class AccountsService:
         """Advertise the ``github`` sign-in method when ENZO_GITHUB_CLIENT_ID is configured."""
         self._github_configured = configured
 
-    def enable_github(self, client_id: str, http: httpx2.AsyncClient) -> GitHubSignIn | None:
-        """Turn on Sign in with GitHub device flow. None without a vault or client ID."""
+    def enable_github(
+        self, client_id: str, http: httpx2.AsyncClient, *, app: GitHubApp | None = None
+    ) -> GitHubSignIn | None:
+        """Turn on Sign in with GitHub device flow. None without a vault or client ID.
+        ``app``: Enzo's own GitHub App, when the client ID is its."""
         cleaned = client_id.strip()
         if not cleaned or GITHUB_PROVIDER not in self._accounts:
             return None
@@ -175,6 +192,7 @@ class AccountsService:
             self._store,
             cleaned,
             http,
+            app=app,
             on_change=lambda: self._changed(GITHUB_PROVIDER),
         )
         return self.github
@@ -184,6 +202,7 @@ class AccountsService:
         http: httpx2.AsyncClient,
         *,
         configured: GoogleClient | None = None,
+        shipped: GoogleClient | None = None,
         check: Callable[[], Awaitable[str]] | None = None,
     ) -> GoogleSignIn | None:
         """Turn on Sign in with Google. None without a vault (tokens must live in one)."""
@@ -193,10 +212,27 @@ class AccountsService:
             self._store,
             http,
             configured=configured,
+            shipped=shipped,
             on_change=lambda: self._changed(GOOGLE_PROVIDER),
         )
         self._google_check = check
         return self.google
+
+    def enable_tavily(self, base: str, *, url: str = TAVILY_MCP_URL) -> TavilySignIn | None:
+        """Turn on Sign in with Tavily. None without a vault. ``base``: the gateway's address;
+        ``url``: another MCP server, for tests."""
+        if self._store is None or TAVILY_PROVIDER not in self._accounts:
+            return None
+        self.tavily = TavilySignIn(
+            self._store, base, url=url, on_change=lambda: self._changed(TAVILY_PROVIDER)
+        )
+        return self.tavily
+
+    def tavily_search(self) -> AccountSearch | None:
+        """Web search as the signed-in Tavily account, or None when not signed in."""
+        if self.tavily is None or not self.tavily.signed_in():
+            return None
+        return self.tavily.search
 
     def set_google_check(self, check: Callable[[], Awaitable[str]]) -> None:
         self._google_check = check
@@ -215,12 +251,15 @@ class AccountsService:
         self._listeners.append(listener)
 
     def _changed(self, provider: str) -> None:
+        if provider == TAVILY_PROVIDER and self.tavily is not None:
+            self.tavily.forget()
         for listener in self._listeners:
             listener(provider)
 
     def status(self) -> list[ProviderStatus]:
         connections = self._store.connections() if self._store else {}
         out = []
+        github_app = self.github_app()
         for name, account in self._accounts.items():
             c = connections.get(name)
             from_env = c is None and self._env_key(account) is not None
@@ -240,9 +279,17 @@ class AccountsService:
                     ),
                     label=c.label if c else None,
                     problem=self.problem(name),
+                    sign_in_app=self._sign_in_app(name),
+                    repositories_url=(
+                        github_app.install_url if name == GITHUB_PROVIDER and github_app else None
+                    ),
                 )
             )
         return out
+
+    def _sign_in_app(self, provider: str) -> ClientSource | None:
+        found = self.google.client() if provider == GOOGLE_PROVIDER and self.google else None
+        return found[1] if found else None
 
     def problem(self, provider: str) -> str | None:
         """Why a saved connection cannot be used now, and how to fix it, without asking the
@@ -326,7 +373,7 @@ class AccountsService:
             if self.github is None:
                 raise CheckFailedError(GITHUB_NOT_CONFIGURED)
             try:
-                login = await self.github.check()
+                return await self.github.check()
             except AuthError as exc:
                 raise CheckFailedError(str(exc)) from exc
             except BrainError as exc:
@@ -335,7 +382,12 @@ class AccountsService:
                     "Nothing was checked."
                 )
                 raise CheckFailedError(msg) from exc
-            return f"Connected to GitHub as {login}."
+        if self._signed_in_with("tavily", provider) and self.tavily is not None:
+            try:
+                await self.tavily.check()
+            except CustomError as exc:
+                raise CheckFailedError(str(exc)) from exc
+            return None
         if "api_key" not in account.methods:
             msg = f"{provider} is not connected"
             raise NotConnectedError(msg)
@@ -388,7 +440,15 @@ class AccountsService:
             return ("chatgpt", "api_key")
         if provider == GITHUB_PROVIDER and (self.github is not None or self._github_configured):
             return ("github", "api_key")
+        if provider == TAVILY_PROVIDER and self.tavily is not None:
+            return ("tavily", "api_key")
         return self._account(provider).methods
+
+    def github_app(self) -> GitHubApp | None:
+        """Enzo's GitHub App, when it is what connects GitHub now."""
+        if self.github is None or not self._signed_in_with("github", GITHUB_PROVIDER):
+            return None
+        return self.github.app()
 
     async def github_token(self) -> str | None:
         """A valid GitHub token (renewing an OAuth sign-in if due), or None when disconnected."""

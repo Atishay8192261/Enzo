@@ -3,16 +3,21 @@ import {
   CHATGPT_USAGE_URL,
   GITHUB_APPLICATIONS_URL,
   GOOGLE_PERMISSIONS_URL,
+  GOOGLE_UNREVIEWED,
   methodName,
   reasonOf,
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
+  signInWithTavily,
+  TAVILY_ACCOUNT_URL,
+  TAVILY_MANUAL,
 } from "@enzo/chat";
 import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
+import { blankTab, CopyButton, SignInLink, sendTo } from "./SignInTab.tsx";
 
 interface Notice {
   text: string;
@@ -53,13 +58,6 @@ function withLink(text: string, label: string): Notice {
   return href?.startsWith("https://")
     ? { text: words ?? text, link: { href, label } }
     : { text, error: true };
-}
-
-/** A tab opened inside the click (so it is not blocked), cut off from this page. */
-function blankTab(): Window | null {
-  const tab = window.open("about:blank", "_blank");
-  if (tab) tab.opener = null;
-  return tab;
 }
 
 const failure = (e: unknown): Notice => ({
@@ -109,10 +107,7 @@ export function Accounts({
     void run("openai", async () => {
       const result = await signInWithChatGPT(client, {
         newAccount,
-        open: (url) => {
-          if (tab) tab.location.href = url;
-          else throw new Error("no tab");
-        },
+        open: (url) => sendTo(tab, url),
         waiting: (url) =>
           setNotice({
             text: "Finish signing in with ChatGPT in the new tab.",
@@ -128,19 +123,35 @@ export function Accounts({
     });
   };
 
-  const continueWithGoogle = (clientFile?: string) => {
+  /** Google's own sign-in page in a new tab. With no sign-in app yet, the setup steps show instead. */
+  const continueWithGoogle = (row: ProviderConnection, clientFile?: string) => {
+    const ready = clientFile !== undefined || row.sign_in_app != null;
+    const tab = ready ? blankTab() : null;
+    let sent = false;
     setNotice(null);
     void run("google", async () => {
-      if (clientFile) await client.setGoogleClient(clientFile);
+      try {
+        if (clientFile) await client.setGoogleClient(clientFile);
+      } catch (e: unknown) {
+        tab?.close();
+        throw e;
+      }
       const result = await signInWithGoogle(client, {
-        // A new tab may still be embedded. Let the user choose a regular browser instead.
-        open: () => {},
+        open: (url) => {
+          sendTo(tab, url);
+          sent = true;
+        },
         waiting: (url) =>
           setNotice({
-            text: "Copy the link and paste it into a regular browser on the computer running Enzo. Finish Google sign-in there, then return here.",
+            text: [
+              "Finish signing in with Google in the new tab.",
+              ...(row.sign_in_app === "enzo" && !clientFile ? [GOOGLE_UNREVIEWED] : []),
+              "No tab, or it opened inside another app? Paste this link into a regular browser on the computer running Enzo:",
+            ].join(" "),
             googleSignInUrl: url,
           }),
       });
+      if (!sent) tab?.close(); // it never got a page to show
       if (result.needsClient) {
         setNeedsGoogleClient(true);
         return withLink(result.text, "Full setup guide");
@@ -152,6 +163,28 @@ export function Accounts({
             text: `${result.text} To retry in Accounts, choose Continue with Google.`,
             error: true,
           };
+    });
+  };
+
+  /** Tavily's own sign-in page in a new tab. */
+  const continueWithTavily = () => {
+    const tab = blankTab();
+    let sent = false;
+    setNotice(null);
+    void run("tavily", async () => {
+      const result = await signInWithTavily(client, {
+        open: (url) => {
+          sendTo(tab, url);
+          sent = true;
+        },
+        waiting: (url) =>
+          setNotice({
+            text: "Finish signing in with Tavily in the new tab.",
+            link: { href: url, label: "Open the sign-in page" },
+          }),
+      });
+      if (!sent) tab?.close(); // it never got a page to show
+      return { text: result.text, error: !result.ok };
     });
   };
 
@@ -167,9 +200,9 @@ export function Accounts({
           signal: stop.signal,
           waiting: ({ login_id, user_code, verification_url }) =>
             setNotice({
-              text: "Enter this code on GitHub to sign in:",
+              text: "Copy this code, open GitHub, and paste it there:",
               code: user_code,
-              link: { href: verification_url, label: verification_url },
+              link: { href: verification_url, label: "Open GitHub" },
               cancel: () => {
                 void client.cancelGitHubSignIn(login_id).then(
                   (attempt) => {
@@ -207,12 +240,27 @@ export function Accounts({
               },
             }),
         });
-        return cancelNotice ?? { text: result.text, error: !result.ok };
+        if (cancelNotice) return cancelNotice;
+        return {
+          text: result.text,
+          error: !result.ok,
+          ...(result.repositoriesUrl
+            ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
+            : {}),
+        };
       } finally {
         if (githubAbort.current === stop) githubAbort.current = null;
       }
     });
   };
+
+  /** Back to Enzo's Google sign-in: the user's own client is forgotten, and a sign-in made with it. */
+  const forgetGoogleSetup = () =>
+    void run("google", async () => {
+      await client.forgetGoogleClient();
+      setNeedsGoogleClient(false);
+      return { text: "Your Google setup was removed from this computer." };
+    });
 
   const run = async (provider: string, action: () => Promise<Notice>) => {
     setBusy(provider);
@@ -234,7 +282,8 @@ export function Accounts({
       {notice.code && (
         <>
           {" "}
-          <code className="device-code">{notice.code}</code>
+          <code className="device-code">{notice.code}</code>{" "}
+          <CopyButton text={notice.code} label="Copy code" />
         </>
       )}
       {notice.link && (
@@ -245,7 +294,9 @@ export function Accounts({
           </a>
         </>
       )}
-      {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
+      {notice.googleSignInUrl && (
+        <SignInLink url={notice.googleSignInUrl} label="Google sign-in link" />
+      )}
       {notice.cancel && (
         <>
           {" "}
@@ -337,22 +388,14 @@ export function Accounts({
                   )}
                 </span>
               ) : c.methods.includes("google") ? (
-                <>
-                  <button
-                    type="button"
-                    className="google"
-                    disabled={busy !== null}
-                    onClick={() => continueWithGoogle()}
-                  >
-                    Continue with Google
-                  </button>
-                  {needsGoogleClient && (
-                    <GoogleSetup
-                      disabled={busy !== null}
-                      onSubmit={async (found) => continueWithGoogle(found)}
-                    />
-                  )}
-                </>
+                <button
+                  type="button"
+                  className="google"
+                  disabled={busy !== null}
+                  onClick={() => continueWithGoogle(c)}
+                >
+                  Continue with Google
+                </button>
               ) : (
                 <>
                   {c.methods.includes("chatgpt") && (
@@ -363,6 +406,16 @@ export function Accounts({
                       onClick={() => continueWithChatGPT()}
                     >
                       Continue with ChatGPT
+                    </button>
+                  )}
+                  {c.methods.includes("tavily") && (
+                    <button
+                      type="button"
+                      className="tavily"
+                      disabled={busy !== null}
+                      onClick={() => continueWithTavily()}
+                    >
+                      Continue with Tavily
                     </button>
                   )}
                   <KeyForm
@@ -385,6 +438,37 @@ export function Accounts({
                   />
                 </>
               )}
+              {c.repositories_url && c.repositories_url !== notice?.link?.href && (
+                <a href={c.repositories_url} target="_blank" rel="noopener noreferrer">
+                  Choose repositories
+                </a>
+              )}
+              {c.sign_in_app === "enzo" && !needsGoogleClient && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy !== null}
+                  onClick={() => setNeedsGoogleClient(true)}
+                >
+                  Use your own Google setup
+                </button>
+              )}
+              {c.sign_in_app === "yours" && !c.connected && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy !== null}
+                  onClick={forgetGoogleSetup}
+                >
+                  Remove your own Google setup
+                </button>
+              )}
+              {c.methods.includes("google") && needsGoogleClient && (
+                <GoogleSetup
+                  disabled={busy !== null}
+                  onSubmit={async (found) => continueWithGoogle(c, found)}
+                />
+              )}
               {inCard && noticeFor === c.provider && noticeLine}
             </li>
           ))}
@@ -396,15 +480,14 @@ export function Accounts({
 
 /** A sign-in is signed out of; a key is disconnected. */
 const leaveVerb = (c: ProviderConnection) =>
-  c.method === "chatgpt" || c.method === "google" || c.method === "github"
-    ? "Sign out"
-    : "Disconnect";
+  c.method && c.method in SIGN_INS ? "Sign out" : "Disconnect";
 
 /** What the confirm asks: "Sign out of ChatGPT?", "Disconnect Anthropic?". */
 function leaveQuestion(c: ProviderConnection): string {
   if (c.method === "chatgpt") return "Sign out of ChatGPT?";
   if (c.method === "google") return "Sign out of Google?";
   if (c.method === "github") return "Sign out of GitHub?";
+  if (c.method === "tavily") return "Sign out of Tavily?";
   return `Disconnect ${named(c.provider)}?`;
 }
 
@@ -433,6 +516,13 @@ const SIGN_INS: Record<
     ended: "GitHub removed Enzo's access.",
     manual: "To be sure, remove Enzo in your GitHub Settings → Applications.",
     link: { href: GITHUB_APPLICATIONS_URL, label: "GitHub Settings → Applications" },
+  },
+  tavily: {
+    name: "Tavily",
+    by: "Tavily",
+    ended: "Tavily ended Enzo's access.",
+    manual: TAVILY_MANUAL,
+    link: { href: TAVILY_ACCOUNT_URL, label: "Your Tavily account" },
   },
 };
 
@@ -463,28 +553,6 @@ export function signedOut(provider: string, out: Disconnected): Notice {
     error: true,
     link: signIn.link,
   };
-}
-
-function GoogleSignInLink({ url }: { url: string }) {
-  const [feedback, setFeedback] = useState("");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setFeedback("Copied.");
-    } catch {
-      setFeedback("Could not copy. Select and copy the link manually.");
-    }
-  };
-  return (
-    <>
-      {" "}
-      <input aria-label="Google sign-in link" type="text" value={url} readOnly />{" "}
-      <button type="button" onClick={() => void copy()}>
-        Copy sign-in link
-      </button>
-      {feedback && <span> {feedback}</span>}
-    </>
-  );
 }
 
 function KeyForm({

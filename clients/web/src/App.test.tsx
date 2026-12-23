@@ -318,6 +318,12 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     googleSignIn: async () => ({ status: "pending" as const, message: null }),
     setGoogleClient: vi.fn(async () => {}),
+    forgetGoogleClient: vi.fn(async () => {}),
+    startTavilySignIn: async () => ({
+      login_id: "t1",
+      url: "http://127.0.0.1:8787/auth/tavily/t1",
+    }),
+    tavilySignIn: async () => ({ status: "pending" as const, message: null }),
     startGitHubSignIn: async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",
@@ -2282,7 +2288,10 @@ describe("Connectors: signing in (ADR 0098)", () => {
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.click(await within(panel).findByRole("button", { name: "Check Notes again" }));
-    await within(panel).findByText("http://127.0.0.1:8787/auth/mcp/l2");
+    expect(await within(panel).findByLabelText("Connector sign-in link")).toHaveProperty(
+      "value",
+      "http://127.0.0.1:8787/auth/mcp/l2",
+    );
     expect(signInAgainConnector).toHaveBeenCalledWith("notes");
     finish?.();
     await within(panel).findByText("Notes works.");

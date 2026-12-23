@@ -88,8 +88,17 @@ function argumentsFor(
         ...(connections.some((c) => c.methods.includes("google"))
           ? [["google read", "Gmail and Calendar, reading only"] as [string, string]]
           : []),
+        ...(connections.some((c) => c.sign_in_app === "enzo")
+          ? [["google own", "with your own Google setup"] as [string, string]]
+          : []),
+        ...(connections.some((c) => c.sign_in_app === "yours")
+          ? [["google enzo", "with Enzo's sign-in, not your own setup"] as [string, string]]
+          : []),
         ...(connections.some((c) => c.methods.includes("github"))
           ? [["github token", "paste a personal access token instead"] as [string, string]]
+          : []),
+        ...(connections.some((c) => c.methods.includes("tavily"))
+          ? [["tavily key", "paste an API key instead"] as [string, string]]
           : []),
       ];
     case "/logout":
@@ -116,6 +125,7 @@ function argumentsFor(
 function loginNote(c: ProviderConnection): string {
   if (c.connected) return `connected · ${accountName(c)}`;
   if (c.methods.includes("github")) return "sign in with GitHub in your browser";
+  if (c.methods.includes("tavily")) return "sign in with Tavily in your browser: more web searches";
   return c.models.length > 0 ? "API key" : (c.purpose ?? "API key");
 }
 

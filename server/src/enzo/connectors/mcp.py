@@ -198,6 +198,8 @@ class McpServer:
     reconnect: str = "reconnect with"
     #: Phrases in this server's errors that mean "rate limited", besides the usual ones.
     rate_limit_phrases: tuple[str, ...] = ()
+    #: Added when a rate limit stops the server: what the user can do about that limit.
+    rate_limit_advice: str = ""
     #: Per server-side tool: the arguments that carry text to the receiver, each with what it
     #: fills (None: free text, like an email's body; "Location": a field asking for a place).
     #: A write without an entry has all its text checked for private details (ADR 0029).
@@ -508,7 +510,8 @@ class McpConnector:
             self._stop(
                 RATE_LIMIT_PAUSE_S,
                 f"{label} is rate limiting Enzo: all {label} actions are paused for "
-                f"{RATE_LIMIT_PAUSE_S // 60} minutes. Nothing was retried; report what is done.",
+                f"{RATE_LIMIT_PAUSE_S // 60} minutes. Nothing was retried; report what is done."
+                + (f" {self.server.rate_limit_advice}" if self.server.rate_limit_advice else ""),
                 "rate_limited",
             )
             return "rate_limited"

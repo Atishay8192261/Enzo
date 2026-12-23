@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, params
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from enzo.accounts import shipped
 from enzo.accounts.check import check_api_key, check_tavily_key
 from enzo.accounts.service import (
     AccountsService,
@@ -64,12 +65,18 @@ class ConnectionOut(BaseModel):
     label: str | None
     #: Why a saved connection cannot be used now, and how to fix it (issue #233).
     problem: str | None = None
+    #: Google only: whose sign-in app is used, "enzo" (one click), "yours" or "configured" (the
+    #: environment's); None: not set up.
+    sign_in_app: Literal["enzo", "yours", "configured"] | None = None
+    #: Signed in with Enzo's GitHub App: the page where the user chooses its repositories.
+    repositories_url: str | None = None
 
 
 class DisconnectOut(BaseModel):
     """What disconnecting did, as facts: each app words it for its own screen (#47)."""
 
-    #: How the account was connected: "api_key", "chatgpt", "google", "github"; None: not connected.
+    #: How the account was connected: "api_key", "chatgpt", "google", "github",
+    #: "tavily"; None: not connected.
     method: str | None
     #: The signed-in account, e.g. its email.
     label: str | None
@@ -141,7 +148,7 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
     """Accounts on the real vault; without one, connection endpoints explain how to get one."""
     key = cfg.vault_key.get_secret_value() if cfg.vault_key else None
     env = os.environ if cfg.use_env_keys else None
-    github_configured = bool(cfg.github_client_id and cfg.github_client_id.strip())
+    github_configured = bool((cfg.github_client_id or "").strip() or shipped.GITHUB_APP)
     try:
         # No keychain (Linux, WSL): a private key file is made, with a warning (ADR 0009).
         vault = open_vault(cfg.config_dir, key, make_key=True)
@@ -191,6 +198,8 @@ def connection_routes(auth: params.Depends) -> APIRouter:
                 purpose=s.purpose,
                 label=s.label,
                 problem=s.problem,
+                sign_in_app=s.sign_in_app,
+                repositories_url=s.repositories_url,
             )
             for s in a.status()
         ]

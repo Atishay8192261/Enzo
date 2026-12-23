@@ -75,6 +75,20 @@ export const STEPS: Record<StepId, StepText> = {
   },
 };
 
+/** The search step when Enzo can sign in to Tavily (ADR 0114): no key to copy. */
+export const SEARCH_READY: StepText = {
+  ...STEPS.search,
+  why: "Enzo searches the web without an account, but those searches run out fast. A free Tavily account raises the limit.",
+  how: ["Sign in, or sign up for free, on Tavily's page in your browser."],
+};
+
+/** The Google step when a sign-in app is ready (Enzo's own, ADR 0112): nothing to set up first. */
+export const GOOGLE_READY: StepText = {
+  ...STEPS.google,
+  why: "Enzo reads your email, calendar and Drive files, and sends, changes or saves things only after your yes.",
+  how: ["Sign in with your Google account in your browser, and tick what Enzo may use."],
+};
+
 /** The steps, in order; the Mac step only where it applies. */
 export function stepsFor(mac: boolean): StepId[] {
   const all: StepId[] = ["model", "search", "google", "github", "mac"];

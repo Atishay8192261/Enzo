@@ -80,6 +80,19 @@ def test_a_download_larger_than_the_release_stops_before_the_hash(tmp_path: Path
 
 
 @pytest.mark.usefixtures("released")
+def test_no_connection_says_so_and_leaves_nothing_half_written(tmp_path: Path) -> None:
+    def offline(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route to host", request=request)
+
+    with (
+        httpx2.Client(transport=httpx2.MockTransport(offline)) as http,
+        pytest.raises(tui.TuiError, match=r"GitHub could not be reached\. Check your connection"),
+    ):
+        tui.ensure(tmp_path, http)
+    assert not list((tmp_path / "bin").iterdir())
+
+
+@pytest.mark.usefixtures("released")
 def test_a_tampered_copy_on_disk_is_replaced(tmp_path: Path) -> None:
     target = tui.path(tmp_path)
     target.parent.mkdir(parents=True)

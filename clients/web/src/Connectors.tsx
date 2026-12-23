@@ -2,6 +2,8 @@ import {
   type ConnectorsClient,
   commandWords,
   offerWords,
+  POPULAR,
+  type PopularConnector,
   readsOf,
   reasonOf,
   signInToConnector,
@@ -16,6 +18,7 @@ import type {
 } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
+import { blankTab, SignInLink, sendTo } from "./SignInTab.tsx";
 
 /** The words typed for where the server is: a URL, or a command line (split at spaces;
  * quotes keep a path with spaces in one piece). Throws when a quote is never closed. */
@@ -36,38 +39,6 @@ export function specOf(name: string, where: string, keyGoes: string): ConnectorS
 }
 
 export const UNCLOSED = "A quote is not closed: close it, or remove it.";
-
-/**
- * Popular services that sign in with one click (#230 D13, ADR 0098): each runs its own hosted MCP
- * server with dynamic client registration, so Connect is the whole setup. Slack, Asana and Home
- * Assistant need a client registered by hand, which Enzo does not do yet.
- */
-export const POPULAR = [
-  {
-    name: "notion",
-    label: "Notion",
-    url: "https://mcp.notion.com/mcp",
-    what: "pages and databases",
-  },
-  {
-    name: "linear",
-    label: "Linear",
-    url: "https://mcp.linear.app/mcp",
-    what: "issues and projects",
-  },
-  {
-    name: "atlassian",
-    label: "Atlassian",
-    url: "https://mcp.atlassian.com/v2/mcp",
-    what: "Jira and Confluence",
-  },
-  {
-    name: "sentry",
-    label: "Sentry",
-    url: "https://mcp.sentry.dev/mcp",
-    what: "errors in your apps",
-  },
-] as const;
 
 /**
  * The accounts the reference app lists beside its services (ADR 0109). Enzo connects them in Settings > Accounts,
@@ -170,22 +141,32 @@ export function Connectors({
 
   const spec = () =>
     signIn ? { ...specOf(name, where, ""), sign_in: true } : specOf(name, where, keyGoes);
-  /** Wait for a sign-in the user finishes in their own browser: the link is shown to copy. */
+  /** Sign in to a server in `tab` (opened in the click) and wait; the link is there to copy too. */
   const waitForSignIn = async (
+    tab: Window | null,
     start: () => ReturnType<ConnectorsClient["startConnectorSignIn"]>,
   ) => {
-    const result = await signInToConnector(client, start, { waiting: setLink });
+    let sent = false;
+    const result = await signInToConnector(client, start, {
+      open: (url) => {
+        sendTo(tab, url);
+        sent = true;
+      },
+      waiting: setLink,
+    });
     setLink(null);
+    if (!sent) tab?.close(); // it never got a page to show
     if (!result.ok) throw new Error(result.text);
     return result;
   };
   /** One click: the service's own server, signed in to, then the same preview as typing it. */
-  const connectPopular = (p: (typeof POPULAR)[number]) => {
+  const connectPopular = (p: PopularConnector) => {
+    const tab = blankTab();
     setName(p.name);
     setWhere(p.url);
     setSignIn(true);
     void act(async () => {
-      const signed = await waitForSignIn(() =>
+      const signed = await waitForSignIn(tab, () =>
         client.startConnectorSignIn({ name: p.name, url: p.url, sign_in: true }),
       );
       setLoginId(signed.loginId);
@@ -193,13 +174,14 @@ export function Connectors({
       return null;
     });
   };
-  const added = (p: (typeof POPULAR)[number]) =>
+  const added = (p: PopularConnector) =>
     all?.some((c) => c.name === p.name || c.where === p.url) ?? false;
   const check = (e: FormEvent) => {
     e.preventDefault();
+    const tab = signIn ? blankTab() : null;
     void act(async () => {
       if (signIn) {
-        const signed = await waitForSignIn(() => client.startConnectorSignIn(spec()));
+        const signed = await waitForSignIn(tab, () => client.startConnectorSignIn(spec()));
         setLoginId(signed.loginId);
         setPreview(signed.preview);
         return null;
@@ -240,10 +222,9 @@ export function Connectors({
       {done && <p role="status">{done}</p>}
       {link && (
         <p role="status">
-          Copy this link into a regular browser on the computer running Enzo and finish signing in
-          there; this page goes on by itself:
-          <br />
-          <code>{link}</code>
+          Finish the sign-in in the new tab; this page goes on by itself. No tab? Paste this link
+          into a browser on the computer running Enzo:
+          <SignInLink url={link} label="Connector sign-in link" />
         </p>
       )}
       <fieldset className="modes connection-tabs" aria-label="Show">
@@ -333,16 +314,17 @@ export function Connectors({
                     type="button"
                     aria-label={`Check ${c.label} again`}
                     disabled={busy}
-                    onClick={() =>
-                      act(async () => {
+                    onClick={() => {
+                      const tab = c.sign_in ? blankTab() : null;
+                      void act(async () => {
                         // A signed-in server checks by signing in again (ADR 0098).
                         if (c.sign_in)
-                          await waitForSignIn(() => client.signInAgainConnector(c.name));
+                          await waitForSignIn(tab, () => client.signInAgainConnector(c.name));
                         const again = await client.recheckConnector(c.name);
                         load();
                         return again.state === "working" ? `${c.label} works.` : null;
-                      })
-                    }
+                      });
+                    }}
                   >
                     Check again
                   </button>

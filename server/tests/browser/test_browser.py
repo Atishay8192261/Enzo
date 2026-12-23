@@ -19,6 +19,7 @@ from PIL import Image
 
 from enzo.agent.loop import AgentEvent, ApprovalNeeded, ToolStarted, TurnOutcome
 from enzo.brain import Message
+from enzo.browser.control import ControlError
 from enzo.browser.session import Browsers, BrowserToolError, prepare_profile
 from enzo.browser.tools import ASKS_AGAIN, browser_tools
 from enzo.context import BrowserInUse, brain_var, conversation_var, notice_var
@@ -374,6 +375,90 @@ async def test_the_browser_closes_with_the_turn_unless_it_waits_for_a_yes(
     await browsers.start(conversation, "read", [shop.url], f"{shop.url}/")
     await browsers.moved_on(conversation)  # a new message: the waiting task is over
     assert not browsers.active(conversation)
+
+
+async def test_a_page_asking_for_a_password_stays_open_for_the_user_after_the_turn(
+    tmp_path: Path, real_browser: None, shop: Running
+) -> None:
+    """A run where the reply told the user to sign in in the browser, with no card: the page
+    must still be there for them to take control, and close later on its own."""
+    b = Browsers(tmp_path / "p", headless=True, sandbox=False, idle_close_s=0.5)
+    try:
+        conversation = chat()
+        await b.start(conversation, "read", [shop.url], f"{shop.url}/login")
+        await b.turn_ended(conversation, "final_answer")
+        assert b.active(conversation)  # Take control still has a page to act on
+        await asyncio.sleep(2)
+        assert not b.active(conversation)  # and it does not stay open for ever
+        # A page with nothing only the user types closes with the turn, as before.
+        await b.start(conversation, "read", [shop.url], f"{shop.url}/")
+        await b.turn_ended(conversation, "final_answer")
+        assert not b.active(conversation)
+    finally:
+        await b.close_all()
+
+
+async def kept_sign_in(b: Browsers, shop: Running) -> uuid.UUID:
+    """A chat whose turn ended on the shop's sign-in page, kept for the user."""
+    first = uuid.uuid4()
+    await b.start(first, "read", [shop.url], f"{shop.url}/login")
+    await b.turn_ended(first, "final_answer")
+    assert b.active(first)
+    return first
+
+
+async def test_a_kept_page_nobody_took_control_of_gives_way_to_another_chat(
+    browsers: Browsers, shop: Running
+) -> None:
+    """Security review: a page must not hold the one browser for every chat just by showing a
+    password field. Taking control afterwards says what became of the page."""
+    first = await kept_sign_in(browsers, shop)
+    second = uuid.uuid4()
+    await browsers.start(second, "read", [shop.url], f"{shop.url}/")
+    assert browsers.active(second)
+    assert not browsers.active(first)
+    with pytest.raises(ControlError, match="another chat needed the browser before you took"):
+        browsers.take_control(first)
+
+
+async def test_a_kept_page_the_user_controls_stays_and_the_other_chat_waits(
+    browsers: Browsers, shop: Running
+) -> None:
+    first = await kept_sign_in(browsers, shop)
+    browsers.take_control(first)
+    with pytest.raises(BrowserToolError, match="busy with a task in another chat"):
+        await browsers.start(uuid.uuid4(), "read", [shop.url], f"{shop.url}/")
+    assert browsers.active(first)
+    kept = browsers.peek(first)  # get() refuses while the user has control, as it should
+    assert kept is not None
+    assert kept.controller() is not None
+
+
+async def test_take_control_and_another_chat_at_once_never_leave_a_dead_page(
+    browsers: Browsers, shop: Running
+) -> None:
+    """Whichever comes first wins, and the other is told plainly: never both, never neither."""
+    first = await kept_sign_in(browsers, shop)
+    second = uuid.uuid4()
+
+    async def take() -> str:
+        try:
+            browsers.take_control(first)
+        except ControlError as exc:
+            return str(exc)
+        return "took control"
+
+    started, took = await asyncio.gather(
+        browsers.start(second, "read", [shop.url], f"{shop.url}/"), take(), return_exceptions=True
+    )
+    if isinstance(started, BrowserToolError):  # Take control came first: the page is theirs
+        assert took == "took control"
+        assert browsers.active(first)
+        assert not browsers.active(second)
+    else:  # the other chat came first: Take control says why the page is gone
+        assert browsers.active(second)
+        assert not browsers.active(first)
+        assert "another chat needed the browser" in str(took)
 
 
 async def test_a_task_left_waiting_closes_after_a_while(

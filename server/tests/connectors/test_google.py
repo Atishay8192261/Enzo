@@ -3,6 +3,7 @@ Google over HTTP: the real MCP SDK, the real auth flow and the real agent loop; 
 account."""
 
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,7 @@ from enzo.connectors.mcp import (
 from enzo.hooks.sources import PollError, Sources
 from enzo.tools import ToolRegistry
 from tests.accounts.vaults import file_store
-from tests.connectors.fake_google import ME, PLANTED, FakeGoogle, signed_in
+from tests.connectors.fake_google import CLIENT, ME, PLANTED, FakeGoogle, signed_in
 from tests.connectors.test_mcp import router_for
 
 GMAIL_READS = {"gmail_search_threads", "gmail_get_thread", "gmail_get_message"}
@@ -482,6 +483,30 @@ async def test_a_rate_limit_stops_only_that_service_and_nothing_is_retried(tmp_p
     await calendar.call("list_events", {})  # Calendar is another scope: it still works
     clock.now += RATE_LIMIT_PAUSE_S + 1
     await gmail.call("get_message", {"messageId": "m1"})  # back after the pause
+
+
+def _same(sign_in: GoogleSignIn) -> GoogleSignIn:
+    return sign_in
+
+
+async def test_a_limit_shared_by_every_user_says_how_to_have_your_own(tmp_path: Path) -> None:
+    for shared in (True, False):
+        fake = FakeGoogle()
+        store = file_store(tmp_path / str(shared))
+        sign_in = await signed_in(fake, store)
+        if shared:  # signed in with the client Enzo ships (ADR 0112)
+            store.forget_record("google-client")
+            sign_in._shipped = CLIENT
+        connectors = GoogleConnectors(partial(_same, sign_in), transport=fake.transport())
+        await connectors.tools()
+        gmail = connectors._gmail
+        assert gmail is not None
+        fake.mode["gmail"] = "rate_limited"
+        with pytest.raises(ConnectorError):
+            await gmail.call("search_threads", {})
+        with pytest.raises(ConnectorStoppedError) as raised:  # paused now, and it says what to do
+            await gmail.call("search_threads", {})
+        assert ("shares one daily limit" in str(raised.value)) is shared
 
 
 async def test_google_quota_errors_count_as_rate_limits(tmp_path: Path) -> None:

@@ -182,6 +182,10 @@ def launchd_plist(exe: Path, port: int, log: Path) -> bytes:
     )
 
 
+#: Exists only when systemd started this machine (what sd_booted(3) checks).
+SYSTEMD_BOOTED = Path("/run/systemd/system")
+
+
 class Systemd:
     name = "systemd"
 
@@ -204,10 +208,14 @@ class Systemd:
         return run(["systemctl", "--user", *args], env=self._env())
 
     def problem(self) -> str | None:
-        if shutil.which("systemctl") is None:
+        # systemctl can be installed where systemd did not start the machine (WSL without
+        # systemd, a container): then no user manager will ever answer, however one logs in.
+        if shutil.which("systemctl") is None or not SYSTEMD_BOOTED.is_dir():
             return (
-                "This machine doesn't use systemd, which Enzo needs to stay on (most Linux "
-                "distributions do: Ubuntu, Debian, Fedora…)."
+                "This machine doesn't run systemd, which Enzo needs to stay on (most Linux "
+                "distributions do: Ubuntu, Debian, Fedora…). On WSL, turn it on: add "
+                "`systemd=true` under `[boot]` in /etc/wsl.conf, then run `wsl --shutdown` in "
+                "Windows and open WSL again."
             )
         found = self._ctl("show-environment")
         if found.returncode != 0:

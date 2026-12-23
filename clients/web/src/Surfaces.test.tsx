@@ -213,6 +213,8 @@ function client(overrides: Partial<Client> = {}): Client {
     startGoogleSignIn: none,
     googleSignIn: none,
     setGoogleClient: vi.fn(none),
+    startTavilySignIn: none,
+    tavilySignIn: none,
     startGitHubSignIn: none,
     gitHubSignIn: none,
     cancelGitHubSignIn: none,
@@ -2241,7 +2243,13 @@ describe("Connectors", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Suggested" }));
     const popular = await within(panel).findByRole("list", { name: "Popular connectors" });
     expect(within(popular).queryByRole("button", { name: "Connect Linear" })).toBeNull();
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     fireEvent.click(within(popular).getByRole("button", { name: "Connect Notion" }));
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
+    expect(tab.opener).toBeNull();
+    await waitFor(() => expect(tab.location.href).toBe("http://x/auth")); // no link to copy
+    open.mockRestore();
     expect(startConnectorSignIn).toHaveBeenCalledWith({
       name: "notion",
       url: "https://mcp.notion.com/mcp",

@@ -19,6 +19,14 @@ There is no API token anywhere: PyPI trusts this workflow's GitHub identity (OID
 the `pypi` environment is created on the first release. To approve each publish by hand, add a
 "Required reviewers" rule under Settings → Environments → `pypi`.
 
+## One-time setup (Enzo's Google sign-in)
+
+The release carries one Google app so users connect Google in one click (ADR 0112). Its two values are secrets of the
+GitHub environment `release`. **Make the environment, with its rules, before the first tag**: GitHub creates a missing
+one by itself, with no rules. Required reviewer: Atishay. Allowed: tags matching `v*` only. Where the values come from
+and how to change them: [google-verification.md](google-verification.md). Without them a release still works; its users
+set up their own Google app.
+
 ## Cutting a release
 
 1. In a normal PR, set `version` in `server/pyproject.toml` (for example `0.2.0`), run `uv lock`, write what is
@@ -32,6 +40,8 @@ the `pypi` environment is created on the first release. To approve each publish 
 3. The **Release** workflow runs:
    - It checks that the tag matches the version.
    - It builds the four terminal apps (smoke-tested and signed), the web app and the package.
+   - The package job waits for Atishay's approval of the `release` environment, then puts Enzo's Google sign-in in the
+     package (ADR 0112).
    - It builds pgvector for the bundled Postgres on each platform without processor-specific flags,
      and checks it there (on Linux also under qemu on older CPUs). See ADR 0016 decision 8.
    - It downloads the search-by-meaning model archive (all-MiniLM-L6-v2, ADR 0030) from its source

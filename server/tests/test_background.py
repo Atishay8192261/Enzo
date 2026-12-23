@@ -96,8 +96,29 @@ def test_enzo_stop(
     assert not (state / launcher.BACKGROUND).exists()
     assert capsys.readouterr().out.startswith("Stopped Enzo. Reminders wait until you open Enzo")
     monkeypatch.setattr(launcher, "_gateway_pid", lambda _s: None)
+    monkeypatch.setattr(launcher, "health", lambda _port: None)
     assert cli.main(["stop"]) == 0
     assert capsys.readouterr().out == "Enzo is not running in the background.\n"
+
+
+@pytest.mark.parametrize(
+    ("service_port", "way"), [(None, "Ctrl+C in the terminal"), (8789, "enzo service stop")]
+)
+def test_enzo_stop_says_how_to_stop_a_gateway_it_did_not_start(
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    service_port: int | None,
+    way: str,
+) -> None:
+    """`enzo restore` sends people here while Enzo runs: "not running" would leave them stuck."""
+    monkeypatch.setenv("ENZO_STATE_DIR", str(state))
+    monkeypatch.setattr("enzo.deploy.service.recorded_port", lambda: service_port)
+    monkeypatch.setattr(launcher, "health", lambda _port: {"status": "ok"})
+    assert cli.main(["stop"]) == 1
+    said = capsys.readouterr().out
+    assert way in said
+    assert "not running" not in said
 
 
 def test_an_idle_gateway_asks_itself_to_stop(
@@ -137,7 +158,7 @@ def test_a_real_gateway_delivers_after_the_app_closed_then_stops(
     monkeypatch.setenv("ENZO_NOTIFY", "0")
     try:
         upgrade(url)
-        due = datetime.now(UTC) + timedelta(seconds=8)
+        due = datetime.now(UTC) + timedelta(seconds=15)  # a start takes ~7 s on a laptop
 
         async def set_reminder() -> None:
             engine = create_async_engine(url)

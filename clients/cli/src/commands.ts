@@ -38,9 +38,11 @@ import {
   type PeopleClient,
   type PersonaClient,
   type PlaybooksClient,
+  POPULAR,
   type PrivacyClient,
   type ProjectsClient,
   phoneWords,
+  popular,
   type QuietClient,
   quietCommand,
   reasonOf,
@@ -50,6 +52,8 @@ import {
   spendTokens,
   spendWords,
   spentChatName,
+  TAVILY_ACCOUNT_URL,
+  TAVILY_MANUAL,
   type TrashClient,
   toolsWord,
   type WorkflowsClient,
@@ -181,6 +185,10 @@ export interface CommandContext {
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
    * file first when none is set up. Shows progress itself; resolves with the outcome. */
   signInWithGoogle(access: GoogleAccess): Promise<Reply>;
+  /** Sign in with Tavily in the browser: more web searches. */
+  signInWithTavily(): Promise<Reply>;
+  /** Ask for the user's own Google client at the hidden prompt, then sign in with it. */
+  ownGoogleSetup(): Reply;
   /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
   signInWithGitHub(): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
@@ -423,6 +431,12 @@ const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual
     ended: "GitHub removed Enzo's access",
     manual: `To be sure, remove Enzo in your GitHub Settings → Applications:\n${GITHUB_APPLICATIONS_URL}`,
   },
+  tavily: {
+    name: "Tavily",
+    by: "Tavily",
+    ended: "Tavily ended Enzo's access",
+    manual: `${TAVILY_MANUAL}\n${TAVILY_ACCOUNT_URL}`,
+  },
 };
 
 /** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
@@ -453,7 +467,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read", "github token"],
+    also: ["chatgpt new", "google read", "google own", "google enzo", "github token", "tavily key"],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -467,6 +481,12 @@ export const COMMANDS: Record<string, Command> = {
       }
       if (provider === "google" || provider === "google read") {
         return ctx.signInWithGoogle(provider === "google read" ? "read" : "full");
+      }
+      if (provider === "google own") return ctx.ownGoogleSetup();
+      if (provider === "google enzo") {
+        // Back to the sign-in Enzo ships (ADR 0112): the user's own client is forgotten first.
+        await ctx.client.forgetGoogleClient();
+        return ctx.signInWithGoogle("full");
       }
       const connections = await ctx.client.connections();
       if (provider === "github" || provider === "github token") {
@@ -486,6 +506,16 @@ export const COMMANDS: Record<string, Command> = {
         return `Connecting github. Paste your personal access token below; it is never shown or saved in chats.${oauth}`;
       }
       const known = connections.map((c) => c.provider);
+      if (provider === "tavily" || provider === "tavily key") {
+        const tavily = connections.find((c) => c.provider === "tavily");
+        const signIn = tavily?.methods.includes("tavily") ?? false;
+        if (provider === "tavily" && signIn) return ctx.signInWithTavily();
+        if (tavily) {
+          ctx.startLogin("tavily");
+          const browser = signIn ? " (or sign in in your browser instead: /login tavily)" : "";
+          return `Connecting tavily. Paste your API key below; it is never shown or saved in chats.${browser}`;
+        }
+      }
       if (!known.includes(provider)) {
         return error(`Unknown provider: ${provider}. Providers: ${known.join(", ")}`);
       }
@@ -502,6 +532,10 @@ export const COMMANDS: Record<string, Command> = {
     optional: true,
     async run(ctx, provider) {
       if (!provider) {
+        // An empty picker only says "Nothing matches": say why instead.
+        if (!(await ctx.client.connections()).some((c) => c.connected)) {
+          return "No account is connected, so there is nothing to disconnect.";
+        }
         ctx.pick("logout");
         return null;
       }
@@ -1491,15 +1525,20 @@ async function safely(run: () => Reply | Promise<Reply>): Promise<Reply> {
 }
 
 const ADD_CONNECTOR =
-  "Usage: /connectors add <name> <url> [--sign-in | --key] [--header <name>]\n" +
+  `Usage: /connectors add <${POPULAR.map((p) => p.name).join(" | ")}>: sign in and it is connected\n` +
+  "   or: /connectors add <name> <url> [--sign-in | --key] [--header <name>]\n" +
   "   or: /connectors add <name> [--key] [--env <VARIABLE>] <command> [arguments …]";
 
-/** `/connectors add` words: a name, then a URL or a command; `--key` (or a header or a
- * variable for it) opens the hidden key prompt. A key is never typed on the command line. */
+/** `/connectors add` words: a popular service's name alone (it signs in, #230 D13), or a name,
+ * then a URL or a command; `--key` (or a header or a variable for it) opens the hidden key prompt. A key is never typed on the command line. */
 export function parseConnector(
   words: string[],
 ): { spec: ConnectorSpec; needsKey: boolean } | { error: string } {
   const [name, ...rest] = words;
+  const known = name && rest.length === 0 ? popular(name) : undefined;
+  if (known) {
+    return { spec: { name: known.name, url: known.url, sign_in: true }, needsKey: false };
+  }
   if (!name || rest.length === 0) return { error: ADD_CONNECTOR };
   const spec: ConnectorSpec = { name };
   let needsKey = false;
@@ -1562,7 +1601,9 @@ export function connectorLine(c: Connector): Reply {
 export function connectorsReply(all: Connector[]): Reply {
   if (all.length === 0) {
     return [
-      "No connectors of your own yet. Add an MCP server (Notion, Linear, a local one):",
+      `Nothing connected here yet. Sign in to one: ${POPULAR.map((p) => p.label).join(", ")}:`,
+      "  /connectors add notion",
+      "Or add your own MCP server:",
       "  /connectors add <name> <url> --sign-in",
       "  /connectors add <name> <url> --key",
       "  /connectors add <name> <command> [arguments …]",

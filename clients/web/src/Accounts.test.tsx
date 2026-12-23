@@ -90,6 +90,17 @@ function fake(
       };
     },
     setGoogleClient: vi.fn(async () => {}),
+    forgetGoogleClient: vi.fn(async () => {}),
+    startTavilySignIn: vi.fn(async () => ({
+      login_id: "t1",
+      url: "http://127.0.0.1:8787/auth/tavily/t1",
+    })),
+    tavilySignIn: async () => {
+      rows = rows.map((r) =>
+        r.provider === "tavily" ? { ...r, connected: true, method: "tavily" } : r,
+      );
+      return { status: "connected" as const, message: "Signed in with Tavily." };
+    },
     startGitHubSignIn: vi.fn(async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",
@@ -272,7 +283,73 @@ describe("Accounts", () => {
     await screen.findByText("Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
   });
 
-  it("asks for a Google client, then hands sign-in off without opening an embedded tab", async () => {
+  it("signs in with Google in one click with the app Enzo ships (ADR 0112)", async () => {
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const client = fake({}, [{ ...googleRow(), sign_in_app: "enzo" }]);
+    const finish = client.googleSignIn;
+    let consented = false;
+    client.googleSignIn = async (id) =>
+      consented ? finish(id) : { status: "pending", message: null };
+    render(<Accounts client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
+    expect(tab.opener).toBeNull();
+    await waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/g1"));
+    expect(screen.queryByText(/quick setup/)).toBeNull(); // nothing to set up
+    // Google's warning is explained before it is met, with a way on if Google blocks the sign-in.
+    expect(screen.getByRole("status").textContent).toContain("choose Advanced, then Go to Enzo");
+    expect(screen.getByRole("status").textContent).toContain("use your own Google setup");
+    consented = true;
+    await screen.findByText(/Connected Google as ada@example.com/, {}, { timeout: 3000 });
+    expect(tab.close).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("signs in with Tavily in one click, keeps the key as the other way, and signs out honestly", async () => {
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const client = fake(
+      {
+        disconnect: async () => ({
+          method: "tavily",
+          label: null,
+          remote_sign_out: "not_confirmed",
+          remote_failure: null,
+        }),
+      },
+      [{ ...row("tavily", false), models: [], methods: ["tavily", "api_key"] }],
+    );
+    render(<Accounts client={client} />);
+    const button = await screen.findByRole("button", { name: "Continue with Tavily" });
+    expect(screen.getByLabelText("tavily API key")).toBeTruthy();
+    fireEvent.click(button);
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
+    await waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/tavily/t1"));
+    await screen.findByText("Signed in with Tavily.", {}, { timeout: 3000 });
+    expect(screen.getByText("Connected").getAttribute("title")).toBe("Tavily sign-in");
+    await leave("Sign out", "Sign out of Tavily?");
+    const said = await screen.findByText(/Enzo had no way to ask Tavily/);
+    expect(said.textContent).toContain("delete the key named mcp_auth_default");
+    open.mockRestore();
+  });
+
+  it("offers your own Google setup, and going back to Enzo's", async () => {
+    let app: "enzo" | "yours" = "yours";
+    const forgetGoogleClient = vi.fn(async () => {
+      app = "enzo";
+    });
+    const client = fake({ forgetGoogleClient });
+    client.connections = async () => [{ ...googleRow(), sign_in_app: app }];
+    render(<Accounts client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove your own Google setup" }));
+    await screen.findByText("Your Google setup was removed from this computer.");
+    expect(forgetGoogleClient).toHaveBeenCalledOnce();
+    fireEvent.click(await screen.findByRole("button", { name: "Use your own Google setup" }));
+    expect(screen.getByRole("form", { name: "Your Google client" })).toBeTruthy();
+  });
+
+  it("asks for a Google client when Enzo has none, then signs in", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
@@ -317,12 +394,11 @@ describe("Accounts", () => {
     await waitFor(() => expect(setGoogleClient).toHaveBeenCalledWith('{"installed":{}}'));
     const copy = await screen.findByRole("button", { name: "Copy sign-in link" });
     const url = "http://127.0.0.1:8787/auth/google/g1";
-    expect(open).not.toHaveBeenCalled();
-    expect(screen.queryByRole("link", { name: "Open the sign-in page" })).toBeNull();
+    expect(open).toHaveBeenCalledTimes(1); // now there is a page to open
     expect(screen.getByLabelText("Google sign-in link")).toHaveProperty("value", url);
     writeText.mockRejectedValueOnce(new Error("Clipboard blocked"));
     fireEvent.click(copy);
-    await screen.findByText("Could not copy. Select and copy the link manually.");
+    await screen.findByText("Could not copy. Select and copy it by hand.");
     fireEvent.click(copy);
     await screen.findByText("Copied.");
     expect(writeText).toHaveBeenCalledWith(url);
@@ -382,7 +458,8 @@ describe("Accounts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue with GitHub" }));
     expect(open).not.toHaveBeenCalled(); // user chooses browser rather than eager popup
     await screen.findByText("ABCD-1234");
-    const link = screen.getByRole("link", { name: "https://github.com/login/device" });
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Open GitHub" });
     expect(link.getAttribute("href")).toBe("https://github.com/login/device");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
@@ -406,6 +483,31 @@ describe("Accounts", () => {
       screen.getByRole("link", { name: "GitHub Settings → Applications" }).getAttribute("href"),
     ).toBe("https://github.com/settings/applications");
     open.mockRestore();
+  });
+
+  it("leads to choosing repositories after signing in with Enzo's GitHub App", async () => {
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const ghRow = { ...row("github", false), methods: ["github", "api_key"] };
+    let rows: ProviderConnection[] = [ghRow];
+    const client = fake(
+      {
+        connections: async () => rows,
+        gitHubSignIn: vi.fn(async () => {
+          rows = [{ ...ghRow, connected: true, method: "github", repositories_url: choose }];
+          return {
+            status: "connected" as const,
+            message: "Signed in to GitHub as octocat. One step left.",
+            install_url: choose,
+          };
+        }),
+      },
+      rows,
+    );
+    render(<Accounts client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with GitHub" }));
+    await screen.findByText(/One step left/, {}, { timeout: 3000 });
+    const links = screen.getAllByRole("link", { name: "Choose repositories" });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([choose]); // said once
   });
 
   it("omits Continue with GitHub when only api_key fallback is configured and supports cancel", async () => {

@@ -12,7 +12,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
-from enzo.accounts.google import AUTHORIZE_URL
+from enzo.accounts.google import AUTHORIZE_URL, GoogleClient
 from enzo.accounts.service import AccountsService
 from enzo.brain.config import BrainConfig, load_config
 from enzo.config import Settings
@@ -169,3 +169,27 @@ def test_browser_codes_never_reach_the_access_log() -> None:
     )
     RedactAuthQuery().filter(record)
     assert "4/0Ab-secret" not in record.getMessage()
+
+
+async def test_your_own_client_can_be_added_and_dropped_again(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _, accounts = google_app(database_url, tmp_path, monkeypatch)
+    assert accounts.google is not None
+
+    async def whose(c: httpx2.AsyncClient) -> object:
+        rows = {r["provider"]: r for r in (await c.get("/connections")).json()}
+        assert rows["openai"]["sign_in_app"] is None
+        return rows["google"]["sign_in_app"]
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://enzo"
+    ) as c:
+        assert await whose(c) is None  # a clone: the user must set one up
+        accounts.google._shipped = GoogleClient(client_id="1-e.apps.googleusercontent.com")
+        assert await whose(c) == "enzo"
+        put = await c.put("/connections/google/client", json={"client": CLIENT_FILE})
+        assert put.status_code == 204
+        assert await whose(c) == "yours"
+        assert (await c.delete("/connections/google/client")).status_code == 204
+        assert await whose(c) == "enzo"
