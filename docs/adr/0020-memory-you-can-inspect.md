@@ -91,6 +91,22 @@
     - Without the model (an Intel Mac, or before it loads) nothing is marked: shared words cannot
       tell "prefers tea" from "prefers window seats". The brain still reads the dates and sources.
     - Nothing is changed in storage on read: only the brain, with the user's answer, forgets.
+12. **What must not be missed rides along** (#448, added 2026-12-23). Recall brings memories worded like
+    the message, and "What sauce should I put on my noodles?" is not worded like "Has a severe peanut
+    allergy": the allergy stayed behind, and GPT-6.2 Sol suggested peanut sauce 3 times out of 3. So a
+    memory about an allergy, a diet, no alcohol, an illness, a medicine, a pregnancy or a disability
+    (`enzo.memory.must_know`) comes with every message it bears on, before the others.
+    - **Which memories:** a list of English words, matched when recalling. No mark is stored, so
+      memories from before count, and nothing asks the brain to judge. At most 10, the latest first; a
+      quiet one never (ADR 0094).
+    - **Which messages:** those about eating, drinking, health or going somewhere, as the local model
+      compares them with 15 named subjects (`SUBJECTS`, `Tuning.subject_floor` 0.25). §3 step 2 rules
+      out sending them always. Measured (`tests/semantic/must_know.json`): 50 of 50 asks and 5 of 45
+      unrelated ones on the set the subjects were chosen with; 27 of 30 and 6 of 25 on a fresh set.
+    - **When Enzo cannot tell** (no model yet, an Intel Mac, a message in another script) they come: a
+      line too many is better than a missed allergy.
+    - Missed still: a memory worded outside the list or kept in another language, and an ask as vague
+      as "My knee is swollen" (0.22).
 
 ## Known limits
 

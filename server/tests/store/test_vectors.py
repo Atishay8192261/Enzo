@@ -84,10 +84,10 @@ async def test_without_pgvector_memories_are_found_by_words_and_by_meaning_once_
         embedder = ConceptEmbedder()
         index = SemanticIndex(store.engine, embedder)
         memory = Memory(store.engine, tmp_path / "Enzo", index=index)
-        await memory.remember("Allergic to shellfish.", kind="about")
+        await memory.remember("Loves shellfish.", kind="about")
         await index.sync()
         assert [f.text for f in await memory.search("any shellfish allergy?")] == [
-            "Allergic to shellfish."
+            "Loves shellfish."
         ]
         assert await memory.recall("Can I have shrimp scampi tonight?") == []  # needs meaning
         assert embedder.batches == []  # nothing embedded for vectors that could not be kept
@@ -114,7 +114,7 @@ async def test_without_pgvector_memories_are_found_by_words_and_by_meaning_once_
         memory = Memory(store.engine, tmp_path / "Enzo", index=index)
         await index.sync()  # the memory kept meanwhile is embedded like any other
         recalled = await memory.recall("Can I have shrimp scampi tonight?")
-        assert [f.text for f in recalled] == ["Allergic to shellfish."]
+        assert [f.text for f in recalled] == ["Loves shellfish."]
         assert (await index.status()).state == "ready"
     finally:
         await store.close()
@@ -135,7 +135,7 @@ async def test_a_database_with_vectors_stops_using_them_when_the_server_says_off
         embedder = ConceptEmbedder()
         index = SemanticIndex(store.engine, embedder)
         memory = Memory(store.engine, tmp_path / "Enzo", index=index)
-        await memory.remember("Allergic to shellfish.", kind="about")
+        await memory.remember("Loves shellfish.", kind="about")
         assert await memory.recall("Can I have shrimp scampi tonight?") == []
         assert embedder.batches == []
         assert (await index.status()).state == "no_vectors"
