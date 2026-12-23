@@ -206,6 +206,21 @@ def test_a_log_that_is_not_there_is_named(
     assert cli.main(["trace", "--log", str(tmp_path)]) == 1  # a folder is not a log file
 
 
+def test_a_wrong_turn_id_is_refused_before_enzo_ever_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("ENZO_DATABASE_URL", raising=False)
+    monkeypatch.setenv("ENZO_DATA_DIR", str(tmp_path / "data"))
+    assert cli.main(["trace", "bogus"]) == 1
+    assert capsys.readouterr().out == (
+        "✗ 'bogus' is not a turn id: they look like t_9f2c41aa01bc (see `enzo logs`)\n"
+    )
+    assert cli.main(["trace"]) == 0
+    assert "Nothing to trace yet: Enzo has no database until it first starts" in (
+        capsys.readouterr().out
+    )
+
+
 def test_nothing_to_trace_says_so(
     database_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

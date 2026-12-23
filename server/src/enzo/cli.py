@@ -654,6 +654,10 @@ def show_trace(
     if log is not None and not log.is_file():
         print(f"{BAD} There is no log file at {shown(log)}. See where Enzo's is: enzo logs --path")
         return 1
+    if turn != "last" and not tracing.TURN_ID.match(turn):
+        # Said the same with or without a database: a fresh install must not hide a typo.
+        print(f"{BAD} {turn!r} is not a turn id: they look like t_9f2c41aa01bc (see `enzo logs`)")
+        return 1
     url = bundled_db.url_for_command(data_dir(), create=False)
     if url is None:
         print(f"{NOTE} Nothing to trace yet: Enzo has no database until it first starts.")
