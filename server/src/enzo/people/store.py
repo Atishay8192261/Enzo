@@ -18,11 +18,12 @@
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -183,6 +184,9 @@ class People:
         self._kept: list[str] = []
         self._notes: list[str] = []
         self._unread = False
+        #: Inside ``one_write``: People.md is written once at its end, not after every change.
+        self._holding = 0
+        self._held = False
 
     @property
     def file(self) -> Path | None:
@@ -464,9 +468,33 @@ class People:
         if self._index is not None:
             self._index.wake()
 
+    @contextlib.asynccontextmanager
+    async def one_write(self) -> AsyncIterator[None]:
+        """Many changes in a row (an import of hundreds of lines) write People.md once, at the
+        end: rewriting the whole file after each change made an import slower with every line
+        (found 2026-12-23: 8 s per 100 lines at the start, 62 s per 100 after 800). Hand edits
+        made meanwhile are still read back first."""
+        self._holding += 1
+        try:
+            yield
+        finally:
+            if self._holding == 1 and self._held:
+                async with self._lock:
+                    try:
+                        await self._read_back()  # still held: a rewrite it needs waits too
+                    finally:
+                        self._holding -= 1
+                        self._held = False
+                    await self._write_file()
+            else:
+                self._holding -= 1
+
     async def _write_file(self) -> None:
         path = self.file
         if path is None or self._unread:
+            return
+        if self._holding:
+            self._held = True
             return
         async with self._sessions() as session:
             everyone = await _load(session)

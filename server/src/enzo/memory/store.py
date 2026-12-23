@@ -15,11 +15,12 @@
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -125,6 +126,9 @@ class Memory:
         self._notes: list[str] = []
         #: Reading the file failed: never write over edits that were not read.
         self._unread = False
+        #: Inside ``one_write``: Memory.md is written once at its end, not after every change.
+        self._holding = 0
+        self._held = False
 
     @property
     def file(self) -> Path | None:
@@ -401,9 +405,33 @@ class Memory:
             )
             return [_fact(row, title) for row, title in rows]
 
+    @contextlib.asynccontextmanager
+    async def one_write(self) -> AsyncIterator[None]:
+        """Many changes in a row (an import of hundreds of lines) write Memory.md once, at the
+        end: rewriting the whole file after each change made an import slower with every line
+        (found 2026-12-23: 8 s per 100 lines at the start, 62 s per 100 after 800). Hand edits
+        made meanwhile are still read back first."""
+        self._holding += 1
+        try:
+            yield
+        finally:
+            if self._holding == 1 and self._held:
+                async with self._lock:
+                    try:
+                        await self._read_back()  # still held: a rewrite it needs waits too
+                    finally:
+                        self._holding -= 1
+                        self._held = False
+                    await self._write_file()
+            else:
+                self._holding -= 1
+
     async def _write_file(self) -> None:
         path = self.file
         if path is None or self._unread:
+            return
+        if self._holding:
+            self._held = True
             return
         body = render(
             await self._facts(), written_at=datetime.now(UTC), kept=self._kept, notes=self._notes
