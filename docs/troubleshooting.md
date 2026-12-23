@@ -3,7 +3,7 @@
 Find the message you see, then do what its line says. Start with `enzo doctor`: it checks the install
 and names the fix for each problem (✗). Setup from the start: [Set up Enzo](setup.md).
 
-Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0, unless it says **not tested**.
+Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, unless it says **not tested**.
 
 ## Installing
 
@@ -15,6 +15,7 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0, unless it s
 | `enzo: command not found` right after installing | Same as above. |
 | `Windows isn't supported yet. Install WSL, then run this inside it.` | Install WSL and run the curl command inside it. **Not tested.** |
 | `error: Executable already exists: enzo (use --force to overwrite)` | A remove that stopped halfway left the `enzo` links behind. Run `uv tool uninstall enzo-agent`, then `rm -f ~/.local/bin/enzo ~/.local/bin/enzo-server`, then the curl command again. |
+| `a download failed or did not match the SHA-256 this release pins (see above), so nothing was installed.` | A package changed on the way, or the network dropped. Nothing was installed. Try again later, on another network if it repeats. **Not tested.** |
 | `uv's installer is not the one Enzo pins (its SHA-256 differs), so it was not run.` | The download changed on the way. Nothing was installed. Try again later, on another network if it repeats. **Not tested.** |
 
 ## Updating
