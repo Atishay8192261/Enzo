@@ -1,0 +1,29 @@
+name: Updates of an Enzo on Intel Python (temporary branch)
+on:
+  push:
+    branches: [tmp/rosetta]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.version }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.4.1"]
+    steps:
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: |
+          V=${{ matrix.version }}
+          curl -fsSLO https://github.com/Atishay8192261/Enzo/releases/download/v$V/enzo-constraints.txt || touch enzo-constraints.txt
+          if ! uv tool install --no-build --python cpython-3.13-macos-x86_64 --constraints enzo-constraints.txt enzo-agent==$V > i.log 2>&1; then
+            echo "RESULT $V: cannot be installed on an Intel Python"; tail -5 i.log; exit 0
+          fi
+          export PATH="$(uv tool dir --bin):$PATH"
+          file -L "$(uv tool dir)/enzo-agent/bin/python"
+          enzo --version
+          enzo update; echo "exit $?"
+          file -L "$(uv tool dir)/enzo-agent/bin/python"
+          echo "RESULT $V: after enzo update: $(enzo --version)"
