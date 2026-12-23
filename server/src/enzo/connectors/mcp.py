@@ -382,6 +382,10 @@ async def http_transport(
         yield streams
 
 
+#: A shorter secret is not hidden: it would garble ordinary words ("a" in "meeting at").
+MIN_HIDDEN = 8
+
+
 class McpConnector:
     def __init__(
         self,
@@ -408,9 +412,10 @@ class McpConnector:
 
     @property
     def _secrets(self) -> tuple[str, ...]:
-        """What to hide right now, the longest first: one may hold another."""
+        """What to hide right now, the longest first: one may hold another. Only exact copies are
+        found: an encoded or cut-up one still shows (accepted)."""
         given = self._given() if callable(self._given) else self._given
-        return tuple(sorted({s for s in given if s}, key=len, reverse=True))
+        return tuple(sorted({s for s in given if len(s) >= MIN_HIDDEN}, key=len, reverse=True))
 
     async def tools(self) -> list[Tool[Any, Any]]:
         """The server's allowed tools as Enzo tools. Fails loudly if the server cannot be listed."""

@@ -314,6 +314,22 @@ async def test_a_service_that_repeats_a_token_never_gets_it_shown(
         assert not [t for t in (*first, *second) for s in said if t in s]
 
 
+async def test_a_very_short_key_does_not_garble_what_a_service_says() -> None:
+    """Hiding the key "a" would turn "at" into "[redacted]t"."""
+    there = Service()
+    said = json.dumps({"error": "no meeting at noon for key-long-enough"}).encode()
+    there.answers["/mcp"] = (403, said, "application/json")
+    connector = McpConnector(
+        McpServer(name="notes", label="Notes"),
+        lambda: Client(http_transport(there.url, {})),
+        secrets=["a", "meeting", "key-long-enough"],
+    )
+    async with there.up():
+        with pytest.raises(ConnectorError) as shown:
+            await connector.call("search_notes", {"query": "x"})
+    assert "no meeting at noon for [redacted]" in str(shown.value)
+
+
 async def test_googles_and_githubs_tokens_are_hidden_the_same_way() -> None:
     there = Service()
     tokens = ["first-access-token-0001", "second-access-token-0002"]
