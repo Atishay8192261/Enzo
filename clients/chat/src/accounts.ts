@@ -19,6 +19,8 @@ export type AccountsClient = Pick<
   | "googleSignIn"
   | "setGoogleClient"
   | "forgetGoogleClient"
+  | "startTavilySignIn"
+  | "tavilySignIn"
   | "startGitHubSignIn"
   | "gitHubSignIn"
   | "cancelGitHubSignIn"
@@ -66,6 +68,13 @@ export function googleWaiting(url: string, enzos: boolean): string {
 /** Where users see, and remove, what Enzo may do with their GitHub account. */
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 
+/** Where users see their Tavily keys; a sign-in uses the one Tavily names `mcp_auth_default`. */
+export const TAVILY_ACCOUNT_URL = "https://app.tavily.com";
+
+/** How to end a Tavily sign-in at Tavily, which Enzo cannot do itself (ADR 0114). */
+export const TAVILY_MANUAL =
+  "To be sure, delete the key named mcp_auth_default in your Tavily account. Other apps signed in to Tavily use it too.";
+
 /** One plain line per provider: state, how to fix it, and which models it unlocks. */
 export function describeConnection(c: ProviderConnection): string {
   const how = [
@@ -81,7 +90,9 @@ export function describeConnection(c: ProviderConnection): string {
       ? "/login google (or /login google read: reading only)"
       : c.methods.includes("github")
         ? "/login github (or /login github token)"
-        : `/login ${c.provider}`;
+        : c.methods.includes("tavily")
+          ? "/login tavily (or /login tavily key)"
+          : `/login ${c.provider}`;
   const state = c.connected ? `connected (${how})` : `not connected: ${login}`;
   const unlocks = c.models.length > 0 ? c.models.join(", ") : (c.purpose ?? c.tools.join(", "));
   const line = `${c.provider}: ${state} · ${unlocks}`;
@@ -94,6 +105,7 @@ export function methodName(method: string | null): string {
   if (method === "chatgpt") return "ChatGPT plan";
   if (method === "google") return "Google sign-in";
   if (method === "github") return "GitHub sign-in";
+  if (method === "tavily") return "Tavily sign-in";
   if (method === "environment") return "environment variable";
   return method ?? "unknown";
 }
@@ -219,6 +231,45 @@ export async function signInWithGoogle(
   } catch (e: unknown) {
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That Google sign-in expired. Start again: /login google" };
+    }
+    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * Sign in with Tavily (more web searches) from any surface: start, open the browser, then wait
+ * for the gateway to hear back from Tavily. Never throws: the result says what happened.
+ */
+export async function signInWithTavily(
+  client: Pick<AccountsClient, "startTavilySignIn" | "tavilySignIn">,
+  options: Omit<SignInOptions, "newAccount">,
+): Promise<SignInResult> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const pollMs = options.pollMs ?? 1000;
+  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+  try {
+    const { login_id, url } = await client.startTavilySignIn();
+    try {
+      await options.open(url);
+    } catch {
+      // No browser could be opened: the link below still works.
+    }
+    options.waiting?.(url);
+    while (Date.now() < deadline) {
+      if (options.signal?.aborted) return { ok: false, text: "Tavily sign-in cancelled." };
+      await sleep(pollMs);
+      const attempt = await client.tavilySignIn(login_id);
+      if (attempt.status === "connected") {
+        return { ok: true, text: attempt.message ?? "Signed in with Tavily." };
+      }
+      if (attempt.status === "failed") {
+        return { ok: false, text: attempt.message ?? "Tavily sign-in failed." };
+      }
+    }
+    return { ok: false, text: "The Tavily sign-in timed out. Start again: /login tavily" };
+  } catch (e: unknown) {
+    if (e instanceof GatewayError && e.status === 404) {
+      return { ok: false, text: "That Tavily sign-in expired. Start again: /login tavily" };
     }
     return { ok: false, text: e instanceof Error ? e.message : String(e) };
   }

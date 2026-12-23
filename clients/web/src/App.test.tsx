@@ -319,6 +319,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     googleSignIn: async () => ({ status: "pending" as const, message: null }),
     setGoogleClient: vi.fn(async () => {}),
     forgetGoogleClient: vi.fn(async () => {}),
+    startTavilySignIn: async () => ({
+      login_id: "t1",
+      url: "http://127.0.0.1:8787/auth/tavily/t1",
+    }),
+    tavilySignIn: async () => ({ status: "pending" as const, message: null }),
     startGitHubSignIn: async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",

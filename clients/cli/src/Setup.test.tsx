@@ -102,6 +102,27 @@ describe("guided setup (ADR 0048)", () => {
     await until(s, "Web search (optional)");
   });
 
+  it("signs in to Tavily in the browser when Enzo can, with no key to copy (ADR 0114)", async () => {
+    const { client, rows, connectNow } = firstRun();
+    const search = rows.find((r) => r.provider === "tavily");
+    if (search) search.methods = ["tavily", "api_key"];
+    client.tavilySignIn = async () => {
+      connectNow("tavily", "tavily");
+      return { status: "connected", message: "Signed in with Tavily." };
+    };
+    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
+    await pick(s, "Skip for now");
+    const step = await until(s, "Web search (optional)");
+    expect(step).toContain("1. Sign in with Tavily");
+    expect(step).not.toContain("copy your API key");
+    await pick(s, "Paste my Tavily key"); // the other way still says where a key is
+    expect(await until(s, "Paste your Tavily API key (hidden)")).toContain("app.tavily.com");
+    await press(s, "ESCAPE");
+    await until(s, "Cancelled. Nothing was saved.");
+    await pick(s, "Sign in with Tavily");
+    await until(s, "✓ Tavily: it works.", 5000);
+  });
+
   it("a failed check says what to fix, and offers try again or skip", async () => {
     const connect = mock(async () => {
       throw new Error("/connections/tavily failed: HTTP 422: tavily rejected this key");

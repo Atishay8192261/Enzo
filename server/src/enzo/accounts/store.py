@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 from enzo.accounts.vault import Vault, locked, write_private
 from enzo.brain.errors import ProviderTimeoutError
 
-type Method = Literal["api_key", "chatgpt", "google", "github"]
+type Method = Literal["api_key", "chatgpt", "google", "github", "tavily"]
 
 
 class ApiKeyCredential(BaseModel):
@@ -111,8 +111,21 @@ class GitHubCredential(BaseModel):
         return json.dumps(out)
 
 
+class TavilyCredential(BaseModel):
+    """Signed in with Tavily through its MCP server (ADR 0114): the tokens and the registered
+    client, as the MCP sign-in code keeps them (one JSON text)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    method: Literal["tavily"] = "tavily"
+    session: SecretStr
+
+    def secret_json(self) -> str:
+        return json.dumps({"method": self.method, "session": self.session.get_secret_value()})
+
+
 type Credential = Annotated[
-    ApiKeyCredential | ChatGPTCredential | GoogleCredential | GitHubCredential,
+    ApiKeyCredential | ChatGPTCredential | GoogleCredential | GitHubCredential | TavilyCredential,
     Field(discriminator="method"),
 ]
 _CREDENTIAL: TypeAdapter[Credential] = TypeAdapter(Credential)

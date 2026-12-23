@@ -5,6 +5,7 @@ import {
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
+  signInWithTavily,
 } from "./accounts.ts";
 import { signInToConnector } from "./chat.ts";
 
@@ -47,6 +48,9 @@ describe("accounts", () => {
     };
     expect(describeConnection(search)).toBe(
       "tavily: not connected: /login tavily · optional: raises web search limits (search works without it)",
+    );
+    expect(describeConnection({ ...search, methods: ["tavily", "api_key"] })).toContain(
+      "not connected: /login tavily (or /login tavily key)",
     );
   });
 });
@@ -264,6 +268,47 @@ describe("Google accounts", () => {
       { open: () => {}, ...instant },
     );
     expect(expired.text).toBe("That Google sign-in expired. Start again: /login google");
+  });
+});
+
+const TAVILY_STARTED = { login_id: "t1", url: "http://127.0.0.1:8787/auth/tavily/t1" };
+
+describe("signInWithTavily", () => {
+  const start = { startTavilySignIn: async () => TAVILY_STARTED };
+
+  it("opens Tavily's page, waits, and reports what happened", async () => {
+    const replies = [
+      { status: "pending" as const, message: null },
+      { status: "connected" as const, message: "Signed in with Tavily." },
+    ];
+    const open = vi.fn();
+    const result = await signInWithTavily(
+      {
+        ...start,
+        tavilySignIn: async () => replies.shift() ?? { status: "pending", message: null },
+      },
+      { open, ...instant },
+    );
+    expect(open).toHaveBeenCalledWith(TAVILY_STARTED.url);
+    expect(result).toEqual({ ok: true, text: "Signed in with Tavily." });
+  });
+
+  it("says why it did not connect", async () => {
+    const failed = await signInWithTavily(
+      { ...start, tavilySignIn: async () => ({ status: "failed", message: "Cancelled." }) },
+      { open: () => {}, ...instant },
+    );
+    expect(failed).toEqual({ ok: false, text: "Cancelled." });
+    const expired = await signInWithTavily(
+      {
+        ...start,
+        tavilySignIn: async () => {
+          throw new GatewayError("gone", 404);
+        },
+      },
+      { open: () => {}, ...instant },
+    );
+    expect(expired.text).toBe("That Tavily sign-in expired. Start again: /login tavily");
   });
 });
 

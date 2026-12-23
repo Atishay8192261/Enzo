@@ -52,6 +52,8 @@ import {
   spendTokens,
   spendWords,
   spentChatName,
+  TAVILY_ACCOUNT_URL,
+  TAVILY_MANUAL,
   type TrashClient,
   toolsWord,
   type WorkflowsClient,
@@ -183,6 +185,8 @@ export interface CommandContext {
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
    * file first when none is set up. Shows progress itself; resolves with the outcome. */
   signInWithGoogle(access: GoogleAccess): Promise<Reply>;
+  /** Sign in with Tavily in the browser: more web searches. */
+  signInWithTavily(): Promise<Reply>;
   /** Ask for the user's own Google client at the hidden prompt, then sign in with it. */
   ownGoogleSetup(): Reply;
   /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
@@ -427,6 +431,12 @@ const SIGN_INS: Record<string, { name: string; by: string; ended: string; manual
     ended: "GitHub removed Enzo's access",
     manual: `To be sure, remove Enzo in your GitHub Settings → Applications:\n${GITHUB_APPLICATIONS_URL}`,
   },
+  tavily: {
+    name: "Tavily",
+    by: "Tavily",
+    ended: "Tavily ended Enzo's access",
+    manual: `${TAVILY_MANUAL}\n${TAVILY_ACCOUNT_URL}`,
+  },
 };
 
 /** Exactly what disconnecting did (#47): a key deleted here, or a sign-in ended (or not) there. */
@@ -457,7 +467,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read", "google own", "google enzo", "github token"],
+    also: ["chatgpt new", "google read", "google own", "google enzo", "github token", "tavily key"],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -496,6 +506,16 @@ export const COMMANDS: Record<string, Command> = {
         return `Connecting github. Paste your personal access token below; it is never shown or saved in chats.${oauth}`;
       }
       const known = connections.map((c) => c.provider);
+      if (provider === "tavily" || provider === "tavily key") {
+        const tavily = connections.find((c) => c.provider === "tavily");
+        const signIn = tavily?.methods.includes("tavily") ?? false;
+        if (provider === "tavily" && signIn) return ctx.signInWithTavily();
+        if (tavily) {
+          ctx.startLogin("tavily");
+          const browser = signIn ? " (or sign in in your browser instead: /login tavily)" : "";
+          return `Connecting tavily. Paste your API key below; it is never shown or saved in chats.${browser}`;
+        }
+      }
       if (!known.includes(provider)) {
         return error(`Unknown provider: ${provider}. Providers: ${known.join(", ")}`);
       }
