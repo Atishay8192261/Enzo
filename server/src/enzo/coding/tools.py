@@ -27,6 +27,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo.boxes.manager import Boxes
 from enzo.coding.git import git, head, is_repo
 from enzo.coding.notes import ProjectNotes, read_notes
 from enzo.coding.projects import Project, ProjectError, Projects, inside, secret_file
@@ -45,10 +46,15 @@ from enzo.tools.registry import (
 )
 from enzo.tools.shell import (
     DEFAULT_COMMAND_TIMEOUT_S,
+    INTERNET,
     MAX_COMMAND_CHARS,
     MAX_COMMAND_TIMEOUT_S,
+    OUTSIDE_BOX,
     CommandResult,
+    box_words,
+    check_opens,
     command_rule,
+    opened,
     refuse_private,
     run,
 )
@@ -221,6 +227,9 @@ class CommandParams(_Params):
     )
     folder: str = Field(default=".", max_length=500, description="Folder inside the project.")
     timeout_s: int = Field(default=DEFAULT_COMMAND_TIMEOUT_S * 5, ge=1, le=MAX_COMMAND_TIMEOUT_S)
+    internet: bool = INTERNET
+    outside_box: bool = OUTSIDE_BOX
+    opens: SkipJsonSchema[list[str] | None] = None
 
 
 class DiffParams(_Params):
@@ -271,6 +280,7 @@ def code_tools(  # noqa: PLR0915 - closures
     for undo, outside the projects. ``private``: folders a command may never name (Enzo's
     settings, where the user's playbooks are; ADR 0050)."""
     rg = ripgrep()
+    boxes = Boxes(private=private)
     #: Per turn, the projects whose notes went with a step already (the latest turns only).
     noted: OrderedDict[str, set[int]] = OrderedDict()
 
@@ -568,7 +578,11 @@ def code_tools(  # noqa: PLR0915 - closures
                 "let them push"
             )
             raise ProjectError(msg)
-        return Prepared(args, session=command_rule(args.command, folder))
+        rule = command_rule(
+            args.command, folder, internet=args.internet, outside_box=args.outside_box
+        )
+        opens = opened(args.command, folder)
+        return Prepared(args.model_copy(update={"opens": opens}), session=rule)
 
     @tool(
         name="run_in_project",
@@ -581,7 +595,10 @@ def code_tools(  # noqa: PLR0915 - closures
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
         local_output=True,
-        summary=lambda a: f"Run this command in {_where(a)}: {a.command}",
+        summary=lambda a: (
+            f"Run this command in {_where(a)}"
+            f"{box_words(internet=a.internet, outside_box=a.outside_box)}: {a.command}"
+        ),
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
@@ -591,7 +608,17 @@ def code_tools(  # noqa: PLR0915 - closures
         if pushes(args.command):
             msg = "Enzo does not push from a project"
             raise ProjectError(msg)
-        ran = await run(args.command, _folder(project, args.folder), args.timeout_s)
+        folder = _folder(project, args.folder)
+        check_opens(args.opens, args.command, folder)
+        ran = await run(
+            args.command,
+            folder,
+            args.timeout_s,
+            boxes=boxes,
+            top=project.path,
+            internet=args.internet,
+            outside_box=args.outside_box,
+        )
         return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 
     # -- git --------------------------------------------------------------------------------

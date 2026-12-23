@@ -1,0 +1,188 @@
+"""The boxes on this computer: making one, and saying for sure when it is gone (ADR 0118).
+
+Each box has a folder of its own (``<state>/boxes/<id>``), written before its first process starts:
+
+- ``box.json``: which turn it belongs to, and the mark its processes carry. Its keeper holds a
+  lock on it for as long as the keeper lives;
+- ``tmp/``: the command's temporary folder and caches, gone with it.
+
+The keeper deletes the folder once nothing of the command is left. So no folder means gone, a locked
+one means its keeper is still stopping it, and one nobody holds has lost its keeper: then Enzo looks
+for what is left itself. That is also how a turn cut off by a crash is cleaned up after it.
+"""
+
+import asyncio
+import contextlib
+import fcntl
+import json
+import os
+import secrets
+import shutil
+import signal
+import time
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from enzo.boxes import keeper, mac
+from enzo.boxes.reach import Reach, openings
+from enzo.context import turn_var
+from enzo.paths import data_dir, private_dir, state_dir
+
+#: In the environment of everything a command starts: finds it on Linux when its keeper is gone.
+MARK = "ENZO_BOX"
+#: Where tools put what they download, so nothing lands in (or is read from) the user's caches.
+_CACHES = {
+    "XDG_CACHE_HOME": "cache",
+    "CARGO_HOME": "cargo",
+    "GOCACHE": "go-build",
+    "GOMODCACHE": "go-mod",
+    "PIP_CACHE_DIR": "pip",
+    "UV_CACHE_DIR": "uv",
+    "npm_config_cache": "npm",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Gone:
+    """Whether everything asked about has stopped. ``sure`` is False when it may still run."""
+
+    sure: bool
+    #: What Enzo cannot vouch for, in plain words.
+    unsure: tuple[str, ...] = ()
+
+
+def can_box() -> bool:
+    """This computer can box a command: a Mac, or Linux with Landlock (5.13 and later)."""
+    if keeper.LINUX:
+        return keeper.landlock_version() > 0 and os.uname().machine in keeper.MACHINES
+    return mac.SANDBOX_EXEC.exists()
+
+
+class Boxes:
+    def __init__(self, root: Path | None = None, *, private: Iterable[Path] = ()) -> None:
+        self.root = root or state_dir() / "boxes"
+        #: Enzo's own folders: closed to every command, named or not.
+        self.private = (*private, data_dir(), state_dir())
+
+    def make(
+        self,
+        command: str,
+        folder: Path,
+        env: dict[str, str],
+        reach: Reach | None,
+        *,
+        internet: bool,
+    ) -> dict[str, Any]:
+        """A new box for ``command``: what its keeper is told. ``reach`` None: no box (the user
+        said yes to that), but still a keeper and a folder of its own."""
+        name = secrets.token_hex(8)
+        own = private_dir(private_dir(self.root) / name).resolve()
+        tmp = private_dir(own / "tmp")
+        mark = f"/private/var/enzo-box/{name}"  # never made: only the box's rule about it counts
+        about = {"turn": turn_var.get(), "kind": "command", "mark": mark, "boot": _boot()}
+        (own / "box.json").write_text(json.dumps(about), encoding="utf-8")
+        box: dict[str, Any] | None = None
+        if reach is not None and keeper.LINUX:
+            read, write = openings(reach, tmp)
+            box = {"read": read, "write": write, "internet": internet}
+        elif reach is not None:
+            box = {"profile": mac.profile(reach, tmp, mark, internet=internet)}
+        env = env | {MARK: name, "TMPDIR": str(tmp)}
+        env |= {setting: str(tmp / part) for setting, part in _CACHES.items()}
+        return {
+            "command": command,
+            "folder": str(folder),
+            "env": env,
+            "own": str(own),
+            "mark": mark,
+            "box": box,
+        }
+
+    async def stop_turn(self, turn: str) -> Gone:
+        """Waits until nothing of ``turn``'s boxes is left, stopping what lost its keeper. The turn
+        itself must have ended (or Enzo died): that is what tells a keeper to stop."""
+        return await self._settle(turn)
+
+    async def recover(self) -> Gone:
+        """At start, before any work goes on: everything an Enzo that died left behind."""
+        return await self._settle(None)
+
+    async def _settle(self, turn: str | None) -> Gone:
+        folders = [own for own, about in self._all() if turn is None or about.get("turn") == turn]
+        answers = await asyncio.gather(*(asyncio.to_thread(settle, own) for own in folders))
+        unsure = tuple(a for a in answers if a is not None)
+        return Gone(sure=not unsure, unsure=unsure)
+
+    def _all(self) -> Iterator[tuple[Path, dict[str, Any]]]:
+        if not self.root.is_dir():
+            return
+        for own in self.root.iterdir():
+            yield own, _about(own)
+
+
+def _about(own: Path) -> dict[str, Any]:
+    try:
+        about = json.loads((own / "box.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # gone meanwhile, or cut while it was written: never started
+        return {}
+    return about if isinstance(about, dict) else {}
+
+
+def settle(own: Path, *, now: bool = False) -> str | None:
+    """None once nothing of the box is left; else what cannot be vouched for. ``now``: its keeper
+    has just ended without finishing, so the process it wrote down is still the command's."""
+    until = time.monotonic() + keeper.STOP_S + 2
+    while (held := _held(own)) and time.monotonic() < until:  # its keeper is stopping it
+        time.sleep(0.02)
+    about = _about(own)
+    sure = not held
+    if about and about.get("boot") == _boot():  # after a restart nothing of it can be left
+        if now:
+            with contextlib.suppress(OSError, ValueError):
+                os.killpg(int((own / "first").read_text(encoding="ascii")), signal.SIGKILL)
+        until = time.monotonic() + keeper.STOP_S
+        while (left := _left(own.name, about)) and time.monotonic() < until:
+            for pid in left:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGKILL)
+            time.sleep(0.02)
+        # On Linux a program that cleared its settings carries no mark: Enzo cannot see it.
+        sure = sure and not left and not keeper.LINUX
+    shutil.rmtree(own, ignore_errors=True)
+    return None if sure else "a command that lost its keeper: a program it started may still run"
+
+
+def _held(own: Path) -> bool:
+    """Its keeper is alive. One that is frozen holds it for ever, so waiting has a limit."""
+    try:
+        fd = os.open(own / "box.json", os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def _left(name: str, about: dict[str, Any]) -> list[int]:
+    if not keeper.LINUX:
+        return keeper.marked(str(about.get("mark", "")))
+    wanted, found = f"{MARK}={name}".encode(), []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with contextlib.suppress(OSError):  # gone already, or another user's
+                if wanted in (entry / "environ").read_bytes().split(b"\0"):
+                    found.append(int(entry.name))
+    return found
+
+
+def _boot() -> str:
+    """This run of the computer: changes at every restart."""
+    if keeper.LINUX:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    return str(round(time.time() - time.clock_gettime(time.CLOCK_MONOTONIC_RAW), -2))

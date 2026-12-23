@@ -25,7 +25,6 @@ async def main():
         for i in range(3):
             a = time.perf_counter(); c = await launch(pw, root / "warm"); d = time.perf_counter(); await c.close()
             print(f"start {i}: {(d-a)*1000:.0f} ms, close {(time.perf_counter()-d)*1000:.0f} ms", flush=True)
-        size = sum(f.stat().st_size for f in (root / "warm").rglob("*") if f.is_file()); a = time.perf_counter(); shutil.copytree(root / "warm", root / "copy", ignore_dangling_symlinks=True); print("profile", size // 2**20, "MB, copy ms", round((time.perf_counter() - a) * 1000))
         open_ = []
         for n in range(4):
             prof = root / f"box{n}"; c = await launch(pw, prof); await c.pages[0].goto(PAGE); open_.append((c, prof)); await asyncio.sleep(1)

@@ -1,28 +1,32 @@
-"""The macOS box, as a Seatbelt profile for ``/usr/bin/sandbox-exec`` (ADR 0116).
+"""The macOS box, written for Seatbelt (``/usr/bin/sandbox-exec``, ADR 0118).
 
-Everything is refused unless a line below allows it. Paths are given as parameters-free quoted
-strings, always resolved (``/private/tmp``, never ``/tmp``): Seatbelt compares real paths.
-"""
+Everything is refused unless a line allows it, and the last line that fits decides. Files are
+opened in three layers: all of the system, then nothing of the user's (``closed``), then what this
+command needs (``read``, ``write``), and last what is never opened (``never``)."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable
+from pathlib import Path
+
+from enzo.boxes.reach import Reach
+
+SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 
 _BASE = """\
 (version 1)
 (deny default)
 (allow process-exec)
 (allow process-fork)
-(allow process-info* (target same-sandbox))
+(allow process-info*)
 (allow signal (target same-sandbox))
 (allow sysctl-read)
-(allow file-read-metadata)
-(allow file-ioctl (literal "/dev/dtracehelper") (literal "/dev/tty"))
-(allow file-read* file-write-data
-  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/tty"))
-(allow file-read* (literal "/dev/random") (literal "/dev/urandom") (subpath "/dev/fd"))
-(allow file-write-data (subpath "/dev/fd"))
+(allow pseudo-tty)
 (allow ipc-posix-sem)
-(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))
+(allow ipc-posix-shm)
 (allow user-preference-read)
+(allow file-read*)
+(allow file-ioctl file-read* file-write-data
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
+  (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (subpath "/dev/fd"))
 (allow mach-lookup
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership")
@@ -33,9 +37,12 @@ _BASE = """\
   (global-name "com.apple.cfprefsd.agent")
   (local-name "com.apple.cfprefsd.agent"))
 """
-_NETWORK = """\
+#: Names are looked up through mDNSResponder's socket; certificates are checked by trustd.
+_INTERNET = """\
 (allow network*)
 (allow system-socket)
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow mach-lookup
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
@@ -43,34 +50,40 @@ _NETWORK = """\
   (global-name "com.apple.networkd")
   (global-name "com.apple.trustd")
   (global-name "com.apple.trustd.agent"))
-(deny network-outbound (remote unix-socket))
-(allow network-outbound (literal "/private/var/run/mDNSResponder"))
 """
 
 
-def _quoted(path: str) -> str:
-    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def _quoted(path: Path | str) -> str:
+    text = str(path).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
 
 
-def _paths(rule: str, paths: Sequence[str]) -> str:
-    return f"({rule} {' '.join(f'(subpath {_quoted(p)})' for p in paths)})\n" if paths else ""
+def _line(rule: str, paths: Iterable[Path], how: str = "subpath") -> str:
+    under = " ".join(f"({how} {_quoted(p)})" for p in paths)
+    return f"({rule} {under})\n" if under else ""
 
 
-def profile(
-    *, hide: Sequence[str], read: Sequence[str], write: Sequence[str], never: Sequence[str],
-    network: bool, mark: str,
-) -> str:
-    """The last matching line wins: everything readable, but not ``hide``, except ``read`` and
-    ``write`` in it, and ``never`` in no case."""
+#: Named one by one: a rule for ``file-read-data`` wins over a later one for ``file-read*``.
+_READ = "file-read-data file-read-xattr"
+
+
+def profile(reach: Reach, own: Path, mark: str, *, internet: bool) -> str:
+    """``own``: the command's temporary folder. ``mark``: a path nothing uses; only this box refuses
+    to read it, so the keeper finds every process in it by asking the system."""
+    opened = [*reach.read, *reach.write, own]
+    above = dict.fromkeys(folder for path in opened for folder in path.parents)
     return "".join(
         [
             _BASE,
-            "(allow file-read*)\n",
-            _paths("deny file-read-data", hide),
-            _paths("allow file-read*", [*read, *write]),
-            _paths("allow file-write*", write),
-            _paths("deny file-read-data file-write*", never),
+            _line(f"deny {_READ}", reach.closed),
+            # The folders above may be listed, or no program could tell where it is (getcwd).
+            _line(f"allow {_READ}", above, "literal"),
+            _line(f"allow {_READ}", opened),
+            _line("allow file-write*", reach.write),
+            _line("deny file-write*", reach.fixed),
+            _line(f"deny {_READ} file-write*", reach.never),
+            _line(f"allow {_READ} file-write*", [own]),
             f"(deny file-read-data (literal {_quoted(mark)}))\n",
-            _NETWORK if network else "",
+            _INTERNET if internet else "",
         ]
     )

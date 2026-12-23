@@ -31,6 +31,7 @@ from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
+from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
@@ -498,6 +499,9 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
+    gone = await Boxes(private=(cfg.config_dir,)).recover()  # commands an Enzo that died left
+    if not gone.sure:
+        log.warning("boxes.unsure", extra={"left": list(gone.unsure)})
     await helpers.recover()  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
     try:

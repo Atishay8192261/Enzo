@@ -15,6 +15,7 @@ import pytest
 
 from enzo.agent.delivery import Delivery
 from enzo.agent.loop import AgentEvent, ApprovalNeeded, TurnDone, run_turn
+from enzo.boxes.manager import Boxes
 from enzo.brain import Message, ToolCall
 from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
@@ -36,6 +37,15 @@ def root(tmp_path: Path) -> Path:
     folder = tmp_path / "Enzo"
     (folder / "project").mkdir(parents=True)
     return folder
+
+
+async def run(command: str, folder: Path, timeout_s: float) -> sh.CommandResult:
+    return await sh.run(command, folder, timeout_s, boxes=Boxes(), top=folder)
+
+
+@pytest.fixture(autouse=True)
+def _own_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENZO_STATE_DIR", str(tmp_path / "state"))
 
 
 @pytest.fixture
@@ -94,7 +104,7 @@ async def test_a_command_that_runs_too_long_is_stopped_whole(
 
 
 async def test_nothing_it_started_keeps_running_after_it_ends(root: Path) -> None:
-    out = await sh.run("(sleep 2; touch late) & echo done", root, 30)
+    out = await run("(sleep 2; touch late) & echo done", root, 30)
     assert (out.exit_code, out.output, out.timed_out) == (0, "done\n", False)
     await asyncio.sleep(2.5)
     assert not (root / "late").exists()
@@ -105,25 +115,69 @@ async def test_nothing_it_started_keeps_running_after_it_ends(root: Path) -> Non
     reason="leftovers are found through /proc on Linux",
 )
 async def test_a_program_that_left_the_group_is_stopped_too(root: Path) -> None:
-    out = await sh.run("setsid sh -c 'sleep 2; touch late' & sleep 0.3; echo done", root, 30)
+    out = await run("setsid sh -c 'sleep 2; touch late' & sleep 0.3; echo done", root, 30)
     assert (out.exit_code, out.output) == (0, "done\n")
     await asyncio.sleep(2.5)
     assert not (root / "late").exists()
 
 
-def test_leftovers_are_found_by_their_mark_only(tmp_path: Path) -> None:
-    for pid, environ in (("101", b"PATH=/bin\0ENZO_RUN=abc\0"), ("102", b"ENZO_RUN=abcd\0")):
-        (tmp_path / pid).mkdir()
-        (tmp_path / pid / "environ").write_bytes(environ)
-    (tmp_path / "self").mkdir()
-    if sys.platform.startswith("linux"):
-        assert sh.strays("abc", tmp_path) == [101]
-    else:
-        assert sh.strays("abc", tmp_path) == []
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="orphans are adopted on Linux")
+async def test_a_program_that_left_and_hid_its_settings_is_stopped_too(root: Path) -> None:
+    hidden = "(env -i setsid /bin/sh -c 'sleep 2; echo > late' &) ; sleep 0.3; echo done"
+    out = await run(hidden, root, 30)
+    assert (out.exit_code, out.output) == (0, "done\n")
+    await asyncio.sleep(2.5)
+    assert not (root / "late").exists()
+
+
+async def test_a_command_ends_with_enzo_even_when_enzo_is_killed(root: Path) -> None:
+    """``kill -9`` of Enzo (or out of memory): no code of Enzo's runs any more, and the command
+    must still stop, with what it put in the background."""
+    host = (
+        "import asyncio, sys; from pathlib import Path; from enzo.tools.shell import run; "
+        "from enzo.boxes.manager import Boxes; root = Path(sys.argv[2]); "
+        "asyncio.run(run(sys.argv[1], root, 60, boxes=Boxes(), top=root))"
+    )
+    command = "(sleep 3; touch late) & touch started; sleep 3; touch late"
+    enzo = await asyncio.create_subprocess_exec(sys.executable, "-c", host, command, str(root))
+    async with asyncio.timeout(20):
+        while not (root / "started").exists():  # noqa: ASYNC110 - another process makes it
+            await asyncio.sleep(0.05)
+    enzo.kill()
+    await enzo.wait()
+    await asyncio.sleep(3.5)
+    assert not (root / "late").exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "kill -9 $PPID; sleep 2; touch late",
+        "(sleep 2; touch late) & kill -9 $PPID; sleep 5",
+        pytest.param(
+            "setsid sh -c 'sleep 2; touch late' & sleep 0.3; kill -9 $PPID; sleep 5",
+            marks=pytest.mark.skipif(
+                not sys.platform.startswith("linux"), reason="found by its mark on Linux"
+            ),
+        ),
+    ],
+)
+async def test_a_command_that_kills_its_keeper_does_not_live_on(root: Path, command: str) -> None:
+    started = time.monotonic()
+    out = await sh.run(command, root, 30)
+    assert time.monotonic() - started < 2
+    assert out.exit_code == 137
+    await asyncio.sleep(2.5)
+    assert not (root / "late").exists()
+
+
+async def test_a_command_ended_by_a_signal_says_so_like_a_shell(root: Path) -> None:
+    out = await run("kill -TERM $$", root, 30)
+    assert (out.exit_code, out.timed_out) == (143, False)
 
 
 async def test_stopping_the_turn_stops_the_command(root: Path) -> None:
-    task = asyncio.create_task(sh.run("sleep 2; touch late", root, 30))
+    task = asyncio.create_task(run("sleep 2; touch late", root, 30))
     await asyncio.sleep(0.3)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -133,7 +187,7 @@ async def test_stopping_the_turn_stops_the_command(root: Path) -> None:
 
 
 async def test_long_output_keeps_its_end(registry: ToolRegistry, root: Path) -> None:
-    out = await sh.run(f"yes x | head -c {sh.MAX_OUTPUT_CHARS + 10}; echo END", root, 30)
+    out = await run(f"yes x | head -c {sh.MAX_OUTPUT_CHARS + 10}; echo END", root, 30)
     assert out.truncated
     assert out.output.endswith("END\n")
     assert len(out.output) == sh.MAX_OUTPUT_CHARS
