@@ -84,9 +84,7 @@ describe("chat reducer", () => {
     ]);
     const runs = "Running a command: make";
     s = reduce(s, { type: "event", event: { type: "tool_label", id: "c1", label: runs } });
-    expect(plain(s.items)).toEqual([
-      { role: "step", text: runs, callId: "c1", status: "running" },
-    ]);
+    expect(plain(s.items)).toEqual([{ role: "step", text: runs, callId: "c1", status: "running" }]);
   });
 
   it("a finished step says how it ended", () => {
