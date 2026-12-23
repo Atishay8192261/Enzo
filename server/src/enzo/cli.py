@@ -400,7 +400,11 @@ def web(*, remote: str | None = None, local: bool = False) -> int:
         return 1
     with _gateway(dep) as gateway:
         print(f"Enzo is open at {gateway.url}  (Ctrl+C here stops it)")
-        webbrowser.open(_web_address(gateway))
+        address = _web_address(gateway)
+        if not webbrowser.open(address):
+            # Over SSH, in WSL or with no desktop: without the link there is no way to sign in.
+            print("No browser opened here. Open this link within a minute, it signs you in once:")
+            print(f"  {address}")
         with contextlib.suppress(KeyboardInterrupt):
             while True:
                 time.sleep(3600)
