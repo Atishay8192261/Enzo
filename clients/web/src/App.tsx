@@ -1151,7 +1151,7 @@ export function App({
         <RememberedList key="r" client={client} />,
         <ImportMemories key="i" client={client} />,
       ],
-      "Deleted chats": [<DeletedChats key="d" client={client} />],
+      "Deleted chats": [<DeletedChats key="d" client={client} onRestored={relist} />],
       "Quiet hours": [<Quiet key="q" client={client} />],
       Spending: [<Spending key="s" client={client} />],
       "Images and videos": [<Media key="m" client={client} />],

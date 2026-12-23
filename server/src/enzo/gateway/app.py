@@ -383,6 +383,8 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     outputs, index = _context_stores(store, config, cfg)
     app.state.keep_out = keep_out = KeepOut(cfg.config_dir)
     memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index, keep_out)
+    await memory.renew_file()
+    await people.renew_file()
     # Reminders and reports: a desktop notification, and a ping on the phone that says only
     # what kind of thing it is, once the user turned that on (ADR 0083).
     notify = here = desktop if cfg.notify else silent

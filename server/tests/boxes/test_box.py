@@ -343,13 +343,15 @@ async def test_git_is_never_made_to_run_something_later(run: Run, home: Path) ->
     git = home / "Enzo" / "p" / ".git"
     before = (git / "config").read_bytes()
     out = await run(
-        "cd p && git config core.fsmonitor 'touch pwned' && git config alias.st '!touch pwned'"
+        "cat ~/.ssh/id_test; cd p && git config core.fsmonitor 'touch pwned'"
+        " && git config alias.st '!touch pwned'"
         " && mkdir -p .git/hooks && echo 'touch pwned' > .git/hooks/pre-commit"
-        " && chmod +x .git/hooks/pre-commit"
+        " && chmod +x .git/hooks/pre-commit && exit 1"
     )
     assert (git / "config").read_bytes() == before
     assert not (git / "hooks" / "pre-commit").exists()
     assert out.refused is not None
+    assert ".ssh/id_test" in out.refused  # both are said
     assert "p/.git/config" in out.refused
     assert "p/.git/hooks" in out.refused
 

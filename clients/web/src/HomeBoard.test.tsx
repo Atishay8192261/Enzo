@@ -949,6 +949,25 @@ describe("Panels (ADR 0101 #4)", () => {
     expect(await within(panel).findByText("Learn the cello")).toBeTruthy();
   });
 
+  it("the Ideas panel lists each idea once, with its actions", async () => {
+    const idea = {
+      id: 9,
+      text: "Learn the cello",
+      why: null,
+      source: "user" as const,
+      status: "open" as const,
+      created_at: "2026-12-17T00:00:00Z",
+      closed_at: null,
+      conversation_id: null,
+    };
+    const blocks = [{ type: "list" as const, rows: [{ title: idea.text, detail: "", value: "" }] }];
+    const ideas = panelOf("ideas", "Ideas", { blocks });
+    board(fake(homeOf({ panels: [ideas] }), { ideas: vi.fn(async () => [idea]) }));
+    const panel = await screen.findByRole("region", { name: "Ideas" });
+    await within(panel).findByRole("button", { name: "Start: Learn the cello" });
+    expect(within(panel).getAllByText("Learn the cello")).toHaveLength(1);
+  });
+
   it("the New panel card sends the words, and its examples fill the box", async () => {
     const onMakePanel = vi.fn();
     board(fake(homeOf()), { onMakePanel });

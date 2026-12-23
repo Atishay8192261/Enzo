@@ -579,7 +579,8 @@ async def run(command: str, folder: Path, timeout_s: float, space: Space) -> Com
         result = await _run(command, folder, timeout_s, space)
     if put_back.undone:
         undone = ", ".join(put_back.undone)
-        result.refused = f"Enzo put back what a command may not change: {undone}."
+        words = f"Enzo put back what a command may not change: {undone}."
+        result.refused = f"{result.refused} {words}" if result.refused else words
     return result
 
 
