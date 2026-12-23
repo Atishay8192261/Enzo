@@ -667,9 +667,10 @@ class ToolRegistry:
             async with asyncio.timeout(t.timeout_s):
                 value = await t.handler(checked.args)
         except TimeoutError:
-            return self._failed(
-                call, "timeout", f"{call.name} timed out after {t.timeout_s}s", started, began
-            )
+            late = f"{call.name} timed out after {t.timeout_s}s"
+            if t.requires_approval:  # it may be done: another go could send or buy twice
+                late += ". It may have gone through: check before trying again"
+            return self._failed(call, "timeout", late, started, began)
         except (ToolStoppedError, ToolNotRunError) as exc:
             said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
             return self._failed(call, said, str(exc), started, began)
