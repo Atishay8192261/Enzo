@@ -636,11 +636,12 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
         await asyncio.wait({done, watching}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
         timed_out = not done.done() and not watching.done()
     finally:  # also when the turn was stopped: nothing it started keeps running
-        stopped = watching.result() if watching.done() and not done.done() else None
+        too_much = watching.done() and not done.done()
         watching.cancel()
         done.cancel()
         lifeline.close()
         await asyncio.shield(_ended(proc, exited, reader, Path(job["own"])))
+    stopped = watching.result() if too_much else None
     code = proc.returncode
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code

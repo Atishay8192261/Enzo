@@ -27,14 +27,21 @@ def most_memory() -> int:
 
 async def took_too_much(keeper_pid: int, mark: str, folder: Path) -> str:
     """Waits until the command under ``keeper_pid`` uses too much; why it must be stopped."""
-    most, before = most_memory(), shutil.disk_usage(folder).free
+    most, before = most_memory(), _free(folder)
     while True:
         await asyncio.sleep(LOOK_S)
         if await asyncio.to_thread(memory_of, keeper_pid, mark, most) > most:
             return f"it used more than {most / GB:.0f} GB of memory"
-        free = shutil.disk_usage(folder).free
+        free = _free(folder)
         if free < LEAST_FREE and before - free > MOST_TAKEN:
             return "it had nearly filled the disk"
+
+
+def _free(folder: Path) -> int:
+    """What is free on the folder's disk, also once the folder itself is gone."""
+    while not folder.exists():
+        folder = folder.parent
+    return shutil.disk_usage(folder).free
 
 
 def memory_of(keeper_pid: int, mark: str, most: int) -> int:
