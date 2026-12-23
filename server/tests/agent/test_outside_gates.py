@@ -7,6 +7,7 @@ import base64
 import json
 from pathlib import Path
 
+import pytest
 from pydantic import BaseModel, ConfigDict
 
 from enzo.brain import Message, ToolCall
@@ -182,6 +183,34 @@ async def test_an_address_from_a_result_or_the_user_opens_without_a_card(tmp_pat
     )
     _, out = await run(brain, registry(tmp_path))
     assert out.stop == "final_answer"
+
+
+@tool(name="search", description="Search the web.", untrusted_output=True)
+async def search(p: Url) -> Text:
+    return Text(text="PEP 602 http://peps.example/pep-0602 and https://peps.example//pep-0719/")
+
+
+@pytest.mark.parametrize(
+    ("url", "asks"),
+    [
+        ("https://peps.example/pep-0602", False),  # the search said http
+        ("https://peps.example/pep-0719", False),  # the search doubled the slash
+        ("http://peps.example/pep-0719", True),  # never less secure than what was read
+        ("https://peps.example///pep-0719", True),
+        ("https://peps.example/pep-0602?d=my-bank", True),
+        ("https://peps.example.evil.example/pep-0602", True),
+    ],
+)
+async def test_a_results_address_opens_tidied_but_in_no_other_form(url: str, asks: bool) -> None:
+    brain = ScriptedBrain(
+        [
+            step(call("s1", "search", url="peps")),
+            step(call("r1", "read_page", url=url)),
+            Message.assistant("ok"),
+        ]
+    )
+    _, out = await run(brain, ToolRegistry([search, read_page]))
+    assert out.stop == ("approval_pending" if asks else "final_answer")
 
 
 def page_call(cid: str, markdown: str) -> ToolCall:
