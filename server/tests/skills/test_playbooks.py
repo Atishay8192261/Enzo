@@ -261,7 +261,7 @@ async def test_other_commands_still_ask_as_usual(tmp_path: Path) -> None:
     workspace = tmp_path / "Enzo"
     workspace.mkdir()
     registry = ToolRegistry(shell_tools(workspace, private=(tmp_path / "config",)))
-    brain = ScriptedBrain([Message.assistant(tool_calls=(command("r2", "ls ~/.config"),))])
+    brain = ScriptedBrain([Message.assistant(tool_calls=(command("r2", "ls ~"),))])
     _, out = await run(brain, registry)
     assert out.stop == "approval_pending"
 

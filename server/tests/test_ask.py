@@ -243,7 +243,7 @@ async def test_what_was_approved_for_the_session_never_covers_an_ask(
         # From a script, it asks.
         asked = await asking(url, lambda h: ask.ask(h, cid, "c"))
         assert asked.status == "waiting_for_approval"
-        assert asked.approvals == ["Run this command in your Enzo folder: echo hi"]
+        assert asked.approvals == ["Run this in your Enzo folder: echo hi"]
         (pending,) = await store.pending_approvals(uuid.UUID(cid))
         assert pending.session == {"always": "this request came from a script"}
         assert (
