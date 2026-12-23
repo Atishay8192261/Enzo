@@ -430,6 +430,7 @@ export function trashReply(chats: readonly { title: string | null }[]): Reply {
     ...lines,
     "Bring one back with /trash restore <number>.",
     "Delete one for good with /trash delete <number>, or all of them with /trash empty.",
+    "Deleting for good also removes the helpers and workflow runs that chat started.",
     "What Enzo made from a chat stays (memories, goals, tasks, Library files), as do backups.",
   ].join("\n");
 }

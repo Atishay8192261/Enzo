@@ -53,9 +53,6 @@ describe("Deleted chats (ADR 0018)", () => {
       "Things Enzo made from it stay, and so do earlier backups.",
     );
     expect(screen.getByText("What stays?").closest("details")?.textContent).toContain(
-      "helpers' work and workflow runs started from it",
-    );
-    expect(screen.getByText("What stays?").closest("details")?.textContent).toContain(
       "privacy rules you set in it for every chat",
     );
     // Two short parts, not one block: what goes, then what stays (read on a phone).
@@ -64,6 +61,9 @@ describe("Deleted chats (ADR 0018)", () => {
     ];
     expect(parts.map((p) => p.querySelector("strong")?.textContent)).toEqual(["Gone:", "Stays:"]);
     expect(parts[0]?.textContent).toContain("pictures no other chat shows");
+    // Atishay, 2026-12-23: the helpers and workflow runs it started go with it.
+    expect(parts[0]?.textContent).toContain("the helpers and workflow runs it started");
+    expect(parts[1]?.textContent).not.toContain("helpers");
     expect(parts[1]?.textContent).toContain("and pictures any of these name");
     fireEvent.click(screen.getByRole("button", { name: "Restore Plan my week" }));
     await screen.findByText("Brought back “Plan my week”: it's in your chats again.");

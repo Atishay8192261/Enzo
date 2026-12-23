@@ -27,6 +27,8 @@ from enzo.agent.loop import (
     Progress,
     SessionApproved,
     StopReason,
+    ToolFinished,
+    ToolStarted,
     TurnDone,
     TurnOutcome,
     run_turn,
@@ -265,6 +267,9 @@ class ConversationService:
         self._hooks = tuple(hooks)
         self._running: dict[uuid.UUID, asyncio.Task[None]] = {}
         self._stops: dict[uuid.UUID, asyncio.Event] = {}
+        #: Steps running now, by chat, and the chats to stop once their running steps end.
+        self._acting: dict[uuid.UUID, int] = {}
+        self._gentle: set[uuid.UUID] = set()
         #: Chats a new turn is being set up for (claimed, not started yet).
         self._claimed: set[uuid.UUID] = set()
         #: Chats whose running turn Enzo started on its own (no one is waiting for its reply).
@@ -643,6 +648,27 @@ class ConversationService:
         stopped = [await hook.stop(conversation_id) for hook in self._hooks]
         return stop is not None or any(stopped)
 
+    def stop_between_steps(self, conversation_id: uuid.UUID) -> bool:
+        """Stop the running turn, but never in the middle of a step: a step that already started
+        (an approved action) finishes, and the turn stops before anything else starts. False:
+        nothing was running."""
+        stop = self._stops.get(conversation_id)
+        if stop is None:
+            return False
+        if self._acting.get(conversation_id):
+            self._gentle.add(conversation_id)
+        else:
+            stop.set()
+        return True
+
+    async def finished(self, conversation_id: uuid.UUID, within: float) -> bool:
+        """Whether the chat's turn (if any) has ended, waiting up to ``within`` seconds."""
+        task = self._running.get(conversation_id)
+        if task is None:
+            return True
+        await asyncio.wait({task}, timeout=within)
+        return task.done()
+
     async def cancel(self, conversation_id: uuid.UUID) -> None:
         """End a running turn on the spot, saving nothing more (the gateway is shutting down).
         What it saved step by step stays, so it can pick up from there after a restart."""
@@ -751,12 +777,28 @@ class ConversationService:
         task.add_done_callback(lambda done: self._release(info.id, done))
         return _drain(queue)
 
+    def _acted(self, conversation_id: uuid.UUID, event: object) -> None:
+        """Count the steps running now; a gentle stop waits for the last to finish."""
+        if isinstance(event, ToolStarted):
+            self._acting[conversation_id] = self._acting.get(conversation_id, 0) + 1
+        elif isinstance(event, ToolFinished):
+            left = max(self._acting.get(conversation_id, 0) - 1, 0)
+            self._acting[conversation_id] = left
+            if (
+                not left
+                and conversation_id in self._gentle
+                and (stop := self._stops.get(conversation_id))
+            ):
+                stop.set()
+
     def _release(self, conversation_id: uuid.UUID, task: "asyncio.Task[Any] | None") -> None:
         """The turn is over: the chat is free (a newer turn's entry is never touched)."""
         if task is not None and self._running.get(conversation_id) is task:
             self._running.pop(conversation_id, None)
             self._stops.pop(conversation_id, None)
             self._background.discard(conversation_id)
+            self._acting.pop(conversation_id, None)
+            self._gentle.discard(conversation_id)
 
     async def _drive(
         self,
@@ -870,7 +912,9 @@ class ConversationService:
                     log.exception("turn planner failed")
 
     async def _on_record(self, conversation_id: uuid.UUID, event: AgentEvent) -> None:
-        """A call the user's session rule lets through is on record before it runs (ADR 0049)."""
+        """A call the user's session rule lets through is on record before it runs (ADR 0049).
+        Every event also counts the steps running now (``stop_between_steps``)."""
+        self._acted(conversation_id, event)
         if not isinstance(event, SessionApproved):
             return
         request = event.request

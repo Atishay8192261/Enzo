@@ -1,0 +1,262 @@
+"""Delete forever takes the work only that chat started (Atishay, 2026-12-23: "wipe that too"):
+its helpers, with their own chats, and its workflow runs. A helper or run still at work stops
+first, each after any step it already began, so an allowed action is never cut off. What a
+scheduled task or the Library still uses stays."""
+
+import asyncio
+from datetime import UTC, datetime
+
+import pytest
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, insert, select, text
+
+from enzo.brain import Message
+from enzo.gateway import conversations
+from enzo.store.repository import Store
+from enzo.store.schema import LibraryItemRow, WorkflowRunRow, WorkflowStepRow
+from enzo.tools.registry import tool
+from tests.subagents.fakes import call, calls, delegate, drain, rig
+from tests.subagents.test_routes import client
+
+WORK = "Read the pages"
+BRIEF = "one by one, zircon-42"
+
+
+class SlowArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SlowOut(BaseModel):
+    done: bool
+
+
+#: This test's events (made in its own loop) and the steps that ran to their end.
+events: dict[str, asyncio.Event] = {}
+finished: list[str] = []
+
+
+def _fresh() -> tuple[asyncio.Event, asyncio.Event]:
+    events["gate"], events["began"] = asyncio.Event(), asyncio.Event()
+    finished.clear()
+    return events["gate"], events["began"]
+
+
+@tool(name="slow_step", description="A step that takes a while.")
+async def slow_step(_args: SlowArgs) -> SlowOut:
+    events["began"].set()
+    await events["gate"].wait()
+    finished.append("slow_step")
+    return SlowOut(done=True)
+
+
+async def _count(store: Store, sql: str) -> int:
+    async with store.engine.connect() as conn:
+        return int((await conn.execute(text(sql))).scalar() or 0)
+
+
+async def _says(store: Store, words: str) -> list[str]:
+    found = []
+    async with store.engine.connect() as conn:
+        for table in ("messages", "helpers", "helper_notices", "workflow_runs", "workflow_steps"):
+            rows = await conn.execute(text(f"SELECT row_to_json(t)::text FROM {table} t"))  # noqa: S608
+            found += [table for (r,) in rows if words in r]
+    return found
+
+
+async def test_a_finished_helper_goes_with_its_chat_and_its_own_chat(store: Store) -> None:
+    r = rig(
+        store,
+        {
+            WORK: [Message.assistant("Report: three pages read.")],
+            "compare": [
+                delegate("d1", "Read pages", f"{WORK} {BRIEF}"),
+                Message.assistant("On it."),
+                Message.assistant("All read."),
+            ],
+        },
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Read and compare"))
+    await r.idle()
+    (helper,) = await r.helpers.store.recent()
+    assert helper.status == "done"
+    assert helper.chat_id is not None
+    assert await _says(store, "zircon-42")
+    await store.move_to_trash(chat)
+    async with client(r) as c:
+        gone = await c.delete(f"/conversations/trash/{chat}")
+    assert gone.json() == {"chats": 1}  # the user's chat; the helper's own goes with it
+    assert await store.conversation(helper.chat_id) is None
+    assert await _count(store, "SELECT count(*) FROM helpers") == 0
+    assert await _says(store, "zircon-42") == []
+
+
+async def test_a_helper_in_the_middle_of_a_step_finishes_it_first(store: Store) -> None:
+    gate, began = _fresh()
+    r = rig(
+        store,
+        {
+            WORK: [calls(call("slow_step", "s1")), Message.assistant("Report.")],
+            "compare": [
+                delegate("d1", "Read pages", f"{WORK} {BRIEF}"),
+                Message.assistant("On it."),
+            ],
+        },
+    )
+    r.service.registry.register(slow_step)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Read and compare"))
+    await asyncio.wait_for(began.wait(), 5)
+    (helper,) = await r.helpers.store.recent()
+    await store.move_to_trash(chat)
+    async with client(r) as c:
+        deleting = asyncio.create_task(c.delete(f"/conversations/trash/{chat}"))
+        await asyncio.sleep(0.3)
+        assert not deleting.done()  # it waits for the step, it does not cut it off
+        assert finished == []
+        assert (await r.helpers.store.get(helper.id)).status == "stopped"  # type: ignore[union-attr]
+        gate.set()
+        done = await asyncio.wait_for(deleting, 10)
+    assert done.status_code == 200
+    assert finished == ["slow_step"]  # the step ran to its end
+    assert r.brain.asked[WORK] == 1  # and nothing started after it
+    assert await store.conversation(helper.chat_id) is None  # type: ignore[arg-type]
+    assert await _count(store, "SELECT count(*) FROM helpers") == 0
+
+
+async def test_what_the_library_or_a_schedule_still_uses_stays(store: Store) -> None:
+    """A helper whose chat a Library file came from stays, and so does a workflow run a
+    scheduled task started; a run the chat started goes, with its steps."""
+    r = rig(
+        store,
+        {
+            WORK: [Message.assistant("Report: three pages read.")],
+            "compare": [
+                delegate("d1", "Read pages", f"{WORK} {BRIEF}"),
+                Message.assistant("On it."),
+                Message.assistant("All read."),
+            ],
+        },
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Read and compare"))
+    await r.idle()
+    (helper,) = await r.helpers.store.recent()
+    now = datetime.now(UTC)
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            insert(LibraryItemRow).values(
+                path="Library/pages.md",
+                title="Pages",
+                kind="document",
+                origin="marked",
+                conversation_id=helper.chat_id,
+            )
+        )
+        runs = []
+        for by in ("user", "schedule"):
+            run = await conn.execute(
+                insert(WorkflowRunRow)
+                .values(
+                    workflow="compare-products",
+                    title=f"Compare ({by})",
+                    version=1,
+                    fingerprint="f",
+                    definition={},
+                    inputs={"note": "basalt-17"},
+                    conversation_id=chat,
+                    started_by=by,
+                    status="done",
+                    created_at=now,
+                )
+                .returning(WorkflowRunRow.id)
+            )
+            run_id = run.scalar_one()
+            runs.append(run_id)
+            await conn.execute(
+                insert(WorkflowStepRow).values(
+                    run_id=run_id,
+                    step_index=0,
+                    item_index=0,
+                    step="read",
+                    title="Read",
+                    status="done",
+                    output="basalt-17",
+                    tools=[],
+                    ask=[],
+                )
+            )
+    await store.move_to_trash(chat)
+    async with client(r) as c:
+        assert (await c.delete(f"/conversations/trash/{chat}")).status_code == 200
+    assert await store.conversation(chat) is None
+    assert await r.helpers.store.get(helper.id) is not None  # the Library still uses its chat
+    assert await store.conversation(helper.chat_id) is not None  # type: ignore[arg-type]
+    async with store.engine.connect() as conn:
+        left = (await conn.execute(select(WorkflowRunRow.started_by))).scalars().all()
+        steps = (await conn.execute(select(func.count()).select_from(WorkflowStepRow))).scalar()
+    assert left == ["schedule"]
+    assert steps == 1  # the scheduled run's step; the chat's run took its own
+
+
+async def test_a_helper_another_chat_asked_for_stays(store: Store) -> None:
+    """Only what the deleted chat started goes: another chat's helper is never touched."""
+    r = rig(
+        store,
+        {
+            WORK: [Message.assistant("Report: done.")],
+            "compare": [
+                delegate("d1", "Read pages", f"{WORK} {BRIEF}"),
+                Message.assistant("On it."),
+                Message.assistant("All read."),
+            ],
+        },
+    )
+    other = await store.create_conversation()
+    await drain(await r.service.send(other, "Read and compare"))
+    await r.idle()
+    deleted = await store.create_conversation()
+    await store.save_turn(deleted, messages=[Message.user("hi"), Message.assistant("hello")])
+    await store.move_to_trash(deleted)
+    async with client(r) as c:
+        assert (await c.delete(f"/conversations/trash/{deleted}")).status_code == 200
+    (helper,) = await r.helpers.store.recent()
+    assert helper.root_id == other
+    assert await store.conversation(helper.chat_id) is not None  # type: ignore[arg-type]
+    assert await _count(store, "SELECT count(*) FROM helpers") == 1
+
+
+async def test_a_step_that_keeps_going_leaves_the_chat_in_the_trash_until_it_ends(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step longer than the delete waits: the delete answers 409 and deletes nothing; the
+    helper has stopped all the same, and a later delete finishes the job."""
+    gate, began = _fresh()
+    monkeypatch.setattr(conversations, "FINISHING_S", 0.2)
+    r = rig(
+        store,
+        {
+            WORK: [calls(call("slow_step", "s1")), Message.assistant("Report.")],
+            "compare": [
+                delegate("d1", "Read pages", f"{WORK} {BRIEF}"),
+                Message.assistant("On it."),
+            ],
+        },
+    )
+    r.service.registry.register(slow_step)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Read and compare"))
+    await asyncio.wait_for(began.wait(), 5)
+    (helper,) = await r.helpers.store.recent()
+    await store.move_to_trash(chat)
+    async with client(r) as c:
+        first = await c.delete(f"/conversations/trash/{chat}")
+        assert first.status_code == 409
+        assert "still finishing a step" in first.json()["detail"]
+        assert await store.conversation(chat) is not None  # nothing deleted
+        assert (await r.helpers.store.get(helper.id)).status == "stopped"  # type: ignore[union-attr]
+        gate.set()
+        assert await r.service.finished(helper.chat_id, 5)  # type: ignore[arg-type]
+        assert (await c.delete(f"/conversations/trash/{chat}")).status_code == 200
+    assert finished == ["slow_step"]
+    assert await _says(store, "zircon-42") == []
