@@ -1048,7 +1048,7 @@ def _keep_alive(state: Path, port: int, done: threading.Event) -> None:
     tries = 0
     while not done.wait(KEEP_ALIVE_EVERY_S) and tries < KEEP_ALIVE_TRIES:
         try:
-            if launcher.revive(state, port):
+            if launcher.revive(state, port, done):
                 tries += 1
                 log.info("gateway.revived", extra={"port": port, "try": tries})
         except launcher.LauncherError as exc:
