@@ -20,6 +20,7 @@ so). Two deletes at once take turns (a transaction-wide advisory lock), and each
 in id order, so they never wait on each other in a circle."""
 
 import json
+import re
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
@@ -256,8 +257,8 @@ def _replaced(words: str | None, texts: set[str]) -> str | None:
     if words is None:
         return None
     for text in sorted(texts, key=len, reverse=True):
-        if text:
-            words = words.replace(text, FORGOTTEN)
+        if text:  # whole words only: a deleted "Al" leaves "Alps" as it is
+            words = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", FORGOTTEN, words)
     return words
 
 

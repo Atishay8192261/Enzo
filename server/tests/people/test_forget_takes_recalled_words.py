@@ -19,7 +19,7 @@ from enzo.memory import Memory, memory_tools
 from enzo.people import People, Tracked, people_tools
 from enzo.people.store import NewFact, NewTie
 from enzo.store.repository import Store
-from enzo.store.schema import MessageRow
+from enzo.store.schema import ApprovalRow, MessageRow
 from enzo.tools.registry import ToolRegistry
 from tests.gateway.test_api import client, config, new_conversation
 
@@ -253,3 +253,54 @@ async def test_a_memory_and_a_person_deleted_at_once_over_the_same_chats(
     )
     assert await _anywhere(store, SECRET) == []
     assert await _anywhere(store, "paneer-61Z") == []
+
+
+async def _cards(store: Store, chat: uuid.UUID, *cards: tuple[str, dict[str, object], str]) -> None:
+    async with store.engine.begin() as conn:
+        for card_id, args, summary in cards:
+            await conn.execute(
+                ApprovalRow.__table__.insert().values(  # type: ignore[attr-defined]
+                    id=card_id,
+                    conversation_id=chat,
+                    tool="note_person",
+                    arguments=args,
+                    summary=summary,
+                    detail=summary,
+                )
+            )
+
+
+async def _summaries(store: Store) -> dict[str, str | None]:
+    async with store.engine.connect() as conn:
+        rows = await conn.execute(select(ApprovalRow.id, ApprovalRow.summary))
+        return {row.id: row.summary for row in rows}
+
+
+async def test_a_deleted_name_goes_only_as_a_whole_word(store: Store, people: People) -> None:
+    """Security, 2026-12-23: "Al" must not turn "Alps" into "[forgotten]ps"."""
+    al = await people.note(name="Al", facts=[NewFact("other", "skis every winter")])
+    chat = await store.create_conversation()
+    await _cards(store, chat, ("a1", {"person": al.person.id}, "Note about Al: he skis the Alps"))
+    await people.forget(al.person.id)
+    assert (await _summaries(store))["a1"] == "Note about [forgotten]: he skis the Alps"
+
+
+async def test_only_the_deleted_persons_own_cards_change(store: Store, people: People) -> None:
+    """A waiting card is changed only when it names the deleted person by number: one for
+    someone else, or one that names a person only by a name, keeps its words."""
+    al = await people.note(name="Al", facts=[NewFact("other", "skis every winter")])
+    bea = await people.note(name="Bea", facts=[NewFact("other", "met Al at work")])
+    chat = await store.create_conversation()
+    await _cards(
+        store,
+        chat,
+        ("mine", {"person": al.person.id}, "Note about Al"),
+        ("other", {"person": bea.person.id}, "Bea met Al at work"),
+        ("by-name", {"person": "Al"}, "Note about Al"),
+    )
+    await people.forget(al.person.id)
+    assert await _summaries(store) == {
+        "mine": "Note about [forgotten]",
+        "other": "Bea met Al at work",
+        "by-name": "Note about Al",
+    }

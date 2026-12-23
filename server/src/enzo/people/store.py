@@ -1019,7 +1019,6 @@ def gone_people(
     the people tools' results and ``note_person``'s own arguments (ADR 0007, 0036)."""
     starts = tuple(person_line_start(p) for p in person_ids)
     pids, fids = set(person_ids), set(fact_ids)
-    names = set(texts[: len(person_ids)])  # ``_words_of`` puts their names first
     return Gone(
         heading=PEOPLE_HEADING,
         marks=(*(s.removeprefix("- ") for s in starts), *(m for i in fids for m in fact_marks(i))),
@@ -1029,9 +1028,8 @@ def gone_people(
         in_result=lambda shown: _shown_gone(shown, pids, fids),
         arguments_of=("note_person",),
         fields=(),
-        card=lambda args: (
-            args.get("person") in pids or args.get("person") in names or args.get("fact") in fids
-        ),
+        # Only a card for that person's number: a name can be someone else's (security).
+        card=lambda args: args.get("person") in pids or args.get("fact") in fids,
         texts=texts,
         chats=chats,
     )
