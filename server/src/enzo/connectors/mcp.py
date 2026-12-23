@@ -97,8 +97,14 @@ class ConnectorError(Exception):
         stop: Stop | None = None,
         sign_in: bool = False,
         outside_words: bool = False,
+        status: int | None = None,
+        temporary: bool = False,
     ) -> None:
         super().__init__(message)
+        #: The HTTP status it failed with, when the server gave one.
+        self.status = status
+        #: It may well work later as it is: the server is down, busy or out of reach.
+        self.temporary = temporary
         #: The message carries the server's own words: fenced as outside data (§12.4).
         self.outside_words = outside_words
         #: The server answered 401 and offers OAuth sign-in (ADR 0098).
@@ -245,6 +251,48 @@ class HttpFailure:
 _HTTP_FAILURES: ContextVar[list[HttpFailure] | None] = ContextVar("mcp_http_failures", default=None)
 
 
+def refusal(label: str, what: str, failure: HttpFailure) -> str:
+    """An HTTP error in plain words: who, the status, the server's own words if it gave any, and
+    what to do when waiting is all there is to do."""
+    said = f": {failure.text}" if failure.text else ""
+    code = f"(HTTP {failure.status})"
+    if failure.status >= httpx2.codes.INTERNAL_SERVER_ERROR:
+        return f"{label} is having trouble right now {code}{said}. Try again in a few minutes"
+    if failure.status == httpx2.codes.TOO_MANY_REQUESTS:
+        return f"{label} refused the {what} {code}{said}. It is busy: try again in a few minutes"
+    return f"{label} refused the {what} {code}{said}"
+
+
+def passes(status: int) -> bool:
+    """An HTTP error that waiting may end, with nothing to change here."""
+    return status >= httpx2.codes.INTERNAL_SERVER_ERROR or status in (
+        httpx2.codes.REQUEST_TIMEOUT,
+        httpx2.codes.TOO_MANY_REQUESTS,
+    )
+
+
+def leaf(exc: BaseException) -> BaseException:
+    """The failure itself, out of the groups the SDK's tasks wrap it in."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
+def unreachable(label: str, exc: BaseException) -> str | None:
+    """No answer at all, in plain words; None when it is something else."""
+    found = leaf(exc)
+    if isinstance(found, httpx2.TimeoutException):
+        return f"{label} did not answer in time. Try again in a few minutes"
+    if isinstance(found, httpx2.TransportError):
+        return f"Enzo could not reach {label}. Check your internet connection, then try again"
+    if "Unexpected content type" in str(found):
+        return (
+            f"{label} answered with a web page, not as a connector. It may be down, or the "
+            "network asks you to sign in first: try again in a few minutes"
+        )
+    return None
+
+
 async def _note_http_failure(response: httpx2.Response) -> None:
     seen = _HTTP_FAILURES.get()
     if seen is None or response.status_code < httpx2.codes.BAD_REQUEST:
@@ -275,9 +323,18 @@ def _error_words(response: httpx2.Response) -> str:
             status = error.get("status")
             if isinstance(status, str):
                 words = f"{status}: {words}"
-    if not words:
+        else:  # OAuth's form, or a plain one
+            found = (body.get(k) for k in ("error_description", "message", "detail", "error"))
+            words = next((w for w in found if isinstance(w, str) and w), "")
+    if not words and not _is_page(response):
         words = response.text[:300]
     return " ".join(f"{scope_error} {words}".split())[:500]
+
+
+def _is_page(response: httpx2.Response) -> bool:
+    """A web page (a proxy's error page): its code is no words for anyone."""
+    kind = response.headers.get("content-type", "").lower()
+    return "html" in kind or response.text.lstrip()[:1] == "<"
 
 
 @asynccontextmanager
@@ -348,9 +405,11 @@ class McpConnector:
             if not seen:
                 raise
             last = seen[-1]
-            msg = f"{self.server.label} refused the connection (HTTP {last.status}): {last.text}"
             raise ConnectorError(
-                msg, sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged
+                refusal(self.server.label, "connection", last),
+                sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged,
+                status=last.status,
+                temporary=passes(last.status),
             ) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
@@ -421,11 +480,14 @@ class McpConnector:
             stop = self._notice_failure(str(exc), seen)
             if seen:
                 last = seen[-1]
-                msg = f"{self.server.label} refused the request (HTTP {last.status}): {last.text}"
+                msg = refusal(self.server.label, "request", last)
                 raise ConnectorError(
                     self._explained(msg, name, arguments), stop=stop, outside_words=True
                 ) from exc
-            msg = f"could not reach {self.server.label} ({type(exc).__name__})"
+            msg = (
+                unreachable(self.server.label, exc)
+                or f"could not reach {self.server.label} ({type(leaf(exc)).__name__})"
+            )
             raise ConnectorError(msg, stop=stop) from exc
         finally:
             _HTTP_FAILURES.reset(mark)

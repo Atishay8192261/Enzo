@@ -579,7 +579,7 @@ async def test_a_service_that_fails_is_named(tmp_path: Path) -> None:
     with pytest.raises(CheckFailedError) as caught:
         await connectors.check()
     text = str(caught.value)
-    assert text.startswith("Gmail did not work: Gmail refused the request (HTTP 503)")
+    assert text.startswith("Gmail did not work: Gmail is having trouble right now (HTTP 503)")
     assert "Google Calendar works" in text
 
 
