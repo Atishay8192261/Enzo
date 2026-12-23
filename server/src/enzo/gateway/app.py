@@ -503,11 +503,14 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
+    service.go_on()  # and the user's messages that waited, or were being answered (ADR 0117)
     try:
         yield
     finally:
+        service.closing()
         await flows.close()
         await helpers.close()
+        await service.close()  # what it still ran goes on at the next start
         await index.close()
         await runner.stop()
         await tasks.stop()
