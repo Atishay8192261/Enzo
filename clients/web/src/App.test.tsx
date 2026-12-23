@@ -2282,7 +2282,10 @@ describe("Connectors: signing in (ADR 0098)", () => {
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
     fireEvent.click(await within(panel).findByRole("button", { name: "Check Notes again" }));
-    await within(panel).findByText("http://127.0.0.1:8787/auth/mcp/l2");
+    expect(await within(panel).findByLabelText("Connector sign-in link")).toHaveProperty(
+      "value",
+      "http://127.0.0.1:8787/auth/mcp/l2",
+    );
     expect(signInAgainConnector).toHaveBeenCalledWith("notes");
     finish?.();
     await within(panel).findByText("Notes works.");

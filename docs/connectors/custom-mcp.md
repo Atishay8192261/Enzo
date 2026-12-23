@@ -48,13 +48,24 @@ Web: Settings → Connections → Connectors: a name, the address or command, th
 
 ## Popular services in one click (#230 D13)
 
-Settings → Connections lists **Notion**, **Linear**, **Atlassian** (Jira and Confluence) and **Sentry**, each with a
-**Connect** pill. Connect fills in the service's own hosted server (`https://mcp.notion.com/mcp`,
-`https://mcp.linear.app/mcp`, `https://mcp.atlassian.com/v2/mcp`, `https://mcp.sentry.dev/mcp`) and starts the sign-in
-above. You still see its tools and press **Add** before anything is saved. A service already added drops off the list.
+**Notion**, **Linear**, **Atlassian** (Jira and Confluence) and **Sentry** need nothing but your account there.
 
-Slack, Asana and Home Assistant are not on it: their servers need a client registered by hand (Slack and Asana) or a
-client id document (Home Assistant), which Enzo does not do yet.
+- Web: Settings → Connections → **Connect**. The service's sign-in page opens in a new tab. If your browser opened no
+  tab, paste the link Enzo shows.
+- Terminal: the name is enough, for example `/connectors add notion`.
+
+You still see its tools and press **Add** before anything is saved. A service already added drops off the web list.
+The addresses are in `clients/chat/src/popular.json`. `scripts/check_sign_ins.py` tries each one as far as it goes
+without an account: it registers Enzo there and opens the sign-in page once. A service goes on the list only after that
+passes.
+
+These cannot be on it today (their docs, read 2026-12-23):
+
+- **Slack:** its server has no automatic registration, and only Marketplace or internal apps may use it.
+- **Asana:** every app must be registered by hand, with a client secret.
+- **Canva:** an app must be made in its Developer Portal first.
+- **Figma:** only the apps in its own catalog may connect.
+- **Vercel:** Enzo needs a public client id document, or Vercel's review.
 
 ## Check, fix, remove
 

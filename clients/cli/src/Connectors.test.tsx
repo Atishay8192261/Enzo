@@ -65,6 +65,20 @@ describe("/connectors add words (ADR 0062)", () => {
   });
 });
 
+describe("a popular service by its name alone (#230 D13)", () => {
+  it("signs in at the service's own address", () => {
+    expect(parseConnector(["Linear"])).toEqual({
+      spec: { name: "linear", url: "https://mcp.linear.app/mcp", sign_in: true },
+      needsKey: false,
+    });
+    expect(parseConnector(["linear", "https://other.example/mcp"])).toEqual({
+      spec: { name: "linear", url: "https://other.example/mcp" },
+      needsKey: false,
+    });
+    expect(parseConnector(["my-own-server"])).toHaveProperty("error"); // not one Enzo knows
+  });
+});
+
 describe("/connectors --sign-in (ADR 0098)", () => {
   const tools = working().tools;
 

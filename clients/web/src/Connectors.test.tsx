@@ -84,6 +84,36 @@ describe("Connections tabs (ADR 0109)", () => {
     rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
     expect(c.connections).toHaveBeenCalledTimes(1);
   });
+  it("closes the tab when the service names no sign-in page, and says why", async () => {
+    const tab = { opener: null, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const startConnectorSignIn = vi.fn(async () => {
+      throw new Error("Notion did not name a sign-in page within 20 seconds");
+    });
+    render(
+      <Connectors client={{ ...(client([], []) as object), startConnectorSignIn } as never} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Notion" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("did not name a sign-in page");
+    expect(tab.close).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
+  it("shows the link to paste when the browser opened no tab", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const signIn = {
+      startConnectorSignIn: vi.fn(async () => ({ login_id: "l1", url: "http://x/auth" })),
+      connectorSignIn: vi.fn(async () => ({ status: "pending", message: null, preview: null })),
+    };
+    render(<Connectors client={{ ...(client([], []) as object), ...signIn } as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Notion" }));
+    expect(await screen.findByLabelText("Connector sign-in link")).toHaveProperty(
+      "value",
+      "http://x/auth",
+    );
+    open.mockRestore();
+  });
+
   it("names each server by its label, and says why one stopped or failed", async () => {
     const stopped = {
       ...linear,
