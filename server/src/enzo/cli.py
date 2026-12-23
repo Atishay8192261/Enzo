@@ -302,6 +302,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     }
     try:
         return run[args.command]()
+    except KeyboardInterrupt:
+        # Ctrl+C before or between the parts that handle it themselves (a download, the first
+        # database setup): one plain line, never a traceback (#420).
+        print("\nStopped.", file=sys.stderr)
+        return 130
     except (
         launcher.LauncherError,
         tui.TuiError,
@@ -474,7 +479,15 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
 
     app.state.always_on = service  # updated from the user's computer, never from an app
     app.state.restart = restart_soon
-    server.run()
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        # Ctrl+C is how `enzo serve` stops: uvicorn has already shut down cleanly, then Python
+        # raises the interrupt again. Say so in one line instead of a traceback (#420).
+        log.info("gateway.stopped", extra={"by": "ctrl+c"})
+        if not managed and not service:
+            print("Enzo stopped.", file=sys.stderr)
+        return 0
     if restart:
         _restart_on_new_code(log)
     return 0
