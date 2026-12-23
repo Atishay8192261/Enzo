@@ -18,6 +18,7 @@ from enzo.brain.router import Router
 from enzo.context import conversation_var, turn_var
 from enzo.memory import Fact, Memory, MemoryRefusedError, memory_tools
 from enzo.memory.guard import secret_reason
+from enzo.memory.memory_md import END
 from enzo.store.repository import Store
 from enzo.store.schema import MemoryRow
 from enzo.tools.registry import ToolRegistry
@@ -209,7 +210,7 @@ async def test_the_readable_copy_follows_every_change(memory: Memory, tmp_path: 
     assert "window" not in path.read_text()
     for fact in await memory.all():
         await memory.forget(fact.id)
-    assert path.read_text().rstrip().endswith("Nothing yet.")
+    assert path.read_text().rstrip().removesuffix(END).rstrip().endswith("Nothing yet.")
     assert not list(path.parent.glob(".memory-*"))  # no half-written copies left behind
 
 

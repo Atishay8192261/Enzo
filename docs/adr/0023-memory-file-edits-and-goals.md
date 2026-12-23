@@ -128,3 +128,11 @@ the user's words.
   and editing a step's words.
 - People and relationships as records (the rest of tier 4).
 - The web app shows no goals yet (the web app comes last, Atishay 2026-11-19).
+
+## Amended 2026-12-23: a file that was cut short
+
+A full disk or a sync tool can leave the first half of `Memory.md` or `People.md`. Its top line was still Enzo's, so
+everything below the cut counted as removed by hand: 11 of 11 memories went. Each copy now ends with a comment, and the
+top line names it. A copy whose last line is gone removes nothing, its half-written last line goes under "Not saved", and
+the user is told. The cost: deleting the last section together with that comment removes nothing either, and says so.
+Copies written before this have no last line and are read as before.

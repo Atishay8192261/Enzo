@@ -11,6 +11,8 @@ Markdown that a person can follow:
 - a comment near the top says when Enzo wrote this copy. Lines missing from the copy count as
   removed only if their memory existed then: an editor that saves an old copy never makes Enzo
   forget what it learned since;
+- a comment on the last line shows that the copy is whole: nothing counts as removed from a file
+  that was cut short;
 - lines Enzo cannot read as a memory are kept for the user under "Not saved", with Enzo's notes
   on what it did not save (never the words of a refused secret).
 """
@@ -43,6 +45,11 @@ _EARLIER = (
 )
 _OWN = {TITLE, *INTRO, EMPTY, *NOT_SAVED_INTRO, *_EARLIER}
 
+#: The last line of every copy: a file without it was cut short (a full disk, a sync tool), so a
+#: line missing from it was not removed by the user.
+END = "<!-- The end of Enzo's copy. -->"
+#: In the stamp of each copy that has the last line; older copies have neither.
+_HAS_END = "this line and the last one"
 _STAMP = re.compile(r"^<!-- Enzo wrote this copy at (\S+?)\. .*-->$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _ITEM = re.compile(r"^ {0,3}[-*+]\s+(.*)$")
@@ -74,7 +81,8 @@ class Line:
 
 @dataclass(slots=True)
 class Parsed:
-    #: When Enzo wrote the copy the user edited; None when that line is gone.
+    #: When Enzo wrote the copy the user edited; None when that line is gone, or the file was
+    #: cut short: nothing is removed then.
     written_at: datetime | None = None
     lines: list[Line] = field(default_factory=list)
     #: The user's lines that are not memories Enzo can read, kept for them under "Not saved".
@@ -126,7 +134,7 @@ def parse(body: str) -> Parsed:
             item.append(stripped)  # a long line the editor wrapped
             continue
         close()
-        if stripped in _OWN:
+        if stripped in _OWN or ends(stripped):
             continue
         if in_not_saved and stripped.startswith(">"):
             out.notes.append(stripped)
@@ -134,7 +142,31 @@ def parse(body: str) -> Parsed:
         out.kept.append(stripped)
         out.moved = out.moved or not in_not_saved
     close()
+    if cut_short(body):
+        out.written_at = None
+        if out.lines and out.lines[-1].id is None:  # half a line: kept, never a new memory
+            out.kept.append(f"- {out.lines.pop().text}")
+            out.moved = True
     return out
+
+
+def ends(line: str) -> bool:
+    """Enzo's last line, or as much of it as a cut left."""
+    return line.startswith("<!--") and END.startswith(line)
+
+
+def cut_short(body: str) -> bool:
+    """The copy had a last line of Enzo's, and it is gone."""
+    lines = [line.strip() for line in body.splitlines()]
+    return END not in lines and any(_STAMP.match(x) and _HAS_END in x for x in lines)
+
+
+def stamped(written_at: datetime) -> str:
+    """The line near the top that says when Enzo wrote the copy."""
+    return (
+        f"<!-- Enzo wrote this copy at {written_at.isoformat()}. Leave {_HAS_END} as they are: "
+        "they tell your edits apart from Enzo's. -->"
+    )
 
 
 def _add(out: Parsed, kind: Kind, body: str) -> None:
@@ -171,11 +203,7 @@ def render(
     notes: Sequence[str] = (),
 ) -> str:
     """Every current memory by kind, each with where it came from, then what was not saved."""
-    stamp = (
-        f"<!-- Enzo wrote this copy at {written_at.isoformat()}. Leave this line as it is: it "
-        "tells your edits apart from Enzo's. -->"
-    )
-    lines = [TITLE, "", stamp, "", *INTRO]
+    lines = [TITLE, "", stamped(written_at), "", *INTRO]
     if not facts:
         lines += ["", EMPTY]
     for kind, heading in KINDS.items():
@@ -193,4 +221,4 @@ def render(
             lines += ["", *notes]
         if kept:
             lines += ["", *kept]
-    return "\n".join(lines) + "\n"
+    return "\n".join([*lines, "", END]) + "\n"

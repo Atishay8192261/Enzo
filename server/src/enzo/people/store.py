@@ -1345,8 +1345,9 @@ class _Edit:
         if not self.missing_once:
             self.missing_once = True
             self.note(
-                "People.md had lost the line near its top that tells Enzo which copy it is, so "
-                "nothing was removed. To make Enzo forget something, delete just its line."
+                "People.md was cut short, or had lost one of the two lines (near its top, and its "
+                "last) that tell Enzo which copy it is, so nothing was removed. To make Enzo "
+                "forget something, delete just its line."
             )
 
     async def _removed(self) -> None:

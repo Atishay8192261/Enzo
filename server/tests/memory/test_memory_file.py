@@ -17,7 +17,7 @@ import pytest
 from enzo import logs
 from enzo.brain import BrainResponse, Message
 from enzo.brain.fake import ScriptedBrain
-from enzo.memory import Fact, Memory
+from enzo.memory import Fact, Memory, memory_md
 from enzo.store.repository import Store
 from tests.gateway.test_api import client, events, new_conversation
 from tests.memory.test_memory import memory_part, remember, service
@@ -436,3 +436,35 @@ async def test_unread_lines_are_kept_but_never_a_secret_and_notes_stay_until_del
     await memory.remember("Has a dog.", kind="fact")
     assert "taken out of the file" not in memory.file.read_text()  # the user deleted it
     assert "Call Priya" in memory.file.read_text()
+
+
+async def test_a_file_that_was_cut_short_makes_enzo_forget_nothing(memory: Memory) -> None:
+    """A full disk or a sync tool can leave half a file. Its first lines were still Enzo's, so
+    every memory below the cut counted as removed by hand and was forgotten (2026-12-23)."""
+    said = [f"Likes tea number {n}." for n in range(5)]
+    for text in said:
+        await memory.remember(text, kind="preference")
+    assert memory.file is not None
+    whole = memory.file.read_text()
+    third = whole.index("Likes tea number 2")
+    memory.file.write_text(whole[:-20])  # only Enzo's own last line is cut
+    assert await memory.read_edits() is None
+    for cut in (whole.index("## "), third + 8):
+        memory.file.write_text(whole[:cut])
+        edits = await memory.read_edits()
+        assert sorted(texts(await memory.all())) == said  # nothing gone, no half line added
+        assert edits is not None
+        assert any("cut short" in note for note in edits.notes)
+        assert all(text in memory.file.read_text() for text in said)  # written whole again
+
+
+async def test_a_copy_from_before_the_last_line_is_still_read(memory: Memory) -> None:
+    """The first start after the update: the file has no last line yet, and is not cut short."""
+    await memory.remember("Likes tea.", kind="preference")
+    await memory.remember("Likes jam.", kind="preference")
+    assert memory.file is not None
+    old = memory.file.read_text().replace("this line and the last one as they are: they tell", "")
+    lines = [x for x in old.splitlines() if "Likes jam" not in x and x != memory_md.END]
+    memory.file.write_text("\n".join(lines) + "\n")
+    await memory.read_edits()
+    assert texts(await memory.all()) == ["Likes tea."]
