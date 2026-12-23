@@ -22,7 +22,7 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 
 | You see | What to do |
 | --- | --- |
-| On 0.4.0: `enzo update` prints `Nothing to upgrade`, a hint that `enzo-agent is pinned to 0.4.0`, then `Enzo 0.4.0 is already the latest.` | The 0.4.0 installer pinned that version for uv, so `enzo update` and the apps' Update button can't move past it. Run the curl install command again, once. Your chats and settings stay. From 0.4.1 on, updating works by itself. |
+| On 0.4.0: `enzo update` prints `Nothing to upgrade`, a hint that `enzo-agent is pinned to 0.4.0`, then `Enzo 0.4.0 is already the latest.` | The 0.4.0 installer pinned that version for uv, so `enzo update` and the apps' Update button can't move past it. Run the curl install command again, once. Your chats and settings stay. From 0.4.1 on, `enzo update` installs the new version itself (in the code and its tests; not tried live yet, as there is no newer release). |
 | `Enzo 0.4.0 is already the latest.` on a newer install | You have the newest release. |
 
 ## Starting
