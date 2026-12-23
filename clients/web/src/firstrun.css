@@ -3,6 +3,8 @@
    glow rises. Each step's words come in one after another. With reduced motion (look.css) every
    animation and transition is off and each thing simply shows in its place. */
 .first-run {
+  /* Words, links and dots turn dark on the day sky gradually, with the sky. */
+  transition: color 0.6s var(--ease);
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -133,6 +135,13 @@
   padding: 16px 20px;
   min-height: 24px;
 }
+.fr-back {
+  transition: opacity 0.3s var(--ease);
+}
+.fr-back[aria-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
 .fr-skip {
   margin-left: auto;
 }
@@ -202,14 +211,21 @@
   pointer-events: none;
   animation: fr-leave 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
-.fr-leaving + .fr-page {
-  animation: fr-appear 1ms linear 0.24s backwards;
+.fr-page[data-moved]:not(.fr-leaving) {
+  animation: fr-appear 0.3s var(--ease) 0.24s backwards;
 }
-.fr-leaving[data-dir="back"] {
+.fr-leaving[data-leave="back"] {
   animation-name: fr-leave-back;
 }
-.fr-leaving .fr-in {
-  animation: none;
+/* The leaving step keeps the colours of the sky it was on while it goes. */
+.fr-leaving[data-step-name="hello"],
+.fr-leaving[data-step-name="name"],
+.fr-leaving[data-step-name="brain"] {
+  color: #fff;
+}
+.fr-leaving[data-step-name="yours"],
+.fr-leaving[data-step-name="try"] {
+  color: #1d1d1f;
 }
 .fr-page > :nth-child(2),
 .fr-form > :nth-child(2),
@@ -276,7 +292,8 @@
   cursor: pointer;
   transition:
     transform 0.15s var(--ease),
-    box-shadow 0.2s var(--ease);
+    box-shadow 0.2s var(--ease),
+    opacity 0.2s var(--ease);
   box-shadow: 0 6px 20px #0002;
 }
 /* Each hover keeps its own colours: the app's `button:hover:not(:disabled)` would otherwise turn

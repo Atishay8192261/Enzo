@@ -170,6 +170,26 @@ describe("steps flow into each other", () => {
     expect(document.querySelector(".fr-leaving")).toBeNull();
   });
 
+  it("slides away the very node that showed, so what was moving carries on", () => {
+    vi.useFakeTimers();
+    motion(false);
+    run();
+    const hello = document.querySelector('main[data-step-name="hello"]');
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    expect(document.querySelector(".fr-leaving")).toBe(hello);
+  });
+
+  it("keeps Back in place on hello, hidden and out of reach, so it fades in", () => {
+    motion(false);
+    run();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    const back = document.querySelector(".fr-back");
+    expect(back?.getAttribute("aria-hidden")).toBe("true");
+    expect(back?.hasAttribute("inert")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+  });
+
   it("goes back the other way", () => {
     vi.useFakeTimers();
     motion(false);
@@ -177,7 +197,7 @@ describe("steps flow into each other", () => {
     fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
     act(() => vi.advanceTimersByTime(400));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(document.querySelector(".fr-leaving")?.getAttribute("data-dir")).toBe("back");
+    expect(document.querySelector(".fr-leaving")?.getAttribute("data-leave")).toBe("back");
   });
 
   it("with reduced motion, each step simply replaces the last", () => {
@@ -199,7 +219,10 @@ describe("no double image between steps", () => {
       return Number(m?.[1]);
     };
     const gone = seconds(".fr-leaving", /fr-leave ([\d.]+)s/);
-    const shows = seconds(".fr-leaving + .fr-page", /fr-appear 1ms linear ([\d.]+)s/);
+    const shows = seconds(
+      ".fr-page[data-moved]:not(.fr-leaving)",
+      /fr-appear [\d.]+s var\(--ease\) ([\d.]+)s/,
+    );
     const firstWords = seconds(".fr-in", /fr-up [\d.]+s var\(--ease\) ([\d.]+)s/);
     expect(gone).toBeLessThan(shows);
     expect(shows).toBeLessThanOrEqual(firstWords);

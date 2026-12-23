@@ -141,17 +141,26 @@ export function FirstRun({
 
   // The step being left stays a moment, sliding away while the next one comes in, so the steps
   // flow into each other. Not with reduced motion, where each step simply replaces the last.
-  const [leaving, setLeaving] = useState<{ step: Step; dir: "on" | "back" } | null>(null);
+  // `dir` is how the step leaves; `came` is how it arrived, which its words keep animating by.
+  const [leaving, setLeaving] = useState<{
+    step: Step;
+    dir: "on" | "back";
+    came: "on" | "back";
+  } | null>(null);
+  /** How the step showing now arrived, or null for the first step on opening. */
+  const [came, setCame] = useState<"on" | "back" | null>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => clearTimeout(leave.current ?? undefined), []);
   const moveTo = (to: number) => {
     const from = at;
     const target = Math.max(0, Math.min(to, STEPS.length - 1));
     if (target === from) return;
+    const dir = target > from ? "on" : "back";
     if (moves()) {
       clearTimeout(leave.current ?? undefined);
-      setLeaving({ step: STEPS[from] ?? "hello", dir: target > from ? "on" : "back" });
+      setLeaving({ step: STEPS[from] ?? "hello", dir, came: came ?? "on" });
       leave.current = setTimeout(() => setLeaving(null), LEAVE_MS);
+      setCame(dir);
     }
     setAt(target);
   };
@@ -366,30 +375,48 @@ export function FirstRun({
     >
       <FirstSky step={at} />
       <div className="fr-top">
-        {at > 0 && (
-          <button type="button" className="fr-link" onClick={back}>
-            Back
-          </button>
-        )}
+        {/* Always there, so it fades in and out rather than popping; hidden and inert on hello. */}
+        <button
+          type="button"
+          className="fr-link fr-back"
+          onClick={back}
+          aria-hidden={at === 0 ? true : undefined}
+          inert={at === 0}
+          tabIndex={at === 0 ? -1 : undefined}
+        >
+          Back
+        </button>
         <button type="button" className="fr-link fr-skip" onClick={() => finish(onDone)}>
           Skip setup
         </button>
       </div>
-      {leaving && leaving.step !== step && (
+      {/* One list, keyed by step: the step being left keeps its very node (React matches the
+          key), so what is on screen, the rising sun or words still coming in, carries on as it
+          slides away instead of starting over. */}
+      {[
+        leaving && leaving.step !== step ? (
+          <main
+            className="fr-page fr-leaving"
+            key={leaving.step}
+            data-step-name={leaving.step}
+            data-dir={leaving.came}
+            data-leave={leaving.dir}
+            aria-hidden="true"
+            inert
+          >
+            {body[leaving.step]}
+          </main>
+        ) : null,
         <main
-          className="fr-page fr-leaving"
-          key={`leaving-${leaving.step}`}
-          data-step-name={leaving.step}
-          data-dir={leaving.dir}
-          aria-hidden="true"
-          inert
+          className="fr-page"
+          key={step}
+          data-step-name={step}
+          data-dir={came ?? "on"}
+          data-moved={came ? "yes" : undefined}
         >
-          {body[leaving.step]}
-        </main>
-      )}
-      <main className="fr-page" key={step} data-step-name={step} data-dir={leaving?.dir ?? "on"}>
-        {body[step]}
-      </main>
+          {body[step]}
+        </main>,
+      ]}
       <ol className="fr-dots" aria-label={`Step ${at + 1} of ${STEPS.length}`}>
         {STEPS.map((s, i) => (
           <li key={s} data-on={i === at} />
