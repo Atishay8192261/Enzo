@@ -45,6 +45,37 @@ export const GOOGLE_UNREVIEWED =
 export const GOOGLE_SETUP_DOC =
   "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md";
 
+/** Where to make a key for an account, and why it takes one: only where it offers no sign-in. */
+export interface KeyHelp {
+  page: string;
+  why?: string;
+}
+
+const KEY_HELP: Record<string, KeyHelp> = {
+  openai: { page: "https://platform.openai.com/api-keys" },
+  anthropic: {
+    page: "https://platform.claude.com/settings/keys",
+    why: "Claude has no sign-in for other apps, so it takes a key.",
+  },
+  xai: {
+    page: "https://console.x.ai",
+    why: "xAI opens its sign-in only to chosen partners, so it takes a key.",
+  },
+  moonshot: {
+    page: "https://platform.kimi.ai/console/api-keys",
+    why: "Kimi has no public sign-in for other apps, so it takes a key.",
+  },
+  maps: {
+    page: "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/maps.md#setup",
+    why: "Google bills Maps to your own project, so it takes a key.",
+  },
+};
+
+/** How to get a key for this account, if Enzo knows. */
+export function keyHelp(provider: string): KeyHelp | null {
+  return KEY_HELP[provider] ?? null;
+}
+
 /** Whether signing in to Google uses the app Enzo ships. Not known (an error): no. */
 export async function usesEnzosGoogle(
   client: Pick<AccountsClient, "connections">,

@@ -294,6 +294,13 @@ describe("accounts", () => {
     await until(s, "Message Enzo"); // back to chat
   });
 
+  it("says why an account takes a key, and where to get one", async () => {
+    await using s = await screen(fakeClient());
+    await enter(s, "/login xai");
+    await until(s, "so it takes a key.");
+    await until(s, "│ https://console.x.ai");
+  });
+
   it("takes a bracketed paste of a key and trims the newline", async () => {
     const connect = mock(async () => ({ replaced: null }));
     await using s = await screen(fakeClient({ connect }));

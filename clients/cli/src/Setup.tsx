@@ -1,6 +1,7 @@
 import {
   type AccountsClient,
   googleWaiting,
+  keyHelp,
   reasonOf,
   type SetupClient,
   signInWithChatGPT,
@@ -15,7 +16,6 @@ import { KeyPrompt } from "./KeyPrompt.tsx";
 import {
   connectedAs,
   GOOGLE_READY,
-  keyPage,
   MAC_SETTINGS,
   modelAccounts,
   providerName,
@@ -218,7 +218,7 @@ export function Setup({
         setMarks((m) => ({ ...m, [step]: m[step] === "done" ? "done" : "skipped" }));
         return next();
       case "key": {
-        const page = step === "model" ? keyPage(action.provider) : null;
+        const page = step === "model" ? keyHelp(action.provider)?.page : null;
         setHint(
           page
             ? [`Make your ${providerName(action.provider)} API key at:`, page]

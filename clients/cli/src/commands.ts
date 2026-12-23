@@ -28,6 +28,7 @@ import {
   type HelpersClient,
   type IdeasClient,
   type ImportClient,
+  keyHelp,
   type LibraryClient,
   type LoginsClient,
   localZone,
@@ -547,7 +548,9 @@ export const COMMANDS: Record<string, Command> = {
       ctx.startLogin(provider);
       const plan =
         provider === "openai" ? " (or use your ChatGPT plan instead: /login chatgpt)" : "";
-      return `Connecting ${provider}. Paste your API key below; it is never shown or saved in chats.${plan}`;
+      const help = keyHelp(provider);
+      const get = help ? `\n${help.why ? `${help.why} ` : ""}Get one at:\n${help.page}` : "";
+      return `Connecting ${provider}. Paste your API key below; it is never shown or saved in chats.${plan}${get}`;
     },
   },
   "/logout": {
