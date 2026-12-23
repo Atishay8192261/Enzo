@@ -283,11 +283,11 @@ async def test_a_message_sent_while_a_report_is_reviewed_waits_instead_of_being_
     )
     await r.until(lambda: r.brain.asked[MAIN] == 3)  # Enzo's own turn reviews the report
     assert r.service.running(chat)
-    sending = asyncio.create_task(r.service.send(chat, "also, hi"))
+    waiting = asyncio.create_task(drain(await r.service.send(chat, "also, hi")))
     await asyncio.sleep(0.2)
-    assert not sending.done()  # it waits for Enzo's turn; it is not refused
+    assert not waiting.done()  # it waits for Enzo's turn; it is not refused
     review.set()
-    assert done(await drain(await sending)) == "Hi!"
+    assert done(await waiting) == "Hi!"
     texts = [
         getattr(m.parts[-1 if m.role == "assistant" else 0], "text", "")
         for m in await store.history(chat)

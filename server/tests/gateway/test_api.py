@@ -258,7 +258,7 @@ class Gated(ScriptedBrain):
     """Waits for a signal before answering, to hold a turn open."""
 
     def __init__(self) -> None:
-        super().__init__([Message.assistant("finally")])
+        super().__init__([Message.assistant("finally")] * 2)
         self.release = asyncio.Event()
 
     async def stream(
@@ -276,16 +276,20 @@ class Gated(ScriptedBrain):
             yield event
 
 
-async def test_one_turn_at_a_time_per_conversation(store: Store) -> None:
+async def test_a_message_sent_while_enzo_replies_waits_its_turn(store: Store) -> None:
     brain = Gated()
     svc = service(store, {"m-main": brain})
     async with client(svc) as c:
         cid = await new_conversation(c)
         first = await svc.send(uuid.UUID(cid), "one")
-        r = await c.post(f"/conversations/{cid}/turns", json={"message": "two"})
-        assert r.status_code == 409
+        second = asyncio.create_task(c.post(f"/conversations/{cid}/turns", json={"message": "two"}))
+        await asyncio.sleep(0.2)
+        assert not second.done()
         brain.release.set()
         assert [type(e).__name__ async for e in first][-1] == "TurnDone"
+        assert events((await second).text)[-1][0] == "done"
+    said = [m.parts[0].text for m in await store.history(uuid.UUID(cid)) if m.role == "user"]  # type: ignore[union-attr]
+    assert said == ["one", "two"]
 
 
 async def test_a_turn_finishes_and_is_saved_even_if_the_client_leaves(store: Store) -> None:

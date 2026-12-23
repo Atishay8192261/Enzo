@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -56,6 +56,7 @@ from enzo.store.schema import (
     StartedCallRow,
     ToolCallRow,
 )
+from enzo.store.turns import Ended, go_on_after, keep_turn
 from enzo.tools.registry import ToolOutcome
 from enzo.tools.stored import IDS
 
@@ -216,6 +217,7 @@ PICTURE_TEXT: frozenset[str] = frozenset(
         "tracked_events.evidence",
         "tracked_items.remains",
         "tracked_items.title",
+        "turns.body",
         "voice_notes.error",
         "workflow_notices.result",
         "workflow_notices.text",
@@ -285,6 +287,7 @@ NO_PICTURE: frozenset[str] = frozenset(
         "tracked_events.source",
         "tracked_events.turn_id",
         *(f"tracked_items.{c}" for c in ("kind", "status", "path", "turn_id")),
+        *(f"turns.{c}" for c in ("origin", "state", "digest")),
         *(f"voice_notes.{c}" for c in ("provider", "model", "outcome")),
         "workflow_notices.kind",
         *(
@@ -885,7 +888,8 @@ class Store:
         brain_calls: Sequence[CallRecord] = (),
         tool_outcomes: Sequence[ToolOutcome] = (),
         pending: Sequence[ApprovalRequest] = (),
-        turn_id: str | None = None,
+        job: uuid.UUID | None = None,
+        ends: Ended | None = None,
         marked: tuple[int, str] | None = None,
         compactions: Sequence[Compaction] = (),
         origin: str = "schedule",
@@ -900,7 +904,9 @@ class Store:
         parts. ``recalled``: the position of the user's message in ``messages`` and what recall
         put in its prompt. ``starting``: calls about to run, on record before they do; a saved
         result ends their record. ``running``: the turn goes on after this save (ADR 0116).
+        ``job``: the turn's row in the line; ``ends``: how it ended, with this save (ADR 0117).
         """
+        turn_id = str(job) if job is not None else None
         async with self._sessions.begin() as session:
             # Lock the conversation so two turns cannot interleave their message numbers.
             locked = await session.get(Conversation, conversation_id, with_for_update=True)
@@ -1012,6 +1018,8 @@ class Store:
                     )
                     .on_conflict_do_nothing()
                 )
+            if job is not None:
+                await keep_turn(session, job, ends)
 
     async def said_so_far(self, conversation_id: uuid.UUID, text: str) -> None:
         """Keep the words of the reply being written, so they outlive a crash (ADR 0116)."""
@@ -1091,11 +1099,16 @@ class Store:
         *,
         approved: bool,
         scope: Literal["once", "session"] = "once",
-    ) -> ApprovalRow:
+        open_calls: Collection[str] = (),
+    ) -> tuple[ApprovalRow, uuid.UUID | None]:
         """Record the user's decision. A decision is final: it is never overwritten.
         ``scope="session"``: approved for this session too (ADR 0049); only a card that
-        offered it can be, and only with a yes. Returns the decided row."""
+        offered it can be, and only with a yes. ``open_calls``: the calls the chat waits
+        with; once each is answered, the turn that goes on is saved with this answer, so it
+        needs no app to ask for it (ADR 0117). Returns the decided row, and that turn's id."""
         async with self._sessions.begin() as session:
+            # Two cards answered at once: one of them must see that it is the last.
+            await session.get(Conversation, conversation_id, with_for_update=True)
             row = await session.get(
                 ApprovalRow, (conversation_id, approval_id), with_for_update=True
             )
@@ -1113,7 +1126,17 @@ class Store:
             row.approved = approved
             row.decided_at = datetime.now(UTC)
             row.scope = scope
-            return row
+            await session.flush()
+            if row.call_id not in open_calls:
+                return row, None
+            left = await session.scalar(
+                select(func.count()).where(
+                    ApprovalRow.conversation_id == conversation_id,
+                    ApprovalRow.call_id.in_(open_calls),
+                    ApprovalRow.approved.is_(None),
+                )
+            )
+            return row, None if left else await go_on_after(session, conversation_id)
 
     async def approved_by_rule(
         self, conversation_id: uuid.UUID, request: ApprovalRequest, *, granted_by: str
