@@ -137,7 +137,7 @@ def provenance(fact: PersonFact) -> str:
         who = f"imported from {fact.imported_from}"
     else:
         who = "you said" if fact.said_by == "user" else "Enzo inferred"
-    parts = [who, f"{fact.learned_at:%-d %b %Y}"]
+    parts = [who, f"{fact.learned_at.astimezone():%-d %b %Y}"]
     if fact.happened_on:
         parts.append(f"happened {fact.happened_on:%-d %b %Y}")
     if fact.chat:

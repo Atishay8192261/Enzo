@@ -183,7 +183,9 @@ describe("Accounts", () => {
     const field = await screen.findByLabelText("xai API key");
     fireEvent.change(field, { target: { value: KEY } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("xai rejected this key");
+    const said = (await screen.findByRole("alert")).textContent;
+    expect(said).toContain("xai rejected this key");
+    expect(said).not.toContain("HTTP 422");
     expect(document.body.textContent).not.toContain(KEY);
     expect(screen.getByLabelText("xai API key")).toBeTruthy(); // still not connected
   });
@@ -479,6 +481,10 @@ describe("Accounts", () => {
     expect(alert.textContent).toContain(
       "Signed out of GitHub (octocat) on this computer, but GitHub did not confirm the sign-in ended",
     );
+    expect(alert.textContent).toContain(
+      "open the Authorized GitHub Apps tab in your GitHub Settings → Applications and press Revoke",
+    );
+    expect(alert.textContent).toContain("uninstall it under Installed GitHub Apps");
     expect(
       screen.getByRole("link", { name: "GitHub Settings → Applications" }).getAttribute("href"),
     ).toBe("https://github.com/settings/applications");

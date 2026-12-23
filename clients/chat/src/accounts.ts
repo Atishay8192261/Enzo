@@ -5,6 +5,7 @@ import {
   type GoogleAccess,
   type ProviderConnection,
 } from "@enzo/sdk";
+import { reasonOf } from "./present.ts";
 
 /** What the account screens need from the gateway. */
 export type AccountsClient = Pick<
@@ -67,6 +68,10 @@ export function googleWaiting(url: string, enzos: boolean): string {
 
 /** Where users see, and remove, what Enzo may do with their GitHub account. */
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
+
+/** How to end a GitHub sign-in at GitHub, which Enzo cannot do itself (ADR 0113). */
+export const GITHUB_MANUAL =
+  "To be sure, open the Authorized GitHub Apps tab in your GitHub Settings → Applications and press Revoke next to Enzo Personal Agent. To take away its repositories too, uninstall it under Installed GitHub Apps.";
 
 /** Where users see their Tavily keys; a sign-in uses the one Tavily names `mcp_auth_default`. */
 export const TAVILY_ACCOUNT_URL = "https://app.tavily.com";
@@ -175,7 +180,7 @@ export async function signInWithChatGPT(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That ChatGPT sign-in expired. Start again: /login chatgpt" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 
@@ -232,7 +237,7 @@ export async function signInWithGoogle(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That Google sign-in expired. Start again: /login google" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 
@@ -271,7 +276,7 @@ export async function signInWithTavily(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That Tavily sign-in expired. Start again: /login tavily" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 
@@ -347,6 +352,6 @@ export async function signInWithGitHub(
     if (e instanceof GatewayError && e.status === 404) {
       return { ok: false, text: "That GitHub sign-in expired. Start again: /login github" };
     }
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }

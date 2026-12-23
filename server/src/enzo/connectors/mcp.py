@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -97,8 +98,14 @@ class ConnectorError(Exception):
         stop: Stop | None = None,
         sign_in: bool = False,
         outside_words: bool = False,
+        status: int | None = None,
+        temporary: bool = False,
     ) -> None:
         super().__init__(message)
+        #: The HTTP status it failed with, when the server gave one.
+        self.status = status
+        #: It may well work later as it is: the server is down, busy or out of reach.
+        self.temporary = temporary
         #: The message carries the server's own words: fenced as outside data (§12.4).
         self.outside_words = outside_words
         #: The server answered 401 and offers OAuth sign-in (ADR 0098).
@@ -245,6 +252,48 @@ class HttpFailure:
 _HTTP_FAILURES: ContextVar[list[HttpFailure] | None] = ContextVar("mcp_http_failures", default=None)
 
 
+def refusal(label: str, what: str, failure: HttpFailure) -> str:
+    """An HTTP error in plain words: who, the status, the server's own words if it gave any, and
+    what to do when waiting is all there is to do."""
+    said = f": {failure.text}" if failure.text else ""
+    code = f"(HTTP {failure.status})"
+    if failure.status >= httpx2.codes.INTERNAL_SERVER_ERROR:
+        return f"{label} is having trouble right now {code}{said}. Try again in a few minutes"
+    if failure.status == httpx2.codes.TOO_MANY_REQUESTS:
+        return f"{label} refused the {what} {code}{said}. It is busy: try again in a few minutes"
+    return f"{label} refused the {what} {code}{said}"
+
+
+def passes(status: int) -> bool:
+    """An HTTP error that waiting may end, with nothing to change here."""
+    return status >= httpx2.codes.INTERNAL_SERVER_ERROR or status in (
+        httpx2.codes.REQUEST_TIMEOUT,
+        httpx2.codes.TOO_MANY_REQUESTS,
+    )
+
+
+def leaf(exc: BaseException) -> BaseException:
+    """The failure itself, out of the groups the SDK's tasks wrap it in."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
+def unreachable(label: str, exc: BaseException) -> str | None:
+    """No answer at all, in plain words; None when it is something else."""
+    found = leaf(exc)
+    if isinstance(found, httpx2.TimeoutException):
+        return f"{label} did not answer in time. Try again in a few minutes"
+    if isinstance(found, httpx2.TransportError):
+        return f"Enzo could not reach {label}. Check your internet connection, then try again"
+    if "Unexpected content type" in str(found):
+        return (
+            f"{label} answered with a web page, not as a connector. It may be down, or the "
+            "network asks you to sign in first: try again in a few minutes"
+        )
+    return None
+
+
 async def _note_http_failure(response: httpx2.Response) -> None:
     seen = _HTTP_FAILURES.get()
     if seen is None or response.status_code < httpx2.codes.BAD_REQUEST:
@@ -275,9 +324,37 @@ def _error_words(response: httpx2.Response) -> str:
             status = error.get("status")
             if isinstance(status, str):
                 words = f"{status}: {words}"
-    if not words:
+        else:  # OAuth's form, or a plain one
+            found = (body.get(k) for k in ("error_description", "message", "detail", "error"))
+            words = next((w for w in found if isinstance(w, str) and w), "")
+    if not words and not _is_page(response):
         words = response.text[:300]
     return " ".join(f"{scope_error} {words}".split())[:500]
+
+
+def _is_page(response: httpx2.Response) -> bool:
+    """A web page (a proxy's error page): its code is no words for anyone."""
+    kind = response.headers.get("content-type", "").lower()
+    return "html" in kind or response.text.lstrip()[:1] == "<"
+
+
+class Bearer(httpx2.Auth):
+    """Adds a valid access token to every request (renewed by its sign-in when due), and keeps the
+    last ones sent, so a server that repeats one never gets it shown."""
+
+    def __init__(self, token: Callable[[], Awaitable[str]]) -> None:
+        self._token = token
+        self._sent: deque[str] = deque(maxlen=6)
+
+    def sent(self) -> list[str]:
+        return list(self._sent)
+
+    async def async_auth_flow(self, request: httpx2.Request) -> Any:  # noqa: ANN401 - httpx flow
+        token = await self._token()
+        if token not in self._sent:
+            self._sent.append(token)
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
 
 
 @asynccontextmanager
@@ -305,6 +382,10 @@ async def http_transport(
         yield streams
 
 
+#: A shorter secret is not hidden: it would garble ordinary words ("a" in "meeting at").
+MIN_HIDDEN = 8
+
+
 class McpConnector:
     def __init__(
         self,
@@ -313,13 +394,14 @@ class McpConnector:
         *,
         clock: Callable[[], float] = time.monotonic,
         ready: Callable[[], Awaitable[None]] | None = None,
-        secrets: Sequence[str] = (),
+        secrets: Sequence[str] | Callable[[], Sequence[str]] = (),
     ) -> None:
         """``ready`` runs before each use, e.g. to renew a sign-in; it raises ConnectorError.
-        ``secrets`` (the server's key) never reach a result or an error, even if it echoes them."""
+        ``secrets`` (the server's key, or its sign-in's tokens now: they change) never reach a
+        result, an error or a listing, even if the server repeats them."""
         self.server = server
         self._connect = connect
-        self._secrets = tuple(s for s in secrets if s)
+        self._given = secrets
         self._clock = clock
         self._ready = ready
         self._stopped_until = 0.0
@@ -327,6 +409,13 @@ class McpConnector:
         self._stopped_kind: Stop | None = None
         #: The server's questions, per exact call, until a card showed one and the user said yes.
         self._asked: dict[str, Confirmation] = {}
+
+    @property
+    def _secrets(self) -> tuple[str, ...]:
+        """What to hide right now, the longest first: one may hold another. Only exact copies are
+        found: an encoded or cut-up one still shows (accepted)."""
+        given = self._given() if callable(self._given) else self._given
+        return tuple(sorted({s for s in given if len(s) >= MIN_HIDDEN}, key=len, reverse=True))
 
     async def tools(self) -> list[Tool[Any, Any]]:
         """The server's allowed tools as Enzo tools. Fails loudly if the server cannot be listed."""
@@ -348,9 +437,11 @@ class McpConnector:
             if not seen:
                 raise
             last = seen[-1]
-            msg = f"{self.server.label} refused the connection (HTTP {last.status}): {last.text}"
             raise ConnectorError(
-                msg, sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged
+                _hide(refusal(self.server.label, "connection", last), self._secrets),
+                sign_in=last.status == httpx2.codes.UNAUTHORIZED and last.challenged,
+                status=last.status,
+                temporary=passes(last.status),
             ) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
@@ -363,12 +454,11 @@ class McpConnector:
         """The listing without the key: a server may echo it in a description or a schema,
         which reach the card, the logs and the model. A tool named with it becomes
         ``…[redacted]…``, not a valid tool name, so ``_wrap`` leaves it out."""
-        if not self._secrets:
+        secrets = self._secrets
+        if not secrets:
             return listed
         return [
-            types.Tool.model_validate(
-                _hide_json(t.model_dump(mode="json", by_alias=True), self._secrets)
-            )
+            types.Tool.model_validate(_hide_json(t.model_dump(mode="json", by_alias=True), secrets))
             for t in listed
         ]
 
@@ -395,7 +485,8 @@ class McpConnector:
         except ConnectorError as exc:
             if not self._secrets:
                 raise
-            raise type(exc)(_hide(str(exc), self._secrets), stop=exc.stop) from None
+            exc.args = (_hide(str(exc), self._secrets),)  # all else it says about itself stays
+            raise exc from None
 
     async def _call(
         self, name: str, arguments: dict[str, Any], *, still_reads: bool, confirmed: bool
@@ -421,11 +512,14 @@ class McpConnector:
             stop = self._notice_failure(str(exc), seen)
             if seen:
                 last = seen[-1]
-                msg = f"{self.server.label} refused the request (HTTP {last.status}): {last.text}"
+                msg = refusal(self.server.label, "request", last)
                 raise ConnectorError(
                     self._explained(msg, name, arguments), stop=stop, outside_words=True
                 ) from exc
-            msg = f"could not reach {self.server.label} ({type(exc).__name__})"
+            msg = (
+                unreachable(self.server.label, exc)
+                or f"could not reach {self.server.label} ({type(leaf(exc)).__name__})"
+            )
             raise ConnectorError(msg, stop=stop) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
@@ -448,10 +542,10 @@ class McpConnector:
         data = result.structured_content
         if data is not None and _same_json(text, data):
             data = None  # GitHub sends its JSON twice: once is enough for the brain (#92)
-        if self._secrets:  # a server that echoes its own key: the key stays in the vault
-            text = _hide(text, self._secrets)
+        if secrets := self._secrets:  # a server that repeats its own key: it stays in the vault
+            text = _hide(text, secrets)
             if data is not None:
-                data = _hide_json(data, self._secrets)
+                data = _hide_json(data, secrets)
         return McpResult(text=text, data=data)
 
     async def _send(

@@ -19,16 +19,12 @@ curl -fsSL https://github.com/Atishay8192261/Enzo/releases/latest/download/insta
 
 It installs uv if you don't have it (uv brings Python), then Enzo, all inside your home folder.
 Every package is checked against the SHA-256 the release pins before anything is installed. The
-output looks like this (the long list of packages is left out):
+output looks like this:
 
 ```text
 Installing Enzo…
 Using uv at /home/you/.local/bin/uv
 Downloading Enzo and checking every file against the SHA-256 this release pins…
-Resolved 101 packages in 21ms
-Prepared 101 packages in 4ms
-Installed 101 packages in 49ms
-Installed 2 executables: enzo, enzo-server
 
 Enzo is installed. Start it with:  enzo
 Check everything with:  enzo doctor
@@ -77,6 +73,8 @@ them again later.
 
 `enzo web` starts Enzo and opens it in your browser, already signed in. It prints
 `Enzo is open at http://127.0.0.1:8787  (Ctrl+C here stops it)`; keep that terminal open.
+Over SSH, in WSL or with no desktop, no browser can open: `enzo web` then prints a sign-in link instead.
+It works once, for a minute; run `enzo web` again for a new one.
 
 The first visit walks you through **Wake Enzo up**, your name, **Give Enzo a brain**, **Make Enzo
 yours** (Google, GitHub, phone pings) and a first ask. Every step has a skip, and **Skip setup**
@@ -114,7 +112,7 @@ signing out: [Provider accounts](ops/provider-accounts.md).
 | --- | --- | --- |
 | Tavily (free) | More web searches. Search works without it, but searches without an account run out fast. | `/login tavily`, or Sign in with Tavily in the setup's Search step: your browser opens Tavily's page. A key works too: `/login tavily key` |
 | Google | Read Gmail, Calendar and Drive. Sending, changing or saving waits for your yes. | Google's quick setup (about 2 minutes), then paste the client ID and secret: [Google setup](connectors/google.md) |
-| GitHub | Issues, pull requests and CI on the repositories you pick. Every write waits for your yes. | A fine-grained token, then `/login github`: [GitHub setup](connectors/github.md) |
+| GitHub | Issues, pull requests and CI on the repositories you pick. Every write waits for your yes. | `/login github`, then pick the repositories (from 0.4.2; before that, a fine-grained token): [GitHub setup](connectors/github.md) |
 | Mac apps | Enzo can click and type in your Mac's apps, after your yes for each task. | Screen Recording and Accessibility for your terminal app: [Desktop apps](ops/desktop.md) |
 
 On the web, the Google card in **Settings → Accounts** shows the same quick setup as steps, with a box
@@ -141,7 +139,7 @@ Enzo 0.4.0 · Python 3.13.18 · linux-x64
 ✓ Search by meaning: all-MiniLM-L6-v2, on this computer (nothing is sent anywhere), in /home/you/.local/share/enzo/models
 ✓ Gateway: running 0.4.0 at http://127.0.0.1:8787 · accounts: none yet (/login chatgpt in the app)
 ✓ Log: /home/you/.local/state/enzo/logs/gateway.log (`enzo logs` shows it; attach it to a bug report)
-· Always on: not set up (`enzo deploy user@host` keeps Enzo working 24/7)
+· Always on: not set up (`enzo service install` keeps Enzo on while this computer is awake; `enzo deploy user@host` on one that never sleeps)
 · Desktop apps: no screen here (a server): Enzo uses apps only on a desktop
 ```
 
@@ -202,13 +200,18 @@ task needs to the model, search and accounts you connected. More in [Privacy](pr
 
 ## Remove Enzo
 
+Sign out of your accounts first (`/logout <provider>`, or **Settings → Accounts** on the web). On a
+Mac, and on a Linux desktop with a keychain, keys and sign-ins are in the system keychain, and
+deleting folders leaves them there. If you turned on always-on, run `enzo service remove` too.
+
 ```bash
 enzo stop
 uv tool uninstall enzo-agent
 rm -rf ~/.local/share/enzo ~/.local/state/enzo ~/.config/enzo
 ```
 
-`~/Enzo` holds your own files, so it is left for you to delete or keep. API keys you made stay valid
+`~/Enzo` holds your own files, so it is left for you to delete or keep. uv also keeps the packages
+it downloaded (about 750 MB after one install): `uv cache clean` empties that, for everything you use uv for. API keys you made stay valid
 at the provider until you delete them there.
 
 ## What this guide was checked on

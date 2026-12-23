@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx2
 from fastapi import APIRouter, HTTPException, Request, params
 from fastapi.responses import HTMLResponse, RedirectResponse
 from jsonschema.exceptions import SchemaError
@@ -30,7 +29,14 @@ from enzo.connectors.custom import (
 )
 from enzo.connectors.limits import limit_for
 from enzo.connectors.mcp import McpConnector
-from enzo.connectors.sign_in import CALLBACK_PATH, Attempt, SignIns, SignInStorage, saved_provider
+from enzo.connectors.sign_in import (
+    CALLBACK_PATH,
+    Attempt,
+    Provider,
+    SignIns,
+    SignInStorage,
+    saved_provider,
+)
 from enzo.gateway.chatgpt import _NO_STORE, LOOPBACK, _page
 from enzo.tools.registry import Tool, ToolRegistry
 
@@ -110,6 +116,8 @@ class UserConnectors:
         #: Every tool each server lists, the ones turned off too.
         self._listed: dict[str, list[Tool[Any, Any]]] = {}
         self._failed: dict[str, str] = {}
+        #: Each signed-in server's sign-in, shared by every connector made for it.
+        self._auth: dict[str, Provider] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         #: Bumped on each add and remove: a check that started before one installs nothing.
         self._generation: dict[str, int] = {}
@@ -124,16 +132,36 @@ class UserConnectors:
     ) -> McpConnector:
         auth = None
         if spec.sign_in:  # ``key`` is not used: its tokens are kept (and refreshed) in the vault
-            storage = SignInStorage(
-                self.servers.key(spec.name), lambda text: self.servers.keep(spec.name, text)
-            )
-            auth = saved_provider(spec, self.sign_ins.callback_url, storage)
+            auth = self._sign_in_of(spec)
             key = None
         return McpConnector(
             server_of(spec, reads, pin=pin),
             client_factory(spec, key, cwd=self._cwd, auth=auth),
-            secrets=[key] if key else [],
+            secrets=auth.secrets if auth else [key] if key else [],
         )
+
+    def _sign_in_of(self, spec: ServerSpec) -> Provider:
+        """One sign-in per saved server, whichever connector uses it: a refresh token works once,
+        and a chat that is still running holds the tools from before a check."""
+        found = self._auth.get(spec.name)
+        if found is not None:
+            found.reload()
+            return found
+
+        def keep(tokens: str) -> None:
+            # A renewal that ends after a remove or a new sign-in must not bring the old one back.
+            if self._auth.get(spec.name) is made:
+                self.servers.keep(spec.name, tokens)
+
+        storage = SignInStorage(self.servers.key(spec.name), keep)
+        made = saved_provider(spec, self.sign_ins.callback_url, storage)
+        self._auth[spec.name] = made
+        return made
+
+    def _keep_sign_in(self, name: str, tokens: str) -> None:
+        """New tokens from a sign-in attempt: whoever uses the old ones is done."""
+        self._auth.pop(name, None)
+        self.servers.keep(name, tokens)
 
     async def preview(self, spec: ServerSpec, key: str | None) -> Preview:
         """What the server offers, before anything is saved."""
@@ -173,7 +201,7 @@ class UserConnectors:
             if attempt.status != "connected":
                 msg = "sign in first: this sign-in has not finished"
                 raise CustomError(msg)
-            self.servers.keep(spec.name, attempt.storage.dump())
+            self._keep_sign_in(spec.name, attempt.storage.dump())
         installed = uuid.uuid4().hex
         connector = self._connector(spec, key, reads, pin=installed)
         try:
@@ -181,6 +209,7 @@ class UserConnectors:
             self._check_tools(spec.name, tools)  # before saving: nothing is saved that can't run
         except CustomError:
             if spec.sign_in:
+                self._auth.pop(spec.name, None)
                 self.servers.discard(spec.name)
             raise
         if login_id:
@@ -245,9 +274,11 @@ class UserConnectors:
         return await self._begin(saved, again=True)
 
     async def _begin(self, spec: ServerSpec, *, again: bool) -> SignInStarted:
-        def connector_for(auth: httpx2.Auth) -> McpConnector:
+        def connector_for(auth: Provider) -> McpConnector:
             return McpConnector(
-                server_of(spec), client_factory(spec, None, cwd=self._cwd, auth=auth)
+                server_of(spec),
+                client_factory(spec, None, cwd=self._cwd, auth=auth),
+                secrets=auth.secrets,
             )
 
         attempt = await self.sign_ins.start(spec, connector_for, again=again)
@@ -275,7 +306,7 @@ class UserConnectors:
         attempt = await self.sign_ins.finish(params)
         name = attempt.spec.name if attempt else ""
         if attempt and attempt.again and attempt.status == "connected" and self.servers.get(name):
-            self.servers.keep(name, attempt.storage.dump())
+            self._keep_sign_in(name, attempt.storage.dump())
             await self.check(name)
         return attempt
 
@@ -299,7 +330,7 @@ class UserConnectors:
             return False  # never one of Enzo's own: their tools stay
         self._bump(name)
         self._drop_tools(name)
-        for kept in (self._live, self._tools, self._listed, self._failed):
+        for kept in (self._live, self._tools, self._listed, self._failed, self._auth):
             kept.pop(name, None)
         return True
 

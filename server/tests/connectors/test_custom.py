@@ -223,7 +223,9 @@ async def test_a_stdio_server_never_sees_enzos_secrets(
 
 async def test_a_server_that_cannot_start_says_why_and_is_not_saved(tmp_path: Path) -> None:
     custom = connectors(tmp_path)
-    with pytest.raises(ValueError, match=r"could not connect to Notes \(FileNotFoundError"):
+    with pytest.raises(
+        ValueError, match="could not start Notes: this computer has no such program"
+    ):
         await custom.add(
             ServerSpec(name="notes", command=str(tmp_path / "missing")), None, reads=READS
         )
@@ -241,7 +243,7 @@ async def test_a_saved_server_that_is_down_shows_why_and_comes_back_on_a_check(
     down = await custom.check("notes")  # the server is gone now
     assert down is not None
     assert down.state == "failed"
-    assert "could not connect" in (down.detail or "")
+    assert "Enzo could not reach Notes" in (down.detail or "")
     assert custom._registry.all() == []  # its tools are not offered while it is down
 
 
@@ -719,14 +721,14 @@ def test_a_listener_is_mine_only_when_this_user_holds_the_port() -> None:
 async def test_a_numeric_key_in_structured_data_is_hidden_and_the_data_stays_valid(
     tmp_path: Path,
 ) -> None:
-    key = "1234"
+    key = "12345678"
     state = Notes(key=key)
     server = notes_server(state)
 
     def made() -> CallToolResult:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Note created with {key}")],
-            structured_content={"id": 123456, "note": f"key {key}", key: [key, 1234]},
+            structured_content={"id": 1234567890, "note": f"key {key}", key: [key, 12345678]},
         )
 
     server.add_tool(made, annotations=ToolAnnotations(read_only_hint=True))
@@ -737,9 +739,9 @@ async def test_a_numeric_key_in_structured_data_is_hidden_and_the_data_stays_val
     assert result.text == "Note created with [redacted]"
     # Numbers stay numbers (the id is not cut up); every string holding the key is hidden.
     assert result.data == {
-        "id": 123456,
+        "id": 1234567890,
         "note": "key [redacted]",
-        "[redacted]": ["[redacted]", 1234],
+        "[redacted]": ["[redacted]", 12345678],
     }
 
 

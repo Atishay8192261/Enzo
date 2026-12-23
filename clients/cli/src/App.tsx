@@ -202,6 +202,8 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   logout: "Disconnect an account",
   chats: "Your chats",
   delete: "Move this chat to the trash?",
+  erase: "Delete this chat forever? It can't be undone",
+  emptytrash: "Empty the trash? It can't be undone",
   memory: "Forget which memory?",
   forget: "Forget this?",
   reminders: "Cancel which one?",
@@ -466,6 +468,11 @@ export function App({
   // /forget: what Enzo remembers, and the one the user is being asked about.
   const [memories, setMemories] = useState<Remembered[]>([]);
   const [forgetting, setForgetting] = useState<Remembered | null>(null);
+  // What /trash delete or /trash empty asks about: one chat, or the whole trash (chat null).
+  const [erasing, setErasing] = useState<{
+    chat: { id: string; title: string | null } | null;
+    count: number;
+  } | null>(null);
   // /cancel: the reminders to come, and the one the user is being asked about.
   const [reminders, setReminders] = useState<Scheduled[]>([]);
   const [cancelling, setCancelling] = useState<Scheduled | null>(null);
@@ -634,7 +641,10 @@ export function App({
     setUpdate(found);
     if (!found.available || found.latest === null) {
       return found.latest === null
-        ? { text: "Couldn't check for a newer Enzo: are you offline?", error: true }
+        ? {
+            text: "Couldn't check for a newer Enzo: you may be offline, or checks are turned off.",
+            error: true,
+          }
         : `Enzo ${found.current} is the newest release.`;
     }
     if (later) {
@@ -849,6 +859,23 @@ export function App({
       return `Forgot “${memoryLine(target)}”.`;
     },
     keepMemory: () => setForgetting(null),
+    askErase: (chat, count) => {
+      setErasing({ chat, count });
+      setPicker(chat ? "erase" : "emptytrash");
+      return null;
+    },
+    eraseConfirmed: async () => {
+      const target = erasing;
+      if (!target) return null;
+      setErasing(null);
+      if (target.chat) {
+        await client.deleteForever(target.chat.id);
+        return `Deleted “${target.chat.title ?? "Untitled chat"}” forever.`;
+      }
+      const n = await client.emptyTrash();
+      return `Deleted ${n} ${n === 1 ? "chat" : "chats"} forever. The trash is empty.`;
+    },
+    keepTrashed: () => setErasing(null),
     addConnector: async (spec, needsKey) => {
       if (spec.sign_in) return signInConnector(spec, card);
       if (needsKey) {
@@ -1442,6 +1469,16 @@ export function App({
       key.preventDefault();
       return onQuit();
     }
+    if (key.ctrl && key.name === "c" && (now.picker || now.setupOpen)) {
+      // Ctrl+C closes a list, and quits from setup the way Ctrl+D does (#418). Decided once every
+      // handler has seen the key: a box inside them that used it (a hidden key prompt) wins.
+      setTimeout(() => {
+        if (key.defaultPrevented) return;
+        if (latest.current.picker) setPicker(null);
+        else onQuit();
+      }, 0);
+      return;
+    }
     if (key.defaultPrevented || now.login || now.signingIn || now.picker || now.setupOpen) return;
     if (key.ctrl && key.name === "p") {
       key.preventDefault();
@@ -1454,10 +1491,18 @@ export function App({
       return setPicker("chats");
     }
     if (key.ctrl && key.name === "c") {
-      key.preventDefault();
       const selected = renderer.getSelection()?.getSelectedText();
-      if (selected) return void copySelection(selected);
-      return onQuit(); // the input was empty (it clears itself otherwise)
+      if (selected) {
+        key.preventDefault();
+        return void copySelection(selected);
+      }
+      // The box clears itself when it holds text. Its handler can run after this one (the box is
+      // drawn again once the first message is sent), so quit only once every handler has seen
+      // the key and none used it (#417).
+      setTimeout(() => {
+        if (!key.defaultPrevented) onQuit();
+      }, 0);
+      return;
     }
     if (key.name === "escape") {
       // Esc also closes a browser or computer task that waits for an answer, when no reply runs.
@@ -1686,6 +1731,19 @@ export function App({
           label: `Yes, forget “${what.length > 40 ? `${what.slice(0, 39)}…` : what}”`,
           value: "/forget confirm",
         },
+      ];
+    }
+    if (kind === "erase" || kind === "emptytrash") {
+      // Keeping it is first: a stray Enter never deletes anything for good.
+      const title = erasing?.chat?.title ?? "Untitled chat";
+      const n = erasing?.count ?? 0;
+      const yes =
+        kind === "erase"
+          ? `Yes, delete “${title.length > 40 ? `${title.slice(0, 39)}…` : title}” forever`
+          : `Yes, delete all ${n} ${n === 1 ? "chat" : "chats"} forever`;
+      return [
+        { label: kind === "erase" ? "No, keep it" : "No, keep them", value: "/trash keep" },
+        { label: yes, value: "/trash confirm" },
       ];
     }
     if (kind === "delete") {
@@ -1959,7 +2017,10 @@ export function App({
                     : undefined
             }
             choices={choices(picker)}
-            onClose={() => setPicker(null)}
+            onClose={() => {
+              setPicker(null);
+              setErasing(null); // closed without an answer is a no: a later typed yes does nothing
+            }}
             onLeave={(typed) => {
               setPicker(null);
               setRestore({ text: typed });

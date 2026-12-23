@@ -43,6 +43,8 @@ from enzo.connectors.mcp import (
     McpConnector,
     McpServer,
     http_transport,
+    leaf,
+    unreachable,
 )
 from enzo.paths import private_dir, state_dir
 from enzo.redact import redact
@@ -69,6 +71,11 @@ LIST_TIMEOUT_S = 20.0
 
 class CustomError(ValueError):
     """A server that cannot be added or used, in words the user can act on."""
+
+    def __init__(self, message: str, *, temporary: bool = False) -> None:
+        super().__init__(message)
+        #: It may well work later as it is (the server is down, busy or out of reach).
+        self.temporary = temporary
 
 
 class ServerSpec(BaseModel):
@@ -361,43 +368,51 @@ async def list_tools(
         async with asyncio.timeout(wait_s):
             return await connector.tools()
     except TimeoutError as exc:
-        msg = f"{label} did not answer within {wait_s:.0f} seconds"
-        raise CustomError(msg) from exc
+        msg = f"{label} did not answer within {wait_s:.0f} seconds. Try again in a few minutes"
+        raise CustomError(msg, temporary=True) from exc
     except ConnectorError as exc:
-        if flow := _flow_failure(exc.__cause__):
+        if flow := _flow_failure(label, exc.__cause__, exc):
             raise flow from exc
         words = redact(str(exc), [key] if key else [])
         if exc.sign_in and not key:
             words += ". This server asks you to sign in: add it again with Sign in"
-        raise CustomError(words) from exc
+        raise CustomError(words, temporary=exc.temporary) from exc
     except Exception as exc:  # the SDK wraps failures in exception groups
-        if flow := _flow_failure(exc):
+        if flow := _flow_failure(label, exc):
             raise flow from exc
-        leaf = _leaf(exc)
-        words = f"{type(leaf).__name__}: {leaf}" if str(leaf) else type(leaf).__name__
+        if away := unreachable(label, exc):
+            raise CustomError(away, temporary=True) from exc
+        found = leaf(exc)
+        if isinstance(found, FileNotFoundError):  # a local one, started by its command
+            msg = f"could not start {label}: this computer has no such program. Check the command"
+            raise CustomError(msg) from exc
+        words = f"{type(found).__name__}: {found}" if str(found) else type(found).__name__
         msg = f"could not connect to {label} ({words[:300]})"
         raise CustomError(redact(msg, [key] if key else [])) from exc
 
 
-def _flow_failure(exc: BaseException | None) -> CustomError | None:
+def _flow_failure(
+    label: str, exc: BaseException | None, answered: ConnectorError | None = None
+) -> CustomError | None:
     """What a sign-in said when it stopped, in plain words: the SDK's errors, or Enzo's own
-    (a CustomError raised by the sign-in code), wherever the SDK's wrapping put them."""
+    (a CustomError raised by the sign-in code), wherever the SDK's wrapping put them.
+    ``answered``: the HTTP error it stopped on, if one."""
     if exc is None:
         return None
-    leaf = _leaf(exc)
-    if isinstance(leaf, CustomError):
-        return leaf
-    if isinstance(leaf, OAuthRegistrationError):
+    found = leaf(exc)
+    if isinstance(found, CustomError):
+        return found
+    if not isinstance(found, OAuthFlowError):
+        return None
+    if answered is not None and answered.temporary:
+        return CustomError(f"The sign-in did not finish. {answered}", temporary=True)
+    if isinstance(found, OAuthRegistrationError):
         return CustomError("This server needs a client registered by hand; use a key for now")
-    if isinstance(leaf, OAuthFlowError):
-        return CustomError(f"the sign-in did not finish ({str(leaf)[:200]})")
-    return None
-
-
-def _leaf(exc: BaseException) -> BaseException:
-    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
-        exc = exc.exceptions[0]
-    return exc
+    # The SDK's own words hold status codes, JSON and parser errors: they go to the log.
+    log.warning("custom.sign_in_failed", extra={"error": type(found).__name__})
+    return CustomError(
+        f"{label} did not finish the sign-in. Try again; if it keeps failing, use a key for now"
+    )
 
 
 def short_name(tool: Tool[Any, Any], name: str) -> str:

@@ -16,7 +16,8 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # Not the tag that only asks Google about the sign-in (check-sign-in.yml).
+    tags: ["v*", "!v0.0.0-signin-check*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -227,8 +228,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Only a tag may read the values of Enzo's Google sign-in (ADR 0112). The `release` environment
-    # holds them, takes only v* tags and waits for Atishay's approval. A pull request's rehearsal
-    # has no environment, so it builds without them.
+    # holds them and takes only v* tags; who may push such a tag is a rule of the repository. A
+    # pull request's rehearsal has no environment, so it builds without them.
     environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -255,7 +256,7 @@ jobs:
         run: |
           python3 .github/release/pin_tui.py dist/tui "$VERSION"
           python3 .github/release/pin_pgvector.py dist/pgvector
-      - name: Put Enzo's Google sign-in in the package (left out when there is none)
+      - name: Check Enzo's Google sign-in with Google, and put it in the package (or stop)
         if: github.ref_type == 'tag'
         env:
           ENZO_GOOGLE_CLIENT_ID: ${{ secrets.ENZO_GOOGLE_CLIENT_ID }}

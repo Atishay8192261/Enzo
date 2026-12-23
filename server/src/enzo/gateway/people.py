@@ -145,7 +145,7 @@ def tracked_out(t: TrackedItem) -> TrackedOut:
     closing = t.closing
     said = None
     if closing is not None:
-        when = closing.happened_on or closing.recorded_at.date()
+        when = closing.happened_on or closing.recorded_at.astimezone().date()
         how = BASIS_WORDS.get(closing.basis or "", "recorded")
         said = f"{how}, {when:%-d %b %Y}: {closing.evidence or ''}".rstrip(": ")
     return TrackedOut(

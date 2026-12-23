@@ -1,6 +1,7 @@
 import {
   type AccountsClient,
   googleWaiting,
+  reasonOf,
   type SetupClient,
   signInWithChatGPT,
   signInWithGitHub,
@@ -47,11 +48,11 @@ interface Choice {
   action: Action;
 }
 
-/** choose: the list · key: the hidden prompt · busy: a check runs. */
+/** choose: the list · key: the hidden prompt · busy: a check runs, or a browser sign-in waits. */
 type Phase =
   | { kind: "choose" }
   | { kind: "key"; provider: string; google?: GoogleAccess }
-  | { kind: "busy" };
+  | { kind: "busy"; signIn?: boolean };
 
 /** The line under a step: what was checked (✓), what failed and how to fix it (✗), or news. */
 interface Note {
@@ -90,6 +91,8 @@ export function Setup({
   const [permissions, setPermissions] = useState<DesktopPermissions | null>(null);
   const [leaving, setLeaving] = useState(false);
   const last = useRef<Action | null>(null);
+  /** The browser sign-in being waited for: Esc ends the wait. */
+  const signingIn = useRef<AbortController | null>(null);
   const step = steps[at];
 
   const connection = (provider: string) =>
@@ -129,6 +132,15 @@ export function Setup({
     setNote({ ok: null, text });
     setPhase({ kind: "busy" });
   };
+  const waitForBrowser = (text: string) => {
+    setNote({ ok: null, text });
+    setPhase({ kind: "busy", signIn: true });
+  };
+  const startSignIn = (text: string) => {
+    signingIn.current = new AbortController();
+    waitForBrowser(text);
+    return signingIn.current.signal;
+  };
 
   /** The existing check for a connected account: /check (a live call to the provider). */
   const check = async (id: StepId, provider: string, name: string) => {
@@ -141,7 +153,7 @@ export function Setup({
       if (r.ok) done(id, `${who}: ${r.detail ?? "it works."}`);
       else failed(id, `${who}: ${r.detail ?? "the check failed."}`);
     } catch (e: unknown) {
-      failed(id, message(e));
+      failed(id, reasonOf(e));
     }
   };
 
@@ -154,7 +166,7 @@ export function Setup({
       if (p.ok) done("mac", `Enzo may use your Mac's apps.\n${lines}`);
       else failed("mac", lines);
     } catch (e: unknown) {
-      failed("mac", message(e));
+      failed("mac", reasonOf(e));
     }
   };
 
@@ -209,7 +221,7 @@ export function Setup({
         const page = step === "model" ? keyPage(action.provider) : null;
         setHint(
           page
-            ? [`Make a ${providerName(action.provider)} API key at:`, page]
+            ? [`Make your ${providerName(action.provider)} API key at:`, page]
             : action.provider === "github" && githubCanSignIn
               ? STEPS.github.how
               : action.provider === "tavily" && tavilyCanSignIn
@@ -242,24 +254,30 @@ export function Setup({
   };
 
   const chatgpt = async () => {
-    busy("Opening your browser to sign in with ChatGPT…");
+    const signal = startSignIn("Opening your browser to sign in with ChatGPT…");
     const result = await signInWithChatGPT(client, {
       open: openUrl,
+      signal,
       // The link gets its own line: a terminal must never wrap it into other words.
       waiting: (url) =>
-        busy(`Finish signing in with ChatGPT in your browser. If no page opened, go to:\n${url}`),
+        waitForBrowser(
+          `Finish signing in with ChatGPT in your browser. If no page opened, go to:\n${url}`,
+        ),
     });
+    if (signal.aborted) return;
     if (!result.ok) return failed("model", result.text);
     await check("model", "openai", "your ChatGPT plan");
   };
 
   const google = async (access: GoogleAccess) => {
-    busy("Opening your browser to sign in with Google…");
+    const signal = startSignIn("Opening your browser to sign in with Google…");
     const result = await signInWithGoogle(client, {
       access,
       open: openUrl,
-      waiting: (url) => busy(googleWaiting(url, googleReady === "enzo")),
+      signal,
+      waiting: (url) => waitForBrowser(googleWaiting(url, googleReady === "enzo")),
     });
+    if (signal.aborted) return;
     if (result.needsClient) {
       setNote(null);
       setHint([
@@ -272,29 +290,39 @@ export function Setup({
   };
 
   const tavily = async () => {
-    busy("Opening your browser to sign in with Tavily…");
+    const signal = startSignIn("Opening your browser to sign in with Tavily…");
     const result = await signInWithTavily(client, {
       open: openUrl,
+      signal,
       waiting: (url) =>
-        busy(`Finish signing in with Tavily in your browser. If no page opened, go to:\n${url}`),
+        waitForBrowser(
+          `Finish signing in with Tavily in your browser. If no page opened, go to:\n${url}`,
+        ),
     });
+    if (signal.aborted) return;
     if (!result.ok) return failed("search", result.text);
     await check("search", "tavily", "Tavily");
   };
 
   const github = async () => {
-    busy("Starting GitHub sign-in…");
+    const signal = startSignIn("Starting GitHub sign-in…");
     const result = await signInWithGitHub(client, {
       open: openUrl,
+      signal,
       // Code and link get their own lines so a terminal never wraps the URL; yield so the
       // terminal draws them before the browser opens.
-      waiting: async ({ user_code, verification_url }) => {
-        busy(
+      waiting: async ({ login_id, user_code, verification_url }) => {
+        // GitHub's sign-in is asked for by the gateway, which would go on asking.
+        signal.addEventListener("abort", () => {
+          void client.cancelGitHubSignIn(login_id).catch(() => {});
+        });
+        waitForBrowser(
           `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
         );
         await new Promise((r) => setTimeout(r, 20));
       },
     });
+    if (signal.aborted) return;
     if (!result.ok) return failed("github", result.text);
     await check("github", "github", "GitHub");
   };
@@ -307,7 +335,7 @@ export function Setup({
       try {
         await client.setGoogleClient(value);
       } catch (e: unknown) {
-        return failed("google", message(e));
+        return failed("google", reasonOf(e));
       }
       return google(access);
     }
@@ -316,7 +344,7 @@ export function Setup({
     try {
       await client.connect(provider, value); // checked with the provider before it is saved
     } catch (e: unknown) {
-      return failed(step, message(e));
+      return failed(step, reasonOf(e));
     }
     await check(step, provider, name);
   };
@@ -437,6 +465,11 @@ export function Setup({
       if (key.name === "return" || key.name === "kpenter") void finish();
       return;
     }
+    if (phase.kind === "busy" && phase.signIn && key.name === "escape") {
+      signingIn.current?.abort();
+      setNote({ ok: null, text: "Cancelled. Nothing was changed." });
+      return setPhase({ kind: "choose" });
+    }
     if (phase.kind !== "choose") return;
     if (key.name === "escape") {
       // Skip the rest: straight to the tour (and the chat). Steps not visited stay unmarked.
@@ -461,7 +494,8 @@ export function Setup({
   });
 
   const progress = (
-    <text>
+    // Wraps in a narrow window instead of cutting the last step's name.
+    <text wrapMode="word" flexShrink={0}>
       {steps.map((s, i) => {
         const mark = marks[s];
         const sign = mark === "done" ? "✓" : mark === "skipped" ? "–" : i === at ? "●" : "○";
@@ -590,11 +624,17 @@ export function Setup({
             const on = i === Math.min(selected, choices.length - 1);
             return (
               <box key={c.label} flexDirection="row" {...bg(on ? COLOR.selectedBg : undefined)}>
-                <text {...fg(on ? COLOR.selectedFg : undefined)} wrapMode="none">
+                {/* The name stays whole in a narrow window; only the description gives way (#422). */}
+                <text {...fg(on ? COLOR.selectedFg : undefined)} wrapMode="none" flexShrink={0}>
                   {`${on ? "›" : " "} ${i + 1}. ${c.label}`}
                 </text>
                 {c.description ? (
-                  <text fg={on ? COLOR.selectedFg : COLOR.dim} wrapMode="none">
+                  <text
+                    fg={on ? COLOR.selectedFg : COLOR.dim}
+                    wrapMode="none"
+                    flexShrink={1}
+                    minWidth={0}
+                  >
                     {`  ${c.description}`}
                   </text>
                 ) : null}
@@ -603,6 +643,11 @@ export function Setup({
           })}
           <text fg={COLOR.faint}>↑↓ choose · enter pick · esc skip the rest · ctrl+d quit</text>
         </box>
+      ) : null}
+      {phase.kind === "busy" && phase.signIn ? (
+        <text fg={COLOR.faint} flexShrink={0} marginTop={1}>
+          esc cancel the sign-in · ctrl+d quit
+        </text>
       ) : null}
       {phase.kind === "key" ? (
         <box flexShrink={0} marginTop={1}>
@@ -633,10 +678,4 @@ function secretName(provider: string): string {
   if (provider === "github") return "GitHub token";
   if (provider === "tavily") return "Tavily API key";
   return `${providerName(provider)} API key`;
-}
-
-/** An error in plain words: the gateway's reason, without the request it answered. */
-function message(e: unknown): string {
-  const text = e instanceof Error ? e.message : String(e);
-  return text.replace(/^\S+ failed: HTTP \d+: /, "");
 }

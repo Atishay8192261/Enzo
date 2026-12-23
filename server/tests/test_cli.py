@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from enzo import __version__, cli, updates
+from enzo import __version__, backup, cli, updates
 
 
 @pytest.fixture
@@ -173,3 +173,36 @@ def test_update_without_pypi_says_so(
 
 def test_the_version_on_disk_is_read_fresh() -> None:
     assert updates.installed_version() == __version__  # this checkout, installed editable
+
+
+def test_a_mistyped_command_names_the_one_it_could_be(capsys: pytest.CaptureFixture[str]) -> None:
+    """It was a list of all twenty commands, some of them Enzo's own."""
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["doctr"])
+    assert stopped.value.code == 2
+    assert capsys.readouterr().err == (
+        "✗ There is no command 'doctr'. Did you mean: enzo doctor? See them all with: enzo --help\n"
+    )
+
+
+def test_help_says_what_a_command_does_and_lists_only_the_users(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["doctor", "--help"])
+    assert "Check this installation and say how to fix problems." in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    listed = capsys.readouterr().out
+    assert "    doctor  " in listed
+    assert "    demo  " not in listed  # the hosted demo's own, for its machine
+
+
+def test_restoring_a_file_that_is_not_there_says_so_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """It asked to stop Enzo, and only then said there was no such file."""
+    monkeypatch.setattr("enzo.backup.launcher.health", lambda _port: object())
+    folders = backup.Folders(workspace=tmp_path, data=tmp_path, config=tmp_path)
+    with pytest.raises(backup.BackupError, match="There is no file at"):
+        backup.restore(tmp_path / "gone.tar.gz", "", folders, ports=[1])

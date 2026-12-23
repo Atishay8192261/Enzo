@@ -287,16 +287,22 @@ def _start(
         )
     _children[process.pid] = process
     deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if health(port) is not None:
-            return
-        if process.poll() is not None:
-            break
-        if cancel is not None and cancel.is_set():
-            _stop(state, process.pid)
-            msg = "The start was given up: the app closed."
-            raise LauncherError(msg)
-        time.sleep(0.25)
+    try:
+        while time.monotonic() < deadline:
+            if health(port) is not None:
+                return
+            if process.poll() is not None:
+                break
+            if cancel is not None and cancel.is_set():
+                _stop(state, process.pid)
+                msg = "The start was given up: the app closed."
+                raise LauncherError(msg)
+            time.sleep(0.25)
+    except KeyboardInterrupt:
+        # Ctrl+C while it starts (the first start sets up the database): stop what this start
+        # began, or it would run on unseen in its own session (#420).
+        _stop(state, process.pid)
+        raise
     log = startup if _tail(startup) else logs / LOG_FILE
     msg = f"Enzo's gateway did not start. The end of its log ({log}):\n{_tail(log) or '(empty)'}"
     raise LauncherError(msg)

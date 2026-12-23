@@ -23,6 +23,7 @@ import type {
   QuietClient,
   RunningClient,
   SpendingClient,
+  TrashClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
 import {
@@ -107,6 +108,7 @@ const VOICE_OFF = {
 };
 
 type Client = ChatClient &
+  TrashClient &
   ApprovalsClient &
   AccountsClient &
   ImagesClient &
@@ -402,6 +404,10 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     findFiles: vi.fn(async (): Promise<FoundFile[]> => []),
     renameConversation: vi.fn(async () => {}),
     deleteConversation: vi.fn(async () => {}),
+    trashedConversations: vi.fn(async () => []),
+    restoreConversation: vi.fn(async () => {}),
+    deleteForever: vi.fn(async () => 1),
+    emptyTrash: vi.fn(async () => 0),
     pinConversation: vi.fn(async () => {}),
     scheduled: vi.fn(async () => []),
     cancelScheduled: vi.fn(async () => {}),
@@ -1958,6 +1964,25 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(send.mock.calls[1]?.[1]).toBe("compare closely\n\nAttached: Documents/record.pdf");
     expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_0123456789abcdef"] });
     expect(client.uploadImage).toHaveBeenCalledTimes(1);
+    expect(client.uploadDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a file dropped anywhere in the app, and says when it can't read one", async () => {
+    const client = fakeClient();
+    const { container } = render(<App client={client} />);
+    await screen.findByLabelText("Message");
+    const app = container.querySelector(".app") as HTMLElement;
+    const files = [
+      new File(["cells"], "budget.xlsx"),
+      new File(["document"], "record.pdf", { type: "application/pdf" }),
+    ];
+    // Not taken, the browser would open the file in Enzo's place.
+    expect(fireEvent.dragOver(app, { dataTransfer: { types: ["Files"] } })).toBe(false);
+    expect(fireEvent.drop(app, { dataTransfer: { files } })).toBe(false);
+    expect((await screen.findByText(/^Enzo can't read budget\.xlsx\./)).getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(await screen.findByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
     expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
 

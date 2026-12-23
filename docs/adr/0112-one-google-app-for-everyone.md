@@ -18,9 +18,13 @@ an app sign anyone in without a registered app, but one registered app can serve
 2. **The user's own app stays as the fallback**, one click away in Accounts (`/login google own`, and back with
    `/login google enzo`). Enzo names it when the shared app's limits stop someone.
 3. **The values go in at release time, never into git.** The tag build reads `ENZO_GOOGLE_CLIENT_ID` and
-   `ENZO_GOOGLE_CLIENT_SECRET` from the GitHub environment `release` (only `v*` tags, Atishay approves each run) and
-   writes them to `_release.json` (`.github/release/pin_sign_in.py`). Pull request builds never see them. With none
-   set, the build goes on and Enzo asks for the user's own app, as it does from a clone. Half a pair stops the build.
+   `ENZO_GOOGLE_CLIENT_SECRET` from the GitHub environment `release` (only `v*` tags, which only Atishay, or Claude for
+   him, may push) and writes them to `_release.json` (`.github/release/pin_sign_in.py`). Pull request builds never see
+   them. A clone has none, and asks for the user's own app.
+   **A release never goes out without a working pair** (changed 2026-12-23; before, a build with none went on). The tag
+   build first asks Google to exchange a code nobody was given: `invalid_grant` means only the code was wrong, so the
+   pair is right. Google's documents don't say whether the secret is looked at before the code, so a made-up secret
+   goes first and must answer `invalid_client`. Any other answer, or none, stops the release.
 4. **A shared app that stops working keeps the user's sign-in.** If Google refuses Enzo's app itself
    (`invalid_client`), Enzo says to run `enzo update` or use an own setup, and does not forget the tokens: after an
    update with a new secret they work again.

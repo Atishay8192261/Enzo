@@ -2,6 +2,7 @@ import {
   type AccountsClient,
   CHATGPT_USAGE_URL,
   GITHUB_APPLICATIONS_URL,
+  GITHUB_MANUAL,
   GOOGLE_PERMISSIONS_URL,
   GOOGLE_UNREVIEWED,
   methodName,
@@ -61,7 +62,7 @@ function withLink(text: string, label: string): Notice {
 }
 
 const failure = (e: unknown): Notice => ({
-  text: e instanceof Error ? e.message : String(e),
+  text: reasonOf(e),
   error: true,
 });
 
@@ -514,7 +515,7 @@ const SIGN_INS: Record<
     name: "GitHub",
     by: "GitHub",
     ended: "GitHub removed Enzo's access.",
-    manual: "To be sure, remove Enzo in your GitHub Settings → Applications.",
+    manual: GITHUB_MANUAL,
     link: { href: GITHUB_APPLICATIONS_URL, label: "GitHub Settings → Applications" },
   },
   tavily: {

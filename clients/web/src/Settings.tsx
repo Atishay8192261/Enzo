@@ -1,11 +1,11 @@
 import { localZone, type SpendingClient, spendWords } from "@enzo/chat";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "./Shell.tsx";
 
 /** The rows of Settings, in groups, in the order the first page shows them. */
 export const SETTINGS_GROUPS = [
   ["Accounts", "Connections", "Phone"],
-  ["Enzo", "About you", "Memories"],
+  ["Enzo", "About you", "Memories", "Deleted chats"],
   ["Quiet hours", "Spending", "Images and videos"],
   ["Scheduled tasks", "Code projects", "Playbooks"],
   ["Appearance", "About Enzo"],
@@ -19,6 +19,7 @@ const ICONS: Record<SettingsSection, IconName> = {
   Enzo: "spark",
   "About you": "card",
   Memories: "layers",
+  "Deleted chats": "trash",
   "Quiet hours": "moon",
   Spending: "coin",
   "Images and videos": "image",
@@ -60,6 +61,7 @@ export const SETTINGS_WORDS: Record<SettingsSection, readonly string[]> = {
   Enzo: ["persona", "character", "voice", "tone", "personality"],
   "About you": ["preferences", "instructions", "how I like answers", "custom instructions"],
   Memories: ["memory", "remember", "forget", "sensitive", "import"],
+  "Deleted chats": ["trash", "delete forever", "empty trash", "restore", "bring back"],
   "Quiet hours": ["do not disturb", "notifications", "night", "sleep"],
   Spending: ["cost", "usage", "budget", "price", "money", "limit"],
   "Images and videos": ["image", "picture", "video", "generate", "daily limit"],
@@ -108,6 +110,20 @@ export function Settings({
   /** With it, the header says what Enzo spent this week and opens Spending (ADR 0110). */
   spending?: SpendingClient;
 }) {
+  // Going into a section and back keeps the keyboard's place: its button is gone from the page.
+  const shown = useRef(section);
+  useEffect(() => {
+    const left = shown.current;
+    if (left === section) return;
+    shown.current = section;
+    document
+      .querySelector<HTMLElement>(
+        section
+          ? ".settings-page .settings-head button"
+          : `.settings-page [data-section="${left}"]`,
+      )
+      ?.focus();
+  }, [section]);
   if (section) {
     return (
       <div className="settings-page" key={section}>
@@ -182,7 +198,7 @@ function SettingsHome({
   };
   const row = (name: SettingsSection, via: string | null = null) => (
     <li key={name}>
-      <button type="button" className="row" onClick={() => onSection(name)}>
+      <button type="button" className="row" data-section={name} onClick={() => onSection(name)}>
         <Icon name={ICONS[name]} />
         <span>
           {name}
