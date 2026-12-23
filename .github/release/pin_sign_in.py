@@ -13,6 +13,7 @@ before the code, so a made-up secret goes first and must be refused.
 Usage: python pin_sign_in.py
 """
 
+import http.client
 import json
 import os
 import re
@@ -51,9 +52,9 @@ def ask(client_id: str, secret: str) -> tuple[int, str]:
         status = refused.code
         try:
             body = json.loads(refused.read())
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             return status, "unreadable"
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         sys.exit(f"could not ask Google about the sign-in ({type(exc).__name__}): run this job again")
     error = body.get("error") if isinstance(body, dict) else None
     return status, error if isinstance(error, str) and ERROR.fullmatch(error) else "unreadable"
