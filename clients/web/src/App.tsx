@@ -220,6 +220,39 @@ const PICKABLE = [
 export const CANT_SEE =
   "The current model can't see images. Choose one that can in the model menu.";
 
+/** The longest the boot cover waits for the gateway's answer on setup. */
+const HOLD_MS = 4000;
+const SETUP_DONE = "enzo.setup.done";
+
+/** This browser saw setup finished before: Home can show at once. */
+function setupSeenDone(): boolean {
+  try {
+    return localStorage.getItem(SETUP_DONE) === "1";
+  } catch {
+    return false; // storage off: wait for the gateway
+  }
+}
+
+function rememberSetupDone(done: boolean) {
+  try {
+    if (done) localStorage.setItem(SETUP_DONE, "1");
+    else localStorage.removeItem(SETUP_DONE);
+  } catch {
+    // storage off: the cover waits for the gateway each time
+  }
+}
+
+/** "Goes by Ada Lovelace." → "AL"; Enzo's own "E" until the user gives a name. */
+export function initialsOf(memory: string | undefined): string {
+  const name = memory?.match(/^Goes by (.+)\.$/)?.[1]?.trim();
+  if (!name) return "E";
+  const words = name.split(/\s+/).filter(Boolean);
+  const letters = [words[0], words.length > 1 ? words[words.length - 1] : undefined]
+    .map((w) => (w ? [...w][0] : ""))
+    .join("");
+  return letters.toLocaleUpperCase() || "E";
+}
+
 export function App({
   client,
 }: {
@@ -265,7 +298,7 @@ export function App({
     ScheduledTasksClient &
     SignedInClient &
     Pick<GatewayClient, "finishSetup"> &
-    Partial<Pick<GatewayClient, "setup" | "callMe">>;
+    Partial<Pick<GatewayClient, "setup" | "callMe" | "name">>;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
   const [handoff] = useState(() => {
@@ -612,20 +645,49 @@ export function App({
   // shows it. Asked again when the gateway is back, so a browser that loaded offline still gets it.
   const [firstRun, setFirstRun] = useState(false);
   const online = state.status !== "offline" && state.status !== "connecting";
+  // Until the gateway says whether setup is done, a cover hides Home: otherwise Home shows first
+  // and the first run jumps over it. A browser that saw setup done once skips the cover; the
+  // cover never stays longer than HOLD_MS, nor once the gateway is offline.
+  const [setupKnown, setSetupKnown] = useState(() => !client.setup || setupSeenDone());
+  useEffect(() => {
+    if (setupKnown) return;
+    if (state.status === "offline") return setSetupKnown(true);
+    const give = setTimeout(() => setSetupKnown(true), HOLD_MS);
+    return () => clearTimeout(give);
+  }, [setupKnown, state.status]);
   useEffect(() => {
     if (!online || !client.setup) return;
     let gone = false;
     client.setup().then(
-      (s) => !gone && setFirstRun(!s.done),
-      () => undefined,
+      (s) => {
+        if (gone) return;
+        setFirstRun(!s.done);
+        rememberSetupDone(s.done);
+        setSetupKnown(true);
+      },
+      () => !gone && setSetupKnown(true),
     );
     return () => {
       gone = true;
     };
   }, [client, online]);
+  // The avatar shows what the user is called, from the name they gave (the first run, Memory).
+  const [initials, setInitials] = useState("E");
+  useEffect(() => {
+    if (!online || firstRun || !client.name) return;
+    let gone = false;
+    client.name().then(
+      (m) => !gone && setInitials(initialsOf(m?.text)),
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client, online, firstRun]);
   /** The first run's first ask: the main chat opens and sends it, as if typed there. */
   const askFirst = (ask: string) => {
     setFirstRun(false);
+    rememberSetupDone(true);
     go("chat");
     sendOrQueue({ text: ask, chosen: [], documents: [], images: [] });
   };
@@ -1108,6 +1170,7 @@ export function App({
       inert={panel !== null}
     >
       <Sky look={sky} />
+      {!setupKnown && <div className="boot-hold" aria-hidden="true" />}
       {firstRun && (
         <FirstRun
           client={client}
@@ -1116,6 +1179,7 @@ export function App({
           onAsk={askFirst}
           onDone={() => {
             setFirstRun(false);
+            rememberSetupDone(true);
             go("home");
           }}
         />
@@ -1126,7 +1190,7 @@ export function App({
         homeOpen={homeOpen}
         news={unread}
         update={update.pending}
-        initials="E"
+        initials={initials}
         onHome={() => setHomeOpen((on) => !on)}
         onFullHome={() => go("home")}
         onPlace={goPlace}

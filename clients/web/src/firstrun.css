@@ -239,7 +239,10 @@
     box-shadow 0.2s var(--ease);
   box-shadow: 0 6px 20px #0002;
 }
+/* Each hover keeps its own colours: the app's `button:hover:not(:disabled)` would otherwise turn
+ * them see-through, and the next step's button often lands right under the pointer. */
 .fr-go:hover:not(:disabled) {
+  background: #fff;
   transform: translateY(-1px);
   box-shadow: 0 10px 26px #0003;
 }
@@ -250,7 +253,8 @@
   opacity: 0.7;
   cursor: default;
 }
-.fr-go.dark {
+.fr-go.dark,
+.fr-go.dark:hover:not(:disabled) {
   background: #111;
   color: #fff;
 }
@@ -269,7 +273,8 @@
   cursor: pointer;
   padding: 6px 4px;
 }
-.fr-link:hover {
+.fr-link:hover:not(:disabled) {
+  background: none;
   opacity: 1;
 }
 .fr-page .fr-note,
@@ -342,11 +347,13 @@
     transform 0.15s var(--ease),
     background 0.2s var(--ease);
 }
-.fr-row:hover {
+.fr-row:hover:not(:disabled) {
   background: #ffffffe6;
   transform: translateY(-1px);
 }
+/* The tile is always white here, so the mark is always dark: the app's ink is light in dark mode. */
 .fr-row .brand-mark {
+  color: #1d1d1f;
   width: 32px;
   height: 32px;
   border-radius: 10px;
@@ -409,7 +416,7 @@
     transform 0.15s var(--ease),
     background 0.2s var(--ease);
 }
-.fr-chips button:hover {
+.fr-chips button:hover:not(:disabled) {
   background: #fff;
   transform: translateY(-1px);
 }
@@ -482,4 +489,11 @@
     transform: scale(0.3);
     opacity: 0;
   }
+}
+/* Covers Home for the moment before the gateway says whether the first run shows (App.tsx). */
+.boot-hold {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: #0f1433; /* the night the first run opens on */
 }
