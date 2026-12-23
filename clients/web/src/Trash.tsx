@@ -82,11 +82,16 @@ export function DeletedChats({ client }: { client: TrashClient }) {
       <details className="what-stays">
         <summary>What stays?</summary>
         <p className="muted">
-          Gone: the chat's messages, its pictures, its long texts and what Enzo kept from it to
-          search. Staying: memories, people, goals, scheduled tasks, watches, ideas, tracked items,
-          Home panels, Library files, privacy rules you set in it for every chat, helpers' work and
-          workflow runs started from it, and what Enzo spent. A backup made before still has the
-          whole chat, and the database can keep deleted text on disk until it reuses the space.
+          <strong>Gone:</strong> the chat's messages, its long texts, what Enzo kept from it to
+          search, and pictures no other chat shows.
+        </p>
+        <p className="muted">
+          <strong>Stays:</strong> memories, people, goals, scheduled tasks, watches, ideas, tracked
+          items, Home panels, Library files, privacy rules you set in it for every chat, helpers'
+          work and workflow runs started from it, and what Enzo spent. A picture that a scheduled
+          task, a memory or anything else that stays names is kept too. A backup made before still
+          has the whole chat, and the database can keep deleted text on disk until it reuses the
+          space.
         </p>
       </details>
       {said && <p role="status">{said}</p>}

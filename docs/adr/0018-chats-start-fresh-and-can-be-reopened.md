@@ -49,7 +49,8 @@
      in the trash); `DELETE /conversations/trash` deletes every chat in it. Both answer
      `{"chats": n}`. A chat that is not in the trash is never touched.
    - What goes: the chat's messages, steps, approvals, summaries and search rows (the foreign
-     keys cascade), its long texts on disk (`context/<chat id>/`), the images only it showed,
+     keys cascade), its long texts on disk (`context/<chat id>/`), the pictures no other chat
+     shows (a picture that a scheduled task, a memory or anything else that stays names is kept),
      and the prompt of any picture Enzo made for it (the picture goes too, unless another chat
      shows it). Temporary chats now take that prompt and picture with them too.
    - What stays: what Enzo made from the chat. That is memories, people, goals, scheduled
@@ -65,11 +66,18 @@
      held). The files go after the commit, and an entry goes once its file is gone. A file that
      won't go keeps its entry and is logged by count, never by name or text. Temporary chats
      use the same list when they expire.
-   - Each start retries only what is listed. Before each try it checks again: a folder only
-     while its chat is not in this database, an image only while nothing here holds it (a
-     chat, a summary, a picture's record, a Home panel, a workflow run, a helper's brief or
-     report). Nothing that isn't listed is ever removed, so Enzo started on a copied, another
-     or an empty database never costs a live chat its files.
+   - Only what is listed is retried: on every tick of the temporary-chat runner (every 30
+     seconds) and after every delete. Before each try it checks again: a folder only while its
+     chat is not in this database, a picture only while no text column in `PICTURE_TEXT` (a
+     chat, a summary, a scheduled task and its runs, a memory, a helper's request, brief or
+     report, a Home panel, a workflow, a note, an idea, a Library text, ...) names it. A test
+     fails when a text column is in neither `PICTURE_TEXT` nor `NO_PICTURE`. Nothing that isn't
+     listed is ever removed, so Enzo started on a copied, another or an empty database never
+     costs a live chat its files.
+   - An entry waits when it is not due (`not_before`): a picture kept again in the last day
+     waits until a day after it was kept, before any search for it, and a failed try waits a
+     minute, then twice as long after each failure, up to a day. So a waiting picture is not
+     searched for in all chat text on every tick.
    - Leftovers from before this version (a temporary chat's folder that would not go) are not
      listed, so they stay on disk.
    - Database errors are logged with `hide_parameters`, so SQLAlchemy leaves a statement's

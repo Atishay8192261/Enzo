@@ -63,6 +63,8 @@ class PendingRemovalRow(Base):
     target: Mapped[str] = mapped_column(Text)
     #: Tries that failed so far (a full or read-only disk); the entry stays until one works.
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    #: Not tried again before this: after a failed try, or while a picture is still fresh.
+    not_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = _created_at()
 
 

@@ -14,21 +14,31 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import JSON, String, Text, delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from enzo import backup, logs
 from enzo.agent.service import ConversationService
-from enzo.agent.temporary import FRESH, TEMPORARY_DAYS, TemporaryChats, remove_pending
+from enzo.agent.temporary import (
+    FRESH,
+    RETRY_FIRST,
+    TEMPORARY_DAYS,
+    TemporaryChats,
+    remove_pending,
+)
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextPart
 from enzo.images.store import ImageStore, StoredImage
-from enzo.store.repository import Store
+from enzo.store.repository import NO_PICTURE, PICTURE_TEXT, Store
 from enzo.store.schema import (
+    Base,
     BrainCallRow,
     ChunkRow,
     Conversation,
+    HelperRow,
+    JobRow,
     MediaGenerationRow,
     MemoryRow,
     MessageRow,
@@ -338,9 +348,14 @@ async def test_a_removal_that_fails_twice_then_works_is_kept_until_it_does(
     assert await store.conversation(chat) is None
     assert await _pending(store) == [("folder", str(chat), 1)]
     assert folder.exists()
-    await worker.recover(later)  # a start
+    await worker.tick(later)  # the next tick: not due yet, so not tried
+    assert tries["n"] == 1
+    later += RETRY_FIRST
+    await worker.recover(later)  # a start, once it is due
     assert await _pending(store) == [("folder", str(chat), 2)]
-    await worker.recover(later)  # the third try works
+    await worker.tick(later + RETRY_FIRST)  # the second wait is twice as long
+    assert tries["n"] == 2
+    await worker.tick(later + 2 * RETRY_FIRST)  # the third try works
     assert not folder.exists()
     assert await _pending(store) == []
 
@@ -500,3 +515,78 @@ async def test_enzos_log_file_holds_no_chat_text(store: Store, tmp_path: Path) -
     assert "trash.erased" in written  # the file is the one Enzo wrote to
     assert SECRET not in written
     assert REPLY not in written
+
+
+def _text_columns() -> set[str]:
+    """Every column of the schema that holds text or JSON: where a picture's id could be."""
+    return {
+        f"{t.name}.{c.name}"
+        for t in Base.metadata.tables.values()
+        for c in t.columns
+        if isinstance(c.type, Text | String | JSON)
+    }
+
+
+def test_every_text_column_is_checked_for_pictures_or_said_not_to_hold_one() -> None:
+    """Security review: a picture named only in a scheduled task was removed with a chat. A new
+    text column has to be added to PICTURE_TEXT (checked) or NO_PICTURE (it never holds one)."""
+    columns = _text_columns()
+    assert not PICTURE_TEXT & NO_PICTURE
+    assert sorted(columns - PICTURE_TEXT - NO_PICTURE) == []  # a new column: decide which
+    assert sorted((PICTURE_TEXT | NO_PICTURE) - columns) == []  # a name that no longer exists
+
+
+@pytest.mark.parametrize("where", ["scheduled task", "helper's request", "memory"])
+async def test_a_picture_named_only_in_what_stays_is_kept(
+    store: Store, tmp_path: Path, where: str
+) -> None:
+    """Security review: a scheduled task, a helper's request or a memory that names a picture
+    keeps it when the chat that showed it is deleted forever."""
+    images = ImageStore(tmp_path / "images")
+    chat, image = await _trashed_chat(store, images, tmp_path / "images")
+    words = f"send the chart {image} to Sam"
+    row = {
+        "scheduled task": JobRow(
+            kind="reminder", text=words, timezone="UTC", first_at=datetime.now(UTC)
+        ),
+        "helper's request": HelperRow(depth=1, title="Chart", brief="b", request=words),
+        "memory": MemoryRow(text=words, kind="fact", said_by="user"),
+    }[where]
+    async with AsyncSession(store.engine) as session, session.begin():
+        session.add(row)
+    erased, loose = await store.erase_trashed(chat)
+    assert erased == [chat]
+    assert loose == set()  # held, so not even listed
+    await remove_pending(store, stored=None, images=images, now=datetime.now(UTC))
+    assert images.get(image) is not None
+    assert [p for p in await _pending(store) if p[0] == "image"] == []
+
+
+async def test_a_fresh_picture_is_not_searched_for_on_every_tick(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review: a picture kept again recently waits until it is no longer fresh. The
+    ticks before then do not search all chat text for it (counted, not timed)."""
+    images = ImageStore(tmp_path / "images")
+    chat = await store.create_conversation()
+    fresh = images.keep(screenshot(46, 30), source="pasted")  # kept just now
+    await store.save_turn(chat, messages=[_showing(fresh), Message.assistant("ok")])
+    await store.move_to_trash(chat)
+    real = store.removal_still_needed
+    checks = [0]
+
+    async def counted(kind: str, target: str) -> bool:
+        checks[0] += kind == "image"  # the costly one: a search of all text for the id
+        return await real(kind, target)
+
+    monkeypatch.setattr(store, "removal_still_needed", counted)
+    await store.erase_trashed(chat)
+    now = datetime.now(UTC)
+    for minute in range(0, 24 * 60, 30):  # a day of ticks (every 30 minutes here)
+        await remove_pending(store, stored=None, images=images, now=now + timedelta(minutes=minute))
+    assert checks[0] == 0
+    assert images.get(fresh.id) is not None  # still fresh: it may be about to be sent
+    await remove_pending(store, stored=None, images=images, now=now + FRESH + timedelta(minutes=1))
+    assert checks[0] == 1
+    assert images.get(fresh.id) is None
+    assert [p for p in await _pending(store) if p[0] == "image"] == []
