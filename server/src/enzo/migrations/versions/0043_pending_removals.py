@@ -1,4 +1,4 @@
-"""files a deleted chat left to remove, retried at start-up until they are gone (ADR 0018)
+"""files a deleted chat left to remove, retried until they are gone (ADR 0018)
 
 Revision ID: 0043
 Revises: 0042
@@ -22,6 +22,7 @@ def upgrade() -> None:
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("target", sa.Text(), nullable=False),
         sa.Column("attempts", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("not_before", sa.DateTime(timezone=True), server_default="epoch", nullable=False),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),

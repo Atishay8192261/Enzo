@@ -8,7 +8,19 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import ColumnElement, Text, cast, delete, exists, func, literal, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    Text,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -41,7 +53,6 @@ from enzo.store.schema import (
     PendingRemovalRow,
     ReplyRecallRow,
     ToolCallRow,
-    WorkflowRunRow,
 )
 from enzo.tools.registry import ToolOutcome
 from enzo.tools.stored import IDS
@@ -133,6 +144,160 @@ def title_from(text: str) -> str | None:
         if words:
             return words if len(words) <= TITLE_CHARS else f"{words[: TITLE_CHARS - 1]}…"
     return None
+
+
+#: Every text column that can name a picture by its id, checked before a deleted chat's picture
+#: goes (security review, 2026-12-23: one named only in a scheduled task was removed). Each text
+#: column is here or in ``NO_PICTURE``: a test fails when a new one is in neither.
+PICTURE_TEXT: frozenset[str] = frozenset(
+    {
+        "approvals.arguments",
+        "approvals.detail",
+        "approvals.summary",
+        "brain_calls.error",
+        "chunks.text",
+        "compactions.summary",
+        "conversations.title",
+        "discretion_rules.quote",
+        "discretion_rules.text",
+        "discretion_rules.words",
+        "goal_events.basis",
+        "goal_events.change",
+        "goal_events.evidence",
+        "goal_steps.text",
+        "goals.title",
+        "helper_notices.text",
+        "helpers.ask",
+        "helpers.brief",
+        "helpers.report",
+        "helpers.request",
+        "helpers.title",
+        "hook_events.after",
+        "hook_events.before",
+        "hook_events.text",
+        "hooks.dry_shown",
+        "hooks.dry_value",
+        "hooks.instruction",
+        "hooks.last_error",
+        "hooks.shown",
+        "hooks.value",
+        "ideas.text",
+        "ideas.why",
+        "job_runs.text",
+        "jobs.stop_when",
+        "jobs.text",
+        "library_items.text",
+        "library_items.title",
+        "media_generations.error",
+        "media_generations.image_id",
+        "media_generations.prompt",
+        "media_generations.revised_prompt",
+        "memories.about",
+        "memories.text",
+        "messages.body",
+        "note_files.text",
+        "panels.blocks",
+        "panels.prompt",
+        "panels.reason",
+        "panels.title",
+        "people.name",
+        "person_aliases.alias",
+        "person_facts.text",
+        "tool_calls.arguments_json",
+        "tool_calls.label",
+        "tool_calls.result",
+        "tracked_events.basis",
+        "tracked_events.change",
+        "tracked_events.detail",
+        "tracked_events.evidence",
+        "tracked_items.remains",
+        "tracked_items.title",
+        "voice_notes.error",
+        "workflow_notices.result",
+        "workflow_notices.text",
+        "workflow_runs.definition",
+        "workflow_runs.error",
+        "workflow_runs.inputs",
+        "workflow_runs.result",
+        "workflow_runs.title",
+        "workflow_steps.ask",
+        "workflow_steps.input",
+        "workflow_steps.item",
+        "workflow_steps.output",
+        "workflow_steps.title",
+    }
+)
+#: Text columns that never hold a picture's id: ids, kinds, states, names of models and tools,
+#: digests, file paths, time zones. ``pending_removals.target`` is the list itself.
+NO_PICTURE: frozenset[str] = frozenset(
+    {
+        *(f"approvals.{c}" for c in ("id", "tool", "call_id", "privacy", "session", "scope")),
+        "approvals.granted_by",
+        *(
+            f"brain_calls.{c}"
+            for c in ("brain", "provider", "model", "task", "outcome", "fallback_from")
+        ),
+        "brain_calls.billing",
+        "brain_calls.turn_id",
+        *(f"chunks.{c}" for c in ("source", "key", "stored_id", "digest", "model")),
+        "compactions.brain",
+        "compactions.turn_id",
+        *(f"conversations.{c}" for c in ("kind", "brain", "affinity")),
+        "discretion_rules.kinds",
+        "discretion_rules.turn_id",
+        "goal_events.source",
+        "goal_events.turn_id",
+        *(f"goals.{c}" for c in ("status", "path", "turn_id")),
+        "helper_notices.kind",
+        *(f"helpers.{c}" for c in ("status", "stopped_by", "turn_id", "tools")),
+        *(f"hook_events.{c}" for c in ("kind", "state", "outcome")),
+        *(f"hooks.{c}" for c in ("what", "source", "target", "scope", "rule", "match", "status")),
+        *(f"hooks.{c}" for c in ("stop_reason", "timezone", "turn_id")),
+        *(f"ideas.{c}" for c in ("source", "ask", "status")),
+        "job_runs.outcome",
+        *(f"jobs.{c}" for c in ("kind", "turn_id", "timezone", "repeat", "status")),
+        *(f"library_items.{c}" for c in ("path", "kind", "origin", "file_digest", "file_stamp")),
+        "mail_pickups.thread_id",
+        *(
+            f"media_generations.{c}"
+            for c in ("turn_id", "kind", "maker", "provider", "model", "outcome", "path")
+        ),
+        *(f"memories.{c}" for c in ("kind", "said_by", "status", "turn_id", "imported_from")),
+        "messages.role",
+        "messages.origin",
+        *(f"note_files.{c}" for c in ("path", "file_stamp", "file_digest")),
+        "note_folders.path",
+        *(f"panels.{c}" for c in ("icon", "every", "state", "preview_token")),
+        "pending_removals.kind",
+        "pending_removals.target",
+        "people.turn_id",
+        "person_aliases.turn_id",
+        *(f"person_facts.{c}" for c in ("kind", "said_by", "imported_from", "status", "turn_id")),
+        "projects.path",
+        "projects.name",
+        *(f"tool_calls.{c}" for c in ("call_id", "tool", "status", "turn_id")),
+        "tracked_events.source",
+        "tracked_events.turn_id",
+        *(f"tracked_items.{c}" for c in ("kind", "status", "path", "turn_id")),
+        *(f"voice_notes.{c}" for c in ("provider", "model", "outcome")),
+        "workflow_notices.kind",
+        *(
+            f"workflow_runs.{c}"
+            for c in ("workflow", "fingerprint", "started_by", "status", "stopped_by", "turn_id")
+        ),
+        *(f"workflow_steps.{c}" for c in ("step", "status", "tools", "brains", "models")),
+    }
+)
+
+
+def _picture_text() -> list[ColumnElement[str]]:
+    """``PICTURE_TEXT`` as columns, as text: JSON columns are matched in their text form."""
+    out: list[ColumnElement[str]] = []
+    for name in sorted(PICTURE_TEXT):
+        table, column = name.split(".")
+        col = Base.metadata.tables[table].c[column]
+        out.append(col if isinstance(col.type, Text | String) else cast(col, Text))
+    return out
 
 
 class Store:
@@ -511,20 +676,31 @@ class Store:
                 )
             return gone, loose
 
-    async def pending_removals(self, limit: int = 1000) -> list[tuple[int, str, str]]:
-        """Files deleted chats left to remove, oldest first: (entry, kind, target)."""
+    async def pending_removals(
+        self, now: datetime, limit: int = 1000
+    ) -> list[tuple[int, str, str, int]]:
+        """Files deleted chats left to remove that are due by ``now``, oldest first: (entry,
+        kind, target, attempts). An entry waits after a failed try, and a picture kept again
+        recently waits until it is no longer fresh, so a tick checks nothing it need not."""
         async with self._sessions() as session:
             rows = await session.execute(
-                select(PendingRemovalRow.id, PendingRemovalRow.kind, PendingRemovalRow.target)
+                select(
+                    PendingRemovalRow.id,
+                    PendingRemovalRow.kind,
+                    PendingRemovalRow.target,
+                    PendingRemovalRow.attempts,
+                )
+                .where(PendingRemovalRow.not_before <= now)
                 .order_by(PendingRemovalRow.id)
                 .limit(limit)
             )
-            return [(n, kind, target) for n, kind, target in rows]
+            return [(n, kind, target, tries) for n, kind, target, tries in rows]
 
     async def removal_still_needed(self, kind: str, target: str) -> bool:
         """Checked again just before each try: a folder only while its chat is not in this
         database, an image only while nothing here holds it (a chat, a summary, a picture's
-        record, a Home panel, a workflow run or a helper's brief or report)."""
+        record, a scheduled task, a memory, a helper, a Home panel, a workflow, a note: every
+        column in ``PICTURE_TEXT``)."""
         async with self._sessions() as session:
             if kind == "folder":
                 try:
@@ -539,34 +715,31 @@ class Store:
         async with self._sessions.begin() as session:
             await session.execute(delete(PendingRemovalRow).where(PendingRemovalRow.id == entry))
 
-    async def removal_failed(self, entry: int) -> None:
+    async def removal_failed(self, entry: int, retry_at: datetime) -> None:
         async with self._sessions.begin() as session:
             await session.execute(
                 update(PendingRemovalRow)
                 .where(PendingRemovalRow.id == entry)
-                .values(attempts=PendingRemovalRow.attempts + 1)
+                .values(attempts=PendingRemovalRow.attempts + 1, not_before=retry_at)
+            )
+
+    async def removal_wait(self, entry: int, until: datetime) -> None:
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(PendingRemovalRow)
+                .where(PendingRemovalRow.id == entry)
+                .values(not_before=until)
             )
 
     @staticmethod
     async def _image_held(session: AsyncSession, found: str) -> bool:
-        """Whether anything that stays still names this image: a chat's transcript or summary, a
-        picture Enzo made, a Home panel, a workflow run, or a helper's brief or report (ADR 0065).
-        Matching the id as text keeps too much, never too little."""
-        text = (
-            cast(MessageRow.body, Text),
-            cast(CompactionRow.summary, Text),
-            cast(PanelRow.blocks, Text),
-            cast(WorkflowRunRow.inputs, Text),
-            WorkflowRunRow.result,
-            HelperRow.brief,
-            HelperRow.report,
-        )
+        """Whether anything that stays still names this image: any text column in
+        ``PICTURE_TEXT`` (a chat, a summary, a scheduled task, a memory, a helper's request, a
+        Home panel, a workflow, a note, ...). Matching the id as text keeps too much, never too
+        little (ADR 0065)."""
         held = await session.scalar(
             select(
-                or_(
-                    *(exists().where(t.contains(found, autoescape=True)) for t in text),
-                    exists().where(MediaGenerationRow.image_id == found),
-                )
+                or_(*(exists().where(t.contains(found, autoescape=True)) for t in _picture_text()))
             )
         )
         return bool(held)

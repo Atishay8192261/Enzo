@@ -233,6 +233,14 @@ class ImageStore:
             model=meta.get("model"),
         )
 
+    def kept_at(self, found: str) -> datetime | None:
+        """When this image was last kept (or kept again); None: no such image here."""
+        try:
+            changed = (self.root / f"{found}.json").stat().st_mtime
+        except FileNotFoundError:
+            return None
+        return datetime.fromtimestamp(changed, UTC)
+
     def kept_since(self, found: str, when: datetime) -> bool:
         """Whether this image was kept, or kept again, at or after ``when``."""
         try:
