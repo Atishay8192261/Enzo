@@ -128,6 +128,8 @@ async def forget_files(
 
 #: A folder is never swept while this new: its chat may be on its way to the database.
 SWEEP_QUIET = timedelta(hours=1)
+#: In the long-text folder: the id of the database whose chats it holds (see ``sweep_context``).
+DATABASE_ID = ".database-id"
 
 
 async def sweep_context(store: Store, stored: Path, now: datetime) -> int:
@@ -136,7 +138,13 @@ async def sweep_context(store: Store, stored: Path, now: datetime) -> int:
     Only a folder named exactly as a chat id is a candidate, and only one unchanged for
     ``SWEEP_QUIET``. The folders are listed before the database is asked, and a chat's row is
     written before its first long text, so a chat being made, open, in the trash or temporary
-    always has its row by then and keeps its folder."""
+    always has its row by then and keeps its folder.
+
+    It runs only beside its own database: the folder keeps that database's id in a file. Enzo
+    started on another database, a new empty one, or one from before this check sweeps nothing,
+    so their missing chats never cost the first database its long texts."""
+    if not await _same_database(store, stored):
+        return 0
     cutoff = (now - SWEEP_QUIET).timestamp()
     candidates = await asyncio.to_thread(_quiet_chat_folders, stored, cutoff)
     if not candidates:
@@ -147,6 +155,47 @@ async def sweep_context(store: Store, stored: Path, now: datetime) -> int:
     if orphans:
         log.info("chats.folders_swept", extra={"folders": len(orphans), "files": left})
     return len(orphans)
+
+
+async def _same_database(store: Store, stored: Path) -> bool:
+    """Whether this folder and this database belong together, and the database has chats.
+
+    No id file yet (a new install, or the first start with this check): mark the folder with
+    the database's id, only if all its chat folders are this database's, and sweep nothing
+    this time. A file that names another id, or a database
+    that has none, is left as it is: no start sweeps until both say the same."""
+    marker = stored / DATABASE_ID
+    try:
+        marked = await asyncio.to_thread(marker.read_text, encoding="utf-8")
+    except FileNotFoundError:
+        # Mark it only when every chat folder in it belongs to this database: an unmarked folder
+        # beside another database would otherwise be marked as its own and swept at the next
+        # start. A folder that can't be matched is never swept: it only costs disk space.
+        named = await asyncio.to_thread(_quiet_chat_folders, stored, float("inf"))
+        if set(named) - await store.existing_chats(list(named)):
+            log.warning("chats.sweep_skipped", extra={"reason": "folder not from this database"})
+            return False
+        await asyncio.to_thread(_mark, stored, await store.database_id())
+        log.info("chats.sweep_marked")
+        return False
+    except OSError:
+        return False
+    mine = await store.database_id_if_made()
+    if mine is None:
+        await store.database_id()  # from now on, backups carry it
+    if mine is None or marked.strip() != str(mine):
+        log.warning("chats.sweep_skipped", extra={"reason": "another database"})
+        return False
+    return await store.has_chats()
+
+
+def _mark(stored: Path, database: uuid.UUID) -> None:
+    """Write the database's id into the folder, made now if it isn't there yet, so the folder
+    is marked by the database that first used it."""
+    stored.mkdir(parents=True, exist_ok=True)
+    marker = stored / DATABASE_ID
+    if not marker.is_symlink():
+        marker.write_text(str(database), encoding="utf-8")
 
 
 def _quiet_chat_folders(stored: Path, cutoff: float) -> dict[uuid.UUID, Path]:

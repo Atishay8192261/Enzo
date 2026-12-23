@@ -34,6 +34,7 @@ from enzo.store.schema import (
     DiscretionRuleRow,
     HelperRow,
     HookRow,
+    InstallationRow,
     JobRow,
     MediaGenerationRow,
     MessageRow,
@@ -496,6 +497,31 @@ class Store:
             mine = {i for chat, ids in named if chat in gone for i in ids}
             loose = {i for i in sorted(mine) if not await self._image_held(session, i)}
             return gone, loose
+
+    async def database_id(self) -> uuid.UUID:
+        """This database's own id, made the first time it is asked for (see InstallationRow)."""
+        async with self._sessions.begin() as session:
+            await session.execute(
+                insert(InstallationRow)
+                .values(database_id=uuid.uuid4())
+                .on_conflict_do_nothing(index_elements=[InstallationRow.one])
+            )
+            found: uuid.UUID | None = await session.scalar(select(InstallationRow.database_id))
+        if found is None:  # pragma: no cover - the row was written just above
+            msg = "the database id could not be read back"
+            raise RuntimeError(msg)
+        return found
+
+    async def database_id_if_made(self) -> uuid.UUID | None:
+        """This database's id, or None when no start has made one yet."""
+        async with self._sessions() as session:
+            found: uuid.UUID | None = await session.scalar(select(InstallationRow.database_id))
+            return found
+
+    async def has_chats(self) -> bool:
+        """Whether this database holds any chat at all (an empty one is never trusted to sweep)."""
+        async with self._sessions() as session:
+            return bool(await session.scalar(select(exists().where(Conversation.id.is_not(None)))))
 
     async def existing_chats(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """Which of these chats are still in the database, whatever their state (open, in the

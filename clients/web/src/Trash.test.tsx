@@ -55,6 +55,9 @@ describe("Deleted chats (ADR 0018)", () => {
     expect(screen.getByText("What stays?").closest("details")?.textContent).toContain(
       "helpers' work and workflow runs started from it",
     );
+    expect(screen.getByText("What stays?").closest("details")?.textContent).toContain(
+      "privacy rules you set in it for every chat",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Restore Plan my week" }));
     await screen.findByText("Brought back “Plan my week”: it's in your chats again.");
     expect(client.restoreConversation).toHaveBeenCalledWith("c1");
