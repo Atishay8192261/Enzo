@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from enzo.memory.facts import Fact, Kind
+from enzo.memory.facts import Fact, Kind, same_key
 from enzo.memory.guard import secret_reason
 from enzo.people.names import kin_groups
 
@@ -142,11 +142,6 @@ def _short(text: str) -> str:
     if len(text) <= MAX_CHARS:
         return text
     return text[: MAX_CHARS - 1].rsplit(" ", 1)[0] + "…"
-
-
-def same_key(text: str) -> str:
-    """Two lines are the same up to case, spacing and end punctuation ("$1.50" is not "$150")."""
-    return " ".join(text.casefold().split()).rstrip(".!?;:, ")
 
 
 def _mark(

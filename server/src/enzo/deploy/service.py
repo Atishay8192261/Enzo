@@ -576,7 +576,7 @@ def _vault_kind(config: Path) -> str:
     return "encrypted file" if key or Settings().vault_key else "keychain"
 
 
-NOT_HERE = "Enzo isn't set up as a service here (`enzo deploy` does it from your computer)."
+NOT_HERE = "Enzo isn't set up as a service here (`enzo service install` does it)."
 
 
 def installed(*, mgr: Manager | None = None) -> bool:

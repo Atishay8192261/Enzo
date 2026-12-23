@@ -606,5 +606,8 @@ class Router:
 def _nothing_connected(config: BrainsConfig) -> str:
     # In catalog order (the defaults' providers come first), not alphabetical (#25).
     providers = list(dict.fromkeys(c.provider_name for c in config.brains.values()))
-    logins = ", ".join(f"/login {p}" for p in providers)
-    return f"no model account is connected. Connect one: {logins}"
+    keys = ", ".join(f"/login {p}" for p in providers)
+    if "openai" not in providers:
+        return f"no model account is connected. Connect one: {keys}"
+    plan = "/login chatgpt (your ChatGPT plan)"
+    return f"no model account is connected. Connect one: {plan}, or with an API key: {keys}"

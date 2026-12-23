@@ -166,7 +166,10 @@ def workflow_routes(auth: params.Depends) -> APIRouter:
         """Start a run; it reports to ``conversation_id``, or to a new chat of its own."""
         flow = w.get(name)
         if flow is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no workflow {name}")
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                f"There is no workflow called {name}. /workflows lists them.",
+            )
         chat = body.conversation_id
         if chat is not None and await w.service.store.conversation(chat) is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no conversation {chat}")

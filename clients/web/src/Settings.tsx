@@ -1,5 +1,5 @@
 import { localZone, type SpendingClient, spendWords } from "@enzo/chat";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "./Shell.tsx";
 
 /** The rows of Settings, in groups, in the order the first page shows them. */
@@ -110,6 +110,20 @@ export function Settings({
   /** With it, the header says what Enzo spent this week and opens Spending (ADR 0110). */
   spending?: SpendingClient;
 }) {
+  // Going into a section and back keeps the keyboard's place: its button is gone from the page.
+  const shown = useRef(section);
+  useEffect(() => {
+    const left = shown.current;
+    if (left === section) return;
+    shown.current = section;
+    document
+      .querySelector<HTMLElement>(
+        section
+          ? ".settings-page .settings-head button"
+          : `.settings-page [data-section="${left}"]`,
+      )
+      ?.focus();
+  }, [section]);
   if (section) {
     return (
       <div className="settings-page" key={section}>
@@ -184,7 +198,7 @@ function SettingsHome({
   };
   const row = (name: SettingsSection, via: string | null = null) => (
     <li key={name}>
-      <button type="button" className="row" onClick={() => onSection(name)}>
+      <button type="button" className="row" data-section={name} onClick={() => onSection(name)}>
         <Icon name={ICONS[name]} />
         <span>
           {name}
