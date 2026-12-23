@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx2
 
-from enzo import __version__
+from enzo import __version__, rosetta
 from enzo.paths import private_dir
 
 REPO = "Atishay8192261/Enzo"
@@ -52,6 +52,12 @@ class Asset:
 def current_platform() -> str:
     key = (platform.system(), platform.machine())
     target = PLATFORMS.get(key)
+    if target is None and rosetta.under_rosetta():
+        msg = (
+            "This Enzo runs on the Intel build of Python, under Rosetta. Run `enzo update` to move "
+            "it to the Apple silicon build. Your chats and settings stay."
+        )
+        raise TuiError(msg)
     if target is None:
         msg = (
             f"Enzo's terminal app doesn't run on {key[0]} {key[1]} yet. It runs on macOS "
