@@ -49,7 +49,8 @@
      in the trash); `DELETE /conversations/trash` deletes every chat in it. Both answer
      `{"chats": n}`. A chat that is not in the trash is never touched.
    - What goes: the chat's messages, steps, approvals, summaries and search rows (the foreign
-     keys cascade), its long texts on disk (`context/<chat id>/`), the images only it showed,
+     keys cascade), its long texts on disk (`context/<chat id>/`), the pictures no other chat
+     shows (a picture that a scheduled task, a memory or anything else that stays names is kept),
      and the prompt of any picture Enzo made for it (the picture goes too, unless another chat
      shows it). Temporary chats now take that prompt and picture with them too.
    - What stays: what Enzo made from the chat. That is memories, people, goals, scheduled
@@ -60,17 +61,25 @@
      link to the chat.
    - Outside Enzo's reach: a backup made earlier still holds the chat, and Postgres keeps
      deleted rows on disk until it reuses the space (a `VACUUM FULL` rewrites the tables).
-   - The database work is one transaction; the files go after it commits. A file that won't go
-     is logged by count, never by name or text, and the chat's long-text folder is removed at
-     the next start: only folders named as a chat id, unchanged for an hour, whose chat is not in
-     the database (open, trashed, temporary or new). The folders are listed before the database
-     is asked, and a chat's row is written before its first long text.
-   - That sweep runs only beside its own database. The database keeps its own id (table
-     `installation`, one row, made at the first start that needs it, never by a migration so a
-     fresh database still looks unused to a restore) and the folder keeps the same id in
-     `.database-id`. The first start marks the folder, and only when every chat folder in it is
-     in this database. A missing or different id on either side, or a database with no chats,
-     sweeps nothing. A backup holds both, so a restore keeps them matched.
+   - The database work is one transaction, and it also lists what is left on disk (table
+     `pending_removals`: each deleted chat's long-text folder, and each image only deleted chats
+     held). The files go after the commit, and an entry goes once its file is gone. A file that
+     won't go keeps its entry and is logged by count, never by name or text. Temporary chats
+     use the same list when they expire.
+   - Only what is listed is retried: on every tick of the temporary-chat runner (every 30
+     seconds) and after every delete. Before each try it checks again: a folder only while its
+     chat is not in this database, a picture only while no text column in `PICTURE_TEXT` (a
+     chat, a summary, a scheduled task and its runs, a memory, a helper's request, brief or
+     report, a Home panel, a workflow, a note, an idea, a Library text, ...) names it. A test
+     fails when a text column is in neither `PICTURE_TEXT` nor `NO_PICTURE`. Nothing that isn't
+     listed is ever removed, so Enzo started on a copied, another or an empty database never
+     costs a live chat its files.
+   - An entry waits when it is not due (`not_before`): a picture kept again in the last day
+     waits until a day after it was kept, before any search for it, and a failed try waits a
+     minute, then twice as long after each failure, up to a day. So a waiting picture is not
+     searched for in all chat text on every tick.
+   - Leftovers from before this version (a temporary chat's folder that would not go) are not
+     listed, so they stay on disk.
    - Database errors are logged with `hide_parameters`, so SQLAlchemy leaves a statement's
      values (a message's words) out of the traceback. Postgres's own error message can still
      quote a value (a constraint's detail line, for one), so a rare error may carry a few

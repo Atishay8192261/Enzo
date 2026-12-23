@@ -44,18 +44,27 @@ def _created_at() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
-class InstallationRow(Base):
-    """This database's own id: one row, made at the first start that needs it (ADR 0018).
+class PendingRemovalRow(Base):
+    """A file a deleted chat left to remove (ADR 0018): written in the same transaction as the
+    delete, gone once the file is. Start-up retries only what is listed here, so no start ever
+    guesses which folder is whose.
 
-    The long-text folder keeps the same id in a file, so Enzo knows the two belong together
-    before it removes a folder whose chat is not in this database. Never made by a migration:
-    a fresh database must still look unused to a restore."""
+    ``kind`` folder: the chat's long-text folder (``target`` is the chat's id). image: an image
+    only deleted chats held (``target`` is its id)."""
 
-    __tablename__ = "installation"
-    __table_args__ = (CheckConstraint("one", name="one_row"),)
+    __tablename__ = "pending_removals"
+    __table_args__ = (
+        CheckConstraint("kind IN ('folder', 'image')", name="kind"),
+        UniqueConstraint("kind", "target"),
+    )
 
-    one: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text("true"))
-    database_id: Mapped[uuid.UUID] = mapped_column()
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(Text)
+    #: Tries that failed so far (a full or read-only disk); the entry stays until one works.
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    #: Not tried again before this: after a failed try, or while a picture is still fresh.
+    not_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = _created_at()
 
 

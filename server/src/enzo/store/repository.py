@@ -8,7 +8,19 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import ColumnElement, Text, cast, delete, exists, func, literal, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    Text,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -34,11 +46,11 @@ from enzo.store.schema import (
     DiscretionRuleRow,
     HelperRow,
     HookRow,
-    InstallationRow,
     JobRow,
     MediaGenerationRow,
     MessageRow,
     PanelRow,
+    PendingRemovalRow,
     ReplyRecallRow,
     ToolCallRow,
 )
@@ -132,6 +144,160 @@ def title_from(text: str) -> str | None:
         if words:
             return words if len(words) <= TITLE_CHARS else f"{words[: TITLE_CHARS - 1]}…"
     return None
+
+
+#: Every text column that can name a picture by its id, checked before a deleted chat's picture
+#: goes (security review, 2026-12-23: one named only in a scheduled task was removed). Each text
+#: column is here or in ``NO_PICTURE``: a test fails when a new one is in neither.
+PICTURE_TEXT: frozenset[str] = frozenset(
+    {
+        "approvals.arguments",
+        "approvals.detail",
+        "approvals.summary",
+        "brain_calls.error",
+        "chunks.text",
+        "compactions.summary",
+        "conversations.title",
+        "discretion_rules.quote",
+        "discretion_rules.text",
+        "discretion_rules.words",
+        "goal_events.basis",
+        "goal_events.change",
+        "goal_events.evidence",
+        "goal_steps.text",
+        "goals.title",
+        "helper_notices.text",
+        "helpers.ask",
+        "helpers.brief",
+        "helpers.report",
+        "helpers.request",
+        "helpers.title",
+        "hook_events.after",
+        "hook_events.before",
+        "hook_events.text",
+        "hooks.dry_shown",
+        "hooks.dry_value",
+        "hooks.instruction",
+        "hooks.last_error",
+        "hooks.shown",
+        "hooks.value",
+        "ideas.text",
+        "ideas.why",
+        "job_runs.text",
+        "jobs.stop_when",
+        "jobs.text",
+        "library_items.text",
+        "library_items.title",
+        "media_generations.error",
+        "media_generations.image_id",
+        "media_generations.prompt",
+        "media_generations.revised_prompt",
+        "memories.about",
+        "memories.text",
+        "messages.body",
+        "note_files.text",
+        "panels.blocks",
+        "panels.prompt",
+        "panels.reason",
+        "panels.title",
+        "people.name",
+        "person_aliases.alias",
+        "person_facts.text",
+        "tool_calls.arguments_json",
+        "tool_calls.label",
+        "tool_calls.result",
+        "tracked_events.basis",
+        "tracked_events.change",
+        "tracked_events.detail",
+        "tracked_events.evidence",
+        "tracked_items.remains",
+        "tracked_items.title",
+        "voice_notes.error",
+        "workflow_notices.result",
+        "workflow_notices.text",
+        "workflow_runs.definition",
+        "workflow_runs.error",
+        "workflow_runs.inputs",
+        "workflow_runs.result",
+        "workflow_runs.title",
+        "workflow_steps.ask",
+        "workflow_steps.input",
+        "workflow_steps.item",
+        "workflow_steps.output",
+        "workflow_steps.title",
+    }
+)
+#: Text columns that never hold a picture's id: ids, kinds, states, names of models and tools,
+#: digests, file paths, time zones. ``pending_removals.target`` is the list itself.
+NO_PICTURE: frozenset[str] = frozenset(
+    {
+        *(f"approvals.{c}" for c in ("id", "tool", "call_id", "privacy", "session", "scope")),
+        "approvals.granted_by",
+        *(
+            f"brain_calls.{c}"
+            for c in ("brain", "provider", "model", "task", "outcome", "fallback_from")
+        ),
+        "brain_calls.billing",
+        "brain_calls.turn_id",
+        *(f"chunks.{c}" for c in ("source", "key", "stored_id", "digest", "model")),
+        "compactions.brain",
+        "compactions.turn_id",
+        *(f"conversations.{c}" for c in ("kind", "brain", "affinity")),
+        "discretion_rules.kinds",
+        "discretion_rules.turn_id",
+        "goal_events.source",
+        "goal_events.turn_id",
+        *(f"goals.{c}" for c in ("status", "path", "turn_id")),
+        "helper_notices.kind",
+        *(f"helpers.{c}" for c in ("status", "stopped_by", "turn_id", "tools")),
+        *(f"hook_events.{c}" for c in ("kind", "state", "outcome")),
+        *(f"hooks.{c}" for c in ("what", "source", "target", "scope", "rule", "match", "status")),
+        *(f"hooks.{c}" for c in ("stop_reason", "timezone", "turn_id")),
+        *(f"ideas.{c}" for c in ("source", "ask", "status")),
+        "job_runs.outcome",
+        *(f"jobs.{c}" for c in ("kind", "turn_id", "timezone", "repeat", "status")),
+        *(f"library_items.{c}" for c in ("path", "kind", "origin", "file_digest", "file_stamp")),
+        "mail_pickups.thread_id",
+        *(
+            f"media_generations.{c}"
+            for c in ("turn_id", "kind", "maker", "provider", "model", "outcome", "path")
+        ),
+        *(f"memories.{c}" for c in ("kind", "said_by", "status", "turn_id", "imported_from")),
+        "messages.role",
+        "messages.origin",
+        *(f"note_files.{c}" for c in ("path", "file_stamp", "file_digest")),
+        "note_folders.path",
+        *(f"panels.{c}" for c in ("icon", "every", "state", "preview_token")),
+        "pending_removals.kind",
+        "pending_removals.target",
+        "people.turn_id",
+        "person_aliases.turn_id",
+        *(f"person_facts.{c}" for c in ("kind", "said_by", "imported_from", "status", "turn_id")),
+        "projects.path",
+        "projects.name",
+        *(f"tool_calls.{c}" for c in ("call_id", "tool", "status", "turn_id")),
+        "tracked_events.source",
+        "tracked_events.turn_id",
+        *(f"tracked_items.{c}" for c in ("kind", "status", "path", "turn_id")),
+        *(f"voice_notes.{c}" for c in ("provider", "model", "outcome")),
+        "workflow_notices.kind",
+        *(
+            f"workflow_runs.{c}"
+            for c in ("workflow", "fingerprint", "started_by", "status", "stopped_by", "turn_id")
+        ),
+        *(f"workflow_steps.{c}" for c in ("step", "status", "tools", "brains", "models")),
+    }
+)
+
+
+def _picture_text() -> list[ColumnElement[str]]:
+    """``PICTURE_TEXT`` as columns, as text: JSON columns are matched in their text form."""
+    out: list[ColumnElement[str]] = []
+    for name in sorted(PICTURE_TEXT):
+        table, column = name.split(".")
+        col = Base.metadata.tables[table].c[column]
+        out.append(col if isinstance(col.type, Text | String) else cast(col, Text))
+    return out
 
 
 class Store:
@@ -496,55 +662,84 @@ class Store:
             )
             mine = {i for chat, ids in named if chat in gone for i in ids}
             loose = {i for i in sorted(mine) if not await self._image_held(session, i)}
+            # What is left on disk is listed in this same transaction: a crash before the files
+            # go leaves the list, never a file nobody knows about.
+            left = [{"kind": "folder", "target": str(chat)} for chat in gone]
+            left += [{"kind": "image", "target": i} for i in sorted(loose)]
+            if left:
+                await session.execute(
+                    insert(PendingRemovalRow)
+                    .values(left)
+                    .on_conflict_do_nothing(
+                        index_elements=[PendingRemovalRow.kind, PendingRemovalRow.target]
+                    )
+                )
             return gone, loose
 
-    async def database_id(self) -> uuid.UUID:
-        """This database's own id, made the first time it is asked for (see InstallationRow)."""
+    async def pending_removals(
+        self, now: datetime, limit: int = 1000
+    ) -> list[tuple[int, str, str, int]]:
+        """Files deleted chats left to remove that are due by ``now``, oldest first: (entry,
+        kind, target, attempts). An entry waits after a failed try, and a picture kept again
+        recently waits until it is no longer fresh, so a tick checks nothing it need not."""
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(
+                    PendingRemovalRow.id,
+                    PendingRemovalRow.kind,
+                    PendingRemovalRow.target,
+                    PendingRemovalRow.attempts,
+                )
+                .where(PendingRemovalRow.not_before <= now)
+                .order_by(PendingRemovalRow.id)
+                .limit(limit)
+            )
+            return [(n, kind, target, tries) for n, kind, target, tries in rows]
+
+    async def removal_still_needed(self, kind: str, target: str) -> bool:
+        """Checked again just before each try: a folder only while its chat is not in this
+        database, an image only while nothing here holds it (a chat, a summary, a picture's
+        record, a scheduled task, a memory, a helper, a Home panel, a workflow, a note: every
+        column in ``PICTURE_TEXT``)."""
+        async with self._sessions() as session:
+            if kind == "folder":
+                try:
+                    chat = uuid.UUID(target)
+                except ValueError:
+                    return False
+                found = await session.scalar(select(exists().where(Conversation.id == chat)))
+                return not found
+            return not await self._image_held(session, target)
+
+    async def removal_done(self, entry: int) -> None:
+        async with self._sessions.begin() as session:
+            await session.execute(delete(PendingRemovalRow).where(PendingRemovalRow.id == entry))
+
+    async def removal_failed(self, entry: int, retry_at: datetime) -> None:
         async with self._sessions.begin() as session:
             await session.execute(
-                insert(InstallationRow)
-                .values(database_id=uuid.uuid4())
-                .on_conflict_do_nothing(index_elements=[InstallationRow.one])
+                update(PendingRemovalRow)
+                .where(PendingRemovalRow.id == entry)
+                .values(attempts=PendingRemovalRow.attempts + 1, not_before=retry_at)
             )
-            found: uuid.UUID | None = await session.scalar(select(InstallationRow.database_id))
-        if found is None:  # pragma: no cover - the row was written just above
-            msg = "the database id could not be read back"
-            raise RuntimeError(msg)
-        return found
 
-    async def database_id_if_made(self) -> uuid.UUID | None:
-        """This database's id, or None when no start has made one yet."""
-        async with self._sessions() as session:
-            found: uuid.UUID | None = await session.scalar(select(InstallationRow.database_id))
-            return found
-
-    async def has_chats(self) -> bool:
-        """Whether this database holds any chat at all (an empty one is never trusted to sweep)."""
-        async with self._sessions() as session:
-            return bool(await session.scalar(select(exists().where(Conversation.id.is_not(None)))))
-
-    async def existing_chats(self, ids: list[uuid.UUID]) -> set[uuid.UUID]:
-        """Which of these chats are still in the database, whatever their state (open, in the
-        trash, temporary)."""
-        if not ids:
-            return set()
-        async with self._sessions() as session:
-            found = await session.scalars(select(Conversation.id).where(Conversation.id.in_(ids)))
-            return set(found)
+    async def removal_wait(self, entry: int, until: datetime) -> None:
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(PendingRemovalRow)
+                .where(PendingRemovalRow.id == entry)
+                .values(not_before=until)
+            )
 
     @staticmethod
     async def _image_held(session: AsyncSession, found: str) -> bool:
-        """Whether a chat that stays still names this image: in its transcript, its summary, or
-        a picture Enzo made for it (ADR 0065). Matching the id as text keeps too much, never too
-        little."""
-        text = (cast(MessageRow.body, Text), cast(CompactionRow.summary, Text))
+        """Whether anything that stays still names this image: any text column in
+        ``PICTURE_TEXT`` (a chat, a summary, a scheduled task, a memory, a helper's request, a
+        Home panel, a workflow, a note, ...). Matching the id as text keeps too much, never too
+        little (ADR 0065)."""
         held = await session.scalar(
             select(
-                or_(
-                    exists().where(text[0].contains(found, autoescape=True)),
-                    exists().where(text[1].contains(found, autoescape=True)),
-                    exists().where(MediaGenerationRow.image_id == found),
-                )
+                or_(*(exists().where(t.contains(found, autoescape=True)) for t in _picture_text()))
             )
         )
         return bool(held)
