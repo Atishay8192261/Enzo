@@ -65,6 +65,7 @@ from enzo.ideas import Ideas
 from enzo.images.store import ImageStore
 from enzo.library.store import Library
 from enzo.memory import Fact, FileEdits, Memory
+from enzo.memory.always import always_note, in_note
 from enzo.people import FileEdits as PeopleEdits
 from enzo.people import People, Person, Tracked, tracked_note
 from enzo.people.recall import SHARE, people_edits_note, people_note
@@ -284,6 +285,13 @@ class ConversationService:
         #: their turn lasts (an approval wait included), so a resume answers with them.
         self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
 
+    async def _always_now(self) -> str | None:
+        """The facts that hold in every chat (ADR 0121): in the instructions part of every
+        request, so they are there whatever the message is about, in a helper's and a scheduled
+        run too, once however long the chat is, and gone the moment one is forgotten."""
+        facts = await self.memory.always() if self.memory else []
+        return always_note(facts, await self.people.safety() if self.people else ())
+
     def _developer_now(self) -> str | None:
         """Facts about this install, Enzo's persona (ADR 0081), then the user's standing
         instructions (ADR 0061), as they read now: the same bytes on every call until the user
@@ -333,7 +341,8 @@ class ConversationService:
         summaries = await self.store.compactions(conversation_id)
         prompt = compose_prompt(
             system=self._system,
-            developer=self._developer_now(),  # what the next message sends (``_send``)
+            # What the next message sends (``_send``).
+            developer=_joined(self._developer_now(), await self._always_now()),
             memory=(),
             history=repair(await self.store.history(conversation_id)),
             user_message=None,
@@ -446,14 +455,18 @@ class ConversationService:
         plan = await self._plan(conversation_id, message=True)
         people_edits, named = await self._people(text, origin, plan)
         people_block = people_note(named, int(budget * SHARE)) if named else None
+        # What comes with every message is in the instructions already: not said twice.
+        always = await self._always_now()
         memory, past = fit_recall(
-            [_snippet(f, holds.get(f.id)) for f in recalled],
+            [_snippet(f, holds.get(f.id)) for f in recalled if not in_note(f, always)],
             past,
             budget - (text_tokens(people_block) if people_block else 0),
         )
-        notes = [edits_note(edits)] if edits else []
-        notes += [people_edits_note(people_edits)] if people_edits else []
-        notes += [people_block] if people_block else []
+        notes = [
+            *([edits_note(edits)] if edits else []),
+            *([people_edits_note(people_edits)] if people_edits else []),
+            *([people_block] if people_block else []),
+        ]
         if self.goals:  # active goals come with every message (spec §3 step 2, §6.4)
             notes += [n for n in (await self.goals.check_file(),) if n]
             block = goals_note(await self.goals.open(), user_today())
@@ -474,7 +487,7 @@ class ConversationService:
         self._developer_at[conversation_id] = developer = self._developer_now()
         prompt = compose_prompt(
             system=self._system,
-            developer=developer,
+            developer=_joined(developer, always),
             memory=memory,
             history=repair(history),
             user_message=user,
@@ -493,7 +506,7 @@ class ConversationService:
             plan=plan,
             marked=marked,
             background=background,
-            recalled=(len(prompt) - 1, _recalled(memory, past)),
+            recalled=(len(prompt) - 1, _recalled(memory, past, recalled, always)),
         )
 
     async def _read_message(
@@ -599,7 +612,8 @@ class ConversationService:
             developer = at[conversation_id] if conversation_id in at else self._developer_now()
             prompt = compose_prompt(
                 system=self._system,
-                developer=developer,
+                # Never from before: a fact forgotten while the turn waited is gone.
+                developer=_joined(developer, await self._always_now()),
                 memory=[],
                 history=history,
                 user_message=None,
@@ -1035,10 +1049,21 @@ def edits_note(edits: FileEdits) -> str:
     return note
 
 
-def _recalled(memory: Sequence[MemorySnippet], past: Sequence[PastExcerpt]) -> Recalled:
-    """The memories and chats left in the prompt, by id (ADR 0084)."""
+def _joined(*parts: str | None) -> str | None:
+    return "\n\n".join(p for p in parts if p) or None
+
+
+def _recalled(
+    memory: Sequence[MemorySnippet],
+    past: Sequence[PastExcerpt],
+    about: Sequence[Fact] = (),
+    always: str | None = None,
+) -> Recalled:
+    """The memories and chats left in the prompt, by id (ADR 0084): also those the message was
+    ``about`` that come with every message anyway."""
+    standing = [f.id for f in about if in_note(f, always)]
     return Recalled(
-        tuple(m.id for m in memory if m.id is not None),
+        (*standing, *(m.id for m in memory if m.id is not None)),
         tuple(dict.fromkeys(e.conversation_id for e in past if e.conversation_id)),
     )
 

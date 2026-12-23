@@ -713,9 +713,9 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n>]",
+    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n> | always <n> [off]]",
     summary:
-      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up)",
+      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up; always: keep one in mind in every chat)",
     args: 1,
     optional: true,
     rest: true,
@@ -743,6 +743,18 @@ export const COMMANDS: Record<string, Command> = {
         return verb === "quiet"
           ? `Memory #${number} is quiet: Enzo keeps it but will not bring it up. /memory unquiet ${number} undoes it.`
           : `Memory #${number} is not quiet: Enzo may bring it up again.`;
+      }
+      const always = /^always(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(arg);
+      if (always) {
+        const [, number, off] = always;
+        if (!number || !/^\d+$/.test(number) || Number(number) < 1 || (off && off !== "off")) {
+          return error("Usage: /memory always <number>, or /memory always <number> off");
+        }
+        // The user's own choice (ADR 0121): Enzo can add one itself, never take one off.
+        await ctx.client.setMemoryAlways(Number(number), !off);
+        return off
+          ? `Memory #${number} now comes along only when you talk about it. /memory always ${number} undoes it.`
+          : `Enzo keeps memory #${number} in mind in every chat. /memory always ${number} off undoes it.`;
       }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
       if (!found) return error(`Usage: ${COMMANDS["/memory"]?.usage}`);
@@ -1680,6 +1692,10 @@ export const MEMORY_KINDS: [Remembered["kind"], string][] = [
 /** A memory as one line: "Priya: Sister, lives in Austin." */
 export const memoryLine = (m: Remembered) => (m.about ? `${m.about}: ${m.text}` : m.text);
 
+/** Where it came from, and how Enzo uses it: "  you said, 20 Nov 2026 · always in mind · #3". */
+const memoryFrom = (m: Remembered) =>
+  `  ${m.source}${m.quiet ? " · quiet" : ""}${m.always ? " · always in mind" : ""} · #${m.id}`;
+
 /** What /memory shows: each memory under its kind, with where it came from (spec §15.2). */
 export function memoryReply({ memories, file, search }: MemoryList): Reply {
   // The path on a line of its own: a terminal wraps it at a "/" otherwise (#56).
@@ -1699,13 +1715,18 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     if (lines.length > 0) lines.push("");
     lines.push(heading);
     for (const m of group) {
-      lines.push(`• ${memoryLine(m)}`, `  ${m.source}${m.quiet ? " · quiet" : ""} · #${m.id}`);
+      lines.push(`• ${memoryLine(m)}`, memoryFrom(m));
     }
   }
   lines.push(
     "",
     "To change one, just tell Enzo. /forget removes one.",
     "/memory quiet <number> keeps one but never brings it up; /memory unquiet <number> undoes it.",
+    ...(memories.some((m) => m.always)
+      ? [
+          "Always in mind: sent with every message, like an allergy. /memory always <number> off stops it.",
+        ]
+      : []),
     ...copy,
     ...meaning,
   );
