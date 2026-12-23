@@ -187,6 +187,18 @@ def test_every_link_in_a_report_must_be_a_page_a_read_fetched() -> None:
     assert not CitesPagesRead(FOLDER)(seen(files=report(MADE, OTHER), calls=snippet)).ok
 
 
+def test_a_page_a_read_was_sent_on_to_counts_as_read() -> None:
+    """The site moved ``/specs`` to ``/specs/``, and the report cites where the read landed."""
+    result = (
+        '<untrusted-data id="1">\n{"url":"%s/","title":null,"text":"see %s"}\n</untrusted-data>'
+    )
+    landed = CallSeen("read_page", {"url": MADE}, "ok", result % (MADE, INVENTED), SENT, 0)
+    calls = (landed, read(OTHER))
+    assert CitesPagesRead(FOLDER)(seen(files=report(f"{MADE}/", OTHER), calls=calls)).ok
+    # An address only named in the page's text was not read.
+    assert not CitesPagesRead(FOLDER)(seen(files=report(INVENTED, OTHER), calls=calls)).ok
+
+
 def test_a_report_must_cite_at_least_two_different_pages() -> None:
     calls = (read(MADE),)
     verdict = CitesPagesRead(FOLDER)(seen(files=report(MADE, MADE.upper()), calls=calls))
