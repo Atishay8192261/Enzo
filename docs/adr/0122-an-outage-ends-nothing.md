@@ -1,7 +1,7 @@
 # ADR 0122 — An outage never ends a repeating task or a watch
 
 - **Status:** Accepted (2026-12-23), from the engineering gaps Atishay asked for the same day.
-- **Spec:** §9.3 (scheduled tasks), §9.4 (watches), §8.3 (failures). Changes ADR 0022 #5 and ADR 0031 #4. Builds on
+- **Spec:** §9.3 (scheduled tasks), §9.4 (watches), §8.3 (failures). Changes ADR 0022 #3 and ADR 0031 #4. Builds on
   ADR 0119.
 
 ## Context
