@@ -471,6 +471,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     if url is None:
         first = not bundled_db.set_up(data_dir())
         url = bundled_db.start(data_dir())
+        bundled_db.keep_running(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
     upgrade(url)  # every start: `enzo update` needs no separate migration step
     settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
