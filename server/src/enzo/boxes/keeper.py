@@ -6,8 +6,11 @@ only: it runs without Enzo's packages, so it starts in milliseconds and stays sm
 Its input is the lifeline. One JSON line says what to run; then the pipe stays open for as long as
 Enzo wants the command. When it closes, because the command ran too long, the user stopped the
 turn, or Enzo itself died (``kill -9``, out of memory: no code of Enzo's runs any more), the keeper
-stops everything the command started. It ends with the command's exit code, 128 + the signal's
-number when a signal ended it, as a shell says it.
+stops everything the command started. A command can still kill its keeper (it runs as the same
+user), so the keeper first tells Enzo the command's process, and Enzo then stops what is left.
+
+It ends with the command's exit code, 128 + the signal's number when a signal ended it, as a shell
+says it.
 """
 
 import contextlib
@@ -41,6 +44,7 @@ def _start(job: dict[str, Any]) -> int:
     try:
         os.setsid()
         os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+        os.set_inheritable(job["tell"], False)
         signal.set_wakeup_fd(-1)
         for number in (signal.SIGPIPE, signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(number, signal.SIG_DFL)
@@ -107,7 +111,11 @@ def main() -> int:
     os.set_blocking(wake, False)
     signal.signal(signal.SIGCHLD, lambda *_: None)
     signal.set_wakeup_fd(wake, warn_on_full_buffer=False)
-    first = _start(json.loads(line))
+    job = json.loads(line)
+    first = _start(job)
+    with contextlib.suppress(OSError):  # Enzo died just now: the lifeline says so below
+        os.write(job["tell"], f"{first}\n".encode())
+    os.close(job["tell"])
     code: int | None = None
     while code is None:
         ready, _, _ = select.select([0, ended], [], [])

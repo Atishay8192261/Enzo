@@ -21,7 +21,9 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
+import signal
 import sys
 import time
 from collections.abc import Sequence
@@ -53,6 +55,8 @@ PASSED_ENV = (
 )
 #: The most output kept (stdout and stderr together, as the user would see them in a terminal).
 MAX_OUTPUT_CHARS = 200_000
+#: In the environment of everything a command starts: finds it on Linux if its keeper was killed.
+RUN_MARK = "ENZO_RUN"
 MAX_COMMAND_CHARS = 4_000
 DEFAULT_COMMAND_TIMEOUT_S = 60
 MAX_COMMAND_TIMEOUT_S = 600
@@ -354,6 +358,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
+    told, tell = os.pipe()
     transport, protocol = await loop.subprocess_exec(
         lambda: _ProcessProtocol(exited, limit=65536, loop=loop),
         sys.executable,
@@ -365,11 +370,15 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         stderr=asyncio.subprocess.STDOUT,
         env={},
         start_new_session=True,
+        pass_fds=(tell,),
     )
+    os.close(tell)
     proc = asyncio.subprocess.Process(transport, protocol, loop)
     assert proc.stdin is not None and proc.stdout is not None  # noqa: S101, PT018 - both piped
     output, lifeline = proc.stdout, proc.stdin
-    job = {"command": command, "folder": str(folder), "env": _env()}
+    mark = secrets.token_hex(8)
+    env = _env() | {RUN_MARK: mark}
+    job = {"command": command, "folder": str(folder), "env": env, "tell": tell}
     lifeline.write(json.dumps(job).encode() + b"\n")
     chunks = bytearray()
     timed_out = False
@@ -390,7 +399,10 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         timed_out = True
     finally:  # also when the turn was stopped: nothing it started keeps running
         lifeline.close()
-        await asyncio.shield(_ended(proc, exited, reader))
+        await asyncio.shield(_ended(proc, exited, reader, told, mark))
+    code = proc.returncode
+    if code is not None and code < 0:  # the keeper was killed: said as a shell says it
+        code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
     truncated = len(text) > MAX_OUTPUT_CHARS
     if truncated:
@@ -398,7 +410,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     return CommandResult(
         command=command,
         ran_in=shown(folder),
-        exit_code=None if timed_out else proc.returncode,
+        exit_code=None if timed_out else code,
         output=text,
         truncated=truncated,
         timed_out=timed_out,
@@ -407,18 +419,46 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
 
 
 async def _ended(
-    proc: asyncio.subprocess.Process, exited: asyncio.Event, reader: asyncio.Task[None]
+    proc: asyncio.subprocess.Process,
+    exited: asyncio.Event,
+    reader: asyncio.Task[None],
+    told: int,
+    mark: str,
 ) -> None:
-    """Waits for the keeper to stop everything (one that cannot is ended itself), then for the
-    rest of the output."""
+    """Waits for the keeper to stop everything, then for the rest of the output. A keeper that was
+    killed (a command can do that), or that cannot finish, leaves the stopping to Enzo."""
     try:
         async with asyncio.timeout(_KEEPER_STOP_S):
             await exited.wait()
     except TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
+        await exited.wait()
+    with os.fdopen(told, "rb") as pipe:
+        first = pipe.read()  # both ends are closed by now: it never waits
+    if proc.returncode is None or proc.returncode < 0:
+        if first:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(int(first), signal.SIGKILL)
+        for pid in await asyncio.to_thread(strays, mark):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
     if not (await asyncio.wait({reader}, timeout=1))[0]:
         reader.cancel()
+
+
+def strays(mark: str) -> list[int]:
+    """Processes that still carry a command's mark in their environment (Linux only)."""
+    found: list[int] = []
+    if not keeper.LINUX:
+        return found
+    wanted = f"{RUN_MARK}={mark}".encode()
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with contextlib.suppress(OSError):  # gone already, or another user's
+                if wanted in (entry / "environ").read_bytes().split(b"\0"):
+                    found.append(int(entry.name))
+    return found
 
 
 def _env() -> dict[str, str]:
