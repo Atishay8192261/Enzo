@@ -151,28 +151,30 @@ jobs:
       - name: The connection is lost halfway through a deploy, then it is run again
         run: |
           set -x
-          cut_at() {  # $1: the line after which the network to the server goes away
+          drop() { sudo iptables "$1" INPUT -i lo -p tcp --dport 2222 -j DROP; sudo iptables "$1" INPUT -i lo -p tcp --sport 2222 -j DROP; }
+          cut_at() {  # $1: the line after which the link to the server breaks; $2: kill (ssh dies) or drop (packets vanish)
             enzo deploy remove --yes || true
             ssh target 'rm -rf ~/.local/share/uv ~/.local/bin/enzo ~/.cache/enzo ~/.cache/uv'
             rm -f half.log
             enzo deploy target --package "$WHEEL" --yes > half.log 2>&1 &
             pid=$!
             for i in $(seq 1 400); do grep -q "$1" half.log && break; sleep 0.05; done
-            docker network disconnect bridge target
-            echo "CUT after '$1' at $(date +%T.%N | cut -c1-12)"
+            if [ "$2" = kill ]; then pkill -f "ssh.*target" || true; else drop -I; fi
+            echo "CUT ($2) after '$1' at $(date +%T.%N | cut -c1-12)"
             for i in $(seq 1 90); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
             if kill -0 "$pid" 2>/dev/null; then echo "deploy still waiting after 90 s: stopping it"; kill "$pid"; fi
             rc=0; wait "$pid" || rc=$?; echo "the cut deploy exited $rc"
             echo "--- it printed:"; cat half.log
-            docker network connect bridge target
+            [ "$2" = drop ] && drop -D
             for i in $(seq 1 60); do ssh -o BatchMode=yes target true && break; sleep 1; done
             echo "--- run again:"
             time enzo deploy target --package "$WHEEL" --yes
             enzo deploy status
             enzo ask --no-stdin --json "Reply with exactly: after a cut" | head -c 120; echo
           }
-          cut_at "Installing Enzo"
-          cut_at "Setting it up to stay on"
+          cut_at "Installing Enzo" kill
+          cut_at "Setting it up to stay on" kill
+          cut_at "Installing Enzo" drop
       - name: Remove leaves nothing running or installed there
         run: |
           set -x
