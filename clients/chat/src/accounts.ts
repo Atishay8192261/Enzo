@@ -18,6 +18,7 @@ export type AccountsClient = Pick<
   | "startGoogleSignIn"
   | "googleSignIn"
   | "setGoogleClient"
+  | "forgetGoogleClient"
   | "startGitHubSignIn"
   | "gitHubSignIn"
   | "cancelGitHubSignIn"
@@ -31,6 +32,36 @@ export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
 
 /** Where users see, and remove, what Enzo may do with their Google account. */
 export const GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/connections";
+
+/**
+ * Said while signing in with the Google app Enzo ships (ADR 0112): Google has not reviewed it yet,
+ * so it warns first, and it stops new sign-ins once the app has had its 100 users.
+ */
+export const GOOGLE_UNREVIEWED =
+  "Google hasn't reviewed Enzo yet, so it may show a warning: choose Advanced, then Go to Enzo. If Google blocks the sign-in, use your own Google setup.";
+
+/** The steps for a user's own Google client. */
+export const GOOGLE_SETUP_DOC =
+  "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md";
+
+/** Whether signing in to Google uses the app Enzo ships. Not known (an error): no. */
+export async function usesEnzosGoogle(
+  client: Pick<AccountsClient, "connections">,
+): Promise<boolean> {
+  try {
+    const rows = await client.connections();
+    return rows.find((c) => c.provider === "google")?.sign_in_app === "enzo";
+  } catch {
+    return false;
+  }
+}
+
+/** The words while a terminal waits for Google: the link has a line of its own, never wrapped. */
+export function googleWaiting(url: string, enzos: boolean): string {
+  const finish = "Finish signing in with Google in your browser.";
+  const own = `${GOOGLE_UNREVIEWED.replace(/\.$/, "")}: /login google own`;
+  return `${enzos ? `${finish} ${own}` : finish}\nIf no page opened, go to:\n${url}`;
+}
 
 /** Where users see, and remove, what Enzo may do with their GitHub account. */
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";

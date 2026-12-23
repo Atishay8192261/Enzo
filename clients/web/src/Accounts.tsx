@@ -3,6 +3,7 @@ import {
   CHATGPT_USAGE_URL,
   GITHUB_APPLICATIONS_URL,
   GOOGLE_PERMISSIONS_URL,
+  GOOGLE_UNREVIEWED,
   methodName,
   reasonOf,
   signInWithChatGPT,
@@ -119,19 +120,35 @@ export function Accounts({
     });
   };
 
-  const continueWithGoogle = (clientFile?: string) => {
+  /** Google's own sign-in page in a new tab. With no sign-in app yet, the setup steps show instead. */
+  const continueWithGoogle = (row: ProviderConnection, clientFile?: string) => {
+    const ready = clientFile !== undefined || row.sign_in_app != null;
+    const tab = ready ? blankTab() : null;
+    let sent = false;
     setNotice(null);
     void run("google", async () => {
-      if (clientFile) await client.setGoogleClient(clientFile);
+      try {
+        if (clientFile) await client.setGoogleClient(clientFile);
+      } catch (e: unknown) {
+        tab?.close();
+        throw e;
+      }
       const result = await signInWithGoogle(client, {
-        // A new tab may still be embedded. Let the user choose a regular browser instead.
-        open: () => {},
+        open: (url) => {
+          sendTo(tab, url);
+          sent = true;
+        },
         waiting: (url) =>
           setNotice({
-            text: "Copy the link and paste it into a regular browser on the computer running Enzo. Finish Google sign-in there, then return here.",
+            text: [
+              "Finish signing in with Google in the new tab.",
+              ...(row.sign_in_app === "enzo" && !clientFile ? [GOOGLE_UNREVIEWED] : []),
+              "No tab, or it opened inside another app? Paste this link into a regular browser on the computer running Enzo:",
+            ].join(" "),
             googleSignInUrl: url,
           }),
       });
+      if (!sent) tab?.close(); // it never got a page to show
       if (result.needsClient) {
         setNeedsGoogleClient(true);
         return withLink(result.text, "Full setup guide");
@@ -204,6 +221,14 @@ export function Accounts({
       }
     });
   };
+
+  /** Back to Enzo's Google sign-in: the user's own client is forgotten, and a sign-in made with it. */
+  const forgetGoogleSetup = () =>
+    void run("google", async () => {
+      await client.forgetGoogleClient();
+      setNeedsGoogleClient(false);
+      return { text: "Your Google setup was removed from this computer." };
+    });
 
   const run = async (provider: string, action: () => Promise<Notice>) => {
     setBusy(provider);
@@ -331,22 +356,14 @@ export function Accounts({
                   )}
                 </span>
               ) : c.methods.includes("google") ? (
-                <>
-                  <button
-                    type="button"
-                    className="google"
-                    disabled={busy !== null}
-                    onClick={() => continueWithGoogle()}
-                  >
-                    Continue with Google
-                  </button>
-                  {needsGoogleClient && (
-                    <GoogleSetup
-                      disabled={busy !== null}
-                      onSubmit={async (found) => continueWithGoogle(found)}
-                    />
-                  )}
-                </>
+                <button
+                  type="button"
+                  className="google"
+                  disabled={busy !== null}
+                  onClick={() => continueWithGoogle(c)}
+                >
+                  Continue with Google
+                </button>
               ) : (
                 <>
                   {c.methods.includes("chatgpt") && (
@@ -378,6 +395,32 @@ export function Accounts({
                     }
                   />
                 </>
+              )}
+              {c.sign_in_app === "enzo" && !needsGoogleClient && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy !== null}
+                  onClick={() => setNeedsGoogleClient(true)}
+                >
+                  Use your own Google setup
+                </button>
+              )}
+              {c.sign_in_app === "yours" && !c.connected && (
+                <button
+                  type="button"
+                  className="link"
+                  disabled={busy !== null}
+                  onClick={forgetGoogleSetup}
+                >
+                  Remove your own Google setup
+                </button>
+              )}
+              {c.methods.includes("google") && needsGoogleClient && (
+                <GoogleSetup
+                  disabled={busy !== null}
+                  onSubmit={async (found) => continueWithGoogle(c, found)}
+                />
               )}
               {inCard && noticeFor === c.provider && noticeLine}
             </li>

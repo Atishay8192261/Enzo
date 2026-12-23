@@ -1,6 +1,6 @@
 # Enzo privacy policy
 
-Last updated: 18 December 2026.
+Last updated: 23 December 2026.
 
 Enzo is a personal AI agent that runs on your own computer (or on a machine you own and deploy it to). This policy
 says what Enzo does with your information, including the data it reads from your Google Account when you connect
@@ -56,6 +56,10 @@ the Limited Use requirements. In particular:
 - It is not sold, not used for advertising, and not used to build user profiles for anyone else.
 - It is not used to train or improve AI or machine-learning models, Enzo's or anyone else's.
 - No person reads it. Enzo's developers never receive it.
+
+Signing in uses a Google app registered by Enzo's developer, or one of your own if you set it up. Either way Google sends
+the sign-in to your computer, and Enzo keeps it there. The developer gets no sign-in and none of your data. Google shows
+the developer totals for the shared app, such as how many requests it made and how many people have signed in.
 
 ## Weather on Home
 

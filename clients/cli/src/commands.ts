@@ -183,6 +183,8 @@ export interface CommandContext {
   /** Sign in with Google (Gmail, Calendar) in the browser; asks for the user's own OAuth client
    * file first when none is set up. Shows progress itself; resolves with the outcome. */
   signInWithGoogle(access: GoogleAccess): Promise<Reply>;
+  /** Ask for the user's own Google client at the hidden prompt, then sign in with it. */
+  ownGoogleSetup(): Reply;
   /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
   signInWithGitHub(): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
@@ -455,7 +457,7 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read", "github token"],
+    also: ["chatgpt new", "google read", "google own", "google enzo", "github token"],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -469,6 +471,12 @@ export const COMMANDS: Record<string, Command> = {
       }
       if (provider === "google" || provider === "google read") {
         return ctx.signInWithGoogle(provider === "google read" ? "read" : "full");
+      }
+      if (provider === "google own") return ctx.ownGoogleSetup();
+      if (provider === "google enzo") {
+        // Back to the sign-in Enzo ships (ADR 0112): the user's own client is forgotten first.
+        await ctx.client.forgetGoogleClient();
+        return ctx.signInWithGoogle("full");
       }
       const connections = await ctx.client.connections();
       if (provider === "github" || provider === "github token") {

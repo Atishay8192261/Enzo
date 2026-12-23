@@ -1,7 +1,7 @@
 # ADR 0026 — Gmail and Google Calendar through Google's own MCP servers
 
-- **Status:** Accepted for the build (2026-11-26). **Open: whose OAuth client** (see "Decision for
-  Atishay"); everything else works with either answer, the client is configuration.
+- **Status:** Accepted for the build (2026-11-26). Whose OAuth client was open until
+  2026-12-23: Enzo ships one, and the user's own stays as the fallback (ADR 0112).
 - **Spec:** §7.2 (connectors), §8 (setup doc, auth, status check, rate limits, §8.4 checks), §10.3,
   §12.2–12.5. Builds on ADR 0009 (vault), 0012 (MCP connectors), 0013 (loopback sign-in), 0014.
 - **Setup and operations:** `docs/connectors/google.md`.
@@ -133,6 +133,8 @@
 
 ## Decision for Atishay: whose OAuth client
 
+**Decided 2026-12-23 (ADR 0112): B, with A as the fallback.** What follows is the choice as it stood.
+
 Google signs users in to an *OAuth client* registered in a Google Cloud project. Options:
 
 | | A. Each user's own client (built now) | B. Enzo ships one client | C. A now, B later |
@@ -145,8 +147,8 @@ Google signs users in to an *OAuth client* registered in a Google Cloud project.
 
 **Recommendation: C.** Ship A now (it works today, costs nothing, and keeps each person's Google
 access in their own hands), and decide on B only if Enzo goes beyond a few users. The code already
-supports B: set `BUNDLED_CLIENT` in `enzo.accounts.google`, or `ENZO_GOOGLE_CLIENT_ID` /
-`ENZO_GOOGLE_CLIENT_SECRET` per install. (A Web client with a token-exchange server, like Google's
+supports B: ship a client with the release (ADR 0112), or set `ENZO_GOOGLE_CLIENT_ID` /
+`ENZO_GOOGLE_CLIENT_SECRET` for one install. (A Web client with a token-exchange server, like Google's
 Gemini extension, is ruled out: it is an Enzo-run server.)
 
 ## Consequences

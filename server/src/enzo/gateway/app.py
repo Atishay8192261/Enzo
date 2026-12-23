@@ -26,6 +26,7 @@ from enzo.about import About
 from enzo.accounts.chatgpt import host_id
 from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
+from enzo.accounts.shipped import shipped_google
 from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
@@ -626,7 +627,7 @@ def _accounts_and_brains(
     if acct.chatgpt is None:
         acct.enable_chatgpt(host_id(cfg.config_dir), http)
     if acct.google is None:
-        acct.enable_google(http, configured=_google_client(cfg))
+        acct.enable_google(http, configured=_google_client(cfg), shipped=shipped_google())
     if acct.github is None and cfg.github_client_id and cfg.github_client_id.strip():
         acct.enable_github(cfg.github_client_id, http)
     google = GoogleConnectors(lambda: acct.google)

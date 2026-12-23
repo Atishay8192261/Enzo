@@ -6,11 +6,13 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import jwt
 import pytest
+from pydantic import SecretStr
 
 from enzo.accounts.google import (
     ACCESS,
@@ -21,6 +23,7 @@ from enzo.accounts.google import (
     GMAIL_SEND,
     SIGN_IN_AGAIN,
     ClientFileError,
+    GoogleClient,
     GoogleSignIn,
     NoClientError,
     challenge,
@@ -28,6 +31,7 @@ from enzo.accounts.google import (
     parse_client,
 )
 from enzo.accounts.revoke import Revocation
+from enzo.accounts.shipped import shipped_google
 from enzo.accounts.store import GoogleCredential
 from enzo.brain.errors import AuthError, ProviderConnectionError
 from tests.accounts.vaults import file_store
@@ -338,3 +342,73 @@ async def test_a_new_client_ends_the_old_sign_in(tmp_path: Path) -> None:
     assert "google" not in store.connections()
     assert fake._grants[0].revoked  # the old client's grant was revoked, not left behind
     assert sign_in.client() is not None
+
+
+# ---------- the client Enzo ships (ADR 0112) ----------
+
+
+async def test_the_shipped_client_signs_in_with_no_setup(tmp_path: Path) -> None:
+    sign_in = GoogleSignIn(file_store(tmp_path), FakeGoogle().client(), shipped=CLIENT)
+    assert sign_in.client() == (CLIENT, "enzo")
+    assert sign_in.uses_shipped()
+    q = query(sign_in.authorize_url(sign_in.start(CALLBACK)))
+    assert q["client_id"] == CLIENT.client_id
+
+
+async def test_the_users_own_client_wins_and_forgetting_it_goes_back(tmp_path: Path) -> None:
+    fake = FakeGoogle()
+    store = file_store(tmp_path)
+    shipped = GoogleClient(client_id="1-enzo.apps.googleusercontent.com")
+    sign_in = await signed_in(fake, store)  # with the user's own client
+    sign_in._shipped = shipped
+    assert sign_in.client() == (CLIENT, "yours")
+    assert not sign_in.uses_shipped()
+    await sign_in.forget_client()
+    assert sign_in.client() == (shipped, "enzo")
+    assert "google" not in store.connections()  # its tokens only work with the client that is gone
+    assert fake._grants[0].revoked
+    await sign_in.forget_client()  # nothing left to forget: nothing happens
+
+
+async def test_forgetting_your_client_keeps_a_sign_in_made_with_enzos(tmp_path: Path) -> None:
+    store = file_store(tmp_path)
+    sign_in = await signed_in(FakeGoogle(), store)
+    store.forget_record("google-client")
+    sign_in._shipped = CLIENT  # the tokens in the store belong to it
+    await sign_in.forget_client()
+    assert "google" in store.connections()
+
+
+async def test_a_replaced_shipped_secret_asks_for_an_update_and_keeps_the_sign_in(
+    tmp_path: Path,
+) -> None:
+    store = file_store(tmp_path)
+    fake = FakeGoogle()
+    sign_in = await signed_in(fake, store)
+    store.forget_record("google-client")
+    old = GoogleClient(client_id=CLIENT.client_id, client_secret=SecretStr("turned-off"))
+    sign_in._shipped = old
+    with pytest.raises(AuthError, match="Run enzo update") as raised:
+        await sign_in.access_token(renew=True)
+    assert "turned-off" not in str(raised.value)
+    assert "google" in store.connections()
+    sign_in._shipped = CLIENT  # what the update brings: the same client, its new secret
+    assert await sign_in.access_token(renew=True)
+
+
+def test_the_client_comes_from_the_release_metadata(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    good = {"client_id": CLIENT.client_id, "client_secret": SECRET}
+    cases: list[tuple[dict[str, Any] | None, bool]] = [
+        (None, False),  # a clone
+        ({"version": "1"}, False),  # a build without the values
+        ({"google_client": good}, True),
+        ({"google_client": {"client_id": "nonsense", "client_secret": SECRET}}, False),
+    ]
+    for meta, present in cases:
+        monkeypatch.setattr("enzo.tui.release_meta", lambda meta=meta: meta)
+        found = shipped_google()
+        assert (found is not None) is present
+        assert SECRET not in repr(found)
+    assert SECRET not in caplog.text

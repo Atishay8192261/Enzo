@@ -20,7 +20,7 @@ from enzo.accounts.chatgpt import ChatGPTSignIn
 from enzo.accounts.github import PROVIDER as GITHUB_PROVIDER
 from enzo.accounts.github import GitHubSignIn
 from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
-from enzo.accounts.google import GoogleClient, GoogleSignIn, describe_access
+from enzo.accounts.google import ClientSource, GoogleClient, GoogleSignIn, describe_access
 from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import ApiKeyCredential, Connection, CredentialStore
 from enzo.accounts.vault import Vault, VaultUnavailableError
@@ -85,6 +85,10 @@ class ProviderStatus:
     label: str | None = None
     #: Why a saved connection cannot be used now, and how to fix it; None when it can.
     problem: str | None = None
+    #: Google only: whose sign-in app is used: Enzo's ("enzo", one click), the user's own
+    #: ("yours") or one from the environment ("configured"). None when there is none yet and the
+    #: user must set one up (ADR 0112).
+    sign_in_app: ClientSource | None = None
 
 
 #: A saved GitHub sign-in this Enzo cannot use (issue #233): it has no OAuth client ID.
@@ -184,6 +188,7 @@ class AccountsService:
         http: httpx2.AsyncClient,
         *,
         configured: GoogleClient | None = None,
+        shipped: GoogleClient | None = None,
         check: Callable[[], Awaitable[str]] | None = None,
     ) -> GoogleSignIn | None:
         """Turn on Sign in with Google. None without a vault (tokens must live in one)."""
@@ -193,6 +198,7 @@ class AccountsService:
             self._store,
             http,
             configured=configured,
+            shipped=shipped,
             on_change=lambda: self._changed(GOOGLE_PROVIDER),
         )
         self._google_check = check
@@ -240,9 +246,14 @@ class AccountsService:
                     ),
                     label=c.label if c else None,
                     problem=self.problem(name),
+                    sign_in_app=self._sign_in_app(name),
                 )
             )
         return out
+
+    def _sign_in_app(self, provider: str) -> ClientSource | None:
+        found = self.google.client() if provider == GOOGLE_PROVIDER and self.google else None
+        return found[1] if found else None
 
     def problem(self, provider: str) -> str | None:
         """Why a saved connection cannot be used now, and how to fix it, without asking the

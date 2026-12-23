@@ -385,6 +385,44 @@ describe("accounts", () => {
     expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
   });
 
+  it("/login google signs in at once with the app Enzo ships, and says what Google shows", async () => {
+    const opened: string[] = [];
+    const google = {
+      provider: "google",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["google"],
+      models: [],
+      tools: ["gmail"],
+      purpose: null,
+      label: null,
+      sign_in_app: "enzo" as const,
+    };
+    let done = false;
+    const forgetGoogleClient = mock(async () => {});
+    await using s = await screen(
+      fakeClient({
+        connections: async () => [google],
+        forgetGoogleClient,
+        googleSignIn: async () =>
+          done
+            ? { status: "connected" as const, message: "Connected Google as ada@example.com." }
+            : { status: "pending" as const, message: null },
+      }),
+      { openUrl: async (url) => void opened.push(url) },
+    );
+    await enter(s, "/login google");
+    const frame = await until(s, "/login google own");
+    expect(frame).toContain("Google hasn't reviewed Enzo yet");
+    expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
+    done = true;
+    await until(s, "Connected Google as ada@example.com.");
+    await enter(s, "/login google own");
+    await until(s, "Your own Google setup takes about 2 minutes");
+    expect(forgetGoogleClient).not.toHaveBeenCalled();
+  });
+
   it("/login google takes the client ID, then the secret, pasted one after the other", async () => {
     const setGoogleClient = mock(async (_client: string) => {});
     const startGoogleSignIn = mock(async () => ({
