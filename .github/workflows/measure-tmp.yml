@@ -1,0 +1,36 @@
+name: The installer on real Macs (temporary branch)
+on:
+  push:
+    branches: [tmp/check-installer]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run it
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" && export HOME="$RUNNER_TEMP/home"
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin UV_PYTHON_PREFERENCE=only-managed
+          sed 's/^RELEASE=""$/RELEASE="0.4.1"/' install.sh > i.sh
+          sw_vers -productVersion; uname -m
+          if [ "${{ matrix.os }}" = macos-15-intel ]; then
+            if sh i.sh; then echo "it did not stop"; exit 1; fi
+            echo "left behind:"; find "$HOME" -type f | head; test -z "$(find "$HOME" -type f)"
+          else
+            echo "== under Rosetta"; arch -x86_64 /bin/sh -c 'uname -m; sh i.sh'
+            file -L "$HOME/.local/share/uv/tools/enzo-agent/bin/python"
+            "$HOME/.local/bin/enzo" --version
+            rm -rf "$HOME/.local" "$HOME/.cache"
+            echo "== PATH without /usr/sbin, under Rosetta"; arch -x86_64 /bin/sh -c 'PATH=/usr/bin:/bin sh i.sh' | tail -3
+            "$HOME/.local/bin/enzo" --version
+          fi
