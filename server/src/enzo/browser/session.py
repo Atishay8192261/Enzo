@@ -8,7 +8,9 @@
   user; requests into the user's private network are blocked unless the task names that address.
 - **Lifetime:** a task lives as long as its turn. It closes when the turn ends, when the user stops
   it (Esc), when the gateway shuts down, and leftovers from a crash are closed at the next start.
-  A task waiting for the user's approval keeps its page open for ``IDLE_CLOSE_S``.
+  A task waiting for the user's approval keeps its page open for ``IDLE_CLOSE_S``, and so does a
+  page that asks for something only the user types (a password, a card, a one-time code), so
+  they can take control of it whatever the reply said (ADR 0111).
 """
 
 import asyncio
@@ -491,6 +493,20 @@ class Session:
             )
         except PlaywrightError as exc:
             raise self.failed(exc, "could not take a screenshot of the page") from exc
+
+    async def asks_for_a_secret(self) -> bool:
+        """The page has a password, card or one-time-code field: a step only the user does.
+        False when the page is not an approved one or cannot be read."""
+        if self.closed or not self.on_allowed_page():
+            return False
+        fields = self.page.locator("input, textarea")
+        try:
+            found = await fields.evaluate_all(
+                f"(els) => els.slice(0, {MAX_FIELDS}).map({FIELD_JS})"
+            )
+        except PlaywrightError:
+            return False
+        return any(secret_kind(Field.model_validate(data)) is not None for data in found)
 
     async def _hide_secrets(self, snapshot: str) -> str:
         """Each field's value is shown only if it is not a password, card or one-time code; a
@@ -1026,6 +1042,12 @@ class Browsers:
             # The user follows Enzo in the browser window, not in the chat (#87).
             site = self._sessions[conversation].site
             await self.notify_user(WAITING, f"{site} · approve or decline in Enzo")
+            return
+        if await self._sessions[conversation].asks_for_a_secret():
+            # A sign-in or code only the user can type: the page stays so they can take control,
+            # even when the reply only told them to (no card). It closes after a while, or on the
+            # next message.
+            self._close_later(conversation)
             return
         await self.close(conversation, why="turn ended")
 
