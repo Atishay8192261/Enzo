@@ -77,7 +77,7 @@ class Watcher:
                 reading = await self.sources.read(target, timezone)
         except TimeoutError:
             msg = f"the check took longer than {CHECK_TIMEOUT_S:.0f} seconds"
-            raise PollError(msg) from None
+            raise PollError(msg, temporary=True) from None
         except PollError:
             raise
         except Exception as exc:  # a bug in a check must never stop the others
@@ -160,6 +160,9 @@ class Watcher:
         )
         for stop in checked.stopped:
             await self._report_stop(stop)
+        if checked.unreached is not None and checked.hook is not None:
+            self._publish(checked.hook, "failed", checked.unreached, checked.hook.chat_id)
+            await self._notify(WATCH_TITLE, checked.unreached)
         if checked.wake is not None:
             self._poke()  # act on it now, not at the next tick
 

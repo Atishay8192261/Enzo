@@ -514,13 +514,14 @@ class McpConnector:
                 last = seen[-1]
                 msg = refusal(self.server.label, "request", last)
                 raise ConnectorError(
-                    self._explained(msg, name, arguments), stop=stop, outside_words=True
+                    self._explained(msg, name, arguments),
+                    stop=stop,
+                    outside_words=True,
+                    temporary=passes(last.status),
                 ) from exc
-            msg = (
-                unreachable(self.server.label, exc)
-                or f"could not reach {self.server.label} ({type(leaf(exc)).__name__})"
-            )
-            raise ConnectorError(msg, stop=stop) from exc
+            away = unreachable(self.server.label, exc)
+            msg = away or f"could not reach {self.server.label} ({type(leaf(exc)).__name__})"
+            raise ConnectorError(msg, stop=stop, temporary=away is not None) from exc
         finally:
             _HTTP_FAILURES.reset(mark)
         if result is None:
