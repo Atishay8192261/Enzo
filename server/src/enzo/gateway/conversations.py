@@ -46,7 +46,7 @@ from enzo.browser.held import login_card
 from enzo.browser.session import Browsers
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
-from enzo.context import BrowserInUse, ComputerInUse
+from enzo.context import BrowserInUse, ComputerInUse, StepSays
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.tools.focus import focused
@@ -801,6 +801,9 @@ def _sse(  # noqa: PLR0911 - one return per event kind
         case BrowserInUse(site=site):
             # "Enzo is using your browser: <site>"; null when the browser closed (ADR 0027).
             return ServerSentEvent(event="browser", data={"site": site})
+        case StepSays(call_id=call_id, label=label):
+            # A running step's words changed: it waits in line, or its turn came (ADR 0118).
+            return ServerSentEvent(event="tool_label", data={"id": call_id, "label": label})
         case ComputerInUse(app=app):
             # "Enzo is using your computer: <app>"; null when it stopped (ADR 0035).
             return ServerSentEvent(event="computer", data={"app": app})

@@ -35,6 +35,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from enzo.boxes import keeper
 from enzo.boxes.kept import kept
+from enzo.boxes.limits import took_too_much
 from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
 from enzo.boxes.reach import (
     MAC,
@@ -169,6 +170,8 @@ class CommandResult(BaseModel):
     timed_out: bool
     #: What the box kept from the command, when it failed for that: Enzo's own words.
     refused: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: Why Enzo stopped it before its time was up (too much memory, a disk nearly full).
+    stopped: str | None = Field(default=None, exclude_if=lambda v: v is None)
     took_ms: float
 
 
@@ -219,6 +222,7 @@ def shell_tools(
         requires_approval=True,
         reports_made=True,
         ended=how_it_ended,
+        line=boxes.line.place,
         # The command's own limit is what stops it; this only backs it up.
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
@@ -430,7 +434,9 @@ def refuse_hidden(asked: Asked, folder: Path, top: Path, private: Sequence[Path]
 
 
 def how_it_ended(result: CommandResult) -> str | None:
-    """For the step's own line in the chat: a command the sandbox stopped must not look done."""
+    """For the step's own line in the chat: a command that was stopped must not look done."""
+    if result.stopped:
+        return f"stopped: {result.stopped}"
     return "the sandbox stopped part of it" if result.refused else None
 
 
@@ -614,7 +620,6 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     output, lifeline = proc.stdout, proc.stdin
     lifeline.write(json.dumps(job).encode() + b"\n")
     chunks = bytearray()
-    timed_out = False
 
     async def read() -> None:
         while block := await output.read(65536):
@@ -623,16 +628,20 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
                 del chunks[: len(chunks) - MAX_OUTPUT_CHARS * 4]
 
     reader = asyncio.create_task(read())
+    watching = asyncio.create_task(took_too_much(proc.pid, job["mark"], space.top))
+    # Not proc.wait(): CPython's waits for the end of the output too, which a program that left
+    # the group could hold open (macOS).
+    done = asyncio.create_task(exited.wait())
     try:
-        async with asyncio.timeout(timeout_s):
-            # Not proc.wait(): CPython's waits for the end of the output too, which a program
-            # that left the group could hold open (macOS).
-            await exited.wait()
-    except TimeoutError:
-        timed_out = True
+        await asyncio.wait({done, watching}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+        timed_out = not done.done() and not watching.done()
     finally:  # also when the turn was stopped: nothing it started keeps running
+        too_much = watching.done() and not done.done()
+        watching.cancel()
+        done.cancel()
         lifeline.close()
         await asyncio.shield(_ended(proc, exited, reader, Path(job["own"])))
+    stopped = watching.result() if too_much else None
     code = proc.returncode
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
@@ -646,11 +655,12 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     return CommandResult(
         command=command,
         ran_in=shown(folder),
-        exit_code=None if timed_out else code,
+        exit_code=None if timed_out or stopped else code,
         output=text,
         truncated=truncated,
         timed_out=timed_out,
         refused=kept_from.words if kept_from else None,
+        stopped=stopped,
         took_ms=round((time.perf_counter() - started) * 1000, 1),
     )
 
