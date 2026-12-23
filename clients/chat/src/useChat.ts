@@ -50,6 +50,7 @@ interface Connection {
   temporary: boolean;
   pinned: boolean;
   context: ContextUse | null;
+  browser: string | null;
 }
 
 /**
@@ -103,6 +104,7 @@ const FRESH: Omit<Connection, "brains"> = {
   temporary: false,
   pinned: false,
   context: null,
+  browser: null,
 };
 
 /** Everything a chat shows when it opens: its words, steps, open cards and what it used. */
@@ -147,6 +149,7 @@ async function load(
     temporary: conversation.temporary ?? false,
     pinned: conversation.pinned ?? false,
     context,
+    browser: conversation.browser ?? null,
   };
 }
 

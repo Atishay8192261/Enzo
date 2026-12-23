@@ -32,6 +32,9 @@ The four questions, answered:
    card names the site from the page, never the brain's words. The card's id does not depend on the page,
    so it is the same card when Enzo's turn resumes.
 
+   The card must survive a reload: `GET /conversations/{id}` carries `browser`, the site the open task is on, so a
+   reopened app shows the browser view and its Take control button again (found on the laptop, 2026-12-22).
+
 The rules:
 
 - **Web app only.** `POST …/browser/control` needs an `Origin` header (SameSiteOnly already refuses a
