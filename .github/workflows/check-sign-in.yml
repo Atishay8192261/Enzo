@@ -1,0 +1,29 @@
+name: Check Google sign-in
+
+# Asks Google whether it accepts Enzo's sign-in (ADR 0112), before a release depends on it. It runs
+# only on a tag v0.0.0-signin-check…: the `release` environment gives its values to v* tags alone,
+# and who may push one is a rule of the repository. It builds and publishes nothing: this file has
+# no other job, may only read the code, and release.yml does not run on such a tag.
+
+on:
+  push:
+    tags: ["v0.0.0-signin-check*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ask Google
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Enzo's Google sign-in with Google
+        env:
+          ENZO_GOOGLE_CLIENT_ID: ${{ secrets.ENZO_GOOGLE_CLIENT_ID }}
+          ENZO_GOOGLE_CLIENT_SECRET: ${{ secrets.ENZO_GOOGLE_CLIENT_SECRET }}
+        run: python3 .github/release/pin_sign_in.py --check

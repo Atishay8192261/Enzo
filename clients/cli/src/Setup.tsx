@@ -461,7 +461,8 @@ export function Setup({
   });
 
   const progress = (
-    <text>
+    // Wraps in a narrow window instead of cutting the last step's name.
+    <text wrapMode="word" flexShrink={0}>
       {steps.map((s, i) => {
         const mark = marks[s];
         const sign = mark === "done" ? "✓" : mark === "skipped" ? "–" : i === at ? "●" : "○";
@@ -590,11 +591,17 @@ export function Setup({
             const on = i === Math.min(selected, choices.length - 1);
             return (
               <box key={c.label} flexDirection="row" {...bg(on ? COLOR.selectedBg : undefined)}>
-                <text {...fg(on ? COLOR.selectedFg : undefined)} wrapMode="none">
+                {/* The name stays whole in a narrow window; only the description gives way (#422). */}
+                <text {...fg(on ? COLOR.selectedFg : undefined)} wrapMode="none" flexShrink={0}>
                   {`${on ? "›" : " "} ${i + 1}. ${c.label}`}
                 </text>
                 {c.description ? (
-                  <text fg={on ? COLOR.selectedFg : COLOR.dim} wrapMode="none">
+                  <text
+                    fg={on ? COLOR.selectedFg : COLOR.dim}
+                    wrapMode="none"
+                    flexShrink={1}
+                    minWidth={0}
+                  >
                     {`  ${c.description}`}
                   </text>
                 ) : null}

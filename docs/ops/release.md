@@ -26,7 +26,7 @@ GitHub environment `release`. **Make the environment, with its rules, before the
 one by itself, with no rules. Allowed: tags matching `v*` only, and a tag rule lets only Atishay,
 or Claude for him, push those. No required reviewer, so that Claude can release when he asks (his decision,
 2026-12-22). Where the values come from and how to change them: [google-verification.md](google-verification.md).
-Without them a release still works; its users set up their own Google app.
+Without them, or when Google does not accept them, the release stops before anything is published.
 
 ## Cutting a release
 
@@ -42,7 +42,8 @@ Without them a release still works; its users set up their own Google app.
 3. The **Release** workflow runs:
    - It checks that the tag matches the version.
    - It builds the four terminal apps (smoke-tested and signed), the web app and the package.
-   - The package job puts Enzo's Google sign-in in the package, from the `release` environment (ADR 0112).
+   - The package job checks Enzo's Google sign-in with Google, then puts it in the package, from the `release`
+     environment (ADR 0112). A missing or refused one stops the release.
    - It builds pgvector for the bundled Postgres on each platform without processor-specific flags,
      and checks it there (on Linux also under qemu on older CPUs). See ADR 0016 decision 8.
    - It downloads the search-by-meaning model archive (all-MiniLM-L6-v2, ADR 0030) from its source

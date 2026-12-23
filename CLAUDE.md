@@ -135,6 +135,9 @@ cd server && uv sync && uv run ruff format --check . && uv run ruff check . && u
 pnpm install && pnpm check && pnpm typecheck && pnpm test && pnpm --filter @enzo/web build
 ```
 
+`server/tests/app` opens the built web app in a real browser on a real gateway, with a scripted model. It
+skips until `pnpm --filter @enzo/web build && cp -r clients/web/dist server/src/enzo/webapp`; CI always runs it.
+
 One command runs everything from a clone (checks tools, installs, creates the DB, migrates, starts the
 gateway, opens the app): `scripts/dev.sh` (`web`, `doctor`, `setup`; also `pnpm dev`). Keep it working.
 
