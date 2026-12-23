@@ -25,7 +25,7 @@ there was no file the user could keep.
      the backup folder is the Enzo folder or holds it (`--to ~/Enzo`, `--to ~`), only the backups themselves are
      skipped;
    - the long results and pictures kept beside chats (`<data>/context`, `<data>/images`);
-   - the user's own settings: playbooks (`skills/`), `about.md`, `feed.json`, `mcp-servers.json`;
+   - the user's own settings: playbooks (`skills/`), `about.md`, `feed.json`, `mcp-servers.json` (now: `CONFIG_PARTS`);
    - `backup.json`: format 1, the Enzo version, the migration head (read from `alembic_version`), the time, and each
      file's SHA-256 and size. The hash is of exactly the bytes tar read (a hashing reader), so a file changing during
      the backup can never make a backup that fails its own check.
@@ -70,6 +70,12 @@ there was no file the user could keep.
    backup works on a newer Enzo.
 7. **Files are put back over their old copies; other files are left alone.** Settings and data files are written 0600,
    and the settings and data folders a restore makes are 0700, as Enzo makes them (found live: a new machine had none).
+8. **Files first, then the database (2026-12-23).** Each file is written beside its place, then the database is loaded,
+   then the files are moved over (one rename each). Before, files were copied over after the load: Enzo's own read-only
+   `Goals.md` stopped every `--replace` for an ordinary user there, with the backup's database beside today's
+   `Memory.md`; the next start read that file as the user's edits and forgot what it did not list. The Enzo folder's
+   files keep their modes (`Memory.md` and `People.md` came back readable by everyone). `quiet.json` and `home.json`
+   joined the settings. A restore says which day it brings back.
 
 ## Not done
 

@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -62,12 +63,16 @@ CONFIG_PARTS = (
     "brief.json",
     "memory.json",
     "feed.json",
+    "home.json",
+    "quiet.json",
     "phone.json",
     "mcp-servers.json",
 )
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
+#: A restored file written beside its place, until the database is in (``_staged``).
+STAGED = ".enzo-restore-"
 #: The lock a backup holds in its folder while publishing and removing (`_locked`).
 LOCK = ".enzo-backup.lock"
 #: Tries when files change while a backup is made (the dump and the files must agree).
@@ -75,7 +80,9 @@ TRIES = 3
 KEY_SIZE = 32
 #: This Enzo's secret for marking its own backups (ADR 0086): in the settings folder, never in one.
 KEY_FILE = "backup.key"
-ACCOUNTS_NOTE = "Accounts are not in the backup: sign in again after a restore."
+ACCOUNTS_NOTE = (
+    "Accounts and saved website logins are not in the backup: add them again after a restore."
+)
 
 
 class BackupError(Exception):
@@ -132,9 +139,16 @@ class Restored:
     safety: Path | None
     #: Notes folders the backup's Enzo could search, left out of it (ADR 0077).
     notes: int = 0
+    #: When the backup was made; None when it does not say.
+    made_at: datetime | None = None
 
     def words(self) -> list[str]:
         lines = [f"Restored {self.counts.words()}, and {_n(self.files, 'file')}."]
+        if self.made_at is not None:
+            lines.append(
+                f"Enzo is as it was on {self.made_at.astimezone():%-d %B %Y at %H:%M}: what you "
+                "deleted or asked Enzo to forget since then is back."
+            )
         if self.safety is not None:
             lines.append(f"What was here before is in {shown(self.safety)}.")
         if self.notes:
@@ -329,12 +343,28 @@ def restore(
                 )
                 raise BackupError(msg)
             safety = make(url, folders, to=safety_to).path
-        _load(url, root / DUMP)
+        with _staged(root, folders, manifest) as staged:
+            _load(url, root / DUMP)
+            for temp, dest in staged:
+                os.replace(temp, dest)
         upgrade(url)
-        files = _put_back(root, folders, manifest)
         notes = manifest.get("notes_folders")
         notes = notes if type(notes) is int and notes > 0 else 0
-        return Restored(counts=counts(url), files=files, safety=safety, notes=notes)
+        return Restored(
+            counts=counts(url),
+            files=len(staged),
+            safety=safety,
+            notes=notes,
+            made_at=_made_at(manifest),
+        )
+
+
+def _made_at(manifest: dict[str, object]) -> datetime | None:
+    try:
+        found = datetime.fromisoformat(str(manifest.get("made_at")))
+    except ValueError:
+        return None
+    return found if found.tzinfo else None
 
 
 _NOT_OURS = (
@@ -439,11 +469,11 @@ def _stamps(found: list[tuple[Path, str]]) -> list[tuple[str, int, int]]:
     stamps = []
     for path, name in found:
         try:
-            stat = path.stat()
+            found_stat = path.stat()
         except FileNotFoundError:
             stamps.append((name, -1, -1))
             continue
-        stamps.append((name, stat.st_size, stat.st_mtime_ns))
+        stamps.append((name, found_stat.st_size, found_stat.st_mtime_ns))
     return stamps
 
 
@@ -474,7 +504,7 @@ def _walk(source: Path, arcname: str, target: Path) -> Iterator[tuple[Path, str]
             NAME.fullmatch(path.name) or PARTIAL.fullmatch(path.name) or path.name == LOCK
         ):
             continue
-        if path.is_symlink() or not path.is_file():
+        if path.is_symlink() or not path.is_file() or path.name.startswith(STAGED):
             continue
         if any(p.is_symlink() for p in path.relative_to(source).parents if p != Path()):
             continue
@@ -500,7 +530,7 @@ def _add(
     with path.open("rb") as handle:
         info = tarfile.TarInfo(name)
         info.size = os.fstat(handle.fileno()).st_size
-        info.mode = 0o600
+        info.mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
         info.mtime = int(path.stat().st_mtime)
         reader = _Hashing(handle)
         tar.addfile(info, reader)
@@ -802,24 +832,44 @@ def _any_rows(url: str) -> bool:
     return asyncio.run(read())
 
 
-def _put_back(root: Path, folders: Folders, manifest: dict[str, object]) -> int:
-    """Files go back over the folders: same names are replaced, others are left alone."""
-    count = 0
-    for name, base, dest in _destinations(folders, manifest):
-        part = name.partition("/")[0]
-        if part == WORKSPACE:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-        else:  # settings and data folders are the user's only, as Enzo makes them
-            parts = dest.parent.relative_to(base).parts
-            for depth in range(len(parts) + 1):
-                private_dir(base.joinpath(*parts[:depth]))
-        if dest.is_symlink():
-            dest.unlink()
-        shutil.copyfile(root / name, dest)
-        if part != WORKSPACE:
-            dest.chmod(0o600)
-        count += 1
-    return count
+@contextlib.contextmanager
+def _staged(
+    root: Path, folders: Folders, manifest: dict[str, object]
+) -> Iterator[list[tuple[Path, Path]]]:
+    """Every file written beside its place, for the caller to move over it once the database is
+    in: same names are replaced, others are left alone. A full disk or a stop while writing
+    leaves the database and the files as they were. (With the database already replaced and an
+    old Memory.md still in place, the next start read that file as the user's edits and forgot
+    the memories it did not list.)"""
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for name, base, dest in _destinations(folders, manifest):
+            workspace = name.partition("/")[0] == WORKSPACE
+            if workspace:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+            else:  # settings and data folders are the user's only, as Enzo makes them
+                parts = dest.parent.relative_to(base).parts
+                for depth in range(len(parts) + 1):
+                    private_dir(base.joinpath(*parts[:depth]))
+            handle, temp = tempfile.mkstemp(prefix=STAGED, dir=dest.parent)
+            os.close(handle)
+            staged.append((Path(temp), dest))
+            shutil.copyfile(root / name, Path(temp))
+            if workspace:  # as private, or as shared, as it was (0600 in older backups)
+                Path(temp).chmod(stat.S_IMODE((root / name).stat().st_mode))
+    except OSError as e:
+        _remove(staged)
+        msg = f"The files could not be put back: {e.strerror or e}. Nothing was restored."
+        raise BackupError(msg) from e
+    try:
+        yield staged
+    finally:
+        _remove(staged)
+
+
+def _remove(staged: list[tuple[Path, Path]]) -> None:
+    for temp, _dest in staged:
+        temp.unlink(missing_ok=True)  # moved already: nothing there
 
 
 def _size(size: int) -> str:
