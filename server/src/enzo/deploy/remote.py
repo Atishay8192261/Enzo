@@ -273,14 +273,19 @@ def summary(found: dict[str, Any], dep: Deployment) -> tuple[bool, str]:
         boot = "" if found.get("boot") else " · ✗ does not start at boot"
         line = f"running {found['gateway']} on {dep.name} · accounts: {accounts}{nxt}{boot}"
         return bool(found.get("boot")), line
-    return False, f"{found.get('state')} on {dep.name}: see enzo deploy status"
+    if found.get("state") == "running":  # the service runs, but the gateway doesn't answer
+        return False, (
+            f"starting on {dep.name}: its service runs, but Enzo doesn't answer yet (the first "
+            "minute after a restart); enzo deploy logs shows why if it stays this way"
+        )
+    return False, f"{found.get('state')} on {dep.name}: enzo deploy logs shows why"
 
 
 def status(dep: Deployment, *, ssh: str = "ssh", say: Callable[[str], None] = print) -> int:
     found = remote_status(dep, ssh=ssh)
     good, line = summary(found, dep)
     say(f"{OK if good else BAD} Always-on Enzo: {line}")
-    if found.get("state") != "running":
+    if not found.get("gateway"):
         for text in list(found.get("journal") or [])[-8:]:
             say(f"    {text}")
     if found.get("linger") is False:
