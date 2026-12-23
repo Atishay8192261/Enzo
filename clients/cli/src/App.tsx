@@ -205,7 +205,7 @@ const PICKER_TITLE: Record<PickerKind | "palette", string> = {
   erase: "Delete this chat forever? It can't be undone",
   emptytrash: "Empty the trash? It can't be undone",
   memory: "Forget which memory?",
-  forget: "Forget this?",
+  forget: "Forget this? Enzo's past replies keep their own words.",
   reminders: "Cancel which one?",
   cancel: "Cancel this?",
   rules: "Lift which privacy rule?",
