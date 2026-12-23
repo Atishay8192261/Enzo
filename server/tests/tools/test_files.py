@@ -309,3 +309,51 @@ def test_other_writers_never_write_a_file_other_programs_run(ws: Workspace, tmp_
     assert not (ws.root / ".envrc").exists()
     assert not (ws.root / ".git" / "config").exists()
     ws.create(".envrc", "ok", sets_up=True)  # the file tools, after the user's yes
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o755, 0o640])
+def test_an_edit_and_its_undo_keep_who_may_read_or_run_the_file(ws: Workspace, mode: int) -> None:
+    ws.create("notes.txt", "one\n")
+    file = ws.root / "notes.txt"
+    file.chmod(mode)
+    kept = ws.edit("notes.txt", "one", "two").previous_version
+    assert file.stat().st_mode & 0o777 == mode
+    # The copy Enzo keeps is no easier to read than the file.
+    assert (ws.root / kept).stat().st_mode & 0o777 == mode
+    ws.undo(ws.last_change().id)
+    assert (file.read_text(), file.stat().st_mode & 0o777) == ("one\n", mode)
+
+
+def test_a_file_the_user_made_read_only_is_not_changed(ws: Workspace) -> None:
+    ws.create("final.txt", "keep me\n")
+    file = ws.root / "final.txt"
+    file.chmod(0o444)
+    with pytest.raises(FileToolError, match=r"final\.txt is read-only"):
+        ws.edit("final.txt", "keep", "drop")
+    assert (file.read_text(), file.stat().st_mode & 0o777) == ("keep me\n", 0o444)
+
+
+def test_an_edit_keeps_windows_line_endings(ws: Workspace) -> None:
+    ws.create("a.txt", "x")
+    file = ws.root / "win.csv"
+    file.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    ws.edit("win.csv", "two\nthree", "2\n3\n4")
+    assert file.read_bytes() == b"one\r\n2\r\n3\r\n4\r\n"
+    # Mixed line endings: only the replaced words change.
+    file.write_bytes(b"one\r\ntwo\nthree\r\n")
+    ws.edit("win.csv", "two", "2")
+    assert file.read_bytes() == b"one\r\n2\nthree\r\n"
+
+
+def test_text_in_another_encoding(ws: Workspace) -> None:
+    ws.create("a.txt", "x")
+    (ws.root / "excel.csv").write_bytes("name;café\r\n".encode("utf-16"))
+    assert ws.read("excel.csv", 100).text == "name;café\n"
+    (ws.root / "old.csv").write_bytes("name;café\n".encode("cp1252"))
+    for name in ("excel.csv", "old.csv"):
+        before = (ws.root / name).read_bytes()
+        with pytest.raises(FileToolError, match="not saved as UTF-8"):
+            ws.edit(name, "name", "n")
+        assert (ws.root / name).read_bytes() == before
+    with pytest.raises(FileToolError, match="not a text file"):
+        ws.read("old.csv", 100)
