@@ -1,18 +1,20 @@
 """Build a live adapter from config. Keys come from the vault or the environment, never files."""
 
-from collections.abc import Awaitable, Callable, Mapping
+import importlib
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-import anthropic
-import openai
-
-from enzo.brain.adapters.anthropic_brain import AnthropicBrain, Effort
-from enzo.brain.adapters.openai_brain import OpenAIBrain
 from enzo.brain.config import BrainConfig
 from enzo.brain.errors import AuthError
 from enzo.brain.provider import BrainProvider
 from enzo.brain.transport import TIMEOUT, brain_http_client
+
+if TYPE_CHECKING:
+    from enzo.brain.adapters.anthropic_brain import Effort
+
+# Each provider's SDK takes up to a second and 40 MB to load, and most people connect one: it
+# loads with the first brain of its kind (or before it, by ``warm``).
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +39,27 @@ def build_brain(
         hint = f" (or set {cfg.api_key_env} with ENZO_USE_ENV_KEYS=1)" if env is not None else ""
         msg = f"{cfg.provider_name} is not connected: run /login {cfg.provider_name}{hint}"
         raise AuthError(msg, provider=cfg.provider_name, model=cfg.model)
+    if cfg.api == "anthropic" and not isinstance(key, PlanLogin):
+        import anthropic  # noqa: PLC0415
+
+        from enzo.brain.adapters.anthropic_brain import AnthropicBrain  # noqa: PLC0415
+
+        return AnthropicBrain(
+            model=cfg.model,
+            client=anthropic.AsyncAnthropic(
+                api_key=key,
+                base_url=cfg.base_url,
+                timeout=TIMEOUT,
+                http_client=brain_http_client(),
+            ),
+            effort=cast("Effort | None", cfg.effort),
+            forced_tool_choice=bool(cfg.forced_tool_choice),
+            tool_search=cfg.tool_search,
+        )
+    import openai  # noqa: PLC0415
+
+    from enzo.brain.adapters.openai_brain import OpenAIBrain  # noqa: PLC0415
+
     if isinstance(key, PlanLogin):
         if cfg.api != "openai-responses" or cfg.provider_name != "openai" or cfg.base_url:
             msg = f"{cfg.provider_name} cannot use a ChatGPT sign-in"
@@ -53,19 +76,6 @@ def build_brain(
             plan=True,
             cache_off=cfg.cache_off,
         )
-    if cfg.api == "anthropic":
-        return AnthropicBrain(
-            model=cfg.model,
-            client=anthropic.AsyncAnthropic(
-                api_key=key,
-                base_url=cfg.base_url,
-                timeout=TIMEOUT,
-                http_client=brain_http_client(),
-            ),
-            effort=cast("Effort | None", cfg.effort),
-            forced_tool_choice=bool(cfg.forced_tool_choice),
-            tool_search=cfg.tool_search,
-        )
     return OpenAIBrain(
         model=cfg.model,
         client=openai.AsyncOpenAI(
@@ -78,6 +88,14 @@ def build_brain(
         cache_off=cfg.cache_off,
         tool_search=cfg.tool_search,
     )
+
+
+def warm(brains: Iterable[BrainConfig]) -> None:
+    """Load what these brains run on, so that the first message doesn't wait for it. Slow (it
+    reads thousands of files): run it in a thread."""
+    for api in {cfg.api for cfg in brains}:
+        adapter = "anthropic_brain" if api == "anthropic" else "openai_brain"
+        importlib.import_module(f"enzo.brain.adapters.{adapter}")
 
 
 def has_key(

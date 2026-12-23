@@ -1,10 +1,7 @@
 """Live credential checks: is this key accepted by the provider? (spec §8.2 status check)."""
 
-import anthropic
 import httpx2
-import openai
 
-from enzo.brain.adapters import anthropic_brain, openai_brain
 from enzo.brain.config import BrainConfig
 from enzo.brain.errors import (
     AuthError,
@@ -23,7 +20,12 @@ async def check_api_key(
     Raises the canonical errors (AuthError for a rejected key, connection/server errors when the
     provider cannot be reached). One attempt, no retries (ADR 0002).
     """
+    # The provider's SDK loads only when its key is checked (enzo.brain.factory says why).
     if cfg.api == "anthropic":
+        import anthropic  # noqa: PLC0415
+
+        from enzo.brain.adapters import anthropic_brain  # noqa: PLC0415
+
         a_client = anthropic.AsyncAnthropic(
             api_key=api_key,
             base_url=cfg.base_url,
@@ -33,6 +35,10 @@ async def check_api_key(
         with anthropic_brain.mapped_errors(cfg.model):
             await a_client.models.list(limit=1)
         return
+    import openai  # noqa: PLC0415
+
+    from enzo.brain.adapters import openai_brain  # noqa: PLC0415
+
     o_client = openai.AsyncOpenAI(
         api_key=api_key,
         base_url=cfg.base_url,

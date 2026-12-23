@@ -28,9 +28,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import openai
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,6 +50,9 @@ from enzo.media.providers import (
 from enzo.paths import shown
 from enzo.tools.files import FileToolError, Workspace
 from enzo.tools.registry import Outgoing, Prepared, Tool, tool
+
+if TYPE_CHECKING:
+    import openai
 
 log = logging.getLogger("enzo.media")
 
@@ -387,7 +389,7 @@ class Media:
         )
 
     async def _call(
-        self, client: openai.AsyncOpenAI, cfg: MediaConfig, p: ImageParams | VideoParams
+        self, client: "openai.AsyncOpenAI", cfg: MediaConfig, p: ImageParams | VideoParams
     ) -> Made:
         if isinstance(p, ImageParams):
             fmt = IMAGE_TYPES[PurePosixPath(p.save_as).suffix.lower()]

@@ -4,7 +4,6 @@ The body is the recording itself (its type comes from its bytes, not the header)
 the user's own account once and never kept or logged; only the words come back.
 """
 
-import openai
 from fastapi import APIRouter, HTTPException, Request, params
 from pydantic import BaseModel
 

@@ -19,13 +19,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
-import openai
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from enzo.brain.config import VoiceConfig
+from enzo.later import later
 from enzo.media.providers import provider_words
 from enzo.store.schema import VoiceNoteRow
+
+if TYPE_CHECKING:
+    import openai
+else:
+    openai = later("openai")  # loads with the first request, not when Enzo starts
 
 log = logging.getLogger("enzo.voice")
 
@@ -135,7 +141,7 @@ class Voice:
         return made
 
     async def _call(
-        self, client: openai.AsyncOpenAI, cfg: VoiceConfig, data: bytes, kind: str
+        self, client: "openai.AsyncOpenAI", cfg: VoiceConfig, data: bytes, kind: str
     ) -> Transcript:
         who = provider_words(cfg.provider)
         try:
@@ -194,7 +200,7 @@ def _seconds(usage: object) -> Decimal | None:
     return seconds if seconds.is_finite() and seconds >= 0 else None
 
 
-def _failed(exc: openai.APIStatusError, who: str) -> VoiceError:
+def _failed(exc: "openai.APIStatusError", who: str) -> VoiceError:
     if exc.status_code in (401, 403):
         return VoiceError(f"{who} did not accept the key: check it with /check.", 502)
     if exc.status_code == 429:

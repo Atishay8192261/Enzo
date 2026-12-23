@@ -23,13 +23,18 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 import httpx2
-import openai
 
 from enzo.brain.config import MediaConfig, Quality, Shape
+from enzo.later import later
+
+if TYPE_CHECKING:
+    import openai
+else:
+    openai = later("openai")  # loads with the first request, not when Enzo starts
 
 #: OpenAI image sizes for each shape (the three sizes with published per-image prices).
 OPENAI_SIZES: dict[Shape, str] = {
@@ -305,7 +310,7 @@ def _sniff(data: bytes) -> str:
     return "application/octet-stream"
 
 
-def _failed(exc: openai.APIStatusError, who: str) -> MediaFailedError:
+def _failed(exc: "openai.APIStatusError", who: str) -> MediaFailedError:
     """A provider's error in plain words; its safety refusals said as exactly that."""
     body = _mapping(exc.body)
     code = str(body.get("code") or "")

@@ -3,9 +3,8 @@
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import openai
 from fastapi import APIRouter, HTTPException, Request, params, status
 from pydantic import BaseModel, Field
 
@@ -13,10 +12,16 @@ from enzo.accounts.service import AccountsService
 from enzo.brain import transport
 from enzo.brain.config import BrainsConfig, MediaConfig
 from enzo.images.store import ImageStore
+from enzo.later import later
 from enzo.media.ledger import MediaLedger
 from enzo.media.providers import Download, downloader, provider_words
 from enzo.media.tools import MAX_LIMIT_USD, Accounts, Media
 from enzo.store.repository import Store
+
+if TYPE_CHECKING:
+    import openai
+else:
+    openai = later("openai")  # loads with the first request, not when Enzo starts
 
 
 def build_media(
@@ -25,7 +30,7 @@ def build_media(
     """Images and videos with the user's own keys; a plan sign-in alone does not cover them."""
     section = config.media
 
-    def client_for(cfg: MediaConfig, key: str) -> openai.AsyncOpenAI:
+    def client_for(cfg: MediaConfig, key: str) -> "openai.AsyncOpenAI":
         return openai.AsyncOpenAI(
             api_key=key,
             base_url=cfg.base_url,
