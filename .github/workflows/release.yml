@@ -265,19 +265,7 @@ jobs:
         working-directory: server
         run: uv build --out-dir ../dist/python
       - name: Check what the wheel carries
-        run: |
-          wheel=$(ls dist/python/enzo_agent-"$VERSION"-py3-none-any.whl)
-          python3 - "$wheel" <<'PY'
-          import json, sys, zipfile
-          names = zipfile.ZipFile(sys.argv[1]).namelist()
-          for needed in ("enzo/_release.json", "enzo/webapp/index.html", "enzo/migrations/env.py", "enzo/brain/brains.toml"):
-              assert needed in names, f"{needed} missing from the wheel"
-          meta = json.loads(zipfile.ZipFile(sys.argv[1]).read("enzo/_release.json"))
-          targets = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
-          assert sorted(meta["tui"]) == targets, meta
-          assert sorted(meta["pgvector"]["builds"]) == targets, meta
-          print("wheel ok:", len(names), "files")
-          PY
+        run: python3 .github/release/check_wheel.py dist/python/enzo_agent-"$VERSION"-py3-none-any.whl
       - name: The dependency versions and the SHA-256 of every package install.sh downloads
         run: |
           python3 .github/release/install_files.py "$VERSION" \
