@@ -26,10 +26,13 @@ async def take_out_recalled(
     heading: str,
     marks: Collection[str],
     gone: Callable[[str], bool],
+    gone_inside: Callable[[str], bool] | None = None,
 ) -> int:
-    """Remove every line ``gone`` says belongs to a deleted record from the recall parts that
-    start with ``heading``, in every user message that holds one of ``marks``. A part left with
-    no lines goes whole. Returns how many messages changed."""
+    """Take a deleted record out of the recall parts that start with ``heading``, in every user
+    message that holds one of ``marks``. A record is a line starting ``- `` and the indented
+    lines under it: ``gone`` says which records go whole, and ``gone_inside`` which indented
+    lines go from a record that stays (a person's fact). A part left with no record goes whole.
+    Returns how many messages changed."""
     if not marks:
         return 0
     found = await session.scalars(
@@ -46,7 +49,7 @@ async def take_out_recalled(
         message = Message.model_validate(row.body)
         if not message.parts:
             continue
-        parts = (message.parts[0], *_without(message.parts[1:], heading, gone))
+        parts = (message.parts[0], *_without(message.parts[1:], heading, gone, gone_inside))
         if parts != message.parts:
             row.body = message.model_copy(update={"parts": parts}).model_dump(mode="json")
             edited[row.conversation_id] = min(row.seq, edited.get(row.conversation_id, row.seq))
@@ -57,14 +60,28 @@ async def take_out_recalled(
     return changed
 
 
-def _without(parts: Sequence[Part], heading: str, gone: Callable[[str], bool]) -> list[Part]:
+def _without(
+    parts: Sequence[Part],
+    heading: str,
+    gone: Callable[[str], bool],
+    gone_inside: Callable[[str], bool] | None,
+) -> list[Part]:
     out: list[Part] = []
     for part in parts:
         if not (isinstance(part, TextPart) and part.text.startswith(heading)):
             out.append(part)
             continue
         lines = part.text.split("\n")
-        kept = [line for line in lines if not gone(line)]
+        kept: list[str] = []
+        skipping = False
+        for line in lines:
+            if line.startswith("- "):
+                skipping = gone(line)
+            elif not line.startswith("  "):
+                skipping = False
+            if skipping or (line.startswith("  ") and gone_inside and gone_inside(line)):
+                continue
+            kept.append(line)
         if kept == lines:
             out.append(part)
         elif any(line.startswith("- ") for line in kept):

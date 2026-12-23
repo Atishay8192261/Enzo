@@ -44,3 +44,8 @@ for `/forget`, the web's Delete, the brain's `forget` and a line removed from Me
   those.
 - The other choice, not saving recall with the message, would change every turn's history (a
   cache miss and the same thinking problem on every turn) and leave old chats as they were.
+- The same holds for people (ADR 0036): forgetting a person takes their record out of saved
+  messages, with the ties other people's records showed to them; forgetting one fact takes its
+  line. Goals and tracked items can only be closed, not deleted, so their lines stay. An other
+  name forgotten on its own stays in old messages' "(also …)" for now. Excerpts of a chat
+  deleted forever, recalled into another chat, belong with Delete forever (ADR 0018).

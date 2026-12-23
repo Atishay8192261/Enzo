@@ -29,7 +29,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
@@ -41,6 +41,7 @@ from enzo.people.people_md import PEOPLE_FILE, FactLine, Parsed, Section, parse,
 from enzo.people.records import (
     HAND_EDIT,
     ORDER,
+    PEOPLE_HEADING,
     SINGLE,
     Birthday,
     FactKind,
@@ -49,8 +50,11 @@ from enzo.people.records import (
     Person,
     PersonFact,
     SaidBy,
+    fact_marks,
+    person_line_start,
 )
 from enzo.schedule.recurrence import describe, next_after, zone
+from enzo.store.recalled import take_out_recalled
 from enzo.store.schema import (
     Conversation,
     GoalRow,
@@ -928,7 +932,20 @@ async def _forget_fact(session: AsyncSession, fact_id: int) -> int:
         chain.append(row.replaces)
         row = await session.get(PersonFactRow, row.replaces)
     await session.execute(delete(PersonFactRow).where(PersonFactRow.id.in_(chain)))
+    await _take_out_facts(session, chain)
     return len(chain)
+
+
+async def _take_out_facts(session: AsyncSession, fact_ids: Sequence[int]) -> None:
+    """Deleted facts' lines go from every chat they rode into (security review, 2026-12-23)."""
+    marks = tuple(m for i in fact_ids for m in fact_marks(i))
+    await take_out_recalled(
+        session,
+        heading=PEOPLE_HEADING,
+        marks=marks,
+        gone=lambda _line: False,
+        gone_inside=lambda line: any(m in line for m in marks),
+    )
 
 
 async def _forget_person(session: AsyncSession, person_id: int) -> tuple[int, ...]:
@@ -947,7 +964,23 @@ async def _forget_person(session: AsyncSession, person_id: int) -> tuple[int, ..
     )
     for job in birthday_jobs:
         job.status, job.next_run_at = "cancelled", None
+    facts = list(  # theirs, and ties others hold to them: all go with them (foreign keys)
+        await session.scalars(
+            select(PersonFactRow.id).where(
+                or_(PersonFactRow.person_id == person_id, PersonFactRow.other_id == person_id)
+            )
+        )
+    )
     await session.execute(delete(PersonRow).where(PersonRow.id == person_id))
+    start = person_line_start(person_id)
+    marks = tuple(m for i in facts for m in fact_marks(i))
+    await take_out_recalled(  # their record, and their ties shown on other people's records
+        session,
+        heading=PEOPLE_HEADING,
+        marks=(start.removeprefix("- "), *marks),
+        gone=lambda line: line.startswith(start),
+        gone_inside=lambda line: any(m in line for m in marks),
+    )
     for job in birthday_jobs:
         log.info("reminder.cancelled", extra={"reminder": job.id, "person": person_id})
     return tuple(j.id for j in birthday_jobs)
