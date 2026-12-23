@@ -104,6 +104,15 @@ def test_an_update_backs_the_database_up_first_and_keeps_the_last_two(
     assert version(old_database) == _behind_head()  # backing up changes nothing
 
 
+def test_the_backup_folder_enzo_makes_is_private(
+    old_database: Db, folders: backup.Folders, home: Path
+) -> None:
+    assert not home.exists()
+    assert backup.before_update(old_database.url, folders) is not None
+    assert home.stat().st_mode & 0o777 == 0o700
+    assert backup.before_updates_folder().stat().st_mode & 0o777 == 0o700
+
+
 def test_nothing_is_backed_up_when_no_migration_will_run(
     old_database: Db, folders: backup.Folders, home: Path
 ) -> None:

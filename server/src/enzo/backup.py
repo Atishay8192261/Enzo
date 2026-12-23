@@ -204,6 +204,8 @@ def before_update(url: str, folders: Folders, *, to: Path | None = None) -> Made
     backup fails: the database must not change without a copy to go back to."""
     if not _behind(url):
         return None
+    if to is None and not default_folder().exists():
+        _folder(default_folder())  # made only as a parent, everyone on the computer could open it
     target = _folder((to or before_updates_folder()).expanduser().resolve())
     need = _database_bytes(url) + sum(p.stat().st_size for p, _ in _listing(folders, target)[0])
     free = shutil.disk_usage(target).free
