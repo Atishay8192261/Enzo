@@ -1705,6 +1705,47 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     expect(within(list).getByText("Nothing yet.")).toBeTruthy();
   });
 
+  it("keeps a Don't bring up change made while a delete was still going", async () => {
+    let finish!: () => void;
+    const forgetMemory = vi.fn(
+      (_id: number) =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const sister = { ...KNEE, id: 5, text: "Priya is my sister." };
+    const setMemoryQuiet = vi.fn(async (_id: number, quiet: boolean) => ({ ...sister, quiet }));
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, sister], file: null })),
+        forgetMemory,
+        setMemoryQuiet,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    await within(list).findByText("Saw Dr. Lee about my knee.");
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Delete Saw Dr. Lee about my knee." }),
+    );
+    fireEvent.click(within(list).getByRole("button", { name: "Delete" }));
+    // While the delete runs, the other memory goes quiet.
+    const priya = within(list).getByText("Priya is my sister.").closest("li");
+    if (!priya) throw new Error("no row");
+    fireEvent.click(within(priya).getByRole("button", { name: "Don't bring up" }));
+    await within(priya).findByText("quiet");
+    // The delete finishes: the quiet change stays.
+    await act(async () => finish());
+    await waitFor(() => expect(within(list).queryByText("Saw Dr. Lee about my knee.")).toBeNull());
+    const after = within(list).getByText("Priya is my sister.").closest("li");
+    if (!after) throw new Error("no row");
+    expect(within(after).getByText("quiet")).toBeTruthy();
+    expect(within(after).getByRole("button", { name: "May bring up" })).toBeTruthy();
+    expect(document.activeElement).toBe(
+      within(list).getByRole("button", { name: "Delete Priya is my sister." }),
+    );
+  });
+
   it("keeps the memory and says why when the delete fails", async () => {
     const forgetMemory = vi.fn(async (_id: number) => {
       throw new Error("HTTP 404: There is no current memory 4.");

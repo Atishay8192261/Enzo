@@ -119,13 +119,17 @@ export function RememberedList({
     setBusy(true);
     client.forgetMemory(m.id).then(
       () => {
-        const all = items ?? [];
-        const at = all.findIndex((x) => x.id === m.id);
-        const next = all[at + 1] ?? all[at - 1];
-        focusNext.current = next ? next.id : "heading";
+        // From the list as it is now, not as it was when Delete was pressed: a "Don't bring up"
+        // change made while the delete ran must stay.
+        setItems((prev) => {
+          const all = prev ?? [];
+          const at = all.findIndex((x) => x.id === m.id);
+          const next = at < 0 ? undefined : (all[at + 1] ?? all[at - 1]);
+          focusNext.current = next ? next.id : "heading";
+          return all.filter((x) => x.id !== m.id);
+        });
         setAsking(null);
         setBusy(false);
-        setItems(all.filter((x) => x.id !== m.id));
         setSaid("Deleted.");
       },
       (e: unknown) => {
