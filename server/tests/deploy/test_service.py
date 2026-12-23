@@ -48,6 +48,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: str) 
     monkeypatch.setenv("ENZO_NOTIFY", "0")
     monkeypatch.delenv("ENZO_VAULT_KEY", raising=False)
     monkeypatch.setattr(service, "_home", lambda: home)
+    monkeypatch.setattr(service, "SYSTEMD_BOOTED", tmp_path)  # this container has no systemd
     return {"bin": bin_dir, "home": home, "state": state, "config": tmp_path / "config"}
 
 
@@ -191,6 +192,28 @@ def test_no_user_manager_or_a_taken_port_changes_nothing(
     assert f"Port {port} is used" in str(taken.problem)
     assert not (machine["home"] / ".config/systemd/user/enzo.service").exists()
     assert not (machine["config"] / KEY_FILE).exists()
+
+
+def test_a_machine_systemd_did_not_start_says_so_and_how_on_wsl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """systemctl is installed, but systemd did not start the machine (WSL without systemd, a
+    container): no login can help, so the advice is not "log in over SSH" (found 2026-12-23
+    running `enzo service install` in such a container)."""
+    bin_dir = fakes.install(tmp_path / "bin", "systemctl", "loginctl")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("PATH", fakes.path_with(bin_dir))
+    monkeypatch.setenv("FAKE_STATE", str(tmp_path / "fake"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setattr(service, "SYSTEMD_BOOTED", tmp_path / "not-booted", raising=False)
+    exe = fakes.enzo_command(bin_dir)
+    done = service.install(exe, fakes.free_port(), mgr=service.Systemd(home), wait_s=5)
+    assert not done.ok
+    assert "doesn't run systemd" in str(done.problem)
+    assert "/etc/wsl.conf" in str(done.problem)
+    assert "SSH" not in str(done.problem)
+    assert not (home / ".config/systemd/user/enzo.service").exists()
 
 
 def test_a_service_that_keeps_failing_is_reported_with_its_last_lines(
