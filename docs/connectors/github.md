@@ -27,8 +27,9 @@ Enzo reaches only those repositories, and can't create new ones with this sign-i
 that has **Administration: read and write**. If Enzo says it was not given a repository, add it on the same page.
 If GitHub won't install the app, connect a token instead (Option B): `/login github token`.
 
-`/logout github` removes the sign-in from this computer. To end it at GitHub too, revoke Enzo Personal Agent in
-[GitHub's settings](https://github.com/settings/applications), under **Authorized GitHub Apps**.
+`/logout github` removes the sign-in from this computer. To end it at GitHub too, open
+[GitHub's settings](https://github.com/settings/applications), the **Authorized GitHub Apps** tab, and press **Revoke**
+next to Enzo Personal Agent. Taking away its repositories is separate: uninstall it under **Installed GitHub Apps**.
 
 If you would rather not use Enzo's app, there are two other ways:
 

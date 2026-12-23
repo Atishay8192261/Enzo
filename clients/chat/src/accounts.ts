@@ -70,7 +70,7 @@ export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications
 
 /** How to end a GitHub sign-in at GitHub, which Enzo cannot do itself (ADR 0113). */
 export const GITHUB_MANUAL =
-  "To be sure, revoke it in your GitHub Settings → Applications. Enzo's app is under Authorized GitHub Apps, named Enzo Personal Agent.";
+  "To be sure, open the Authorized GitHub Apps tab in your GitHub Settings → Applications and press Revoke next to Enzo Personal Agent. To take away its repositories too, uninstall it under Installed GitHub Apps.";
 
 /** Where users see their Tavily keys; a sign-in uses the one Tavily names `mcp_auth_default`. */
 export const TAVILY_ACCOUNT_URL = "https://app.tavily.com";
