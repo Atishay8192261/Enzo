@@ -318,6 +318,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     googleSignIn: async () => ({ status: "pending" as const, message: null }),
     setGoogleClient: vi.fn(async () => {}),
+    forgetGoogleClient: vi.fn(async () => {}),
     startGitHubSignIn: async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",

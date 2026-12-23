@@ -1,5 +1,6 @@
 import {
   type AccountsClient,
+  googleWaiting,
   type SetupClient,
   signInWithChatGPT,
   signInWithGitHub,
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyPrompt } from "./KeyPrompt.tsx";
 import {
   connectedAs,
+  GOOGLE_READY,
   keyPage,
   MAC_SETTINGS,
   modelAccounts,
@@ -89,6 +91,8 @@ export function Setup({
 
   const connection = (provider: string) =>
     connections.find((c) => c.provider === provider && c.connected);
+  /** Whose Google sign-in app is used; undefined: none yet, so the steps to make one show. */
+  const googleReady = connections.find((c) => c.provider === "google")?.sign_in_app ?? undefined;
   const githubCanSignIn = connections.some(
     (c) => c.provider === "github" && c.methods.includes("github"),
   );
@@ -244,8 +248,7 @@ export function Setup({
     const result = await signInWithGoogle(client, {
       access,
       open: openUrl,
-      waiting: (url) =>
-        busy(`Finish signing in with Google in your browser. If no page opened, go to:\n${url}`),
+      waiting: (url) => busy(googleWaiting(url, googleReady === "enzo")),
     });
     if (result.needsClient) {
       setNote(null);
@@ -487,7 +490,7 @@ export function Setup({
     );
   }
 
-  const text = STEPS[step];
+  const text = step === "google" && googleReady ? GOOGLE_READY : STEPS[step];
   const how =
     step === "github" && githubCanSignIn
       ? ["Sign in with GitHub in your browser, or paste a personal access token."]

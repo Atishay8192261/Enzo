@@ -18,7 +18,9 @@ import {
   feedText,
   fileSize,
   forkPoints,
+  GOOGLE_SETUP_DOC,
   type GoalsClient,
+  googleWaiting,
   type HelpersClient,
   type IdeasClient,
   type ImagesClient,
@@ -55,6 +57,7 @@ import {
   type TrashClient,
   toolsWord,
   useChat,
+  usesEnzosGoogle,
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -715,14 +718,12 @@ export function App({
   /** Sign in with Google; with no OAuth client yet, the hidden prompt asks for the user's own. */
   const googleSignIn = async (access: GoogleAccess, card: CardHandle): Promise<Reply> => {
     card.show("Opening your browser to sign in with Google…");
+    const enzos = await usesEnzosGoogle(client);
     const result = await signInWithGoogle(client, {
       access,
       open: openUrl,
       // The link gets its own line: a terminal must never wrap it into other words.
-      waiting: (url) =>
-        card.show(
-          `Finish signing in with Google in your browser. If no page opened, go to:\n${url}`,
-        ),
+      waiting: (url) => card.show(googleWaiting(url, enzos)),
     });
     if (result.needsClient) {
       setLogin({ provider: "google", card, google: access });
@@ -756,6 +757,10 @@ export function App({
     startLogin: (provider) => setLogin({ provider, card }),
     askSecret: (what, submit) => setLogin({ provider: "", card, what, secret: { submit } }),
     signInWithGoogle: (access) => googleSignIn(access, card),
+    ownGoogleSetup: () => {
+      setLogin({ provider: "google", card, google: "full" });
+      return `Your own Google setup takes about 2 minutes, once. Follow the steps, then paste the client ID and secret below (the client file works too):\n${GOOGLE_SETUP_DOC}`;
+    },
     signInWithGitHub: async () => {
       card.show("Starting GitHub sign-in…");
       const result = await signInWithGitHub(client, {

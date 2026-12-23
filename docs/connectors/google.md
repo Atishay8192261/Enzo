@@ -1,6 +1,6 @@
 # Gmail, Google Calendar and Google Drive: setup and operations
 
-Spec §8.2 asks for this document before the connector is used. Design: ADR 0026.
+Spec §8.2 asks for this document before the connector is used. Design: ADR 0026 and ADR 0112.
 
 ## What Enzo can do
 
@@ -16,11 +16,36 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0026
   HTML email, or send a draft "as is" without showing it; share, trash, move or change a Drive
   file, or upload anything but text. Those are not offered at all.
 
-## Quick setup (one time, about 2 minutes)
+## Connect (one click)
 
-Enzo signs in to Google with an OAuth client that lives in **your own** Google Cloud project, so
-your Google access stays yours (ADR 0026 explains why, and the alternative). Google's own quick
-setup makes that client in one page: it turns on Gmail, Calendar, Drive and Google's MCP servers
+- **Web app:** **Accounts → Google → Continue with Google**. Google's page opens; pick your account and allow.
+- **Terminal:** `/login google`, or `enzo setup`.
+
+Google has not reviewed Enzo yet, so it first shows "Google hasn't verified this app". Choose **Advanced**, then
+**Go to Enzo (unsafe)**. You are signing in to the Enzo on your own computer: your email, events and files go to no
+Enzo server, and the sign-in is kept in your keychain (ADR 0112).
+
+Two limits come with an app that everyone shares:
+
+- **Google may block the sign-in.** Until its review, Google lets 100 new people in, ever.
+- **Google may say the daily limit is reached.** Everyone who uses Enzo's sign-in shares one.
+
+In either case use your own Google setup, below: it has limits of its own.
+
+A copy of Enzo that comes without the shared sign-in (run from a clone, or a build made without it) asks for your own
+setup the first time.
+
+## Use your own Google setup
+
+Your own app in your own Google Cloud project, for your account only. Enzo uses it instead of the shared one.
+
+- **Web app:** **Accounts → Google → Use your own Google setup**. To go back, sign out, then **Remove your own Google
+  setup**.
+- **Terminal:** `/login google own`. To go back: `/login google enzo`.
+
+### Quick setup (one time, about 2 minutes)
+
+Google's own quick setup makes that client in one page: it turns on Gmail, Calendar, Drive and Google's MCP servers
 for them, and makes a Desktop app client that works only for your Google account.
 
 1. Open Google's quick setup with the Google account you want Enzo to use:
@@ -31,15 +56,15 @@ for them, and makes a Desktop app client that works only for your Google account
 4. Agree to Google's policy and press **Continue**. Copy the **Client ID** (it ends in
    `.apps.googleusercontent.com`) and the **Client Secret** (new ones start with `GOCSPX-`).
    If the secret is no longer shown, open the client under **Clients** and choose **Add secret**.
-5. Web app: **Accounts → Google → Continue with Google**, paste the ID and the secret in their
-   boxes, then **Connect**. Terminal: `/login google` or `enzo setup`, then paste the client ID
-   and then the secret at the hidden prompt (the downloaded client file works too).
+5. Web app: **Accounts → Google → Use your own Google setup**, paste the ID and the secret in their
+   boxes, then **Connect**. Terminal: `/login google own`, then paste the client ID and then the
+   secret at the hidden prompt (the downloaded client file works too).
 6. Continue from step 7 below.
 
 If the quick setup page is not open to your account (a work account's admin can block it), do
 it by hand:
 
-## Setup by hand (one time, about 10 minutes)
+### Setup by hand (one time, about 10 minutes)
 
 1. Open <https://console.cloud.google.com/> with the Google account you want Enzo to use, and
    create a project (for example "Enzo").
@@ -60,9 +85,9 @@ it by hand:
 5. Optional but recommended: **Audience → Publish app** ("In production"). In "Testing", Google
    ends every sign-in after 7 days and Enzo asks you to sign in again. Publishing your own app
    needs no review for personal use; Google still shows "Google hasn't verified this app".
-6. In Enzo's terminal app: `/login google`. Enzo asks for the client file: paste the whole JSON
-   at the hidden prompt and press Enter. (Web app: Accounts → Google → Continue with Google, then
-   paste the file in the field that appears.)
+6. In Enzo's terminal app: `/login google own`. Enzo asks for the client file: paste the whole JSON
+   at the hidden prompt and press Enter. (Web app: Accounts → Google → Use your own Google setup,
+   then paste the file in the field that appears.)
 7. In the terminal app, Enzo opens your default browser. In web Accounts, choose **Copy sign-in
    link** (or select and copy the address manually) and paste it into a regular browser on the
    same computer as the Enzo gateway. Don't open the link in ChatGPT's in-app browser or on
@@ -73,13 +98,15 @@ it by hand:
    both services, choose **Accounts → Google → Check** or run `/check google`. If the link expired,
    start again with **Continue with Google** or `/login google`.
 
+## Read only, or leave
+
 Reading only: `/login google read` asks for read access and nothing else. To change your
 choice, sign in again. To leave: `/logout google` (revokes Enzo's access at Google and says
 whether Google confirmed it; if not, it links to your Google Account), or remove Enzo at
 <https://myaccount.google.com/connections>.
 
-If someone hosts an Enzo build that ships its own verified client, step 1 to 6 go away:
-`ENZO_GOOGLE_CLIENT_ID` / `ENZO_GOOGLE_CLIENT_SECRET` set a client for one install.
+To set a client for one install (a machine you deploy Enzo to), use `ENZO_GOOGLE_CLIENT_ID` and
+`ENZO_GOOGLE_CLIENT_SECRET`. It wins over Enzo's; one you add in Accounts wins over both.
 
 ## What Google is asked for (least privilege)
 
@@ -143,10 +170,11 @@ its link) and summarizes; it never pastes raw data or names its tools.
 | `/check google`, or before promising scheduled email/calendar work | Renews the sign-in at Google, then one small read each: "Gmail works. Google Calendar works. Allowed: …", or what failed |
 | Access removed at Google, or a 7-day "Testing" sign-in ran out | Forgets the tokens, removes the tools, says "Sign in again: /login google"; never says it checked |
 | Google rejects the token (401) | Stops that service until you reconnect with `/login google` |
-| Rate limit (429, or a quota error) | Stops that service (Gmail, Calendar or Drive) for 15 minutes; nothing is retried; it reports what was done |
+| Rate limit (429, or a quota error) | Stops that service (Gmail, Calendar or Drive) for 15 minutes; nothing is retried; it reports what was done, and says when the limit is the shared one |
+| Google no longer accepts Enzo's shared app | Keeps your sign-in, and says to run `enzo update` or use your own setup |
 | Google lacks a permission (403 insufficient scopes) | Says so plainly; nothing else stops |
 | An API not enabled in your project | Shows Google's message with its link to enable it |
-| Google rejects a fresh sign-in at once | Usually the client lacks "Use this client for an AI-powered agent": tick it (setup step 4), then `/login google` |
+| Google rejects a fresh sign-in at once | Usually the client lacks "Use this client for an AI-powered agent": tick it (setup by hand, step 4), then `/login google` |
 | Google wants your own yes as well (a send, an invite) | Shows Google's question on Enzo's card; your yes answers it for that one action only (below) |
 | Google unreachable at startup | Enzo starts without those tools and logs `connector unavailable` |
 
@@ -155,7 +183,7 @@ its link) and summarizes; it never pastes raw data or names its tools.
 Use your own Google account and only test emails to yourself. Each step says what to expect.
 
 1. `enzo`, then `/connections`: `google: not connected: /login google (or /login google read: …)`.
-2. Setup steps 1 to 5 above, then `/login google`. Expect the request for the client file with a
+2. Setup by hand, steps 1 to 5 above, then `/login google own`. Expect the request for the client file with a
    link to this page on its own line. Paste the JSON: dots only, never the text.
 3. In the browser: unverified-app screen, consent with five Gmail/Calendar boxes. Allow all.
    Expect "Connected Google as <you>: Gmail (read, send, drafts) and Google Calendar (read,

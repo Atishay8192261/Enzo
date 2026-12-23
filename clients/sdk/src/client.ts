@@ -1395,6 +1395,11 @@ export interface ProviderConnection {
   label: string | null;
   /** Why a saved account cannot be used now, and how to fix it (issue #233). */
   problem?: string | null;
+  /**
+   * Google only: whose sign-in app is used: Enzo's ("enzo": one click), the user's own ("yours")
+   * or one from the environment ("configured"). Null: none yet, the user sets one up (ADR 0112).
+   */
+  sign_in_app?: "enzo" | "yours" | "configured" | null;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */
@@ -2189,6 +2194,11 @@ export class GatewayClient {
   /** Keep the user's own Google OAuth client (the downloaded file's text) in the vault. */
   async setGoogleClient(client: string): Promise<void> {
     await this.#json("PUT", "/connections/google/client", { client });
+  }
+
+  /** Forget the user's own Google client: signing in uses Enzo's again. Ends a sign-in made with it. */
+  async forgetGoogleClient(): Promise<void> {
+    await this.#json("DELETE", "/connections/google/client");
   }
 
   /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */

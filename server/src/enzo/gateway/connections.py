@@ -64,6 +64,9 @@ class ConnectionOut(BaseModel):
     label: str | None
     #: Why a saved connection cannot be used now, and how to fix it (issue #233).
     problem: str | None = None
+    #: Google only: whose sign-in app is used, "enzo" (one click), "yours" or "configured" (the
+    #: environment's); None: not set up.
+    sign_in_app: Literal["enzo", "yours", "configured"] | None = None
 
 
 class DisconnectOut(BaseModel):
@@ -191,6 +194,7 @@ def connection_routes(auth: params.Depends) -> APIRouter:
                 purpose=s.purpose,
                 label=s.label,
                 problem=s.problem,
+                sign_in_app=s.sign_in_app,
             )
             for s in a.status()
         ]

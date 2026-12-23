@@ -88,6 +88,12 @@ function argumentsFor(
         ...(connections.some((c) => c.methods.includes("google"))
           ? [["google read", "Gmail and Calendar, reading only"] as [string, string]]
           : []),
+        ...(connections.some((c) => c.sign_in_app === "enzo")
+          ? [["google own", "with your own Google setup"] as [string, string]]
+          : []),
+        ...(connections.some((c) => c.sign_in_app === "yours")
+          ? [["google enzo", "with Enzo's sign-in, not your own setup"] as [string, string]]
+          : []),
         ...(connections.some((c) => c.methods.includes("github"))
           ? [["github token", "paste a personal access token instead"] as [string, string]]
           : []),

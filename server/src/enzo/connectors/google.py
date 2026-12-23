@@ -26,6 +26,7 @@ Setup and operations: docs/connectors/google.md. Auth: Sign in with Google
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -76,6 +77,11 @@ LOGIN = "/login google"
 
 #: Google's 403 and 429 wordings for quotas (Google API error reasons), besides "rate limit".
 RATE_LIMIT_PHRASES = ("quota exceeded", "ratelimitexceeded", "resource_exhausted")
+#: With the client Enzo ships, Google counts every Enzo user together (ADR 0112).
+SHARED_LIMIT = (
+    "Everyone who uses Enzo's Google sign-in shares one daily limit at Google. For a limit of "
+    "your own, use your own Google setup (Settings > Accounts, or /login google own)."
+)
 
 type Needs = tuple[frozenset[str], ...]
 
@@ -657,11 +663,18 @@ class GoogleConnectors:
 
             return connect
 
+        advice = SHARED_LIMIT if sign_in.uses_shipped() else ""
+
+        def connector(server: McpServer, url: str) -> McpConnector:
+            server = replace(server, rate_limit_advice=advice)
+            return McpConnector(server, factory(url), ready=ready)
+
         gmail_url, calendar_url, drive_url = self._urls
-        gmail = McpConnector(gmail_server(me, granted), factory(gmail_url), ready=ready)
-        calendar = McpConnector(calendar_server(granted), factory(calendar_url), ready=ready)
-        drive = McpConnector(drive_server(granted), factory(drive_url), ready=ready)
-        return gmail, calendar, drive
+        return (
+            connector(gmail_server(me, granted), gmail_url),
+            connector(calendar_server(granted), calendar_url),
+            connector(drive_server(granted), drive_url),
+        )
 
     async def tools(self) -> list[Tool[Any, Any]]:
         """The tools the granted access allows; none when Google is not connected. A service that
