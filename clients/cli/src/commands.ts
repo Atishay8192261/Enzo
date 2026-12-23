@@ -108,6 +108,8 @@ export type PickerKind =
   | "model"
   | "chats"
   | "delete"
+  | "erase"
+  | "emptytrash"
   | "memory"
   | "forget"
   | "reminders"
@@ -211,6 +213,12 @@ export interface CommandContext {
   renameChat(title: string): Promise<Reply>;
   /** Move this chat to the trash (after the user confirmed) and start a fresh one. */
   deleteChat(): Promise<Reply>;
+  /** Ask before deleting one trashed chat forever, or the whole trash (``chat`` null). */
+  askErase(chat: { id: string; title: string | null } | null, count: number): Reply;
+  /** Delete for good what the user just confirmed; null: nothing was being asked about. */
+  eraseConfirmed(): Promise<Reply>;
+  /** The user kept it in the trash. */
+  keepTrashed(): void;
   /** The list of memories to forget one from, or why there is none. */
   pickMemory(): Promise<Reply>;
   /** Ask before forgetting this memory. */
@@ -381,21 +389,33 @@ const chats: Command = {
 };
 
 const trash: Command = {
-  usage: "/trash [restore <number>]",
-  summary: "chats you deleted: list them, or bring one back",
+  usage: "/trash [restore <number> | delete <number> | empty]",
+  summary: "chats you deleted: list them, bring one back, or delete for good (asks first)",
   args: 1,
   optional: true,
   rest: true,
+  also: ["keep", "confirm"],
   async run(ctx, arg) {
     const words = arg.split(/\s+/).filter(Boolean);
+    if (words.length === 1 && words[0] === "keep") {
+      ctx.keepTrashed();
+      return null;
+    }
+    if (words.length === 1 && words[0] === "confirm") return ctx.eraseConfirmed();
     const listed = await ctx.client.trashedConversations();
     if (words.length === 0) return trashReply(listed);
     const [verb, n] = words;
+    if (verb === "empty" && words.length === 1) {
+      if (listed.length === 0) return "The trash is empty.";
+      return ctx.askErase(null, listed.length);
+    }
     const at = Number(n);
-    if (verb !== "restore" || words.length !== 2 || !Number.isInteger(at) || at < 1)
+    const known = verb === "restore" || verb === "delete";
+    if (!known || words.length !== 2 || !Number.isInteger(at) || at < 1)
       return error(`Usage: ${trash.usage}`);
     const chat = listed[at - 1];
     if (!chat) return error(`There is no chat ${at} in the trash: see /trash.`);
+    if (verb === "delete") return ctx.askErase(chat, 1);
     await ctx.client.restoreConversation(chat.id);
     return `Brought back “${chat.title ?? "Untitled chat"}”: it's in /chats again.`;
   },
@@ -409,6 +429,7 @@ export function trashReply(chats: readonly { title: string | null }[]): Reply {
     "Chats you deleted, newest first:",
     ...lines,
     "Bring one back with /trash restore <number>.",
+    "Delete one for good with /trash delete <number>, or all of them with /trash empty.",
   ].join("\n");
 }
 

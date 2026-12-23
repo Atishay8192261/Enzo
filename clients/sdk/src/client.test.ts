@@ -571,6 +571,20 @@ describe("GatewayClient", () => {
     ]);
   });
 
+  it("deletes a trashed chat forever, or empties the trash, and says how many went", async () => {
+    const seen: Seen[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://enzo",
+      fetch: fakeFetch((url) => Response.json({ chats: url.endsWith("/trash") ? 3 : 1 }), seen),
+    });
+    expect(await client.deleteForever("c 1")).toBe(1);
+    expect(await client.emptyTrash()).toBe(3);
+    expect(seen.map((x) => `${x.init.method} ${x.url}`)).toEqual([
+      "DELETE http://enzo/conversations/trash/c%201",
+      "DELETE http://enzo/conversations/trash",
+    ]);
+  });
+
   it("opens the main chat, pins a chat, and keeps, lists and closes ideas (ADR 0059)", async () => {
     const seen: Seen[] = [];
     const idea = { id: 3, text: "Learn the cello", status: "open" };

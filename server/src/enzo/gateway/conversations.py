@@ -1,10 +1,11 @@
 """Conversation endpoints: create, read, choose a brain, run turns over SSE (approvals:
 ``enzo.gateway.approvals``)."""
 
+import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Annotated, Any, Protocol, Self
 
@@ -36,6 +37,7 @@ from enzo.agent.service import (
     TurnInProgressError,
     TurnMeta,
 )
+from enzo.agent.temporary import forget_files
 from enzo.agent.used import Used
 from enzo.brain.config import TIERS
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextDelta, ToolCall
@@ -50,6 +52,8 @@ from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.tools.focus import focused
 from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
 from enzo.tools.unstored import sources_of, sources_of_turn
+
+log = logging.getLogger("enzo.gateway.conversations")
 
 
 def get_service(request: Request) -> ConversationService:
@@ -404,6 +408,12 @@ def _context(router: APIRouter) -> None:
         return ContextOut.of(use) if use else None
 
 
+class ErasedOut(BaseModel):
+    """How many chats were deleted for good."""
+
+    chats: int
+
+
 class TrashedChatOut(ChatOut):
     """A chat in the trash, and when it was put there."""
 
@@ -438,12 +448,35 @@ def _trash(router: APIRouter) -> None:
             if c.trashed_at is not None
         ]
 
+    @router.delete("/trash", response_model=ErasedOut)
+    async def empty_trash(s: ServiceDep) -> ErasedOut:
+        """Delete every chat in the trash for good. It can't be undone: the apps ask first."""
+        return ErasedOut(chats=len(await _erase(s, None)))
+
+    @router.delete("/trash/{conversation_id}", response_model=ErasedOut)
+    async def delete_forever(conversation_id: uuid.UUID, s: ServiceDep) -> ErasedOut:
+        """Delete one chat in the trash for good. It can't be undone: the apps ask first."""
+        if not await _erase(s, conversation_id):
+            raise HTTPException(404, "this chat is not in the trash")
+        return ErasedOut(chats=1)
+
     @router.post("/{conversation_id}/restore", status_code=204)
     async def restore(conversation_id: uuid.UUID, s: ServiceDep) -> None:
         """Back in the list, as it was; what was approved for its session stays ended."""
         await _require(s, conversation_id)
         if not await s.store.restore(conversation_id):
             raise HTTPException(409, "this chat is not in the trash")
+
+
+async def _erase(s: ConversationService, conversation_id: uuid.UUID | None) -> list[uuid.UUID]:
+    """Chats in the trash, deleted for good with what they kept on disk (see Store.erase_trashed).
+    Memories, people, goals and the files in the user's Enzo folder stay."""
+    gone, loose = await s.store.erase_trashed(conversation_id)
+    stored = s.outputs.root if s.outputs is not None else None
+    await forget_files(gone, loose, stored=stored, images=s.images, now=datetime.now(UTC))
+    if gone:
+        log.info("trash.erased", extra={"chats": len(gone)})
+    return gone
 
 
 def _main_chat(router: APIRouter) -> None:

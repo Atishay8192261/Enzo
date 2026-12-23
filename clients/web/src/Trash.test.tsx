@@ -1,0 +1,104 @@
+import type { TrashClient } from "@enzo/chat";
+import type { TrashedChat } from "@enzo/sdk";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SETTINGS_GROUPS } from "./Settings.tsx";
+import { DeletedChats } from "./Trash.tsx";
+
+afterEach(cleanup);
+
+const chat = (id: string, title: string | null): TrashedChat => ({
+  id,
+  title,
+  brain: "fast",
+  created_at: "2026-12-20T10:00:00Z",
+  last_active: "2026-12-20T10:00:00Z",
+  messages: 2,
+  pinned: false,
+  trashed_at: "2026-12-21T10:00:00Z",
+});
+
+function fake(chats: TrashedChat[], more: Partial<TrashClient> = {}): TrashClient {
+  let left = [...chats];
+  return {
+    trashedConversations: vi.fn(async () => left),
+    restoreConversation: vi.fn(async (id: string) => {
+      left = left.filter((c) => c.id !== id);
+    }),
+    deleteForever: vi.fn(async (id: string) => {
+      left = left.filter((c) => c.id !== id);
+      return 1;
+    }),
+    emptyTrash: vi.fn(async () => {
+      const n = left.length;
+      left = [];
+      return n;
+    }),
+    ...more,
+  };
+}
+
+describe("Deleted chats (ADR 0018)", () => {
+  it("is a section of Settings", () => {
+    expect(SETTINGS_GROUPS.flat()).toContain("Deleted chats");
+  });
+
+  it("lists the trash and brings a chat back", async () => {
+    const client = fake([chat("c1", "Plan my week"), chat("c2", null)]);
+    render(<DeletedChats client={client} />);
+    expect(await screen.findByText("Plan my week")).toBeTruthy();
+    expect(screen.getByText("Untitled chat")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Restore Plan my week" }));
+    await screen.findByText("Brought back “Plan my week”: it's in your chats again.");
+    expect(client.restoreConversation).toHaveBeenCalledWith("c1");
+    expect(screen.queryByText("Plan my week")).toBeNull();
+  });
+
+  it("asks before deleting one forever; Keep deletes nothing", async () => {
+    const client = fake([chat("c1", "Plan my week"), chat("c2", "Gift ideas")]);
+    render(<DeletedChats client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Plan my week forever" }));
+    expect(screen.getByText("Delete it forever? This can't be undone.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(client.deleteForever).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Plan my week forever" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    await screen.findByText("Deleted “Plan my week” forever.");
+    expect(client.deleteForever).toHaveBeenCalledWith("c1");
+    expect(client.deleteForever).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Plan my week")).toBeNull();
+    expect(screen.getByText("Gift ideas")).toBeTruthy();
+  });
+
+  it("asks before emptying the trash, says how many, and shows it empty", async () => {
+    const client = fake([chat("c1", "Plan my week"), chat("c2", "Gift ideas")]);
+    render(<DeletedChats client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    expect(screen.getByText("Delete all 2 chats forever? This can't be undone.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(client.emptyTrash).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete all forever" }));
+    await screen.findByText("Deleted 2 chats forever.");
+    expect(client.emptyTrash).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("The trash is empty.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Empty trash" })).toBeNull();
+  });
+
+  it("says so when the trash is empty, and when it can't be read or emptied", async () => {
+    render(<DeletedChats client={fake([])} />);
+    expect(await screen.findByText("The trash is empty.")).toBeTruthy();
+    cleanup();
+    const failing = fake([chat("c1", "Plan my week")], {
+      deleteForever: vi.fn(async () => {
+        throw new Error("/conversations/trash/c1 failed: HTTP 404: this chat is not in the trash");
+      }),
+    });
+    render(<DeletedChats client={failing} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Plan my week forever" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Couldn't delete it"),
+    );
+  });
+});
