@@ -703,6 +703,28 @@ describe("accounts", () => {
     expect(connect).toHaveBeenCalledWith("github", "ghp-fake-000000000000");
   });
 
+  it("/login tavily signs in in the browser, and /login tavily key still takes a key", async () => {
+    const tavily = {
+      provider: "tavily",
+      connected: false,
+      method: null,
+      connected_at: null,
+      methods: ["tavily", "api_key"],
+      models: [],
+      tools: ["web_search"],
+      purpose: "optional: raises web search limits (search works without it)",
+      label: null,
+    };
+    const client = fakeClient({ connections: async () => [tavily] });
+    await using s = await screen(client);
+    await enter(s, "/login tavily");
+    await until(s, "Signed in with Tavily: web search uses your account's limits now.", 5000);
+    expect(client.startTavilySignIn).toHaveBeenCalledTimes(1);
+    await enter(s, "/login tavily key");
+    await until(s, "Paste your tavily API key (hidden)");
+    expect(client.startTavilySignIn).toHaveBeenCalledTimes(1);
+  });
+
   it("/login github falls back to token prompt when only api_key is configured, and /logout github is honest", async () => {
     const startGitHubSignIn = mock(async () => ({
       login_id: "gh1",

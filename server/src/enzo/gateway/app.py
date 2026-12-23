@@ -56,7 +56,7 @@ from enzo.gateway.approvals import approval_routes
 from enzo.gateway.browser_control import browser_control_routes
 from enzo.gateway.browser_preview import browser_preview_routes
 from enzo.gateway.chat_search import search_routes
-from enzo.gateway.chatgpt import RedactAuthQuery, chatgpt_routes
+from enzo.gateway.chatgpt import LOOPBACK, RedactAuthQuery, chatgpt_routes
 from enzo.gateway.connections import build_accounts, connection_routes
 from enzo.gateway.conversations import ServiceDep, conversation_routes
 from enzo.gateway.custom_connectors import (
@@ -95,6 +95,7 @@ from enzo.gateway.quiet import quiet_routes
 from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
+from enzo.gateway.tavily import tavily_routes
 from enzo.gateway.updates import update_routes
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
@@ -345,6 +346,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
     app.include_router(github_routes(auth))
+    app.include_router(tavily_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
     app.include_router(home_routes(auth, cfg))
@@ -404,6 +406,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             tracked=tracked,
             http=web,
             tavily_key=lambda: acct.api_key("tavily"),
+            tavily_account=acct.tavily_search,
             on_set=runner.poke,
             index=index,
             private=(cfg.config_dir,),
@@ -630,6 +633,8 @@ def _accounts_and_brains(
         acct.enable_google(http, configured=_google_client(cfg), shipped=shipped.shipped_google())
     if acct.github is None:
         enable_github(acct, cfg, http)
+    if acct.tavily is None:
+        acct.enable_tavily(f"http://{LOOPBACK}:{cfg.port}")
     google = GoogleConnectors(lambda: acct.google)
     acct.set_google_check(google.check)
     env = os.environ if cfg.use_env_keys else None  # opt-in only (#24)
@@ -952,6 +957,8 @@ class Connectors:
     async def close(self) -> None:
         if self._accounts.github is not None:
             await self._accounts.github.close()
+        if self._accounts.tavily is not None:
+            await self._accounts.tavily.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

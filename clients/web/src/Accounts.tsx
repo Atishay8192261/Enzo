@@ -9,6 +9,9 @@ import {
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
+  signInWithTavily,
+  TAVILY_ACCOUNT_URL,
+  TAVILY_MANUAL,
 } from "@enzo/chat";
 import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -160,6 +163,28 @@ export function Accounts({
             text: `${result.text} To retry in Accounts, choose Continue with Google.`,
             error: true,
           };
+    });
+  };
+
+  /** Tavily's own sign-in page in a new tab. */
+  const continueWithTavily = () => {
+    const tab = blankTab();
+    let sent = false;
+    setNotice(null);
+    void run("tavily", async () => {
+      const result = await signInWithTavily(client, {
+        open: (url) => {
+          sendTo(tab, url);
+          sent = true;
+        },
+        waiting: (url) =>
+          setNotice({
+            text: "Finish signing in with Tavily in the new tab.",
+            link: { href: url, label: "Open the sign-in page" },
+          }),
+      });
+      if (!sent) tab?.close(); // it never got a page to show
+      return { text: result.text, error: !result.ok };
     });
   };
 
@@ -383,6 +408,16 @@ export function Accounts({
                       Continue with ChatGPT
                     </button>
                   )}
+                  {c.methods.includes("tavily") && (
+                    <button
+                      type="button"
+                      className="tavily"
+                      disabled={busy !== null}
+                      onClick={() => continueWithTavily()}
+                    >
+                      Continue with Tavily
+                    </button>
+                  )}
                   <KeyForm
                     provider={c.provider}
                     {...(c.provider === "github"
@@ -445,15 +480,14 @@ export function Accounts({
 
 /** A sign-in is signed out of; a key is disconnected. */
 const leaveVerb = (c: ProviderConnection) =>
-  c.method === "chatgpt" || c.method === "google" || c.method === "github"
-    ? "Sign out"
-    : "Disconnect";
+  c.method && c.method in SIGN_INS ? "Sign out" : "Disconnect";
 
 /** What the confirm asks: "Sign out of ChatGPT?", "Disconnect Anthropic?". */
 function leaveQuestion(c: ProviderConnection): string {
   if (c.method === "chatgpt") return "Sign out of ChatGPT?";
   if (c.method === "google") return "Sign out of Google?";
   if (c.method === "github") return "Sign out of GitHub?";
+  if (c.method === "tavily") return "Sign out of Tavily?";
   return `Disconnect ${named(c.provider)}?`;
 }
 
@@ -482,6 +516,13 @@ const SIGN_INS: Record<
     ended: "GitHub removed Enzo's access.",
     manual: "To be sure, remove Enzo in your GitHub Settings → Applications.",
     link: { href: GITHUB_APPLICATIONS_URL, label: "GitHub Settings → Applications" },
+  },
+  tavily: {
+    name: "Tavily",
+    by: "Tavily",
+    ended: "Tavily ended Enzo's access.",
+    manual: TAVILY_MANUAL,
+    link: { href: TAVILY_ACCOUNT_URL, label: "Your Tavily account" },
   },
 };
 

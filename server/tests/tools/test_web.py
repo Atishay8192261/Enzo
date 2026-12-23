@@ -103,7 +103,7 @@ async def test_search_uses_a_connected_key_and_passes_filters() -> None:
     ("status", "key", "message"),
     [
         (401, fake_key("tavily"), "rejected the Tavily key: run /login tavily"),
-        (429, None, "limit reached: connect a free Tavily key with /login tavily"),
+        (429, None, "limit reached: sign in to a free Tavily account with /login tavily"),
         (432, fake_key("tavily"), "web search limit reached"),
         (500, None, r"the search service failed \(HTTP 500\)"),
     ],

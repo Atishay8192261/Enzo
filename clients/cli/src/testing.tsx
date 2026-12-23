@@ -447,6 +447,14 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     setGoogleClient: mock(async () => {}),
     forgetGoogleClient: mock(async () => {}),
+    startTavilySignIn: mock(async () => ({
+      login_id: "t1",
+      url: "http://127.0.0.1:8787/auth/tavily/t1",
+    })),
+    tavilySignIn: async () => ({
+      status: "connected" as const,
+      message: "Signed in with Tavily: web search uses your account's limits now.",
+    }),
     startGitHubSignIn: mock(async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",

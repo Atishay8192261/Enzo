@@ -5,6 +5,7 @@ import {
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
+  signInWithTavily,
 } from "@enzo/chat";
 import type { DesktopPermissions, GoogleAccess, ProviderConnection } from "@enzo/sdk";
 import { useKeyboard } from "@opentui/react";
@@ -17,6 +18,7 @@ import {
   MAC_SETTINGS,
   modelAccounts,
   providerName,
+  SEARCH_READY,
   STEPS,
   type StepId,
   stepsFor,
@@ -33,6 +35,7 @@ type Action =
   | { kind: "key"; provider: string }
   | { kind: "chatgpt" }
   | { kind: "google"; access: GoogleAccess }
+  | { kind: "tavily" }
   | { kind: "github" }
   | { kind: "open"; url: string }
   | { kind: "permissions" }
@@ -91,6 +94,7 @@ export function Setup({
 
   const connection = (provider: string) =>
     connections.find((c) => c.provider === provider && c.connected);
+  const tavilyCanSignIn = connections.some((c) => c.methods.includes("tavily"));
   /** Whose Google sign-in app is used; undefined: none yet, so the steps to make one show. */
   const googleReady = connections.find((c) => c.provider === "google")?.sign_in_app ?? undefined;
   const githubCanSignIn = connections.some(
@@ -114,7 +118,9 @@ export function Setup({
     const fix =
       id === "github" && last.current?.kind === "github"
         ? "Make sure you entered the code on GitHub and approved access, then try again."
-        : STEPS[id].fix;
+        : last.current?.kind === "tavily"
+          ? "Finish on Tavily's page in your browser, then try again. Or skip: search works without it."
+          : STEPS[id].fix;
     setNote({ ok: false, text: `${why}\n${fix}` });
     setPhase({ kind: "choose" });
     setSelected(0);
@@ -206,7 +212,9 @@ export function Setup({
             ? [`Make a ${providerName(action.provider)} API key at:`, page]
             : action.provider === "github" && githubCanSignIn
               ? STEPS.github.how
-              : [],
+              : action.provider === "tavily" && tavilyCanSignIn
+                ? STEPS.search.how
+                : [],
         );
         setNote(null);
         return setPhase({ kind: "key", provider: action.provider });
@@ -217,6 +225,8 @@ export function Setup({
         return void google(action.access);
       case "github":
         return void github();
+      case "tavily":
+        return void tavily();
       case "open":
         void openUrl(action.url).catch(() => {});
         setNote({
@@ -259,6 +269,17 @@ export function Setup({
     }
     if (!result.ok) return failed("google", result.text);
     await check("google", "google", "Google");
+  };
+
+  const tavily = async () => {
+    busy("Opening your browser to sign in with Tavily…");
+    const result = await signInWithTavily(client, {
+      open: openUrl,
+      waiting: (url) =>
+        busy(`Finish signing in with Tavily in your browser. If no page opened, go to:\n${url}`),
+    });
+    if (!result.ok) return failed("search", result.text);
+    await check("search", "tavily", "Tavily");
   };
 
   const github = async () => {
@@ -357,7 +378,18 @@ export function Setup({
       return out;
     }
     if (id === "search") {
-      return [{ label: "Paste my Tavily key", action: { kind: "key", provider: "tavily" } }];
+      return [
+        ...(tavilyCanSignIn
+          ? [
+              {
+                label: "Sign in with Tavily",
+                description: "free, in your browser",
+                action: { kind: "tavily" } satisfies Action,
+              },
+            ]
+          : []),
+        { label: "Paste my Tavily key", action: { kind: "key", provider: "tavily" } },
+      ];
     }
     if (id === "google") {
       return [
@@ -490,7 +522,12 @@ export function Setup({
     );
   }
 
-  const text = step === "google" && googleReady ? GOOGLE_READY : STEPS[step];
+  const text =
+    step === "google" && googleReady
+      ? GOOGLE_READY
+      : step === "search" && tavilyCanSignIn
+        ? SEARCH_READY
+        : STEPS[step];
   const how =
     step === "github" && githubCanSignIn
       ? ["Sign in with GitHub in your browser, or paste a personal access token."]

@@ -909,8 +909,10 @@ button.chatgpt:hover:not(:disabled) {
 [data-theme="dark"] button.chatgpt:hover:not(:disabled) {
   background: #e8e8e8;
 }
-/* A neutral "Continue with Google" button: outlined, like the account's own sign-in pages. */
-button.google {
+/* Neutral "Continue with Google" and "Continue with Tavily" buttons: outlined, like the
+ * account's own sign-in pages. */
+button.google,
+button.tavily {
   width: 100%;
   padding: 9px 12px;
   border-radius: 999px;
@@ -919,15 +921,18 @@ button.google {
   color: #1f1f1f;
   font-weight: 600;
 }
-button.google:hover:not(:disabled) {
+button.google:hover:not(:disabled),
+button.tavily:hover:not(:disabled) {
   background: #f2f2f2;
 }
-[data-theme="dark"] button.google {
+[data-theme="dark"] button.google,
+[data-theme="dark"] button.tavily {
   background: #131314;
   border-color: #8e918f;
   color: #e3e3e3;
 }
-[data-theme="dark"] button.google:hover:not(:disabled) {
+[data-theme="dark"] button.google:hover:not(:disabled),
+[data-theme="dark"] button.tavily:hover:not(:disabled) {
   background: #222;
 }
 button.github {
