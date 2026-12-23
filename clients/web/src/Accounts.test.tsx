@@ -55,6 +55,9 @@ function fake(
       };
     }),
     checkConnection: async () => ({ ok: true, detail: null }),
+    cancelChatGPTSignIn: vi.fn(),
+    cancelGoogleSignIn: vi.fn(),
+    cancelTavilySignIn: vi.fn(),
     startChatGPTSignIn: vi.fn(async () => ({
       login_id: "l1",
       url: "http://127.0.0.1:8787/auth/chatgpt/l1",
@@ -305,6 +308,46 @@ describe("Accounts", () => {
     consented = true;
     await screen.findByText(/Connected Google as ada@example.com/, {}, { timeout: 3000 });
     expect(tab.close).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("cancels a waiting sign-in: it ends in Enzo, its tab closes, and the buttons work again", async () => {
+    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const pending = async () => ({ status: "pending" as const, message: null });
+    const cancelled = () => vi.fn(async () => ({ status: "failed" as const, message: null }));
+    const client = fake(
+      {
+        chatGPTSignIn: pending as unknown as AccountsClient["chatGPTSignIn"],
+        googleSignIn: pending,
+        tavilySignIn: pending,
+        cancelChatGPTSignIn: cancelled() as unknown as AccountsClient["cancelChatGPTSignIn"],
+        cancelGoogleSignIn: cancelled(),
+        cancelTavilySignIn: cancelled(),
+      },
+      [
+        { ...row("openai", false), methods: ["chatgpt", "api_key"] },
+        { ...googleRow(), sign_in_app: "enzo" },
+        { ...row("tavily", false), models: [], methods: ["tavily", "api_key"] },
+      ],
+    );
+    render(<Accounts client={client} />);
+    for (const [name, cancel, id] of [
+      ["ChatGPT", client.cancelChatGPTSignIn, "l1"],
+      ["Google", client.cancelGoogleSignIn, "g1"],
+      ["Tavily", client.cancelTavilySignIn, "t1"],
+    ] as const) {
+      tab.close.mockClear();
+      const start = await screen.findByRole("button", { name: `Continue with ${name}` });
+      await waitFor(() => expect(start).toHaveProperty("disabled", false));
+      fireEvent.click(start);
+      fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+      const said = await screen.findByText(`${name} sign-in cancelled.`);
+      expect(said.closest('[role="status"]')).not.toBeNull(); // what they asked for, not an error
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(id);
+      expect(tab.close).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    }
     open.mockRestore();
   });
 

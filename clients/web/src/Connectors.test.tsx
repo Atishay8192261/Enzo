@@ -114,6 +114,65 @@ describe("Connections tabs (ADR 0109)", () => {
     open.mockRestore();
   });
 
+  it("cancels while the sign-in waits, and leaves nothing behind", async () => {
+    const tab = { opener: null, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const signIn = {
+      startConnectorSignIn: vi.fn(async () => ({ login_id: "l1", url: "http://x/auth" })),
+      connectorSignIn: vi.fn(async () => ({ status: "pending", message: null, preview: null })),
+      cancelConnectorSignIn: vi.fn(async () => ({
+        status: "failed",
+        message: null,
+        preview: null,
+      })),
+    };
+    render(<Connectors client={{ ...(client([], []) as object), ...signIn } as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Notion" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByText("Sign-in cancelled. Nothing was added.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(signIn.cancelConnectorSignIn).toHaveBeenCalledExactlyOnceWith("l1");
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Connect Notion" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(screen.getByLabelText("Connector name")).toHaveProperty("value", "");
+    open.mockRestore();
+  });
+
+  it("forgets a finished sign-in that is not added, and says what removing leaves", async () => {
+    const tab = { opener: null, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const signIn = {
+      startConnectorSignIn: vi.fn(async () => ({ login_id: "l1", url: "http://x/auth" })),
+      connectorSignIn: vi.fn(async () => ({
+        status: "connected",
+        message: null,
+        preview: { name: "notion", label: "Notion", tools: [] },
+      })),
+      cancelConnectorSignIn: vi.fn(async () => ({})),
+      removeConnector: vi.fn(async () => {}),
+    };
+    render(<Connectors client={{ ...(client([linear], []) as object), ...signIn } as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Suggested" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Notion" }));
+    const preview = await screen.findByRole("region", { name: "New connector" });
+    fireEvent.click(within(preview).getByRole("button", { name: "Cancel" }));
+    await screen.findByText("Not added. Nothing was saved.");
+    expect(signIn.cancelConnectorSignIn).toHaveBeenCalledExactlyOnceWith("l1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connected" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Linear" }));
+    const ask = screen.getByRole("group", { name: "Remove Linear?" });
+    expect(ask.textContent).toContain("Remove it and sign out?");
+    fireEvent.click(within(ask).getByRole("button", { name: "Remove" }));
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Removed Linear and its sign-in from this computer. To end Enzo's access there too, remove Enzo in Linear's own settings.",
+    );
+    open.mockRestore();
+  });
+
   it("names each server by its label, and says why one stopped or failed", async () => {
     const stopped = {
       ...linear,

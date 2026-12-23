@@ -47,9 +47,11 @@ import {
   type QuietClient,
   quietCommand,
   reasonOf,
+  removedWords,
   resolveChoice,
   type ScheduleClient,
   type SpendingClient,
+  signInEnded,
   spendTokens,
   spendWords,
   spentChatName,
@@ -1243,10 +1245,9 @@ export const COMMANDS: Record<string, Command> = {
       }
       const [name] = rest;
       if (verb === "check" && name && rest.length === 1) {
-        // A signed-in server checks by signing in again, not by reconnecting (ADR 0098).
-        const mine = (await ctx.client.connectors()).find((c) => c.name === name);
-        if (mine?.sign_in) return ctx.signInAgainConnector(name);
-        return connectorLine(await ctx.client.recheckConnector(name));
+        const now = await ctx.client.recheckConnector(name);
+        // Only a sign-in that ended needs a new one: a service that was down does not.
+        return signInEnded(now) ? ctx.signInAgainConnector(name) : connectorLine(now);
       }
       const [, tool] = rest;
       if ((verb === "on" || verb === "off") && name && tool && rest.length === 2) {
@@ -1261,8 +1262,9 @@ export const COMMANDS: Record<string, Command> = {
           .join("\n");
       }
       if (verb === "remove" && name && rest.length === 1) {
+        const mine = (await ctx.client.connectors()).find((c) => c.name === name);
         await ctx.client.removeConnector(name);
-        return `Removed ${name}: its tools and its key are gone.`;
+        return removedWords(mine ?? { label: name, has_key: true, sign_in: false });
       }
       return error(`Usage: ${COMMANDS["/connectors"]?.usage}`);
     },
@@ -1597,8 +1599,18 @@ export function parseConnector(
 
 /** The link while the user signs in to a server (its own line: a terminal must never wrap it). */
 export function signInWords(name: string, url: string, tip: string | null = null): string {
-  const finish = `Finish signing in to ${name} in your browser.${tip ? ` ${tip}` : ""}`;
+  const finish = `Finish signing in to ${name} in your browser (Esc cancels).${tip ? ` ${tip}` : ""}`;
   return `${finish} If no page opened, go to:\n${url}`;
+}
+
+/** The same for an account ("ChatGPT"): the link again on a line of its own, never wrapped. */
+export function finishWords(name: string, url: string): string {
+  return `Finish signing in with ${name} in your browser (Esc cancels). If no page opened, go to:\n${url}`;
+}
+
+/** GitHub's code and link while the user signs in, each on a line of its own. */
+export function codeWords(code: string, url: string): string {
+  return `Enter this code on GitHub (Esc cancels):\n${code}\nAt:\n${url}\nIf your browser did not open, go to the link above.`;
 }
 
 /** What a server offers, before the user decides: reads run, changes ask first. */

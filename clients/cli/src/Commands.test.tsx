@@ -425,7 +425,7 @@ describe("accounts", () => {
     );
     await enter(s, "/login google");
     const frame = await until(s, "/login google own");
-    expect(frame).toContain("Google hasn't reviewed Enzo yet");
+    expect(frame.replace(/[\s│]+/g, " ")).toContain("Google hasn't reviewed Enzo yet");
     expect(opened).toEqual(["http://127.0.0.1:8787/auth/google/g1"]);
     done = true;
     await until(s, "Connected Google as ada@example.com.");
