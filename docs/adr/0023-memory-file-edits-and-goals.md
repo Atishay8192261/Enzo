@@ -40,6 +40,10 @@ the user's words.
      word, until the user moves or deletes them (never a secret: see 3).
    - Without the line that says which copy it is (the top was cut, the file was emptied),
      nothing is removed, and the user is told how to remove one.
+   - Cut inside a person's heading or other names ("## Be", "Also called: Be"), the half name goes to "Not
+     saved": no one new, no new name. Tests cut both files at every character.
+   - A copy from 0.4.1 or before has no last line, so its first cut would not show: the gateway's start
+     writes such a copy once more. Hand edits in it are read first, and told with the next message.
    - A deleted file is written again; nothing is forgotten.
    - A file that is not UTF-8 text is set aside as "Memory (unreadable copy <time>).md" before
      Enzo writes `Memory.md` again.

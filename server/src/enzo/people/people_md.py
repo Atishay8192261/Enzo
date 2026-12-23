@@ -186,16 +186,23 @@ def parse(body: str) -> Parsed:  # noqa: PLR0915 - one pass over the lines, case
         out.kept.append(stripped)
         out.moved = out.moved or not in_not_saved
     close()
-    return _half(out) if cut_short(body) else out
+    return _half(out, body.rsplit("\n", maxsplit=1)[-1].strip()) if cut_short(body) else out
 
 
-def _half(out: Parsed) -> Parsed:
-    """A file that was cut short: nothing is removed, and its last line may be half a fact."""
+def _half(out: Parsed, end: str) -> Parsed:
+    """A file that was cut short: nothing is removed, and its last line may be half a fact, or
+    half a name ("## Be" for Ben, "Also called: Be"): kept for the user, never someone new."""
     out.written_at = None
-    last = out.sections[-1].lines if out.sections else []
-    if last and last[-1].id is None:
-        out.kept.append(f"- {last.pop().raw}")
-        out.moved = True
+    if not out.sections:
+        return out
+    last = out.sections[-1]
+    half = [f"- {last.lines.pop().raw}"] if last.lines and last.lines[-1].id is None else []
+    if last.aliases and _ALSO.match(end):
+        half.append(f"- Also called: {last.aliases.pop()}")
+    if last.id is None and not last.lines and not last.aliases:
+        half.insert(0, f"- {out.sections.pop().name}")
+    out.kept += half
+    out.moved = out.moved or bool(half)
     return out
 
 
