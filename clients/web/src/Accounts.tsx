@@ -13,6 +13,7 @@ import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
+import { blankTab, CopyButton, SignInLink, sendTo } from "./SignInTab.tsx";
 
 interface Notice {
   text: string;
@@ -53,13 +54,6 @@ function withLink(text: string, label: string): Notice {
   return href?.startsWith("https://")
     ? { text: words ?? text, link: { href, label } }
     : { text, error: true };
-}
-
-/** A tab opened inside the click (so it is not blocked), cut off from this page. */
-function blankTab(): Window | null {
-  const tab = window.open("about:blank", "_blank");
-  if (tab) tab.opener = null;
-  return tab;
 }
 
 const failure = (e: unknown): Notice => ({
@@ -109,10 +103,7 @@ export function Accounts({
     void run("openai", async () => {
       const result = await signInWithChatGPT(client, {
         newAccount,
-        open: (url) => {
-          if (tab) tab.location.href = url;
-          else throw new Error("no tab");
-        },
+        open: (url) => sendTo(tab, url),
         waiting: (url) =>
           setNotice({
             text: "Finish signing in with ChatGPT in the new tab.",
@@ -167,9 +158,9 @@ export function Accounts({
           signal: stop.signal,
           waiting: ({ login_id, user_code, verification_url }) =>
             setNotice({
-              text: "Enter this code on GitHub to sign in:",
+              text: "Copy this code, open GitHub, and paste it there:",
               code: user_code,
-              link: { href: verification_url, label: verification_url },
+              link: { href: verification_url, label: "Open GitHub" },
               cancel: () => {
                 void client.cancelGitHubSignIn(login_id).then(
                   (attempt) => {
@@ -234,7 +225,8 @@ export function Accounts({
       {notice.code && (
         <>
           {" "}
-          <code className="device-code">{notice.code}</code>
+          <code className="device-code">{notice.code}</code>{" "}
+          <CopyButton text={notice.code} label="Copy code" />
         </>
       )}
       {notice.link && (
@@ -245,7 +237,9 @@ export function Accounts({
           </a>
         </>
       )}
-      {notice.googleSignInUrl && <GoogleSignInLink url={notice.googleSignInUrl} />}
+      {notice.googleSignInUrl && (
+        <SignInLink url={notice.googleSignInUrl} label="Google sign-in link" />
+      )}
       {notice.cancel && (
         <>
           {" "}
@@ -463,28 +457,6 @@ export function signedOut(provider: string, out: Disconnected): Notice {
     error: true,
     link: signIn.link,
   };
-}
-
-function GoogleSignInLink({ url }: { url: string }) {
-  const [feedback, setFeedback] = useState("");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setFeedback("Copied.");
-    } catch {
-      setFeedback("Could not copy. Select and copy the link manually.");
-    }
-  };
-  return (
-    <>
-      {" "}
-      <input aria-label="Google sign-in link" type="text" value={url} readOnly />{" "}
-      <button type="button" onClick={() => void copy()}>
-        Copy sign-in link
-      </button>
-      {feedback && <span> {feedback}</span>}
-    </>
-  );
 }
 
 function KeyForm({

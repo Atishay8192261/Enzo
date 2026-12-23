@@ -53,6 +53,12 @@ sign-in link, and how the code comes back.
 6. **Nothing else changes.** Tools, approvals, fencing, read-only rules and the installation pin (ADR 0062) work the
    same with a signed-in server.
 
+7. **One click means one click (added 2026-12-23).** Atishay: "for all the connectors we need to have one click sign
+   in". The web app opens the sign-in page in a new tab, made inside the click so the browser allows it, and cut off
+   from Enzo's page (`opener = null`). The link to copy stays for a browser that opens no tab, or opens it inside
+   another app. In the terminal a popular service needs only its name: `/connectors add notion`. The list is one JSON
+   file, shared by both apps and by `scripts/check_sign_ins.py`, which tries every address without an account.
+
 ## Not done
 
 - Client id metadata documents (decision 3), a client registered by hand, and sign-in for stdio servers (the MCP

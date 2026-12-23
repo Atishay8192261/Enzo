@@ -38,9 +38,11 @@ import {
   type PeopleClient,
   type PersonaClient,
   type PlaybooksClient,
+  POPULAR,
   type PrivacyClient,
   type ProjectsClient,
   phoneWords,
+  popular,
   type QuietClient,
   quietCommand,
   reasonOf,
@@ -1491,15 +1493,20 @@ async function safely(run: () => Reply | Promise<Reply>): Promise<Reply> {
 }
 
 const ADD_CONNECTOR =
-  "Usage: /connectors add <name> <url> [--sign-in | --key] [--header <name>]\n" +
+  `Usage: /connectors add <${POPULAR.map((p) => p.name).join(" | ")}>: sign in and it is connected\n` +
+  "   or: /connectors add <name> <url> [--sign-in | --key] [--header <name>]\n" +
   "   or: /connectors add <name> [--key] [--env <VARIABLE>] <command> [arguments …]";
 
-/** `/connectors add` words: a name, then a URL or a command; `--key` (or a header or a
- * variable for it) opens the hidden key prompt. A key is never typed on the command line. */
+/** `/connectors add` words: a popular service's name alone (it signs in, #230 D13), or a name,
+ * then a URL or a command; `--key` (or a header or a variable for it) opens the hidden key prompt. A key is never typed on the command line. */
 export function parseConnector(
   words: string[],
 ): { spec: ConnectorSpec; needsKey: boolean } | { error: string } {
   const [name, ...rest] = words;
+  const known = name && rest.length === 0 ? popular(name) : undefined;
+  if (known) {
+    return { spec: { name: known.name, url: known.url, sign_in: true }, needsKey: false };
+  }
   if (!name || rest.length === 0) return { error: ADD_CONNECTOR };
   const spec: ConnectorSpec = { name };
   let needsKey = false;
@@ -1562,7 +1569,9 @@ export function connectorLine(c: Connector): Reply {
 export function connectorsReply(all: Connector[]): Reply {
   if (all.length === 0) {
     return [
-      "No connectors of your own yet. Add an MCP server (Notion, Linear, a local one):",
+      `Nothing connected here yet. Sign in to one: ${POPULAR.map((p) => p.label).join(", ")}:`,
+      "  /connectors add notion",
+      "Or add your own MCP server:",
       "  /connectors add <name> <url> --sign-in",
       "  /connectors add <name> <url> --key",
       "  /connectors add <name> <command> [arguments …]",
