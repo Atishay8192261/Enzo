@@ -55,6 +55,11 @@ async def main() -> int:
     url, models = bundled_db.url_for_command(data_dir(), create=True), data_dir() / "models"
     assert url is not None
     folder = new_folder(args.out)
+    # The prompt names Enzo's folder: the same one for every ask keeps the provider's cache warm,
+    # as it is for a person. Left there only by a run that was killed.
+    now = args.out / "now"
+    if now.exists():
+        now.rename(folder / "left-by-a-killed-run")
     logs.configure(file=folder / "enzo.log", stream=None)
     # Never a key from the shell, and none of this Enzo's own addresses or folders.
     for name in [n for n in os.environ if n.startswith("ENZO_")]:
@@ -79,12 +84,13 @@ async def main() -> int:
                 else:
                     result = await run_ask(
                         ask,
-                        own=folder / (ask.id if args.times == 1 else f"{ask.id}-{n}"),
+                        own=now,
                         database_url=url,
                         accounts=accounts,
                         models=models,
                         brain=args.model,
                     )
+                    now.rename(folder / (ask.id if args.times == 1 else f"{ask.id}-{n}"))
                 results.append(result)
                 stopped = stopped or why_stop(results)
                 print(f"  {result.status:<9} {ask.id}", flush=True)

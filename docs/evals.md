@@ -45,6 +45,8 @@ The report, `~/enzo-real-asks/<run>/report.md`, holds every message, card, tool 
 checks: read the replies too, because a check cannot tell a good answer from a clumsy one. What Enzo
 made is in the folders next to it.
 
+- They run one at a time, most important first, and stop at your plan's limit or when two in a row
+  break off. All of them are about 1.5 million tokens (an estimate); the report counts what was sent and cached.
 - It uses the ChatGPT sign-in and web search of the Enzo on your computer, and nothing else of it. An
   API key is refused, so nothing is billed per token. Your chats, memory, mail and files stay out of
   reach, and it can't sign you out.
