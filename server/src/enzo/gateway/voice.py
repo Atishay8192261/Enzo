@@ -4,14 +4,22 @@ The body is the recording itself (its type comes from its bytes, not the header)
 the user's own account once and never kept or logged; only the words come back.
 """
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, HTTPException, Request, params
 from pydantic import BaseModel
 
 from enzo.accounts.service import AccountsService
 from enzo.brain import transport
 from enzo.brain.config import BrainsConfig, VoiceConfig
+from enzo.later import later
 from enzo.store.repository import Store
 from enzo.voice import MAX_BYTES, Voice, VoiceError
+
+if TYPE_CHECKING:
+    import openai
+else:
+    openai = later("openai")
 
 
 class VoiceStatusOut(BaseModel):
@@ -102,7 +110,7 @@ async def _body(request: Request) -> bytes:
 def build_voice(store: Store, config: BrainsConfig, acct: AccountsService) -> Voice:
     """Voice notes with the user's own key; a plan sign-in alone does not cover them."""
 
-    def client_for(cfg: VoiceConfig, key: str) -> openai.AsyncOpenAI:
+    def client_for(cfg: VoiceConfig, key: str) -> "openai.AsyncOpenAI":
         return openai.AsyncOpenAI(
             api_key=key,
             base_url=cfg.base_url,

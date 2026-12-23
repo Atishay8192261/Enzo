@@ -15,10 +15,16 @@ import math
 import wave
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import av
-import numpy as np
-import numpy.typing as npt
+from enzo.later import later
+
+if TYPE_CHECKING:
+    import av
+    import numpy as np
+    import numpy.typing as npt
+else:
+    av, np = later("av"), later("numpy")
 
 #: Samples a second in each piece: speech needs no more.
 RATE = 16_000
@@ -110,7 +116,7 @@ def _decoded(path: Path) -> Iterator[Samples]:
         raise RecordingError(f"{path.name} could not be read to the end ({exc})") from exc
 
 
-def _audio(container: av.container.InputContainer, path: Path) -> av.AudioStream:
+def _audio(container: "av.container.InputContainer", path: Path) -> "av.AudioStream":
     if not container.streams.audio:
         raise RecordingError(f"{path.name} has no sound in it")
     return container.streams.audio[0]

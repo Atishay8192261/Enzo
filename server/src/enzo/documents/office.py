@@ -41,7 +41,6 @@ from enzo.documents.deck import MAX_SLIDES, Deck, Size, Slide, pptx
 from enzo.documents.deck import check as check_deck
 from enzo.documents.deck import outline as deck_outline
 from enzo.documents.markdown import FindPicture, read_markdown
-from enzo.documents.pdf import pdf
 from enzo.documents.word import ImageBytes, word
 from enzo.images.store import ImageError, ImageStore
 from enzo.paths import shown
@@ -394,7 +393,10 @@ class Documents:
     def _save(self, relative: str, path: Path, content: Content, paper: Paper) -> Made:
         check(content)
         kind = FORMATS[path.suffix.lower()]
-        make = word if kind == "Word" else pdf
+        if kind == "Word":
+            make = word
+        else:  # loaded for the first PDF: its fonts and tables take 0.2 s and 15 MB
+            from enzo.documents.pdf import pdf as make  # noqa: PLC0415
         data = make(content, self._image_bytes, paper=paper)
         path.parent.mkdir(parents=True, exist_ok=True)
         _write(path, data, 0o644)

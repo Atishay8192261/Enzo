@@ -33,7 +33,7 @@ from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
-from enzo.brain.factory import build_brain, has_key
+from enzo.brain.factory import build_brain, has_key, warm
 from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
@@ -505,6 +505,9 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover()  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
+    # The connected accounts' SDKs load once Enzo answers, before the first message needs them.
+    usable = [brain for name, brain in config.brains.items() if router.available(name)]
+    app.state.warming = asyncio.create_task(asyncio.to_thread(warm, usable))
     try:
         yield
     finally:
