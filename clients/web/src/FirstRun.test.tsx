@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { GatewayError } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -184,5 +185,23 @@ describe("steps flow into each other", () => {
     run();
     fireEvent.click(screen.getByRole("button", { name: "Wake Enzo up" }));
     expect(document.querySelector(".fr-leaving")).toBeNull();
+  });
+});
+
+describe("no double image between steps", () => {
+  it("has the old step gone before any of the next one shows", () => {
+    const css = readFileSync(`${process.cwd()}/src/firstrun.css`, "utf8");
+    const seconds = (rule: string, re: RegExp) => {
+      const at = css.indexOf(`${rule} {`);
+      expect(at, rule).toBeGreaterThanOrEqual(0);
+      const m = css.slice(at, css.indexOf("}", at)).match(re);
+      expect(m, rule).not.toBeNull();
+      return Number(m?.[1]);
+    };
+    const gone = seconds(".fr-leaving", /fr-leave ([\d.]+)s/);
+    const shows = seconds(".fr-leaving + .fr-page", /fr-appear 1ms linear ([\d.]+)s/);
+    const firstWords = seconds(".fr-in", /fr-up [\d.]+s var\(--ease\) ([\d.]+)s/);
+    expect(gone).toBeLessThan(shows);
+    expect(shows).toBeLessThanOrEqual(firstWords);
   });
 });

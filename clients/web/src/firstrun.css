@@ -149,6 +149,7 @@
 }
 .fr-page p {
   margin: 0;
+  text-wrap: balance;
   font-size: 15px;
   line-height: 1.45;
   opacity: 0.92;
@@ -184,7 +185,7 @@
 
 /* The words of each step, one after another. */
 .fr-in {
-  animation: fr-up 0.6s var(--ease) 0.12s backwards;
+  animation: fr-up 0.6s var(--ease) 0.26s backwards;
 }
 /* Back: the new step comes down from above while the old one sinks away. */
 .fr-page[data-dir="back"] .fr-in {
@@ -195,9 +196,14 @@
   grid-row: 2;
   grid-column: 1;
 }
+/* The old step is gone (0.22 s) before anything of the next one shows (0.24 s on): the two
+ * never sit on top of each other. */
 .fr-leaving {
   pointer-events: none;
-  animation: fr-leave 0.36s var(--ease) forwards;
+  animation: fr-leave 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.fr-leaving + .fr-page {
+  animation: fr-appear 1ms linear 0.24s backwards;
 }
 .fr-leaving[data-dir="back"] {
   animation-name: fr-leave-back;
@@ -209,23 +215,23 @@
 .fr-form > :nth-child(2),
 .fr-rows > :nth-child(1),
 .fr-chips > :nth-child(1) {
-  animation-delay: 0.2s;
+  animation-delay: 0.34s;
 }
 .fr-page > :nth-child(3),
 .fr-form > :nth-child(3),
 .fr-rows > :nth-child(2),
 .fr-chips > :nth-child(2) {
-  animation-delay: 0.28s;
+  animation-delay: 0.42s;
 }
 .fr-page > :nth-child(4),
 .fr-form > :nth-child(4),
 .fr-rows > :nth-child(3),
 .fr-chips > :nth-child(3) {
-  animation-delay: 0.36s;
+  animation-delay: 0.5s;
 }
 .fr-page > :nth-child(n + 5),
 .fr-form > :nth-child(n + 5) {
-  animation-delay: 0.44s;
+  animation-delay: 0.58s;
 }
 /* Hello waits for the sun. */
 [data-step-name="hello"] > .fr-in {
@@ -502,6 +508,11 @@
   from {
     opacity: 0;
     transform: translateY(-18px);
+  }
+}
+@keyframes fr-appear {
+  from {
+    opacity: 0;
   }
 }
 @keyframes fr-leave {

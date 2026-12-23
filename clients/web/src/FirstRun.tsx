@@ -60,8 +60,8 @@ export function RisingMark({ size = 88 }: { size?: number }) {
   );
 }
 
-/** How long the step being left takes to slide away (firstrun.css, fr-leave). */
-const LEAVE_MS = 360;
+/** How long the step being left stays (firstrun.css: it is gone after 0.22 s). */
+const LEAVE_MS = 260;
 
 /** Motion is on: no "reduce motion" setting, and a browser that can tell. */
 function moves(): boolean {
@@ -225,7 +225,11 @@ export function FirstRun({
         <h2 ref={heading} tabIndex={-1} className="fr-in">
           What should I call you?
         </h2>
-        <p className="fr-in">I'll keep it in my memory. You can change or forget it any time.</p>
+        <p className="fr-in">
+          I'll keep it in my memory.
+          <br />
+          You can change or forget it any time.
+        </p>
         <input
           className="fr-field fr-in"
           aria-label="Your name"
