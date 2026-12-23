@@ -1,7 +1,8 @@
 name: Release
 
 # A tag v<version> (matching server/pyproject.toml) releases Enzo:
-#   1. the terminal app is compiled for macOS and Linux, smoke-tested, and the macOS builds signed;
+#   1. the terminal app is compiled for macOS and Linux, smoke-tested, the macOS build signed, and
+#      each one packed with xz;
 #      pgvector is built for the bundled Postgres on each platform, portable to any processor;
 #   2. the web app is built; the search-by-meaning model is downloaded from its source and checked
 #      against the hashes Enzo pins (ADR 0048);
@@ -71,10 +72,9 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { target: darwin-arm64, runner: macos-latest, run: native }
-          - { target: darwin-x64, runner: macos-latest, run: rosetta }
-          - { target: linux-x64, runner: ubuntu-24.04, run: native }
-          - { target: linux-arm64, runner: ubuntu-24.04-arm, run: native }
+          - { target: darwin-arm64, runner: macos-latest }
+          - { target: linux-x64, runner: ubuntu-24.04 }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -90,9 +90,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # OpenTUI's musl library (9 MB) loads only with OPENTUI_LIBC=musl, and Enzo has no musl build.
       - name: Compile
         run: >
           bun build --compile --minify --target=bun-${{ matrix.target }}
+          --external '@opentui/core-linux-*-musl'
           --define "ENZO_VERSION=\"$VERSION\""
           clients/cli/src/bin.tsx --outfile dist/enzo-tui-${{ matrix.target }}
       - name: Sign (macOS, ad hoc)
@@ -101,22 +103,13 @@ jobs:
           codesign --force --sign - dist/enzo-tui-${{ matrix.target }}
           codesign --verify --verbose dist/enzo-tui-${{ matrix.target }}
       - name: Smoke test (it draws its screen)
-        if: matrix.run == 'native'
         run: python3 .github/release/smoke_tui.py dist/enzo-tui-${{ matrix.target }} "$VERSION"
-      - name: Smoke test under Rosetta
-        if: matrix.run == 'rosetta'
-        run: |
-          lipo -archs dist/enzo-tui-${{ matrix.target }} | grep -qx x86_64
-          # Python here is arm64-only; macOS runs the x64 binary it starts under Rosetta by itself.
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            python3 .github/release/smoke_tui.py dist/enzo-tui-${{ matrix.target }} "$VERSION"
-          else
-            echo "::warning::Rosetta is not available on this runner: darwin-x64 was built and signed but not run"
-          fi
+      - name: Pack it (about a quarter of the size to download)
+        run: python3 .github/release/pack_tui.py dist/enzo-tui-${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tui-${{ matrix.target }}
-          path: dist/enzo-tui-${{ matrix.target }}
+          path: dist/enzo-tui-${{ matrix.target }}.xz
           if-no-files-found: error
 
   pgvector:
@@ -132,8 +125,6 @@ jobs:
       matrix:
         include:
           - { target: darwin-arm64, runner: macos-latest }
-          # Built and run natively on Intel, like pixeltable-pgserver's own macOS x64 wheel.
-          - { target: darwin-x64, runner: macos-15-intel }
           - target: linux-x64
             runner: ubuntu-24.04
             # The manylinux_2_28 image the wheel is built in: no newer glibc than Postgres needs.

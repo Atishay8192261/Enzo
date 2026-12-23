@@ -75,8 +75,8 @@
      flag there), the rest is not.
    - The release builds pgvector 0.8.7 (tag commit pinned) per platform with `OPTFLAGS=""` against
      the exact locked pixeltable-pgserver (`==0.7.2` in `pyproject.toml`, installed by hash), Linux
-     inside the pinned manylinux_2_28 image (no newer glibc than Postgres), macOS x64 on
-     `macos-15-intel`, ad hoc signed. Each build must create the extension, compute a distance and
+     inside the pinned manylinux_2_28 image (no newer glibc than Postgres), macOS
+     ad hoc signed. Each build must create the extension, compute a distance and
      search an HNSW index in a copy of the bundled Postgres; on Linux also under qemu on older CPUs
      (EPYC + Nehalem, cortex-a72), with the wheel's own library as the control that crashes there.
    - The builds go to the GitHub release; their SHA-256 into `_release.json` (`pgvector`).
@@ -91,10 +91,21 @@
      tries again; once it works, `enzo.store.migrate` adds the extension and the column.
    - `enzo doctor` says which pgvector the database uses; the log has `database.pgvector`.
 
+9. **A smaller terminal app (amended 2026-12-23):**
+   - The release packs each terminal app with xz: 102.7 MB to 28.3 MB on a Mac, 134.1 MB to 41.4 MB
+     on Linux x64. `_release.json` pins the packed file (checked before it is unpacked) and the
+     binary inside it (checked again before it may run, and on every start). Unpacking takes about
+     2 s, once per version, with Python's own `lzma`.
+   - The Linux builds leave out OpenTUI's musl library (9 MB), which loads only with
+     `OPENTUI_LIBC=musl`; Enzo has no musl build.
+   - Once a version's terminal app is in place, those of earlier versions are deleted.
+   - No Intel Mac builds: a package Enzo needs (`cryptography` 49 and later) has none, so Enzo
+     cannot be installed there (Atishay, 2026-12-22: Intel Macs are not supported).
+
 ## Consequences
 
-- A user needs only `curl` (or uv). First run downloads about 100 MB (the terminal app) once per
-  version.
+- A user needs only `curl` (or uv). First run downloads about 30 MB (the terminal app; about 40 MB
+  on Linux) once per version.
 - Windows is not supported yet; the installer says to use WSL.
 - **Developers are unaffected:** `scripts/dev.sh` still uses a system Postgres and Bun from source.
   The migrations moved into the package (`server/src/enzo/migrations`), and `alembic.ini` points
