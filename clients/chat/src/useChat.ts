@@ -551,7 +551,10 @@ export function useChat(
         memory.set(conversationId);
         dispatch({ type: "connected", ...opened, brains: state.brains });
       } catch (e: unknown) {
-        dispatch({ type: "event", event: { type: "error", message: message(e) } });
+        // Not a chat (a typed id) or one that is gone: say so, not the gateway's raw 404 or 422.
+        const gone = e instanceof GatewayError && (e.status === 404 || e.status === 422);
+        const said = gone ? "That chat isn't there: it may have been deleted." : message(e);
+        dispatch({ type: "event", event: { type: "error", message: said } });
       }
     },
     [client, memory, state.brains],
