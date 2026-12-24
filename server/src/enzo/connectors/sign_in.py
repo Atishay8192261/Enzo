@@ -37,7 +37,7 @@ from mcp.shared.auth import (
 from pydantic import AnyUrl, BaseModel, ValidationError
 
 from enzo.connectors.custom import CustomError, ServerSpec, _safe_url, list_tools
-from enzo.connectors.mcp import McpConnector, passes
+from enzo.connectors.mcp import McpConnector, is_page, passes
 from enzo.tools.registry import Tool
 
 log = logging.getLogger("enzo.connectors.sign_in")
@@ -177,14 +177,15 @@ class Provider(OAuthClientProvider):
         )
 
     async def _handle_refresh_response(self, response: httpx2.Response) -> bool:
-        if passes(response.status_code):
+        await response.aread()
+        # A web page was never the service: a Wi-Fi's or a proxy's page must not end the sign-in.
+        if passes(response.status_code) or is_page(response):
             msg = "the server could not renew the sign-in right now"
             raise SignInUnavailableError(msg)
         if response.status_code == httpx2.codes.OK:
-            await response.aread()
             try:
                 OAuthToken.model_validate_json(response.content)
-            except ValidationError:  # a proxy's page, not an answer
+            except ValidationError:
                 msg = "the server's answer to renewing the sign-in could not be read"
                 raise SignInUnavailableError(msg) from None
         return await super()._handle_refresh_response(response)
