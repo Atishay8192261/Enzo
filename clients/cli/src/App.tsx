@@ -102,9 +102,11 @@ import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
   checkReply,
+  codeWords,
   connectorLine,
   type ErrorReply,
   echoOf,
+  finishWords,
   helperLine,
   importCard,
   memoryLine,
@@ -443,6 +445,8 @@ export function App({
     rows: ImportRow[];
     picked: ReadonlySet<number>;
   } | null>(null);
+  /** The sign-ins waiting for the browser: Esc cancels the newest. */
+  const signingInNow = useRef<AbortController[]>([]);
   // A server shown and waiting for the user's yes; its key stays in a ref, never in state.
   const adding = useRef<{
     spec: ConnectorSpec;
@@ -641,7 +645,10 @@ export function App({
     setUpdate(found);
     if (!found.available || found.latest === null) {
       return found.latest === null
-        ? { text: "Couldn't check for a newer Enzo: are you offline?", error: true }
+        ? {
+            text: "Couldn't check for a newer Enzo: you may be offline, or checks are turned off.",
+            error: true,
+          }
         : `Enzo ${found.current} is the newest release.`;
     }
     if (later) {
@@ -724,21 +731,38 @@ export function App({
     return `Copied ${what === "code" ? "the last code block" : "the last reply"} (${lines} line${lines === 1 ? "" : "s"}).`;
   };
 
+  /** Runs a sign-in that Esc can cancel while it waits for the browser. */
+  const cancellable = async <T,>(signIn: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const stop = new AbortController();
+    signingInNow.current.push(stop);
+    try {
+      return await signIn(stop.signal);
+    } finally {
+      signingInNow.current = signingInNow.current.filter((s) => s !== stop);
+    }
+  };
+  /** What a sign-in that did not connect says: a cancel is no error. */
+  const notSignedIn = (result: { text: string; cancelled?: true }): Reply =>
+    result.cancelled ? result.text : { text: result.text, error: true };
+
   /** Sign in with Google; with no OAuth client yet, the hidden prompt asks for the user's own. */
   const googleSignIn = async (access: GoogleAccess, card: CardHandle): Promise<Reply> => {
     card.show("Opening your browser to sign in with Google…");
     const enzos = await usesEnzosGoogle(client);
-    const result = await signInWithGoogle(client, {
-      access,
-      open: openUrl,
-      // The link gets its own line: a terminal must never wrap it into other words.
-      waiting: (url) => card.show(googleWaiting(url, enzos)),
-    });
+    const result = await cancellable((signal) =>
+      signInWithGoogle(client, {
+        signal,
+        access,
+        open: openUrl,
+        // The link gets its own line: a terminal must never wrap it into other words.
+        waiting: (url) => card.show(googleWaiting(url, enzos)),
+      }),
+    );
     if (result.needsClient) {
       setLogin({ provider: "google", card, google: access });
       return result.text;
     }
-    if (!result.ok) return { text: result.text, error: true };
+    if (!result.ok) return notSignedIn(result);
     accountsChanged();
     return result.text;
   };
@@ -768,15 +792,14 @@ export function App({
     signInWithGoogle: (access) => googleSignIn(access, card),
     signInWithTavily: async () => {
       card.show("Opening your browser to sign in with Tavily…");
-      const result = await signInWithTavily(client, {
-        open: openUrl,
-        // The link gets its own line: a terminal must never wrap it into other words.
-        waiting: (url) =>
-          card.show(
-            `Finish signing in with Tavily in your browser. If no page opened, go to:\n${url}`,
-          ),
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInWithTavily(client, {
+          signal,
+          open: openUrl,
+          waiting: (url) => card.show(finishWords("Tavily", url)),
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       accountsChanged();
       return result.text;
     },
@@ -786,33 +809,32 @@ export function App({
     },
     signInWithGitHub: async () => {
       card.show("Starting GitHub sign-in…");
-      const result = await signInWithGitHub(client, {
-        open: openUrl,
-        // Code and link get their own lines so the terminal never wraps the URL; yield so the
-        // terminal draws them before the browser opens.
-        waiting: async ({ user_code, verification_url }) => {
-          card.show(
-            `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
-          );
-          await new Promise((r) => setTimeout(r, 20));
-        },
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInWithGitHub(client, {
+          signal,
+          open: openUrl,
+          // Yield so the terminal draws the code before the browser opens.
+          waiting: async ({ user_code, verification_url }) => {
+            card.show(codeWords(user_code, verification_url));
+            await new Promise((r) => setTimeout(r, 20));
+          },
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       accountsChanged();
       return result.repositoriesUrl ? `${result.text}\n${result.repositoriesUrl}` : result.text;
     },
     signInWithChatGPT: async (newAccount) => {
       card.show("Opening your browser to sign in with ChatGPT…");
-      const result = await signInWithChatGPT(client, {
-        newAccount,
-        open: openUrl,
-        // The link gets its own line: a terminal must never wrap it into other words.
-        waiting: (url) =>
-          card.show(
-            `Finish signing in with ChatGPT in your browser. If no page opened, go to:\n${url}`,
-          ),
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInWithChatGPT(client, {
+          signal,
+          newAccount,
+          open: openUrl,
+          waiting: (url) => card.show(finishWords("ChatGPT", url)),
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       accountsChanged();
       return result.usageUrl ? `${result.text}\nManage usage:\n${result.usageUrl}` : result.text;
     },
@@ -883,11 +905,14 @@ export function App({
     },
     signInAgainConnector: async (name) => {
       card.show(`Opening your browser to sign in to ${name} again…`);
-      const result = await signInToConnector(client, () => client.signInAgainConnector(name), {
-        open: openUrl,
-        waiting: (url) => card.show(signInWords(name, url)),
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInToConnector(client, () => client.signInAgainConnector(name), {
+          signal,
+          open: openUrl,
+          waiting: (url) => card.show(signInWords(name, url)),
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       return connectorLine(await client.recheckConnector(name));
     },
     confirmConnector: async () => {
@@ -901,6 +926,8 @@ export function App({
     dropConnector: () => {
       const pending = adding.current;
       adding.current = null;
+      const login = pending?.spec.login_id; // signed in for this only: that ends too
+      if (login) void client.cancelConnectorSignIn(login).catch(() => {});
       return pending ? `Did not add ${pending.label}. Nothing was saved.` : null;
     },
     readImport: async (source, paste) => {
@@ -1329,11 +1356,14 @@ export function App({
   /** Sign in to a server the user is adding (ADR 0098), then show its tools like a key would. */
   const signInConnector = async (spec: ConnectorSpec, card: CardHandle): Promise<Reply> => {
     card.show(`Opening your browser to sign in to ${spec.name}…`);
-    const result = await signInToConnector(client, () => client.startConnectorSignIn(spec), {
-      open: openUrl,
-      waiting: (url) => card.show(signInWords(spec.name, url, tipFor(spec.url))),
-    });
-    if (!result.ok) return { text: result.text, error: true };
+    const result = await cancellable((signal) =>
+      signInToConnector(client, () => client.startConnectorSignIn(spec), {
+        signal,
+        open: openUrl,
+        waiting: (url) => card.show(signInWords(spec.name, url, tipFor(spec.url))),
+      }),
+    );
+    if (!result.ok) return notSignedIn(result);
     if (!result.preview) return { text: "The server did not list its tools.", error: true };
     const about = previewReply(result.preview);
     adding.current = {
@@ -1502,6 +1532,8 @@ export function App({
       return;
     }
     if (key.name === "escape") {
+      const signingInTo = signingInNow.current.at(-1);
+      if (signingInTo) return signingInTo.abort(); // its card says so
       // Esc also closes a browser or computer task that waits for an answer, when no reply runs.
       const idle = now.state.status !== "streaming";
       const waiting = idle && (now.state.browser !== null || now.state.computer !== null);

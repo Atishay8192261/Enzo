@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -39,8 +40,10 @@ from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
 from enzo.browser.held import HeldSignIns
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
+from enzo.bundled_db import Watch
 from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
+from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
 from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
@@ -239,7 +242,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
         app.state.workflows = workflows
     if accounts is not None:
         app.state.accounts = accounts
-    app.exception_handler(RequestValidationError)(_invalid_request)
+    _failures(app)
 
     sessions = (
         WebSessions(cfg.api_token.get_secret_value(), web_sessions)
@@ -381,6 +384,8 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     outputs, index = _context_stores(store, config, cfg)
     app.state.keep_out = keep_out = KeepOut(cfg.config_dir)
     memory, schedule, goals, people, tracked, discretion = _records(store, cfg, index, keep_out)
+    await memory.renew_file()
+    await people.renew_file()
     # Reminders and reports: a desktop notification, and a ping on the phone that says only
     # what kind of thing it is, once the user turned that on (ADR 0083).
     notify = here = desktop if cfg.notify else silent
@@ -880,10 +885,29 @@ def _finish(app: FastAPI, cfg: Settings) -> None:
     app.add_middleware(SecurityHeaders)
 
 
+def _failures(app: FastAPI) -> None:
+    """What a request that fails answers, when not simply "internal error"."""
+    app.exception_handler(RequestValidationError)(_invalid_request)
+    for broken in (DBAPIError, OSError):  # a lost database connection, or none to be had
+        app.exception_handler(broken)(_database_down)
+
+
 async def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """Say which field is wrong and why, never echo what was sent: it may be a secret (§11.2)."""
     errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+async def _database_down(request: Request, exc: Exception) -> JSONResponse:
+    """While Enzo's own database is down the apps say so, not "internal error" (ADR 0016)."""
+    watch: Watch | None = getattr(request.app.state, "database", None)
+    problem = watch.problem if watch is not None else None
+    if problem is None:
+        raise exc
+    return JSONResponse(status_code=503, content={"detail": problem})
+
+
+_LABELS = {"github": "GitHub", "maps": "Google Maps", "google": "Google"}
 
 
 class Connectors:
@@ -910,26 +934,40 @@ class Connectors:
         self._tasks: set[asyncio.Task[None]] = set()
         #: Per connector, the latest refresh: an older one still listing changes nothing.
         self._latest: dict[str, int] = {}
+        #: Out of reach when its tools were listed: tried again by itself.
+        self._again = TryAgain(self.refresh)
 
     async def refresh(self, name: str) -> None:
         run = self._latest[name] = self._latest.get(name, 0) + 1
+        self._again.hold(name)
+        failed: Exception | None = None
         if name == "google" and self._google is not None:
             loaded = await self._google.tools()  # never raises
+            failed = self._google.unreached
         elif name in ("github", "maps"):
-            loaded = await self._listed(name)
+            loaded, failed = await self._listed(name)
         else:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
             self._registry.replace_group(name, loaded)
             problem = None if loaded or name == "google" else self._accounts.problem(name)
+            if failed is not None:
+                why, passes = why_not(_LABELS[name], failed)
+                if passes:
+                    why = f"{why.rstrip('.')}. {KEEPS_TRYING}"
+                    self._again.later(name, busy=busy(failed))
+                else:
+                    self._again.stop(name)
+                problem = problem or (why if not loaded else None)
+            else:
+                self._again.stop(name)
             if problem is None:
                 self._registry.unusable.pop(name, None)
             else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)
                 self._registry.unusable[name] = problem
 
-    async def _listed(self, name: str) -> list[Tool[Any, Any]]:
+    async def _listed(self, name: str) -> tuple[list[Tool[Any, Any]], Exception | None]:
         try:
-            key = functools.partial(self._accounts.api_key, name)
             loaded = (
                 await github_tools(
                     self._accounts.github_token,
@@ -937,12 +975,12 @@ class Connectors:
                     install_url=app.install_url if (app := self._accounts.github_app()) else None,
                 )
                 if name == "github"
-                else await maps_tools(key)
+                else await maps_tools(functools.partial(self._accounts.api_key, name))
             )
         except Exception as exc:  # unreachable or rejected: keep running without these tools
             log.warning("connector unavailable", extra={"connector": name, "error": str(exc)})
-            loaded = []
-        return loaded
+            return [], exc
+        return loaded, None
 
     async def _changed(self, name: str) -> None:
         await self.refresh(name)
@@ -959,6 +997,7 @@ class Connectors:
             await self._accounts.github.close()
         if self._accounts.tavily is not None:
             await self._accounts.tavily.close()
+        await self._again.close()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

@@ -272,6 +272,11 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     startConnectorSignIn: vi.fn(),
     signInAgainConnector: vi.fn(),
     connectorSignIn: vi.fn(),
+    cancelConnectorSignIn: vi.fn(async () => ({
+      status: "failed" as const,
+      message: null,
+      preview: null,
+    })),
     importPrompt: vi.fn(async () => "List everything you remember about me"),
     sensitiveTopics: vi.fn(async () => ({ on: false, words: "" })),
     setSensitiveTopics: vi.fn(async (on: boolean) => ({ on, words: "" })),
@@ -335,6 +340,9 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     }),
     gitHubSignIn: async () => ({ status: "pending" as const, message: null }),
     cancelGitHubSignIn: vi.fn(async () => ({ status: "failed" as const, message: null })),
+    cancelChatGPTSignIn: vi.fn(),
+    cancelGoogleSignIn: vi.fn(),
+    cancelTavilySignIn: vi.fn(),
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => BRAINS,
     createConversation: async () => CONVERSATION,
@@ -1967,6 +1975,25 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
 
+  it("takes a file dropped anywhere in the app, and says when it can't read one", async () => {
+    const client = fakeClient();
+    const { container } = render(<App client={client} />);
+    await screen.findByLabelText("Message");
+    const app = container.querySelector(".app") as HTMLElement;
+    const files = [
+      new File(["cells"], "budget.xlsx"),
+      new File(["document"], "record.pdf", { type: "application/pdf" }),
+    ];
+    // Not taken, the browser would open the file in Enzo's place.
+    expect(fireEvent.dragOver(app, { dataTransfer: { types: ["Files"] } })).toBe(false);
+    expect(fireEvent.drop(app, { dataTransfer: { files } })).toBe(false);
+    expect((await screen.findByText(/^Enzo can't read budget\.xlsx\./)).getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(await screen.findByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
+    expect(client.uploadDocument).toHaveBeenCalledTimes(1);
+  });
+
   it("lists playbooks for /, Tab completes one, and it is sent as typed", async () => {
     const book = (name: string, title: string | null): Playbook => ({
       name,
@@ -2222,6 +2249,11 @@ describe("Connectors: signing in (ADR 0098)", () => {
     detail: null,
     tools,
   };
+  const over = {
+    ...saved,
+    state: "stopped" as const,
+    detail: "The sign-in ended: sign in again.",
+  };
 
   it("offers Sign in instead of a key, shows the tools after it, and adds with the attempt", async () => {
     const startConnectorSignIn = vi.fn(async () => ({
@@ -2268,7 +2300,7 @@ describe("Connectors: signing in (ADR 0098)", () => {
     );
   });
 
-  it("shows the link to copy while the user signs in, and checks by signing in again", async () => {
+  it("signs in again to one whose sign-in ended, with the link to copy meanwhile", async () => {
     let finish: (() => void) | undefined;
     const signInAgainConnector = vi.fn(async () => ({
       login_id: "l2",
@@ -2284,7 +2316,7 @@ describe("Connectors: signing in (ADR 0098)", () => {
     render(
       <App
         client={fakeClient({
-          connectors: vi.fn(async () => [saved]),
+          connectors: vi.fn(async () => [over]),
           signInAgainConnector,
           connectorSignIn,
           recheckConnector,
@@ -2293,7 +2325,7 @@ describe("Connectors: signing in (ADR 0098)", () => {
     );
     await walk.openSettings("Connections");
     const panel = await screen.findByRole("region", { name: "Connectors" });
-    fireEvent.click(await within(panel).findByRole("button", { name: "Check Notes again" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Sign in to Notes again" }));
     expect(await within(panel).findByLabelText("Connector sign-in link")).toHaveProperty(
       "value",
       "http://127.0.0.1:8787/auth/mcp/l2",
@@ -2302,6 +2334,23 @@ describe("Connectors: signing in (ADR 0098)", () => {
     finish?.();
     await within(panel).findByText("Notes works.");
     expect(recheckConnector).toHaveBeenCalledWith("notes");
+  });
+
+  it("checks one that was out of reach without a new sign-in", async () => {
+    const signInAgainConnector = vi.fn();
+    const recheckConnector = vi.fn(async () => saved);
+    const down = {
+      ...saved,
+      state: "failed" as const,
+      detail: "Enzo could not reach Notes. Check your internet connection, then try again.",
+    };
+    const connectors = vi.fn(async () => [down]);
+    render(<App client={fakeClient({ connectors, signInAgainConnector, recheckConnector })} />);
+    await walk.openSettings("Connections");
+    const panel = await screen.findByRole("region", { name: "Connectors" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Check Notes again" }));
+    await within(panel).findByText("Notes works.");
+    expect(signInAgainConnector).not.toHaveBeenCalled();
   });
 });
 

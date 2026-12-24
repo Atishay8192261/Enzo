@@ -195,6 +195,57 @@ describe("guided setup (ADR 0048)", () => {
     expect(checkConnection.mock.calls.at(-1)?.[0]).toBe("openai");
   });
 
+  it("Esc stops waiting for a browser sign-in, and says so on screen", async () => {
+    const { client, rows } = firstRun({
+      chatGPTSignIn: async () => ({
+        status: "pending" as const,
+        message: null,
+        first_time: false,
+        usage_url: "",
+      }),
+      gitHubSignIn: async () => ({ status: "pending" as const, message: null }),
+    });
+    const gh = rows.find((r) => r.provider === "github");
+    if (gh) gh.methods = ["github", "api_key"];
+    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
+    await pick(s, "Sign in with ChatGPT");
+    await until(s, "Finish signing in with ChatGPT in your browser");
+    await until(s, "esc cancel the sign-in");
+    await press(s, "ESCAPE");
+    await until(s, "Cancelled. Nothing was changed.");
+    expect(client.cancelChatGPTSignIn).toHaveBeenCalledTimes(1); // ended in Enzo too
+    await pick(s, "Skip for now"); // the choices are back, and the old wait never returns
+    await pick(s, "Skip");
+    await pick(s, "Skip");
+    await pick(s, "Continue with GitHub");
+    await until(s, "Enter this code on GitHub:");
+    await press(s, "ESCAPE");
+    await until(s, "Cancelled. Nothing was changed.");
+    expect(client.cancelGitHubSignIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("a sign-in that cannot start says why, without the request behind it", async () => {
+    const { client } = firstRun({
+      startChatGPTSignIn: async () => {
+        throw new Error("/connections/chatgpt/sign-in failed: HTTP 502: OpenAI did not answer");
+      },
+    });
+    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
+    await pick(s, "Sign in with ChatGPT");
+    const failed = await until(s, "✗ OpenAI did not answer");
+    expect(failed).not.toContain("HTTP 502");
+  });
+
+  it("asks for a key in good English", async () => {
+    const { client } = firstRun();
+    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
+    await pick(s, "OpenAI API key");
+    await until(s, "Make your OpenAI API key at:");
+    await type(s, "s");
+    await until(s, "• 1 character");
+    expect(await until(s, "1 character")).not.toContain("1 characters");
+  });
+
   it("offers Continue with GitHub in setup when configured, shows code and link before opening browser, and keeps PAT fallback", async () => {
     const opened: string[] = [];
     let resolvePoll: (v: {

@@ -59,6 +59,13 @@ def tavily_routes(auth: params.Depends, port: int) -> APIRouter:
             raise HTTPException(404, "this sign-in expired: start again with /login tavily")
         return AttemptOut(status=attempt.status, message=attempt.message)
 
+    @router.delete("/connections/tavily/sign-in/{login_id}", dependencies=[auth])
+    async def cancel(login_id: str, sign_in: SignInDep) -> AttemptOut:
+        attempt = await sign_in.cancel(login_id)
+        if attempt is None:
+            raise HTTPException(404, "this sign-in expired: start again with /login tavily")
+        return AttemptOut(status=attempt.status, message=attempt.message)
+
     # Before the {login_id} route, which would otherwise take "callback" as an id.
     @router.get(CALLBACK_PATH, include_in_schema=False)
     async def callback(request: Request, sign_in: SignInDep) -> HTMLResponse:
@@ -69,6 +76,12 @@ def tavily_routes(auth: params.Depends, port: int) -> APIRouter:
             return _page(
                 "Signed in to Enzo",
                 f"{attempt.message} You can close this tab and go back to Enzo.",
+                link=_LINK,
+            )
+        if attempt.status == "pending":
+            return _page(
+                "Still finishing",
+                "Tavily is slow to answer. You can close this tab: Enzo goes on by itself.",
                 link=_LINK,
             )
         return _page("Tavily sign-in did not finish", attempt.message or "Try again.", 400, _LINK)
