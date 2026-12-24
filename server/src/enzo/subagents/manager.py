@@ -456,6 +456,9 @@ class Subagents:
                 chat is not None and await self.store.undelivered(chat)
             ):
                 return  # its own helpers' reports come back to it first
+            if not outcome.text.strip():
+                await self._finish(helper, "failed", "It ended without an answer.")
+                return
             await self._finish(helper, "done", outcome.text)
             return
         await self._finish(helper, "failed", outcome.text or f"It stopped early ({outcome.stop}).")

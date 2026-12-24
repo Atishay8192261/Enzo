@@ -1015,3 +1015,22 @@ async def test_a_helper_and_its_helpers_share_one_token_limit(store: Store) -> N
         "Stopped before it finished: its work and its helpers' reached their shared token limit"
     )
     assert r.brain.asked["Plan the trip:"] == 2  # no paid review past the shared limit
+
+
+async def test_a_helper_that_ends_without_a_word_did_not_finish(store: Store) -> None:
+    r = rig(
+        store,
+        {
+            LAPTOPS: [Message.assistant(" ")],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} (A to E)."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("It gave no answer."),
+            ],
+        },
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Look at five laptops and {MAIN}"))
+    (helper,) = await r.helpers.store.recent(1)
+    await r.settled(helper.id, "failed")
+    await r.idle()
