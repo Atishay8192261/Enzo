@@ -218,10 +218,14 @@ export function Setup({
         setMarks((m) => ({ ...m, [step]: m[step] === "done" ? "done" : "skipped" }));
         return next();
       case "key": {
-        const page = step === "model" ? keyHelp(action.provider)?.page : null;
+        const help = step === "model" ? keyHelp(action.provider) : null;
         setHint(
-          page
-            ? [`Make your ${providerName(action.provider)} API key at:`, page]
+          help
+            ? [
+                ...(help.why ? [help.why] : []),
+                `Make your ${providerName(action.provider)} API key at:`,
+                help.page,
+              ]
             : action.provider === "github" && githubCanSignIn
               ? STEPS.github.how
               : action.provider === "tavily" && tavilyCanSignIn

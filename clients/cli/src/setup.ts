@@ -107,6 +107,7 @@ const MODEL_PROVIDERS: Record<string, string> = {
   openai: "OpenAI",
   xai: "Grok (xAI)",
   moonshot: "Kimi (Moonshot)",
+  gemini: "Gemini",
 };
 
 /** Accounts that give Enzo models (services unlock tools instead). */

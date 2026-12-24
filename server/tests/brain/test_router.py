@@ -136,6 +136,22 @@ async def test_success_is_recorded_with_tokens_and_cost() -> None:
     assert rec.cost_usd == pytest.approx((rec.input_tokens * 1.0 + rec.output_tokens * 2.0) / 1e6)
 
 
+async def test_a_call_costs_what_its_own_day_does() -> None:
+    config = load_config()
+    helium = config.brains["gemini-helium"]
+    for day, dollars in ((11, 1.5), (12, 1.875)):
+        r = Router(
+            config,
+            build=lambda _c: ok("x"),
+            available=lambda c: c is helium,
+            clock=lambda day=day: datetime(2027, 1, day, 9, tzinfo=UTC),  # type: ignore[misc]
+        )
+        (rec,) = (await r.chat("streaming", [Message.user("x")], max_output_tokens=9)).attempts
+        told = (rec.input_tokens * dollars + rec.output_tokens * 7.5) / 1e6
+        assert rec.brain == "gemini-helium"
+        assert rec.cost_usd == pytest.approx(told)
+
+
 async def test_unpriced_brain_records_unknown_cost() -> None:
     r = router({"m-backup": ok()})
     routed = await r.chat("hard", [Message.user("x")], max_output_tokens=10, override="backup")
@@ -506,7 +522,8 @@ def test_the_connect_hint_follows_catalog_order_not_the_alphabet() -> None:
         r.plan("streaming")
     assert str(exc.value).endswith(
         "Connect one: /login chatgpt (your ChatGPT plan), or with an API key: "
-        "/login anthropic, /login openai, /login xai, /login moonshot"
+        "/login anthropic, /login openai, /login xai, /login moonshot, "
+        "/login gemini"
     )
 
 

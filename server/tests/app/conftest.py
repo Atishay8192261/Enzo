@@ -25,7 +25,7 @@ from alembic import command
 from playwright.sync_api import Browser, Page, Response, ViewportSize, sync_playwright
 
 from enzo.browser.session import find_browser
-from tests.app import model
+from tests.app import gemini, model
 from tests.fakes import fake_key
 from tests.pg import alembic_config, create_database, drop_database
 from tests.schedule.test_delivery import free_port
@@ -76,11 +76,13 @@ def enzo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Enzo]:
     port = free_port()
     name, url = create_database()
     command.upgrade(alembic_config(url), "head")
-    with model.serve() as provider:
+    with model.serve() as provider, gemini.serve() as google:
         brains = home / "brains.toml"
         shipped = (resources.files("enzo") / "brain" / "brains.toml").read_text()
         key = 'api_key_env = "OPENAI_API_KEY"\n'
-        brains.write_text(shipped.replace(key, f'{key}base_url = "{provider}"\n'))
+        text = shipped.replace(key, f'{key}base_url = "{provider}"\n')
+        key = 'api_key_env = "GEMINI_API_KEY"\n'
+        brains.write_text(text.replace(key, f'{key}base_url = "{google}"\n'))
         kept = {k: v for k, v in os.environ.items() if not k.startswith(("ENZO_", "XDG_"))}
         env = {
             **kept,

@@ -640,6 +640,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
 - Claude: API key only. Anthropic forbids third-party apps from using Claude.ai subscription login.
 - ChatGPT: official "Sign in with ChatGPT" open-source flow (user's plan pays), API key fallback.
 - Grok: API key. Subscription OAuth only as an "experimental" adapter.
+- Gemini: API key (ADR 0130), for people to connect (Atishay, 2026-12-24, with Grok and Kimi kept). `gemini` is the
+  account; `google` is Gmail, Calendar and Drive. Google reads a request's whole body before the key, so a made-up key
+  shows for free whether it takes every field ("API key not valid" means it did).
 - Kimi K3 / K3.1: Moonshot API (OpenAI-compatible). Not self-hosted (~1.4 TB weights).
 - SDKs checked: `anthropic` 2.9.0, `openai` 3.53.0.
 

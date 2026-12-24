@@ -175,6 +175,11 @@ describe("Accounts", () => {
       "Kimi has no public sign-in for other apps",
       "https://platform.kimi.ai/console/api-keys",
     ],
+    [
+      "gemini",
+      "with a free key, Google may read what Enzo sends",
+      "https://aistudio.google.com/apikey",
+    ],
     ["maps", "Google bills Maps to your own project", "docs/connectors/maps.md"],
   ])("says why %s takes a key, and where to get one", async (provider, why, page) => {
     render(<Accounts client={fake({}, [row(provider, false)])} />);
