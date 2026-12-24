@@ -26,7 +26,7 @@ Setup and Accounts also each had their own copy of the ChatGPT sign-in.
 6. **An account connected on one screen is known on the others at once.** Setup, Home and Chat used to find out later, or
    after a reload.
 7. **Home doesn't ask for Google a third time:** the "Connect Google so Enzo can…" card stays away while the Calendar or
-   Inbox widget offers it.
+   Inbox widget offers it. On a wide screen, "Enzo can do more" stays away while the chat beside it asks for the same.
 8. **No key box is open in Accounts until someone asks for it.** An account that only takes a key (Claude, Grok, Kimi, Google
    Maps) has one Connect button that opens its box; where there is a sign-in, the key is behind "Use an API key instead" (for
    GitHub, "Use a token instead"). One box at a time. Nobody loses a way to connect (Atishay, 2026-12-24: "keep grok, kimi").
