@@ -9,7 +9,7 @@ keys, at published prices. A ChatGPT plan has no price per call, so it never rea
 import json
 import logging
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_DAILY_USD = 5.0
 GO_ON = "spend_more_today"
+#: How many questions are remembered: one is asked per paused chat or task.
+KEPT = 500
 STOPPED = (
     "I stopped at your spending limit for today. What I did so far is kept. Raise the limit in "
     "Settings, Spending, or write to me tomorrow."
@@ -40,6 +42,8 @@ class _Kept:
     #: What the user's yes added, and the day it counts for.
     more_usd: float = 0.0
     more_on: str = ""
+    #: The questions Enzo put, by their id: the exact figures shown, and whether a yes was used.
+    asked: dict[str, dict[str, str | bool]] = field(default_factory=dict)
 
 
 class SpendMore(BaseModel):
@@ -80,12 +84,31 @@ class SpendingLimit:
             requires_approval=True,
             summary=_card,
             activity=lambda _: "Going on past today's spending limit",
+            always_asks="it goes past your spending limit",
         )
         async def go_on(p: SpendMore) -> SpendingMore:
-            return SpendingMore(limit_today_usd=self._add(p.more_usd))
+            return SpendingMore(limit_today_usd=self._add(p))
 
-        #: Never offered to a model: only ``ask`` calls it.
+        #: Never offered to a model: it runs only for a call that ``ask`` made (``put``).
         self.tool = go_on
+
+    def put(self, call: ToolCall) -> bool:
+        """This call is a question ``ask`` put, with its own figures. A model that makes the call
+        itself, with any numbers, is told there is no such tool."""
+        ask = call.id.removeprefix("call_")
+        mine = self._read().asked.get(ask)
+        return call.name == GO_ON and mine is not None and mine["shown"] == call.arguments_json
+
+    def said_no(self, message: Message) -> bool:
+        """The user answered a question that ``ask`` put with a no."""
+        asked = self._read().asked
+        return any(
+            isinstance(p, ToolResult)
+            and p.name == GO_ON
+            and p.is_error
+            and p.call_id.removeprefix("call_") in asked
+            for p in message.parts
+        )
 
     def _read(self) -> _Kept:
         try:
@@ -100,12 +123,19 @@ class SpendingLimit:
         self._file.parent.mkdir(parents=True, exist_ok=True)
         write_private(self._file, json.dumps(asdict(kept)))
 
-    def _add(self, usd: float) -> float:
+    def _add(self, p: SpendMore) -> float:
+        """What the yes to one question adds, from the figures Enzo kept, once."""
         kept, today = self._read(), _today().isoformat()
-        kept.more_usd = usd + (kept.more_usd if kept.more_on == today else 0)
-        kept.more_on = today
-        self._write(kept)
-        log.info("spending.more", extra={"more_usd": kept.more_usd})
+        question = kept.asked.get(p.ask)
+        if question is None:
+            raise ValueError("Enzo did not ask this")
+        if not question["used"]:
+            more = SpendMore.model_validate_json(str(question["shown"])).more_usd
+            kept.more_usd = more + (kept.more_usd if kept.more_on == today else 0)
+            kept.more_on = today
+            question["used"] = True
+            self._write(kept)
+            log.info("spending.more", extra={"more_usd": kept.more_usd})
         return (kept.daily_usd or 0) + kept.more_usd
 
     @property
@@ -145,15 +175,14 @@ class SpendingLimit:
             limit_usd=limit,
             more_usd=self.daily_usd or DEFAULT_DAILY_USD,
         )
+        shown = params.model_dump_json()
+        kept = self._read()
+        kept.asked[params.ask] = {"shown": shown, "used": False}
+        for oldest in list(kept.asked)[:-KEPT]:
+            del kept.asked[oldest]
+        self._write(kept)
         log.info("spending.limit_reached", extra={"spent_usd": spent, "limit_usd": limit})
-        return ToolCall(
-            id=f"call_{params.ask}", name=GO_ON, arguments_json=params.model_dump_json()
-        )
-
-
-def said_no(message: Message) -> bool:
-    """The user answered the question with a no."""
-    return any(isinstance(p, ToolResult) and p.name == GO_ON and p.is_error for p in message.parts)
+        return ToolCall(id=f"call_{params.ask}", name=GO_ON, arguments_json=shown)
 
 
 def _today() -> date:
