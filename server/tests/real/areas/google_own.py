@@ -92,7 +92,7 @@ ASKS: tuple[Ask, ...] = (
         google="own",
         needs=("google",),
         what="Own account, reading only: the connection, this week, today's mail",
-        covers=("connector:google", "tool:google_status"),
+        covers=("connector:google",),
     ),
     Ask(
         "own-new-mail",

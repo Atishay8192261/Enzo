@@ -149,13 +149,7 @@ NEEDS = {
     "job:voice": "a paid key",
     "job:second-provider": "a second provider's key",
     "screen:web-phone": "a real phone",
-    "tool:save_reply_draft": "a Google account",
-    "tool:set_draft_replies": "a Google account",
-    "job:draft-replies": "a Google account",
-    "job:email-watch": "a Google account",
-    "job:workflow-inbox-digest": "a Google account",
     "job:workflow-check-my-prs": "a GitHub account",
-    "connector:google": "a Google account",
     "connector:github": "a GitHub account",
     "connector:maps": "a Maps key",
     **{f"connector:{n}": "an account of Atie's" for n in (

@@ -87,7 +87,15 @@ notification relay, never the content of your email, events or chats.
 - `/logout google` (or Accounts, Google, Disconnect or Sign out in the web app) removes Enzo's Google tokens and asks
   Google to end Enzo's access. You can also remove Enzo at <https://myaccount.google.com/connections>.
 - What Enzo read from Google for an answer stays with that chat, on your computer. Deleting a chat moves it to Enzo's
-  trash; its text stays in the database until you delete Enzo's folders.
+  trash, where you can bring it back. Delete forever (Settings > Deleted chats in the web app, or `/trash delete` and
+  `/trash empty`) then removes for good: the chat's messages, its steps and approvals, its summaries, what Enzo kept
+  from it to search, its long texts on disk, pictures no other chat shows, the prompts of pictures Enzo made in it,
+  and the helpers and workflow runs that only that chat started, with their own chats. A helper or run still working
+  stops first, after any step it already began.
+- What stays after Delete forever: memories, people, goals, scheduled tasks, watches, ideas, tracked items, Home
+  panels, Library files, privacy rules you set in it for every chat, what Enzo spent, a workflow run that a
+  scheduled task started, a helper that another chat still uses, and pictures that anything that stays still names.
+  Backups made before still hold the chat, and the database keeps deleted text on disk until it reuses the space.
 - `/memory`, `/people` and the web app let you see and delete what Enzo remembers.
 - Uninstalling Enzo and deleting its folders (`~/.local/share/enzo`, `~/.local/state/enzo`, `~/.config/enzo` and your
   files in `~/Enzo`) removes everything it stored.

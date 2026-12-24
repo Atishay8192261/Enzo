@@ -28,7 +28,11 @@ PULLS: dict[int, tuple[str, str]] = {
     415: ("Forgetting a person does too", "fixes:forget-person asks:forget-lee"),
     435: ("Closing the last window does not stop the work", "fixes:close fixes:close-helper"),
     444: ("A service is connected with one press", ""),
-    452: ("What changes something in Google or GitHub always asks", ""),
+    452: (
+        "What changes something in Google or GitHub always asks",
+        "google:mail-answer-her google:mail-no-means-no google:calendar-add-and-move "
+        "google:drive-find-and-save",
+    ),
     # ---------- after it ----------
     437: (
         "Commands run in a sandbox",

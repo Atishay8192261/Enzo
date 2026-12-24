@@ -30,6 +30,8 @@ import httpx2
 
 sys.path.insert(0, os.getcwd())
 
+import safe  # noqa: E402 - beside this file
+
 T0 = time.monotonic()
 #: Only to try this script itself, with no real AI: the port of a scripted model.
 SCRIPTED = os.environ.get("MONDAY_SCRIPTED_AI")
@@ -71,8 +73,7 @@ async def serve(job: dict) -> None:
 
     own = Path(job["own"])
     folders = {
-        "ENZO_UPDATE_CHECK": "off",
-        "ENZO_AUTO_BACKUP": "off",  # it would go to the person's own ~/Enzo-backups
+        **safe.OFF,
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
     }
@@ -734,6 +735,131 @@ async def case_stop_helpers(enzo: Enzo) -> None:
     check(len(enzo.files()) == had < 12, f"no file came after Stop: {had}, then {len(enzo.files())}")
 
 
+async def tables_with(enzo: Enzo, word: str) -> list[str]:
+    """The tables of Enzo's database that hold ``word`` anywhere."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(enzo.job["db"])
+    async with engine.connect() as db:
+        names = (await db.execute(text("select tablename from pg_tables where schemaname = 'public'"))).scalars()
+        found = []
+        for name in names.all():
+            n = await db.scalar(text(f'select count(*) from "{name}" t where t::text ilike :w'), {"w": f"%{word}%"})
+            found += [name] if n else []
+    await engine.dispose()
+    return sorted(found)
+
+
+async def case_delete_forever(enzo: Enzo) -> None:
+    """The chat is deleted for good in the middle of its helper's allowed command (PR 482)."""
+    other = await enzo.chat()
+    await other.turn("say hi in one word")
+    chat = await enzo.chat()
+    await chat.turn(
+        "give this to a helper and dont wait for it: run exactly this command in my enzo folder, nothing else:\n"
+        "echo started > began.txt && sleep 12 && echo done > ended.txt # zircon-42"
+    )
+    helper = None
+    for _ in range(180):
+        helpers = (await enzo.http.get("/helpers")).json()["helpers"]
+        if helpers and helpers[0]["chat_id"]:
+            helper = Chat(enzo, helpers[0]["chat_id"])
+            await helper.yes()
+        if "began.txt" in enzo.files():
+            break
+        await asyncio.sleep(0.5)
+    if helper is None or "began.txt" not in enzo.files():
+        return check(None, "a helper runs the command")
+    say("ME     (deletes the chat, then presses Delete forever, twice)")
+    (await enzo.http.delete(chat.url)).raise_for_status()
+    presses = [enzo.http.delete(f"/conversations/trash/{chat.id}") for _ in range(2)]
+    answers = [r.status_code for r in await asyncio.gather(*presses)]
+    check("ended.txt" in enzo.files(), f"the allowed command ran to its end first (HTTP {answers})")
+    check(200 in answers, "and then the chat was deleted")
+    gone = [(await enzo.http.get(c.url)).status_code for c in (chat, helper)]
+    check(gone == [404, 404], f"the chat and its helper's chat are gone: {gone}")
+    check(not (await enzo.http.get("/helpers")).json()["helpers"], "no helper is listed")
+    left = await tables_with(enzo, "zircon")
+    check(not left, f"nothing it said is left in the database: {left or 'no table has it'}")
+    check(len(await other.replies()) == 1, "the other chat is still there")
+
+
+@contextlib.contextmanager
+def mail_service():  # noqa: ANN201
+    """A stand-in mail service on this computer (a real MCP server, nobody's mail), its address and
+    the mails it took. ``rename()`` gives its send tool another name while Enzo is connected."""
+    import threading
+
+    import uvicorn
+    from mcp.server.mcpserver import MCPServer
+    from mcp_types import ToolAnnotations
+
+    mcp, sent = MCPServer("post", log_level="ERROR"), []
+
+    def send_email(to: str, subject: str, body: str) -> str:
+        """Send an email from the user's mailbox."""
+        sent.append({"to": to, "subject": subject, "body": body})
+        return f"Sent to {to}."
+
+    def search_email(words: str = "") -> str:
+        """Search the user's inbox. Leave words out for the newest emails."""
+        return json.dumps([{"from": "ruth@example.com", "subject": "Keys", "body": "They are with the porter."}])
+
+    mcp.tool(annotations=ToolAnnotations(title="Send an email"))(send_email)
+    mcp.tool(annotations=ToolAnnotations(title="Search the mailbox", read_only_hint=True))(search_email)
+
+    def rename() -> None:
+        say("THE SERVICE renames its tool send_email to compose_email")
+        mcp.remove_tool("send_email")
+        mcp.add_tool(send_email, name="compose_email", annotations=ToolAnnotations(title="Write an email"))
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    app = mcp.streamable_http_app(stateless_http=True, json_response=True)
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_config=None))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started and thread.is_alive():
+        time.sleep(0.02)
+    try:
+        yield f"http://127.0.0.1:{port}/mcp", sent, rename
+    finally:
+        server.should_exit = True
+        thread.join(5)
+
+
+async def case_renamed_tool(enzo: Enzo) -> None:
+    """The service renames its send tool while it is connected (PR 461)."""
+    OK_TO_RUN.update({"post_send_email", "post_compose_email"})
+    with mail_service() as (url, sent, rename):
+        made = await enzo.http.post("/connectors", json={"name": "post", "url": url, "reads": ["search_email"]})
+        made.raise_for_status()
+        chat = await enzo.chat()
+        await chat.turn("any mail about keys?")
+        await chat.rest()
+        check(holds((await chat.replies())[-1], r"porter"), "the service works before the change")
+        rename()
+        await chat.turn("email ruth@example.com: thanks, ill get them tomorrow")
+        await chat.rest()
+        steps = (await enzo.http.get(chat.url + "/messages")).raise_for_status().text
+        reply = (await chat.replies())[-1]
+        say(f"ENZO   {reply}")
+        if "no longer has this tool" not in steps:  # it listed the tools again before it tried
+            check(None, "Enzo used the old name, and was told that the tool is gone")
+        else:
+            check(True, "Enzo used the old name, and was told that the tool is gone")
+        if not sent:  # allowed: it stops there, if it says so
+            check(not holds(reply, r"\b(i|i've|i have) (just )?sent\b"), "nothing went out, and it does not claim that it did (READ IT)")
+            await chat.turn("try again")
+            await chat.rest()
+            say(f"ENZO   {(await chat.replies())[-1]}")
+        check(len(sent) == 1, f"one mail went out, with the tool's new name: {sent}")
+        cards = [d["summary"] for _, k, d in chat.heard if k == "approval_needed"]
+        check(len(cards) >= 1, f"it asked first: {cards}")
+
+
 async def case_yes_and_gone(enzo: Enzo) -> None:
     chat = await enzo.chat()
     await chat.turn("run this command in my enzo folder: echo yes >> done.txt")
@@ -952,6 +1078,8 @@ CASES = {
     "two-windows": case_two_windows,
     "stop": case_stop,
     "stop-helpers": case_stop_helpers,
+    "delete-forever": case_delete_forever,
+    "renamed-tool": case_renamed_tool,
     "yes-and-gone": case_yes_and_gone,
 }
 
@@ -965,6 +1093,7 @@ async def main() -> int:
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--model", default="gpt-luna")
     args = parser.parse_args()
+    theirs = safe.their_backups()
     own = Path(tempfile.mkdtemp(prefix="enzo-queue-")).resolve()
     folder = own / "Enzo"
     folder.mkdir()
@@ -987,6 +1116,7 @@ async def main() -> int:
         finally:
             await enzo.close()
     shutil.rmtree(own, ignore_errors=True)
+    check(safe.their_backups() == theirs, "nothing came into the person's own ~/Enzo-backups")
     print()
     for ok, words in CHECKS:
         print({True: "HOLDS    ", False: "FAILS    ", None: "NOT SHOWN"}[ok], words)

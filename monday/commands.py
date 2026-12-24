@@ -24,6 +24,8 @@ import httpx2
 
 sys.path.insert(0, os.getcwd())
 
+import safe  # noqa: E402 - beside this file
+
 from enzo import bundled_db
 from enzo.config import Settings
 from enzo.evals.harness import throwaway_database
@@ -55,8 +57,7 @@ async def serve(job: dict) -> None:
         line.LOW_MEMORY = 1 << 60
     print(f"places: {line.COMMANDS.places}, low on memory: {line.memory_is_low()}", flush=True)
     folders = {
-        "ENZO_UPDATE_CHECK": "off",
-        "ENZO_AUTO_BACKUP": "off",  # it would go to the person's own ~/Enzo-backups
+        **safe.OFF,
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
     }
@@ -465,6 +466,7 @@ async def main() -> int:
     parser.add_argument("--model", default="gpt-luna")
     parser.add_argument("--folder", type=Path)
     args = parser.parse_args()
+    theirs = safe.their_backups()
     run, places, low = CASES[args.case]
     own = Path(tempfile.mkdtemp(prefix="enzo-line-")).resolve()
     folder = (args.folder.resolve() if args.folder else own) / "Enzo"
@@ -488,6 +490,7 @@ async def main() -> int:
         finally:
             await enzo.close()
     shutil.rmtree(own, ignore_errors=True)
+    check(safe.their_backups() == theirs, "nothing came into the person's own ~/Enzo-backups")
     print()
     for ok, words in CHECKS:
         print({True: "HOLDS    ", False: "FAILS    ", None: "NOT SHOWN"}[ok], words)
