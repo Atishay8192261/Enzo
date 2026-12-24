@@ -2703,12 +2703,18 @@ describe("Ideas and the main chat (ADR 0059)", () => {
   });
 
   it("lists ideas with Enzo's reasons, keeps a typed one, and starting one fills a new chat's box", async () => {
-    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => ({
-      ...suggested,
-      id,
-      status,
-    }));
-    const addIdea = vi.fn(async (text: string) => ({ ...IDEA, id: 9, text }));
+    // As the gateway does: each change shows in the next read, which the page makes after it.
+    let open = [suggested, IDEA];
+    const ideas = vi.fn(async () => open);
+    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => {
+      open = open.filter((i) => i.id !== id);
+      return { ...suggested, id, status };
+    });
+    const addIdea = vi.fn(async (text: string) => {
+      const kept = { ...IDEA, id: 9, text };
+      open = [kept, ...open];
+      return kept;
+    });
     let made = 0;
     const createConversation = vi.fn(async () => ({
       id: `c-${++made}`,
@@ -2720,7 +2726,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       <App
         client={client({
           home: async () => walk.ideasHome([suggested]),
-          ideas: async () => [suggested, IDEA],
+          ideas,
           closeIdea,
           addIdea,
           createConversation,
@@ -2742,8 +2748,10 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     expect(await within(panel).findByText("Visit the glass museum")).toBeTruthy();
     expect(addIdea).toHaveBeenCalledWith("Visit the glass museum");
 
+    const reads = ideas.mock.calls.length;
     fireEvent.click(within(panel).getByRole("button", { name: "Dismiss: Learn the cello" }));
     await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(1, "dismissed"));
+    await waitFor(() => expect(ideas.mock.calls.length).toBeGreaterThan(reads)); // read again
     await waitFor(() => expect(within(panel).queryByText("Learn the cello")).toBeNull());
 
     fireEvent.click(

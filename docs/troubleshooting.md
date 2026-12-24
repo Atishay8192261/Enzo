@@ -24,6 +24,10 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | --- | --- |
 | On 0.4.0: `enzo update` prints `Nothing to upgrade`, a hint that `enzo-agent is pinned to 0.4.0`, then `Enzo 0.4.0 is already the latest.` | The 0.4.0 installer pinned that version for uv, so `enzo update` and the apps' Update button can't move past it. Run the curl install command again, once. Your chats and settings stay. From 0.4.1 on, `enzo update` installs the new version itself (in the code and its tests; not tried live yet, as there is no newer release). |
 | `Enzo 0.4.0 is already the latest.` on a newer install | You have the newest release. |
+| `Enzo 0.4.2 changes its database on this start: backed it up first to ~/Enzo-backups/before-updates/…` | Nothing to do. From 0.4.2 on, a new version copies the database before it changes it, and keeps the last two of these copies. Your own backups in `~/Enzo-backups` are never removed by this. |
+| `… changes its database on this start and backs it up first, but … Nothing was changed.` | The copy could not be made (too little room, or the backup failed for the reason it names), so Enzo did not change the database or start. Free some space, then start Enzo again. |
+| On 0.4.1: `Can't locate revision identified by '0043'` (or another number) | You went back to 0.4.1 after a newer Enzo changed the database, and 0.4.1 can't read it. Nothing was changed. Run the curl install command again to get the newest Enzo, and it opens your data as before. **Not tested on a Mac.** |
+| `A newer Enzo changed this database, so Enzo … can't open it.` | The same, said plainly by 0.4.2 and later. Run the curl install command again. It names the copy made before the update, if there is one. |
 
 ## Starting
 
