@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from enzo import __version__
+from enzo import __version__, disk
 from enzo.about import About
 from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
@@ -926,6 +926,8 @@ async def _invalid_request(_request: Request, exc: RequestValidationError) -> JS
 
 async def _database_down(request: Request, exc: Exception) -> JSONResponse:
     """While Enzo's own database is down the apps say so, not "internal error" (ADR 0016)."""
+    if disk.is_full(exc):
+        return JSONResponse(status_code=507, content={"detail": disk.FULL})
     watch: Watch | None = getattr(request.app.state, "database", None)
     problem = watch.problem if watch is not None else None
     if problem is None:

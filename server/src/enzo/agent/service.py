@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from enzo import disk
 from enzo.about import About
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
@@ -980,7 +981,9 @@ class ConversationService:
                 queue.put_nowait(event)
         except Exception as exc:  # report, never leave the client hanging
             log.exception("turn.failed", extra={"ms": round((time.perf_counter() - began) * 1000)})
-            queue.put_nowait(TurnFailed(f"{type(exc).__name__}: {exc}"))
+            queue.put_nowait(
+                TurnFailed(disk.FULL if disk.is_full(exc) else f"{type(exc).__name__}: {exc}")
+            )
             await self._settle_failed(info.id)
             raise
         finally:
