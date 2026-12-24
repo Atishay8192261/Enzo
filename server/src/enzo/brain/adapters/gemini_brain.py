@@ -86,7 +86,8 @@ class GeminiBrain:
         self._model = model
         self._client = client
         self._base = (base_url or BASE_URL).rstrip("/")
-        # In a header, never in the address: addresses end up in logs.
+        # In a header, never in the address: addresses end up in logs. A redirect would take this
+        # header along to another site, so no call follows one.
         self._headers = {"x-goog-api-key": api_key}
         self._thinking_level = thinking_level
         self._provider = provider
@@ -139,7 +140,12 @@ class GeminiBrain:
         url = f"{self._base}/models/{self._model}:streamGenerateContent"
         with mapped_errors(self._provider, self._model):
             async with self._client.stream(
-                "POST", url, params={"alt": "sse"}, json=request, headers=self._headers
+                "POST",
+                url,
+                params={"alt": "sse"},
+                json=request,
+                headers=self._headers,
+                follow_redirects=False,
             ) as wire:
                 if wire.status_code != 200:
                     raise self._refused(wire.status_code, await wire.aread())
@@ -165,7 +171,10 @@ class GeminiBrain:
         url = f"{self._base}/models/{self._model}:countTokens"
         with mapped_errors(self._provider, self._model):
             response = await self._client.post(
-                url, json={"generateContentRequest": whole}, headers=self._headers
+                url,
+                json={"generateContentRequest": whole},
+                headers=self._headers,
+                follow_redirects=False,
             )
         if response.status_code != 200:
             raise self._refused(response.status_code, response.content)
@@ -179,7 +188,10 @@ class GeminiBrain:
         """The key is accepted: lists one model, which costs nothing."""
         with mapped_errors(self._provider, self._model):
             response = await self._client.get(
-                f"{self._base}/models", params={"pageSize": 1}, headers=self._headers
+                f"{self._base}/models",
+                params={"pageSize": 1},
+                headers=self._headers,
+                follow_redirects=False,
             )
         if response.status_code != 200:
             raise self._refused(response.status_code, response.content)
