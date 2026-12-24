@@ -15,6 +15,8 @@ from tests.pg import TABLES, alembic_config, create_database, drop_database
 os.environ.setdefault("ENZO_EMBEDDINGS", "off")
 # Nor asks PyPI for a newer Enzo (ADR 0054): update tests turn it on against a fake index.
 os.environ.setdefault("ENZO_UPDATE_CHECK", "off")
+# Nor backs itself up into the real ~/Enzo-backups (ADR 0124).
+os.environ.setdefault("ENZO_AUTO_BACKUP", "off")
 
 
 @pytest.fixture(scope="session")
