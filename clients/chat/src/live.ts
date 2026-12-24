@@ -104,6 +104,8 @@ export class LiveChat<D> {
     /** Reads a whole chat, ready to show. */
     readonly load: (found: Conversation) => Promise<Opened>,
     readonly context: () => TurnContext,
+    /** A message this window sent is no longer only here: Enzo has it, or it was taken back. */
+    readonly received: (id: string) => void = () => {},
   ) {}
 
   open(): void {
@@ -182,6 +184,7 @@ export class LiveChat<D> {
       const heard = await this.listen(where, (opened) =>
         this.client.send(where, text, context, undefined, () => {
           opened();
+          this.received(id);
           if (this.#chat === where) {
             this.#turns += 1;
             this.#turn = id;
@@ -428,6 +431,7 @@ export class LiveChat<D> {
         if (retry) this.dispatch({ type: "gateway", online: false });
         continue;
       }
+      this.received(id);
       if (!this.#kept.some((k) => k.item.id === id)) continue; // it joined the job meanwhile
       this.#kept = this.#kept.filter((k) => k.item.id !== id);
       this.#drafts.set(id, { id, text, images, later, draft: next.draft });
@@ -455,6 +459,7 @@ export class LiveChat<D> {
     if (kept) {
       this.#kept = this.#kept.filter((k) => k !== kept);
       if (kept.retry && kept.chat) this.#dropped.set(id, kept.chat);
+      this.received(id);
       this.#redraw();
       return { draft: kept.draft };
     }
