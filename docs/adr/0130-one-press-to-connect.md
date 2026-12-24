@@ -27,6 +27,10 @@ Setup and Accounts also each had their own copy of the ChatGPT sign-in.
    after a reload.
 7. **Home doesn't ask for Google a third time:** the "Connect Google so Enzo can…" card stays away while the Calendar or
    Inbox widget offers it.
+8. **No key box is open in Accounts until someone asks for it.** An account that only takes a key (Claude, Grok, Kimi, Google
+   Maps) has one Connect button that opens its box; where there is a sign-in, the key is behind "Use an API key instead" (for
+   GitHub, "Use a token instead"). One box at a time. Nobody loses a way to connect (Atishay, 2026-12-24: "keep grok, kimi").
+   "Not connected" is gone: the button beside it says the same.
 
 ## Consequences
 
