@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.context import job_var, timezone_var
 from enzo.schedule.recurrence import Repeat, describe, local_zone, zone
-from enzo.schedule.store import Job, Schedule, ScheduleRefusedError
+from enzo.schedule.store import Job, Schedule, ScheduleRefusedError, task_times
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -247,6 +247,15 @@ def schedule_tools(
         on_set()
         return scheduled_out(made)
 
+    async def checking(p: TaskParams) -> Prepared[TaskParams]:
+        """No card for a task that cannot be set: the user's yes would come to nothing."""
+        tz = user_zone()
+        try:
+            task_times(_local(p.at, tz), tz, p.repeat, p.every, p.until, p.times)
+        except ScheduleRefusedError as exc:
+            raise ValueError(str(exc)) from None
+        return Prepared(p)
+
     def scheduling(p: TaskParams) -> str:
         return f"Scheduling a task: {plain_words(p.instruction, ACTIVITY_CHARS)}"
 
@@ -263,6 +272,7 @@ def schedule_tools(
         always_asks="it starts work on its own later",
         summary=task_plan,
         activity=scheduling,
+        prepare=checking,
     )
     async def schedule_task(p: TaskParams) -> ScheduledOut:
         tz = user_zone()
