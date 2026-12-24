@@ -129,8 +129,8 @@ class Watcher:
 
     async def settle(self) -> None:
         """Wait for the checks and wakes started so far (tests)."""
-        while self._running:
-            await asyncio.gather(*list(self._running), return_exceptions=True)
+        while self._running:  # wait, not gather: that never yields once all are done, and spins
+            await asyncio.wait(self._running)
 
     def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
         task = asyncio.get_running_loop().create_task(work)
