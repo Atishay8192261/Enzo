@@ -24,7 +24,8 @@ Keep the clone out of `/private/tmp`: the command sandbox closes its Python ther
 
 ```bash
 git clone -q -b test/monday-build https://github.com/Atishay8192261/Enzo "$HOME/enzo-monday" && cd "$HOME/enzo-monday"
-pnpm install --frozen-lockfile && cd server && uv sync --locked -q && git log -1 --oneline
+pnpm install --frozen-lockfile && pnpm --filter @enzo/web build && rm -rf server/src/enzo/webapp && cp -r clients/web/dist server/src/enzo/webapp
+cd server && uv sync --locked -q && git log -1 --oneline
 ```
 
 Every command below runs from `$HOME/enzo-monday/server`. Short names:

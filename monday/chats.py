@@ -1042,6 +1042,46 @@ async def case_web_send_now(enzo: Enzo) -> None:
     await app.close()
 
 
+async def case_web_unsent(enzo: Enzo) -> None:
+    """Words in the box, and a message Enzo never got, survive a closed tab (PR 453)."""
+    await enzo.http.post("/setup/done")
+    chat = await enzo.chat()
+    app = Web(chat)
+    await app.open()
+    half, sent = "half a thought about", "what is 7 times 8? just the number"
+
+    async def again(why: str) -> None:
+        say(f"ME     ({why}, and opens the page again)")
+        await app.page.close()
+        app.page = await context.new_page()
+        await app.page.goto(str(enzo.http.base_url))
+        await app.box.wait_for()
+        await asyncio.sleep(2)
+
+    context = app.page.context
+    await app.box.fill(half)
+    await asyncio.sleep(1)
+    await again("closes the tab with words in the box")
+    check(await app.box.input_value() == half, "the half-typed words are back")
+    await context.route("**/turns", lambda route: route.abort())
+    await app.ask(sent)
+    say(f"ME     {sent}   (Enzo can't be reached, so he never gets it)")
+    await asyncio.sleep(1)
+    check(not await chat.mine(), "Enzo has nothing")
+    await again("closes the tab")
+    check(await app.box.input_value() == sent, f"the message is back in the box: {await app.box.input_value()!r}")
+    await context.unroute("**/turns")
+    await app.page.get_by_role("button", name="Send", exact=True).click()
+    await asyncio.sleep(2)
+    await chat.rest()
+    await chat.show()
+    check(holds((await chat.replies() or [""])[-1], r"56"), "this time it is answered")
+    await again("closes the tab once more")
+    check(await app.box.input_value() == "", "nothing is left in the box")
+    check(len(await chat.mine()) == 1, "Enzo has the message once")
+    await app.close()
+
+
 async def case_web_two_windows(enzo: Enzo) -> None:
     chat, app = await busy_app(enzo, Web, STORY)
     other = await app.window()
@@ -1091,6 +1131,7 @@ CASES = {
     "two-windows": case_two_windows,
     "stop": case_stop,
     "stop-helpers": case_stop_helpers,
+    "web-unsent": case_web_unsent,
     "delete-forever": case_delete_forever,
     "renamed-tool": case_renamed_tool,
     "yes-and-gone": case_yes_and_gone,
