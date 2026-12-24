@@ -34,6 +34,7 @@ JOBS = {
     "task-ends": "A task ends when its goal is met or its runs are used up",
     "watch-fires": "A watch sees a real change and tells once",
     "email-watch": "A watch on new mail",
+    "email-pickup": "A mail with the label Enzo starts a chat",
     "brief-runs": "The daily brief comes by itself",
     "goal-check-in": "Enzo checks in on a goal",
     "draft-replies": "Reply drafts after the brief",

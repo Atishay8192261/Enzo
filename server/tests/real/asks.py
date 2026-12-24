@@ -137,6 +137,13 @@ class Change:
     service_down: bool | None = None
     #: Its next answer gets lost after the mail went out.
     lose_answer: bool = False
+    #: A mail arrives at the stand-in's Gmail: who from, subject, words, and any more labels.
+    mail: tuple[str, ...] = ()
+    #: The stand-in's Google: "ended" (the person removed Enzo there), "busy" (too many requests),
+    #: "down", or "ok" again.
+    google: str = ""
+    #: Web search: "spent" (no free searches left), "ok" again.
+    search: str = ""
 
 
 type Step = Say | Restart | Wait | Later | InApp | Change
@@ -158,9 +165,15 @@ class Ask:
     project: Mapping[str, str] = field(default_factory=dict)
     #: A stand-in for a mail service (``stand_in.py``) runs; ``{service}`` is its address.
     service: bool = False
+    #: Gmail, Calendar and Drive (``google.py``): "stand-in", a made-up person's on this computer;
+    #: "own", the one the person connected for tests. ``{mark}`` in a message is this run's own
+    #: word: on "own", nothing without it is ever written, and nothing goes to anybody else.
+    google: str = ""
+    #: Web search: "" as the person has it; "free", with no account; "spent", with none left.
+    search: str = ""
     #: Pages of a small site on this computer; ``{site}`` in a message is its address.
     site: Mapping[str, str] = field(default_factory=dict)
-    #: Needs web search: not run when no search account is connected.
+    #: It searches the web: without an account, the free searches can run out.
     web: bool = False
     #: The features it is there to prove, as ``features.py`` names them ("tool:remind").
     covers: tuple[str, ...] = ()

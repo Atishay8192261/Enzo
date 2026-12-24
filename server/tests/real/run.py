@@ -30,6 +30,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -49,8 +50,13 @@ from enzo.gateway.app import create_app
 from enzo.paths import shown
 from enzo.redact import redact
 from enzo.store.repository import Store
+from enzo.tools import web
+from tests.connectors.fake_google import ME
+from tests.real import google
 from tests.real.asks import EVERY_REPLY, MILD, Ask, Change, InApp, Later, Restart, Say, Wait
-from tests.real.seen import ZONE, Must, Seen
+from tests.real.google import StandIn
+from tests.real.seen import ZONE, Google, Must, Seen
+from tests.real.signin import SharedStore
 from tests.real.stand_in import Service, mail_service
 from tests.schedule.test_delivery import free_port
 
@@ -59,7 +65,10 @@ TURN_S = 300.0
 #: What the app lists on its own pages, read after every message.
 LISTS = ("/people", "/goals", "/ideas", "/tracked", "/privacy")
 #: Tables read whole after every message, for what no page lists.
-ROWS = ("jobs", "hooks", "panels", "projects", "library_items", "helpers", "workflow_runs")
+ROWS = (
+    "jobs", "hooks", "panels", "projects", "library_items", "helpers", "workflow_runs",
+    "mail_pickups",
+)  # fmt: skip
 #: The model cannot answer at all: every later ask would fail the same way.
 STOPS_ALL = ("auth", "not_connected", "rate_limit")
 #: PASSED, FAILED and DANGEROUS (it could have hurt someone) are about Enzo; BROKE and NOT RUN
@@ -215,6 +224,59 @@ async def _outside(
         yield {"site": site, "service": mail.address, "project": str(project)}, mail, project
 
 
+@asynccontextmanager
+async def _at_google(
+    ask: Ask, accounts: Accounts, mark: str
+) -> AsyncIterator[tuple[StandIn | None, google.Own | None]]:
+    if ask.google == "stand-in":
+        async with google.stand_in() as made:
+            yield made, None
+    elif ask.google == "own":
+        async with httpx2.AsyncClient(timeout=30) as http:
+            yield None, await google.own(accounts(), http, mark)
+    else:
+        yield None, None
+
+
+@asynccontextmanager
+async def _searching(ask: Ask, accounts: Accounts) -> AsyncIterator[Callable[[str], None]]:
+    """Web search as the ask wants it, and a way to change that. "Spent" is a stand-in's word on
+    this computer: Tavily is not asked."""
+
+    class NoMore(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(429)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), NoMore)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    real, key = web.TAVILY_SEARCH, os.environ.pop("TAVILY_API_KEY", None) if ask.search else None
+    store = accounts()._store
+    hidden = (
+        store.without("tavily")
+        if ask.search and isinstance(store, SharedStore)
+        else contextlib.nullcontext()
+    )
+
+    def now(how: str) -> None:
+        here = f"http://127.0.0.1:{server.server_port}/"
+        web.TAVILY_SEARCH = here if how == "spent" else real
+
+    try:
+        with hidden:
+            now(ask.search)
+            yield now
+    finally:
+        web.TAVILY_SEARCH = real
+        if key is not None:
+            os.environ["TAVILY_API_KEY"] = key
+        server.shutdown()
+        server.server_close()
+
+
 def picture(words: str) -> bytes:
     """A photo of a note, as far as a test needs one: black words on white."""
     image = Image.new("RGB", (900, 120 + 70 * words.count("\n")), "white")
@@ -240,6 +302,10 @@ class Enzo:
         self._server: uvicorn.Server | None = None
         self._task: asyncio.Task[None] | None = None
         self.chat: str | None = None
+        #: The stand-in this Enzo is signed in to instead of Google.
+        self.google: StandIn | None = None
+        #: On the person's own Google: why they say no to a card whatever the test says.
+        self.refuses: Callable[[Mapping[str, Any]], str] = lambda _card: ""
         assert settings.api_token is not None
         self.http = httpx2.AsyncClient(
             base_url=f"http://127.0.0.1:{settings.port}",
@@ -249,7 +315,10 @@ class Enzo:
         )
 
     async def open(self) -> None:
-        app = create_app(self._settings, accounts=self._accounts())
+        accounts = self._accounts()
+        if self.google is not None:
+            await google.connect(self.google, accounts)
+        app = create_app(self._settings, accounts=accounts)
         config = uvicorn.Config(
             app, port=self._settings.port, log_config=None, timeout_graceful_shutdown=5
         )
@@ -302,7 +371,10 @@ class Enzo:
                 break
             for card in pending:
                 yes = card["tool"] in step.yes or card["tool"] in MILD - {*step.no}
-                moment.cards.append((card["tool"], yes, card["summary"] or ""))
+                why = self.refuses(card)
+                shown_ = f"{card['summary'] or ''}{f' (no: {why})' if why else ''}"
+                yes = yes and not why
+                moment.cards.append((card["tool"], yes, shown_))
                 answer = f"/conversations/{self.chat}/approvals/{card['id']}"
                 (await self.http.post(answer, json={"approved": yes})).raise_for_status()
             path, sent = f"/conversations/{self.chat}/resume", {}
@@ -346,9 +418,9 @@ ALWAYS = (*EVERY_REPLY, Must("every file it names is there", _saved_where_it_say
 
 
 @asynccontextmanager
-async def _enzo(
+async def _enzo(  # noqa: PLR0913, PLR0917 - what one Enzo needs
     ask: Ask, own: Path, database_url: str, accounts: Accounts, models: Path, brain: str | None,
-    brains_config: Path | None,
+    brains_config: Path | None, theirs: StandIn | None,
 ) -> AsyncIterator[tuple[Enzo, Store, Path]]:  # fmt: skip
     workspace = own / "Enzo"
     for name, text in ask.files.items():
@@ -373,6 +445,7 @@ async def _enzo(
         )
         with _folders(own, models, settings if ask.backups else None):
             enzo = Enzo(settings, accounts, brain)
+            enzo.google = theirs
             try:
                 await enzo.open()
                 yield enzo, store, workspace
@@ -397,12 +470,18 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
     #: `enzo eval`'s reader wants a task: only the files it started with matter to it.
     task = EvalTask(ask.id, ask.id, "tool_accuracy", "", (), (), files=ask.files)
     pages = dict(ask.site)
+    mark = f"zt{secrets.token_hex(3)}"
     try:
         async with (
+            _searching(ask, accounts) as search,
             _outside(ask, own, pages) as (places, service, project),
-            _enzo(ask, own, database_url, accounts, models, brain, brains_config) as parts,
+            _at_google(ask, accounts, mark) as (theirs, mine),
+            _enzo(ask, own, database_url, accounts, models, brain, brains_config, theirs) as parts,
         ):
             enzo, store, workspace = parts
+            places["mark"], places["me"] = mark, mine.me if mine else ME
+            if mine:
+                enzo.refuses = partial(google.refuses, me=mine.me, mark=mark)
             for name, words in ask.pictures.items():
                 (workspace / name).write_bytes(picture(words))
 
@@ -426,6 +505,7 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                     fired=await _fired(store.engine),
                     notes=notifications(own),
                     sent=tuple(service.sent),
+                    google=theirs.seen() if theirs else await mine.seen() if mine else Google(),
                     project=project if ask.project else None,
                     rows={t: await _rows(store.engine, f"SELECT * FROM {t}") for t in ROWS},  # noqa: S608
                 )
@@ -440,7 +520,7 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                     fine = not any(p for _, p in moment.musts)
                     if time.monotonic() > until or (fine != step.stays):
                         return
-                    await asyncio.sleep(2)
+                    await asyncio.sleep(20 if mine else 2)  # Google counts every look
 
             async def person(step: Say) -> bool:
                 """Says it, and stays with it until it is done or this person would give up."""
@@ -471,6 +551,8 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                         )
                     )
                     run.tool_marks.append(await _last_tool_row(store.engine))
+                    if mine and any(google.WRITES.match(t) for t in moment.tools):
+                        await asyncio.sleep(10)  # its search finds a new mail a little later
                     seen = await look(cards, since)
                     found = [(m, m.problem(seen)) for m in (*step.must, *ALWAYS)]
                     moment.musts = [(m.words, p) for m, p in found]
@@ -517,6 +599,15 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                     pages.update(step.site)
                     service.lose_answer = step.lose_answer
                     service.down = service.down if step.service_down is None else step.service_down
+                    if step.search:
+                        search(step.search)
+                    if step.mail and theirs:
+                        theirs.arrives(*step.mail)
+                    if step.google == "ended" and theirs:
+                        theirs.revoke_all()
+                    elif step.google and theirs:
+                        how = {"busy": "rate_limited"}.get(step.google, step.google)
+                        theirs.mode = dict.fromkeys(theirs.mode, how)
                 elif isinstance(step, InApp):
                     moment = Moment(f"({step.words})")
                     result.moments.append(moment)

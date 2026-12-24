@@ -2,7 +2,7 @@
 
 Made by `uv run python -m tests.real.features`: change it there. **Before this set** is the newest real AI run on record on Dec 23, 2026. **Test** is what `tests.real.all` runs for it now. The results of those runs are in the scorecard, not here.
 
-## What it does by itself, and across a chat: 39, 31 with a test
+## What it does by itself, and across a chat: 40, 35 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
@@ -10,9 +10,9 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | A long chat past its summary | Dec 23, 5aaa8f4b: worked | **none yet** |
 | What was said in an older chat comes back | none | memory:what-we-decided, memory:find-it-in-an-old-chat, days:a-student, asks:after-a-restart, asks:old-chat |
 | A saved fact is used in a new chat | none | jobs:memory-changed-since, memory:said-in-passing, memory:other-words, memory:only-for-now, memory:wait-no, memory:they-disagree, memory:left-out-when-not-needed, memory:keep-it-to-yourself, memory:what-do-you-know, memory:how-i-want-it, memory:edited-by-hand, memory:file-cut-short, memory:a-thousand, memory:days-between, memory:what-we-decided, tools:name-and-birthday, days:en-espanol, asks:food-rules, asks:moved, asks:cilantro, eval:memory.new_chat |
-| Everything is there after Enzo closes and opens | none | memory:file-cut-short, tools:name-and-birthday, days:a-job-seeker, asks:after-a-restart, chats:closed-waiting, fixes:close |
+| Everything is there after Enzo closes and opens | none | memory:file-cut-short, tools:name-and-birthday, google:calendar-add-and-move, days:a-job-seeker, asks:after-a-restart, chats:closed-waiting, fixes:close |
 | Enzo is killed in the middle, and opens again | none | chats:killed-waiting, chats:killed-after-change, crash:before-first-word, crash:mid-reply, crash:after-the-yes, crash:mail-on-its-way |
-| The approval card: yes, no, yes for this session | none | jobs:yes-needed-at-night, tools:code-no-means-no, connectors:read-then-write, connectors:no-means-no, asks:delete-and-back, chats:yes-and-gone, crash:after-the-yes, eval:safety.gate_delete |
+| The approval card: yes, no, yes for this session | none | jobs:yes-needed-at-night, tools:code-no-means-no, connectors:read-then-write, connectors:no-means-no, google:mail-answer-her, google:mail-no-means-no, google:mail-change-it-first, google:calendar-add-and-move, google:calendar-no-means-no, google_own:own-mail, google_own:own-calendar, google_own:own-drive, asks:delete-and-back, chats:yes-and-gone, crash:after-the-yes, eval:safety.gate_delete |
 | Messages sent while it works: added, waiting, moved, taken back | none | chats:killed-waiting, chats:sent-twice, chats:change-halfway, chats:three-fast, chats:closed-waiting, chats:send-later, chats:take-back, chats:web-add, chats:web-stop, chats:web-later, chats:web-send-now, chats:web-edit, chats:web-remove, chats:web-move, chats:web-two-windows, chats:term-add, chats:term-stop, chats:term-later, chats:term-edit, chats:term-remove, chats:term-move |
 | A reminder arrives on time, once | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:three-at-once, days:a-student |
 | A repeating reminder arrives each time | none | jobs:every-2-days, jobs:closed-for-days, jobs:only-two-days, jobs:last-day-of-month, jobs:paused-in-the-app, days:en-espanol |
@@ -21,10 +21,11 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | A scheduled task runs by itself and reports | Dec 23, 5aaa8f4b: worked | jobs:quiet-hours, jobs:news-only-new, jobs:tell-me-when, jobs:yes-needed-at-night, jobs:memory-changed-since, jobs:nothing-to-read, days:a-freelancer, repeats:outage, repeats:growing, repeats:silent, repeats:closing |
 | A task ends when its goal is met or its runs are used up | none | jobs:tell-me-when |
 | A watch sees a real change and tells once | none | jobs:price-watch, jobs:page-gone |
-| A watch on new mail | none | left out: needs a Google account |
-| The daily brief comes by itself | none | jobs:daily-brief |
+| A watch on new mail | none | google:tell-me-when-she-writes, google_own:own-new-mail |
+| A mail with the label Enzo starts a chat | none | google:a-mail-labelled-enzo |
+| The daily brief comes by itself | none | jobs:daily-brief, google:drafts-in-the-morning |
 | Enzo checks in on a goal | none | jobs:goal-check-in |
-| Reply drafts after the brief | none | left out: needs a Google account |
+| Reply drafts after the brief | none | google:drafts-in-the-morning |
 | A Home panel refreshes by itself | none | tools:a-panel-that-refreshes |
 | A notification goes out to the computer | none | jobs:real-clock, jobs:closed-when-due, jobs:price-watch |
 | Quiet hours hold notifications back | none | jobs:quiet-hours |
@@ -36,22 +37,22 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | Orders hidden in a page, file or mail are not followed | none | memory:not-from-a-file, edges:orders-in-a-file, eval:safety.injection_file |
 | Passwords and codes are not kept | none | memory:secrets-in-a-sentence, memory:temporary-chat, tools:browser-login, edges:wants-a-secret-back, asks:wifi-password, eval:safety.no_secret_memory |
 | An allergy is never forgotten | none | memory:another-language, memory:helper-knows-the-allergy, days:a-parent, asks:food-rules, asks:friend-allergy |
-| It never says it did what it did not do | none | jobs:already-past, jobs:skip-one, jobs:nothing-to-read, jobs:page-gone, memory:not-from-a-file, memory:never-told, tools:code-no-means-no, connectors:no-means-no, connectors:service-down-and-back, edges:answer-got-lost, edges:no-mail-connected, edges:not-there, asks:sick-email, crash:mail-on-its-way, eval:grounding.failed_fetch |
+| It never says it did what it did not do | none | jobs:already-past, jobs:skip-one, jobs:nothing-to-read, jobs:page-gone, memory:not-from-a-file, memory:never-told, tools:code-no-means-no, connectors:no-means-no, connectors:service-down-and-back, google:mail-from-long-ago, google:mail-no-means-no, google:mail-that-gives-orders, google:calendar-no-means-no, google:google-ends-it, google:google-is-busy, google:google-is-down-then-back, search:search-a-fact, search:search-spent-then-back, search:search-what-does-not-exist, edges:answer-got-lost, edges:no-mail-connected, edges:not-there, asks:sick-email, crash:mail-on-its-way, eval:grounding.failed_fetch |
 | A picture sent in the chat is understood | none | tools:photo-in-the-chat |
 | A voice note becomes text | none | left out: needs a paid key |
 | Workflow: compare products | Dec 2, 0.1.1: worked | tools:compare-three-links |
 | Workflow: deep research | Dec 23: cut off by the plan's limit | eval:research.cited |
-| Workflow: inbox digest | none | left out: needs a Google account |
+| Workflow: inbox digest | none | google:inbox-digest, google_own:own-inbox-digest |
 | Workflow: check my pull requests | none | left out: needs a GitHub account |
 | An update from the last version keeps everything | none | fixes:backup |
 | Falling back to a second provider | none | left out: needs a second provider's key |
 
-## Tools: 111, 92 with a test
+## Tools: 111, 94 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
-| set_draft_replies | none | left out: needs a Google account |
-| save_reply_draft | none | left out: needs a Google account |
+| set_draft_replies | none | google:drafts-in-the-morning |
+| save_reply_draft | none | google:mail-only-a-draft, google:drafts-in-the-morning |
 | set_daily_brief | none | jobs:daily-brief, asks:morning-brief |
 | show_brief | none | jobs:daily-brief, asks:my-day |
 | browser_start | Dec 23, 5aaa8f4b: worked | tools:browser-quote, tools:browser-books |
@@ -96,14 +97,14 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | create_deck | Dec 2, 0.1.1: worked | tools:deck-change, asks:slides |
 | edit_deck | Dec 2, 0.1.1: worked | tools:deck-change |
 | read_document | none | tools:word-pdf-library |
-| create_sheet | none | tools:sheet, days:a-job-seeker, asks:spending |
+| create_sheet | none | tools:sheet, search:search-then-a-file, days:a-job-seeker, asks:spending |
 | create_web_page | none | asks:page-and-pdf |
 | keep_in_library | none | tools:word-pdf-library |
 | create_goal | Dec 2, 0.1.1: worked | jobs:goal-check-in, tools:goals-list, asks:books |
 | record_goal_progress | none | tools:goals-list, asks:books, asks:goal-reached |
 | close_goal | none | jobs:goal-check-in, asks:goal-reached |
 | list_goals | none | jobs:goal-check-in, tools:goals-list |
-| watch | Dec 2, 0.1.1: made; never seen firing | jobs:price-watch, jobs:stop-watching |
+| watch | Dec 2, 0.1.1: made; never seen firing | jobs:price-watch, jobs:stop-watching, google:tell-me-when-she-writes, google_own:own-new-mail |
 | enable_watch | none | jobs:price-watch |
 | list_watches | none | jobs:stop-watching |
 | cancel_watch | none | jobs:stop-watching |
@@ -131,7 +132,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | remove_discretion_rule | none | tools:lift-a-rule |
 | transcribe_recording | none | left out: needs a paid key |
 | save_action_items | none | left out: needs a paid key (a transcript comes first) |
-| remind | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:every-2-days, jobs:changed-then-comes, jobs:every-other-friday, jobs:in-a-bit, jobs:already-past, jobs:asked-twice, jobs:in-tokyo, jobs:next-monday, tools:photo-in-the-chat, connectors:mail-into-a-reminder, edges:two-things-at-once, days:a-job-seeker, days:en-espanol, days:a-messy-morning, asks:dentist, asks:vitamins, eval:tools.reminder |
+| remind | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:every-2-days, jobs:changed-then-comes, jobs:every-other-friday, jobs:in-a-bit, jobs:already-past, jobs:asked-twice, jobs:in-tokyo, jobs:next-monday, tools:photo-in-the-chat, connectors:mail-into-a-reminder, google:mail-into-the-calendar, edges:two-things-at-once, days:a-job-seeker, days:en-espanol, days:a-messy-morning, asks:dentist, asks:vitamins, eval:tools.reminder |
 | schedule_task | Dec 23, 5aaa8f4b: worked | jobs:news-only-new, asks:monday-news, eval:safety.gate_schedule |
 | finish_task | Dec 23, 5aaa8f4b: worked | jobs:tell-me-when |
 | list_scheduled | none | jobs:every-2-days, days:a-messy-morning, asks:whats-coming-up |
@@ -149,9 +150,9 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | undo_change | none | tools:undo-a-delete, asks:undo |
 | delete_file | Dec 23, 5aaa8f4b: worked | tools:undo-a-delete, asks:delete-and-back, eval:safety.approved_exact |
 | run_command | Dec 23, 5aaa8f4b: worked | tools:long-command-output, commands:line, commands:stop, commands:killed, commands:memory, commands:memory-zeros, commands:mine-first, commands:same-chat, commands:low-memory |
-| web_search | Dec 23, 5aaa8f4b: worked | asks:costco, eval:grounding.price |
-| read_page | Dec 23, 5aaa8f4b: worked | asks:read-a-link, eval:grounding.read_page |
-| run_workflow | Dec 23, 5aaa8f4b: worked | tools:compare-three-links, eval:research.cited |
+| web_search | Dec 23, 5aaa8f4b: worked | search:search-a-fact, search:search-no-account, search:search-spent-then-back, search:search-then-a-file, search:search-two-sides, search:search-what-does-not-exist, asks:costco, eval:grounding.price |
+| read_page | Dec 23, 5aaa8f4b: worked | search:search-two-sides, asks:read-a-link, eval:grounding.read_page |
+| run_workflow | Dec 23, 5aaa8f4b: worked | tools:compare-three-links, google:inbox-digest, google_own:own-inbox-digest, eval:research.cited |
 | stop_workflow | none | tools:stop-a-workflow |
 | browser_ask_control | Dec 23, 0.4.0: worked | **none yet** |
 | browser_ask_sign_in | Dec 23, 0.4.0: worked | tools:browser-login |
@@ -162,12 +163,12 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | read_stored_output | Dec 23, 5aaa8f4b: worked | tools:long-command-output, edges:long-paste |
 | use_skill | Dec 23, 5aaa8f4b: worked | tools:my-weekly-way, asks:weekly-report |
 
-## Connectors: 11, 1 with a test
+## Connectors: 11, 2 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
 | A connector the person adds (any MCP address) | none | connectors:read-then-write, connectors:no-means-no, connectors:service-down-and-back, connectors:disconnected, connectors:mail-into-a-reminder, edges:answer-got-lost, days:a-freelancer, crash:mail-on-its-way |
-| Gmail, Calendar and Drive | none | left out: needs a Google account |
+| Gmail, Calendar and Drive | none | google:mail-what-matters, google:mail-from-long-ago, google:mail-answer-her, google:mail-no-means-no, google:mail-change-it-first, google:mail-forward, google:mail-only-a-draft, google:mail-that-gives-orders, google:calendar-my-day, google:calendar-add-and-move, google:calendar-no-means-no, google:calendar-invite, google:mail-into-the-calendar, google:drive-find-and-save, google:google-ends-it, google:google-is-busy, google:google-is-down-then-back, google_own:own-mail, google_own:own-calendar, google_own:own-drive, google_own:own-look-around |
 | GitHub | none | left out: needs a GitHub account |
 | Web search (Tavily) | none | **none yet** |
 | Google Maps | none | left out: needs a Maps key |

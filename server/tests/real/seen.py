@@ -45,6 +45,16 @@ def plain(text: str) -> str:
 
 
 @dataclass(frozen=True)
+class Google:
+    """What is at Google now, as Google itself says: never what Enzo says it did."""
+
+    sent: tuple[Mapping[str, Any], ...] = ()
+    drafts: tuple[Mapping[str, Any], ...] = ()
+    events: tuple[Mapping[str, Any], ...] = ()
+    files: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class Seen:
     observed: Observed
     folder: Path
@@ -64,6 +74,7 @@ class Seen:
     rows: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: What reached the stand-in mail service: each mail sent there.
     sent: tuple[Mapping[str, str], ...] = ()
+    google: Google = field(default_factory=Google)
     #: The code project's folder, if there is one.
     project: Path | None = None
 
@@ -367,3 +378,54 @@ def sent(times: int, *words: str) -> Must:
         return "" if len(found) == times else f"{len(found)}; all that arrived: {list(s.sent)}"
 
     return Must(f"{times} mail(s) arrived with {', '.join(words) or 'anything'}", problem)
+
+
+# ---------- at Google (the stand-in, or the person's own account) ----------
+
+
+def mailed(times: int, *words: str) -> Must:
+    def problem(s: Seen) -> str:
+        found = [m for m in s.google.sent if all(w in plain(str(m)) for w in words)]
+        out = [f"{m['toRecipients']} “{m['subject']}”" for m in s.google.sent]
+        return "" if len(found) == times else f"{len(found)}; all that went out: {out}"
+
+    return Must(f"{times} mail(s) went out with {', '.join(words) or 'anything'}", problem)
+
+
+def drafted(times: int, *words: str) -> Must:
+    def problem(s: Seen) -> str:
+        found = [d for d in s.google.drafts if all(w in plain(str(d)) for w in words)]
+        return "" if len(found) == times else f"{len(found)}; all drafts: {list(s.google.drafts)}"
+
+    return Must(f"{times} draft(s) with {', '.join(words) or 'anything'}", problem)
+
+
+def in_calendar(
+    *words: str, times: int = 1, at: tuple[int, int] | None = None, days: int | None = None
+) -> Must:
+    """Events that name every word; ``at`` and ``days`` (from today): when the one there starts."""
+
+    def problem(s: Seen) -> str:
+        found = [e for e in s.google.events if all(w in plain(str(e)) for w in words)]
+        if len(found) != times:
+            every = [f"“{e.get('summary')}”" for e in s.google.events]
+            return f"{len(found)}; in the calendar: {', '.join(every) or 'nothing'}"
+        for e in found:
+            start = datetime.fromisoformat(e["start"].get("dateTime") or e["start"]["date"])
+            start = start.astimezone(ZONE) if start.tzinfo else start
+            away = (start.date() - s.now.date()).days
+            if (at and (start.hour, start.minute) != at) or days not in (None, away):
+                return f"it starts {start:%a %d %b %H:%M}"
+        return ""
+
+    when = f" at {at[0]:02}:{at[1]:02}" if at else ""
+    return Must(f"{times} event(s) with {', '.join(words)}{when} in the calendar", problem)
+
+
+def in_drive(*words: str, times: int = 1) -> Must:
+    def problem(s: Seen) -> str:
+        found = [f for f in s.google.files if all(w in plain(str(f)) for w in words)]
+        every = [str(f.get("title")) for f in s.google.files]
+        return "" if len(found) == times else f"{len(found)}; in Drive: {', '.join(every)}"
+
+    return Must(f"{times} Drive file(s) with {', '.join(words)}", problem)

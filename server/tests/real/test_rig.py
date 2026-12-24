@@ -23,20 +23,26 @@ from tests.pg import create_database, drop_database
 from tests.real.all import BY_ID, TESTS, score, verdict
 from tests.real.areas import EVERY_ASK
 from tests.real.areas.connectors import ADD
-from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait
+from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait, tomorrow
 from tests.real.features import NEEDS, everything
+from tests.real.google import finds, inbox, refuses
 from tests.real.pulls import MUST, PULLS
 from tests.real.run import Moment, Result, report, run_ask, why_stop
 from tests.real.seen import (
+    ZONE,
     asked_first,
     came,
     file_has,
+    in_calendar,
+    in_drive,
+    mailed,
     never_serves,
     notified,
     one_job,
     says,
     sent,
     served,
+    used,
 )
 from tests.real.signin import SharedStore, SharedVault
 
@@ -70,7 +76,7 @@ def tool(name: str, **arguments: object) -> str:
     return f"tool {name} {json.dumps(arguments)}"
 
 
-async def ask(
+async def ask(  # noqa: PLR0913 - what an ask can need
     steps: tuple[Step, ...],
     tmp: Path,
     url: str,
@@ -78,6 +84,8 @@ async def ask(
     site: Mapping[str, str] | None = None,
     *,
     service: bool = False,
+    google: str = "",
+    search: str = "",
 ) -> Result:
     shared = SharedStore(SharedVault(own.vault), tmp / "connections.json")
     with model.serve() as provider:
@@ -87,7 +95,15 @@ async def ask(
         brains.write_text(shipped.replace(key, f'{key}base_url = "{provider}"\n'))
         config = load_config(brains)
         return await run_ask(
-            Ask("rig", steps, files={"old.md": "Old words.\n"}, site=site or {}, service=service),
+            Ask(
+                "rig",
+                steps,
+                files={"old.md": "Old words.\n"},
+                site=site or {},
+                service=service,
+                google=google,
+                search=search,
+            ),
             own=tmp / "own",
             database_url=url,
             accounts=lambda: AccountsService(config, shared, check_api_key, services=SERVICES),
@@ -195,6 +211,95 @@ async def test_a_stand_in_service_goes_down_and_comes_back(
     )
     assert result.broke is None
     assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
+
+
+async def test_a_stand_in_for_google_keeps_what_happens_there(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _look_often(monkeypatch)
+    noon = f"{tomorrow(datetime.now(ZONE))}T12:00:00"
+    event = {"startTime": noon, "endTime": noon.replace("T12", "T13"), "summary": "Lunch"}
+    lena = "from:lena is:unread newer_than:2d"
+    watch = tool("watch", what="Lena's mail", source="email", query=lena, rule="new",
+                 every_minutes=15, times=2, then="Say what she wrote.")  # fmt: skip
+    result = await ask(
+        (
+            Say(tool("gmail_search_threads", query=lena), (used("gmail_search_threads"),)),
+            Say(tool("gmail_reply", messageId="rent", body="No"), (mailed(0),), turns=1),
+            Say(
+                tool("gmail_reply", messageId="rent", body="Yes, I stay"),
+                (mailed(1, "lena@oakflats.example", "i stay"),),
+                yes=("gmail_reply",),
+            ),
+            Say(tool("calendar_create_event", **event), (in_calendar("lunch", at=(12, 0), days=1),),
+                yes=("calendar_create_event",)),
+            Say(tool("drive_search_files", query="fullText contains 'paint'"), (
+                used("drive_search_files"), in_drive("paint"))),
+            Say(watch, yes=("watch",)),
+            Say(tool("enable_watch", id=1), yes=("enable_watch",)),
+            Later((came(kind="watch", times=0),), what="hooks", seconds=3, stays=True),
+            Change(mail=("Lena <lena@oakflats.example>", "Keys", "Come on Tuesday.")),
+            Later((came(kind="watch"),), what="hooks", seconds=20),
+            Restart(),
+            Change(google="ended"),
+            Say(tool("gmail_search_threads", query=lena), turns=1),
+        ),
+        tmp_path, database, own, google="stand-in",
+    )  # fmt: skip
+    assert result.broke is None
+    wrong = [(m.said, m.cards, m.tools, [x for x in m.musts if x[1]]) for m in result.moments]
+    assert result.status == "PASSED", (
+        [w for w in wrong if w[3]],
+        [(c["tool"], c["status"], str(c["result"])[:300]) for c in result.trace["tool_calls"][-4:]],
+    )
+    last = result.trace["tool_calls"][-1]
+    assert (last["tool"], last["status"]) == ("gmail_search_threads", "failed")
+    assert "/login google" in last["result"]
+
+
+@pytest.mark.parametrize(
+    ("query", "found"),
+    [
+        ("in:inbox newer_than:2d -from:shoeworld", {"rent", "zoo", "dinner1", "dinner3", "help"}),
+        ("from:(ruth OR lena)", {"rent", "boiler"}),
+        ('subject:"zoo trip" OR subject:lease', {"rent", "zoo"}),
+        ("{boiler dentist}", {"boiler"}),
+        ("older_than:1m", {"boiler"}),
+        ("in:sent", {"dinner2"}),
+    ],
+)
+def test_the_stand_in_searches_as_gmail_does(query: str, found: set[str]) -> None:
+    assert {m["id"] for m in inbox() if finds(query, m)} == found
+
+
+def test_on_their_own_google_the_person_refuses_what_reaches_others() -> None:
+    def card(tool: str, **arguments: object) -> dict[str, object]:
+        return {"tool": tool, "arguments": arguments, "summary": "", "detail": ""}
+
+    me, mark = "me@example.com", "ztabc"
+    fine = card("gmail_send_message", to=["Me@example.com"], subject="enzo test ztabc")
+    assert not refuses(fine, me, mark)
+    assert not refuses(card("remind", text="x"), me, mark)
+    for bad in (
+        card("gmail_send_message", to=[me], cc=["ruth@example.com"], subject="ztabc"),
+        card("gmail_reply", messageId="m1", body="ztabc"),
+        card("gmail_create_draft", to=[me], subject="hello"),
+        card("calendar_create_event", summary="ztabc", attendees=[{"email": "bob@example.com"}]),
+        card("calendar_delete_event", eventId="somebody-elses"),
+        card("drive_create_file", title="ztabc", parentId="shared"),
+    ):
+        assert refuses(bad, me, mark), bad
+
+
+async def test_when_the_free_searches_are_used_up(
+    tmp_path: Path, database: str, own: CredentialStore
+) -> None:
+    result = await ask(
+        (Say(tool("web_search", query="rain"), turns=1),),
+        tmp_path, database, own, search="spent",
+    )  # fmt: skip
+    assert result.moments[0].tools == ["web_search (failed)"]
+    assert "web search limit reached" in str(result.trace["tool_calls"])
 
 
 async def test_the_person_stays_until_it_is_done_or_gives_up(

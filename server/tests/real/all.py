@@ -69,7 +69,7 @@ class Test:
     kind: str
     name: str
     covers: tuple[str, ...] = ()
-    #: web, chatgpt, eyes, browser, webapp, bun: what it can't run without.
+    #: web, google, chatgpt, eyes, browser, webapp, bun: what it can't run without.
     needs: tuple[str, ...] = ()
     #: The case, in a few words, for the list.
     what: str = ""
@@ -229,13 +229,16 @@ BY_ID = {t.id: t for t in TESTS}
 # ---------- one test, in its own process ----------
 
 
-def saved_from(test: Test, result: Result) -> dict[str, Any]:
+def saved_from(test: Test, result: Result, *, no_search: bool = False) -> dict[str, Any]:
     moments = result.moments
     calls = [
         {"tool": c["tool"], "status": c["status"], "arguments": c["arguments_json"],
          "result": str(c["result"])[:2000]}
         for c in result.trace.get("tool_calls", [])
     ]  # fmt: skip
+    if not no_search and any("search limit reached" in c["result"] for c in calls):
+        # The free searches of this computer ran out: that is not about this test.
+        result.broke = result.broke or "web search has reached its limit for now"
     return {
         "status": result.status,
         "first_try": result.first_try,
@@ -277,7 +280,8 @@ def whose(test: Test, status: str, calls: list[tuple[str, str]]) -> str:
 
 
 async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
-    signed = sign_in()
+    ask = next((a for a in EVERY_ASK if a.id == test.name), None) if test.kind == "ask" else None
+    signed = sign_in(google=ask is not None and ask.google == "own")
     url = bundled_db.url_for_command(data_dir(), create=True)
     assert url is not None
     models = data_dir() / "models"
@@ -286,13 +290,12 @@ async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
     if signed.local:
         run.TURN_S = SLOW_TURN_S
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:
-        if test.kind == "eval":
+        if ask is None:
             saved = await _eval(test, signed, model, url, http)
         else:
             # The same folder name for each: the prompt names it, and the AI's cache stays warm.
             own = into.parent / "now"
             shutil.rmtree(own, ignore_errors=True)
-            ask = next(a for a in EVERY_ASK if a.id == test.name)
             started = datetime.now(UTC)
             result = await run_ask(
                 ask,
@@ -303,7 +306,7 @@ async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
                 brain=model,
                 brains_config=signed.brains_file,
             )
-            saved = saved_from(test, result)
+            saved = saved_from(test, result, no_search=bool(ask.search == "spent"))
             _write(into / "trace.json", result.trace)
             (into / "report.md").write_text(
                 report([result], scripted=scripted, started=started), encoding="utf-8"
@@ -468,8 +471,8 @@ def missing(test: Test, signed: SignIn) -> str:  # noqa: PLR0911 - one line for 
     from enzo.browser.session import find_browser  # noqa: PLC0415
 
     for need in test.needs:
-        if need == "web" and not signed.web:
-            return "no web search account (Tavily) is connected"
+        if need == "google" and (why := signed.google_problem()):
+            return why
         if need == "chatgpt" and signed.local:
             return "only ChatGPT can settle it"
         if need == "eyes" and signed.local and not signed.sees:
@@ -724,7 +727,7 @@ def main() -> int:
 
 
 def _go(args: argparse.Namespace, chosen: list[Test]) -> int:
-    signed = sign_in()
+    signed = sign_in(google=True)
     here = [n for n, b in signed.config.brains.items() if signed.local and b.base_url]
     model = args.model or ("gpt-luna" if "gpt-luna" in here or not here else here[0])
     if args.scripted:

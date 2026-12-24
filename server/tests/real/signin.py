@@ -3,11 +3,17 @@ runs on this computer. Nothing here can be billed per token.
 
 A local AI is any model server with OpenAI's Responses API. ``ENZO_BRAINS_CONFIG`` names a brains
 file whose models have a ``base_url`` on this computer; every test then uses it, unchanged.
+
+``REAL_TESTS_SIGNED_IN`` names the settings folder of an Enzo made for tests, with its own
+``vault.key``, where the person signed in with Google or Tavily for them. Only the few tests that
+need the real thing read it. The Enzo they use every day is never read for it.
 """
 
+import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -17,15 +23,19 @@ from pydantic import SecretStr
 
 from enzo.accounts.chatgpt import host_id
 from enzo.accounts.check import check_api_key
+from enzo.accounts.google import GoogleClient
 from enzo.accounts.service import AccountsService
-from enzo.accounts.store import ApiKeyCredential, CredentialStore, _IndexEntry
-from enzo.accounts.vault import Vault, open_vault
+from enzo.accounts.shipped import shipped_google
+from enzo.accounts.store import ApiKeyCredential, CredentialStore, GoogleCredential, _IndexEntry
+from enzo.accounts.vault import KEY_FILE, Vault, open_vault
 from enzo.brain.config import BrainsConfig, load_config
 from enzo.config import Settings
 from enzo.gateway.connections import SERVICES
 
 #: Set while a scripted AI answers.
 SCRIPTED = "REAL_TESTS_SCRIPTED"
+#: The settings folder of the Enzo that was signed in for tests.
+SIGNED_IN = "REAL_TESTS_SIGNED_IN"
 HERE = ("localhost", "127.0.0.1", "::1")
 
 
@@ -34,18 +44,18 @@ class SharedVault:
     A renewed sign-in is written back (its old one stops working); nothing is ever deleted."""
 
     def __init__(self, vault: Vault, shared: tuple[str, ...] = ("openai", "tavily")) -> None:
-        self._vault = vault
         self._own: dict[str, str] = {}
-        self._shared = {f"provider:{p}" for p in shared}
+        #: What is read, and renewed, where the person signed in.
+        self.shared = {f"provider:{p}": vault for p in shared}
         if "openai" in shared:
-            self._shared.add("record:chatgpt-registration")
+            self.shared["record:chatgpt-registration"] = vault
 
     def get(self, name: str) -> str | None:
-        return self._vault.get(name) if name in self._shared else self._own.get(name)
+        return self.shared[name].get(name) if name in self.shared else self._own.get(name)
 
     def set(self, name: str, value: str) -> None:
-        if name in self._shared:
-            self._vault.set(name, value)
+        if name in self.shared:
+            self.shared[name].set(name, value)
         else:
             self._own[name] = value
 
@@ -58,10 +68,31 @@ class SharedStore(CredentialStore):
     copy in memory: a test that connects or disconnects something never changes the person's."""
 
     def __init__(
-        self, vault: Vault, index_path: Path, shared: tuple[str, ...] = ("openai", "tavily")
+        self, vault: SharedVault, index_path: Path, shared: tuple[str, ...] = ("openai", "tavily")
     ) -> None:
         super().__init__(vault, index_path)
+        self._secrets = vault
         self._list = {p: e for p, e in super()._index().items() if p in shared}
+
+    def borrow(self, other: CredentialStore, provider: str, *records: str) -> None:
+        """A sign-in made for tests, in another Enzo's folder: read, and renewed, there."""
+        if entry := other._index().get(provider):
+            self._list[provider] = entry
+            for name in (f"provider:{provider}", *(f"record:{r}" for r in records)):
+                self._secrets.shared[name] = other.vault
+
+    @contextmanager
+    def without(self, provider: str) -> Iterator[None]:
+        """As if the person had no account there."""
+        name = f"provider:{provider}"
+        had, where = self._list.pop(provider, None), self._secrets.shared.pop(name, None)
+        try:
+            yield
+        finally:
+            if had is not None:
+                self._list[provider] = had
+            if where is not None:
+                self._secrets.shared[name] = where
 
     def _index(self) -> dict[str, _IndexEntry]:
         return dict(self._list)
@@ -82,19 +113,49 @@ class SignIn:
     web: bool
     store: SharedStore
     host: str
+    #: Whose Google app the sign-in for tests was made with.
+    google: GoogleClient | None = None
 
     def accounts(self, http: httpx2.AsyncClient) -> AccountsService:
         made = AccountsService(self.config, self.store, check_api_key, services=SERVICES)
         if self.local is None:
             made.enable_chatgpt(self.host, http)
+        if "google" in self.store.connections():
+            made.enable_google(http, configured=self.google, shipped=shipped_google())
         return made
+
+    def google_problem(self) -> str:
+        """Why the person's own Google can't be used here ("" when it can)."""
+        found = self.store.credential("google")
+        if not isinstance(found, GoogleCredential):
+            return f"no Google sign-in made for tests ({SIGNED_IN}, see docs/evals.md)"
+        kept = json.loads(self.store.record("google-client") or "{}").get("client_id")
+        app = self.google or shipped_google()
+        if (kept or (app.client_id if app else None)) != found.client_id:
+            return "that Google sign-in was made with another Google app than this Enzo has"
+        return "" if found.email else "the Google sign-in does not say whose it is"
 
     def factory(self, http: httpx2.AsyncClient) -> Callable[[], AccountsService]:
         return lambda: self.accounts(http)
 
 
-def sign_in() -> SignIn:
-    """Read once, before a test clears this Enzo's settings from the environment."""
+def _for_tests(store: SharedStore, *, google: bool) -> None:
+    folder = os.environ.get(SIGNED_IN)
+    if not folder:
+        return
+    where = Path(folder).expanduser()
+    if not (where / KEY_FILE).is_file():
+        # Without its own key it would be this computer's keychain: the person's everyday Enzo.
+        sys.exit(f"{SIGNED_IN}: {where} has no {KEY_FILE}, so it is not an Enzo made for tests.")
+    theirs = CredentialStore(open_vault(where, None), where / "connections.json")
+    store.borrow(theirs, "tavily")
+    if google:
+        store.borrow(theirs, "google", "google-client")
+
+
+def sign_in(*, google: bool = False) -> SignIn:
+    """Read once, before a test clears this Enzo's settings from the environment. ``google``: with
+    the person's own Google, if they signed in for tests."""
     mine = Settings()
     config = load_config(mine.brains_config)
     local = {n: b for n, b in config.brains.items() if urlsplit(b.base_url or "").hostname in HERE}
@@ -106,6 +167,7 @@ def sign_in() -> SignIn:
         mine.config_dir / "connections.json",
         shared,
     )
+    _for_tests(store, google=google)
     if local:
         for provider in {b.provider_name for b in local.values()}:
             away = [
@@ -131,6 +193,11 @@ def sign_in() -> SignIn:
         web="tavily" in store.connections(),
         store=store,
         host=host_id(mine.config_dir),
+        google=GoogleClient(
+            client_id=mine.google_client_id, client_secret=mine.google_client_secret
+        )
+        if mine.google_client_id
+        else None,
     )
 
 

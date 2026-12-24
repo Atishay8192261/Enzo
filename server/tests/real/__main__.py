@@ -37,7 +37,6 @@ async def main() -> int:
         parser.error(f"no ask {', '.join(sorted(unknown))}")
 
     signed = sign_in()
-    web = signed.web
     url, models = bundled_db.url_for_command(data_dir(), create=True), data_dir() / "models"
     assert url is not None
     folder = new_folder(args.out)
@@ -55,8 +54,8 @@ async def main() -> int:
         stopped: str | None = None
         for ask in chosen:
             for n in range(1, args.times + 1):
-                if stopped or (ask.web and not web):
-                    why = stopped or "no web search account is connected (Tavily)"
+                if stopped or ask.google == "own":
+                    why = stopped or "only `python -m tests.real.all` uses the person's own Google"
                     result = Result(ask.id, broke=why, not_run=True)
                 else:
                     result = await run_ask(
