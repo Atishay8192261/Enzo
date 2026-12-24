@@ -629,22 +629,17 @@ class Store:
         due = (Conversation.temporary, func.greatest(last, Conversation.active_at) < before)
         return await self._erase(*due)
 
-    async def erase_trashed(
-        self, conversation_id: uuid.UUID | None = None
-    ) -> tuple[list[uuid.UUID], set[str]]:
-        """Delete for good one chat in the trash, or every chat in it (``None``): what
-        ``expire_temporary`` deletes with a chat goes with it, and so does the work only it
-        started (``owned_work``: helpers, their own chats, workflow runs). Memories, people,
-        goals, scheduled tasks, Library files and the spending ledger stay, with no chat. A chat
-        not in the trash is never touched. Returns the chats the user had (not the helpers'),
-        and the images only they held. Stop what is still working first (``owned_work``)."""
-        chats = await self.trashed_ids(conversation_id)
+    async def erase_trashed(self, chats: Sequence[uuid.UUID]) -> tuple[list[uuid.UUID], set[str]]:
+        """Delete for good those of ``chats`` that are still in the trash (``trashed_ids``, read
+        when the user said yes): what ``expire_temporary`` deletes with a chat goes with it, and
+        so does the work only it started (``owned_work``: helpers, their own chats, workflow
+        runs). Memories, people, goals, scheduled tasks, Library files and the spending ledger
+        stay, with no chat. One taken back out of the trash meanwhile, and one moved there since,
+        are never touched. Returns the chats the user had (not the helpers'), and the images only
+        they held. Stop what is still working first (``owned_work``)."""
         if not chats:
             return [], set()
-        async with self._sessions() as session:
-            owned = await _owned(session, chats)
-        ids = [*chats, *owned.chats]
-        gone, loose = await self._erase(Conversation.id.in_(ids), owned=owned)
+        gone, loose = await self._erase(trashed=chats)
         return [c for c in gone if c in set(chats)], loose
 
     async def trashed_ids(self, conversation_id: uuid.UUID | None = None) -> list[uuid.UUID]:
@@ -661,12 +656,31 @@ class Store:
             return await _owned(session, chats)
 
     async def _erase(
-        self, *due: ColumnElement[bool] | InstrumentedAttribute[bool], owned: "Owned | None" = None
+        self,
+        *due: ColumnElement[bool] | InstrumentedAttribute[bool],
+        trashed: Sequence[uuid.UUID] = (),
     ) -> tuple[list[uuid.UUID], set[str]]:
-        """Delete the chats that match ``due``: their messages, steps, approvals, summaries and
-        search chunks go with them (the foreign keys cascade); rows that only point at a chat
-        keep their row with no chat. Returns their ids, and the images only they held."""
+        """Delete the chats that match ``due``, or those of ``trashed`` still in the trash with
+        the work only they started: their messages, steps, approvals, summaries and search chunks
+        go with them (the foreign keys cascade); rows that only point at a chat keep their row
+        with no chat. Returns their ids, and the images only they held."""
         async with self._sessions.begin() as session:
+            owned = None
+            if trashed:
+                # Held to the end: taking one back out of the trash waits, and then finds it gone.
+                still = list(
+                    await session.scalars(
+                        select(Conversation.id)
+                        .where(
+                            Conversation.id.in_(trashed),
+                            Conversation.archived_at.is_not(None),
+                            ~Conversation.temporary,
+                        )
+                        .with_for_update()
+                    )
+                )
+                owned = await _owned(session, still)
+                due = (Conversation.id.in_([*still, *owned.chats]),)
             # Read first: the delete takes the messages with it. A chat a turn keeps is left out
             # below, so what it holds is never counted.
             held = await session.execute(
