@@ -3,7 +3,7 @@ there instead, and the person's other accounts stay out of reach. It says nothin
 answers: only ``python -m tests.real`` on a real sign-in does."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -58,7 +58,13 @@ def tool(name: str, **arguments: object) -> str:
     return f"tool {name} {json.dumps(arguments)}"
 
 
-async def ask(steps: tuple[Step, ...], tmp: Path, url: str, own: CredentialStore) -> Result:
+async def ask(
+    steps: tuple[Step, ...],
+    tmp: Path,
+    url: str,
+    own: CredentialStore,
+    site: Mapping[str, str] | None = None,
+) -> Result:
     shared = SharedStore(SharedVault(own.vault), tmp / "connections.json")
     with model.serve() as provider:
         brains = tmp / "brains.toml"
@@ -67,7 +73,7 @@ async def ask(steps: tuple[Step, ...], tmp: Path, url: str, own: CredentialStore
         brains.write_text(shipped.replace(key, f'{key}base_url = "{provider}"\n'))
         config = load_config(brains)
         return await run_ask(
-            Ask("rig", steps, files={"old.md": "Old words.\n"}),
+            Ask("rig", steps, files={"old.md": "Old words.\n"}, site=site or {}),
             own=tmp / "own",
             database_url=url,
             accounts=lambda: AccountsService(config, shared, check_api_key, services=SERVICES),
@@ -124,6 +130,32 @@ async def test_the_day_comes_with_nobody_typing(
     assert result.broke is None
     assert result.status == "PASSED", [m.musts for m in result.moments]
     assert {"tool_calls", "brain_calls", "messages"} <= result.trace.keys()
+
+
+async def test_a_watch_sees_the_page_change(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(Runner.__init__.__kwdefaults__, "tick_s", 0.5)
+    page = "<html><body><h1>Kettle</h1><p>Price: $%s</p></body></html>"
+    asked = tool(
+        "watch", what="Kettle price", source="page", url="{site}/kettle", text="Price:",
+        every_minutes=15, times=2, then="Tell me the new price.",
+    )  # fmt: skip
+    result = await ask(
+        (
+            Say(asked, yes=("watch",)),
+            Say(tool("enable_watch", id=1), yes=("enable_watch",)),
+            Later((came(kind="watch", times=0),), what="hooks", seconds=3, stays=True),
+            Change(site={"/kettle": page % 35}),
+            Later((came(kind="watch"), notified()), what="hooks", seconds=20),
+        ),
+        tmp_path,
+        database,
+        own,
+        {"/kettle": page % 49},
+    )
+    assert result.broke is None
+    assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
 
 
 async def test_the_person_stays_until_it_is_done_or_gives_up(
