@@ -34,6 +34,7 @@ from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig
 from enzo.brain.models import TextDelta
 from enzo.brain.router import BrainFactory, CallRecord, Router
+from enzo.browser.reader import PageRenderer
 from enzo.evals.checks import (
     ApprovalSeen,
     CallSeen,
@@ -120,6 +121,7 @@ def standard_tools(http: httpx2.AsyncClient, tavily_key: Callable[[], str | None
             tracked=env.tracked,
             http=http,
             tavily_key=tavily_key,
+            render=PageRenderer(http).render,
         )
 
     return make

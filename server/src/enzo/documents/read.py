@@ -97,7 +97,8 @@ def document_text(path: Path) -> DocumentText:
     return DocumentText(title=None, text=data.decode("utf-8", errors="replace"), pages=None)
 
 
-def pdf_text(data: bytes, name: str = "the PDF") -> DocumentText:
+def pdf_text(data: bytes, name: str = "the PDF", *, enough: int | None = None) -> DocumentText:
+    """``enough``: stop after the page that brings the text past this many characters."""
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
@@ -106,25 +107,28 @@ def pdf_text(data: bytes, name: str = "the PDF") -> DocumentText:
         pages = reader.pages
         count = len(pages)
         texts: list[str] = []
-        empty = 0
+        empty = size = 0
         for page in list(pages)[:MAX_PAGES]:
             words = (page.extract_text() or "").strip()
             empty += not words
             texts.append(words)
+            size += len(words)
+            if enough is not None and size > enough:
+                break
         title = reader.metadata.title if reader.metadata else None
     except DocumentError:
         raise
     except (PdfReadError, ValueError, KeyError, TypeError, OSError) as exc:
         msg = f"{name} is not a PDF Enzo can read ({type(exc).__name__})"
         raise DocumentError(msg) from exc
-    if count and empty == min(count, MAX_PAGES):
+    if count and empty == len(texts):
         msg = (
             f"{name} has no text Enzo can read: its pages are pictures (a scan). "
             "Enzo cannot read scanned pages yet"
         )
         raise DocumentError(msg)
     body = "\n\n".join(f"[page {i + 1}]\n{t}" for i, t in enumerate(texts) if t)
-    if count > MAX_PAGES:
+    if len(texts) == MAX_PAGES < count:
         body += f"\n\n[only the first {MAX_PAGES} of {count} pages were read]"
     return DocumentText(title=_clean(title), text=body, pages=count, empty_pages=empty)
 
