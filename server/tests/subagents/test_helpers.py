@@ -18,6 +18,7 @@ from enzo.schedule.notify import WAITING_TITLE
 from enzo.store.repository import Store
 from enzo.subagents import Helper
 from enzo.subagents.manager import reports_note
+from enzo.subagents.store import HelperStore
 from tests.agent import tools as t
 from tests.subagents.fakes import (
     call,
@@ -652,6 +653,34 @@ async def test_a_new_chat_with_nothing_saved_starts_again_from_its_brief(store: 
     await again.settled(helper.id, "done")
     assert "from its brief" in (await again.helpers.store.notices(chat))[0].text
     assert first_user_text(again.brain.answered(LAPTOPS)[0]).startswith(LAPTOPS)
+    await again.idle()  # its last line is still being written: the next test empties the tables
+
+
+async def test_a_helper_that_ends_while_the_list_is_read_is_there_once(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat = await store.create_conversation()
+    helpers = HelperStore(store.engine)
+    helper = await helpers.add(
+        parent_id=chat,
+        root_id=chat,
+        chat_id=await store.create_conversation("side", "Helper: Read"),
+        coordinator_id=None,
+        depth=1,
+        title="Read",
+        brief="Read.",
+        request="Read.",
+        turn_id=None,
+    )
+    at_work = helpers.open
+
+    async def ends_right_after() -> list[Helper]:
+        found = await at_work()
+        await helpers.close(helper.id, "done", report="Read.")
+        return found
+
+    monkeypatch.setattr(helpers, "open", ends_right_after)
+    assert [h.id for h in await helpers.recent()] == [helper.id]
 
 
 async def test_logs_carry_numbers_only(store: Store, caplog: pytest.LogCaptureFixture) -> None:
@@ -843,3 +872,22 @@ async def test_a_helper_and_its_helpers_share_one_token_limit(store: Store) -> N
         "Stopped before it finished: its work and its helpers' reached their shared token limit"
     )
     assert r.brain.asked["Plan the trip:"] == 2  # no paid review past the shared limit
+
+
+async def test_a_helper_that_ends_without_a_word_did_not_finish(store: Store) -> None:
+    r = rig(
+        store,
+        {
+            LAPTOPS: [Message.assistant(" ")],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} (A to E)."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("It gave no answer."),
+            ],
+        },
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Look at five laptops and {MAIN}"))
+    (helper,) = await r.helpers.store.recent(1)
+    await r.settled(helper.id, "failed")
+    await r.idle()
