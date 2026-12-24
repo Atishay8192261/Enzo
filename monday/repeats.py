@@ -125,7 +125,59 @@ async def case_silent(enzo: Enzo) -> None:
     say("READ IT: a bare 'Done.' is only right if the AI wrote it in the chat:", said)
 
 
-CASES = {"outage": case_outage, "growing": case_growing, "silent": case_silent}
+async def case_closing(enzo: Enzo) -> None:
+    """PR 481: Enzo closed in the middle of three runs in a row does not end the task."""
+    if not await task(enzo, "every hour, write 300 words about a random animal. 9 times"):
+        return
+    for n in range(3):
+        await enzo.die(signal.SIGTERM)
+        await sql(enzo, "UPDATE jobs SET next_run_at = now(), running_since = NULL")
+        await enzo.open()
+        for _ in range(100):
+            if await sql(enzo, "SELECT 1 FROM jobs WHERE running_since IS NOT NULL"):
+                break
+            await asyncio.sleep(0.1)
+        else:
+            check(None, f"run {n + 1} was closed in the middle")
+            return
+        await enzo.die(signal.SIGKILL)
+        await enzo.open()
+    ((status,),) = await sql(enzo, "SELECT status FROM jobs")
+    check(status == "active", f"after three runs cut by closing Enzo the task is {status}")
+
+
+async def case_limit(enzo: Enzo) -> None:
+    """PR 479: past the daily limit Enzo asks before the next call; yes goes on, no ends it."""
+    os.environ["MONDAY_COUNT_PLAN"] = "yes"
+    await enzo.die(signal.SIGTERM)
+    await enzo.open()
+    put = await enzo.http.put("/usage/limit", json={"daily_usd": 0.000001})
+    say("LIMIT ", put.raise_for_status().json())
+    chat = await enzo.chat()
+    await chat.turn("name one red fruit")  # nothing was spent yet, so this one is answered
+    await chat.rest()
+    first = len(await chat.replies())
+    check(first == 1, "under the limit it answers")
+    for answer in (True, False):
+        await chat.turn("make a file one.txt with the word uno" if answer else "name one fish")
+        cards = (await chat.look())["pending_approvals"]
+        check([c["tool"] for c in cards] == ["spend_more_today"], "past the limit it asks first")
+        if not cards:
+            return
+        say("CARD  ", cards[0]["summary"])
+        await enzo.http.post(f"{chat.url}/approvals/{cards[0]['id']}", json={"approved": answer})
+        if answer:  # so that the rest of this job stays under it
+            await enzo.http.put("/usage/limit", json={"daily_usd": 100})
+        await chat.rest()
+        await enzo.http.put("/usage/limit", json={"daily_usd": 0.000001})
+    check(enzo.files().get("one.txt", "").lower() == "uno", "after the yes the job was done")
+    check("spending limit" in (await chat.replies())[-1], "after the no it stopped and said why")
+
+
+CASES = {
+    "outage": case_outage, "growing": case_growing, "silent": case_silent,
+    "closing": case_closing, "limit": case_limit,
+}  # fmt: skip
 
 if __name__ == "__main__":
     chats.CASES.clear()

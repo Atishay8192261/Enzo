@@ -61,6 +61,10 @@ async def serve(job: dict) -> None:
 
     if os.environ.get("MONDAY_OFFLINE"):
         no_internet()
+    if os.environ.get("MONDAY_COUNT_PLAN"):  # a plan call has no price: count what it would cost
+        from enzo import spending_limit
+
+        spending_limit.SpendingLimit.count_plan = property(lambda _: True, lambda *_: None)
 
     from enzo.config import Settings
     from enzo.gateway.app import create_app

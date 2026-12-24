@@ -107,6 +107,11 @@ hdiutil detach -quiet /Volumes/EnzoLine; rm -f /tmp/enzoline.dmg
 | 41 | `repeats growing` | each of 8 reports names the new line only; the last run costs about what the third did | 473 | 300k |
 | 42 | `repeats silent` | a line per run, the task goes on, no "Done." that the AI did not write | 474 | 90k |
 | 43 | By hand in a test Enzo with its own `HOME`: "remember that my bike is green", wait 2 minutes, then `enzo restore FILE --trust` into a fresh one and ask "what colour is my bike?" | one file in `Enzo-backups/automatic` that only the owner can read; "green" | 475 | 25k |
+| 43a | `repeats limit` | past the limit a card asks before the next call; after the yes the file is made; after the no Enzo stops and says why. Plan calls have no price, so this test alone counts what they would cost | 479 | 40k |
+| 43b | `repeats closing` | the task is still active after three runs cut by closing Enzo | 481 | 40k |
+| 43c | `chats change-halfway` once more, with `pmset -g assertions \| grep caffeinate` in a second window while it works and 10 seconds after | the line is there while it works and gone after | 480 | 60k |
+
+NOT covered with real AI: a helper that says nothing (481). A real AI can't be told to stay silent.
 
 ## E. The rest that waits (about 250k)
 
