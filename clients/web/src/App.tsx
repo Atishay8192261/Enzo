@@ -31,6 +31,7 @@ import {
   type LoginsClient,
   type MediaClient,
   type MemoryClient,
+  type Outbox,
   type PersonaClient,
   type PlaybooksClient,
   type ProjectsClient,
@@ -75,7 +76,17 @@ import { ChatMenu } from "./ChatMenu.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { type ControlClient, TakeControl } from "./Control.tsx";
-import { loadDraft, prune, type SavedDraft, saveDraft } from "./draftStore.ts";
+import {
+  clearUnsent,
+  forgetAll,
+  keepUnsent,
+  loadDraft,
+  peekUnsent,
+  prune,
+  received,
+  type SavedDraft,
+  saveDraft,
+} from "./draftStore.ts";
 import { Feedback } from "./Feedback.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { FirstRun, SignedOut } from "./FirstRun.tsx";
@@ -216,6 +227,39 @@ function toSaved(d: Draft): SavedDraft {
   };
 }
 
+/** Drafts as one, in order, each one's words after the last's (as editing waiting messages). */
+function joined(parts: Draft[]): Draft | null {
+  if (parts.length === 0) return null;
+  let text = "";
+  const chosen: FileReference[] = [];
+  for (const part of parts) {
+    if (!part.text) continue;
+    if (text) text += "\n\n";
+    chosen.push(...part.chosen.map((picked) => ({ ...picked, at: picked.at + text.length })));
+    text += part.text;
+  }
+  return {
+    text,
+    chosen,
+    attached: parts.flatMap((p) => p.attached),
+    docs: parts.flatMap((p) => p.docs),
+  };
+}
+
+/** A message Send handed on stays in this browser until Enzo has it (case A7). */
+const OUTBOX: Outbox = {
+  keep: (chat, { id, text, draft }) =>
+    keepUnsent(chat, {
+      id,
+      sent: text,
+      text: draft.text,
+      chosen: [...draft.chosen],
+      images: draft.images.map(({ image }) => image),
+      docs: (draft.documents ?? []).map((file) => ({ name: file.name, file })),
+    }),
+  received,
+};
+
 function fromSaved(d: SavedDraft, key: () => number): Draft {
   return {
     text: d.text,
@@ -335,7 +379,7 @@ export function App({
     if (h?.chat) browserMemory.set(h.chat);
     return h;
   });
-  const chat = useChat(client, browserMemory, "web");
+  const chat = useChat(client, browserMemory, "web", { outbox: OUTBOX });
   const {
     state,
     decide,
@@ -425,11 +469,21 @@ export function App({
   const [restored, setRestored] = useState<ReadonlySet<string>>(() => new Set());
   if (here && !restored.has(here)) {
     setRestored((done) => new Set(done).add(here));
-    const saved = drafts[here] ? null : loadDraft(here);
-    if (saved) {
-      const back = fromSaved(saved, () => nextKey.current++);
-      setDrafts((all) => (all[here] ? all : { ...all, [here]: back }));
-    }
+    const key = () => nextKey.current++;
+    // What Send handed on and Enzo never got comes first, as it was written first. One he did
+    // get, but could not say so before the reload, is in the chat or waits there: not again.
+    const has = new Set([
+      ...waiting.map((w) => w.id),
+      ...state.items.flatMap((x) => (x.role === "user" ? [x.text] : [])),
+    ]);
+    const unsent = peekUnsent(here).filter((m) => !has.has(m.id) && !has.has(m.sent));
+    const kept = drafts[here] ? null : loadDraft(here);
+    if (unsent.length > 0 || kept)
+      setDrafts((all) => {
+        const now = all[here] ?? (kept && fromSaved(kept, key));
+        const back = joined([...unsent.map((m) => fromSaved(m, key)), ...(now ? [now] : [])]);
+        return back ? { ...all, [here]: back } : all;
+      });
   }
   // Kept as it changes, every chat's (an upload can finish into a chat left meanwhile). A
   // temporary chat's never is: it must not outlive the chat. Sending empties the draft, which
@@ -445,6 +499,15 @@ export function App({
       saveDraft(chat, temporaryChats.current.has(chat) ? null : toSaved(draft));
     }
   }, [drafts]);
+  // Read back into the box, they are part of the draft kept above: no longer unsent.
+  const putBack = useRef(new Set<string>());
+  useEffect(() => {
+    for (const chat of restored) {
+      if (putBack.current.has(chat)) continue;
+      putBack.current.add(chat);
+      clearUnsent(chat);
+    }
+  }, [restored]);
   // A restored picture has no preview yet: read the kept copy back from the gateway.
   const previewing = useRef(new Set<number>());
   useEffect(() => {
@@ -1113,7 +1176,7 @@ export function App({
 
   // The gateway wants a token (ADR 0097): this browser has no sign-in cookie yet. `enzo web` gives it.
   if (state.status === "offline" && state.error?.includes("HTTP 401")) {
-    return <SignedOut />;
+    return <SignedOut onShown={forgetAll} />;
   }
 
   const lastUser = state.items.findLastIndex((x) => x.role === "user");
@@ -1239,7 +1302,14 @@ export function App({
     ({
       Accounts: [
         <Accounts key="a" client={client} onChange={() => void refreshBrains()} />,
-        <SignedIn key="b" client={client} onSignedOut={() => window.location.reload()} />,
+        <SignedIn
+          key="b"
+          client={client}
+          onSignedOut={() => {
+            forgetAll(); // a signed-out browser keeps no one's words
+            window.location.reload();
+          }}
+        />,
       ],
       Connections: [
         <Connectors key="c" client={client} onOpenAccounts={() => setSection("Accounts")} />,

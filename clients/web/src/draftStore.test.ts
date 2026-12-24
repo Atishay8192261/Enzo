@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draftChats, loadDraft, prune, saveDraft } from "./draftStore.ts";
+import {
+  clearUnsent,
+  draftChats,
+  forgetAll,
+  keepUnsent,
+  loadDraft,
+  peekUnsent,
+  prune,
+  received,
+  saveDraft,
+} from "./draftStore.ts";
 
 afterEach(() => localStorage.clear());
 
@@ -73,5 +83,21 @@ describe("drafts kept in the browser (case A7)", () => {
     });
     expect(() => saveDraft("c1", { text: "hi", chosen: [], images: [], docs: [] })).not.toThrow();
     set.mockRestore();
+  });
+
+  it("keeps a sent message until Enzo has it", () => {
+    const m = (id: string) => ({ id, sent: id, text: id, chosen: [], images: [], docs: [] });
+    keepUnsent("c1", m("one"));
+    keepUnsent("c1", m("two"));
+    keepUnsent("c1", m("two")); // sent again, with the id it had
+    keepUnsent("c2", m("three"));
+    received("one");
+    expect(peekUnsent("c1").map((x) => x.id)).toEqual(["two"]);
+    expect(peekUnsent("c2").map((x) => x.id)).toEqual(["three"]);
+    clearUnsent("c1");
+    expect(localStorage.getItem("enzo.unsent.c1")).toBeNull();
+    saveDraft("c3", { text: "y", chosen: [], images: [], docs: [] });
+    forgetAll();
+    expect(localStorage.length).toBe(0);
   });
 });
