@@ -96,10 +96,11 @@ _PERSONAL = re.compile(
 _TOPICS: dict[Kind, re.Pattern[str]] = {
     "health": re.compile(
         r"\b(pregnan(?:t|cy)|expecting a baby|miscarri(?:age|ed)|ivf|fertility|"
-        r"trying to conceive|diagnos(?:ed|is)|cancer|chemo(?:therapy)?|tumou?r|diabet(?:es|ic)|"
+        r"trying to conceive|diagnos(?:ed|is)|cancer|chemo(?:therapy)?|tumou?r|diabet(?:es|ics?)|"
         r"hiv|hepatitis|herpes|depress(?:ed|ion)|anxiety|panic attacks?|bipolar|schizophreni\w*|"
         r"adhd|autis(?:m|tic)|ptsd|ocd|eating disorder|anorexi\w*|bulimi\w*|insomnia|"
-        r"epilep\w*|seizures?|asthma|allerg(?:y|ies|ic)|c[o]?eliac|gluten intoleran\w*|"
+        r"epilep\w*|seizures?|asthma|allerg(?:y|ies|ic)|anaphyla\w*|"
+        r"epi-?pens?|co?eliacs?|gluten intoleran\w*|"
         r"lactose intoleran\w*|migraines?|dementia|alzheimer'?s|parkinson'?s|heart attack|"
         r"had a stroke|surgery|in (?:the )?hospital|hospitali[sz]ed|rehab|addict(?:ion|ed)|"
         r"alcoholi(?:c|sm)|sober|sobriety|therapy|therapist|psychiatri\w*|antidepressants?|"
@@ -346,6 +347,9 @@ class Known:
     places: tuple[tuple[float, float], ...] = ()
     memories: tuple[Remembered, ...] = ()
     rules: tuple[RuleTerms, ...] = ()
+    #: Health words Enzo knows from its records that the user did not say in this chat: in a
+    #: search they came from the records (ADR 0121).
+    health: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +475,22 @@ def _topics(text: str) -> list[Finding]:
         for kind, pattern in _TOPICS.items()
         for m in pattern.finditer(text)
     ]
+
+
+def health_words(text: str) -> frozenset[str]:
+    """The health words in ``text``, by their start: "allergic" and "allergy" are one."""
+    starts = (m.group().casefold()[:6] for m in _TOPICS["health"].finditer(text))
+    return frozenset(_SAME_CONDITION.get(s, s) for s in starts)
+
+
+#: Words that tell the same as another one, by their starts: an EpiPen says "allergy".
+_SAME_CONDITION = {
+    "anaphy": "allerg",
+    "epipen": "allerg",
+    "epi-pe": "allerg",
+    "insuli": "diabet",
+    "celiac": "coelia",
+}
 
 
 def _identifiers(text: str, known: Known, channel: Channel) -> list[Finding]:
@@ -653,7 +673,8 @@ def _for_channel(found: Sequence[Finding], outgoing: Outgoing, known: Known) -> 
         if rule is not None:  # the user's own rule: always said, whatever the field asks
             out.append(_with(f, rule=rule, asks=True))
             continue
-        if not _counts(f.kind, channel, personal=personal):
+        from_records = f.kind == "health" and bool(health_words(f.words or "") & known.health)
+        if not _counts(f.kind, channel, personal=personal or from_records):
             continue
         if channel == "field" and _field_asks(f.kind, outgoing.field):
             continue

@@ -644,6 +644,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     forgetMemory: mock(async () => {}),
+    setMemoryAlways: mock(async () => {
+      throw new Error("not in this test");
+    }),
     setMemoryQuiet: mock(async (id: number, quiet: boolean) => ({
       id,
       text: "A memory.",

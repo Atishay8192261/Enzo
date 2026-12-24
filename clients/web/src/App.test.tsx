@@ -283,6 +283,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     memories: vi.fn(async () => ({ memories: [], file: null })),
     forgetMemory: vi.fn(),
     setMemoryQuiet: vi.fn(),
+    setMemoryAlways: vi.fn(),
     readImport: vi.fn(async () => []),
     saveImport: vi.fn(async () => ({ memories: 0, people: 0, skipped: [] })),
     playbook: vi.fn(),

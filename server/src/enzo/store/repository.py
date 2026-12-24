@@ -266,7 +266,10 @@ NO_PICTURE: frozenset[str] = frozenset(
             f"media_generations.{c}"
             for c in ("turn_id", "kind", "maker", "provider", "model", "outcome", "path")
         ),
-        *(f"memories.{c}" for c in ("kind", "said_by", "status", "turn_id", "imported_from")),
+        *(
+            f"memories.{c}"
+            for c in ("kind", "said_by", "status", "turn_id", "imported_from", "always")
+        ),
         "messages.role",
         "messages.origin",
         *(f"note_files.{c}" for c in ("path", "file_stamp", "file_digest")),

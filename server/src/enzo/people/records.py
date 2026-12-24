@@ -121,6 +121,8 @@ class PersonFact:
     other_name: str | None = None
     holder_name: str | None = None
     birthday: Birthday | None = None
+    #: What they cannot eat or take, or a medical or access need (ADR 0121).
+    safety: bool = False
 
     def line(self) -> str:
         """The fact as its line says it: "Likes: dark chocolate", "Sister of: Sam"."""

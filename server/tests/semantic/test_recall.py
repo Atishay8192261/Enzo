@@ -42,10 +42,11 @@ def remember(text: str) -> Message:
 async def test_a_fact_taught_one_way_reaches_the_brain_when_asked_another_way(
     store: Store, tmp_path: Path
 ) -> None:
-    """§6.3 verify, end to end: taught in one chat, asked in other words in a new chat."""
+    """§6.3 verify, end to end: taught in one chat, asked in other words in a new chat. (An
+    allergy goes with every message instead: tests/memory/test_always.py.)"""
     brain = ScriptedBrain(
         [
-            remember("Allergic to shellfish."),
+            remember("Hates shellfish."),
             Message.assistant("Noted."),
             Message.assistant("Better not: shrimp is shellfish."),
             Message.assistant("No note on that."),
@@ -54,7 +55,7 @@ async def test_a_fact_taught_one_way_reaches_the_brain_when_asked_another_way(
     svc = service(store, brain, tmp_path)
     async with client(svc) as c:
         first = await new_conversation(c)
-        await c.post(f"/conversations/{first}/turns", json={"message": "I can't eat shellfish"})
+        await c.post(f"/conversations/{first}/turns", json={"message": "I hate shellfish"})
         second = await new_conversation(c)
         r = await c.post(f"/conversations/{second}/turns", json={"message": "Shrimp scampi ok?"})
         assert events(r.text)[-1][1]["text"] == "Better not: shrimp is shellfish."
@@ -62,9 +63,7 @@ async def test_a_fact_taught_one_way_reaches_the_brain_when_asked_another_way(
         assert words == "Shrimp scampi ok?"
         assert context.startswith("[sent ")
         assert recalled.startswith("Relevant memory from Enzo's records")
-        assert "#1 Allergic to shellfish. (source: the user said it in “I can't eat shellfish”" in (
-            recalled
-        )
+        assert "#1 Hates shellfish. (source: the user said it in “I hate shellfish”" in (recalled)
         # The past chat itself is in the memory already; its turn may ride too, after it.
         assert all(p.startswith("Possibly relevant past chats") for p in rest)
         # An unrelated question in a third chat carries no memory and no past chat.

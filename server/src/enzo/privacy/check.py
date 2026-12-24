@@ -26,6 +26,7 @@ from enzo.privacy.detect import (
     addresses_in,
     coordinates_in,
     detect_all,
+    health_words,
     is_name,
     people_in,
     phones_in,
@@ -125,6 +126,8 @@ class Discretion:
             places=tuple(coordinates_in(texts)),
             memories=(*(Remembered(f.id, f.text) for f in facts), *details),
             rules=tuple(r.terms for r in rules),
+            health=health_words(" . ".join([*(f.text for f in facts), *(d.text for d in details)]))
+            - health_words(" . ".join(said)),
         )
 
 
