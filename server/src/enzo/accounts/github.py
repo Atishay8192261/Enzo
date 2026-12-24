@@ -116,6 +116,7 @@ CANNOT_RENEW = (
     f"{USE_A_CODE}"
 )
 _CANCELLED = "The GitHub sign-in was cancelled, so nothing was connected."
+_CANCEL_SAID = "GitHub sign-in cancelled."
 _EXPIRED = "That GitHub sign-in expired. Start again: /login github"
 #: Answers that mean GitHub refused the app or its secret, never the user.
 _APP_ERRORS = frozenset({"incorrect_client_credentials", "invalid_client", "unauthorized_client"})
@@ -670,8 +671,11 @@ class GitHubSignIn:
         """Invalidate all in-flight/pending sign-in attempts so stale polls cannot reconnect."""
         self._epoch += 1
         for attempt in self._attempts.values():
-            if attempt.status == "pending" or attempt.choosing_until is not None:
+            if attempt.status == "pending":
                 self.cancel(attempt.id)
+            elif attempt.choosing_until is not None:  # signed out before choosing repositories
+                attempt.choosing_until = attempt.install_url = None
+                self._fail(attempt, _CANCEL_SAID)
 
     def cancel(self, login_id: str) -> Attempt | None:
         attempt = self._attempts.get(login_id)
@@ -681,7 +685,7 @@ class GitHubSignIn:
             self._stop_looking(attempt)  # signed in already: repositories can wait
         if attempt.status != "pending":
             return attempt
-        self._fail(attempt, "GitHub sign-in cancelled.")
+        self._fail(attempt, _CANCEL_SAID)
         task = self._poll_tasks.get(login_id)
         if task is not None:
             task.cancel()

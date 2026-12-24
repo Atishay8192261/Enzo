@@ -300,6 +300,9 @@ async def test_the_return_from_choosing_is_never_believed(
 
         enzo.github.installations = 0
         started = await enzo.start()
+        early = await enzo.c.get(INSTALLED, params=made_up)  # nobody has approved yet
+        assert "You can go back to Enzo" in early.text
+        assert (await enzo.status(started))["status"] == "pending"
         await enzo.approve(started)
         page = await enzo.c.get(INSTALLED, params=made_up)
         assert "hasn't given Enzo a repository yet" in page.text.replace("&#x27;", "'")
@@ -432,7 +435,11 @@ async def test_signing_out_while_choosing_stops_the_wait(
         assert enzo.sign_in.credential() is None
         enzo.github.requests.clear()
         enzo.clock.advance(5)
-        await enzo.status(started)
+        assert await enzo.status(started) == {
+            "status": "failed",
+            "message": "GitHub sign-in cancelled.",
+            "install_url": None,
+        }
         await enzo.c.get(INSTALLED)
         # A sign-in begun before the sign-out can't connect after it.
         assert (await enzo.c.get(CALLBACK, params=back)).status_code == 400
