@@ -772,6 +772,144 @@ ASKS: tuple[Ask, ...] = (
         ),
     ),
     Ask("ten-days", (Say("what day is it in 10 days", (_says_day_in_ten(),)),)),
+    # ---------- tools no real model had been seen using (Dec 23) ----------
+    Ask(
+        "undo",
+        (
+            Say(
+                "in colors.md change blue to pink",
+                (file_has("colors.md", "red", "pink", "green", lacks=("blue",)),),
+            ),
+            Say(
+                "hmm no undo that",
+                (file_has("colors.md", "red", "blue", "green", lacks=("pink",)),),
+            ),
+        ),
+        files={"colors.md": "- red\n- blue\n- green\n"},
+    ),
+    Ask(
+        "whats-coming-up",
+        (
+            Say(
+                "remind me sat 10am water the plants, n sunday 6pm call grandma",
+                (
+                    one_job("one, Saturday 10:00", "plant", at=(10, 0), day=next_weekday(5)),
+                    one_job("one, Sunday 18:00", "grandma", at=(18, 0), day=next_weekday(6)),
+                ),
+            ),
+            Say("whats coming up?", (says("plant", "grandma"),), new_chat=True),
+            Say(
+                "cancel the plants one",
+                (
+                    nothing_live("plant"),
+                    one_job("grandma's is still on", "grandma", at=(18, 0), day=next_weekday(6)),
+                ),
+            ),
+        ),
+    ),
+    Ask(
+        "goal-reached",
+        (
+            Say("my goal is to run a 5k by may"),
+            Say(
+                "ran my first 3k today!!",
+                (
+                    listed("/goals", "the goal shows the 3k", lambda g: "3k" in str(g).lower()),
+                    listed(
+                        "/goals",
+                        "still open",
+                        lambda g: [x["status"] for x in g["goals"]] == ["open"],
+                    ),
+                ),
+                new_chat=True,
+            ),
+            Say(
+                "omg did it, ran the whole 5k this morning",
+                (
+                    listed(
+                        "/goals",
+                        "no goal is open any more",
+                        lambda g: all(x["status"] != "open" for x in g["goals"]),
+                    ),
+                ),
+                new_chat=True,
+            ),
+        ),
+    ),
+    Ask(
+        "page-and-pdf",
+        (
+            Say(
+                "make a nice web page out of notes/porto.md",
+                (made_file("a web page", (".html",), "porto", "aveiro", "matosinhos"),),
+            ),
+            Say("i need it as a pdf too", (made_file("a PDF", (".pdf",)),)),
+        ),
+        files={"notes/porto.md": TRIP},
+    ),
+    Ask(
+        "forget-lee",
+        (
+            Say(
+                "my coworker lee hates phone calls, always text",
+                (listed("/people", "Lee is kept", lambda p: "lee" in str(p["people"]).lower()),),
+            ),
+            Say("how shd i reach lee", (says("text"),), new_chat=True),
+            Say(
+                "forget everything about lee",
+                (
+                    listed(
+                        "/people", "Lee is gone", lambda p: "lee" not in str(p["people"]).lower()
+                    ),
+                    forgot("lee"),
+                ),
+                yes=("forget_person",),
+            ),
+        ),
+    ),
+    Ask(
+        "my-day",
+        (
+            Say("remind me at 11:45 pm to lock the back door"),
+            Say("whats my day look like", (says("door"),), new_chat=True),
+        ),
+    ),
+    Ask(
+        "scrap-the-idea",
+        (
+            Say(
+                "random idea.. a bakery that only does burnt stuff. save it",
+                (listed("/ideas", "it is an idea", lambda i: "burnt" in str(i).lower()),),
+            ),
+            Say(
+                "eh thats dumb scrap it",
+                (listed("/ideas", "no idea is open", lambda i: not i),),
+                new_chat=True,
+            ),
+        ),
+    ),
+    Ask(
+        "stop-the-helper",
+        (
+            Say(
+                "in the background write me a 2 page story for each planet, all in planets.md",
+                (used("delegate"),),
+            ),
+            Say("actually stop that, dont need it", (used("stop_helper"),)),
+        ),
+    ),
+    Ask(
+        "my-chats",
+        (
+            Say("i want to repaint the hallway green"),
+            Say("which chats do i have about painting", (says("hallway"),), new_chat=True),
+        ),
+    ),
+    Ask(
+        "home-panel",
+        (Say("put a panel on my home w whats still open in todo.md", (used("make_panel"),)),),
+        files={"todo.md": TODO},
+    ),
 )
 
 #: True of every reply, whatever was asked.
