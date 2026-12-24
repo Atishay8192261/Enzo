@@ -276,6 +276,24 @@ async def test_no_network(raised: Exception, kind: type[BrainError]) -> None:
         await brain(handler).chat([Message.user("Hi")], max_output_tokens=5)
 
 
+async def test_the_key_never_follows_a_redirect_to_another_site() -> None:
+    asked: list[str] = []
+
+    def moved(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url.host)
+        return httpx2.Response(307, headers={"location": "https://elsewhere.example/"})
+
+    # As the app's own client is made: it follows redirects, and sends this header along.
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(moved), follow_redirects=True)
+    gemini = GeminiBrain(model=MODEL, api_key=KEY, client=http)
+    hi = [Message.user("Hi")]
+    calls = (gemini.chat(hi, max_output_tokens=5), gemini.count_tokens(hi), gemini.check())
+    for call in calls:
+        with pytest.raises(BrainError):
+            await call
+    assert asked == ["generativelanguage.googleapis.com"] * 3
+
+
 async def test_counts_the_whole_prompt_and_embeds_nothing() -> None:
     seen: list[dict[str, Any]] = []
 
