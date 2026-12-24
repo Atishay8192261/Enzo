@@ -97,8 +97,11 @@ def _canonical(arguments: str) -> str:
 
 
 def _repeatable(content: str) -> str | None:
-    error = _error(unfence(content)[0])  # a service's own words come fenced
-    return error.message if error is not None and error.error in _REPEATS else None
+    inside, fenced = unfence(content)
+    error = _error(inside)
+    if error is None or error.error not in _REPEATS:
+        return None
+    return "its error is in that call's result" if fenced else error.message  # stays fenced
 
 
 def _kind(content: str) -> str | None:
