@@ -1300,6 +1300,7 @@ export function App({
       onOpenNeed={openNeed}
       onOpenAccounts={() => openSettings("Accounts")}
       onGoogleSetup={openGoogleSetup}
+      askedInChat={empty && where.place === "chat" && (nothingConnected || googleNext)}
       onAccounts={accountsChanged}
       onWrite={write}
       onStartIdea={async (idea) => {
