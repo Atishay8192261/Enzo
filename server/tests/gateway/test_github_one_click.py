@@ -239,7 +239,7 @@ async def test_on_the_other_port_a_link_leads_to_the_repositories(
         back = await enzo.approve(started)
         assert back.status_code == 200
         assert CHOOSE in back.text
-        assert "may not open" in back.text
+        assert "last page doesn&#x27;t open" in back.text
         assert (await enzo.status(started))["status"] == "pending"
 
 
@@ -305,7 +305,7 @@ async def test_the_return_from_choosing_is_never_believed(
         assert (await enzo.status(started))["status"] == "pending"
         await enzo.approve(started)
         page = await enzo.c.get(INSTALLED, params=made_up)
-        assert "hasn't given Enzo a repository yet" in page.text.replace("&#x27;", "'")
+        assert "No repository yet" in page.text
         # Any website can open that address, so it never ends the wait either.
         left = await enzo.status(started)
         assert (left["status"], left["install_url"]) == ("pending", CHOOSE)
@@ -674,7 +674,7 @@ async def test_a_copy_without_the_secret_keeps_a_sign_in_it_cannot_renew(
             await clone.sign_in.access_token()
         checked = (await clone.c.post("/connections/github/check")).json()
         assert checked["ok"] is False
-        assert "can't renew it" in checked["detail"]
+        assert "can't renew your GitHub sign-in" in checked["detail"]
         assert github.refreshes == 0
         assert (await clone.row())["connected"] is True
     async with running(tmp_path, monkeypatch, github=github) as updated:

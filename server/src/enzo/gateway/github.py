@@ -137,8 +137,8 @@ def github_routes(auth: params.Depends, port: int) -> APIRouter:
             return RedirectResponse(attempt.install_url, status_code=302, headers=_NO_STORE)
         return _page(
             "Signed in to Enzo",
-            "One step left: choose the repositories Enzo may use. GitHub's last page may not open "
-            "after that. Close it and go back to Enzo.",
+            "One step left: choose the repositories. If the last page doesn't open, that's fine: "
+            "go back to Enzo.",
             link=(attempt.install_url, "Choose repositories"),
         )
 
@@ -150,9 +150,8 @@ def github_routes(auth: params.Depends, port: int) -> APIRouter:
         if attempt.install_url is None:
             return _signed_in(attempt)
         return _page(
-            "GitHub hasn't given Enzo a repository yet",
-            "In an organization, an owner may have to approve it first. You can close this tab and "
-            "go back to Enzo.",
+            "No repository yet",
+            "In an organization, an owner may need to approve it first. You can close this tab.",
             link=(attempt.install_url, "Choose repositories"),
         )
 

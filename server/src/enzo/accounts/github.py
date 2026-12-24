@@ -104,16 +104,12 @@ USE_A_TOKEN = "connect a GitHub token instead: /login github token"  # noqa: S10
 APP_REFUSED = (
     f"GitHub did not accept Enzo's sign-in. Run enzo update and try again, or {USE_A_TOKEN}"
 )
-USE_A_CODE = "sign in with a code instead: /login github code"
+USE_A_CODE = "use a code instead: /login github code"
 #: GitHub refuses the client secret this Enzo ships: it was replaced (ADR 0127).
-SECRET_REFUSED = (
-    f"GitHub no longer accepts the sign-in this version of Enzo came with. Run enzo update, or "
-    f"{USE_A_CODE}"
-)
+SECRET_REFUSED = f"This version's GitHub sign-in no longer works. Run enzo update, or {USE_A_CODE}"
 #: Signed in here with one click by a copy of Enzo that has the secret; this one has none.
 CANNOT_RENEW = (
-    "Your GitHub sign-in is saved, but this copy of Enzo can't renew it. Run enzo update, or "
-    f"{USE_A_CODE}"
+    f"This copy of Enzo can't renew your GitHub sign-in. Run enzo update, or {USE_A_CODE}"
 )
 _CANCELLED = "The GitHub sign-in was cancelled, so nothing was connected."
 _CANCEL_SAID = "GitHub sign-in cancelled."
