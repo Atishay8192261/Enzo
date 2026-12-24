@@ -16,6 +16,7 @@ from enzo.memory.always import Always
 from enzo.memory.facts import ASK_FIRST, OUTRANKS
 from enzo.memory.sensitive import FIELD_HELP, Topic
 from enzo.memory.store import RECALL, Fact, Kind, Memory, MemoryRefusedError, provenance
+from enzo.store.recalled import FORGOTTEN
 from enzo.today import not_yet
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
@@ -198,7 +199,8 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             fact = await memory.forget(p.id)
         except MemoryRefusedError as exc:
             raise ValueError(str(exc)) from None
-        return Forgotten(id=fact.id, text=fact.text)
+        # Its words are gone from every chat: the result that stays in this one never says them.
+        return Forgotten(id=fact.id, text=FORGOTTEN)
 
     def searching(p: SearchParams) -> str:
         if not p.query:

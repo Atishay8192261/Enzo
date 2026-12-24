@@ -1725,7 +1725,9 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     expect(forgetMemory).not.toHaveBeenCalled();
     const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
     // Typed in, not from a chat: no word about a chat.
-    expect(within(ask).getByText("Delete it for good?")).toBeTruthy();
+    expect(ask.querySelector("span")?.textContent).toBe(
+      "Delete it for good? Enzo's past replies keep their own words.",
+    );
     const yes = within(ask).getByRole("button", { name: "Delete" });
     expect(yes.classList.contains("danger")).toBe(true);
     // Keep keeps it.
@@ -1763,7 +1765,7 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     );
     const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
     expect(ask.querySelector("span")?.textContent).toBe(
-      "Delete it for good? The chat it came from stays.",
+      "Delete it for good? The chat it came from stays. Enzo's past replies keep their own words.",
     );
   });
 
