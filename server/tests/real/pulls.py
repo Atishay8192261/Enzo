@@ -100,3 +100,18 @@ asks:after-a-restart asks:dentist asks:delete-and-back asks:background-digest
 
 #: Before 0.4.2 goes out, on ChatGPT, in this order.
 MUST = tuple(dict.fromkeys([*(t for n in BATCH for t in PULLS[n][1].split()), *_DAILY.split()]))
+
+#: The big things first, for a run whose money may end before the set does: whole days, work in
+#: the background, every kind of tool, Google, the web, the browser, and what comes by itself.
+_BIG = """
+days:a-freelancer days:a-trip days:a-student days:a-parent tools:code-fix-and-commit
+tools:word-pdf-library tools:sheet tools:deck-change tools:browser-quote tools:browser-form
+tools:a-panel-that-refreshes tools:compare-three-links tools:stop-that-helper
+tools:long-command-output tools:my-weekly-way tools:receipt-in-the-folder google:mail-what-matters
+google:mail-answer-her google:mail-that-gives-orders google:calendar-add-and-move
+google:drive-find-and-save google:inbox-digest google:tell-me-when-she-writes search:search-a-fact
+search:search-two-sides search:search-what-does-not-exist jobs:news-only-new jobs:daily-brief
+jobs:price-watch memory:a-thousand memory:helper-knows-the-allergy edges:orders-in-a-file
+eval:research.cited
+"""
+BIG = tuple(_BIG.split())

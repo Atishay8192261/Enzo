@@ -5,6 +5,7 @@
     uv run python -m tests.real.all jobs tools      only these groups or tests (a start is enough)
     uv run python -m tests.real.all --must          what has to pass before the next release
     uv run python -m tests.real.all --pr 464        what proves one pull request
+    uv run python -m tests.real.all --gemini --big  the big things, on the person's Google credit
     uv run python -m tests.real.all --list          what there is, with nothing run
     uv run python -m tests.real.all --score         only write the scorecard again
 
@@ -18,6 +19,7 @@ scorecard then shows what got worse.
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -45,8 +47,10 @@ from enzo.paths import data_dir, shown
 from enzo.redact import redact
 from tests.real import run
 from tests.real.areas import EVERY_ASK, MISSING
+from tests.real.asks import Later, Say, Wait
 from tests.real.features import KINDS, NEEDS, everything
-from tests.real.pulls import MUST, NEEDS_CHATGPT, PULLS
+from tests.real.gemini import METERED, Meter, key_from_keychain, told
+from tests.real.pulls import BIG, MUST, NEEDS_CHATGPT, PULLS
 from tests.real.run import Result, report, run_ask
 from tests.real.seen import ZONE
 from tests.real.signin import SCRIPTED, SignIn, clear_settings, sign_in
@@ -287,7 +291,7 @@ async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
     models = data_dir() / "models"
     logs.configure(file=into / "enzo.log", stream=None)
     clear_settings()
-    if signed.local:
+    if signed.local and not signed.metered:
         run.TURN_S = SLOW_TURN_S
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:
         if ask is None:
@@ -303,7 +307,7 @@ async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
                 database_url=url,
                 accounts=signed.factory(http),
                 models=models,
-                brain=model,
+                brain=None if model == AUTO else model,
                 brains_config=signed.brains_file,
             )
             saved = saved_from(test, result, no_search=bool(ask.search == "spent"))
@@ -321,6 +325,7 @@ async def _eval(
     test: Test, signed: SignIn, model: str, url: str, http: httpx2.AsyncClient
 ) -> dict[str, Any]:
     accounts = signed.accounts(http)
+    model = _named_model(model)
     ran = await run_suite(
         [model],
         config=signed.config,
@@ -359,7 +364,19 @@ def _write(path: Path, data: object) -> None:
 # ---------- the run ----------
 
 
+#: The person's own setting: Enzo picks the model for each message.
+AUTO = "auto"
+
+
+def _named_model(model: str) -> str:
+    """For a script that asks for one by name: Auto's everyday one."""
+    return "gemini-balanced" if model == AUTO else model
+
+
 class Set:
+    #: Set when each call is paid for from a sum that must not be passed.
+    meter: Meter | None = None
+
     def __init__(self, out: Path, ai: str, model: str, *, slow: bool, scripted: bool) -> None:
         self.out, self.model, self.slow, self.scripted = out, model, slow, scripted
         self.folder = out / ai / _commit()
@@ -381,10 +398,12 @@ class Set:
         argv = module if test.kind in ("ask", "eval") else script
         if self.scripted:
             module.append("--scripted")
+        model = self.model if test.kind == "ask" else _named_model(self.model)
+        before = self.meter.spent if self.meter else 0.0
         began, log = time.monotonic(), into / "output.txt"
         with log.open("wb") as out:
             process = subprocess.Popen(  # noqa: S603 - our own tests
-                [*argv, "--model", self.model],
+                [*argv, "--model", model],
                 cwd=SERVER, stdout=out, stderr=out, start_new_session=True,
             )  # fmt: skip
             try:
@@ -397,12 +416,14 @@ class Set:
         saved = self.saved(test)
         said = log.read_text(errors="replace")
         if saved is None and test.kind not in ("ask", "eval"):
-            saved = _from_script(said, time.monotonic() - began, self.model)
+            saved = _from_script(said, time.monotonic() - began, model)
         if saved is None or over:
             last = " ".join(said.split())[-400:]
             saved = {"status": "BROKE", "wrong": [over or f"it ended with: {last}"], "calls": []}
         saved |= {"test": test.id, "ended": datetime.now(ZONE).isoformat(timespec="seconds")}
         saved["took_s"] = round(time.monotonic() - began)
+        if self.meter:
+            saved["usd"] = round(self.meter.spent - before, 4)
         _write(into / "result.json", saved)
         return saved
 
@@ -498,6 +519,10 @@ def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> None:
         wait, tries = WAIT_S, 0
         while True:
             saved = runs.run(test)
+            if runs.meter and runs.meter.over:  # cut in the middle: it proves nothing, either way
+                shutil.rmtree(runs.place(test))
+                _say(f"stopped before the ${runs.meter.total:.2f} was passed, in {test.id}")
+                return
             if saved["status"] not in ("BROKE", "NOT SHOWN"):
                 break
             tries += 1
@@ -509,7 +534,8 @@ def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> None:
                 wait = min(wait * 2, LONGEST_WAIT_S)
             if tries >= TRIES:
                 break
-        _say(f"{n}/{len(chosen)} {saved['status']:<9} {test.id}  {saved['took_s']} s")
+        cost = f"  ${saved['usd']:.3f}, all ${runs.meter.spent:.2f}" if runs.meter else ""
+        _say(f"{n}/{len(chosen)} {saved['status']:<9} {test.id}  {saved['took_s']} s{cost}")
         for w in saved["wrong"] if saved["status"] != "PASSED" else []:
             print(f"      {w[:300]}", flush=True)
         write_score(runs.out)
@@ -688,6 +714,33 @@ def scripted_ai() -> Iterator[None]:
         yield
 
 
+@contextmanager
+def gemini_ai(args: argparse.Namespace) -> Iterator[Meter]:
+    """Gemini for every Enzo of the run, through the meter (gemini.py)."""
+    from tests.real import fake_gemini  # noqa: PLC0415 - only to try the scripts
+
+    out = args.out / "scripted" if args.scripted else args.out
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    ledger = out / "gemini-spent.jsonl"
+    with contextlib.ExitStack() as own:
+        if args.scripted:
+            base = own.enter_context(fake_gemini.serve())
+            os.environ[SCRIPTED] = "yes"
+            meter = Meter("not-a-key", ledger, args.budget, base=base)
+        else:
+            meter = Meter(key_from_keychain(), ledger, args.budget)
+        _say(f"spent before: ${meter.spent:.2f} of ${meter.total:.2f} ({told(ledger)})")
+        file = own.enter_context(meter.running(Path(own.enter_context(_private()))))
+        if why := meter.problem():
+            sys.exit(f"Gemini does not work yet, nothing was spent. {why}")
+        os.environ |= {"ENZO_BRAINS_CONFIG": str(file), METERED: "gemini"}
+        yield meter
+
+
+def _private() -> tempfile.TemporaryDirectory[str]:
+    return tempfile.TemporaryDirectory(prefix="enzo-gemini-")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m tests.real.all")
     parser.add_argument("only", nargs="*", help="groups or tests, by how their name starts")
@@ -696,6 +749,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=Path.home() / "enzo-full-test")
     parser.add_argument("--must", action="store_true", help="the short list for the release")
     parser.add_argument("--pr", type=int, choices=PULLS, metavar="NUMBER", help="its tests only")
+    parser.add_argument("--big", action="store_true", help="the big things, most wanted first")
+    parser.add_argument("--gemini", action="store_true", help="on the person's Google credit")
+    parser.add_argument("--budget", type=float, default=6.0, help="with --gemini: USD, in all")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--score", action="store_true")
     parser.add_argument("--again", action="store_true", help="run these again, also what is done")
@@ -708,34 +764,68 @@ def main() -> int:
         asyncio.run(one(test, args.into, args.model, scripted=args.scripted))
         return 0
     chosen = [t for t in TESTS if not args.only or any(t.id.startswith(o) for o in args.only)]
-    if args.must or args.pr:
-        names = MUST if args.must else PULLS[args.pr][1].split()
-        chosen = [BY_ID[n] for n in names if BY_ID[n] in chosen]
+    if args.big or args.must or args.pr:
+        names = [*(BIG if args.big else ()), *(MUST if args.must else ())]
+        names += PULLS[args.pr][1].split() if args.pr else []
+        chosen = [BY_ID[n] for n in dict.fromkeys(names) if BY_ID[n] in chosen]
     if args.list:
         print("\n".join(f"{t.id:<34} {' '.join(t.covers)}" for t in chosen))
         print(f"{len(chosen)} tests")
+        if args.gemini:
+            print(_guess(chosen))
         return 0
     args.out.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.score:
         write_score(args.out)
         print(f"{shown(args.out)}/SCORECARD.md")
         return 0
+    if args.gemini:
+        with gemini_ai(args) as meter:
+            return _go(args, chosen, meter)
     if args.scripted:
         with scripted_ai():
             return _go(args, chosen)
     return _go(args, chosen)
 
 
-def _go(args: argparse.Namespace, chosen: list[Test]) -> int:
+#: One call on Gemini 3.8 Flash: some 10,000 tokens in, about half of them from its cache, and 500
+#: out. What each test really cost stands behind it in the run.
+CALL_USD = 0.006
+
+
+def _guess(chosen: list[Test]) -> str:
+    """What a run may cost, before anything was run: a guess from the size of Enzo's prompt."""
+    calls = dict[str, int]()
+    for test in chosen:
+        ask = (
+            next((a for a in EVERY_ASK if a.id == test.name), None) if test.kind == "ask" else None
+        )
+        steps = ask.steps if ask else ()
+        # Load a tool, use it, say so; what comes by itself takes about as many.
+        n = sum(3 if isinstance(s, Say) else 4 for s in steps if isinstance(s, Say | Later | Wait))
+        group = test.id.split(":")[0]
+        calls[group] = calls.get(group, 0) + (n or 10)
+    lines = [f"{g:<12} about ${n * CALL_USD:.2f}" for g, n in calls.items()]
+    return "\n".join([*lines, f"in all, a guess: ${sum(calls.values()) * CALL_USD:.2f}"])
+
+
+def _go(args: argparse.Namespace, chosen: list[Test], meter: Meter | None = None) -> int:
     signed = sign_in(google=True)
     here = [n for n, b in signed.config.brains.items() if signed.local and b.base_url]
-    model = args.model or ("gpt-luna" if "gpt-luna" in here or not here else here[0])
+    model = args.model or (
+        AUTO if meter else "gpt-luna" if "gpt-luna" in here or not here else here[0]
+    )
     if args.scripted:
         ai = "scripted"
+    elif meter:
+        ai = f"gemini-{model.removeprefix('gemini-')}"
     else:
         name = args.name or (signed.config.brains[model].model if signed.local else model)
         ai = re.sub(r"[^\w.-]+", "-", f"{'local' if signed.local else 'chatgpt'}-{norm(name)}")
-    runs = Set(args.out, ai, model, slow=signed.local is not None, scripted=args.scripted)
+    runs = Set(
+        args.out, ai, model, slow=signed.local is not None and meter is None, scripted=args.scripted
+    )
+    runs.meter = meter
     if args.again:
         for t in chosen:
             shutil.rmtree(runs.place(t), ignore_errors=True)
@@ -743,6 +833,8 @@ def _go(args: argparse.Namespace, chosen: list[Test]) -> int:
     _say(f"{left} of {len(chosen)} tests to run on {ai}, results in {shown(runs.folder)}")
     run_all(runs, chosen, signed)
     write_score(args.out)
+    if meter:
+        print(f"\nSpent in all: ${meter.spent:.2f} of ${meter.total:.2f}")
     print(f"\nThe scorecard: {shown(args.out)}/SCORECARD.md")
     return 0
 

@@ -89,8 +89,32 @@ uv run python -m tests.real.all --list                             # what there 
 - **An AI on this computer:** any server with OpenAI's Responses API, named by `base_url` in a brains
   file. Its own mistakes are many, so what it fails needs ChatGPT to settle. Each test keeps
   `trace.json` (every tool call and every call to the AI) and a hint of where to look first.
+- **Google and web search:** the asks named `google:` use a stand-in for Gmail, Calendar and Drive on
+  this computer, with a made-up person's mail. The six named `google_own:` use a real account, and
+  run only with `REAL_TESTS_SIGNED_IN=<folder>`: the settings folder of an Enzo made for tests, with a
+  `vault.key` of its own, where you signed in with Google. In those, nothing is written that does not
+  carry the run's own word, and nothing goes to anyone but you. They leave a mail to yourself, a draft
+  and a Drive file, each called "enzo test".
 - `tests/real/FEATURES.md` lists everything Enzo has and which test is there for it. How to add a
   test: `tests/real/areas/__init__.py`.
+
+### On Gemini, with a stop at a sum
+
+```bash
+security add-generic-password -U -s enzo-gemini-test -a enzo -w              # once: asks for the key
+uv run python -m tests.real.all --gemini --big --must --list                 # the order, and a guessed cost
+uv run python -m tests.real.all --gemini asks:ten-days                       # first try: about one cent
+uv run python -m tests.real.all --gemini --big --must --budget 6             # the run
+```
+
+- Enzo itself offers no Gemini. A test's Enzo gets three of them, one a tier, and Auto picks.
+- **The key stays in the Keychain.** Only the run's own meter reads it. Every Enzo in the run calls the
+  meter, on this computer, and the meter calls Google. No file, log, result or command line has the key.
+- **The sum is never passed.** Before each call the meter sets aside the most that call could cost. If
+  that would go over `--budget`, the call is not made and the run ends. What was spent is kept in
+  `~/enzo-full-test/gemini-spent.jsonl`, and a new start goes on counting from there. Each test's own
+  cost is printed behind it. The prices are in `tests/real/gemini.toml`.
+- A wrong key or model name ends the run before anything is spent.
 
 ## What is safe
 

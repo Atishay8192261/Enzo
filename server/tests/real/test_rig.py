@@ -3,11 +3,14 @@ there instead, and the person's other accounts stay out of reach. It says nothin
 answers: only ``python -m tests.real`` on a real sign-in does."""
 
 import json
+import threading
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from enzo.accounts.check import check_api_key
@@ -20,11 +23,13 @@ from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
+from tests.real import fake_gemini
 from tests.real.all import BY_ID, TESTS, score, verdict
 from tests.real.areas import EVERY_ASK
 from tests.real.areas.connectors import ADD
 from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait, tomorrow
 from tests.real.features import NEEDS, everything
+from tests.real.gemini import Meter, told
 from tests.real.google import finds, inbox, refuses
 from tests.real.pulls import MUST, PULLS
 from tests.real.run import Moment, Result, report, run_ask, why_stop
@@ -446,3 +451,55 @@ def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:
     assert why_stop([odd, fine, odd]) is None
     assert why_stop([fine, odd, odd]) == "two asks in a row broke off"
     assert why_stop([fine, limit]) == "the model stopped answering (rate_limit)"
+
+
+def _post(url: str, **body: object) -> httpx2.Response:
+    return httpx2.post(url, json=body, trust_env=False)
+
+
+def test_the_meter_counts_what_google_says_and_stops_before_the_total(tmp_path: Path) -> None:
+    ledger = tmp_path / "spent.jsonl"
+    hello = {"contents": [{"role": "user", "parts": [{"text": "Hi"}]}]}
+    settings = {"generationConfig": {"maxOutputTokens": 1000}}
+    with fake_gemini.serve() as base:
+        # A reply may cost $0.00375 at most here, and costs $0.001: three fit under $0.006.
+        meter = Meter("the-secret-key", ledger, 0.006, base=base)
+        with meter.running(tmp_path) as file:
+            config = load_config(file)
+            assert {b.provider_name for b in config.brains.values()} == {"gemini"}
+            assert not meter.problem()
+            assert {b.tier for b in config.brains.values()} == {"fast", "balanced", "powerful"}
+            url = f"{meter.address}/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
+            codes = [_post(url, **hello, **settings).status_code for _ in range(5)]
+            assert codes == [200, 200, 200, 402, 402]
+            assert meter.over
+            assert _post(url.replace("gemini-3.8-flash", "gemini-4-carbon")).status_code == 404
+            other = f"http://127.0.0.1:{meter.address.split(':')[2].split('/')[0]}/wrong"
+            assert _post(f"{other}/models/gemini-3.8-flash:countTokens").status_code == 404
+        assert "the-secret-key" not in file.read_text() + ledger.read_text()
+    assert 0.0029 < meter.spent < 0.006
+    # Started again, it goes on counting from there.
+    assert Meter("k", ledger, 0.006).spent == pytest.approx(meter.spent, abs=1e-5)
+    assert told(ledger).startswith("gemini-3.8-flash: 3 calls")
+
+
+def test_a_call_with_no_count_is_taken_as_the_dearest_it_could_be(tmp_path: Path) -> None:
+    class Cut(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'data: {"candidates": []}\n\n')
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Cut)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    meter = Meter("k", tmp_path / "l", 6, base=f"http://127.0.0.1:{server.server_port}")
+    with meter.running(tmp_path):
+        url = f"{meter.address}/models/gemini-3.5-flash-lite:streamGenerateContent"
+        _post(url, generationConfig={"maxOutputTokens": 1000})
+    server.shutdown()
+    server.server_close()
+    assert meter.spent > 1000 * 2.5 / 1e6
+    assert meter.lines()[0]["sure"] is False

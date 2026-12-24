@@ -31,6 +31,7 @@ from enzo.accounts.vault import KEY_FILE, Vault, open_vault
 from enzo.brain.config import BrainsConfig, load_config
 from enzo.config import Settings
 from enzo.gateway.connections import SERVICES
+from tests.real.gemini import METERED
 
 #: Set while a scripted AI answers.
 SCRIPTED = "REAL_TESTS_SCRIPTED"
@@ -113,6 +114,8 @@ class SignIn:
     web: bool
     store: SharedStore
     host: str
+    #: The AI is not here: a meter is, on the way to it (gemini.py).
+    metered: bool = False
     #: Whose Google app the sign-in for tests was made with.
     google: GoogleClient | None = None
 
@@ -193,6 +196,7 @@ def sign_in(*, google: bool = False) -> SignIn:
         web="tavily" in store.connections(),
         store=store,
         host=host_id(mine.config_dir),
+        metered=bool(os.environ.get(METERED)),
         google=GoogleClient(
             client_id=mine.google_client_id, client_secret=mine.google_client_secret
         )
@@ -205,6 +209,8 @@ def which_ai(model: str) -> str:
     """What to print above a result: a scripted AI, or one here, is never passed off as ChatGPT."""
     if os.environ.get(SCRIPTED):
         return "SCRIPTED AI, PROVES NOTHING ABOUT ENZO"
+    if os.environ.get(METERED):
+        return f"REAL AI ({model}, on the person's Google credit)"
     if file := Settings().brains_config:
         return f"REAL AI ON THIS COMPUTER ({load_config(file).brains[model].model})"
     return f"REAL AI ({model})"
