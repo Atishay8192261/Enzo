@@ -33,6 +33,7 @@ class GitHub:
     #: Where the app's settings say the browser goes after choosing repositories.
     setup_url: str = ""
     installed: bool = False
+    renewals: int = 0
     challenges: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     def page(self, path: str, query: dict[str, str]) -> str | None:
@@ -50,13 +51,19 @@ class GitHub:
     def token(self, form: dict[str, str]) -> dict[str, Any]:
         if form.get("client_secret") != SECRET:
             return {"error": "incorrect_client_credentials"}
+        if form.get("grant_type") == "refresh_token":
+            self.renewals += 1
+            return self.tokens()
         challenge, back = self.challenges.pop(form["code"], ("", ""))
         digest = hashlib.sha256(form["code_verifier"].encode()).digest()
         proof = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
         if (proof, form["redirect_uri"]) != (challenge, back):
             return {"error": "bad_verification_code"}
+        return self.tokens()
+
+    def tokens(self) -> dict[str, Any]:
         return {
-            "access_token": "ghu_made_up",
+            "access_token": f"ghu_made_up_{self.renewals}",
             "refresh_token": "ghr_made_up",
             "expires_in": 28800,
             "refresh_token_expires_in": 15897600,
@@ -134,6 +141,7 @@ def serve() -> int:
     sign_in.HOME_PORT = port
     sign_in.GitHubApp.install_url = f"{url}/install"  # type: ignore[method-assign,assignment]
     connector.REST = url
+    connector.MCP_URL = f"{url}/mcp/"
     return cli.main(["serve"])
 
 

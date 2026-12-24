@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from importlib import resources
@@ -83,8 +84,10 @@ def enzo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Enzo]:
 def running_enzo(home: Path, serve: Sequence[str], **more: str) -> Iterator[Enzo]:
     """An Enzo of its own, started with ``serve`` and ``more`` in its environment."""
     port = free_port()
-    name, url = create_database()
-    command.upgrade(alembic_config(url), "head")
+    # In a thread: these run an event loop of their own, and an open browser has one here already.
+    aside = ThreadPoolExecutor(1)
+    name, url = aside.submit(create_database).result()
+    aside.submit(command.upgrade, alembic_config(url), "head").result()
     with model.serve() as provider:
         brains = home / "brains.toml"
         shipped = (resources.files("enzo") / "brain" / "brains.toml").read_text()
@@ -119,7 +122,8 @@ def running_enzo(home: Path, serve: Sequence[str], **more: str) -> Iterator[Enzo
             gateway.terminate()
             gateway.wait(30)
             log.close()
-            drop_database(name)
+            aside.submit(drop_database, name).result()
+            aside.shutdown()
 
 
 def _token(gateway: subprocess.Popen[bytes], home: Path, port: int) -> str:
