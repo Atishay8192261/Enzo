@@ -4,13 +4,17 @@ happens when a source fails."""
 import asyncio
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 import httpx2
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from enzo.brain import ToolCall
+from enzo.config import Settings
+from enzo.gateway.app import create_app
 from enzo.search import OwnSearch, OwnSearchParams, own_search_tool
 from enzo.search import engine as e
 from enzo.search.rank import clean, coverage, keywords, language_of, rank, same_page
@@ -26,7 +30,7 @@ from enzo.search.sources import (
     public_sources,
 )
 from enzo.tools import ToolRegistry
-from enzo.tools.web import WebToolError
+from enzo.tools.web import SearchParams, WebToolError
 from tests.search.answers import WIKIPEDIA, Web
 
 
@@ -357,3 +361,21 @@ def test_every_paced_source_keeps_a_pace() -> None:
         if source.paced:
             assert site is not None
             assert site.every_s >= 3
+
+
+@pytest.mark.parametrize(("chosen", "params"), [("tavily", SearchParams), ("own", OwnSearchParams)])
+def test_the_setting_decides_who_searches(
+    chosen: Literal["tavily", "own"], params: type, tmp_path: Path, database_url: str
+) -> None:
+    settings = Settings(
+        env="test",
+        database_url=database_url,
+        config_dir=tmp_path / "config",
+        workspace_dir=tmp_path / "Enzo",
+        search=chosen,
+    )
+    app = create_app(settings)
+    with TestClient(app):
+        searcher = app.state.service.registry.get("web_search")
+    assert searcher.params is params
+    assert Settings().search == "tavily"  # until Enzo's own has done as well (ADR 0128)
