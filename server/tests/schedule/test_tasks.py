@@ -9,8 +9,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from enzo.agent.service import ConversationService
-from enzo.brain import BrainResponse, Message, NativePart, RateLimitError, ToolCall, Usage
+from enzo.brain import Message, RateLimitError, ToolCall
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.models import BrainResponse, NativePart, Usage
 from enzo.brain.router import Router
 from enzo.context import job_var
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule, schedule_tools
