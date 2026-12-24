@@ -171,6 +171,63 @@ note = "Superseded by Kimi K3.1 Pro, a post-trained upgrade that is faster and c
 source = "https://www.kimi.ai/blog/kimi-k3 via search, read 2026-11-17"
 rates = { input = 3.00, output = 15.00, cached_input = 0.30 }
 
+# ---------- Google (Gemini), Generate Content API (ADR 0130) ----------
+# From Jan 12, 2027 Google charges 1.25x for new input that it writes to its cache, and no field
+# says how much that was. `later` counts all new input so: at most 25% of it too high. Google does
+# not say whether Helium is part of this; it is counted as if.
+
+[brains.gemini-neon]
+api = "gemini"
+model = "gemini-4-neon"
+api_key_env = "GEMINI_API_KEY"
+vision = "gemini-3"
+effort = "high"  # the model's default, set explicitly
+tier = "powerful"
+recommended = true
+note = "Google's model for complex work; it needs a key with billing on"
+context_window = 1048576
+max_output_tokens = 65536
+limits_source = "https://aistudio.google.com/docs/models/gemini-4-neon (1,048,576 in and out together, 65,536 out), read 2026-12-24"
+
+[brains.gemini-neon.pricing]
+source = "https://aistudio.google.com/docs/pricing (paid, standard) and /docs/caching (cache writes 1.25x from 2027-01-12), read 2026-12-24"
+rates = { input = 3.00, output = 15.00, cached_input = 0.15 }
+later = { from_day = 2027-01-12, rates = { input = 3.75, output = 15.00, cached_input = 0.15 } }
+
+[brains.gemini-helium]
+api = "gemini"
+model = "gemini-helium"
+api_key_env = "GEMINI_API_KEY"
+vision = "gemini-3"
+effort = "medium"  # its default, high, thinks longer before the first word
+tier = "balanced"
+recommended = true
+note = "Default for everyday replies"
+context_window = 1048576
+max_output_tokens = 65536
+limits_source = "https://aistudio.google.com/docs/models/gemini-helium (1,048,576 in and out together, 65,536 out), read 2026-12-24"
+
+[brains.gemini-helium.pricing]
+source = "https://aistudio.google.com/docs/pricing (paid, standard) and /docs/caching (cache writes 1.25x from 2027-01-12), read 2026-12-24"
+rates = { input = 1.50, output = 7.50, cached_input = 0.075 }
+later = { from_day = 2027-01-12, rates = { input = 1.875, output = 7.50, cached_input = 0.075 } }
+
+[brains.gemini-flash-lite]
+api = "gemini"
+model = "gemini-3.5-flash-lite"
+api_key_env = "GEMINI_API_KEY"
+vision = "gemini-3"
+effort = "low"  # its default, minimal, hardly plans a tool call
+tier = "fast"
+recommended = true
+context_window = 1048576
+max_output_tokens = 65536
+limits_source = "https://aistudio.google.com/docs/models/gemini-3.5-flash-lite (1,048,576 in, 65,536 out), read 2026-12-24"
+
+[brains.gemini-flash-lite.pricing]
+source = "https://aistudio.google.com/docs/pricing (paid, standard), read 2026-12-24"
+rates = { input = 0.30, output = 2.50, cached_input = 0.03 }
+
 # ---------- Routing (ADR 0010) ----------
 # A task maps to a tier. The router then picks that tier's brain from the providers the user
 # connected, spreading conversations across them; a conversation stays with one provider, and
@@ -215,10 +272,12 @@ retire_chars = 1500        # a longer tool result is not repeated after its turn
 # over-counts. Anthropic: "1M tokens is roughly 2.5M Unicode characters on the current
 # tokenizer" (platform.claude.com models overview, read 2026-11-25). OpenAI: the common
 # characters / 4 rule (developers.openai.com token-counting guide, read 2026-11-25).
-# Anything else: 2.0 until measured. Non-ASCII characters always count as one token each.
+# Gemini: "a token is equivalent to about 4 characters" (aistudio.google.com/docs/tokens, read
+# 2026-12-24). Anything else: 2.0 until measured. Non-ASCII characters always count as one token each.
 [context.chars_per_token]
 anthropic = 2.0
 openai = 3.0
+gemini = 3.0
 default = 2.0
 
 # ---------- Vision: how each model sees images (spec §1.3.2; ADR 0033) ----------
@@ -263,6 +322,15 @@ patch = 28
 max_patches = 1568
 multiplier = 2.0
 source = "platform.kimi.ai vision guide, via search (not reachable from the build machine): kimi-k3.1-pro and kimi-k3 understand images (JPEG, PNG, GIF, WebP, ...), request body under 100 MB; Kimi help center: about 1,024 tokens per image (counted high here), read 2026-11-26"
+
+[vision.gemini-3]
+# Gemini 3 and later. Google publishes the most an image costs, not how that falls with its size,
+# nor how it scales one down: 48x48 px a token is an estimate that reaches that most at 2.6 MP.
+max_edge = 2048
+patch = 48
+max_patches = 1120
+max_bytes = 4000000  # a whole request may hold 20 MB
+source = "https://aistudio.google.com/docs/media-resolution (at most 1,120 tokens an image by default, Gemini 3 and 4) and /docs/image-understanding (PNG, JPEG and more; 20 MB a request), read 2026-12-24"
 
 # ---------- Media: images and videos made with the user's own accounts (ADR 0045) ----------
 # Each costs money on the user's account: the price comes from the provider's page on the date in

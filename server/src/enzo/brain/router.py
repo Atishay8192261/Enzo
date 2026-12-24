@@ -507,6 +507,9 @@ class Router:
         self, attempt: _Attempt, response: BrainResponse, first_token_ms: float | None
     ) -> CallRecord:
         usage = response.usage
+        cost = cost_usd(
+            usage, self._config.brains[attempt.brain].pricing, attempt.started_at.date()
+        )
         record = CallRecord(
             brain=attempt.brain,
             provider=response.provider,
@@ -520,18 +523,10 @@ class Router:
             output_tokens=usage.output_tokens,
             cached_input_tokens=usage.cached_input_tokens,
             cache_write_input_tokens=usage.cache_write_input_tokens,
-            cost_usd=(
-                None
-                if response.billing == "plan"
-                else cost_usd(usage, self._config.brains[attempt.brain].pricing)
-            ),
+            cost_usd=None if response.billing == "plan" else cost,
             fallback_from=attempt.fallback_from,
             billing=response.billing,
-            api_cost_usd=(
-                cost_usd(usage, self._config.brains[attempt.brain].pricing)
-                if response.billing == "plan"
-                else None
-            ),
+            api_cost_usd=cost if response.billing == "plan" else None,
             first_token_ms=first_token_ms,
         )
         self._emit(record)

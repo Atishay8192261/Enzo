@@ -55,7 +55,8 @@ When you connect your Google Account, Enzo asks Google only for the access the f
 
 To answer you, Enzo sends the relevant parts of that data to the AI model provider you chose in Enzo's settings (for
 example Anthropic or OpenAI), under your own account with that provider, or to a model running on your own computer.
-That provider's terms govern what it keeps. Otherwise it goes only where
+That provider's terms govern what it keeps. With a free Gemini key, Google may read what Enzo sends and learn from it;
+with a key that has billing on, it doesn't. Otherwise it goes only where
 you tell Enzo to send it, such as an email you approve.
 
 Enzo's use and transfer of information received from Google APIs adheres to the

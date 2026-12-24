@@ -83,7 +83,8 @@ def test_the_catalog_matches_the_decisions() -> None:
     recommended = {(b.provider_name, b.tier): n for n, b in cfg.brains.items() if b.recommended}
     assert recommended[("anthropic", "balanced")] == "claude-sonnet"
     assert recommended[("openai", "balanced")] == "gpt-sol"
-    for provider in ("anthropic", "openai"):
+    assert recommended[("gemini", "balanced")] == "gemini-helium"
+    for provider in ("anthropic", "openai", "gemini"):
         assert {t for p, t in recommended if p == provider} == {"fast", "balanced", "powerful"}
     # at most one recommended brain per provider and tier
     pairs = [(b.provider_name, b.tier) for b in cfg.brains.values() if b.recommended]

@@ -11,6 +11,13 @@ for. Design: ADR 0009.
 | OpenAI (GPT) | **Sign in with ChatGPT** (your ChatGPT plan pays, no key), or an API key (ADR 0013) |
 | xAI (Grok) | API key |
 | Moonshot (Kimi) | API key |
+| Gemini | API key, with billing on (ADR 0130) |
+
+**Gemini: use a key with billing on.** Make one at <https://aistudio.google.com/apikey>. What a free key
+sends may be read by people at Google and used to improve its products, and Google's terms say not to
+send personal things that way. In the EEA, Switzerland and the UK, its terms allow only paid use in an
+app. Google sells credit from $5. The strongest model, Gemini 4 Neon, takes no free key at all. Enzo
+asks Google not to keep a log of any request (`store: false`).
 
 ## Service accounts (used by tools)
 
