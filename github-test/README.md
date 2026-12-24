@@ -1,6 +1,6 @@
 # Mac run for PR 484: GitHub in one click
 
-**State: NOT TESTED with the real GitHub or real AI.** The script ran on the cloud computer with stand-ins only, to see that it works.
+**State, Dec 24:** the real sign-in passed on the Mac (commit 6d23bb7a, no AI). NOT TESTED: real AI, and section 4, the sign-out.
 
 Atie must be there for about the first half. `ATIE IS DONE HERE` says when he can go. The real AI asks then
 wait for a Return, so that they never run beside another AI test.
@@ -50,4 +50,21 @@ The Mac session must not read the clipboard, or take a picture of the page while
 | the two asks, `READ IT` | real AI uses GitHub's own server with this sign-in, and never makes up a repository it can't see |
 
 Paste the whole output on issue 129. If GitHub shows an error page instead, write down its words and the address up to the `?`.
+## 4. Sign-out ends Enzo's access at GitHub (new: NOT TESTED)
+
+Before, Enzo never asked GitHub, so it said `not_confirmed`. Now it asks. Only the Mac can prove GitHub's answer.
+
+1. With no test running from this folder: `cd "$HOME/EnzoTests/github" && git pull -q && git log -1 --oneline`. Only Python changed: no new build.
+2. If the real AI asks still have to run, do nothing more: section 2's command now checks the sign-out at its end.
+   If they are done, one more sign-in proves it (Atie pastes the test secret, then **Continue with GitHub**):
+
+   ```bash
+   cd "$HOME/EnzoTests/github/server" && uv run python ../github-test/try_github.py --sign-out
+   ```
+
+It holds when these four lines read HOLDS: `signed out here`, `GitHub confirmed the sign-out: confirmed`,
+`GitHub refuses the old sign-in: HTTP 401`, `and it can't be renewed: bad_refresh_token`.
+It ends Enzo's access for the whole GitHub account, so any other Enzo signed in to it must sign in again.
+Do it before the test secret is deleted.
+
 Not covered: the terminal app's `/login github` (try it once by hand in that build), an organization that must approve, Safari.

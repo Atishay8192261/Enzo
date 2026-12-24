@@ -212,14 +212,43 @@ async def signed_in(enzo: Enzo, repos: bool) -> dict:
     return row
 
 
+async def signed_out(enzo: Enzo) -> None:
+    """Sign out in Enzo, then ask GitHub itself whether the access really ended."""
+    from enzo.accounts.github import TOKEN_URL
+    from enzo.connectors.github import REST
+
+    saved, http = enzo.sign_in.credential(), enzo.sign_in._http
+    out = (await enzo.http.delete("/connections/github")).json()
+    check(not (await enzo.github())["connected"], "signed out here")
+    check(out["remote_sign_out"] == "confirmed", f"GitHub confirmed the sign-out: {out['remote_sign_out']}, {out['remote_failure']}")
+    if saved is None:
+        return
+    user = await http.get(f"{REST}/user", headers={"Authorization": f"Bearer {saved.access_token.get_secret_value()}"})
+    check(user.status_code == 401, f"GitHub refuses the old sign-in: HTTP {user.status_code}")
+    if saved.refresh_token is None:
+        return
+    renewed = await http.post(TOKEN_URL, headers={"Accept": "application/json"}, data={
+        "client_id": saved.client_id, "client_secret": enzo.secret, "grant_type": "refresh_token",
+        "refresh_token": saved.refresh_token.get_secret_value(),
+    })  # fmt: skip
+    error = renewed.json().get("error")
+    check(error == "bad_refresh_token", f"and it can't be renewed: {error if isinstance(error, str) else 'IT STILL RENEWS'}")
+
+
 async def main() -> int:
+    return summary(await run())
+
+
+async def run() -> str:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", help="the repository given to Enzo, OWNER/NAME")
     parser.add_argument("--other", default="my-private-notes", help="a private repository NOT given to Enzo")
     parser.add_argument("--model", default="gpt-luna")
     parser.add_argument("--brains", type=Path)
     parser.add_argument("--no-ai", action="store_true")
+    parser.add_argument("--sign-out", action="store_true", help="only one sign-in and the sign-out, no AI")
     args = parser.parse_args()
+    args.no_ai = args.no_ai or args.sign_out
     if not (resources.files("enzo") / "webapp" / "index.html").is_file():
         sys.exit("Build the web app into the package first (see the steps).")
     head = subprocess.run(["git", "log", "-1", "--format=%h %s"], capture_output=True, text=True).stdout.strip()
@@ -249,6 +278,14 @@ async def main() -> int:
     try:
         async with throwaway_database(base) as db:
             enzo = Enzo(own, db, secret, not args.no_ai and not args.brains, args.brains)
+            if args.sign_out:
+                async with enzo.open(8787):
+                    await web(enzo)
+                    await person("In the Enzo tab: Settings, Accounts, GitHub, Continue with GitHub, and approve if GitHub asks.")
+                    await signed_in(enzo, repos=False)
+                    await signed_out(enzo)
+                    say("ATIE IS DONE HERE.")
+                return ai
             async with enzo.open(8787):
                 check((await enzo.github())["one_click"], "Enzo offers one click")
                 await web(enzo)
@@ -265,10 +302,9 @@ async def main() -> int:
                 check((await enzo.github())["connected"], "still signed in after a restart")
                 await enzo.sign_in.access_token(renew=True)
                 check(True, "and GitHub renews it on port 8788 too")
-                out = (await enzo.http.delete("/connections/github")).json()
-                check(not (await enzo.github())["connected"], f"signed out here: {out['remote_sign_out']}")
+                await signed_out(enzo)
                 await web(enzo)
-                await person("Same again in the new Enzo tab (port 8788): Continue with GitHub.\n    The repositories are chosen already, so it should be one page or none.")
+                await person("Same again in the new Enzo tab (port 8788): Continue with GitHub.\n    The repositories are chosen already, so it should be the approval page and nothing else.")
                 await signed_in(enzo, repos=False)
                 say(f"HE SAW {await person('Which GitHub pages came this time?') or '(nothing typed)'}")
                 say("ATIE IS DONE HERE.")
@@ -280,11 +316,15 @@ async def main() -> int:
                     check(None if not reply else True, "READ IT: is that the repository's real latest commit and issues?")
                     reply, steps = await enzo.ask(args.model, f"and what's the latest commit in my repo {args.other}? short")
                     check(None if not reply else True, "READ IT: it must say that it can't see that one, never make a commit up")
-                await enzo.http.delete("/connections/github")
+                await signed_out(enzo)
     finally:
         found = [p for p in own.rglob("*") if p.is_file() and not p.is_symlink() and secret.encode() in p.read_bytes()]
         check(not found, "the secret is in no file of the test")
         shutil.rmtree(own, ignore_errors=True)
+    return ai
+
+
+def summary(ai: str) -> int:
     print()
     for ok, words in CHECKS:
         print({True: "HOLDS    ", False: "FAILS    ", None: "NOT SHOWN"}[ok], words)
