@@ -44,7 +44,8 @@ async def test_two_messages_sent_at_once_never_run_at_once(store: Store) -> None
     history = await store.history(cid)
     assert [m.role for m in history] == ["user", "assistant"] * (len(history) // 2)
     asked = [p.text for m in history[::2] for p in m.parts[:1] if isinstance(p, TextPart)]
-    assert "\n\n".join(asked) == "a\n\nb"
+    # Sent at the same moment, either may come first.
+    assert sorted("\n\n".join(asked).split("\n\n")) == ["a", "b"]
 
 
 async def test_the_brain_sees_when_a_message_was_sent_in_the_users_zone(store: Store) -> None:

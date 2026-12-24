@@ -46,8 +46,7 @@ async def test_the_users_message_that_waits_for_a_turn_counts_too(store: Store) 
     assert r.service.working() == 1  # one chat is at work
     held.set()
     await waits
-    await r.service.wait_idle(chat)
-    assert r.service.working() == 0
+    await r.until(lambda: r.service.working() == 0)
 
 
 class NothingDue(Schedule):

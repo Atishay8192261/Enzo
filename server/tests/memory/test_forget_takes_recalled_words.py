@@ -20,7 +20,7 @@ from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import NativePart, TextPart, ToolResult
 from enzo.brain.router import Router
 from enzo.compaction.summary import fold
-from enzo.memory import Memory, memory_tools
+from enzo.memory import Fact, Memory, memory_tools
 from enzo.store.recalled import NO_WORDS
 from enzo.store.repository import Store
 from enzo.store.schema import MessageRow
@@ -34,6 +34,13 @@ SECRET = "EpiPen-77Q"
 @pytest.fixture
 def memory(store: Store, tmp_path: Path) -> Memory:
     return Memory(store.engine, tmp_path / "Enzo")
+
+
+async def _recalled_only(memory: Memory, words: str) -> Fact:
+    """Enzo keeps a medical fact in mind always (ADR 0121): it rides in the instructions and never
+    in a saved chat. This one the user took off that list, so it comes by recall."""
+    fact = await memory.remember(words, kind="fact", said_by="user")
+    return await memory.set_always(fact.id, False)
 
 
 def _service(store: Store, memory: Memory, brain: ScriptedBrain) -> ConversationService:
@@ -65,9 +72,7 @@ def _prompt_says(brain: ScriptedBrain, words: str) -> bool:
 async def test_forgotten_words_leave_the_saved_chat_and_the_next_prompt(
     store: Store, memory: Memory
 ) -> None:
-    fact = await memory.remember(
-        f"Allergic to penicillin and carries an {SECRET}.", kind="fact", said_by="user"
-    )
+    fact = await _recalled_only(memory, f"Allergic to penicillin and carries an {SECRET}.")
     brain = ScriptedBrain([Message.assistant("Avoid penicillin.")] * 3)
     async with client(_service(store, memory, brain)) as c:
         chat = await new_conversation(c)
@@ -103,9 +108,7 @@ async def test_an_older_version_goes_too(store: Store, memory: Memory) -> None:
 
 
 async def test_what_the_user_typed_is_never_changed(store: Store, memory: Memory) -> None:
-    fact = await memory.remember(
-        f"Allergic to penicillin and carries an {SECRET}.", kind="fact", said_by="user"
-    )
+    fact = await _recalled_only(memory, f"Allergic to penicillin and carries an {SECRET}.")
     brain = ScriptedBrain([Message.assistant("Noted.")] * 2)
     async with client(_service(store, memory, brain)) as c:
         chat = await new_conversation(c)
@@ -121,7 +124,7 @@ async def test_replies_after_an_edited_message_drop_their_replayed_thinking(
     """A provider checks that replayed thinking follows the history it was made with. Once a
     message before it is edited, that thinking is dropped from the saved replies after it, so
     the next turn sends a history the provider accepts; the reply's words stay."""
-    fact = await memory.remember(f"Carries an {SECRET} for penicillin.", kind="fact")
+    fact = await _recalled_only(memory, f"Carries an {SECRET} for penicillin.")
     thinking = NativePart(provider="anthropic", payload={"content": [{"type": "thinking"}]})
     reply = Message(role="assistant", parts=(thinking, TextPart(text="Avoid penicillin.")))
     brain = ScriptedBrain([reply, Message.assistant("ok")])
@@ -142,7 +145,7 @@ async def test_the_chat_still_goes_to_each_provider_after_the_edit(
     reasoning items). After the edit, both adapters build the history from the canonical parts:
     no replayed thinking, every tool call still paired with its result, the user's words as
     they typed them, and the forgotten words nowhere."""
-    fact = await memory.remember(f"Carries an {SECRET} for penicillin.", kind="fact")
+    fact = await _recalled_only(memory, f"Carries an {SECRET} for penicillin.")
     kept = await memory.remember("Prefers pharmacies open late.", kind="preference")
     recalled = render_memory(
         [
@@ -286,7 +289,7 @@ async def test_a_delete_during_a_slow_reply_never_waits_for_it_and_the_save_lose
     """The turn recalled the memory and found it with a tool before the delete; it saves after.
     The delete does not wait for the model (the lock is held only while saving), and the
     turn's own save loses the words."""
-    fact = await memory.remember(f"Carries an {SECRET} for penicillin.", kind="fact")
+    fact = await _recalled_only(memory, f"Carries an {SECRET} for penicillin.")
     brain = Slow(
         [
             Message.assistant(tool_calls=(_call("c1", "search_memory", query="penicillin"),)),
@@ -313,7 +316,7 @@ async def test_the_models_own_forget_in_an_open_tool_loop(store: Store, memory: 
     another in Settings. The waiting turn still resumes; both memories' words are gone, the card
     that asked included."""
     other = await memory.remember("Gym on Tuesdays-88R.", kind="fact")
-    fact = await memory.remember(f"Carries an {SECRET} for penicillin.", kind="fact")
+    fact = await _recalled_only(memory, f"Carries an {SECRET} for penicillin.")
     brain = ScriptedBrain(
         [
             Message.assistant(tool_calls=(_call("c1", "search_memory", query="penicillin"),)),
@@ -342,8 +345,8 @@ async def test_two_deletes_at_once_over_the_same_chats_both_finish(
 ) -> None:
     """Two deletes at the same moment (two processes: two locks) over chats that recalled both
     memories take turns and both finish; neither memory's words stay."""
-    first = await memory.remember(f"Carries an {SECRET} for penicillin.", kind="fact")
-    second = await memory.remember("Penicillin rash in 2019-44T.", kind="fact")
+    first = await _recalled_only(memory, f"Carries an {SECRET} for penicillin.")
+    second = await _recalled_only(memory, "Penicillin rash in 2019-44T.")
     brain = ScriptedBrain([Message.assistant("ok")] * 3)
     async with client(_service(store, memory, brain)) as c:
         for _ in range(3):
@@ -363,7 +366,7 @@ async def test_a_reply_that_was_only_thinking_still_goes_to_each_provider(
     """A stopped reply saved with nothing but Claude's thinking: once the history before it is
     edited, its thinking goes and a short placeholder stands in, so neither adapter sends an
     empty reply (refused) or thinking after an edited history."""
-    fact = await memory.remember(f"Carries an {SECRET} for penicillin.", kind="fact")
+    fact = await _recalled_only(memory, f"Carries an {SECRET} for penicillin.")
     recalled = render_memory(
         [MemorySnippet(fact.text, "the user said it", date(2026, 12, 1), fact.id)]
     )
@@ -400,3 +403,18 @@ def test_a_chat_summary_reads_only_what_the_user_typed() -> None:
     folded = fold({0: [user, Message.assistant("Avoid it.")]}, None, limit=10_000)
     assert "Penicillin?" in folded.text
     assert SECRET not in folded.text
+
+
+async def test_a_fact_that_always_comes_is_in_no_saved_chat_and_gone_once_forgotten(
+    store: Store, memory: Memory
+) -> None:
+    fact = await memory.remember(f"Allergic to penicillin, has an {SECRET}.", kind="fact")
+    brain = ScriptedBrain([Message.assistant("Avoid it.")] * 2)
+    async with client(_service(store, memory, brain)) as c:
+        chat = await new_conversation(c)
+        await c.post(f"/conversations/{chat}/turns", json={"message": "penicillin?"})
+        assert _prompt_says(brain, SECRET)
+        assert await _anywhere(store, SECRET) == []
+        assert (await c.delete(f"/memory/{fact.id}")).status_code == 204
+        await c.post(f"/conversations/{chat}/turns", json={"message": "and now?"})
+        assert not _prompt_says(brain, SECRET)
