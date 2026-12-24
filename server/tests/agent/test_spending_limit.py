@@ -1,6 +1,7 @@
 """The daily spending limit: past it Enzo pauses and asks, everywhere it works (ADR 0125)."""
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from enzo.spending_limit import GO_ON, STOPPED, SpendingLimit
 from enzo.store.repository import Store
 from enzo.store.schema import BrainCallRow
 from tests.gateway.test_api import service
-from tests.subagents.fakes import delegate, drain, rig
+from tests.subagents.fakes import close_all, delegate, drain, rig
 from tests.subagents.test_helpers import LAPTOPS, MAIN
 
 
@@ -27,6 +28,14 @@ class Spent(SpendingLimit):
 
     async def spent(self) -> float:
         return self.usd
+
+
+@pytest.fixture(autouse=True)
+async def _helpers_end_with_their_test(store: Store) -> AsyncIterator[None]:
+    """Left open, a later test's cleanup asks this test's closed database for them, and the
+    connection that opens is never closed."""
+    yield
+    await close_all()
 
 
 @pytest.fixture
@@ -102,7 +111,6 @@ async def test_a_helper_pauses_too(store: Store, limit: Spent) -> None:
     (helper,) = await r.helpers.store.recent(1)
     await r.settled(helper.id, "waiting")
     assert r.brain.asked[LAPTOPS] == 0
-    await r.idle()  # its last line is still being written
 
 
 async def test_only_todays_money_counts(store: Store, tmp_path: Path) -> None:
