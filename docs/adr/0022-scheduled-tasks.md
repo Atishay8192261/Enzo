@@ -54,6 +54,8 @@
 9. **Logs** (ADR 0019): `task.set`, `task.start` (with the run number), `task.run` (outcome, stopped and
    the ledger's `run_id`), `task.cancelled`, `task.interrupted` and `task.run_failed`. They carry
    numbers only, never the instruction or the report.
+10. **No card for a task that cannot be set** (2026-12-24). A repeat with no end or a time that has passed
+    is refused before the card. It was checked after the yes, so the user approved a card and nothing was set.
 
 ## Why not
 
