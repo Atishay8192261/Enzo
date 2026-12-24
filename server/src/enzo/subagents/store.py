@@ -168,7 +168,10 @@ class HelperStore:
         async with self._sessions() as session:
             rows = await session.scalars(
                 select(HelperRow)
-                .where(HelperRow.status.not_in(OPEN))
+                .where(
+                    HelperRow.status.not_in(OPEN),
+                    HelperRow.id.not_in([h.id for h in at_work]),  # one that just closed
+                )
                 .order_by(HelperRow.finished_at.desc().nulls_last(), HelperRow.id.desc())
                 .limit(max(0, limit - len(at_work)))
             )
