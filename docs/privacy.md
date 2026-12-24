@@ -86,9 +86,9 @@ notification relay, never the content of your email, events or chats.
   and the helpers and workflow runs that only that chat started, with their own chats. A helper or run still working
   stops first, after any step it already began.
 - What stays after Delete forever: memories, people, goals, scheduled tasks, watches, ideas, tracked items, Home
-  panels, Library files, privacy rules you set in it for every chat, what Enzo spent, a helper or workflow run that a
-  Library file or a scheduled task still uses, and pictures that anything that stays still names. Backups made before
-  still hold the chat, and the database keeps deleted text on disk until it reuses the space.
+  panels, Library files, privacy rules you set in it for every chat, what Enzo spent, a workflow run that a
+  scheduled task started, a helper that another chat still uses, and pictures that anything that stays still names.
+  Backups made before still hold the chat, and the database keeps deleted text on disk until it reuses the space.
 - `/memory`, `/people` and the web app let you see and delete what Enzo remembers.
 - Uninstalling Enzo and deleting its folders (`~/.local/share/enzo`, `~/.local/state/enzo`, `~/.config/enzo` and your
   files in `~/Enzo`) removes everything it stored.

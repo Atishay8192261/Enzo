@@ -63,8 +63,8 @@
      tasks, watches, ideas, tracked items, Home panels, Library text, privacy rules said in it
      that hold for every chat, the spending ledger (with a model call's error text) and every
      file in the Enzo folder. They lose their link to the chat. So do a workflow run a
-     scheduled task started, a helper whose chat a Library file came from (with the run of
-     that helper's step), and a helper another chat still asks for.
+     scheduled task started and a helper another chat still asks for. A Library file a helper
+     made stays too, but not the helper: keeping it kept every word of its chat.
    - Outside Enzo's reach: a backup made earlier still holds the chat, and Postgres keeps
      deleted rows on disk until it reuses the space (a `VACUUM FULL` rewrites the tables).
    - The database work is one transaction, and it also lists what is left on disk (table
