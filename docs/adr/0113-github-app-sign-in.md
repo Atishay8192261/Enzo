@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-23), after a security review of the plan. The app was registered on 2026-12-22
   (Pacific): its name and public client ID are in `enzo.accounts.shipped.GITHUB_APP`.
+  **The way of signing in is replaced by ADR 0127** (one click; the code stays as the backup). The rest stands.
 - **Spec:** §8.2, §8.3, §12.3. Builds on ADR 0012 (GitHub connector), 0073 (device flow), 0112 (one-click sign-in).
 
 ## Context
