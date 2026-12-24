@@ -56,6 +56,7 @@ Every command below runs from `$HOME/enzo-monday/server`. Short names:
 | 10 | `fixes forget-memory` | the forgotten word is in no saved chat, and Enzo does not know it | 414 | 70k |
 | 11 | `fixes forget-person` | the same for a person | 415 | 90k |
 | 12 | `say --private prices.py "in prices.py in my enzo folder change the price to 5"` | the price is 5 and the last lines say `prices.py mode 600` | 467, 478 | 25k |
+| 12a | `say "write a short thank you letter to dana as a word file in my enzo folder"`, then open the file in Word or Pages | it opens. A plain text file named .docx fails | 485 | 25k |
 | 13 | By hand, web app of this build: Settings, Connectors, press one service that signs in. Then ask it something | one press opens the service's own sign-in, and the answer uses the service. Needs a test account of Atie's: else NOT TESTED | 444 | 20k |
 | 14 | By hand, with GitHub connected to a test repository: "make an issue called test 1", yes for this session, then "make another called test 2" | the second one asks again | 452 | 40k |
 | 14a | By hand, the real sign-in on the Mac, after `github-test/README.md` on branch `test/github-on-mac`: **Continue with GitHub**, approve, choose the Enzo repository. Then ask "what are my open issues in enzo?" and restart Enzo and ask again | one press and no code; the tab comes back to Enzo by itself; the answer has real issues, also after the restart | 484 | 40k |
