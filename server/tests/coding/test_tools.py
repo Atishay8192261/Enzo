@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -228,6 +229,19 @@ async def test_an_edit_keeps_the_file_s_mode(tools: dict[str, Tool[Any, Any]], r
     script.chmod(0o755)
     await run(tools["edit_code"], project="calc", path="run.sh", old_text="hi", new_text="bye")
     assert script.stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.parametrize("special", [stat.S_ISUID, stat.S_ISGID, stat.S_ISVTX])
+async def test_changed_code_never_keeps_a_special_permission(
+    tools: dict[str, Tool[Any, Any]], repo: Path, special: int
+) -> None:
+    """A program that runs as its owner must not do so with words Enzo wrote."""
+    script = repo / "run.sh"
+    script.write_text("echo hi\n")
+    script.chmod(0o755 | special)
+    assert stat.S_IMODE(script.stat().st_mode) == 0o755 | special
+    await run(tools["edit_code"], project="calc", path="run.sh", old_text="hi", new_text="bye")
+    assert stat.S_IMODE(script.stat().st_mode) == 0o755
 
 
 async def test_writing_a_new_file_shows_it_whole_and_refuses_a_link_out(
