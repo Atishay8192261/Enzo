@@ -1,5 +1,6 @@
 """Shared fixtures: one real, migrated Postgres database per test session."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator, Iterator
 
@@ -27,12 +28,21 @@ def database_url() -> Iterator[str]:
         drop_database(name)
 
 
+async def _settled() -> None:
+    """What a test started has written its last line. A reply's stream ends a moment before its
+    turn does, and emptying the tables under that last write is a deadlock (seen in CI)."""
+    left = asyncio.all_tasks() - {asyncio.current_task()}
+    if left:
+        await asyncio.wait(left, timeout=1)
+
+
 @pytest.fixture
 async def store(database_url: str) -> AsyncIterator[Store]:
     s = Store.from_url(database_url)
     try:
         yield s
     finally:
+        await _settled()
         async with s.engine.begin() as conn:
             await conn.exec_driver_sql(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
         await s.close()
