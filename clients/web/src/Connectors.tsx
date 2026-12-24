@@ -6,6 +6,7 @@ import {
   type PopularConnector,
   readsOf,
   reasonOf,
+  removedWords,
   signInEnded,
   signInToConnector,
   tipFor,
@@ -18,7 +19,7 @@ import type {
   GatewayClient,
   ProviderConnection,
 } from "@enzo/sdk";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { blankTab, SignInLink, sendTo } from "./SignInTab.tsx";
 
@@ -62,6 +63,8 @@ export function firstTab(connectors: Connector[], accounts: ProviderConnection[]
   return connectors.length > 0 || account ? "connected" : "suggested";
 }
 
+const CANCELLED = "Sign-in cancelled. Nothing was added.";
+
 const STATE: Record<Connector["state"], string> = {
   working: "working",
   stopped: "stopped",
@@ -97,6 +100,8 @@ export function Connectors({
   /** The sign-in's link while the user finishes it in a browser, and the finished attempt. */
   const [link, setLink] = useState<string | null>(null);
   const [loginId, setLoginId] = useState<string | null>(null);
+  /** Aborted by Cancel: the sign-in ends in Enzo too, and its tab closes. */
+  const stop = useRef<AbortController | null>(null);
   const [preview, setPreview] = useState<ConnectorPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +124,7 @@ export function Connectors({
   useEffect(() => {
     // A list that could not be read still lets the user pick a tab (its error is shown).
     if (tab === null && accounts !== null && (all !== null || error !== null))
-      setTab(firstTab(all ?? [], accounts));
+      setTab((now) => now ?? firstTab(all ?? [], accounts)); // never over a click
   }, [tab, all, accounts, error]);
   const connectedAccount = (provider: string) =>
     accounts?.find((a) => a.provider === provider && a.connected) ?? null;
@@ -143,13 +148,17 @@ export function Connectors({
 
   const spec = () =>
     signIn ? { ...specOf(name, where, ""), sign_in: true } : specOf(name, where, keyGoes);
-  /** Sign in to a server in `tab` (opened in the click) and wait; the link is there to copy too. */
+  /** Sign in to a server in `tab` (opened in the click) and wait; the link is there to copy too.
+   * Null: the user cancelled. */
   const waitForSignIn = async (
     tab: Window | null,
     start: () => ReturnType<ConnectorsClient["startConnectorSignIn"]>,
   ) => {
     let sent = false;
+    const waiting = new AbortController();
+    stop.current = waiting;
     const result = await signInToConnector(client, start, {
+      signal: waiting.signal,
       open: (url) => {
         sendTo(tab, url);
         sent = true;
@@ -157,7 +166,9 @@ export function Connectors({
       waiting: setLink,
     });
     setLink(null);
-    if (!sent) tab?.close(); // it never got a page to show
+    const cancelled = !result.ok && result.cancelled;
+    if (!sent || cancelled) tab?.close(); // it never got a page to show, or no longer
+    if (cancelled) return null;
     if (!result.ok) throw new Error(result.text);
     return result;
   };
@@ -171,6 +182,12 @@ export function Connectors({
       const signed = await waitForSignIn(tab, () =>
         client.startConnectorSignIn({ name: p.name, url: p.url, sign_in: true }),
       );
+      if (!signed) {
+        setName(""); // not left behind in "Add your own"
+        setWhere("");
+        setSignIn(false);
+        return CANCELLED;
+      }
       setLoginId(signed.loginId);
       setPreview(signed.preview);
       return null;
@@ -184,6 +201,7 @@ export function Connectors({
     void act(async () => {
       if (signIn) {
         const signed = await waitForSignIn(tab, () => client.startConnectorSignIn(spec()));
+        if (!signed) return CANCELLED;
         setLoginId(signed.loginId);
         setPreview(signed.preview);
         return null;
@@ -208,6 +226,7 @@ export function Connectors({
       return `Added ${added.label}: ${toolsWord(added.tools.length)}. Anything that changes something asks you first.`;
     });
   const cancel = () => {
+    if (loginId) client.cancelConnectorSignIn(loginId).catch(() => {}); // else it ends by itself
     setPreview(null);
     setLoginId(null);
     setKey("");
@@ -227,7 +246,10 @@ export function Connectors({
           Finish the sign-in in the new tab; this page goes on by itself. No tab? Paste this link
           into a browser on the computer running Enzo:
           <SignInLink url={link} label="Connector sign-in link" />
-          {tipFor(where.trim())}
+          {tipFor(where.trim())}{" "}
+          <button type="button" onClick={() => stop.current?.abort()}>
+            Cancel
+          </button>
         </p>
       )}
       <fieldset className="modes connection-tabs" aria-label="Show">
@@ -290,7 +312,11 @@ export function Connectors({
               {removing === c.name ? (
                 <fieldset className="buttons confirm" aria-label={`Remove ${c.label}?`}>
                   <span>
-                    {c.has_key || c.sign_in ? "Remove it and delete its key?" : "Remove it?"}
+                    {c.sign_in
+                      ? "Remove it and sign out?"
+                      : c.has_key
+                        ? "Remove it and delete its key?"
+                        : "Remove it?"}
                   </span>
                   <button
                     type="button"
@@ -301,7 +327,7 @@ export function Connectors({
                         await client.removeConnector(c.name);
                         setRemoving(null);
                         load();
-                        return `Removed ${c.label}: its tools${c.has_key ? " and its key" : ""} are gone.`;
+                        return removedWords(c);
                       })
                     }
                   >
@@ -320,11 +346,13 @@ export function Connectors({
                     }
                     disabled={busy}
                     onClick={() => {
-                      const tab = c.sign_in ? blankTab() : null;
+                      // Only a sign-in that ended needs a new one: a service that was down doesn't.
+                      const tab = signInEnded(c) ? blankTab() : null;
                       void act(async () => {
-                        // A signed-in server checks by signing in again (ADR 0098).
-                        if (c.sign_in)
-                          await waitForSignIn(tab, () => client.signInAgainConnector(c.name));
+                        if (signInEnded(c)) {
+                          const start = () => client.signInAgainConnector(c.name);
+                          if (!(await waitForSignIn(tab, start))) return "Sign-in cancelled.";
+                        }
                         const again = await client.recheckConnector(c.name);
                         load();
                         return again.state === "working" ? `${c.label} works.` : null;

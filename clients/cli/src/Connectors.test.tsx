@@ -141,19 +141,46 @@ describe("/connectors --sign-in (ADR 0098)", () => {
     expect(addConnector).not.toHaveBeenCalled();
   });
 
-  it("checks a signed-in server by signing in again", async () => {
-    const connectors = mock(async () => [working({ has_key: false, sign_in: true })]);
+  it("checks a signed-in server without a new sign-in, unless that ended", async () => {
+    const ok = working({ has_key: false, sign_in: true });
+    const over = { ...ok, state: "stopped" as const, detail: "The sign-in ended: sign in again" };
+    const answers = [ok, over, ok];
     const signInAgainConnector = mock(async (_name: string) => ({
       login_id: "l2",
       url: "http://127.0.0.1:8787/auth/mcp/l2",
     }));
-    const recheckConnector = mock(async () => working({ has_key: false, sign_in: true }));
+    const recheckConnector = mock(async () => answers.shift() ?? ok);
+    const connectors = mock(async () => [ok]);
     await using s = await screen(
       fakeClient({ connectors, signInAgainConnector, recheckConnector }),
     );
     await enter(s, "/connectors check notes");
     await until(s, "✓ notes · 2 tools");
+    expect(signInAgainConnector).not.toHaveBeenCalled();
+    await enter(s, "/connectors check notes");
+    while (answers.length > 0) await settle(s);
     expect(signInAgainConnector).toHaveBeenCalledWith("notes");
+    await enter(s, "/connectors remove notes");
+    await until(s, "Removed Notes and its sign-in from this computer.");
+  });
+
+  it("Esc cancels a sign-in that waits, in Enzo too", async () => {
+    const connectorSignIn = mock(async (_id: string) => ({
+      status: "pending" as const,
+      message: null,
+      preview: null,
+    }));
+    const cancelConnectorSignIn = mock(async (_id: string) => ({
+      status: "failed" as const,
+      message: null,
+      preview: null,
+    }));
+    await using s = await screen(fakeClient({ connectorSignIn, cancelConnectorSignIn }));
+    await enter(s, "/connectors add notes https://notes.example/mcp --sign-in");
+    await until(s, "(Esc cancels)");
+    await press(s, "ESCAPE");
+    await until(s, "The sign-in was cancelled.");
+    expect(cancelConnectorSignIn).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -41,7 +41,8 @@ Without them, or when Google does not accept them, the release stops before anyt
 
 3. The **Release** workflow runs:
    - It checks that the tag matches the version.
-   - It builds the four terminal apps (smoke-tested and signed), the web app and the package.
+   - It builds the three terminal apps (Apple silicon, Linux x64 and arm64; smoke-tested, signed on the
+     Mac, packed with xz), the web app and the package.
    - The package job checks Enzo's Google sign-in with Google, then puts it in the package, from the `release`
      environment (ADR 0112). A missing or refused one stops the release.
    - It builds pgvector for the bundled Postgres on each platform without processor-specific flags,
@@ -79,7 +80,7 @@ Mac, `install.sh` installs Enzo on a native arm64 Python (#84): `enzo doctor` sh
 Every PR that touches the release (the workflow, `install.sh`, the launcher, the terminal app) runs
 the build and install rehearsal. To try a wheel by hand, point the installer at it and serve the
 terminal-app builds (and the model archive) from a folder laid out like the release
-(`v<version>/enzo-tui-<platform>`, `v<version>/enzo-model-…tar.gz`):
+(`v<version>/enzo-tui-<platform>.xz`, `v<version>/enzo-model-…tar.gz`):
 
 ```bash
 ENZO_PACKAGE=dist/python/enzo_agent-0.1.0-py3-none-any.whl sh install.sh

@@ -59,6 +59,13 @@ def tavily_routes(auth: params.Depends, port: int) -> APIRouter:
             raise HTTPException(404, "this sign-in expired: start again with /login tavily")
         return AttemptOut(status=attempt.status, message=attempt.message)
 
+    @router.delete("/connections/tavily/sign-in/{login_id}", dependencies=[auth])
+    async def cancel(login_id: str, sign_in: SignInDep) -> AttemptOut:
+        attempt = await sign_in.cancel(login_id)
+        if attempt is None:
+            raise HTTPException(404, "this sign-in expired: start again with /login tavily")
+        return AttemptOut(status=attempt.status, message=attempt.message)
+
     # Before the {login_id} route, which would otherwise take "callback" as an id.
     @router.get(CALLBACK_PATH, include_in_schema=False)
     async def callback(request: Request, sign_in: SignInDep) -> HTMLResponse:

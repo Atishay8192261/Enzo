@@ -14,6 +14,7 @@ import pytest
 
 from enzo.brain import Message
 from enzo.brain.fake import ScriptedBrain
+from enzo.memory.memory_md import END
 from enzo.people import Birthday, People, Tracked
 from enzo.people.people_md import parse, render
 from enzo.people.store import NewFact, NewTie
@@ -123,8 +124,7 @@ async def test_removing_someones_whole_section_forgets_them(
         "Sam", at=time(9), days_before=0, timezone="America/Los_Angeles"
     )
     text = body(people)
-    start, end = text.index("## Sam (#1)"), len(text)
-    write(people, text[:start])
+    write(people, f"{text[: text.index('## Sam (#1)')]}{END}\n")
     edits = await people.read_edits()
     assert edits is not None
     assert edits.people_removed == 1
@@ -132,7 +132,6 @@ async def test_removing_someones_whole_section_forgets_them(
     job = await schedule.get(link.id)
     assert job is not None
     assert job.status == "cancelled"  # their birthday reminder stops with them
-    assert end > start
 
 
 async def test_a_lost_heading_never_moves_or_forgets_someones_facts(people: People) -> None:
@@ -263,3 +262,63 @@ async def test_the_file_is_the_users_only_and_file_tools_never_change_it(
         with pytest.raises(FileToolError, match="note_person"):
             files._writable(spelling)
     await people.note(name="Sam", ties=[NewTie("Ana", "friend")])
+
+
+async def test_a_file_that_was_cut_short_makes_enzo_forget_no_one(people: People) -> None:
+    """Half a People.md (a full disk, a sync tool) removed everyone below the cut."""
+    for name in ("Ana", "Ben", "Cleo"):
+        await people.note(name=name, facts=[NewFact("likes", f"{name} likes long walks")])
+    whole = body(people)
+    write(people, whole[:-20])  # only Enzo's own last line is cut
+    assert await people.read_edits() is None
+    for cut in (whole.index("## Ana"), whole.index("Ben likes long") + 9):
+        write(people, whole[:cut])
+        edits = await people.read_edits()
+        assert [(p.name, len(p.facts)) for p in await people.all()] == [
+            ("Ana", 1),
+            ("Ben", 1),
+            ("Cleo", 1),
+        ]
+        assert edits is not None
+        assert any("cut short" in note for note in edits.notes)
+        assert "Cleo likes long walks" in body(people)
+
+
+async def _known(people: People) -> list[tuple[object, ...]]:
+    return [
+        (p.id, p.name, tuple(p.aliases), tuple(f.line() for f in p.facts))
+        for p in await people.all()
+    ]
+
+
+async def test_a_cut_at_any_place_adds_and_changes_no_one(people: People) -> None:
+    """A cut inside "## Ben (#2)" made someone new called "Be", or "Ben ("."""
+    await people.note(name="Ana", relation="sister", facts=[NewFact("likes", "long walks")])
+    await people.note(name="Ben", aliases=["Benji", "B"], ties=[NewTie("Ana", "friend")])
+    before = await _known(people)
+    whole = body(people)
+    for cut in range(len(whole)):
+        write(people, whole[:cut])
+        assert await _known(people) == before, whole[max(0, cut - 40) : cut]
+
+
+async def test_someone_added_by_hand_at_the_end_of_a_whole_file_is_added(people: People) -> None:
+    await people.note(name="Ana", facts=[NewFact("likes", "long walks")])
+    whole = body(people)
+    write(people, whole + "\n## Zoe\n")  # below Enzo's last line
+    assert [p.name for p in await people.all()] == ["Ana", "Zoe"]
+    write(people, body(people).replace(f"\n{END}", f"\n## Max\n\n- Likes: jazz\n\n{END}"))
+    assert [p.name for p in await people.all()] == ["Ana", "Max", "Zoe"]
+
+
+async def test_the_first_start_writes_the_last_line(people: People) -> None:
+    await people.note(name="Ana", facts=[NewFact("likes", "long walks")])
+    await people.note(name="Ben", facts=[NewFact("likes", "tea")])
+    old = body(people).replace("this line and the last one as they are: they", "this line: it")
+    write(people, old.replace(f"\n{END}\n", ""))
+    await people.renew_file()
+    assert body(people).endswith(f"{END}\n")
+    assert await people.read_edits() is None
+    whole = body(people)
+    write(people, whole[: whole.index("## Ben")])
+    assert [p.name for p in await people.all()] == ["Ana", "Ben"]
