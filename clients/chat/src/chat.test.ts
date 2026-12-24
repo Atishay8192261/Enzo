@@ -75,6 +75,15 @@ describe("chat reducer", () => {
     expect(s.draft).toBe("Found it.");
   });
 
+  it("a finished step says how it ended", () => {
+    let s = reduce(ready, { type: "event", event: started("c1", "Running a command: make") });
+    const label = "Running a command: make (the sandbox stopped part of it)";
+    s = reduce(s, { type: "event", event: finished("c1", label, "ok") });
+    expect(plain(s.items)).toEqual([
+      { role: "step", text: label, callId: "c1", status: "ok", ms: 5 },
+    ]);
+  });
+
   it("streams text into a draft, then commits the final answer", () => {
     let s = reduce(ready, { type: "user_sent", text: "hi" });
     // Providers stream raw chunks that carry their own spacing, even mid-word.
@@ -556,7 +565,7 @@ describe("chat reducer", () => {
           type: "approval_needed",
           id: "appr_9",
           tool: "run_command",
-          summary: "Run this command in your Enzo folder: pytest",
+          summary: "Run this in your Enzo folder: pytest",
           detail: null,
           arguments: { command: "pytest" },
           privacy: [],

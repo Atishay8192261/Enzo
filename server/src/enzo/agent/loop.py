@@ -750,7 +750,7 @@ async def _execute(
     done, stopped = await _run(registry, runnable, approved, turn, stop)
     ran = {o.call.id: o for o in done}
     outcomes = [
-        replace(o, label=registry.activity(o.call))
+        replace(o, label=o.label or registry.activity(o.call))
         for o in (ran.get(c.id) or declined[c.id] for c in calls)
     ]
     turn.tool_outcomes.extend(outcomes)

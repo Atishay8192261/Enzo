@@ -533,6 +533,7 @@ fieldset.bubble-menu {
   color: var(--ink-2);
 }
 .approval .summary {
+  white-space: pre-line; /* what a command may open is on lines of its own */
   margin: 0;
   font: 400 15px / 20px var(--font-ui);
   color: var(--ink);
