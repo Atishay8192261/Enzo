@@ -39,6 +39,14 @@ def test_create_never_overwrites(ws: Workspace) -> None:
     assert ws.read("a.txt", 100).text == "one"
 
 
+@pytest.mark.parametrize("name", ["letter.docx", "cv.PDF", "talk.pptx", "costs.xlsx"])
+def test_plain_text_is_never_saved_under_an_office_name(ws: Workspace, name: str) -> None:
+    """Word, PowerPoint and PDF readers cannot open it: the user gets a broken file."""
+    with pytest.raises(FileToolError, match=r"plain text.*documents"):
+        ws.create(name, "Dear Blue Door Cafe")
+    assert not (ws.root / name).exists()
+
+
 def test_edit_replaces_one_exact_match_and_keeps_the_previous_version(ws: Workspace) -> None:
     ws.create("plan.md", "step one\nstep two\n")
     edited = ws.edit("plan.md", "step two", "step 2")

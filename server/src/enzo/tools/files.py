@@ -93,6 +93,12 @@ MAX_READ_BYTES = 5_000_000
 MAX_WRITE_CHARS = 1_000_000
 
 
+#: Files that are not text inside: plain text under such a name is a broken file.
+OFFICE = frozenset(
+    {".doc", ".docx", ".pdf", ".ppt", ".pptx", ".xls", ".xlsx", ".odt", ".odp", ".ods"}
+)
+
+
 class FileToolError(Exception):
     """A plain-language failure the brain can relay."""
 
@@ -456,6 +462,12 @@ class Workspace:
         """``sets_up``: the caller asked the user first when the file is one other programs
         run (the file tools do); every other writer is refused such a file."""
         path = self._writable(relative, sets_up=sets_up)
+        if path.suffix.lower() in OFFICE:
+            msg = (
+                f"This saves plain text, and {relative} would not open: load the documents toolbox "
+                "for a Word, PDF, PowerPoint or sheet file"
+            )
+            raise FileToolError(msg)
         if path.exists():
             msg = f"{relative} already exists; use edit_file to change it"
             raise FileToolError(msg)
