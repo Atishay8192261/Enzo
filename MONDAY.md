@@ -110,6 +110,7 @@ hdiutil detach -quiet /Volumes/EnzoLine; rm -f /tmp/enzoline.dmg
 | 43a | `repeats limit` | past the limit a card asks before the next call; after the yes the file is made; after the no Enzo stops and says why. Plan calls have no price, so this test alone counts what they would cost | 479 | 40k |
 | 43b | `repeats closing` | the task is still active after three runs cut by closing Enzo | 481 | 40k |
 | 43c | `chats change-halfway` once more, with `pmset -g assertions \| grep caffeinate` in a second window while it works and 10 seconds after | the line is there while it works and gone after | 480 | 60k |
+| 43d | `chats delete-forever` | the helper's allowed command runs to its end, then the chat, the helper and its chat are gone from every table; the other chat stays | 482 | 40k |
 
 NOT covered with real AI: a helper that says nothing (481). A real AI can't be told to stay silent.
 
@@ -142,11 +143,12 @@ The browser asks on practice sites, deep research (about 1M alone) and tools no 
 
 ## Merging, after the lines passed
 
-Order: 464, 462 (or 463), 459, 458, 467, 478, 465, 414, 415, 435, 444, 452, 449, then 437, 469, 470, 471, 477, 472, 473, 474,
-475, 461, 440, 446, 457, 445, 439. Every clash is already settled on this branch: copy the settled file from here.
+Order: 464, 462 (or 463), 459, 458, 467, 478, 465, 414, 415, 435, 444, 452, 449, then 437, 469, 470, 471, 477, 479, 472, 481, 473,
+474, 475, 480, 482, 461, 440, 446, 457, 445, 439. Every clash is already settled on this branch: copy the settled file from here.
 
 - **Database changes:** 0044 (464), then 0047 (462) on top of it, then the saved line's. That one must be renamed from 0045 to
   **0048** on top of 0047 when 470 merges. Left at 0045, an Enzo that already has 0047 would never get it.
+- **482 and 470:** `finished()` waits for the chat's tasks, not only its running turn, and the helpers' chats go to `deleted()`.
 - **464 and 459:** both change the timeout words in `tools/registry.py`. Keep 464's.
 - **464 and 437:** commands an Enzo that died left running must end before chats are settled (`gateway/app.py`).
 - **435 and 471:** `working()` counts running chats, not messages that wait behind an open card (`agent/service.py`).

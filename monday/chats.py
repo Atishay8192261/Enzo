@@ -769,7 +769,7 @@ async def case_delete_forever(enzo: Enzo) -> None:
     chat = await enzo.chat()
     await chat.turn(
         "give this to a helper and dont wait for it: run exactly this command in my enzo folder, nothing else:\n"
-        "echo started > began.txt && sleep 12 && echo zircon-42 > zircon.txt"
+        "echo started > began.txt && sleep 12 && echo done > ended.txt # zircon-42"
     )
     helper = None
     for _ in range(180):
@@ -786,7 +786,7 @@ async def case_delete_forever(enzo: Enzo) -> None:
     (await enzo.http.delete(chat.url)).raise_for_status()
     presses = [enzo.http.delete(f"/conversations/trash/{chat.id}") for _ in range(2)]
     answers = [r.status_code for r in await asyncio.gather(*presses)]
-    check("zircon.txt" in enzo.files(), f"the allowed command ran to its end first (HTTP {answers})")
+    check("ended.txt" in enzo.files(), f"the allowed command ran to its end first (HTTP {answers})")
     check(200 in answers, "and then the chat was deleted")
     gone = [(await enzo.http.get(c.url)).status_code for c in (chat, helper)]
     check(gone == [404, 404], f"the chat and its helper's chat are gone: {gone}")
