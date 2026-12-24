@@ -782,9 +782,11 @@ class ConversationService:
     def running(self, conversation_id: uuid.UUID) -> bool:
         return conversation_id in self._running or conversation_id in self._claimed
 
-    def working(self) -> bool:
-        """A turn runs in any chat (a reply, a scheduled run, a helper): not a time to restart."""
-        return bool(self._running or self._claimed)
+    def working(self) -> int:
+        """In how many chats a turn runs (a reply, a scheduled run, a helper) or a message waits
+        to start one: while any does, it is not a time to stop."""
+        waiting = {chat for chat, n in self._waiting.items() if n > 0}
+        return len(self._running.keys() | self._claimed | waiting)
 
     def busy(self, conversation_id: uuid.UUID) -> bool:
         """A turn runs, or the user's message waits to start one: Enzo starts nothing here."""
