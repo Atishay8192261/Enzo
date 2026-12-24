@@ -246,10 +246,10 @@ async def github_tools(
         except AuthError as exc:
             raise ConnectorError(str(exc), stop="auth") from exc
         except RateLimitError as exc:
-            raise ConnectorError(str(exc), stop="rate_limited") from exc
+            raise ConnectorError(str(exc), stop="rate_limited", status=429, temporary=True) from exc
         except BrainError as exc:
             msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
-            raise ConnectorError(msg) from exc
+            raise ConnectorError(msg, temporary=True) from exc
 
     auth = Bearer(require_token)
     factory = connect or (

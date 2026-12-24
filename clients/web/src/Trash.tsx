@@ -23,7 +23,14 @@ type Asking = { chat: TrashedChat } | "all" | null;
  * Deleting forever asks first and can't be undone; memories and the files in the Enzo folder
  * stay. Nothing is ever deleted forever on its own.
  */
-export function DeletedChats({ client }: { client: TrashClient }) {
+export function DeletedChats({
+  client,
+  onRestored,
+}: {
+  client: TrashClient;
+  /** A chat is back: the list of chats behind Settings reads itself again. */
+  onRestored?: () => void;
+}) {
   const [chats, setChats] = useState<TrashedChat[] | null>(null);
   const [asking, setAsking] = useState<Asking>(null);
   const [said, setSaid] = useState<string | null>(null);
@@ -60,6 +67,7 @@ export function DeletedChats({ client }: { client: TrashClient }) {
   const restore = (c: TrashedChat) =>
     act(async () => {
       await client.restoreConversation(c.id);
+      onRestored?.();
       return `Brought back “${title(c)}”: it's in your chats again.`;
     }, "Couldn't bring it back");
   const erase = (c: TrashedChat) =>

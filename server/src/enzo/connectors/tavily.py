@@ -71,25 +71,27 @@ class TavilySignIn:
 
     async def start(self) -> Attempt:
         """A CustomError when Tavily cannot be reached or names no sign-in page."""
-        return await self._sign_ins.start(self._spec, self._connector)
+        return await self._sign_ins.start(self._spec, self._connector, keep=self._save)
 
     def attempt(self, login_id: str) -> Attempt | None:
         return self._sign_ins.attempt(login_id)
 
+    async def cancel(self, login_id: str) -> Attempt | None:
+        return await self._sign_ins.cancel(login_id)
+
     async def finish(self, params: dict[str, str]) -> Attempt | None:
-        """The browser came back: the account is saved here, whether or not the app still waits."""
-        attempt = await self._sign_ins.finish(params)
-        if attempt is None or attempt.status != "connected":
-            return attempt
+        """The browser came back. The account is saved by the attempt itself (``_save``), whether
+        or not the app or the browser still waits."""
+        return await self._sign_ins.finish(params)
+
+    async def _save(self, attempt: Attempt) -> None:
         if not attempt.tools:
-            attempt.status = "failed"
-            attempt.message = "Tavily signed you in but offers no search there. Use a key for now."
-            return attempt
+            msg = "Tavily signed you in but offers no search there. Use a key for now."
+            raise CustomError(msg)
         attempt.message = "Signed in with Tavily: web search uses your account's limits now."
         self._store.connect(PROVIDER, _credential(attempt.storage.dump()))
         self._live = None
         self._on_change()
-        return attempt
 
     def signed_in(self) -> bool:
         connection = self._store.connections().get(PROVIDER)

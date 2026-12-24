@@ -55,6 +55,7 @@ from enzo.compaction.view import (
     turn_positions,
     without_replay,
 )
+from enzo.steer import last_turn
 from enzo.tools.registry import Tool
 from enzo.tools.stored import OutputStore
 
@@ -197,7 +198,7 @@ class ContextWindow:
         plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
         budget = self._budget(plan, reply)
         view = self.view(messages)
-        fresh = bool(messages) and messages[-1].role == "user"  # a new turn starts here
+        fresh = last_turn(messages, -1) == len(messages) - 1 >= 0  # a new turn starts here
         bound = budget.compact_at if fresh else budget.limit
         before = await self._count(plan.primary, view, tools, bound)
         if before.tokens <= bound:

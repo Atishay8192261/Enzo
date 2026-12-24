@@ -219,6 +219,7 @@ def office_tools(root: Path, images: ImageStore) -> list[Tool[Any, Any]]:
         activity=_words("Looking through"),
         untrusted_output=True,
         local_output=True,
+        reads=True,
     )
     async def document_outline(p: OutlineParams) -> Outline:
         return docs.outline(p.path)

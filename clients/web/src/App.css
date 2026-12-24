@@ -513,29 +513,96 @@ button.link {
 .commands button[aria-current="true"] {
   background: var(--cell);
 }
+/* What waits while Enzo works, in the order it goes (ADR 0117). */
 .waiting {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
   max-width: 46rem;
   margin: 0 auto 8px;
-  padding: 6px 8px 6px 14px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--glass);
   font-size: 14px;
   color: var(--ink-2);
+  overflow: hidden;
 }
-.waiting em {
+.waiting h4 {
+  margin: 0;
+  padding: 8px 14px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.waiting ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /* A long line scrolls by itself: the chat above keeps its room. */
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.waiting li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 4px;
+  border-top: 1px solid var(--line);
+}
+.waiting li[data-dragged] {
+  background: var(--cell);
+}
+.waiting .grip {
+  padding: 6px 8px;
+  border: 0;
+  letter-spacing: -2px;
+  color: var(--ink-2);
+  cursor: grab;
+  /* A drag on a phone moves the row, not the page. */
+  touch-action: none;
+}
+.waiting .grip:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.waiting li[data-dragged] .grip {
+  cursor: grabbing;
+}
+.waiting .what {
+  flex: 1;
+  min-width: 0;
+}
+.waiting b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-weight: 500;
   color: var(--ink);
-  font-style: normal;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.waiting small {
+  font-size: 12.5px;
+}
+.waiting small[data-unsent] {
+  color: var(--attention);
+}
 .waiting .actions {
   display: flex;
-  gap: 6px;
+  flex: none;
+  gap: 2px;
+}
+.waiting .actions button {
+  border: 0;
+}
+@media (max-width: 520px) {
+  .waiting li {
+    flex-wrap: wrap;
+  }
+  .waiting .what {
+    flex-basis: calc(100% - 48px);
+  }
+  .waiting .actions {
+    margin-left: 34px;
+  }
 }
 /* Images waiting to be sent: small previews above the composer. */
 .attachments {
@@ -662,6 +729,9 @@ button.link {
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--glass-strong);
+}
+.account .get-a-key {
+  margin: 6px 0 0;
 }
 /* Sections under the accounts: images and videos (the daily limit), code projects. */
 .settings {

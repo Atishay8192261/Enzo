@@ -26,6 +26,7 @@ import {
   type ImagesClient,
   type ImportClient,
   isDocument,
+  JOINED,
   type LibraryClient,
   type LoginsClient,
   type MediaClient,
@@ -34,7 +35,6 @@ import {
   type PlaybooksClient,
   type ProjectsClient,
   type QuietClient,
-  queuedText,
   type RunningClient,
   reasonOf,
   type SpendingClient,
@@ -56,7 +56,6 @@ import {
 } from "@enzo/sdk";
 import {
   type ClipboardEvent,
-  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -119,6 +118,7 @@ import { DeletedChats } from "./Trash.tsx";
 import { takeHandoff, UpdateCard, type UpdateClient, useUpdate } from "./Update.tsx";
 import { Used } from "./Used.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
+import { Waiting } from "./Waiting.tsx";
 import {
   CHATS_MOST,
   CHATS_PAGE,
@@ -348,7 +348,9 @@ export function App({
     keep,
     pinned,
   } = chat;
-  const { queued, sendOrQueue, unqueue } = chat;
+  const { sendOrQueue, takeBack, reorder, sendAgain, reminded, catchUp } = chat;
+  const waiting = state.waiting;
+  const working = state.status === "streaming";
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
   // of the chat it started in (it holds the setters of the moment it started).
@@ -587,7 +589,15 @@ export function App({
     void (async () => {
       while (!stop.signal.aborted) {
         try {
-          for await (const _event of client.events(stop.signal, countFeed)) countFeed();
+          const opened = () => {
+            countFeed();
+            void catchUp(); // what happened in the chat on screen while the stream was away
+          };
+          for await (const event of client.events(stop.signal, opened)) {
+            // A chat's own news: this window follows the one it shows (ADR 0117).
+            if (event.kind === "chat") reminded(event);
+            else countFeed();
+          }
         } catch {
           // the gateway is down or restarting: try again below
         }
@@ -595,7 +605,7 @@ export function App({
       }
     })();
     return () => stop.abort();
-  }, [client, countFeed]);
+  }, [client, countFeed, reminded, catchUp]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const measure = useRef<HTMLTextAreaElement>(null);
   // The bubble menu (Copy, Reply), the open report, and the quote a reply will carry.
@@ -826,13 +836,13 @@ export function App({
   const uploading =
     speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
   const filled = text.trim() !== "" || attached.length > 0 || docs.length > 0;
-  const submit = (e?: FormEvent) => {
+  const submit = (e?: FormEvent, later = false) => {
     e?.preventDefault();
     const images = attached.flatMap((a) => (a.image ? [{ image: a.image }] : []));
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
     const value = text.trim();
-    // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
-    const waits = state.status === "streaming";
+    // While Enzo works, the message joins the job, or waits for its end (ADR 0117).
+    const waits = working || waiting.length > 0;
     if ((!value && images.length === 0 && files.length === 0) || (busy && !waits) || uploading)
       return;
     if (onHomePage) go(placeOf(here)); // sent from Home: the chat it goes to shows
@@ -844,7 +854,7 @@ export function App({
     const quote = replyTo?.chat === here ? replyTo.text : null;
     const lead = quote ? withQuote(quote, "") : "";
     setReplyTo(null);
-    sendOrQueue({
+    const draft = {
       text: lead + value,
       chosen: chosen.map((reference) => ({
         ...reference,
@@ -852,12 +862,15 @@ export function App({
       })),
       documents: files,
       images,
-    });
+    };
+    sendOrQueue(draft, { later });
+    if (waits) composer.current?.focus(); // the button pressed goes with the words
   };
 
-  const editWaiting = () => {
-    const back = unqueue();
-    if (!back) return;
+  const editWaiting = async (id: string) => {
+    const taken = await takeBack(id);
+    if (!taken) return; // Enzo has it already: the chat shows it
+    const back = [taken];
     const images = back.flatMap((part) =>
       part.images.map(({ image }) => ({
         key: nextKey.current++,
@@ -969,7 +982,12 @@ export function App({
 
   /** Each image is kept by the gateway at once, so a problem shows before sending. */
   const attach = (files: File[], source: ImageSource) => {
-    setImageError(null);
+    const cannot = files.filter((f) => !f.type.startsWith("image/") && !isDocument(f.name));
+    setImageError(
+      cannot.length > 0
+        ? `Enzo can't read ${cannot.map((f) => f.name).join(", ")}. It takes images, PDF, Word (.docx), PowerPoint (.pptx), text, Markdown, CSV, web pages and recordings.`
+        : null,
+    );
     drop(files.filter((f) => !f.type.startsWith("image/") && isDocument(f.name)));
     for (const file of files.filter((f) => f.type.startsWith("image/"))) {
       const key = nextKey.current++;
@@ -1003,12 +1021,28 @@ export function App({
     e.preventDefault();
     attach(files, "pasted");
   };
-  const onDrop = (e: DragEvent<HTMLFormElement>) => {
-    const files = [...e.dataTransfer.files];
-    if (files.length === 0) return;
-    e.preventDefault();
-    attach(files, "file");
+  // Anywhere in the app: a file dropped beside the message box made the browser open it instead.
+  const takeDropped = useRef((_files: File[]) => {});
+  takeDropped.current = (files) => {
+    if (inChat && panel === null) attach(files, "file");
   };
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length === 0) return;
+      e.preventDefault();
+      takeDropped.current(files);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
   // Enter sends; Shift+Enter is a new line (and IME composition is left alone).
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1049,7 +1083,7 @@ export function App({
   };
 
   // An empty, quiet chat shows three example hints in turn; the round button shows the next now.
-  const hinting = empty && !text && state.status === "ready" && !queued;
+  const hinting = empty && !text && state.status === "ready" && waiting.length === 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a tap on the round button restarts the wait
   useEffect(() => {
     if (!hinting) return;
@@ -1095,14 +1129,6 @@ export function App({
       {fallbackWords(item.stats?.usage) && (
         <small className="by">{fallbackWords(item.stats?.usage)}</small>
       )}
-      {item.offer === "stop" && (
-        <>
-          {" "}
-          <button type="button" className="link" onClick={() => void stop()}>
-            Stop it
-          </button>
-        </>
-      )}
       {item.cards && item.cards.length > 0 && <Cards cards={item.cards} onChoose={suggest} />}
       {item.unchecked && item.unchecked.length > 0 && (
         <p className="unchecked">{uncheckedWords(item.unchecked)}</p>
@@ -1143,7 +1169,11 @@ export function App({
             {rest}
             {item.unsent && <small className="unsent"> Not sent</small>}
           </Bubble>
-          {read && i === lastUser && <small className="read">Read</small>}
+          {item.joined ? (
+            <small className="read">{JOINED}</small>
+          ) : (
+            read && i === lastUser && <small className="read">Read</small>
+          )}
         </li>
       );
     }
@@ -1223,7 +1253,7 @@ export function App({
         <RememberedList key="r" client={client} />,
         <ImportMemories key="i" client={client} />,
       ],
-      "Deleted chats": [<DeletedChats key="d" client={client} />],
+      "Deleted chats": [<DeletedChats key="d" client={client} onRestored={relist} />],
       "Quiet hours": [<Quiet key="q" client={client} />],
       Spending: [<Spending key="s" client={client} />],
       "Images and videos": [<Media key="m" client={client} />],
@@ -1245,7 +1275,7 @@ export function App({
           key="a"
           version={update.found?.current ?? null}
           card={<UpdateCard update={update} />}
-          upToDate={!update.pending}
+          upToDate={update.found?.latest != null && !update.found.available}
         />,
         <Feedback key="f" version={update.found?.current ?? null} />,
       ],
@@ -1694,20 +1724,16 @@ export function App({
                 ))}
               </ul>
             )}
-            {queued && (
-              <div className="waiting" role="status">
-                <span>
-                  Waiting to send: <em>{queuedText(queued)}</em>
-                </span>
-                <span className="actions">
-                  <button type="button" className="ghost" onClick={editWaiting}>
-                    Edit
-                  </button>
-                  <button type="button" className="ghost" onClick={() => void stop()}>
-                    Send now
-                  </button>
-                </span>
-              </div>
+            {waiting.length > 0 && (
+              <Waiting
+                items={waiting}
+                streaming={working}
+                onSendNow={() => void stop({ replyOnly: true })}
+                onSendAgain={sendAgain}
+                onEdit={(id) => void editWaiting(id)}
+                onRemove={(id) => void takeBack(id)}
+                onReorder={(order) => void reorder(order)}
+              />
             )}
             {reply && (
               <div className="reply-chip">
@@ -1743,8 +1769,6 @@ export function App({
                 data-filled={filled}
                 data-multi={field.multi}
                 onSubmit={submit}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={onDrop}
               >
                 <div className="words">
                   <textarea
@@ -1760,8 +1784,8 @@ export function App({
                           ? "Connecting…"
                           : state.status === "streaming"
                             ? roomy
-                              ? "Enzo is working… a message now waits until it's done"
-                              : "Waits until Enzo is done"
+                              ? "Enzo is working… a message now joins this job"
+                              : "Add to this job"
                             : busy
                               ? "Enzo is working…"
                               : hinting
@@ -1821,8 +1845,30 @@ export function App({
                     onError={setImageError}
                     onBusy={setSpeaking}
                   />
-                  {state.status === "streaming" ? (
-                    // While Enzo writes, the send button becomes Stop (#46); what arrived stays.
+                  {working && filled && (
+                    <button
+                      type="button"
+                      className="ghost later"
+                      disabled={uploading}
+                      title="Send it when Enzo is done"
+                      onClick={() => submit(undefined, true)}
+                    >
+                      Send later
+                    </button>
+                  )}
+                  {(!working || filled) && (
+                    <button
+                      type="submit"
+                      className="send"
+                      aria-label={working ? "Add to this job" : "Send"}
+                      title={working ? "Add to this job" : undefined}
+                      disabled={(busy && !working) || uploading || !filled}
+                    >
+                      <Icon name="up" />
+                    </button>
+                  )}
+                  {working && (
+                    // Ends the reply and the helpers it handed work to; what arrived stays (#46).
                     <button
                       type="button"
                       className="send"
@@ -1830,15 +1876,6 @@ export function App({
                       onClick={() => void stop()}
                     >
                       <span className="stop-square" aria-hidden="true" />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      className="send"
-                      aria-label="Send"
-                      disabled={busy || uploading || !filled}
-                    >
-                      <Icon name="up" />
                     </button>
                   )}
                 </div>

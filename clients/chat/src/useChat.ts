@@ -1,5 +1,4 @@
 import {
-  type AgentEvent,
   type Brain,
   type ContextUse,
   type Conversation,
@@ -9,8 +8,9 @@ import {
   GatewayUnreachableError,
   type UploadedImage,
   type Usage,
+  type WaitingMessage,
 } from "@enzo/sdk";
-import { type Dispatch, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   type ChatAction,
   type ChatClient,
@@ -28,6 +28,7 @@ import {
   toItems,
   type WorkflowsClient,
 } from "./chat.ts";
+import { LiveChat, newId, type Opened, startsTurn } from "./live.ts";
 import { reasonOf, withAttached } from "./present.ts";
 import { type FileReference, pickedPaths } from "./refs.ts";
 
@@ -37,36 +38,16 @@ export interface ConversationMemory {
   set(id: string): void;
 }
 
-interface Connection {
-  /** Null: a fresh chat, created when its first message is sent. */
-  conversationId: string | null;
-  title: string | null;
-  brains: Brain[];
-  brain: string | null;
-  items: ChatItem[];
-  approvals: PendingApproval[];
-  running: boolean;
-  totals: Usage;
-  temporary: boolean;
-  pinned: boolean;
-  context: ContextUse | null;
-  browser: string | null;
-}
-
 /**
  * One connection attempt per client. React runs effects twice in development (StrictMode);
  * without this, both runs would create a conversation and race to remember theirs.
  */
-const connections = new WeakMap<ChatClient, Promise<Connection>>();
+const connections = new WeakMap<ChatClient, Promise<Opened>>();
 
 /** How a surface starts: in its last chat (web), or in a fresh one (the terminal, #57). */
 export type Start = "last" | "fresh";
 
-function connect(
-  client: ChatClient,
-  memory: ConversationMemory,
-  start: Start,
-): Promise<Connection> {
+function connect(client: ChatClient, memory: ConversationMemory, start: Start): Promise<Opened> {
   let attempt = connections.get(client);
   if (!attempt) {
     attempt = open(client, memory, start);
@@ -76,11 +57,7 @@ function connect(
   return attempt;
 }
 
-async function open(
-  client: ChatClient,
-  memory: ConversationMemory,
-  start: Start,
-): Promise<Connection> {
+async function open(client: ChatClient, memory: ConversationMemory, start: Start): Promise<Opened> {
   await client.health();
   const brains = await client.brains();
   if (start === "fresh") return { ...FRESH, brains };
@@ -93,13 +70,16 @@ async function open(
   return { ...(await load(client, conversation)), brains };
 }
 
-const FRESH: Omit<Connection, "brains"> = {
+const FRESH: Omit<Opened, "brains"> = {
   conversationId: null,
   title: null,
   brain: null,
   items: [],
   approvals: [],
-  running: false,
+  turn: null,
+  held: 0,
+  turns: 0,
+  waiting: [],
   totals: NO_USAGE,
   temporary: false,
   pinned: false,
@@ -111,7 +91,7 @@ const FRESH: Omit<Connection, "brains"> = {
 async function load(
   client: ChatClient,
   conversation: Conversation,
-): Promise<Omit<Connection, "brains">> {
+): Promise<Omit<Opened, "brains">> {
   const helping = (client as Partial<HelpersClient>).conversationHelpers;
   const running = (client as Partial<WorkflowsClient>).conversationWorkflows;
   const measure = (client as Partial<ContextClient>).context;
@@ -144,56 +124,16 @@ async function load(
         login: loginOf(login),
       }),
     ),
-    running: conversation.running ?? false,
+    turn: conversation.turn ?? null,
+    held: messages.length,
+    turns: messages.filter(startsTurn).length,
+    waiting: conversation.waiting ?? [],
     totals: usage?.total ?? NO_USAGE,
     temporary: conversation.temporary ?? false,
     pinned: conversation.pinned ?? false,
     context,
     browser: conversation.browser ?? null,
   };
-}
-
-/**
- * Feed a turn's events to the chat. A message the gateway refused never reached Enzo: it is
- * marked "not sent" (#46). A stream that ends without its last event lost the connection: the
- * chat stops waiting and keeps what arrived.
- */
-async function pump(
-  start: () => AsyncIterable<AgentEvent>,
-  dispatch: Dispatch<ChatAction>,
-  { sending, chat = null }: { sending: boolean; chat?: string | null },
-): Promise<void> {
-  let heard = false;
-  let finished = false;
-  try {
-    for await (const event of start()) {
-      heard = true;
-      if (event.type === "done" || event.type === "error") finished = true;
-      dispatch({ type: "event", event, at: Date.now(), chat });
-    }
-  } catch (e: unknown) {
-    if (sending && !heard) {
-      const busy = e instanceof GatewayError && e.status === 409;
-      dispatch(
-        busy
-          ? { type: "unsent", reason: "busy" }
-          : e instanceof GatewayUnreachableError
-            ? { type: "unsent", reason: "unreachable" }
-            : { type: "unsent", reason: "failed", message: reasonOf(e) },
-      );
-      return;
-    }
-    if (e instanceof GatewayUnreachableError) {
-      dispatch({ type: "gateway", online: false });
-      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
-      return;
-    }
-    if (!heard) {
-      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
-      return;
-    }
-  }
-  if (!finished) dispatch({ type: "stream_lost" });
 }
 
 /** With the HTTP code: an app reads it to tell signed out from out of reach. */
@@ -212,12 +152,6 @@ export interface ChatOptions {
 
 export const HEALTH_EVERY_MS = 3000;
 
-/** Following a turn another window runs (#139): a read a second, for up to ten minutes, until
- * two reads in a row find it ended. */
-const FOLLOW_EVERY_MS = 1000;
-const FOLLOW_READS = 600;
-const FOLLOW_QUIET = 2;
-
 export interface Placeholder {
   at: number;
   tag: string;
@@ -231,8 +165,18 @@ export interface MessageDraft {
   images: readonly { image: UploadedImage; placeholder?: Placeholder }[];
 }
 
-/** A message typed while Enzo replies (ADR 0060): each submitted draft stays editable. */
+/** Messages as they were written: a waiting one taken back to edit is written again as it was. */
 export type Queued = readonly MessageDraft[];
+
+/** A waiting message another window wrote: only its words and its images' ids are known here. */
+function draftOf({ text, images }: WaitingMessage): MessageDraft {
+  const image = { media_type: "image/png", width: 0, height: 0, bytes: 0, name: null };
+  return {
+    text,
+    chosen: [],
+    images: images.map((id) => ({ image: { ...image, id, stripped: [] } })),
+  };
+}
 
 export function draftText({ text, pastes = [] }: MessageDraft): string {
   let end = 0;
@@ -284,12 +228,30 @@ export function useChat(
   const [state, dispatch] = useReducer(reduce, initialState);
   // The first open succeeded (a fresh chat has no id yet and is still open).
   const connected = state.status !== "connecting" && state.status !== "offline";
+  const latest = useRef(state);
+  latest.current = state;
+
+  // The chat on screen, in step with the gateway: the reply that runs and what waits (ADR 0117).
+  const live = useMemo(
+    () =>
+      new LiveChat<MessageDraft>(
+        client,
+        dispatch,
+        async (found) => ({ ...(await load(client, found)), brains: latest.current.brains }),
+        () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, device }),
+      ),
+    [client, device],
+  );
+  useEffect(() => {
+    live.open();
+    return () => live.close();
+  }, [live]);
 
   useEffect(() => {
     let cancelled = false;
     connect(client, memory, start).then(
       (c) => {
-        if (!cancelled) dispatch({ type: "connected", ...c });
+        if (!cancelled) live.show(c);
       },
       (e: unknown) => {
         if (!cancelled) dispatch(offline(e));
@@ -298,7 +260,7 @@ export function useChat(
     return () => {
       cancelled = true;
     };
-  }, [client, memory, start]);
+  }, [client, live, memory, start]);
 
   // Keep checking the gateway: say when it stops answering, and pick up again when it is
   // back, without the user doing anything (#44). Before the first connection succeeded, a
@@ -313,7 +275,7 @@ export function useChat(
         .then(
           async () => {
             if (connected) return dispatch({ type: "gateway", online: true });
-            dispatch({ type: "connected", ...(await connect(client, memory, start)) });
+            live.show(await connect(client, memory, start));
           },
           () => dispatch({ type: "gateway", online: false }),
         )
@@ -323,115 +285,99 @@ export function useChat(
         });
     }, healthEveryMs);
     return () => clearInterval(timer);
-  }, [client, memory, connected, healthEveryMs, start]);
+  }, [client, live, memory, connected, healthEveryMs, start]);
 
-  /** Send a message; `images`: ids of images kept with `uploadImage`, in order. */
+  // Back again: what could not be sent goes, and the chat shows what happened meanwhile.
+  const away = useRef(false);
+  useEffect(() => {
+    if (!connected) return;
+    if (state.online && away.current) {
+      void live.flush({ retry: true });
+      void live.look();
+    }
+    away.current = !state.online;
+  }, [live, connected, state.online]);
+
+  /** Send a message now; `images`: ids of images kept with `uploadImage`, in order. */
   const send = useCallback(
-    async (text: string, images: string[] = []) => {
+    async (text: string, images: string[] = [], draft?: MessageDraft, id = newId()) => {
       if (!connected || (!text.trim() && images.length === 0)) return;
-      dispatch({ type: "user_sent", text, at: Date.now(), images });
-      let id = state.conversationId;
-      if (!id) {
+      dispatch({ type: "user_sent", text, at: Date.now(), images, id });
+      const written = draft ?? { text, chosen: [], images: [] };
+      await live.send({ id, text, images, later: false, draft: written }, async () => {
+        if (state.conversationId) return state.conversationId;
         // A fresh chat becomes real with its first message, with any model chosen before it.
         try {
           const made = client.createConversation("main", undefined, state.brain, state.temporary);
-          id = (await made).id;
+          const chat = (await made).id;
+          if (!state.temporary) memory.set(chat); // a temporary chat is not reopened next time
+          dispatch({ type: "created", conversationId: chat });
+          return chat;
         } catch (e: unknown) {
           dispatch(
             e instanceof GatewayUnreachableError
               ? { type: "unsent", reason: "unreachable" }
               : { type: "unsent", reason: "failed", message: reasonOf(e) },
           );
-          return;
+          return null;
         }
-        if (!state.temporary) memory.set(id); // a temporary chat is not reopened next time
-        dispatch({ type: "created", conversationId: id });
-      }
-      const chat = id;
-      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const context = { timezone, device, ...(images.length ? { images } : {}) };
-      await pump(() => client.send(chat, text, context), dispatch, { sending: true, chat });
+      });
     },
-    [client, memory, connected, state.conversationId, state.brain, state.temporary, device],
+    [client, live, memory, connected, state.conversationId, state.brain, state.temporary],
   );
 
-  // Messages typed while a reply runs wait here, one per chat, and go as one message when the
-  // reply ends and no card waits for an answer (ADR 0060). Stop ends the reply, so they go then.
-  const [queue, setQueue] = useState<Record<string, Queued>>({});
-  const here = state.conversationId;
-  const queued = here ? (queue[here] ?? null) : null;
-
-  const sendDrafts = useCallback(
-    (drafts: Queued) =>
-      send(
-        queuedText(drafts),
-        drafts.flatMap(({ images }) => images.map(({ image }) => image.id)),
-      ),
-    [send],
-  );
-
-  /** Send now, or, while Enzo replies in this chat, after the reply (added to what waits). */
+  /**
+   * Send now, or, while Enzo works in this chat, into its line (ADR 0117): the message joins the
+   * job after its current step, or with `later` goes when Enzo is done.
+   */
   const sendOrQueue = useCallback(
-    (draft: MessageDraft) => {
-      const id = state.conversationId;
-      if (!id || state.status !== "streaming") return void sendDrafts([draft]);
-      setQueue((all) => ({ ...all, [id]: [...(all[id] ?? []), draft] }));
+    (draft: MessageDraft, { later = false }: { later?: boolean } = {}) => {
+      const text = queuedText([draft]);
+      const images = draft.images.map(({ image }) => image.id);
+      if (live.free) return void send(text, images, draft);
+      if (!text.trim() && images.length === 0) return;
+      live.queue({ id: newId(), text, images, later, draft });
     },
-    [sendDrafts, state.conversationId, state.status],
+    [live, send],
   );
 
-  /** Take back what waits in this chat (to edit it); null when nothing does. */
-  const unqueue = useCallback((): Queued | null => {
-    if (!here || !queue[here]) return null;
-    const taken = queue[here];
-    setQueue(({ [here]: _, ...rest }) => rest);
-    return taken;
-  }, [here, queue]);
+  /** What went wrong with something the user pressed, said in the chat. */
+  const failed = useCallback((e: unknown) => {
+    dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
+  }, []);
 
-  useEffect(() => {
-    if (!here || !queued || state.status !== "ready" || !state.online) return;
-    if (state.approvals.length > 0) return; // the card first: the answer may change things
-    setQueue(({ [here]: _, ...rest }) => rest);
-    void sendDrafts(queued);
-  }, [here, queued, state.status, state.online, state.approvals.length, sendDrafts]);
+  /** Take a waiting message out of the line, to edit it; null when Enzo has it already. */
+  const takeBack = useCallback(
+    async (id: string): Promise<MessageDraft | null> => {
+      try {
+        const back = await live.takeBack(id);
+        if (!back) return null;
+        return "draft" in back ? back.draft : draftOf(back.message);
+      } catch (e: unknown) {
+        failed(e);
+        return null;
+      }
+    },
+    [live, failed],
+  );
+
+  /** Put the waiting messages in this order. */
+  const reorder = useCallback(
+    (order: string[]) => live.reorder(order).catch(failed),
+    [live, failed],
+  );
+
+  /** Send a waiting message that was refused again. */
+  const sendAgain = useCallback((id: string) => live.again(id), [live]);
 
   /** Send the last message that did not go through again (/retry, #44). False: there is none. */
   const resend = useCallback(async (): Promise<boolean> => {
     const last = state.items.findLast((i) => i.role === "user");
     if (!last?.unsent) return false;
-    await send(last.text, last.images ?? []);
+    // With the id it had: if Enzo did get it, it does not run twice.
+    await send(last.text, last.images ?? [], undefined, last.id);
     return true;
   }, [state.items, send]);
-
-  // The window that answered a card runs its step; another window reads the chat until that
-  // turn has ended (and shows its reply or next card), never resuming it itself (#139). The
-  // gateway may not have started the step yet: the turn counts as ended after quiet reads.
-  const follow = useCallback(
-    async (id: string) => {
-      let quiet = 0;
-      for (let read = 0; read < FOLLOW_READS && quiet < FOLLOW_QUIET; read++) {
-        await new Promise((r) => setTimeout(r, FOLLOW_EVERY_MS));
-        const now = latest.current;
-        if (!mounted.current || now.conversationId !== id || now.status === "streaming") return;
-        const opened = await client
-          .conversation(id)
-          .then((c) => load(client, c))
-          .catch(() => null);
-        const after = latest.current;
-        if (!opened || after.conversationId !== id || after.status === "streaming") return;
-        quiet = opened.running ? 0 : quiet + 1;
-        dispatch({ type: "connected", ...opened, brains: after.brains });
-      }
-    },
-    [client],
-  );
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   // Cards whose answer is on its way: answered once, however often a button is pressed (#139).
   const [deciding, setDeciding] = useState<readonly string[]>([]);
@@ -447,28 +393,33 @@ export function useChat(
         if (approved && typed && client.signInOnce)
           await client.signInOnce(id, approvalId, typed.username, typed.password);
         else await client.decide(id, approvalId, approved, session);
+        live.decided(approvalId);
         dispatch({ type: "approval_decided", id: approvalId, approved, session });
         dispatch({ type: "resuming", at: Date.now() });
-        await pump(() => client.resume(id), dispatch, { sending: false, chat: id });
+        const heard = await live.listen(id, () => client.resume(id));
+        if (heard.how === "refused") {
+          if (heard.error instanceof GatewayUnreachableError)
+            dispatch({ type: "gateway", online: false });
+          failed(heard.error);
+        }
       } catch (e: unknown) {
         // Answered already (another window, or before a restart): show the chat as the gateway
-        // has it. The window that answered runs the step; this one never resumes it again.
+        // has it. The window that answered runs the step, and this one follows it (#139).
         const opened =
           e instanceof GatewayError && e.status === 409
             ? await load(client, await client.conversation(id)).catch(() => null)
             : null;
         if (opened && !opened.approvals.some((a) => a.id === approvalId)) {
-          dispatch({ type: "connected", ...opened, brains: latest.current.brains });
-          void follow(id);
+          live.show({ ...opened, brains: latest.current.brains });
         } else {
-          dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
+          failed(e);
         }
       } finally {
         sending.current.delete(approvalId);
         setDeciding([...sending.current]);
       }
     },
-    [client, state.conversationId, follow],
+    [client, live, state.conversationId, failed],
   );
 
   const chooseBrain = useCallback(
@@ -481,25 +432,28 @@ export function useChat(
     [client, state.conversationId],
   );
 
-  /** Stop the reply being written (Esc in the terminal, Stop on the web). What arrived stays. */
-  const stop = useCallback(async (): Promise<boolean> => {
-    const id = state.conversationId;
-    if (!id) return false;
-    try {
-      const stopping = await client.stop(id);
-      // The browser closes at once on Stop, also while a step waits for an answer and no
-      // reply is streaming to say so (ADR 0027).
-      if (stopping) {
-        dispatch({ type: "event", event: { type: "browser", site: null } });
-        // So does a computer task (ADR 0035).
-        dispatch({ type: "event", event: { type: "computer", app: null } });
+  /** Stop the reply being written (Esc in the terminal, Stop on the web), and the helpers it
+   * handed work to; `replyOnly`: they go on ("Send now"). What arrived stays, and what waits
+   * goes next. */
+  const stop = useCallback(
+    async ({ replyOnly = false }: { replyOnly?: boolean } = {}): Promise<boolean> => {
+      try {
+        const stopping = await live.stop(replyOnly);
+        // The browser closes at once on Stop, also while a step waits for an answer and no
+        // reply is streaming to say so (ADR 0027).
+        if (stopping) {
+          dispatch({ type: "event", event: { type: "browser", site: null } });
+          // So does a computer task (ADR 0035).
+          dispatch({ type: "event", event: { type: "computer", app: null } });
+        }
+        return stopping;
+      } catch (e: unknown) {
+        failed(e);
+        return false;
       }
-      return stopping;
-    } catch (e: unknown) {
-      dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
-      return false;
-    }
-  }, [client, state.conversationId]);
+    },
+    [live, failed],
+  );
 
   /** Start a new conversation; the old one stays saved on the gateway. Resolves to the new
    * chat's id, "" for a fresh chat (it gets an id with its first message), or null when it could
@@ -508,19 +462,18 @@ export function useChat(
   const newChat = useCallback(
     async ({ temporary = false }: { temporary?: boolean } = {}): Promise<string | null> => {
       if (start === "fresh") {
-        dispatch({ type: "connected", ...FRESH, brains: state.brains, temporary });
+        live.show({ ...FRESH, brains: state.brains, temporary });
         return "";
       }
       try {
         const conversation = await client.createConversation("main", undefined, null, temporary);
         // A temporary chat is not the one the app reopens next time.
         if (!temporary) memory.set(conversation.id);
-        dispatch({
-          type: "connected",
+        live.show({
+          ...FRESH,
           conversationId: conversation.id,
           brains: state.brains,
           brain: conversation.brain,
-          items: [],
           temporary,
         });
         return conversation.id;
@@ -529,7 +482,7 @@ export function useChat(
         return null;
       }
     },
-    [client, memory, state.brains, start],
+    [client, live, memory, state.brains, start],
   );
 
   /** Make this temporary chat an ordinary one (/keep, "Keep this chat"). False when it failed
@@ -553,7 +506,7 @@ export function useChat(
       try {
         const opened = await load(client, await client.conversation(conversationId));
         memory.set(conversationId);
-        dispatch({ type: "connected", ...opened, brains: state.brains });
+        live.show({ ...opened, brains: state.brains });
       } catch (e: unknown) {
         // Not a chat (a typed id) or one that is gone: say so, not the gateway's raw 404 or 422.
         const gone = e instanceof GatewayError && (e.status === 404 || e.status === 422);
@@ -561,28 +514,16 @@ export function useChat(
         dispatch({ type: "event", event: { type: "error", message: said } });
       }
     },
-    [client, memory, state.brains],
+    [client, live, memory, state.brains],
   );
 
   /** The chat's new name, after the gateway took it (/rename). */
   const renamed = useCallback((title: string) => dispatch({ type: "renamed", title }), []);
   const pinned = useCallback((on: boolean) => dispatch({ type: "pinned", pinned: on }), []);
-  /** Reopen the chat on screen from the gateway: a helper changed it in the background. */
-  const latest = useRef(state);
-  latest.current = state;
-  const refresh = useCallback(async () => {
-    // Read the state when it is needed: it may change while the chat loads.
-    const now = (): ChatState => latest.current;
-    const id = now().conversationId;
-    if (!id || now().status === "streaming") return;
-    try {
-      const opened = await load(client, await client.conversation(id));
-      if (now().conversationId !== id || now().status === "streaming") return;
-      dispatch({ type: "connected", ...opened, brains: now().brains });
-    } catch {
-      // the chat on screen stays as it is; the next event tries again
-    }
-  }, [client]);
+  /** See what waits, runs or ran in this chat while nothing told this window. */
+  const catchUp = useCallback(() => live.look(), [live]);
+  /** Read the chat on screen again: a helper changed it in the background. */
+  const refresh = useCallback(() => live.refresh(), [live]);
 
   /** A reminder, task report or helper's news arrived while the app is open (spec §9.3,
    * §9.5): shown in the chat on screen. A helper's own chat, or the chat its lines belong to,
@@ -590,6 +531,7 @@ export function useChat(
   const reminded = useCallback(
     (event: GatewayEvent) => {
       const here = latest.current.conversationId;
+      if (event.kind === "chat") return live.changed(event.conversation_id);
       if (event.kind === "workflow") {
         if (!here || event.conversation_id !== here) {
           // A run that reports to another chat: its line shows here, its result there.
@@ -623,7 +565,7 @@ export function useChat(
       if (!text) return;
       dispatch(event.kind === "helper" ? { type: "notice", text } : { type: "scheduled", text });
     },
-    [refresh],
+    [live, refresh],
   );
 
   /** Reload the catalog, e.g. after an account was connected and more models became available. */
@@ -646,15 +588,19 @@ export function useChat(
     pinned,
     reminded,
     refresh,
+    catchUp,
     stop,
-    queued,
     sendOrQueue,
-    unqueue,
+    takeBack,
+    reorder,
+    sendAgain,
   } satisfies {
-    queued: Queued | null;
-    sendOrQueue: (draft: MessageDraft) => void;
-    unqueue: () => Queued | null;
+    sendOrQueue: (draft: MessageDraft, options?: { later?: boolean }) => void;
+    takeBack: (id: string) => Promise<MessageDraft | null>;
+    reorder: (order: string[]) => Promise<void>;
+    sendAgain: (id: string) => void;
     refresh: () => Promise<void>;
+    catchUp: () => Promise<void>;
     renamed: (title: string) => void;
     /** The open chat became the main one, or stopped being it. */
     pinned: (pinned: boolean) => void;
@@ -675,6 +621,6 @@ export function useChat(
     refreshBrains: () => Promise<void>;
     newChat: (options?: { temporary?: boolean }) => Promise<string | null>;
     keep: () => Promise<boolean>;
-    stop: () => Promise<boolean>;
+    stop: (options?: { replyOnly?: boolean }) => Promise<boolean>;
   };
 }

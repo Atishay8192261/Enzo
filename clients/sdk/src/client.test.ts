@@ -522,6 +522,33 @@ describe("GatewayClient", () => {
     await expect(client.send("c-1", "hi").next()).rejects.toBeInstanceOf(GatewayUnreachableError);
   });
 
+  it("says plainly when the gateway dies while answering, never the socket's own words (#421)", async () => {
+    const reset = Object.assign(
+      new Error(
+        "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+      ),
+      { code: "ECONNRESET" },
+    );
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(": open\n\n"));
+        c.error(reset);
+      },
+    });
+    const client = new GatewayClient({
+      baseUrl: "http://127.0.0.1:8881",
+      fetch: fakeFetch(
+        () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      ),
+    });
+    const failure = await client
+      .send("c-1", "hi")
+      .next()
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(GatewayUnreachableError);
+    expect(failure).toMatchObject({ message: "Can't reach Enzo at 127.0.0.1:8881", cause: reset });
+  });
+
   it("leaves a request the caller stopped as it is, not as a connection problem", async () => {
     const stop = new AbortController();
     const aborted = new DOMException("The operation was aborted.", "AbortError");
@@ -1170,5 +1197,69 @@ describe("reminders (spec §9.3)", () => {
         conversation_id: "c1",
       },
     ]);
+  });
+});
+
+describe("messages sent while Enzo works (ADR 0117)", () => {
+  const line = (respond: (url: string, init: RequestInit) => Response, seen: Seen[]) =>
+    new GatewayClient({ baseUrl: "http://enzo", fetch: fakeFetch(respond, seen) });
+
+  it("says when Enzo has a message, before any word of the reply", async () => {
+    const heard: string[] = [];
+    const client = line(() => sse('event: text\ndata: {"text":"hi"}\n\n'), []);
+    for await (const e of client.send("c", "hello", { id: "m1" }, undefined, () =>
+      heard.push("accepted"),
+    ))
+      heard.push(e.type);
+    expect(heard).toEqual(["accepted", "text"]);
+  });
+
+  it("puts a message in the line and does not wait for its reply", async () => {
+    const seen: Seen[] = [];
+    let closed = false;
+    const body = new ReadableStream({
+      cancel: () => {
+        closed = true;
+      },
+    });
+    const client = line(() => new Response(body, { status: 200 }), seen);
+    await client.queue("c", "and tea", { id: "m1", later: true, timezone: "UTC" });
+    expect(seen[0]?.url).toBe("http://enzo/conversations/c/turns");
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({
+      message: "and tea",
+      id: "m1",
+      later: true,
+      timezone: "UTC",
+    });
+    expect(closed).toBe(true);
+  });
+
+  it("takes one back, or says that Enzo has it already", async () => {
+    const seen: Seen[] = [];
+    const taken = { id: "m1", text: "and tea", images: [], since: "", later: false };
+    const client = line(
+      (url) =>
+        url.endsWith("m1")
+          ? Response.json(taken)
+          : Response.json({ detail: "Enzo has this message already." }, { status: 409 }),
+      seen,
+    );
+    expect(await client.takeBack("c", "m1")).toEqual(taken);
+    expect(await client.takeBack("c", "m2")).toBeNull();
+    expect(seen[0]?.url).toBe("http://enzo/conversations/c/waiting/m1");
+    expect(seen[0]?.init.method).toBe("DELETE");
+  });
+
+  it("follows a running reply from what it has read", async () => {
+    const seen: Seen[] = [];
+    const began =
+      'event: began\ndata: {"turn":"t","messages":["m1"],"origin":"user","text":"hi","images":[]}\n\n';
+    const joined = 'event: joined\ndata: {"message":"m2","turn":"t","text":"no","images":[]}\n\n';
+    const client = line(() => sse(began + joined), seen);
+    const events = [];
+    for await (const e of client.live("c", 3)) events.push(e.type);
+    expect(events).toEqual(["began", "joined"]);
+    expect(seen[0]?.url).toBe("http://enzo/conversations/c/live?messages=3");
+    expect(seen[0]?.init.method).toBe("GET");
   });
 });

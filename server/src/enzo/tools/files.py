@@ -225,6 +225,7 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         name="list_files",
         description="List the files and folders in the user's Enzo workspace folder.",
         activity=_list_activity,
+        reads=True,
     )
     async def list_files(params: ListParams) -> Listing:
         return workspace.list(params.path)
@@ -235,6 +236,7 @@ def file_tools(root: Path) -> list[Tool[Any, Any]]:
         untrusted_output=True,
         local_output=True,
         activity=_read_activity,
+        reads=True,
     )
     async def read_file(params: ReadFileParams) -> FileText:
         return workspace.read(params.path, params.max_chars)

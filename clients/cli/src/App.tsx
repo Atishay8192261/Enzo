@@ -38,7 +38,6 @@ import {
   type PrivacyClient,
   type ProjectsClient,
   type QuietClient,
-  queuedText,
   type RunningLine,
   readsOf,
   reasonOf,
@@ -94,6 +93,7 @@ import {
   Header,
   Home,
   SIDEBAR_AUTO_WIDTH,
+  SIDEBAR_WIDTH,
   Sidebar,
   StatusBar,
   UpdateLine,
@@ -102,9 +102,11 @@ import { type Copy, lastCodeBlock } from "./clipboard.ts";
 import {
   type CommandContext,
   checkReply,
+  codeWords,
   connectorLine,
   type ErrorReply,
   echoOf,
+  finishWords,
   helperLine,
   importCard,
   memoryLine,
@@ -141,6 +143,7 @@ import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "
 import { type ImageProtocol, ImagesContext, type KnownImage } from "./terminalImages.ts";
 import { COLOR, markdownStyle } from "./theme.ts";
 import { RESTART_CODE, restartNeeded, type UpdateClient, updateLine } from "./update.ts";
+import { Waiting } from "./Waiting.tsx";
 
 /** Everything the command palette offers (Ctrl+P), each as the command it runs (#35). */
 export const PALETTE: Choice[] = [
@@ -300,23 +303,6 @@ export function TemporarySign() {
   );
 }
 
-/** A message typed while Enzo replies (ADR 0060): its first line, and what can be done with it. */
-export function Waiting({ text }: { text: string }) {
-  const [first = ""] = text.split("\n");
-  const shown = first.length > 60 || text.includes("\n") ? `${first.slice(0, 59)}…` : first;
-  return (
-    <box paddingLeft={1} marginTop={1} flexShrink={0}>
-      <text>
-        <span fg={COLOR.accent}>↳ Waiting to send: </span>
-        <span>{shown}</span>
-      </text>
-      <text fg={COLOR.dim}>
-        goes when Enzo is done · ↑ takes it back to edit · esc stops Enzo and sends it now
-      </text>
-    </box>
-  );
-}
-
 /** Typed alone and sent with Enter while an approval card is open: the answer to the card. */
 export const APPROVAL_WORDS: Record<string, boolean> = { y: true, yes: true, n: false, no: false };
 /** Typed alone with a card open: approve for this session (ADR 0049). */
@@ -414,7 +400,8 @@ export function App({
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
   const { state, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
-  const { queued, sendOrQueue, unqueue } = chat;
+  const { sendOrQueue, takeBack, reorder } = chat;
+  const [picked, setPicked] = useState<string | null>(null);
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
   const markdown = useMemo(() => markdownStyle(renderer.nativeScene), [renderer]);
@@ -443,6 +430,8 @@ export function App({
     rows: ImportRow[];
     picked: ReadonlySet<number>;
   } | null>(null);
+  /** The sign-ins waiting for the browser: Esc cancels the newest. */
+  const signingInNow = useRef<AbortController[]>([]);
   // A server shown and waiting for the user's yes; its key stays in a ref, never in state.
   const adding = useRef<{
     spec: ConnectorSpec;
@@ -532,6 +521,8 @@ export function App({
     bell();
   }, [approval, inTask, bell]);
   const showSidebar = sidebar ?? width >= SIDEBAR_AUTO_WIDTH;
+  /** How wide the chat is, beside the sidebar and inside its margins. */
+  const column = width - 4 - (showSidebar ? SIDEBAR_WIDTH : 0);
 
   const say = useCallback((text: string) => {
     setFlash(text);
@@ -563,7 +554,7 @@ export function App({
           for await (const event of client.events(stop.signal, () => void refresh())) {
             wait = RETRY_MIN_MS;
             reminded(event);
-            loadUnread();
+            if (event.kind !== "chat") loadUnread();
           }
         } catch {
           // the gateway is down or restarting: try again below
@@ -641,7 +632,10 @@ export function App({
     setUpdate(found);
     if (!found.available || found.latest === null) {
       return found.latest === null
-        ? { text: "Couldn't check for a newer Enzo: are you offline?", error: true }
+        ? {
+            text: "Couldn't check for a newer Enzo: you may be offline, or checks are turned off.",
+            error: true,
+          }
         : `Enzo ${found.current} is the newest release.`;
     }
     if (later) {
@@ -724,21 +718,38 @@ export function App({
     return `Copied ${what === "code" ? "the last code block" : "the last reply"} (${lines} line${lines === 1 ? "" : "s"}).`;
   };
 
+  /** Runs a sign-in that Esc can cancel while it waits for the browser. */
+  const cancellable = async <T,>(signIn: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const stop = new AbortController();
+    signingInNow.current.push(stop);
+    try {
+      return await signIn(stop.signal);
+    } finally {
+      signingInNow.current = signingInNow.current.filter((s) => s !== stop);
+    }
+  };
+  /** What a sign-in that did not connect says: a cancel is no error. */
+  const notSignedIn = (result: { text: string; cancelled?: true }): Reply =>
+    result.cancelled ? result.text : { text: result.text, error: true };
+
   /** Sign in with Google; with no OAuth client yet, the hidden prompt asks for the user's own. */
   const googleSignIn = async (access: GoogleAccess, card: CardHandle): Promise<Reply> => {
     card.show("Opening your browser to sign in with Google…");
     const enzos = await usesEnzosGoogle(client);
-    const result = await signInWithGoogle(client, {
-      access,
-      open: openUrl,
-      // The link gets its own line: a terminal must never wrap it into other words.
-      waiting: (url) => card.show(googleWaiting(url, enzos)),
-    });
+    const result = await cancellable((signal) =>
+      signInWithGoogle(client, {
+        signal,
+        access,
+        open: openUrl,
+        // The link gets its own line: a terminal must never wrap it into other words.
+        waiting: (url) => card.show(googleWaiting(url, enzos)),
+      }),
+    );
     if (result.needsClient) {
       setLogin({ provider: "google", card, google: access });
       return result.text;
     }
-    if (!result.ok) return { text: result.text, error: true };
+    if (!result.ok) return notSignedIn(result);
     accountsChanged();
     return result.text;
   };
@@ -768,15 +779,14 @@ export function App({
     signInWithGoogle: (access) => googleSignIn(access, card),
     signInWithTavily: async () => {
       card.show("Opening your browser to sign in with Tavily…");
-      const result = await signInWithTavily(client, {
-        open: openUrl,
-        // The link gets its own line: a terminal must never wrap it into other words.
-        waiting: (url) =>
-          card.show(
-            `Finish signing in with Tavily in your browser. If no page opened, go to:\n${url}`,
-          ),
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInWithTavily(client, {
+          signal,
+          open: openUrl,
+          waiting: (url) => card.show(finishWords("Tavily", url)),
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       accountsChanged();
       return result.text;
     },
@@ -786,33 +796,32 @@ export function App({
     },
     signInWithGitHub: async () => {
       card.show("Starting GitHub sign-in…");
-      const result = await signInWithGitHub(client, {
-        open: openUrl,
-        // Code and link get their own lines so the terminal never wraps the URL; yield so the
-        // terminal draws them before the browser opens.
-        waiting: async ({ user_code, verification_url }) => {
-          card.show(
-            `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
-          );
-          await new Promise((r) => setTimeout(r, 20));
-        },
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInWithGitHub(client, {
+          signal,
+          open: openUrl,
+          // Yield so the terminal draws the code before the browser opens.
+          waiting: async ({ user_code, verification_url }) => {
+            card.show(codeWords(user_code, verification_url));
+            await new Promise((r) => setTimeout(r, 20));
+          },
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       accountsChanged();
       return result.repositoriesUrl ? `${result.text}\n${result.repositoriesUrl}` : result.text;
     },
     signInWithChatGPT: async (newAccount) => {
       card.show("Opening your browser to sign in with ChatGPT…");
-      const result = await signInWithChatGPT(client, {
-        newAccount,
-        open: openUrl,
-        // The link gets its own line: a terminal must never wrap it into other words.
-        waiting: (url) =>
-          card.show(
-            `Finish signing in with ChatGPT in your browser. If no page opened, go to:\n${url}`,
-          ),
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInWithChatGPT(client, {
+          signal,
+          newAccount,
+          open: openUrl,
+          waiting: (url) => card.show(finishWords("ChatGPT", url)),
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       accountsChanged();
       return result.usageUrl ? `${result.text}\nManage usage:\n${result.usageUrl}` : result.text;
     },
@@ -883,11 +892,14 @@ export function App({
     },
     signInAgainConnector: async (name) => {
       card.show(`Opening your browser to sign in to ${name} again…`);
-      const result = await signInToConnector(client, () => client.signInAgainConnector(name), {
-        open: openUrl,
-        waiting: (url) => card.show(signInWords(name, url)),
-      });
-      if (!result.ok) return { text: result.text, error: true };
+      const result = await cancellable((signal) =>
+        signInToConnector(client, () => client.signInAgainConnector(name), {
+          signal,
+          open: openUrl,
+          waiting: (url) => card.show(signInWords(name, url)),
+        }),
+      );
+      if (!result.ok) return notSignedIn(result);
       return connectorLine(await client.recheckConnector(name));
     },
     confirmConnector: async () => {
@@ -901,6 +913,8 @@ export function App({
     dropConnector: () => {
       const pending = adding.current;
       adding.current = null;
+      const login = pending?.spec.login_id; // signed in for this only: that ends too
+      if (login) void client.cancelConnectorSignIn(login).catch(() => {});
       return pending ? `Did not add ${pending.label}. Nothing was saved.` : null;
     },
     readImport: async (source, paste) => {
@@ -1329,11 +1343,14 @@ export function App({
   /** Sign in to a server the user is adding (ADR 0098), then show its tools like a key would. */
   const signInConnector = async (spec: ConnectorSpec, card: CardHandle): Promise<Reply> => {
     card.show(`Opening your browser to sign in to ${spec.name}…`);
-    const result = await signInToConnector(client, () => client.startConnectorSignIn(spec), {
-      open: openUrl,
-      waiting: (url) => card.show(signInWords(spec.name, url, tipFor(spec.url))),
-    });
-    if (!result.ok) return { text: result.text, error: true };
+    const result = await cancellable((signal) =>
+      signInToConnector(client, () => client.startConnectorSignIn(spec), {
+        signal,
+        open: openUrl,
+        waiting: (url) => card.show(signInWords(spec.name, url, tipFor(spec.url))),
+      }),
+    );
+    if (!result.ok) return notSignedIn(result);
     if (!result.preview) return { text: "The server did not list its tools.", error: true };
     const about = previewReply(result.preview);
     adding.current = {
@@ -1406,7 +1423,7 @@ export function App({
     [client, readClipboard, state.temporary, known],
   );
 
-  const submit = (draft: MessageDraft): boolean => {
+  const submit = (draft: MessageDraft, later = false): boolean => {
     const line = draftText(draft).trim();
     if (!line && draft.images.length === 0) return true;
     if (QUIT_WORDS.has(line.toLowerCase())) {
@@ -1442,7 +1459,7 @@ export function App({
       }
     }
     if (state.status !== "streaming") scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
-    sendOrQueue(draft);
+    sendOrQueue(draft, { later });
     return true;
   };
 
@@ -1457,9 +1474,8 @@ export function App({
     signingIn,
     picker,
     setupOpen,
-    queued,
   });
-  latest.current = { approval, state, stop, decide, login, signingIn, picker, setupOpen, queued };
+  latest.current = { approval, state, stop, decide, login, signingIn, picker, setupOpen };
   useKeyboard((key) => {
     const now = latest.current;
     if (key.ctrl && key.name === "d") {
@@ -1502,6 +1518,8 @@ export function App({
       return;
     }
     if (key.name === "escape") {
+      const signingInTo = signingInNow.current.at(-1);
+      if (signingInTo) return signingInTo.abort(); // its card says so
       // Esc also closes a browser or computer task that waits for an answer, when no reply runs.
       const idle = now.state.status !== "streaming";
       const waiting = idle && (now.state.browser !== null || now.state.computer !== null);
@@ -1509,8 +1527,8 @@ export function App({
         now.state.computer !== null ? "Stopped using your computer" : "Closed the browser";
       const what = waiting
         ? closed
-        : now.queued
-          ? "Stopping the reply… your waiting message goes next"
+        : now.state.waiting.length > 0
+          ? "Stopping Enzo and its helpers… what waits goes next"
           : "Stopping the reply…";
       void now.stop().then((stopping) => {
         if (stopping) say(what);
@@ -1854,7 +1872,22 @@ export function App({
       restore={restore}
       onRestored={() => setRestore(null)}
       typed={typed}
-      takeBack={unqueue}
+      working={busy}
+      columns={column}
+      waiting={{
+        items: state.waiting,
+        picked,
+        pick: setPicked,
+        edit: takeBack,
+        remove: (id) => void takeBack(id),
+        move: (id, by) => {
+          const ids = state.waiting.map((w) => w.id);
+          const to = ids.indexOf(id) + by;
+          if (to < 0 || to >= ids.length) return;
+          const rest = ids.filter((i) => i !== id);
+          void reorder([...rest.slice(0, to), id, ...rest.slice(to)]);
+        },
+      }}
     />
   );
 
@@ -1980,7 +2013,9 @@ export function App({
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
                 {state.temporary ? <TemporarySign /> : null}
-                {queued ? <Waiting text={queuedText(queued)} /> : null}
+                {state.waiting.length > 0 ? (
+                  <Waiting items={state.waiting} picked={picked} streaming={busy} width={column} />
+                ) : null}
                 {banner}
                 <box height={1} />
                 {prompt}

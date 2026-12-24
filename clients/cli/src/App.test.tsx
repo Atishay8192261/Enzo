@@ -12,7 +12,6 @@ import {
   enter,
   events,
   fakeClient,
-  gone,
   lines,
   memory,
   paste,
@@ -53,11 +52,11 @@ describe("a chat in the terminal", () => {
     await enter(s, "explain a mutex");
     await until(s, "└");
     const frame = await until(s, "then unlock()");
-    expect(send).toHaveBeenCalledWith(
+    expect(send.mock.calls[0]?.slice(0, 3) as unknown[]).toEqual([
       "c1",
       "explain a mutex",
       expect.objectContaining({ device: "cli" }),
-    );
+    ]);
     expect(frame).toContain("A mutex lets one thread in.");
     expect(frame).not.toContain("**"); // no raw Markdown markers
     expect(frame).not.toContain("`lock()`");
@@ -356,23 +355,18 @@ describe("a chat in the terminal", () => {
     expect(resume).toHaveBeenCalledTimes(1);
   });
 
-  it("marks a refused message not sent and stops the running reply with Esc (#46)", async () => {
-    const stop = mock(async () => true);
+  it("marks a refused message not sent, and says why (#46)", async () => {
     const send = () =>
       (async function* () {
         yield* [];
-        throw new GatewayError("/turns failed: HTTP 409: busy", 409);
+        throw new GatewayError("/turns failed: HTTP 422: No model can see images.", 422);
       })();
-    await using s = await screen(fakeClient({ send, stop }));
+    await using s = await screen(fakeClient({ send }));
     await enter(s, "are you back?");
     const frame = await until(s, "you · not sent");
-    expect(frame).toContain("Not sent: Enzo is still finishing the last reply.");
-    expect(frame).toContain("Esc stops it.");
-    expect(frame).not.toContain("HTTP 409"); // never a raw status or URL
+    expect(frame).toContain("Not sent: No model can see images.");
+    expect(frame).not.toContain("HTTP 422"); // never a raw status or URL
     expect(frame).not.toContain("◆ enzo"); // nothing answered it, so no reply header
-    await press(s, "ESCAPE");
-    await until(s, "Stopping the reply…");
-    expect(stop).toHaveBeenCalledWith("c1");
   });
 
   it("when the stream ends early, the chat stops waiting and keeps what arrived (#46)", async () => {
@@ -382,32 +376,6 @@ describe("a chat in the terminal", () => {
     const frame = await until(s, "Lost the connection to Enzo mid-reply.");
     expect(frame).toContain("Once upon a time");
     expect(frame).toContain("Message Enzo"); // ready to type again
-  });
-
-  it("a message sent while a reply streams waits above the input, then goes (ADR 0060)", async () => {
-    let finish = () => {};
-    const send = sender(() =>
-      (async function* () {
-        yield { type: "text" as const, text: "Working on it" };
-        await new Promise<void>((r) => {
-          finish = r;
-        });
-        yield done({ text: "Working on it", usage: USED });
-      })(),
-    );
-    await using s = await screen(fakeClient({ send }));
-    await enter(s, "first");
-    await until(s, "Working on it");
-    await enter(s, "second"); // the input stays focused while Enzo writes
-    await enter(s, "and third");
-    const frame = await until(s, "Waiting to send: second…");
-    expect(frame).toContain("esc stops Enzo and sends it now");
-    expect(send).toHaveBeenCalledTimes(1); // not while the reply runs
-    finish();
-    await gone(s, "Waiting to send");
-    await until(s, /you[\s\S]*you/);
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]?.[1]).toBe("second\n\nand third"); // one message, in order
   });
 });
 

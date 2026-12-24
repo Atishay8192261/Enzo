@@ -311,6 +311,7 @@ class SemanticIndex:
                         FROM messages AS m
                         JOIN conversations AS v ON v.id = m.conversation_id
                         WHERE v.kind <> 'external' AND NOT v.temporary  -- ADR 0065
+                          AND v.reply_so_far IS NULL  -- a turn still running (ADR 0116)
                         GROUP BY m.conversation_id
                         HAVING max(m.seq) > coalesce(
                             (SELECT max(c.seq_to) FROM chunks AS c

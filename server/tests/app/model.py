@@ -1,18 +1,23 @@
 """A stand-in for a provider's Responses API, so the whole app runs with no account and no cost.
 
 It answers by simple rules on the last thing the user said. ``tool <name> <json>`` calls that
-tool, loading its toolbox first as a real model has to. It proves the app around a model, never
-what a real model would say.
+tool, loading its toolbox first as a real model has to; ``slowly tool …`` waits for
+``GO_ON``. It proves the app around a model, never what a real model would say.
 """
 
+import contextlib
 import json
 import re
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+
+#: Set by the test once all it sends while Enzo works is there.
+GO_ON = threading.Event()
 
 TABLE = """Two kettles fit.
 
@@ -47,7 +52,7 @@ def answer(body: dict[str, Any]) -> dict[str, Any]:
     """The one output item to reply with: words, or a tool call."""
     said, since = _said(body["input"])
     tools = body.get("tools") or []
-    asked = re.fullmatch(r"tool (\w+) (\{.*\})", said, re.DOTALL)
+    asked = re.fullmatch(r"(?:slowly )?tool (\w+) (\{.*\})", said, re.DOTALL)
     calls = [i["name"] for i in since if i.get("type") == "function_call"]
     if asked and asked[1] not in calls:
         name, arguments = asked[1], asked[2]
@@ -62,6 +67,8 @@ def answer(body: dict[str, Any]) -> dict[str, Any]:
             "status": "completed",
         }
     text = "Done with that." if asked else TABLE if "table" in said else f"You said: {said}"
+    if "long story" in said:
+        text = " ".join(f"Sentence {n} of a long story." for n in range(1, 60))
     return {
         "type": "message",
         "id": f"msg_{uuid.uuid4().hex}",
@@ -98,14 +105,16 @@ def events(item: dict[str, Any], model: str) -> Iterator[dict[str, Any]]:
     }
     yield {"type": "response.output_item.added", "output_index": 0, "item": item}
     if item["type"] == "message":
-        yield {
-            "type": "response.output_text.delta",
-            "item_id": item["id"],
-            "output_index": 0,
-            "content_index": 0,
-            "delta": item["content"][0]["text"],
-            "logprobs": [],
-        }
+        for words in item["content"][0]["text"].splitlines(keepends=True):
+            for sentence in re.findall(r".*?\. |.+", words, re.DOTALL) or [words]:
+                yield {
+                    "type": "response.output_text.delta",
+                    "item_id": item["id"],
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": sentence,
+                    "logprobs": [],
+                }
     yield {"type": "response.output_item.done", "output_index": 0, "item": item}
     yield {"type": "response.completed", "response": whole}
 
@@ -126,11 +135,18 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/input_tokens"):
             self._send(200, b'{"object":"response.input_tokens","input_tokens":1000}')
             return
-        stream = "".join(
-            f"event: {e['type']}\ndata: {json.dumps({**e, 'sequence_number': n})}\n\n"
-            for n, e in enumerate(events(answer(body), body["model"]))
-        )
-        self._send(200, stream.encode(), "text/event-stream")
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        if _said(body["input"])[0].startswith("slowly "):
+            GO_ON.wait(60)  # so that something can be sent meanwhile, however slow the computer
+        # A long story takes seconds, sentence by sentence, so it can be stopped on the way.
+        with contextlib.suppress(OSError):  # the reader stopped listening
+            for n, e in enumerate(events(answer(body), body["model"])):
+                data = json.dumps({**e, "sequence_number": n})
+                self.wfile.write(f"event: {e['type']}\ndata: {data}\n\n".encode())
+                if n > 20:
+                    time.sleep(0.1)
 
     def _send(self, code: int, body: bytes, kind: str = "application/json") -> None:
         self.send_response(code)

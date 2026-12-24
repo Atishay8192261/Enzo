@@ -14,6 +14,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -103,6 +104,10 @@ class Conversation(Base):
     #: When a turn last started here (or the chat was made): a temporary chat is never deleted
     #: while a reply is on its way, and a fresh fork of an old one is fresh (ADR 0065).
     active_at: Mapped[datetime] = _created_at()
+    #: Set while a turn runs here: the words of the reply that reached the user but are not in a
+    #: saved message yet ("" before the first). NULL: no turn runs. Found set at a start, Enzo
+    #: closed in the middle of that turn (ADR 0116).
+    reply_so_far: Mapped[str | None] = mapped_column(Text)
 
 
 class MessageRow(Base):
@@ -243,6 +248,71 @@ class ApprovalRow(Base):
     #: by the session rule made on approval ``granted_by``. NULL before ADR 0049.
     scope: Mapped[str | None] = mapped_column(Text)
     granted_by: Mapped[str | None] = mapped_column(Text)
+
+
+class StartedCallRow(Base):
+    """A tool call that was about to run, written before it does and removed with its result's
+    save (ADR 0116). Found without a result, nobody knows whether the action went through: it
+    never runs again on the same yes, and the user is told so."""
+
+    __tablename__ = "started_calls"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    call_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    #: The approval it ran on (its card, or the session rule's record); NULL: it needed none.
+    approval_id: Mapped[str | None] = mapped_column(Text)
+    #: The step in plain words, as its card or the chat said it.
+    words: Mapped[str] = mapped_column(Text)
+    #: It only looks something up: after a crash it may simply be done again.
+    reads: Mapped[bool] = mapped_column(server_default=text("false"))
+    started_at: Mapped[datetime] = _created_at()
+
+
+class TurnRow(Base):
+    """One job: a message, or anything else that makes Enzo answer in a chat, saved before
+    anything is done with it (ADR 0117). It waits its turn here, and what a crash cut is found
+    here at the next start. ``id`` is also the turn id its log lines and ledger rows carry."""
+
+    __tablename__ = "turns"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('waiting', 'running', 'done', 'failed', 'stopped')", name="state"
+        ),
+        Index(
+            "ix_turns_open",
+            "conversation_id",
+            "seq",
+            postgresql_where=text("state IN ('waiting', 'running')"),
+        ),
+    )
+
+    #: Made by the app that sends the message, so sending it again never runs it twice.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    #: The order they came in.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity())
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    #: Who wrote its message (``Origin``), or "resume": the chat's last turn goes on.
+    origin: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, server_default="waiting")
+    #: The message and what came with it, only until the chat holds it.
+    body: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: "Send later": it waits until the turn that runs is over, and never joins it.
+    later: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Says whether the same id came with the same message.
+    digest: Mapped[str] = mapped_column(Text)
+    #: The turn that answered it: messages that waited together go as one.
+    joined_to: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("turns.id", ondelete="CASCADE"), index=True
+    )
+    #: How often Enzo died while it ran. A normal stop does not count.
+    crashes: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = _created_at()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CompactionRow(Base):
