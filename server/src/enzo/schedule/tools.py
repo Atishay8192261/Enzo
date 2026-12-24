@@ -307,6 +307,7 @@ def schedule_tools(
             "their numbers."
         ),
         activity=lambda _p: "Looking at what is scheduled",
+        reads=True,
     )
     async def list_scheduled(_p: ListParams) -> ScheduledList:
         return ScheduledList(scheduled=[scheduled_out(j) for j in await schedule.listed()])

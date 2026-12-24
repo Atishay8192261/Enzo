@@ -397,6 +397,7 @@ def watch_tools(
         ),
         untrusted_output=True,
         activity=lambda _p: "Looking at your watches",
+        reads=True,
     )
     async def list_watches(_p: ListParams) -> WatchList:
         return WatchList(watches=[watch_out(h) for h in await hooks.listed()])

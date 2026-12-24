@@ -8,7 +8,8 @@ moments of waking, marked late. Setting a reminder wakes it at once.
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -61,6 +62,8 @@ class Runner:
         #: A task run is going: not idle, even with nothing left to schedule.
         self._busy: Callable[[], bool] = lambda: False
         self._workers: list[Worker] = []
+        #: What to say of actions that were running when Enzo closed, by chat (ADR 0116).
+        self.unsure: Mapping[uuid.UUID, str] = {}
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -113,7 +116,7 @@ class Runner:
 
     async def _loop(self) -> None:
         try:
-            for ended in await self.schedule.recover(self._clock()):
+            for ended in await self.schedule.recover(self._clock(), self.unsure):
                 log.warning(
                     "task.interrupted", extra={"task": ended.job.id, "run_id": ended.run_id}
                 )

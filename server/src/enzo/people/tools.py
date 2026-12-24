@@ -432,6 +432,7 @@ def people_tools(
             "the query out to list everyone."
         ),
         activity=finding,
+        reads=True,
     )
     async def find_people(p: FindParams) -> PeopleFound:
         found = await people.find(p.query)
@@ -564,6 +565,7 @@ def people_tools(
             "first, with their numbers; and, if asked, the settled ones."
         ),
         activity=lambda _p: "Looking at what you're tracking",
+        reads=True,
     )
     async def list_tracked_items(p: ListTrackedParams) -> TrackedList:
         found = await tracked.open()

@@ -9,7 +9,7 @@ export type AgentEvent =
       id: string;
       tool: string;
       label: string;
-      /** "ok", or why not: "declined", "not_run", "stopped", "failed", "timeout", ... */
+      /** "ok", or why not: "declined", "not_run", "stopped", "unknown", "failed", "timeout", ... */
       status: string;
       latency_ms: number;
     }
