@@ -32,7 +32,7 @@ ITEM = "enzo-gemini-test"
 #: Set for every test of a run that goes through the meter.
 METERED = "REAL_TESTS_METERED"
 #: What the person types once, in a terminal: it asks for the key and shows nothing.
-ADD_KEY = f"security add-generic-password -U -a \"$USER\" -s {ITEM} -w"
+ADD_KEY = f'security add-generic-password -U -a "$USER" -s {ITEM} -w'
 OVER = "The money set for this run is used up."
 
 
