@@ -666,6 +666,35 @@ button.link {
 .account .get-a-key {
   margin: 6px 0 0;
 }
+/* How a sign-in goes, under the button that started it, on any screen (ADR 0130). */
+.sign-in-notice {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sign-in-notice[role="alert"] {
+  color: var(--bad);
+}
+.sign-in-notice a {
+  color: inherit;
+}
+.sign-in-notice input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--glass-strong);
+}
 /* Sections under the accounts: images and videos (the daily limit), code projects. */
 .settings {
   margin-top: 22px;
@@ -807,13 +836,14 @@ button.link {
 /* One-click services (#230 D13): the name at the left, a small solid Connect pill at the right. */
 .popular-connector {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 .popular-connector > .pill-step.needs {
   height: 32px;
-  min-width: 88px; /* Set up and Connect line up as one column */
+  min-width: 88px; /* every Connect lines up as one column */
   justify-content: center;
   text-align: center;
   flex: none;

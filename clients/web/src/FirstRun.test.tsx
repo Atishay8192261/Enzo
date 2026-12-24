@@ -3,8 +3,12 @@ import { GatewayError } from "@enzo/sdk";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIRST_ASKS, FirstRun, type FirstRunClient, SignedOut } from "./FirstRun.tsx";
+import { accountRow, fakeTab, signInFake } from "./signIn.testing.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const setupDone = { done: true, finished_at: "2026-12-18T00:00:00Z", mac: false };
 
@@ -24,6 +28,7 @@ function fake(over: Partial<FirstRunClient> = {}): FirstRunClient {
       source: "you said",
       quiet: false,
     })),
+    ...signInFake(),
     startChatGPTSignIn: vi.fn(async () => ({ login_id: "l1", url: "https://auth.example/x" })),
     chatGPTSignIn: vi.fn(async () => ({ status: "connected" as const, first_time: false })),
     ...over,
@@ -32,6 +37,8 @@ function fake(over: Partial<FirstRunClient> = {}): FirstRunClient {
 
 function run(client = fake(), modelReady = true) {
   const onSettings = vi.fn();
+  const onGoogleSetup = vi.fn();
+  const onAccounts = vi.fn();
   const onAsk = vi.fn();
   const onDone = vi.fn();
   render(
@@ -39,11 +46,13 @@ function run(client = fake(), modelReady = true) {
       client={client}
       modelReady={modelReady}
       onSettings={onSettings}
+      onGoogleSetup={onGoogleSetup}
+      onAccounts={onAccounts}
       onAsk={onAsk}
       onDone={onDone}
     />,
   );
-  return { client, onSettings, onAsk, onDone };
+  return { client, onSettings, onGoogleSetup, onAccounts, onAsk, onDone };
 }
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -128,15 +137,57 @@ describe("FirstRun", () => {
     open.mockRestore();
   });
 
-  it("opens the place to connect each service", () => {
-    const { onSettings } = run();
+  const toYours = () => {
     press("Wake Enzo up");
     press("Skip");
     press("Next");
+  };
+
+  it.each([
+    ["Google", "google", "Signed in to Google as ada@example.com."],
+    ["GitHub", "github", "Signed in to GitHub as ada."],
+  ])("connects %s with one press, right there (ADR 0130)", async (name, service, words) => {
+    const { tab, open } = fakeTab();
+    const signIn = signInFake();
+    const { onSettings, onAccounts } = run(fake(signIn));
+    toYours();
+    press(new RegExp(name));
+    await screen.findByText(new RegExp(`Finish signing in with ${name} in the new tab`));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(tab.location.href).toBe(`http://127.0.0.1:8787/auth/${service}/1`);
+    signIn.finish();
+    await screen.findByText(words, undefined, { timeout: 4000 });
+    // Still on the same step, which now says so, with nothing more to press for it.
+    expect(screen.getByRole("heading", { name: "Make Enzo yours" })).toBeDefined();
+    await screen.findByText("Connected");
+    expect(screen.queryByRole("button", { name: new RegExp(name) })).toBeNull();
+    expect(onSettings).not.toHaveBeenCalled();
+    expect(onAccounts).toHaveBeenCalled();
+  });
+
+  it("opens the steps for a Google sign-in app only where Enzo has none", async () => {
+    const { open } = fakeTab();
+    const startGoogleSignIn = vi.fn(async () => ({
+      login_id: null,
+      url: null,
+      needs_client: true,
+      message: "Google needs your own OAuth client first.",
+    }));
+    const rows = [accountRow("google", { sign_in_app: null }), accountRow("github")];
+    const { onGoogleSetup } = run(fake({ ...signInFake(rows), startGoogleSignIn }));
+    toYours();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Google/ })).toBeDefined());
+    await act(async () => {});
     press(/Google/);
-    press(/GitHub/);
+    await waitFor(() => expect(onGoogleSetup).toHaveBeenCalledTimes(1));
+    expect(open).not.toHaveBeenCalled(); // no empty tab
+  });
+
+  it("opens Settings for phone pings, which need a choice there", () => {
+    const { onSettings } = run();
+    toYours();
     press(/Phone pings/);
-    expect(onSettings.mock.calls).toEqual([["Accounts"], ["Accounts"], ["Phone"]]);
+    expect(onSettings.mock.calls).toEqual([["Phone"]]);
   });
 
   it("has no asks to try without a model, and Go to Home finishes setup", () => {
@@ -146,6 +197,7 @@ describe("FirstRun", () => {
     press("Later");
     press("Next");
     expect(screen.getByText("Connect a model account and I can start helping.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeDefined(); // right here
     expect(screen.queryByRole("button", { name: FIRST_ASKS[0] })).toBeNull();
     press("Go to Home");
     expect(client.finishSetup).toHaveBeenCalled();

@@ -1463,7 +1463,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(await within(panel).findByRole("region", { name: "Logins" })).toBeTruthy();
   });
 
-  it("always opens on the first page, and Connect a model account lands on Accounts", async () => {
+  it("always opens on the first page, and another model account is connected in Accounts", async () => {
     const offline = [
       {
         name: "sonnet",
@@ -1482,7 +1482,9 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(within(again).queryByRole("region", { name: "Spending" })).toBeNull();
     expect(within(again).getByRole("button", { name: "Spending" })).toBeTruthy();
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Connect a model account" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use another account or an API key" }),
+    );
     const connect = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(connect).getByRole("region", { name: "Accounts" })).toBeTruthy();
   });

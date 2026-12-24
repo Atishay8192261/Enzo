@@ -4,39 +4,18 @@ import {
   GITHUB_APPLICATIONS_URL,
   GITHUB_MANUAL,
   GOOGLE_PERMISSIONS_URL,
-  GOOGLE_UNREVIEWED,
   keyHelp,
   methodName,
-  reasonOf,
-  signInWithChatGPT,
-  signInWithGitHub,
-  signInWithGoogle,
   signInWithTavily,
   TAVILY_ACCOUNT_URL,
   TAVILY_MANUAL,
 } from "@enzo/chat";
 import type { Disconnected, ProviderConnection } from "@enzo/sdk";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
-import { blankTab, CopyButton, SignInLink, sendTo } from "./SignInTab.tsx";
-
-interface Notice {
-  text: string;
-  error?: boolean;
-  /** Device-flow code to enter on the provider's verification page. */
-  code?: string;
-  /** A link the notice points to, e.g. the sign-in page when no tab opened. */
-  link?: { href: string; label: string };
-  /** A local sign-in address to paste into a separate browser, not a navigation link. */
-  googleSignInUrl?: string;
-  /** While waiting for a sign-in: the user changed their mind. */
-  cancel?: () => void;
-  /** The word on that button, when "Cancel" would be wrong: the account is connected already. */
-  cancelLabel?: string;
-  /** GitHub's page can't come back to this Enzo: sign in by typing a code there instead. */
-  useCode?: () => void;
-}
+import { type Notice, SignInNotice, useSignIn } from "./SignIn.tsx";
+import { blankTab, sendTo } from "./SignInTab.tsx";
 
 /** How each company writes its own name. */
 const NAMES: Record<string, string> = {
@@ -53,132 +32,36 @@ const NAMES: Record<string, string> = {
 /** A provider as people know it: "xAI", not "xai". */
 const named = (provider: string) => NAMES[provider] ?? provider;
 
-/** This browser runs on the computer running Enzo: a sign-in page can send it back there. */
-const onThisComputer = () => ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
-
 /** How a connected account signs in, for the "Connected" pill's tooltip: "Google sign-in, ada@…". */
 const connectedHow = (c: ProviderConnection) =>
   [methodName(c.method), c.label].filter(Boolean).join(", ");
-
-/** The gateway's message puts a link on its last line: show it as a link. */
-function withLink(text: string, label: string): Notice {
-  const [words, ...rest] = text.split("\n");
-  const href = rest.at(-1);
-  return href?.startsWith("https://")
-    ? { text: words ?? text, link: { href, label } }
-    : { text, error: true };
-}
-
-const failure = (e: unknown): Notice => ({
-  text: reasonOf(e),
-  error: true,
-});
 
 /** Connect your own provider accounts. Keys go straight to the gateway's vault, never back. */
 export function Accounts({
   client,
   onChange,
+  googleSetup = false,
 }: {
   client: AccountsClient;
   /** Called after an account action succeeds, so the app can reload which models are usable. */
   onChange?: () => void;
+  /** Opened because Google has no sign-in app here yet: its steps show at once. */
+  googleSetup?: boolean;
 }) {
-  const [rows, setRows] = useState<ProviderConnection[] | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  /** The account the notice is about: it shows in that account's card, where the user clicked. */
-  const [noticeFor, setNoticeFor] = useState<string | null>(null);
   /** The account whose Disconnect or Sign out was pressed: it asks first. */
   const [leaving, setLeaving] = useState<string | null>(null);
-  /** Why the list of accounts could not be read: said, never an endless "Loading". */
-  const [unread, setUnread] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
   /** Google asked for the user's own OAuth client: show the setup steps and where to paste it. */
-  const [needsGoogleClient, setNeedsGoogleClient] = useState(false);
-
-  const refresh = useCallback(async () => {
-    try {
-      setRows(await client.connections());
-      setUnread(null);
-    } catch (e: unknown) {
-      setUnread(reasonOf(e));
-    }
-  }, [client]);
+  const [needsGoogleClient, setNeedsGoogleClient] = useState(googleSetup);
+  const accounts = useSignIn(client, {
+    onChange,
+    onSignedIn: (to) => to === "google" && setNeedsGoogleClient(false),
+    onGoogleSetup: () => setNeedsGoogleClient(true),
+  });
+  const { rows, unread, notice, setNotice, noticeFor, busy, refresh, run, signIn } = accounts;
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  const continueWithChatGPT = (newAccount = false) => {
-    const tab = blankTab();
-    const stop = new AbortController();
-    void run("openai", async () => {
-      const result = await signInWithChatGPT(client, {
-        newAccount,
-        signal: stop.signal,
-        open: (url) => sendTo(tab, url),
-        waiting: (url) =>
-          setNotice({
-            text: "Finish signing in with ChatGPT in the new tab.",
-            link: { href: url, label: "Open the sign-in page" },
-            cancel: () => stop.abort(),
-          }),
-      });
-      if (result.cancelled) tab?.close();
-      return result.ok
-        ? {
-            text: result.text,
-            link: { href: result.usageUrl ?? CHATGPT_USAGE_URL, label: "Manage usage" },
-          }
-        : { text: result.text, error: !result.cancelled };
-    });
-  };
-
-  /** Google's own sign-in page in a new tab. With no sign-in app yet, the setup steps show instead. */
-  const continueWithGoogle = (row: ProviderConnection, clientFile?: string) => {
-    const ready = clientFile !== undefined || row.sign_in_app != null;
-    const tab = ready ? blankTab() : null;
-    const stop = new AbortController();
-    let sent = false;
-    setNotice(null);
-    void run("google", async () => {
-      try {
-        if (clientFile) await client.setGoogleClient(clientFile);
-      } catch (e: unknown) {
-        tab?.close();
-        throw e;
-      }
-      const result = await signInWithGoogle(client, {
-        signal: stop.signal,
-        open: (url) => {
-          sendTo(tab, url);
-          sent = true;
-        },
-        waiting: (url) =>
-          setNotice({
-            text: [
-              "Finish signing in with Google in the new tab.",
-              ...(row.sign_in_app === "enzo" && !clientFile ? [GOOGLE_UNREVIEWED] : []),
-              "No tab, or it opened inside another app? Paste this link into a regular browser on the computer running Enzo:",
-            ].join(" "),
-            googleSignInUrl: url,
-            cancel: () => stop.abort(),
-          }),
-      });
-      if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
-      if (result.cancelled) return { text: result.text };
-      if (result.needsClient) {
-        setNeedsGoogleClient(true);
-        return withLink(result.text, "Full setup guide");
-      }
-      setNeedsGoogleClient(false);
-      return result.ok
-        ? { text: result.text }
-        : {
-            text: `${result.text} To retry in Accounts, choose Continue with Google.`,
-            error: true,
-          };
-    });
-  };
 
   /** Tavily's own sign-in page in a new tab. */
   const continueWithTavily = () => {
@@ -205,75 +88,6 @@ export function Accounts({
     });
   };
 
-  /**
-   * GitHub's own page in a new tab, which comes back to Enzo (ADR 0127). Where it can't, a code and
-   * a link: the user chooses which browser opens it.
-   */
-  const continueWithGitHub = (row: ProviderConnection) => {
-    const oneClick = row.one_click === true && onThisComputer();
-    const tab = oneClick ? blankTab() : null;
-    setNotice({ text: "Starting GitHub sign-in…" });
-    void run("github", () => signInToGitHub(tab, !oneClick));
-  };
-
-  const signInToGitHub = async (tab: Window | null, code: boolean): Promise<Notice> => {
-    const stop = new AbortController();
-    let sent = false;
-    let useCode = false;
-    let page = false;
-    const result = await signInWithGitHub(client, {
-      signal: stop.signal,
-      code,
-      ...(code
-        ? {}
-        : {
-            open: (url: string) => {
-              if (!page) return; // a code after all: the user opens GitHub, once it is copied
-              sendTo(tab, url);
-              sent = true;
-            },
-          }),
-      waiting: ({ url, user_code, verification_url }) => {
-        page = Boolean(url);
-        setNotice(
-          url
-            ? {
-                text: "Finish signing in with GitHub in the new tab.",
-                link: { href: url, label: "Open the sign-in page" },
-                cancel: () => stop.abort(),
-                useCode: () => {
-                  useCode = true;
-                  stop.abort();
-                },
-              }
-            : {
-                text: "Copy this code, open GitHub, and paste it there:",
-                code: user_code,
-                link: { href: verification_url, label: "Open GitHub" },
-                cancel: () => stop.abort(),
-              },
-        );
-      },
-      choosing: (text, url) =>
-        setNotice({
-          text,
-          link: { href: url, label: "Choose repositories" },
-          cancel: () => stop.abort(),
-          cancelLabel: "Not now",
-        }),
-    });
-    // Once it is on GitHub's page the browser won't let Enzo close it; approving there does nothing.
-    if (!sent) tab?.close();
-    if (useCode && result.cancelled) return signInToGitHub(null, true);
-    return {
-      text: result.text,
-      error: !result.ok && !result.cancelled,
-      ...(result.repositoriesUrl
-        ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
-        : {}),
-    };
-  };
-
   /** Back to Enzo's Google sign-in: the user's own client is forgotten, and a sign-in made with it. */
   const forgetGoogleSetup = () =>
     void run("google", async () => {
@@ -282,59 +96,6 @@ export function Accounts({
       return { text: "Your Google setup was removed from this computer." };
     });
 
-  const run = async (provider: string, action: () => Promise<Notice>) => {
-    setBusy(provider);
-    setNoticeFor(provider);
-    try {
-      setNotice(await action());
-      onChange?.();
-    } catch (e: unknown) {
-      setNotice(failure(e));
-    } finally {
-      setBusy(null);
-      await refresh();
-    }
-  };
-
-  const noticeLine = notice && (
-    <p role={notice.error ? "alert" : "status"}>
-      {notice.text}
-      {notice.code && (
-        <>
-          {" "}
-          <code className="device-code">{notice.code}</code>{" "}
-          <CopyButton text={notice.code} label="Copy code" />
-        </>
-      )}
-      {notice.link && (
-        <>
-          {" "}
-          <a href={notice.link.href} target="_blank" rel="noopener noreferrer">
-            {notice.link.label}
-          </a>
-        </>
-      )}
-      {notice.googleSignInUrl && (
-        <SignInLink url={notice.googleSignInUrl} label="Google sign-in link" />
-      )}
-      {notice.cancel && (
-        <>
-          {" "}
-          <button type="button" onClick={notice.cancel}>
-            {notice.cancelLabel ?? "Cancel"}
-          </button>
-        </>
-      )}
-      {notice.useCode && (
-        <>
-          {" "}
-          <button type="button" className="link" onClick={notice.useCode}>
-            Use a code instead
-          </button>
-        </>
-      )}
-    </p>
-  );
   const inCard = rows?.some((r) => r.provider === noticeFor) ?? false;
 
   return (
@@ -343,7 +104,7 @@ export function Accounts({
       <p className="muted">
         Sign in with ChatGPT, or paste an API key. Keys stay in your computer's vault.
       </p>
-      {!inCard && noticeLine}
+      {!inCard && <SignInNotice notice={notice} />}
       {unread && <p role="alert">Couldn't load your accounts: {unread}</p>}
       {rows === null ? (
         !unread && <p role="status">Loading accounts…</p>
@@ -364,7 +125,7 @@ export function Accounts({
                   type="button"
                   className="github"
                   disabled={busy !== null}
-                  onClick={() => continueWithGitHub(c)}
+                  onClick={signIn.github}
                 >
                   Continue with GitHub
                 </button>
@@ -420,7 +181,7 @@ export function Accounts({
                   type="button"
                   className="google"
                   disabled={busy !== null}
-                  onClick={() => continueWithGoogle(c)}
+                  onClick={signIn.google}
                 >
                   Continue with Google
                 </button>
@@ -431,7 +192,7 @@ export function Accounts({
                       type="button"
                       className="chatgpt"
                       disabled={busy !== null}
-                      onClick={() => continueWithChatGPT()}
+                      onClick={signIn.chatgpt}
                     >
                       Continue with ChatGPT
                     </button>
@@ -495,10 +256,10 @@ export function Accounts({
               {c.methods.includes("google") && needsGoogleClient && (
                 <GoogleSetup
                   disabled={busy !== null}
-                  onSubmit={async (found) => continueWithGoogle(c, found)}
+                  onSubmit={async (found) => accounts.signInWithOwnGoogle(found)}
                 />
               )}
-              {inCard && noticeFor === c.provider && noticeLine}
+              {inCard && noticeFor === c.provider && <SignInNotice notice={notice} />}
             </li>
           ))}
         </ul>

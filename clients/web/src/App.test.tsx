@@ -50,6 +50,7 @@ import type { HomeBoardClient } from "./HomeBoard.tsx";
 import type { PreviewClient } from "./PanelPreview.tsx";
 import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
+import { fakeTab, signInFake } from "./signIn.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
 
@@ -1426,7 +1427,7 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
-  it("tells web users to open Settings, not to type /login (#25)", async () => {
+  it("gives web users a button to connect a model, not /login to type (#25)", async () => {
     const client = fakeClient({
       send: () =>
         events({
@@ -1449,7 +1450,8 @@ describe("App", () => {
     expect(screen.queryByText(/\/login/)).toBeNull();
     expect(screen.getByText("no charge")).toBeDefined();
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account or an API key" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
@@ -1540,7 +1542,8 @@ describe("App", () => {
     expect(await screen.findByText("Hi, I'm Enzo.")).toBeDefined();
     expect(screen.getByText(/First I need a model account/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "What's in the news today?" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Connect a model account" }));
+    expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account or an API key" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
   });
 
@@ -1562,6 +1565,26 @@ describe("App", () => {
     expect(finishSetup).toHaveBeenCalled();
     expect(await screen.findByRole("button", { name: "What's in the news today?" })).toBeDefined();
     expect(screen.queryByText("Hi, I'm Enzo.")).toBeNull();
+  });
+
+  it("signs in to Google from the welcome, then stops asking (ADR 0130)", async () => {
+    const { tab, open } = fakeTab();
+    const signIn = signInFake();
+    let step: "google" | null = "google";
+    const home = vi.fn(async () => ({
+      ...walk.EMPTY_HOME,
+      setup: step && { step, text: "Connect Google.", connect: [] },
+    }));
+    render(<App client={fakeClient({ home, ...signIn })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in to Google" }));
+    await screen.findByText(/Finish signing in with Google in the new tab/);
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    step = null;
+    signIn.finish();
+    // The welcome is over, without a reload.
+    await screen.findByRole("button", { name: "What's in the news today?" }, { timeout: 4000 });
+    open.mockRestore();
   });
 
   it("turns Send into Stop while Enzo writes, and keeps what arrived (#46)", async () => {

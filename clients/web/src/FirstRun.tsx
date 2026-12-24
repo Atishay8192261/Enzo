@@ -1,13 +1,13 @@
-import { type AccountsClient, reasonOf, signInWithChatGPT } from "@enzo/chat";
+import { reasonOf } from "@enzo/chat";
 import type { GatewayClient } from "@enzo/sdk";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import type { SettingsSection } from "./Settings.tsx";
+import { type SignInClient, SignInNotice, type SignInTo, useSignIn } from "./SignIn.tsx";
 
 export type FirstRunClient = Pick<GatewayClient, "finishSetup"> &
   Partial<Pick<GatewayClient, "callMe">> &
-  Pick<AccountsClient, "startChatGPTSignIn" | "chatGPTSignIn"> &
-  Partial<Pick<AccountsClient, "cancelChatGPTSignIn">>;
+  SignInClient;
 
 /** The steps, in order. The sky goes from night to day as they go by. */
 const STEPS = ["hello", "name", "brain", "yours", "try"] as const;
@@ -20,24 +20,11 @@ export const FIRST_ASKS = [
   "What can you do for me?",
 ] as const;
 
-/** The services offered in "Make Enzo yours", each opening where it is set up. */
-const YOURS: readonly {
-  name: string;
-  label: string;
-  what: string;
-  section: SettingsSection;
-}[] = [
-  { name: "google", label: "Google", what: "Mail, calendar and Drive", section: "Accounts" },
-  { name: "github", label: "GitHub", what: "Issues and pull requests", section: "Accounts" },
-  { name: "phone", label: "Phone pings", what: "When Enzo needs your yes", section: "Phone" },
+/** The accounts offered in "Make Enzo yours", each signed in to right there. */
+const YOURS: readonly { to: SignInTo; label: string; what: string }[] = [
+  { to: "google", label: "Google", what: "Mail, calendar and Drive" },
+  { to: "github", label: "GitHub", what: "Issues and pull requests" },
 ];
-
-/** A tab opened inside the click (so it is not blocked), cut off from this page. */
-function blankTab(): Window | null {
-  const tab = window.open("about:blank", "_blank");
-  if (tab) tab.opener = null;
-  return tab;
-}
 
 /** Enzo's mark: a ring with the horizon, and a sun that rises behind it as the page opens. */
 export function RisingMark({ size = 88 }: { size?: number }) {
@@ -109,6 +96,8 @@ export function FirstRun({
   client,
   modelReady,
   onSettings,
+  onGoogleSetup,
+  onAccounts,
   onAsk,
   onDone,
 }: {
@@ -117,6 +106,10 @@ export function FirstRun({
   modelReady: boolean;
   /** Opens Settings on a section, over the first run (which waits behind it). */
   onSettings: (section: SettingsSection) => void;
+  /** This Enzo has no Google sign-in app: opens the steps to make one, the same way. */
+  onGoogleSetup: () => void;
+  /** An account was connected here: the app reads what it can use now. */
+  onAccounts?: () => void;
   /** Setup finished with a first ask: the chat opens and sends it. */
   onAsk: (text: string) => void;
   /** Setup finished (or skipped): Home opens. */
@@ -128,20 +121,7 @@ export function FirstRun({
   const [saved, setSaved] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
-  const [signIn, setSignIn] = useState<{ text: string; link?: string; error?: boolean } | null>(
-    null,
-  );
-  const [signingIn, setSigningIn] = useState(false);
-  const stop = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // Leaving these steps does not end a sign-in: it finishes in Enzo, only not here.
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
   // Each step's heading takes focus, so a screen reader hears where the user is.
   useEffect(() => {
     if (at > 0) heading.current?.focus();
@@ -200,30 +180,33 @@ export function FirstRun({
     }
   };
 
-  const continueWithChatGPT = () => {
-    const tab = blankTab();
-    const abort = new AbortController();
-    stop.current = abort;
-    setSigningIn(true);
-    setSignIn({ text: "Opening ChatGPT…" });
-    void signInWithChatGPT(client, {
-      signal: abort.signal,
-      open: (url) => {
-        if (tab) tab.location.href = url;
-        else throw new Error("no tab");
-      },
-      waiting: (url) =>
-        setSignIn({ text: "Finish signing in with ChatGPT in the new tab.", link: url }),
-    }).then((result) => {
-      if (result.cancelled) tab?.close();
-      if (!here.current) return;
-      setSigningIn(false);
-      setSignIn(
-        result.ok ? { text: "Connected." } : { text: result.text, error: !result.cancelled },
-      );
-      if (result.ok) next();
-    });
-  };
+  // Leaving a step does not end a sign-in: it finishes in Enzo all the same.
+  const { signIn, busy, rows, refresh, notice, noticeFor } = useSignIn(client, {
+    onChange: onAccounts,
+    onSignedIn: (to) => {
+      if (to === "chatgpt" && now.current === "brain") moveTo(STEPS.indexOf("yours"));
+    },
+    onGoogleSetup,
+  });
+  const now = useRef(step);
+  now.current = step;
+  useEffect(() => {
+    if (step === "yours") void refresh(); // what is connected already says so
+  }, [step, refresh]);
+  /** Continue with ChatGPT, and how it goes. */
+  const chatGPT = (
+    <>
+      <button
+        type="button"
+        className={busy === "openai" ? "fr-go dark fr-in fr-waiting" : "fr-go dark fr-in"}
+        onClick={signIn.chatgpt}
+        disabled={busy !== null}
+      >
+        Continue with ChatGPT
+      </button>
+      {noticeFor === "openai" && <SignInNotice notice={notice} />}
+    </>
+  );
 
   const body: Record<Step, ReactNode> = {
     hello: (
@@ -287,32 +270,7 @@ export function FirstRun({
           </>
         ) : (
           <>
-            <button
-              type="button"
-              className={signingIn ? "fr-go dark fr-in fr-waiting" : "fr-go dark fr-in"}
-              onClick={continueWithChatGPT}
-              disabled={signingIn}
-            >
-              Continue with ChatGPT
-            </button>
-            {signIn && (
-              <p className={signIn.error ? "fr-error" : "fr-note"} role="status">
-                {signIn.text}{" "}
-                {signIn.link && (
-                  <a href={signIn.link} target="_blank" rel="noreferrer">
-                    Open the sign-in page
-                  </a>
-                )}
-                {signingIn && signIn.link && (
-                  <>
-                    {" · "}
-                    <button type="button" className="fr-link" onClick={() => stop.current?.abort()}>
-                      Cancel
-                    </button>
-                  </>
-                )}
-              </p>
-            )}
+            {chatGPT}
             <button type="button" className="fr-link fr-in" onClick={() => onSettings("Accounts")}>
               Use another account or an API key
             </button>
@@ -331,21 +289,29 @@ export function FirstRun({
         <p className="fr-in">Each one is optional. Add them any time in Settings.</p>
         <ul className="fr-rows">
           {YOURS.map((y) => (
-            <li key={y.name} className="fr-in">
-              <button type="button" className="fr-row" onClick={() => onSettings(y.section)}>
-                {y.name === "phone" ? (
-                  <span className="brand-mark fr-bell" aria-hidden="true" />
-                ) : (
-                  <BrandMark name={y.name} label={y.label} />
-                )}
-                <span className="fr-row-text">
-                  <b>{y.label}</b>
-                  <small>{y.what}</small>
-                </span>
-                <span className="fr-row-go">{y.name === "phone" ? "Set up" : "Connect"}</span>
-              </button>
+            <li key={y.to} className="fr-in">
+              {rows?.some((r) => r.provider === y.to && r.connected) ? (
+                <div className="fr-row on">
+                  <YoursRow name={y.to} label={y.label} what={y.what} go="Connected" />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="fr-row"
+                  disabled={busy !== null}
+                  onClick={signIn[y.to]}
+                >
+                  <YoursRow name={y.to} label={y.label} what={y.what} go="Connect" />
+                </button>
+              )}
+              {noticeFor === y.to && <SignInNotice notice={notice} />}
             </li>
           ))}
+          <li className="fr-in">
+            <button type="button" className="fr-row" onClick={() => onSettings("Phone")}>
+              <YoursRow label="Phone pings" what="When Enzo needs your yes" go="Set up" />
+            </button>
+          </li>
         </ul>
         <p className="fr-promise fr-in">
           I ask before I send, pay or delete anything. Say /forget and I forget it.
@@ -374,7 +340,10 @@ export function FirstRun({
             </ul>
           </>
         ) : (
-          <p className="fr-in">Connect a model account and I can start helping.</p>
+          <>
+            <p className="fr-in">Connect a model account and I can start helping.</p>
+            {chatGPT}
+          </>
         )}
         <button type="button" className="fr-go dark fr-in" onClick={() => finish(onDone)}>
           Go to Home
@@ -441,5 +410,34 @@ export function FirstRun({
         ))}
       </ol>
     </div>
+  );
+}
+
+/** One row of "Make Enzo yours": its mark, its name, what it is for, and what pressing it does. */
+function YoursRow({
+  name,
+  label,
+  what,
+  go,
+}: {
+  /** Whose mark; none: the bell. */
+  name?: string;
+  label: string;
+  what: string;
+  go: string;
+}) {
+  return (
+    <>
+      {name ? (
+        <BrandMark name={name} label={label} />
+      ) : (
+        <span className="brand-mark fr-bell" aria-hidden="true" />
+      )}
+      <span className="fr-row-text">
+        <b>{label}</b>
+        <small>{what}</small>
+      </span>
+      <span className="fr-row-go">{go}</span>
+    </>
   );
 }

@@ -2,11 +2,17 @@ import type { Connector, ProviderConnection } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Connectors, firstTab } from "./Connectors.tsx";
+import { accountRow, fakeTab, signInFake } from "./signIn.testing.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+type Client = Parameters<typeof Connectors>[0]["client"] & ReturnType<typeof signInFake>;
 
 const account = (provider: string, connected: boolean, label: string | null = null) =>
-  ({ provider, connected, label }) as ProviderConnection;
+  accountRow(provider, { connected, label });
 const linear = {
   name: "linear",
   label: "Linear",
@@ -19,11 +25,11 @@ const linear = {
   tools: [],
 } as Connector;
 
-function client(connectors: Connector[], accounts: ProviderConnection[]) {
+function client(connectors: Connector[], accounts: ProviderConnection[]): Client {
   return {
     connectors: vi.fn(async () => connectors),
-    connections: vi.fn(async () => accounts),
-  } as never;
+    ...signInFake(accounts),
+  } as unknown as Client;
 }
 
 describe("Connections tabs (ADR 0109)", () => {
@@ -34,7 +40,7 @@ describe("Connections tabs (ADR 0109)", () => {
     expect(firstTab([linear], [])).toBe("connected");
   });
 
-  it("shows a connected Google under Connected, and GitHub to set up under Suggested", async () => {
+  it("shows a connected Google under Connected, and GitHub to connect under Suggested", async () => {
     const onOpenAccounts = vi.fn();
     render(
       <Connectors
@@ -52,10 +58,30 @@ describe("Connections tabs (ADR 0109)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
     const toAdd = screen.getByRole("list", { name: "Accounts" });
     expect(within(toAdd).queryByText("Google")).toBeNull();
-    fireEvent.click(within(toAdd).getByRole("button", { name: "Set up GitHub in Accounts" }));
-    expect(onOpenAccounts).toHaveBeenCalledTimes(2);
+    expect(within(toAdd).getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
     expect(screen.getByRole("list", { name: "Popular connectors" })).toBeTruthy();
     expect(screen.getByLabelText("Connector name")).toBeTruthy();
+  });
+
+  it("connects GitHub with one press, and shows it under Connected (ADR 0130)", async () => {
+    const { tab } = fakeTab();
+    const c = client([], [account("google", false), account("github", false)]);
+    const onOpenAccounts = vi.fn();
+    const onAccounts = vi.fn();
+    render(<Connectors client={c} onOpenAccounts={onOpenAccounts} onAccounts={onAccounts} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+    await screen.findByText("Finish signing in with GitHub in the new tab.");
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/github/1");
+    c.finish();
+    const connected = await screen.findByRole(
+      "list",
+      { name: "Connected accounts" },
+      { timeout: 4000 },
+    );
+    expect(within(connected).getByText("GitHub")).toBeTruthy();
+    expect(screen.getByText("Signed in to GitHub as ada.")).toBeTruthy();
+    expect(onOpenAccounts).not.toHaveBeenCalled();
+    expect(onAccounts).toHaveBeenCalled();
   });
 
   it("says when nothing is connected, and points to the suggestions", async () => {
@@ -77,7 +103,7 @@ describe("Connections tabs (ADR 0109)", () => {
   });
 
   it("reads the accounts once, though the Accounts callback changes on every render", async () => {
-    const c = client([], [account("google", true)]) as { connections: ReturnType<typeof vi.fn> };
+    const c = client([], [account("google", true)]);
     const { rerender } = render(<Connectors client={c as never} onOpenAccounts={() => {}} />);
     await screen.findByRole("list", { name: "Connected accounts" });
     rerender(<Connectors client={c as never} onOpenAccounts={() => {}} />);
