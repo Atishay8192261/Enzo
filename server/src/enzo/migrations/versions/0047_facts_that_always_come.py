@@ -3,7 +3,7 @@
 Every memory and every fact about a person from before this is sorted once, by its words.
 
 Revision ID: 0047
-Revises: 0043
+Revises: 0044
 """
 
 from collections.abc import Sequence
@@ -14,7 +14,7 @@ from alembic import op
 from enzo.memory.always import always_of, kept
 
 revision: str = "0047"
-down_revision: str | Sequence[str] | None = "0043"
+down_revision: str | Sequence[str] | None = "0044"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
