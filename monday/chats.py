@@ -1,4 +1,4 @@
-"""Real AI asks for the saved line and steering (ADR 0117, PRs 470 and 471). Nothing here is scripted.
+"""Real AI asks for the saved line and steering (ADR 0117, PRs 470, 471 and 477). Nothing here is scripted.
 
 Run from `server/` of the test build:
     uv run python ../monday/chats.py CASE [--model gpt-luna]
@@ -10,6 +10,7 @@ get a yes, as a person would give it.
 import argparse
 import asyncio
 import contextlib
+import functools
 import json
 import os
 import re
@@ -298,6 +299,190 @@ class Chat:
             say(f"{'CHAT me  ' if role == 'user' else 'CHAT enzo'} {text}")
 
 
+# ---- the real apps: their own buttons and keys, pressed as a person does ----
+
+
+class Web:
+    """The web app of this checkout in a real Chrome, on the chat of the case."""
+
+    name = "web app"
+
+    def __init__(self, chat: Chat) -> None:
+        self.chat = chat
+
+    async def open(self) -> None:
+        from playwright.async_api import async_playwright
+
+        from enzo.browser.session import find_browser
+
+        path = os.environ.get("ENZO_BROWSER_PATH")
+        found = find_browser(Path(path) if path else None)
+        assert found is not None, "no Chrome, Edge or Chromium on this computer"
+        self.playwright = await async_playwright().start()
+        self.browser = await self.playwright.chromium.launch(
+            executable_path=found.executable, chromium_sandbox=sys.platform == "darwin"
+        )
+        self.page = await self.window()
+
+    async def window(self):  # noqa: ANN201
+        http = self.chat.enzo.http
+        code = (await http.post("/auth/web-code")).raise_for_status().json()["code"]
+        context = await self.browser.new_context(viewport={"width": 1280, "height": 860})
+        await context.add_init_script(f"localStorage.setItem('enzo.conversation', '{self.chat.id}')")
+        page = await context.new_page()
+        page.set_default_timeout(60_000)
+        await page.goto(f"{str(http.base_url).rstrip('/')}/auth/web?code={code}")
+        await page.get_by_role("button", name="Settings", exact=True).wait_for()
+        return page
+
+    async def close(self) -> None:
+        await self.browser.close()
+        await self.playwright.stop()
+
+    @property
+    def box(self):  # noqa: ANN201
+        return self.page.get_by_role("textbox", name="Message", exact=True)
+
+    def row(self, text: str):  # noqa: ANN201
+        return self.page.locator(".waiting li").filter(has_text=text)
+
+    async def ask(self, text: str) -> None:
+        await self.box.fill(text)
+        await self.page.get_by_role("button", name="Send", exact=True).click()  # once it is open
+
+    async def add(self, text: str) -> None:
+        await self.box.fill(text)
+        await self.page.get_by_role("button", name="Add to this job").click()
+
+    async def later(self, text: str) -> None:
+        await self.box.fill(text)
+        await self.page.get_by_role("button", name="Send later").click()
+
+    async def edit(self, text: str, new: str) -> None:
+        await self.row(text).get_by_role("button", name="Edit").click()
+        for _ in range(100):
+            if await self.box.input_value() == text:
+                break
+            await asyncio.sleep(0.05)
+        check(await self.box.input_value() == text, "Edit put the words back in the box")
+        await self.later(new)
+
+    async def remove(self, text: str) -> None:
+        await self.row(text).get_by_role("button", name="Remove").click()
+
+    async def up(self, text: str) -> None:
+        await self.row(text).get_by_role("button", name=f"Move “{text}”").press("ArrowUp")
+
+    async def stop(self) -> None:
+        await self.page.get_by_role("button", name="Stop", exact=True).click()
+
+    async def shows(self, words: str) -> None:
+        shown = self.page.get_by_text(words).first
+        with contextlib.suppress(Exception):
+            await shown.wait_for(timeout=30_000)
+        check(await shown.is_visible(), f"the page shows: {words}")
+
+
+class Terminal:
+    """The terminal app of this checkout in a real terminal (a pty), on the chat of the case. Its
+    keys are pressed; what they did is read from Enzo, not from the screen."""
+
+    name = "terminal app"
+
+    def __init__(self, chat: Chat) -> None:
+        self.chat = chat
+
+    async def open(self) -> None:
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        state = Path(self.chat.enzo.job["own"]) / "terminal"
+        (state / "enzo").mkdir(parents=True)
+        (state / "enzo" / "conversation").write_text(self.chat.id)
+        self.fd, inner = pty.openpty()
+        fcntl.ioctl(inner, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 110, 0, 0))
+        env = dict(
+            os.environ,
+            ENZO_GATEWAY_URL=str(self.chat.enzo.http.base_url).rstrip("/"),
+            ENZO_API_TOKEN=self.chat.enzo.job["token"],
+            ENZO_CONFIG_DIR=str(state / "enzo"),  # never the settings of the Enzo on this computer
+            TERM="xterm-256color",
+        )
+        app = Path.cwd().parent / "clients/cli/src/bin.tsx"
+        self.process = subprocess.Popen(
+            ["bun", str(app), "--continue"], stdin=inner, stdout=inner, stderr=inner, env=env,
+            start_new_session=True,
+        )  # fmt: skip
+        os.close(inner)
+        self.seen = bytearray()
+        asyncio.get_running_loop().add_reader(self.fd, self._read)
+        for _ in range(300):
+            if b"Message Enzo" in self.seen:
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(1)
+
+    def _read(self) -> None:
+        try:
+            self.seen += os.read(self.fd, 65536)
+        except OSError:
+            asyncio.get_running_loop().remove_reader(self.fd)
+
+    async def close(self) -> None:
+        self.process.terminate()
+        self.process.wait(10)
+        asyncio.get_running_loop().remove_reader(self.fd)
+
+    async def keys(self, *keys: str) -> None:
+        for key in keys:
+            os.write(self.fd, key.encode())
+            await asyncio.sleep(0.15)
+
+    async def ask(self, text: str) -> None:
+        await self.keys(text, "\r")
+
+    add = ask
+
+    async def later(self, text: str) -> None:
+        await self.keys(text, "\x13")  # ctrl+s
+
+    async def pick(self, text: str) -> None:
+        rows = [w["text"] for w in (await self.chat.look())["waiting"]]
+        await self.keys(*["\x1b[A"] * (len(rows) - rows.index(text)))  # up, from the last row
+
+    async def edit(self, text: str, new: str) -> None:
+        await self.pick(text)
+        await self.keys("\r")
+        await asyncio.sleep(1)
+        gone = text not in [w["text"] for w in (await self.chat.look())["waiting"]]
+        check(gone, "enter took the message out of the line")
+        await self.keys(*["\x7f"] * len(text))  # the words are back in the box: rub them out
+        await self.later(new)
+
+    async def remove(self, text: str) -> None:
+        await self.pick(text)
+        await self.keys("\x1b[3~")
+
+    async def up(self, text: str) -> None:
+        await self.pick(text)
+        await self.keys("\x1b[1;2A", "\x1b[B")  # shift+up
+
+    async def stop(self) -> None:
+        await self.keys("\x1b")
+
+    async def shows(self, words: str) -> None:
+        for _ in range(100):
+            if words.split()[-1].encode() in self.seen:
+                break
+            await asyncio.sleep(0.1)
+        check(words.split()[-1].encode() in self.seen, f"the terminal drew: …{words.split()[-1]}")
+
+
+App = Web | Terminal
+
+
 CHECKS: list[tuple[bool | None, str]] = []
 
 
@@ -554,7 +739,200 @@ async def case_yes_and_gone(enzo: Enzo) -> None:
     check(len(await chat.replies()) >= 1, "and the chat says so (READ IT)")
 
 
+# ---- the buttons, each with an ask of its own, in both apps ----
+
+
+async def busy_app(enzo: Enzo, kind: type, ask: str) -> tuple[Chat, "App"]:
+    """The app opened on an empty chat, where the person types ``ask`` and Enzo starts."""
+    await enzo.http.post("/setup/done")
+    chat = await enzo.chat()
+    app = kind(chat)
+    await app.open()
+    say(f"ME     {ask}   (typed in the {app.name})")
+    await app.ask(ask)
+    for _ in range(600):
+        if (await chat.look())["running"]:
+            return chat, app
+        await asyncio.sleep(0.05)
+    raise RuntimeError("the message typed in the app never reached Enzo")
+
+
+async def waits(chat: Chat, *texts: str) -> bool:
+    """These wait, in this order. False: the job ended first, or it is not so in 15 seconds."""
+    for _ in range(300):
+        seen = [w["text"] for w in (await chat.look())["waiting"]]
+        if seen == list(texts):
+            return True
+        await asyncio.sleep(0.05)
+    say(f"NOT SEEN waiting {list(texts)}, but {seen}")
+    return False
+
+
+async def app_add(enzo: Enzo, kind: type) -> None:
+    chat, app = await busy_app(
+        enzo,
+        kind,
+        "make 6 text files in my enzo folder, one step at a time, never two in one step: 1.txt to "
+        "6.txt. in each write its number as an english word, like one",
+    )
+    if not await chat.files(2):
+        return check(None, "the job was caught in the middle")
+    say("ME     change of plan … (added to the job)")
+    await app.add("change of plan: from now on spanish words, and stop after 5.txt")
+    await app.shows("Enzo got this while working")
+    await chat.rest()
+    await chat.show()
+    files = enzo.files()
+    say(f"FILES  {files}")
+    check("cinco" in files.get("5.txt", "").lower(), "5.txt holds the Spanish word")
+    check("6.txt" not in files, "there is no 6.txt")
+    await app.close()
+
+
+async def app_later(enzo: Enzo, kind: type) -> None:
+    chat, app = await busy_app(
+        enzo,
+        kind,
+        "make 4 text files in my enzo folder, one step at a time, never two in one step: a.txt to "
+        "d.txt, each with its own letter in it",
+    )
+    if not await chat.files(1):
+        return check(None, "the job was caught in the middle")
+    say("ME     whats 17 times 3? just the number (sent for later)")
+    await app.later("whats 17 times 3? just the number")
+    await asyncio.sleep(1)
+    await chat.rest()
+    await chat.show()
+    check(len(enzo.files()) == 4, f"the job was finished first: {sorted(enzo.files())}")
+    said = await chat.messages()
+    check("17 times 3" in said[-2][1], "it is a message of its own after the job's reply")
+    check("51" in said[-1][1], "and was answered: 51")
+    await app.close()
+
+
+async def app_edit(enzo: Enzo, kind: type) -> None:
+    chat, app = await busy_app(enzo, kind, STORY)
+    await app.later("name a planet")
+    if not await waits(chat, "name a planet"):
+        return check(None, "it waited while the text was written")
+    say("ME     (takes 'name a planet' back and sends 'name one fish' instead)")
+    await app.edit("name a planet", "name one fish")
+    await waits(chat, "name one fish")
+    await chat.rest()
+    await chat.show()
+    check(await chat.mine() == [STORY, "name one fish"], "only the changed message was sent")
+    check(len(await chat.replies()) == 2, "it was answered (READ IT: a fish, no planet)")
+    await app.close()
+
+
+async def app_remove(enzo: Enzo, kind: type) -> None:
+    chat, app = await busy_app(enzo, kind, STORY)
+    await app.later("name a planet")
+    await app.later("name one bird")
+    if not await waits(chat, "name a planet", "name one bird"):
+        return check(None, "both waited while the text was written")
+    say("ME     (removes 'name a planet')")
+    await app.remove("name a planet")
+    check(await waits(chat, "name one bird"), "only the other one waits")
+    await chat.rest()
+    await chat.show()
+    check(await chat.mine() == [STORY, "name one bird"], "the removed one never ran")
+    check(len(await chat.replies()) == 2, "two replies (READ IT: whole text, then a bird)")
+    await app.close()
+
+
+async def app_move(enzo: Enzo, kind: type) -> None:
+    chat, app = await busy_app(enzo, kind, STORY)
+    await app.later("name one red fruit")
+    await app.later("name one bird")
+    if not await waits(chat, "name one red fruit", "name one bird"):
+        return check(None, "both waited while the text was written")
+    say("ME     (moves the bird up)")
+    await app.up("name one bird")
+    check(await waits(chat, "name one bird", "name one red fruit"), "the bird is first")
+    await chat.rest()
+    await chat.show()
+    mine = (await chat.mine())[1:]
+    check(mine == ["name one bird", "name one red fruit"], "they went in that order")
+    check(len(await chat.replies()) == 3, "each has its reply (READ IT: a bird, a red fruit)")
+    await app.close()
+
+
+async def app_stop(enzo: Enzo, kind: type) -> None:
+    chat, app = await busy_app(
+        enzo,
+        kind,
+        "make 8 text files in my enzo folder, one step at a time, never two in one step: 1.txt to "
+        "8.txt, each with its number in it",
+    )
+    if not await chat.files(2):
+        return check(None, "the job was caught in the middle")
+    say("ME     (presses Stop)")
+    await app.stop()
+    await asyncio.sleep(3)
+    had = len(enzo.files())
+    await asyncio.sleep(15)
+    await chat.show()
+    check(len(enzo.files()) == had < 8, f"no file came after Stop: {had}, {len(enzo.files())}")
+    check(not (await chat.look())["running"], "nothing runs any more")
+    await app.close()
+
+
+async def case_web_send_now(enzo: Enzo) -> None:
+    chat, app = await busy_app(enzo, Web, STORY)
+    await app.later("name one red fruit")
+    if not await waits(chat, "name one red fruit"):
+        return check(None, "it waited while the text was written")
+    await app.page.locator(".bubble-row.left").first.wait_for()
+    say("ME     (presses Send now)")
+    await app.page.get_by_role("button", name="Send now").click()
+    await app.shows("Stopped.")
+    await chat.rest()
+    await chat.show()
+    check((await chat.mine())[-1] == "name one red fruit", "it went at once")
+    replies = await chat.replies()
+    check(len(replies[-1]) < 200, "and was answered (READ IT: a red fruit)")
+    await app.close()
+
+
+async def case_web_two_windows(enzo: Enzo) -> None:
+    chat, app = await busy_app(enzo, Web, STORY)
+    other = await app.window()
+    await other.get_by_role("button", name="Stop", exact=True).wait_for()
+    say("ME     name one bird (typed in the second window, for later)")
+    await other.get_by_role("textbox", name="Message", exact=True).fill("name one bird")
+    await other.get_by_role("button", name="Send later").click()
+    await app.row("name one bird").wait_for()
+    await chat.rest()
+    await chat.show()
+    await asyncio.sleep(1)
+    said = []
+    for page in (app.page, other):
+        rows = await page.locator(".items .bubble-row .bubble").all_inner_texts()
+        said.append([" ".join(t.split())[:60] for t in rows])
+    check(said[0] == said[1] and len(said[0]) >= 4, f"both windows show the same chat: {said[1]}")
+    check(len(await chat.replies()) == 2, "both were answered (READ IT: whole text, then a bird)")
+    await app.close()
+
+
+BUTTONS = {
+    "add": app_add,
+    "later": app_later,
+    "edit": app_edit,
+    "remove": app_remove,
+    "move": app_move,
+    "stop": app_stop,
+}
+
+
 CASES = {
+    **{
+        f"{app}-{name}": functools.partial(case, kind=kind)
+        for app, kind in (("web", Web), ("term", Terminal))
+        for name, case in BUTTONS.items()
+    },
+    "web-send-now": case_web_send_now,
+    "web-two-windows": case_web_two_windows,
     "three-fast": case_three_fast,
     "change-halfway": case_change_halfway,
     "send-later": case_send_later,
