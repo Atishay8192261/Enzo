@@ -17,6 +17,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -43,8 +44,23 @@ def say(*words: object) -> None:
 # ---- the Enzo under test: a process of its own, so that it can be killed ----
 
 
+def no_internet() -> None:
+    """No name is found but this computer's own, as with the Wi-Fi off (repeats.py)."""
+    find = socket.getaddrinfo
+
+    def getaddrinfo(host: object, port: object, *more: object, **named: object) -> list:
+        if host not in {"localhost", "127.0.0.1", None} or str(port) == SCRIPTED:
+            raise socket.gaierror(8, "nodename nor servname provided, or not known")
+        return find(host, port, *more, **named)  # type: ignore[arg-type]
+
+    socket.getaddrinfo = getaddrinfo  # type: ignore[assignment]
+
+
 async def serve(job: dict) -> None:
     import uvicorn
+
+    if os.environ.get("MONDAY_OFFLINE"):
+        no_internet()
 
     from enzo.config import Settings
     from enzo.gateway.app import create_app
@@ -986,7 +1002,8 @@ async def main() -> int:
     return 0 if good else 1
 
 
-if sys.argv[1:] == ["serve"]:
-    asyncio.run(serve(json.loads(os.environ["QUEUE_JOB"])))
-else:
-    sys.exit(asyncio.run(main()))
+if __name__ == "__main__":
+    if sys.argv[1:] == ["serve"]:
+        asyncio.run(serve(json.loads(os.environ["QUEUE_JOB"])))
+    else:
+        sys.exit(asyncio.run(main()))
