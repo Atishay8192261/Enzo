@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   Brain,
   Card,
+  Connector,
   ConnectorPreview,
   ConnectorSignInStart,
   ContextUse,
@@ -18,7 +19,7 @@ import type {
   Used,
   WorkflowNotice,
 } from "@enzo/sdk";
-import { reasonOf } from "./present.ts";
+import { connectedWords, reasonOf } from "./present.ts";
 import { type WaitOptions, waitForSignIn } from "./signIn.ts";
 import { usedWords } from "./used.ts";
 
@@ -142,7 +143,13 @@ export interface ConnectorSignInOptions extends WaitOptions {
 }
 
 export type ConnectorSignInResult =
-  | { ok: true; loginId: string; preview: ConnectorPreview | null }
+  | {
+      ok: true;
+      loginId: string;
+      preview: ConnectorPreview | null;
+      /** Added already: a service Enzo offers (ADR 0120). `text` says what it can do. */
+      added?: { connector: Connector; text: string };
+    }
   | { ok: false; text: string; cancelled?: true };
 
 /**
@@ -172,7 +179,13 @@ export async function signInToConnector(
       options,
     );
     if (!waited.ok) return waited;
-    return { ok: true, loginId: login_id, preview: waited.attempt.preview };
+    const { preview, added, message } = waited.attempt;
+    return {
+      ok: true,
+      loginId: login_id,
+      preview,
+      ...(added ? { added: { connector: added, text: connectedWords(added, message) } } : {}),
+    };
   } catch (e: unknown) {
     return { ok: false, text: reasonOf(e) };
   }
