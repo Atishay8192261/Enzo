@@ -15,9 +15,6 @@ from enzo.tools.web import SearchHit, SearchParams, SearchResults, WebToolError,
 
 log = logging.getLogger("enzo.search")
 
-#: The search answers with what it has by then: a slow source never holds up the others.
-DEADLINE_S = 12.0
-
 
 class OwnSearchParams(SearchParams):
     query: str = Field(
@@ -74,25 +71,22 @@ class OwnSearch:
             )
             for q in dict.fromkeys(q.strip() for q in (params.query, *params.also) if q.strip())
         ]
-        jobs = {
-            asyncio.create_task(source.find(ask, self._http)): source.name
+        asked = [
+            (source, ask)
             for turn, ask in enumerate(asks)
             for source in self._sources
             if source.suits(ask) and (turn == 0 or not source.paced)
-        }
-        if not jobs:
+        ]
+        if not asked:
             msg = "no search source covers that; try another topic, or no time_range"
             raise WebToolError(msg)
-        try:
-            await asyncio.wait(jobs, timeout=DEADLINE_S)
-        finally:
-            for job in jobs:
-                job.cancel()  # does nothing to one that finished
-            await asyncio.gather(*jobs, return_exceptions=True)
-        answers = [(name, found) for job, name in jobs.items() if (found := _found(job, name))]
-        answered = {name for job, name in jobs.items() if _found(job, name) is not None}
-        silent = sorted(set(jobs.values()) - answered)
-        if not answered:
+        found = await asyncio.gather(*(self._ask(source, ask) for source, ask in asked))
+        answers = [
+            (source, pages) for (source, _), pages in zip(asked, found, strict=True) if pages
+        ]
+        spoke = {s.name for (s, _), pages in zip(asked, found, strict=True) if pages is not None}
+        silent = sorted({s.name for s, _ in asked} - spoke)
+        if not spoke:
             msg = f"web search got no answer from {', '.join(silent)}; try again in a minute"
             raise WebToolError(msg)
         words = dict.fromkeys(w for ask in asks[:1] for w in ask.keywords)
@@ -108,6 +102,18 @@ class OwnSearch:
             no_answer=silent,
         )
 
+    async def _ask(self, source: Source, ask: Ask) -> list[Found] | None:
+        """What a source found; None when it failed or took too long."""
+        try:
+            async with asyncio.timeout(source.patience_s):
+                return await source.find(ask, self._http)
+        except (SourceError, TimeoutError) as exc:
+            why = str(exc) or type(exc).__name__
+            log.info("search.no_answer", extra={"source": source.name, "why": why})
+        except Exception:  # a shape nobody expected: say so in the log, go on with the others
+            log.exception("search.source_broke", extra={"source": source.name})
+        return None
+
 
 def _words(query: str, params: OwnSearchParams) -> tuple[str, ...]:
     """The query's key words. In a news search "news" itself would only have to match."""
@@ -115,18 +121,6 @@ def _words(query: str, params: OwnSearchParams) -> tuple[str, ...]:
     if params.topic != "news":
         return words
     return tuple(w for w in words if w.casefold() not in ("news", "headlines")) or words
-
-
-def _found(job: asyncio.Task[list[Found]], name: str) -> list[Found] | None:
-    """What a source found; None when it failed or was still working at the deadline."""
-    if job.cancelled():
-        return None
-    error = job.exception()
-    if error is None:
-        return job.result()
-    if not isinstance(error, SourceError):  # a shape nobody expected: say so in the log, go on
-        log.warning("search.source_broke", extra={"source": name}, exc_info=error)
-    return None
 
 
 def _hit(found: Found) -> SearchHit:

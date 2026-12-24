@@ -50,6 +50,10 @@ class VisionConfig(_Strict):
     source: str = Field(min_length=1)
 
 
+#: Providers whose own web search Enzo knows how to ask and read.
+PROVIDERS_SEARCH = frozenset({"anthropic", "openai"})
+
+
 class BrainConfig(_Strict):
     api: Api
     model: str = Field(min_length=1)
@@ -84,6 +88,16 @@ class BrainConfig(_Strict):
     #: references; OpenAI, GPT-5.4 and later: client-run ``tool_search``; ADR 0040 #7), so a
     #: load never rewrites the prompt cache. Off until checked live.
     tool_search: bool = False
+    #: Its provider searches the web itself when asked (ADR 0128): used by Enzo's own search for
+    #: a chat on this provider. Off for any other server, a local AI above all.
+    web_search: bool = False
+
+    @model_validator(mode="after")
+    def _web_search_is_known(self) -> Self:
+        if self.web_search and (self.base_url or self.provider_name not in PROVIDERS_SEARCH):
+            msg = "web_search is only for Claude and OpenAI's own GPT models"
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _tool_search_is_claude(self) -> Self:

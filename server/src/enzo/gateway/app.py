@@ -5,7 +5,7 @@ import functools
 import logging
 import os
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
@@ -34,7 +34,7 @@ from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
-from enzo.brain.router import Router
+from enzo.brain.router import CallRecord, Router
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
 from enzo.browser.held import HeldSignIns
@@ -48,6 +48,7 @@ from enzo.connectors.custom import RESERVED, CustomServers
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.connectors.maps import maps_tools
+from enzo.context import current_conversation, turn_var
 from enzo.desktop import backend as desktop_backend
 from enzo.desktop.overlay import Overlay
 from enzo.desktop.session import Desktops
@@ -139,7 +140,7 @@ from enzo.recordings import recording_tools
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
-from enzo.search import OwnSearch
+from enzo.search import AccountSearch, OwnSearch, public_sources
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
@@ -364,6 +365,16 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(update_routes(auth, cfg))
 
 
+def _own_search(web: httpx2.AsyncClient, router: Router, store: Store) -> OwnSearch:
+    """Enzo's own search (ADR 0128): the chat's AI account, then the public sources."""
+
+    async def save(calls: Sequence[CallRecord]) -> None:
+        if (chat := current_conversation()) is not None:
+            await store.add_brain_calls(chat, calls, turn_var.get())
+
+    return OwnSearch(web, [AccountSearch(router, save), *public_sources()])
+
+
 @asynccontextmanager
 async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and stopped in reverse
     app: FastAPI,
@@ -416,7 +427,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             on_set=runner.poke,
             index=index,
             private=(cfg.config_dir,),
-            own_search=OwnSearch(web) if cfg.search == "own" else None,
+            own_search=_own_search(web, router, store) if cfg.search == "own" else None,
         ),
         *stored_tools(outputs),
         *image_tools(images),

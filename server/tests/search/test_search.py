@@ -24,6 +24,7 @@ from enzo.search.sources import (
     Found,
     Gdelt,
     GitHub,
+    PublicSource,
     Site,
     SourceError,
     Wikipedia,
@@ -178,6 +179,8 @@ async def test_an_address_that_is_no_web_page_is_left_out() -> None:
 
 # ---------- ranking ----------
 
+ONE = Wikipedia()
+
 
 async def test_one_page_from_two_sources_is_one_result_and_rises() -> None:
     out = await search(Web(), "PostgreSQL 19 released", topic="news", max_results=10)
@@ -190,7 +193,7 @@ async def test_one_page_from_two_sources_is_one_result_and_rises() -> None:
 def test_a_result_about_the_search_beats_one_that_only_came_first() -> None:
     far = Found("Ten best pans", "https://a.example/pans")
     near = Found("PostgreSQL 19 release notes", "https://b.example/notes")
-    best = rank([("One", [far, near])], ["PostgreSQL", "19"], limit=2)
+    best = rank([(ONE, [far, near])], ["PostgreSQL", "19"], limit=2)
     assert [p.found for p in best] == [near, far]
 
 
@@ -198,21 +201,21 @@ def test_newer_news_comes_first() -> None:
     now = datetime.now(UTC)
     old = Found("Storm hits coast", "https://a.example/1", published=now - timedelta(days=60))
     new = Found("Storm hits coast", "https://b.example/2", published=now)
-    order = [p.found for p in rank([("N", [old, new])], ["storm"], limit=2, news=True)]
+    order = [p.found for p in rank([(ONE, [old, new])], ["storm"], limit=2, news=True)]
     assert order == [new, old]
-    assert [p.found for p in rank([("N", [old, new])], ["storm"], limit=2)] == [old, new]
+    assert [p.found for p in rank([(ONE, [old, new])], ["storm"], limit=2)] == [old, new]
 
 
 def test_no_site_fills_the_list() -> None:
     many = [Found("storm", f"https://a.example/{n}") for n in range(5)]
     other = Found("something else", "https://b.example/")
-    best = rank([("N", [*many, other])], ["storm"], limit=3)
+    best = rank([(ONE, [*many, other])], ["storm"], limit=3)
     assert [same_page(p.found.url).split("/")[2] for p in best] == [
         "a.example",
         "a.example",
         "b.example",
     ]
-    assert len(rank([("N", many)], ["storm"], limit=5)) == 5  # nothing else: all of them
+    assert len(rank([(ONE, many)], ["storm"], limit=5)) == 5  # nothing else: all of them
 
 
 @pytest.mark.parametrize(
@@ -276,12 +279,10 @@ async def test_no_answer_at_all_is_a_failure_not_an_empty_web() -> None:
         await search(Web(en_wikipedia_org=down, hn_algolia_com=down))
 
 
-async def test_a_slow_source_does_not_hold_up_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(e, "DEADLINE_S", 0.2)
-
-    class Slow:
+async def test_a_slow_source_does_not_hold_up_the_search() -> None:
+    class Slow(PublicSource):
         name = "Slow"
-        paced = False
+        patience_s = 0.2
 
         def suits(self, _ask: Ask) -> bool:
             return True

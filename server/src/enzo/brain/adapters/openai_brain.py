@@ -265,7 +265,11 @@ class OpenAIBrain:
         }
         if not self._plan:  # the plan route rejects max_output_tokens (SIWC preview limits)
             request["max_output_tokens"] = max_output_tokens
-        if tools:
+        if hosted := [t for t in tools if t.hosted]:  # the provider's own web search
+            request["tools"] = [{"type": t.hosted} for t in hosted]
+            request["include"] = ["web_search_call.action.sources"]
+            request["tool_choice"] = tool_choice
+        elif tools:
             wire_tools = self._wire_tools(tools)
             request["tools"] = (
                 [
@@ -524,6 +528,10 @@ def _usage(response: WireResponse) -> Usage:
         cached_input_tokens=cached,
         cache_write_input_tokens=writes,
         cache_write_breakdown=breakdown,
+        web_searches=sum(
+            item.type == "web_search_call" and item.action.type == "search"
+            for item in response.output
+        ),
     )
 
 
