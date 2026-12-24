@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
-from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, params, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -103,7 +103,7 @@ from enzo.gateway.tavily import tavily_routes
 from enzo.gateway.updates import update_routes, working_route
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
-from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
+from enzo.gateway.web_sign_in import WebSessions, session_opens, web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
 from enzo.home import connect
@@ -252,13 +252,14 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
     )
 
     def authorized(
+        request: Request,
         response: Response,
         authorization: Annotated[str | None, Header()] = None,
-        enzo_session: Annotated[str | None, Cookie()] = None,
     ) -> None:
         """The bearer token (programs) or the session cookie ``/auth/web`` sets (the web app).
 
-        The cookie holds a session secret, never the token (ADR 0097 decision 7).
+        The cookie holds a session secret, never the token (ADR 0097 decision 7). Its name
+        carries the port (#434); one under the bare name, set before, is moved to it.
         """
         if cfg.api_token is None or sessions is None:
             return
@@ -267,10 +268,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
             authorization.encode(), expected.encode()
         ):
             return
-        seen = sessions.check(enzo_session)
-        if enzo_session is not None and seen != "no":
-            if seen == "renewed":  # the browser keeps the cookie as long as the session lasts
-                set_session_cookie(response, enzo_session)
+        if session_opens(request, response, sessions, cfg.port):
             return
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong token")
 
@@ -300,7 +298,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
 
     _include_routes(app, auth, cfg)
     if sessions is not None:
-        app.include_router(web_sign_in_routes(auth, sessions))
+        app.include_router(web_sign_in_routes(auth, sessions, cfg.port))
     _finish(app, cfg)
     return app
 

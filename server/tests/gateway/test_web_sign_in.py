@@ -8,18 +8,19 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 
 from enzo.gateway.web_sign_in import (
     CODE_TTL_S,
-    COOKIE,
     MOST_SESSIONS,
     OLD_COOKIE,
     SEEN_SAVE_S,
     SESSION_S,
     WebSessions,
+    cookie_name,
     device,
     web_sign_in_routes,
 )
 from tests.fakes import fake_key
 
 TOKEN = fake_key("web")
+COOKIE = cookie_name(8787)
 
 
 def app_at(now: list[float], sessions: WebSessions | None = None) -> httpx2.AsyncClient:
@@ -29,7 +30,7 @@ def app_at(now: list[float], sessions: WebSessions | None = None) -> httpx2.Asyn
 
     app = FastAPI()
     kept = sessions or WebSessions(TOKEN, clock=lambda: now[0])
-    app.include_router(web_sign_in_routes(Depends(authorized), kept, clock=lambda: now[0]))
+    app.include_router(web_sign_in_routes(Depends(authorized), kept, 8787, clock=lambda: now[0]))
     return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://enzo")
 
 
