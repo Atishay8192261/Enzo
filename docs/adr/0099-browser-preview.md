@@ -50,3 +50,11 @@ for the user's own app to see it, and rules for who may, what it shows and how l
 - A user on a headless server can watch a browser task without a window.
 - No picture of a page outlives the moment it was looked at, so the preview adds nothing to what Enzo stores.
 - Each preview costs one screenshot of the visible part of the page (tens of milliseconds); the rate limit bounds it.
+
+## Looked at again: a CDP screencast (2026-12-24)
+
+Not worth it. Chrome's `Page.startScreencast` pushes frames as the page paints, before Enzo can black out password, card
+and code fields or see that the page left the approved sites; both are done here for each picture. It would also need a
+stream to every client and a rule for frames nobody reads. What it adds is motion, and a browser task changes the page
+only every few seconds. If the preview should feel quicker, `LENS_MS` can go from 2,000 to 1,000, which the rate limit
+already allows.

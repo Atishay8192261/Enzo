@@ -38,6 +38,7 @@ from enzo.brain.router import CallRecord, Router
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
 from enzo.browser.held import HeldSignIns
+from enzo.browser.reader import PageRenderer
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.bundled_db import Watch
@@ -428,6 +429,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             index=index,
             private=(cfg.config_dir,),
             own_search=_own_search(web, router, store) if cfg.search == "own" else None,
+            render=PageRenderer(web, executable=cfg.browser_path).render,
         ),
         *stored_tools(outputs),
         *image_tools(images),
