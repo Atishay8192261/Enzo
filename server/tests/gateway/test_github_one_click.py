@@ -306,10 +306,27 @@ async def test_the_return_from_choosing_is_never_believed(
         await enzo.approve(started)
         page = await enzo.c.get(INSTALLED, params=made_up)
         assert "hasn't given Enzo a repository yet" in page.text.replace("&#x27;", "'")
-        # Said at once in the app too, with the way on; the sign-in itself stands.
-        done = await enzo.status(started)
-        assert (done["status"], done["install_url"]) == ("connected", CHOOSE)
-        assert "an owner may have to approve it" in done["message"]
+        # Any website can open that address, so it never ends the wait either.
+        left = await enzo.status(started)
+        assert (left["status"], left["install_url"]) == ("pending", CHOOSE)
+        assert "an owner may have to approve it" in left["message"]
+        enzo.github.installations = 1
+        enzo.clock.advance(5)
+        assert (await enzo.status(started))["status"] == "connected"
+
+
+async def test_a_website_opening_the_return_address_again_and_again_costs_one_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("enzo.accounts.github.LOOK_AGAIN_S", 0.01)
+    async with running(tmp_path, monkeypatch) as enzo:
+        enzo.github.installations = 0
+        started = await enzo.start()
+        await enzo.approve(started)
+        before = len(enzo.github.requests)
+        await asyncio.gather(*(enzo.c.get(INSTALLED) for _ in range(20)))
+        assert len(enzo.github.requests) - before == 1
+        assert (await enzo.status(started))["status"] == "pending"
 
 
 async def test_the_browser_routes_open_without_the_token_and_the_others_do_not(

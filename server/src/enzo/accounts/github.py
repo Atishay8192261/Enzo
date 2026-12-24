@@ -191,6 +191,7 @@ class Attempt:
     login: str = ""
     #: The browser is on that page now: Enzo looks until this time for a repository.
     choosing_until: float | None = None
+    looked_at: float = float("-inf")
 
 
 class GitHubSignIn:
@@ -352,33 +353,35 @@ class GitHubSignIn:
     async def came_back(self) -> Attempt | None:
         """The browser came back from the page where repositories are chosen; None when no sign-in
         waits for that. The address it came with can be made up (GitHub's own warning), so none of
-        it is read: Enzo asks GitHub with the user's own token."""
+        it is read: Enzo asks GitHub with the user's own token. Any website can open it too, so it
+        never ends the wait, and many visits at once ask GitHub no more often than one."""
         waiting = [a for a in self._attempts.values() if a.choosing_until is not None]
         if not waiting:
             return None
         attempt = max(waiting, key=lambda a: a.started)
-        async with attempt.lock:
-            for look in range(CAME_BACK_LOOKS):
-                if look:
-                    await asyncio.sleep(LOOK_AGAIN_S)
-                if await self._look_for_repositories(attempt) is not False:
-                    return attempt
-            self._stop_looking(attempt)  # none given, or an owner must approve: say so now
+        for look in range(CAME_BACK_LOOKS):
+            if look:
+                await asyncio.sleep(LOOK_AGAIN_S)
+            async with attempt.lock:  # let go between looks: the app's own question goes through
+                if attempt.choosing_until is None:
+                    break
+                if self._clock() - attempt.looked_at >= LOOK_AGAIN_S:
+                    await self._look_for_repositories(attempt)
         return attempt
 
-    async def _look_for_repositories(self, attempt: Attempt) -> bool | None:
-        """Whether GitHub says that a repository was chosen since. None: it did not say."""
-        if self._app is None or attempt.choosing_until is None:
-            return None
+    async def _look_for_repositories(self, attempt: Attempt) -> None:
+        """Ask GitHub whether a repository was chosen since; if so, the sign-in is complete."""
+        if self._app is None:
+            return
+        attempt.looked_at = self._clock()
         try:
             installed = await app_installed(await self.access_token(), self._http)
         except BrainError:  # signed out meanwhile, or GitHub is out of reach
-            return None
+            return
         if installed and attempt.choosing_until is not None:
             self._stop_looking(attempt)
             attempt.install_url = None
             attempt.message = _signed_in(attempt.login)
-        return installed
 
     def _stop_looking(self, attempt: Attempt) -> None:
         attempt.choosing_until = None
