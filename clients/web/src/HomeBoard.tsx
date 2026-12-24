@@ -239,6 +239,7 @@ export function HomeBoard({
   onOpenNeed,
   onOpenAccounts,
   onGoogleSetup,
+  askedInChat = false,
   onAccounts,
   onWrite,
   onStartIdea,
@@ -266,6 +267,8 @@ export function HomeBoard({
   onOpenAccounts: () => void;
   /** This Enzo has no Google sign-in app: opens the steps to make one. */
   onGoogleSetup: () => void;
+  /** The welcome in the chat beside Home asks for the next account already. */
+  askedInChat?: boolean;
   /** An account was connected here. */
   onAccounts?: () => void;
   /** Puts words in the message box, to read and send. */
@@ -598,7 +601,7 @@ export function HomeBoard({
   });
 
   const setup = home.setup;
-  const first = setup?.step && setup.text ? setup : null;
+  const first = setup?.step && setup.text && !askedInChat ? setup : null;
   // The calendar and inbox ask for Google themselves, right where the mail or the events will be.
   const panelAsks = onHome.some((p) => p.asks === "google");
   const connect = (setup?.connect ?? []).filter((c) => c.service !== "google" || !panelAsks);
