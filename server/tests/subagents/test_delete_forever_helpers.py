@@ -1,7 +1,7 @@
 """Delete forever takes the work only that chat started (Atishay, 2026-12-23: "wipe that too"):
 its helpers, with their own chats, and its workflow runs. A helper or run still at work stops
-first, each after any step it already began, so an allowed action is never cut off. What a
-scheduled task or the Library still uses stays."""
+first, each after any step it already began, so an allowed action is never cut off. A workflow
+run that a scheduled task started stays, and so does every Library file."""
 
 import asyncio
 from datetime import UTC, datetime
@@ -124,9 +124,10 @@ async def test_a_helper_in_the_middle_of_a_step_finishes_it_first(store: Store) 
     assert await _count(store, "SELECT count(*) FROM helpers") == 0
 
 
-async def test_what_the_library_or_a_schedule_still_uses_stays(store: Store) -> None:
-    """A helper whose chat a Library file came from stays, and so does a workflow run a
-    scheduled task started; a run the chat started goes, with its steps."""
+async def test_a_library_file_and_a_scheduled_run_stay_and_the_helper_goes(store: Store) -> None:
+    """A helper that made a Library file goes like the chat that asked for it: the file stays,
+    with no chat. A workflow run a scheduled task started stays; a run the chat started goes,
+    with its steps."""
     r = rig(
         store,
         {
@@ -190,11 +191,16 @@ async def test_what_the_library_or_a_schedule_still_uses_stays(store: Store) -> 
     async with client(r) as c:
         assert (await c.delete(f"/conversations/trash/{chat}")).status_code == 200
     assert await store.conversation(chat) is None
-    assert await r.helpers.store.get(helper.id) is not None  # the Library still uses its chat
-    assert await store.conversation(helper.chat_id) is not None  # type: ignore[arg-type]
+    assert await r.helpers.store.get(helper.id) is None
+    assert await store.conversation(helper.chat_id) is None  # type: ignore[arg-type]
+    assert await _says(store, "zircon-42") == []
     async with store.engine.connect() as conn:
+        files = (
+            await conn.execute(select(LibraryItemRow.path, LibraryItemRow.conversation_id))
+        ).all()
         left = (await conn.execute(select(WorkflowRunRow.started_by))).scalars().all()
         steps = (await conn.execute(select(func.count()).select_from(WorkflowStepRow))).scalar()
+    assert files == [("Library/pages.md", None)]
     assert left == ["schedule"]
     assert steps == 1  # the scheduled run's step; the chat's run took its own
 

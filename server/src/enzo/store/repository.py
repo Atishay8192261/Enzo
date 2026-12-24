@@ -48,7 +48,6 @@ from enzo.store.schema import (
     HelperRow,
     HookRow,
     JobRow,
-    LibraryItemRow,
     MediaGenerationRow,
     MessageRow,
     PanelRow,
@@ -1489,19 +1488,12 @@ _AT_WORK = ("working", "running", "waiting")
 async def _owned(session: AsyncSession, chats: Sequence[uuid.UUID]) -> Owned:
     """The helpers and workflow runs only ``chats`` started, with their own chats.
 
-    A workflow run started from one of them goes, unless a scheduled task started it or a
-    Library file came from one of its steps. A helper goes when the chat that asked for it, or
-    the user's chat at its top, goes, and so do the helpers it asked in turn; it stays when
-    another chat still asks for it, its workflow run stays, or a Library file came from its own
-    chat. What stays keeps its row, with no chat (the foreign keys set it to nothing)."""
+    A workflow run started from one of them goes, unless a scheduled task started it. A helper
+    goes when the chat that asked for it, or the user's chat at its top, goes, and so do the
+    helpers it asked in turn; it stays when another chat still asks for it or its workflow run
+    stays. A Library file that a helper made stays, as one its chat made does. What stays keeps
+    its row, with no chat (the foreign keys set it to nothing)."""
     deleting = set(chats)
-    library = set(
-        await session.scalars(
-            select(LibraryItemRow.conversation_id).where(
-                LibraryItemRow.conversation_id.is_not(None)
-            )
-        )
-    )
     helpers = {
         h.id: h
         for h in await session.scalars(
@@ -1549,29 +1541,16 @@ async def _owned(session: AsyncSession, chats: Sequence[uuid.UUID]) -> Owned:
         if not more:
             break
         helpers |= {h.id: h for h in more}
-    while True:  # what something still uses stays, and so does what hangs on it
-        kept_runs = {
-            r
-            for r in runs
-            if any(
-                h.chat_id in library
-                for h in helpers.values()
-                if h.step_id is not None and steps.get(h.step_id) == r
-            )
-        }
+    while True:  # what something else still uses stays, and so does what hangs on it
         dropping = deleting | {h.chat_id for h in helpers.values() if h.chat_id is not None}
-        kept = {
+        kept = [
             h.id
             for h in helpers.values()
-            if h.chat_id in library
-            or (h.parent_id is not None and h.parent_id not in dropping)
-            or (h.step_id is not None and steps.get(h.step_id) in kept_runs)
+            if (h.parent_id is not None and h.parent_id not in dropping)
             or (h.step_id is not None and h.step_id not in steps)
-        }
-        if not kept and not kept_runs:
+        ]
+        if not kept:
             break
-        for r in kept_runs:
-            runs.pop(r)
         for h in kept:
             helpers.pop(h)
     return Owned(
