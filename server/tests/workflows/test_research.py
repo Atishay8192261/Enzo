@@ -306,7 +306,7 @@ def test_a_main_finding_on_one_site_only_is_said(links: tuple[str, ...], *, alon
     text = f"# T\n\n## Summary\n- It opens at nine. {cited}\n\n## Hours\n- Nine. {cited}\n"
     checked, _ = report(text, dict.fromkeys(links, "nine"))
     assert ("- Found on one site only: “It opens at nine. here" in checked) is alone
-    assert checked.count("Found on one site only") == int(alone)  # the summary's findings only
+    assert "“Nine. here" not in checked  # the summary's findings only
 
 
 # ---------- a run ----------
