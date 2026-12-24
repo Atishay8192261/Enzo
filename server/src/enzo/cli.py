@@ -229,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
     backup_parser.add_argument(
         "--keep", type=int, default=None, help="keep only this many backups there, newest first"
     )
+    # What Enzo runs once a day by itself (enzo.auto_backup).
+    backup_parser.add_argument("--automatic", action="store_true", help=argparse.SUPPRESS)
     restore_parser = command("restore", help="put a backup back")
     restore_parser.add_argument("file", type=Path, help="the backup (.tar.gz)")
     restore_parser.add_argument(
@@ -304,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
             runs=args.runs,
         ),
         "verify": lambda: verify(brains=args.brain, checks=args.check, offline=args.offline),
-        "backup": lambda: backup(to=args.to, keep=args.keep),
+        "backup": lambda: backup(to=args.to, keep=args.keep, automatic=args.automatic),
         "restore": lambda: restore(args.file, replace=args.replace, trust=args.trust),
         "token": show_token,
         "update": update,
@@ -823,7 +825,7 @@ def _backup_folders() -> "Folders":
     return backups.Folders(workspace=cfg.workspace_dir, data=data_dir(), config=cfg.config_dir)
 
 
-def backup(*, to: Path | None = None, keep: int | None = None) -> int:
+def backup(*, to: Path | None = None, keep: int | None = None, automatic: bool = False) -> int:
     """`enzo backup`: everything that is the user's, in one file (EZ-02, ADR 0068)."""
     from enzo import backup as backups  # noqa: PLC0415
     from enzo.deploy import move  # noqa: PLC0415
@@ -833,7 +835,11 @@ def backup(*, to: Path | None = None, keep: int | None = None) -> int:
         print(f"{NOTE} Enzo has nothing to back up yet: it has never been started here.")
         return 0
     try:
-        made = backups.make(url, _backup_folders(), to=to, keep=keep)
+        if automatic:
+            os.nice(10)  # never in the way of a chat
+            made = backups.automatic(url, _backup_folders(), to=to)
+        else:
+            made = backups.make(url, _backup_folders(), to=to, keep=keep)
     except backups.BackupError as e:
         print(f"{BAD} {e}", file=sys.stderr)
         return 1

@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from enzo import __version__, disk
+from enzo import __version__, auto_backup, disk
 from enzo.about import About
 from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
@@ -889,7 +889,10 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     runner.add(briefs)
     # Deleted days after their last message, with the images only they held (ADR 0065).
     runner.add(TemporaryChats(store, stored, images=images))
-    return Background(schedule, runner.bus, runner, watcher, briefs), watcher
+    backups = None
+    if auto_backup.enabled() and not cfg.demo:
+        runner.add(backups := auto_backup.AutoBackup(store.engine, notify))
+    return Background(schedule, runner.bus, runner, watcher, briefs, backups), watcher
 
 
 def enable_github(acct: AccountsService, cfg: Settings, http: httpx2.AsyncClient) -> None:
