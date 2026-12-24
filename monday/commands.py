@@ -46,15 +46,9 @@ def say(*words: object) -> None:
 async def serve(job: dict) -> None:
     import uvicorn
 
-    from enzo.accounts.chatgpt import host_id
-    from enzo.accounts.check import check_api_key
-    from enzo.accounts.service import AccountsService
-    from enzo.accounts.vault import open_vault
     from enzo.boxes import line
-    from enzo.brain.config import load_config
     from enzo.gateway.app import create_app
-    from enzo.gateway.connections import SERVICES
-    from tests.real.run import SharedStore, SharedVault
+    from tests.real.signin import clear_settings, sign_in
 
     own = Path(job["own"])
     if job["low"]:  # the only thing changed: what counts as low memory
@@ -86,22 +80,12 @@ async def serve(job: dict) -> None:
         os.environ |= folders
         return await run(create_app(settings()))
 
-    mine = Settings()
-    key = mine.vault_key.get_secret_value() if mine.vault_key else None
-    store = SharedStore(
-        SharedVault(open_vault(mine.config_dir, key)), mine.config_dir / "connections.json"
-    )
-    openai = store.connections().get("openai")
-    if openai is None or openai.method != "chatgpt":
-        sys.exit("Sign in with ChatGPT in Enzo first (an API key would be billed per token).")
-    host = host_id(mine.config_dir)
-    for name in [n for n in os.environ if n.startswith("ENZO_")]:
-        del os.environ[name]
+    signed = sign_in()
+    clear_settings()
     os.environ |= folders
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:
-        accounts = AccountsService(load_config(None), store, check_api_key, services=SERVICES)
-        accounts.enable_chatgpt(host, http)
-        await run(create_app(settings(), accounts=accounts))
+        mine = settings().model_copy(update={"brains_config": signed.brains_file})
+        await run(create_app(mine, accounts=signed.accounts(http)))
 
 
 # ---- the person: types, says yes, looks ----

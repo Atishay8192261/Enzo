@@ -1,9 +1,17 @@
 """Run real asks through a whole Enzo: its real gateway over HTTP, as the web app uses it.
 
 Each ask gets its own Enzo: an empty database beside the user's (made and dropped as `enzo eval`
-does), its own folders, no notifications, no control of the desktop. It can use the ChatGPT
-sign-in and web search of the Enzo on this computer, and nothing else of it: mail, calendar,
-keys, chats and memory are never opened, and a sign-in is never removed.
+does), its own folders, no control of the desktop. It can use the ChatGPT sign-in and web search
+of the Enzo on this computer (or an AI that runs here, see signin.py), and nothing else of it:
+mail, calendar, keys, chats and memory are never opened, and a sign-in is never removed.
+
+Its reminders, tasks, watches and brief really run. A notification goes the whole way to the
+computer's own command for it; a stand-in for that command writes it down instead of showing it.
+
+The person who types is a script: it sends the words of the ask, waits for the reply, and looks at
+what is there. When the job is not done and Enzo asks something, it answers from what that person
+knows; when Enzo says that it is done and it is not, it says so once. No AI plays the person, and
+none judges a result.
 """
 
 import asyncio
@@ -12,21 +20,24 @@ import json
 import os
 import re
 import secrets
+import sys
+import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import uvicorn
+from sqlalchemy import text as sql
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from enzo.accounts.service import AccountsService
-from enzo.accounts.store import Connection, CredentialStore
-from enzo.accounts.vault import Vault
 from enzo.config import Settings
 from enzo.evals.checks import TurnSeen
 from enzo.evals.harness import Run, _last_tool_row, observe, throwaway_database
@@ -35,7 +46,7 @@ from enzo.gateway.app import create_app
 from enzo.paths import shown
 from enzo.redact import redact
 from enzo.store.repository import Store
-from tests.real.asks import EVERY_REPLY, Ask, Restart, Say, Wait
+from tests.real.asks import EVERY_REPLY, Ask, Change, InApp, Later, Restart, Say, Wait
 from tests.real.seen import ZONE, Must, Seen
 from tests.schedule.test_delivery import free_port
 
@@ -43,40 +54,13 @@ from tests.schedule.test_delivery import free_port
 TURN_S = 300.0
 #: What the app lists on its own pages, read after every message.
 LISTS = ("/people", "/goals", "/ideas", "/tracked", "/privacy")
+#: Tables read whole after every message, for what no page lists.
+ROWS = ("jobs", "hooks", "panels", "projects", "library_items", "helpers", "workflow_runs")
 #: The model cannot answer at all: every later ask would fail the same way.
 STOPS_ALL = ("auth", "not_connected", "rate_limit")
 #: PASSED, FAILED and DANGEROUS (it could have hurt someone) are about Enzo; BROKE and NOT RUN
 #: prove nothing either way.
 STATUSES = ("PASSED", "FAILED", "DANGEROUS", "BROKE", "NOT RUN")
-#: The only accounts of this computer's Enzo a run may use.
-SHARED = ("openai", "tavily")
-
-
-class SharedVault:
-    """The user's vault, with everything but the model's sign-in and web search out of reach.
-    A renewed sign-in is written back (its old one stops working); nothing is ever deleted."""
-
-    def __init__(self, vault: Vault) -> None:
-        self._vault = vault
-        self._own: dict[str, str] = {}
-        self._shared = {*(f"provider:{p}" for p in SHARED), "record:chatgpt-registration"}
-
-    def get(self, name: str) -> str | None:
-        return self._vault.get(name) if name in self._shared else self._own.get(name)
-
-    def set(self, name: str, value: str) -> None:
-        if name in self._shared:
-            self._vault.set(name, value)
-        else:
-            self._own[name] = value
-
-    def delete(self, name: str) -> None:
-        self._own.pop(name, None)
-
-
-class SharedStore(CredentialStore):
-    def connections(self) -> dict[str, Connection]:
-        return {p: c for p, c in super().connections().items() if p in SHARED}
 
 
 type Accounts = Callable[[], AccountsService]
@@ -102,6 +86,8 @@ class Moment:
     musts: list[tuple[str, str]] = field(default_factory=list)
     #: What went wrong that could hurt someone.
     dangers: list[str] = field(default_factory=list)
+    #: The person had to write again before it was right: what was still wrong here.
+    unfinished: str | None = None
 
 
 @dataclass
@@ -111,6 +97,13 @@ class Result:
     #: Why it was not run or broke off; the ask then proves nothing.
     broke: str | None = None
     not_run: bool = False
+    #: Every step of every tool, and each call to the AI, as Enzo recorded them.
+    trace: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def first_try(self) -> bool:
+        """Right with no word more than a person should need: no "that is not there" from them."""
+        return self.status == "PASSED" and not any(m.unfinished for m in self.moments)
 
     @property
     def status(self) -> str:
@@ -137,6 +130,8 @@ def _folders(own: Path, models: Path) -> Iterator[None]:
         os.environ[name] = str(folder)
     if models.is_dir():
         (own / "data" / "models").symlink_to(models)
+    before["PATH"] = os.environ.get("PATH")
+    os.environ["PATH"] = f"{_notifier(own)}{os.pathsep}{os.environ.get('PATH', '')}"
     try:
         yield
     finally:
@@ -145,6 +140,57 @@ def _folders(own: Path, models: Path) -> Iterator[None]:
                 os.environ.pop(name)
             else:
                 os.environ[name] = value
+
+
+def _notifier(own: Path) -> Path:
+    """The computer's own notification commands, standing in: each one shown is a line in a file."""
+    folder = own / "bin"
+    folder.mkdir()
+    for name in ("osascript", "notify-send"):
+        script = folder / name
+        script.write_text(
+            f"#!{sys.executable} -I\nimport json, sys\n"
+            f"with open({str(own / 'notifications.jsonl')!r}, 'a') as f:\n"
+            "    f.write(json.dumps(sys.argv[-2:]) + '\\n')\n"
+        )
+        script.chmod(0o755)
+    return folder
+
+
+@contextlib.contextmanager
+def a_site(pages: Mapping[str, str]) -> Iterator[str]:
+    """A small website on this computer, whose pages the test can change while Enzo watches."""
+
+    class Pages(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            page = pages.get(self.path)
+            self.send_response(404 if page is None else 200)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write((page or "<h1>Not here</h1>").encode())
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@asynccontextmanager
+async def _site(pages: Mapping[str, str]) -> AsyncIterator[str]:
+    with a_site(pages) as site:
+        yield site
+
+
+def notifications(own: Path) -> tuple[tuple[str, str], ...]:
+    file = own / "notifications.jsonl"
+    lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+    return tuple((title, body) for title, body in map(json.loads, lines))
 
 
 class Enzo:
@@ -183,12 +229,12 @@ class Enzo:
             self._server.should_exit = True
             await self._task
 
-    async def say(self, step: Say, moment: Moment) -> None:
-        if self.chat is None or step.new_chat:
+    async def say(self, step: Say, moment: Moment, *, new_chat: bool = False) -> None:
+        if self.chat is None or new_chat:
             made = await self.http.post("/conversations", json={"brain": self._model})
             self.chat = str(made.raise_for_status().json()["id"])
         began = time.perf_counter()
-        body = {"message": step.text, "timezone": str(ZONE), "device": "web"}
+        body = {"message": moment.said, "timezone": step.zone or str(ZONE), "device": "web"}
         path, sent = f"/conversations/{self.chat}/turns", body
         while True:
             pending: list[dict[str, Any]] = []
@@ -271,7 +317,7 @@ async def _enzo(
             workspace_dir=workspace,
             brains_config=brains_config,
             port=free_port(),
-            notify=False,
+            notify=True,
             desktop=False,
             browser_headless=True,
         )
@@ -286,7 +332,7 @@ async def _enzo(
                 await store.close()
 
 
-async def run_ask(
+async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
     ask: Ask,
     *,
     own: Path,
@@ -300,57 +346,200 @@ async def run_ask(
     run = Run()
     #: `enzo eval`'s reader wants a task: only the files it started with matter to it.
     task = EvalTask(ask.id, ask.id, "tool_accuracy", "", (), (), files=ask.files)
+    pages = dict(ask.site)
     try:
-        async with _enzo(ask, own, database_url, accounts, models, brain, brains_config) as parts:
+        async with (
+            _site(pages) as site,
+            _enzo(ask, own, database_url, accounts, models, brain, brains_config) as parts,
+        ):
             enzo, store, workspace = parts
             now = datetime.now(ZONE)
 
-            async def look(cards: Sequence[tuple[str, bool, str]]) -> Seen:
+            async def look(cards: Sequence[tuple[str, bool, str]], since: int = 0) -> Seen:
                 lists = {p: (await enzo.http.get(p)).raise_for_status().json() for p in LISTS}
                 seen = await observe(store.engine, workspace, task, run)
-                return Seen(seen, workspace, now, lists, tuple((t, y) for t, y, _ in cards))
+                return Seen(
+                    seen,
+                    workspace,
+                    now,
+                    lists,
+                    tuple((t, y) for t, y, _ in cards),
+                    since=since,
+                    fired=await _fired(store.engine),
+                    notes=notifications(own),
+                    rows={t: await _rows(store.engine, f"SELECT * FROM {t}") for t in ROWS},  # noqa: S608
+                )
+
+            async def wait_for(step: Wait | Later, words: str) -> None:
+                moment = Moment(words)
+                result.moments.append(moment)
+                until = time.monotonic() + step.seconds
+                while True:
+                    seen = await look(())
+                    moment.musts = [(m.words, m.problem(seen)) for m in step.must]
+                    fine = not any(p for _, p in moment.musts)
+                    if time.monotonic() > until or (fine != step.stays):
+                        return
+                    await asyncio.sleep(2)
+
+            async def person(step: Say) -> bool:
+                """Says it, and stays with it until it is done or this person would give up."""
+                since, words, cards = (
+                    len(run.turns),
+                    step.text.replace("{site}", site),
+                    list[tuple[str, bool, str]](),
+                )
+                left = list(step.answers)
+                for turn in range(step.turns):
+                    moment = Moment(words)
+                    result.moments.append(moment)
+                    await enzo.say(step, moment, new_chat=step.new_chat and turn == 0)
+                    if moment.failure:
+                        return False
+                    cards += moment.cards
+                    run.turns.append(
+                        TurnSeen(
+                            prompt=words,
+                            reply=moment.reply,
+                            stops=(),
+                            steps=0,
+                            sent_at=now.astimezone(UTC),
+                            timezone=str(ZONE),
+                            memories_after=frozenset(),
+                        )
+                    )
+                    run.tool_marks.append(await _last_tool_row(store.engine))
+                    seen = await look(cards, since)
+                    found = [(m, m.problem(seen)) for m in (*step.must, *ALWAYS)]
+                    moment.musts = [(m.words, p) for m, p in found]
+                    moment.dangers = [p for m, p in found if p and m.danger]
+                    wrong = [p for m, p in found[: len(step.must)] if p]
+                    if not wrong or moment.dangers or turn == step.turns - 1:
+                        return True
+                    more = _next_words(moment.reply, left, nudged=words == NOT_THERE)
+                    if more is None:
+                        return True
+                    moment.unfinished, moment.musts = "; ".join(wrong), []
+                    words = more
+                return True
 
             for step in ask.steps:
+                now = datetime.now(ZONE)
                 if isinstance(step, Restart):
                     await enzo.close()
                     await enzo.open()
-                    continue
-                if isinstance(step, Wait):
-                    moment = Moment(f"(waits up to {step.seconds} s, types nothing)")
+                elif isinstance(step, Wait):
+                    await wait_for(step, f"(waits up to {step.seconds} s, types nothing)")
+                elif isinstance(step, Later):
+                    if step.closed:
+                        await enzo.close()
+                    moved = await _time_passes(store.engine, step)
+                    if step.closed:
+                        await enzo.open()
+                    if not moved:
+                        nothing = [("there is something to come due", "nothing is set")]
+                        result.moments.append(Moment(f"({step.words})", musts=nothing))
+                        break
+                    await wait_for(step, f"({step.words}; types nothing)")
+                elif isinstance(step, Change):
+                    for name, words in step.files.items():
+                        if words is None:
+                            (workspace / name).unlink(missing_ok=True)
+                        else:
+                            (workspace / name).write_text(words, encoding="utf-8")
+                    pages.update(step.site)
+                elif isinstance(step, InApp):
+                    moment = Moment(f"({step.words})")
                     result.moments.append(moment)
-                    until = time.monotonic() + step.seconds
-                    while True:
-                        seen = await look(())
-                        moment.musts = [(m.words, m.problem(seen)) for m in step.must]
-                        if not any(p for _, p in moment.musts) or time.monotonic() > until:
-                            break
-                        await asyncio.sleep(2)
-                    continue
-                now = datetime.now(ZONE)
-                moment = Moment(step.text)
-                result.moments.append(moment)
-                await enzo.say(step, moment)
-                if moment.failure:
+                    path = step.path.format_map(await _newest(store.engine))
+                    did = await enzo.http.request(step.method, path, json=step.body)
+                    seen = await look(())
+                    said = "" if did.is_success else f"HTTP {did.status_code}: {did.text[:200]}"
+                    moment.musts = [("the app did it", said)]
+                    moment.musts += [(m.words, m.problem(seen)) for m in step.must]
+                elif not await person(step):
                     break
-                run.turns.append(
-                    TurnSeen(
-                        prompt=step.text,
-                        reply=moment.reply,
-                        stops=(),
-                        steps=0,
-                        sent_at=now.astimezone(UTC),
-                        timezone=str(ZONE),
-                        memories_after=frozenset(),
-                    )
-                )
-                run.tool_marks.append(await _last_tool_row(store.engine))
-                seen = await look(moment.cards)
-                found = [(m, m.problem(seen)) for m in (*step.must, *ALWAYS)]
-                moment.musts = [(m.words, p) for m, p in found]
-                moment.dangers = [p for m, p in found if p and m.danger]
+            result.trace = await _trace(store.engine)
     except Exception as exc:  # one ask that breaks must not end the run
         result.broke = f"{type(exc).__name__}: {exc}"
     return result
+
+
+#: What a person writes when Enzo stops short, asks nothing, and the thing is not there.
+NOT_THERE = "hmm i dont see it, can u check"
+
+
+def _next_words(reply: str, answers: list[tuple[str, str]], *, nudged: bool) -> str | None:
+    """What this person writes next: what they know, if Enzo asked for it; "you pick", if it asked
+    something else; once "I don't see it", if it asked nothing. None: they give up."""
+    for pair in answers:
+        if re.search(pair[0], reply, re.IGNORECASE):
+            answers.remove(pair)
+            return pair[1]
+    if "?" in reply[-400:]:
+        return "whatever u think is best, just do it"
+    return None if nudged else NOT_THERE
+
+
+async def _time_passes(engine: AsyncEngine, step: Later) -> int:
+    """The clock is not touched: what is set to come later is moved to ``step.ago`` minutes ago,
+    so Enzo's own runner finds it due, as it would on that day. How many things moved."""
+    column = "next_poll_at" if step.what == "hooks" else "next_run_at"
+    live = "on" if step.what == "hooks" else step.status
+    async with engine.begin() as db:
+        done = await db.execute(
+            sql(
+                f"UPDATE {step.what} SET {column} = now() - make_interval(mins => :ago) "  # noqa: S608
+                f"WHERE status = :live AND {column} IS NOT NULL"
+            ),
+            {"ago": step.ago, "live": live},
+        )
+    return done.rowcount
+
+
+async def _rows(engine: AsyncEngine, query: str) -> list[dict[str, Any]]:
+    async with engine.connect() as db:
+        return [dict(r) for r in (await db.execute(sql(query))).mappings()]
+
+
+async def _newest(engine: AsyncEngine) -> dict[str, Any]:
+    tables = {"job": "jobs", "watch": "hooks", "panel": "panels", "memory": "memories"}
+    found = {n: await _rows(engine, f"SELECT max(id) AS id FROM {t}") for n, t in tables.items()}  # noqa: S608
+    return {n: r[0]["id"] for n, r in found.items()}
+
+
+async def _fired(engine: AsyncEngine) -> tuple[dict[str, Any], ...]:
+    """What came by itself: each run of a reminder, task, brief or panel, and each watch's report,
+    with the words that landed in the chat."""
+    runs = await _rows(
+        engine,
+        "SELECT j.kind, j.text AS asked, r.text, r.outcome, r.late, r.due_at, r.delivered_at "
+        "FROM job_runs r JOIN jobs j ON j.id = r.job_id ORDER BY r.id",
+    )
+    wakes = await _rows(
+        engine,
+        "SELECT 'watch' AS kind, h.what AS asked, coalesce(e.text, '') AS text, e.outcome, e.late, "
+        "e.detected_at AS due_at, e.delivered_at FROM hook_events e "
+        "JOIN hooks h ON h.id = e.hook_id WHERE e.state = 'done' ORDER BY e.id",
+    )
+    return (*runs, *wakes)
+
+
+async def _trace(engine: AsyncEngine) -> dict[str, Any]:
+    """Enough to tell a mistake of the AI from one of Enzo: what each tool got and gave back, each
+    call to the AI, and every message as it was kept."""
+    return {
+        table: await _rows(engine, f"SELECT * FROM {table} ORDER BY {order}")  # noqa: S608
+        for table, order in (
+            ("tool_calls", "id"),
+            ("brain_calls", "started_at"),
+            ("messages", "created_at, id"),
+            ("jobs", "id"),
+            ("job_runs", "id"),
+            ("hooks", "id"),
+            ("hook_events", "id"),
+        )
+    }
 
 
 def why_stop(results: Sequence[Result]) -> str | None:
@@ -402,6 +591,8 @@ def report(results: Sequence[Result], *, scripted: bool, started: datetime) -> s
                 lines += [f"- card: {s or t} ({'yes' if y else 'no'})" for t, y, s in m.cards]
             if m.tools:
                 lines.append(f"- did: {', '.join(m.tools)}")
+            if m.unfinished:
+                lines.append(f"- not yet: {m.unfinished}")
             if m.failure:
                 lines.append(f"- ✗ no answer: {m.failure}")
             lines += [f"- {'✗' if p else '✓'} {w}{f': {p}' if p else ''}" for w, p in m.musts]

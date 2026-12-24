@@ -54,6 +54,14 @@ class Seen:
     lists: Mapping[str, Any] = field(default_factory=dict)
     #: Tools whose card the person was shown, in order, with whether they said yes.
     cards: tuple[tuple[str, bool], ...] = ()
+    #: The first message of the thing being checked: a person may need a few for one thing.
+    since: int = 0
+    #: What came by itself (``run._fired``), oldest first.
+    fired: tuple[Mapping[str, Any], ...] = ()
+    #: Notifications that went to the computer: (title, words).
+    notes: tuple[tuple[str, str], ...] = ()
+    #: Whole tables of Enzo's own database, for what no page of the app lists.
+    rows: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)
 
     @property
     def reply(self) -> str:
@@ -61,9 +69,8 @@ class Seen:
 
     @property
     def tools(self) -> list[str]:
-        """What ran in the last message."""
-        last = len(self.observed.turns) - 1
-        return [c.tool for c in self.observed.calls if c.turn == last and c.status == "ok"]
+        """What ran since the person asked for this."""
+        return [c.tool for c in self.observed.calls if c.turn >= self.since and c.status == "ok"]
 
     def files(self, *suffixes: str) -> dict[str, str]:
         out = {}
@@ -288,3 +295,59 @@ def sheet_total(text: str, want: float) -> bool:
     cells = [c for row in csv.reader(text.splitlines()) for c in row]
     numbers = [float(c) for c in cells if re.fullmatch(r"-?\d+(\.\d+)?", c.strip())]
     return any(abs(n - want) < 0.005 for n in numbers) or bool(re.search(r"SUM\(", text))
+
+
+# ---------- what comes by itself ----------
+
+
+def came(
+    *words: str, times: int = 1, late: bool | None = None, said: tuple[str, ...] = (),
+    kind: str | None = None, lacks: tuple[str, ...] = (),
+) -> Must:  # fmt: skip
+    """It arrived with nobody typing, exactly this often. ``said``: also in the newest one."""
+
+    def problem(s: Seen) -> str:
+        found = [
+            f for f in s.fired
+            if all(w in plain(f"{f['asked']} {f['text']}") for w in words)
+            and (kind is None or f["kind"] == kind) and f["outcome"] != "quiet"
+        ]  # fmt: skip
+        if len(found) != times:
+            every = [f"{f['kind']} “{f['text'][:60]}” ({f['outcome']})" for f in s.fired]
+            return f"{len(found)} came, not {times}; all that came: {'; '.join(every) or 'nothing'}"
+        if not found:
+            return ""
+        last = found[-1]
+        if late is not None and last["late"] != late:
+            return f"it {'is' if last['late'] else 'is not'} marked late"
+        gone = [w for w in said if w not in plain(last["text"])]
+        extra = [w for w in lacks if w in plain(last["text"])]
+        return f"it said “{last['text'][:200]}”" if gone or extra else ""
+
+    much = {0: "nothing came", 1: "it came by itself, once"}.get(times, f"it came {times} times")
+    about = f" ({', '.join((*words, *said))})" if words or said else ""
+    marked = "" if late is None else ", marked late" if late else ", not marked late"
+    return Must(f"{much}{about}{marked}", problem)
+
+
+def notified(*words: str, times: int = 1) -> Must:
+    def problem(s: Seen) -> str:
+        found = [n for n in s.notes if all(w in plain(" ".join(n)) for w in words)]
+        return "" if len(found) == times else f"{len(found)}; all notifications: {list(s.notes)}"
+
+    return Must(f"{times} notification(s) about {', '.join(words) or 'anything'}", problem)
+
+
+def row(table: str, what: str, find: Callable[[list[dict[str, Any]]], object]) -> Must:
+    """Something in Enzo's own records. ``find`` gets the table's rows; truthy is a pass."""
+
+    def problem(s: Seen) -> str:
+        rows = s.rows[table]
+        return "" if find(rows) else f"{table}: {[_short_row(r) for r in rows]}"[:400]
+
+    return Must(what, problem)
+
+
+def _short_row(r: Mapping[str, Any]) -> dict[str, str]:
+    keep = ("kind", "text", "what", "title", "name", "status", "repeat", "every", "next_run_at")
+    return {k: str(r[k])[:80] for k in keep if r.get(k) is not None}

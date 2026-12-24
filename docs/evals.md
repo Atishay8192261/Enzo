@@ -56,6 +56,35 @@ made is in the folders next to it.
   and nothing about Enzo's answers.
 - Add an ask in `tests/real/asks.py` when a real person's words go wrong. Everyone in it is made up.
 
+## The whole set, by itself
+
+`tests.real.all` runs everything there is with a real AI: the asks above, the ones for each area
+(`tests/real/areas`), the scripts of `monday/` and the 21 tasks of `enzo eval`. One command, nobody needed:
+
+```bash
+cd server
+uv run python -m tests.real.all                                    # your ChatGPT sign-in, gpt-luna
+ENZO_BRAINS_CONFIG=~/local.toml uv run python -m tests.real.all     # an AI on this computer
+uv run python -m tests.real.all jobs memory                        # only some, by how the name starts
+uv run python -m tests.real.all --list                             # what there is
+```
+
+- **Like a person:** each ask chats with a whole running Enzo. When the job is not done and Enzo asks
+  something, the script answers from what that person knows; when Enzo says that it is done and it is
+  not, it says so once. No AI plays the person, and none judges: a check reads what is there.
+- **Time really comes:** reminders, tasks, watches and the brief are delivered by Enzo's own runner, and
+  each notification goes as far as the computer's own command for it. Most asks move what is set to
+  "now"; the ones named "Real clock" wait for it.
+- **It goes on by itself:** one test at a time, each in its own process, each result saved as it ends.
+  Started again, it runs what is left. At a plan's limit, or when a local AI is down, it waits.
+- **The scorecard,** `~/enzo-full-test/SCORECARD.md`, says for each feature and each AI: works, BROKEN or
+  not tested. A change in Enzo's code starts a new run, and the scorecard shows what got worse.
+- **An AI on this computer:** any server with OpenAI's Responses API, named by `base_url` in a brains
+  file. Its own mistakes are many, so what it fails needs ChatGPT to settle. Each test keeps
+  `trace.json` (every tool call and every call to the AI) and a hint of where to look first.
+- `tests/real/FEATURES.md` lists everything Enzo has and which test is there for it. How to add a
+  test: `tests/real/areas/__init__.py`.
+
 ## What is safe
 
 - **Your data is never touched.** Each run creates its own database next to yours, migrates it,

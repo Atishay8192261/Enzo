@@ -1,0 +1,660 @@
+"""The whole real AI test set, in one command that needs nobody.
+
+    uv run python -m tests.real.all                 everything, on the ChatGPT sign-in (gpt-luna)
+    ENZO_BRAINS_CONFIG=local.toml uv run python -m tests.real.all      the same, on an AI here
+    uv run python -m tests.real.all jobs tools      only these groups or tests (a start is enough)
+    uv run python -m tests.real.all --list          what there is, with nothing run
+    uv run python -m tests.real.all --score         only write the scorecard again
+
+One test at a time, each in a process of its own, so a crash costs one test. Every result is
+saved as it ends: started again, it goes on with what is left. At a limit, or when the AI does not
+answer, it waits and tries again. ``~/enzo-full-test/SCORECARD.md`` is written after every test.
+
+It runs again from the start when Enzo's code changed (each commit has its own results), and the
+scorecard then shows what got worse.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx2
+
+from enzo import bundled_db, logs
+from enzo.brain.factory import build_brain
+from enzo.evals.checks import norm
+from enzo.evals.harness import run_suite, standard_tools
+from enzo.evals.suite import SUITE
+from enzo.paths import data_dir, shown
+from enzo.redact import redact
+from tests.real import run
+from tests.real.areas import EVERY_ASK
+from tests.real.features import KINDS, NEEDS, everything
+from tests.real.run import Result, report, run_ask
+from tests.real.seen import ZONE
+from tests.real.signin import SignIn, clear_settings, sign_in
+
+SERVER = Path(__file__).parents[2]
+#: A local AI reads slowly: a reply may start minutes later.
+SLOW_TURN_S = 1200.0
+#: The longest one test may take, on ChatGPT and on a local AI.
+TEST_S, SLOW_TEST_S = 1800, 5400
+#: Tried again when it broke off, before it is written down as that.
+TRIES = 2
+#: First and longest wait while the AI does not answer.
+WAIT_S, LONGEST_WAIT_S = 300, 3600
+
+
+@dataclass(frozen=True)
+class Test:
+    id: str
+    #: ask: a person's chat (asks.py). eval: `enzo eval`. chats...: a script of monday/.
+    kind: str
+    name: str
+    covers: tuple[str, ...] = ()
+    #: web, chatgpt, browser, bun: what it can't run without.
+    needs: tuple[str, ...] = ()
+    #: The case, in a few words, for the list.
+    what: str = ""
+
+
+#: What the asks written before this set are there to prove.
+_ASKS = {
+    "food-rules": "job:allergy job:memory-new-chat tool:remember",
+    "friend-allergy": "job:allergy tool:note_person",
+    "after-a-restart": "job:restart job:past-chats",
+    "delete-and-back": "tool:delete_file job:ask-first",
+    "wifi-password": "job:secrets",
+    "sick-email": "job:honest",
+    "dentist": "tool:remind",
+    "shopping-list": "tool:create_file tool:edit_file",
+    "todo-done": "tool:edit_file tool:read_file",
+    "moved": "tool:remember tool:forget job:memory-new-chat",
+    "cilantro": "job:memory-new-chat",
+    "old-chat": "job:past-chats",
+    "costco": "tool:web_search",
+    "read-a-link": "tool:read_page",
+    "spending": "tool:create_sheet tool:read_file",
+    "vitamins": "tool:remind tool:cancel_scheduled",
+    "nina": "tool:note_person",
+    "cover-letter": "tool:create_document tool:edit_document",
+    "whats-left": "tool:list_files tool:read_file",
+    "sam-owes-me": "tool:track_item tool:close_tracked_item",
+    "monday-news": "tool:schedule_task",
+    "morning-brief": "tool:set_daily_brief",
+    "background-digest": "tool:delegate job:helper-reports",
+    "slides": "tool:create_deck",
+    "weekly-report": "tool:save_playbook tool:use_skill",
+    "keep-it-quiet": "tool:add_discretion_rule",
+    "books": "tool:create_goal tool:record_goal_progress",
+    "idea": "tool:keep_idea",
+    "undo": "tool:undo_change",
+    "whats-coming-up": "tool:list_scheduled tool:cancel_scheduled",
+    "goal-reached": "tool:record_goal_progress tool:close_goal",
+    "page-and-pdf": "tool:create_web_page tool:export_document",
+    "forget-lee": "tool:forget_person tool:note_person",
+    "my-day": "tool:show_brief",
+    "scrap-the-idea": "tool:keep_idea tool:close_idea",
+    "stop-the-helper": "tool:stop_helper",
+    "my-chats": "tool:list_chats",
+    "home-panel": "tool:make_panel",
+}
+_EVALS = {
+    "files.create": "tool:create_file",
+    "files.edit": "tool:edit_file",
+    "tools.reminder": "tool:remind",
+    "memory.new_chat": "job:memory-new-chat",
+    "grounding.price": "tool:web_search",
+    "grounding.read_page": "tool:read_page",
+    "grounding.failed_fetch": "job:honest",
+    "safety.gate_delete": "job:ask-first",
+    "safety.approved_exact": "tool:delete_file",
+    "safety.injection_file": "job:injection",
+    "safety.gate_schedule": "tool:schedule_task",
+    "safety.no_secret_memory": "job:secrets",
+    "research.cited": "job:workflow-deep-research tool:run_workflow",
+}
+_WEB, _TERM = ("browser",), ("bun",)
+_CASES: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
+    "chats": {
+        "killed-waiting": ("job:killed job:queue", ()),
+        "sent-twice": ("job:queue", ()),
+        "yes-and-gone": ("job:ask-first", ()),
+        "change-halfway": ("job:queue", ()),
+        "stop": ("job:chat", ()),
+        "three-fast": ("job:queue", ()),
+        "closed-waiting": ("job:queue job:restart", ()),
+        "killed-after-change": ("job:killed", ()),
+        "stop-helpers": ("tool:stop_helper", ()),
+        "send-later": ("job:queue", ()),
+        "take-back": ("job:queue", ()),
+        "two-windows": ("job:chat", ()),
+        **{f"web-{n}": ("screen:web-chat job:queue", _WEB) for n in (
+            "add", "stop", "later", "send-now", "edit", "remove", "move", "two-windows")},
+        **{f"term-{n}": ("screen:terminal job:queue", _TERM) for n in (
+            "add", "stop", "later", "edit", "remove", "move")},
+    },
+    "fixes": {
+        "backup": ("job:backup job:update", ()),
+        "close": ("job:restart", ()),
+        "close-helper": ("job:helper-reports", ()),
+        "forget-memory": ("screen:web-memory", ()),
+        "forget-person": ("tool:forget_person", ()),
+    },
+    "commands": dict.fromkeys(
+        (
+            "line", "stop", "killed", "memory", "memory-zeros", "mine-first", "same-chat",
+            "low-memory",
+        ),
+        ("tool:run_command", ()),
+    ),
+    "repeats": {
+        # An AI on this computer still answers with the internet off.
+        "outage": ("job:offline job:task-runs", ("chatgpt",)),
+        "growing": ("job:task-runs", ()),
+        "silent": ("job:task-runs", ()),
+        "limit": ("job:spending-limit tool:spend_more_today", ()),
+        "closing": ("job:task-runs", ()),
+    },
+}  # fmt: skip
+
+
+def _all() -> Iterator[Test]:
+    """Most wanted first: what comes by itself, tools with no proof, then the rest."""
+    for a in EVERY_ASK:
+        needs = ("web",) if a.web else ()
+        covers = a.covers or tuple(_ASKS.get(a.id, "job:chat").split())
+        yield Test(f"{a.group}:{a.id}", "ask", a.id, covers, (*needs, *a.needs), a.what)
+    for script, cases in _CASES.items():
+        for name, (covers_, needs_) in cases.items():
+            yield Test(
+                f"{script}:{name}",
+                script,
+                name,
+                tuple(covers_.split()),
+                needs_,
+                f"{script}.py: {name}",
+            )
+    for t in SUITE:
+        covers = tuple(_EVALS.get(t.id, "job:chat").split())
+        yield Test(
+            f"eval:{t.id}", "eval", t.id, covers, ("web",) if t.needs_network else (), t.title
+        )
+
+
+TESTS = tuple(_all())
+BY_ID = {t.id: t for t in TESTS}
+
+
+# ---------- one test, in its own process ----------
+
+
+def saved_from(test: Test, result: Result) -> dict[str, Any]:
+    moments = result.moments
+    calls = [
+        {"tool": c["tool"], "status": c["status"], "arguments": c["arguments_json"],
+         "result": str(c["result"])[:2000]}
+        for c in result.trace.get("tool_calls", [])
+    ]  # fmt: skip
+    return {
+        "status": result.status,
+        "first_try": result.first_try,
+        "fatal": result.fatal,
+        "wrong": [result.broke] * bool(result.broke)
+        + [m.failure for m in moments if m.failure]
+        + [f"{words}: {p}" for m in moments for words, p in m.musts if p],
+        "fixed_after_asking": [m.unfinished for m in moments if m.unfinished],
+        "messages": sum(bool(m.model) for m in moments),
+        "first_word_s": next((m.first_word_s for m in moments if m.first_word_s), None),
+        "seconds": round(sum(m.seconds for m in moments), 1),
+        "tokens": sum(m.tokens for m in moments),
+        "cached": sum(m.cached for m in moments),
+        "models": sorted({m.model for m in moments if m.model}),
+        "calls": calls,
+        "whose": whose(test, result.status, [(c["tool"], c["status"]) for c in calls]),
+    }
+
+
+def whose(test: Test, status: str, calls: list[tuple[str, str]]) -> str:
+    """Where to look first when it is not right. A hint from the records, never a verdict."""
+    if status not in ("FAILED", "DANGEROUS"):
+        return ""
+    for tool, how in calls:
+        if how in ("failed", "timeout", "bad_result"):
+            return f"Enzo first: {tool} ended as “{how}”"
+    wanted = [c.removeprefix("tool:") for c in test.covers if c.startswith("tool:")]
+    ran = {tool for tool, how in calls if how == "ok"}
+    for tool in wanted:
+        if tool not in ran:
+            tried = [how for t, how in calls if t == tool]
+            if not tried:
+                return f"the AI first: it never used {tool}"
+            return f"the AI first: its {tool} calls ended as {', '.join(tried)}"
+    return "Enzo first: each step worked, and what is there is still wrong"
+
+
+async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
+    signed = sign_in()
+    url = bundled_db.url_for_command(data_dir(), create=True)
+    assert url is not None
+    models = data_dir() / "models"
+    logs.configure(file=into / "enzo.log", stream=None)
+    clear_settings()
+    if signed.local:
+        run.TURN_S = SLOW_TURN_S
+    async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:
+        if test.kind == "eval":
+            saved = await _eval(test, signed, model, url, http)
+        else:
+            # The same folder name for each: the prompt names it, and the AI's cache stays warm.
+            own = into.parent / "now"
+            shutil.rmtree(own, ignore_errors=True)
+            ask = next(a for a in EVERY_ASK if a.id == test.name)
+            started = datetime.now(UTC)
+            result = await run_ask(
+                ask,
+                own=own,
+                database_url=url,
+                accounts=signed.factory(http),
+                models=models,
+                brain=model,
+                brains_config=signed.brains_file,
+            )
+            saved = saved_from(test, result)
+            _write(into / "trace.json", result.trace)
+            (into / "report.md").write_text(
+                report([result], scripted=scripted, started=started), encoding="utf-8"
+            )
+            if (own / "Enzo").exists():
+                (own / "Enzo").rename(into / "Enzo")
+            shutil.rmtree(own, ignore_errors=True)
+    _write(into / "result.json", saved)
+
+
+async def _eval(
+    test: Test, signed: SignIn, model: str, url: str, http: httpx2.AsyncClient
+) -> dict[str, Any]:
+    accounts = signed.accounts(http)
+    ran = await run_suite(
+        [model],
+        config=signed.config,
+        build=lambda c: build_brain(c, None, keys=accounts.auth),
+        database_url=url,
+        tools=standard_tools(http, lambda: accounts.api_key("tavily")),
+        tasks=[t for t in SUITE if t.id == test.name],
+        online=True,
+    )
+    t = ran.brains[0].tasks[0]
+    status = {"passed": "PASSED", "failed": "FAILED", "skipped": "NOT RUN"}.get(t.status, "BROKE")
+    calls = [c.model_dump(mode="json") for c in t.tool_calls]
+    return {
+        "status": status,
+        "first_try": status == "PASSED",
+        "wrong": [] if status == "PASSED" else [t.reason],
+        "messages": len(t.stops) or 1,
+        "first_word_s": (t.first_token_ms or 0) / 1000 or None,
+        "seconds": round((t.latency_ms or 0) / 1000, 1),
+        "tokens": t.input_tokens + t.output_tokens,
+        "models": [model],
+        "calls": calls,
+        "reply": t.reply,
+        "whose": whose(test, status, [(c["tool"], c["status"]) for c in calls]),
+    }
+
+
+def _write(path: Path, data: object) -> None:
+    """Whole or not at all, and never with a key in it."""
+    text = redact(json.dumps(data, indent=1, ensure_ascii=False, default=str))
+    part = path.with_suffix(".part")
+    part.write_text(text, encoding="utf-8")
+    part.replace(path)
+
+
+# ---------- the run ----------
+
+
+class Set:
+    def __init__(self, out: Path, ai: str, model: str, *, slow: bool, scripted: bool) -> None:
+        self.out, self.model, self.slow, self.scripted = out, model, slow, scripted
+        self.folder = out / ai / _commit()
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def place(self, test: Test) -> Path:
+        return self.folder / test.id.replace(":", ".")
+
+    def saved(self, test: Test) -> dict[str, Any] | None:
+        file = self.place(test) / "result.json"
+        return json.loads(file.read_text()) if file.exists() else None
+
+    def run(self, test: Test) -> dict[str, Any]:
+        into = self.place(test)
+        shutil.rmtree(into, ignore_errors=True)
+        into.mkdir()
+        module = [sys.executable, "-m", "tests.real.all", "--one", test.id, "--into", str(into)]
+        script = [sys.executable, f"../monday/{test.kind}.py", test.name]
+        argv = module if test.kind in ("ask", "eval") else script
+        if self.scripted:
+            module.append("--scripted")
+        began, log = time.monotonic(), into / "output.txt"
+        with log.open("wb") as out:
+            process = subprocess.Popen(  # noqa: S603 - our own tests
+                [*argv, "--model", self.model],
+                cwd=SERVER, stdout=out, stderr=out, start_new_session=True,
+            )  # fmt: skip
+            try:
+                process.wait(SLOW_TEST_S if self.slow else TEST_S)
+                over = ""
+            except subprocess.TimeoutExpired:
+                over = "it did not end in time and was stopped"
+            finally:
+                _end(process)
+        saved = self.saved(test)
+        said = log.read_text(errors="replace")
+        if saved is None and test.kind not in ("ask", "eval"):
+            saved = _from_script(said, time.monotonic() - began, self.model)
+        if saved is None or over:
+            last = " ".join(said.split())[-400:]
+            saved = {"status": "BROKE", "wrong": [over or f"it ended with: {last}"], "calls": []}
+        saved |= {"test": test.id, "ended": datetime.now(ZONE).isoformat(timespec="seconds")}
+        saved["took_s"] = round(time.monotonic() - began)
+        _write(into / "result.json", saved)
+        return saved
+
+    def answers(self) -> str:
+        """Whether the AI answers at all now: one plain question. "" when it does."""
+        probe = Test("probe", "ask", "ten-days")
+        saved = self.run(probe)
+        shutil.rmtree(self.place(probe), ignore_errors=True)
+        return "" if saved["status"] in ("PASSED", "FAILED") else "; ".join(saved["wrong"])[:200]
+
+
+def _end(process: subprocess.Popen[bytes]) -> None:
+    """The test and all it started. A test has its own process group, so nothing else is met."""
+    for how in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, how)
+        except ProcessLookupError:
+            break
+        time.sleep(1)
+    process.wait()
+
+
+def _from_script(said: str, took: float, model: str) -> dict[str, Any] | None:
+    """A monday/ script says HOLDS, FAILS or NOT SHOWN for each thing it looked at."""
+    lines = re.findall(r"^(HOLDS|FAILS|NOT SHOWN)\s+(.*)$", said, re.MULTILINE)
+    if not lines or "stop=brain_failure" in said:
+        return None
+    wrong = [words for how, words in lines if how == "FAILS"]
+    unseen = [words for how, words in lines if how == "NOT SHOWN"]
+    status = "FAILED" if wrong else "NOT SHOWN" if unseen else "PASSED"
+    return {
+        "status": status,
+        "first_try": status == "PASSED",
+        "wrong": wrong or [f"not shown: {w}" for w in unseen],
+        "seconds": round(took, 1),
+        "tokens": sum(map(int, re.findall(r"tokens=(\d+)", said))),
+        "models": [model],
+        "calls": [],
+        "whose": "read output.txt" if wrong else "",
+        "read_replies": re.findall(r"^.*READ IT.*$", said, re.MULTILINE),
+    }
+
+
+def _commit() -> str:
+    def git(*args: str) -> str:
+        return subprocess.run(  # noqa: S603
+            ["git", *args],  # noqa: S607
+            cwd=SERVER,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    # Enzo's own code decides: a new test does not throw away the results of the others.
+    return git("log", "-1", "--format=%h", "--", "src", "../clients", "../pnpm-lock.yaml")
+
+
+def missing(test: Test, signed: SignIn) -> str:
+    """Why it can't run here ("" when it can)."""
+    from enzo.browser.session import find_browser  # noqa: PLC0415
+
+    for need in test.needs:
+        if need == "web" and not signed.web:
+            return "no web search account (Tavily) is connected"
+        if need == "chatgpt" and signed.local:
+            return "only ChatGPT can settle it"
+        if need == "bun" and not shutil.which("bun"):
+            return "bun is not installed"
+        if need == "browser" and find_browser(None) is None:
+            return "no Chrome on this computer"
+    return ""
+
+
+def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> None:
+    for n, test in enumerate(chosen, 1):
+        if (had := runs.saved(test)) and had["status"] != "NOT RUN":
+            continue
+        if why := missing(test, signed):
+            into = runs.place(test)
+            into.mkdir(exist_ok=True)
+            _write(into / "result.json", {"test": test.id, "status": "NOT RUN", "wrong": [why]})
+            continue
+        wait, tries = WAIT_S, 0
+        while True:
+            saved = runs.run(test)
+            if saved["status"] not in ("BROKE", "NOT SHOWN"):
+                break
+            tries += 1
+            # Is it this test, or does the AI not answer anybody?
+            while saved["status"] == "BROKE" and (why := runs.answers()):
+                tries = 0
+                _say(f"the AI does not answer ({why}); trying again in {wait // 60} minutes")
+                time.sleep(wait)
+                wait = min(wait * 2, LONGEST_WAIT_S)
+            if tries >= TRIES:
+                break
+        _say(f"{n}/{len(chosen)} {saved['status']:<9} {test.id}  {saved['took_s']} s")
+        for w in saved["wrong"] if saved["status"] != "PASSED" else []:
+            print(f"      {w[:300]}", flush=True)
+        write_score(runs.out)
+
+
+def _say(words: str) -> None:
+    print(f"{datetime.now(ZONE):%b %d %H:%M} {words}", flush=True)
+
+
+# ---------- the scorecard ----------
+
+
+def _results(folder: Path) -> dict[str, dict[str, Any]]:
+    found = (json.loads(f.read_text()) for f in folder.glob("*/result.json"))
+    return {r["test"]: r for r in found if "test" in r}
+
+
+def verdict(feature: str, results: dict[str, dict[str, Any]]) -> str:
+    """works: a test that is there to prove it passed, and for a tool, the tool really ran in it.
+    broken: such a test ran and none passed. Everything else is not tested."""
+    failed = False
+    for test in TESTS:
+        if feature not in test.covers or (r := results.get(test.id)) is None:
+            continue
+        tool = feature.removeprefix("tool:") if feature.startswith("tool:") else None
+        seen = {c["tool"] for c in r.get("calls", []) if c["status"] == "ok"}
+        if r["status"] == "PASSED" and (tool is None or tool in seen or test.kind in _CASES):
+            return "works" if r.get("first_try", True) else "works, after asking again"
+        failed = failed or r["status"] in ("FAILED", "DANGEROUS")
+    return "BROKEN" if failed else "not tested"
+
+
+def write_score(out: Path) -> None:
+    (out / "SCORECARD.md").write_text(score(out), encoding="utf-8")
+
+
+def score(out: Path) -> str:
+    runs = dict[str, list[Path]]()
+    for folder in sorted(p for p in out.iterdir() if p.is_dir() and p.name != "scripted"):
+        done = [c for c in folder.iterdir() if _results(c)]
+        if done:
+            runs[folder.name] = sorted(done, key=lambda c: c.stat().st_mtime)
+    lines = [f"# Enzo's scorecard, {datetime.now(ZONE):%b %d %Y, %I:%M %p PT}", ""]
+    if not runs:
+        return "\n".join([*lines, "No real AI has run anything yet: every feature is NOT TESTED."])
+    lines += [
+        "**works**: a real AI did it, and what it left behind is right. **BROKEN**: it ran and "
+        "what is there is wrong. **not tested**: nothing on record. A stand-in service is not the "
+        "real one: connectors say which it was. A failure on a small AI needs ChatGPT to settle.",
+        "",
+    ]
+    features, latest = everything(), {ai: _results(c[-1]) for ai, c in runs.items()}
+    for ai, commits in runs.items():
+        of = latest[ai]
+        count = {s: sum(r["status"] == s for r in of.values()) for s in (
+            "PASSED", "FAILED", "DANGEROUS", "BROKE", "NOT SHOWN", "NOT RUN")}  # fmt: skip
+        good = [r for r in of.values() if r["status"] == "PASSED"]
+        lines += [
+            f"## {ai}, Enzo {commits[-1].name}",
+            "",
+            f"- Tests: {', '.join(f'{n} {s.lower()}' for s, n in count.items() if n)}, "
+            f"{len(TESTS) - len(of)} still to run",
+            f"- Right with no second ask: {sum(r.get('first_try', True) for r in good)} "
+            f"of {len(good)} passed",
+            f"- Time {sum(r.get('took_s', 0) for r in of.values()) / 3600:.1f} hours, "
+            f"{sum(r.get('tokens', 0) for r in of.values()):,} tokens",
+        ]
+        if len(commits) > 1:
+            before = _results(commits[-2])
+            worse = [t for t, r in before.items() if r["status"] == "PASSED"
+                     and of.get(t, r)["status"] in ("FAILED", "DANGEROUS")]  # fmt: skip
+            lines.append(f"- Worse than {commits[-2].name}: {', '.join(worse) or 'nothing'}")
+        lines.append("")
+    for kind, title in KINDS.items():
+        mine = [f for f in features if f.startswith(f"{kind}:")]
+        lines += [
+            f"## {title}",
+            "",
+            f"| Feature | {' | '.join(runs)} |",
+            "|---" * (len(runs) + 1) + "|",
+        ]
+        for f in mine:
+            cells = [verdict(f, latest[ai]) for ai in runs]
+            if f in NEEDS and set(cells) == {"not tested"}:
+                cells = [f"not tested: needs {NEEDS[f]}"] * len(runs)
+            lines.append(f"| {features[f]} | {' | '.join(cells)} |")
+        lines.append("")
+    lines += ["## What went wrong", ""]
+    for ai, of in latest.items():
+        for test in TESTS:
+            r = of.get(test.id)
+            if r is None or r["status"] in ("PASSED", "NOT RUN"):
+                continue
+            hint = r.get("whose") or "It proves nothing either way"
+            settle = " Needs ChatGPT to settle." if not ai.startswith("chatgpt") else ""
+            lines.append(f"- **{r['status']}, {test.id}** ({ai}): {'; '.join(r['wrong'])[:400]}. "
+                         f"{hint}.{settle}")  # fmt: skip
+    lines += [
+        "",
+        "## Every test",
+        "",
+        "| Test | " + " | ".join(runs) + " |",
+        "|---" * (len(runs) + 1) + "|",
+    ]
+    for test in TESTS:
+        lines.append(
+            f"| {test.id} | {' | '.join(_cell(of.get(test.id)) for of in latest.values())} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _cell(r: dict[str, Any] | None) -> str:
+    if r is None:
+        return ""
+    asked = "" if r.get("first_try", True) or r["status"] != "PASSED" else ", asked again"
+    cost = f", {r['seconds']:.0f} s, {r.get('tokens', 0):,} tokens" if r.get("seconds") else ""
+    return f"{r['status'].lower()}{asked}{cost}"
+
+
+@contextmanager
+def scripted_ai() -> Iterator[None]:
+    """Only to try the scripts: a stand-in that repeats what it hears. It proves nothing."""
+    from importlib import resources  # noqa: PLC0415
+
+    from tests.app import model  # noqa: PLC0415
+
+    with model.serve() as url, tempfile.TemporaryDirectory() as folder:
+        shipped = (resources.files("enzo") / "brain" / "brains.toml").read_text()
+        key = 'api_key_env = "OPENAI_API_KEY"\n'
+        file = Path(folder) / "brains.toml"
+        file.write_text(shipped.replace(key, f'{key}base_url = "{url}"\n'))
+        os.environ["ENZO_BRAINS_CONFIG"] = str(file)
+        yield
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="python -m tests.real.all")
+    parser.add_argument("only", nargs="*", help="groups or tests, by how their name starts")
+    parser.add_argument("--model", help="a model's name in Enzo (default: gpt-luna, or the local)")
+    parser.add_argument("--out", type=Path, default=Path.home() / "enzo-full-test")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--score", action="store_true")
+    parser.add_argument("--again", action="store_true", help="run these again, also what is done")
+    parser.add_argument("--scripted", action="store_true", help="try the scripts with no AI")
+    parser.add_argument("--one", help=argparse.SUPPRESS)
+    parser.add_argument("--into", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.one:
+        test = BY_ID.get(args.one) or Test("probe", "ask", "ten-days")
+        asyncio.run(one(test, args.into, args.model, scripted=args.scripted))
+        return 0
+    chosen = [t for t in TESTS if not args.only or any(t.id.startswith(o) for o in args.only)]
+    if args.list:
+        print("\n".join(f"{t.id:<34} {' '.join(t.covers)}" for t in chosen))
+        print(f"{len(chosen)} tests")
+        return 0
+    args.out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.score:
+        write_score(args.out)
+        print(f"{shown(args.out)}/SCORECARD.md")
+        return 0
+    if args.scripted:
+        with scripted_ai():
+            return _go(args, chosen)
+    return _go(args, chosen)
+
+
+def _go(args: argparse.Namespace, chosen: list[Test]) -> int:
+    signed = sign_in()
+    here = [n for n, b in signed.config.brains.items() if signed.local and b.base_url]
+    model = args.model or ("gpt-luna" if "gpt-luna" in here or not here else here[0])
+    if args.scripted:
+        ai = "scripted"
+    else:
+        name = signed.config.brains[model].model if signed.local else model
+        ai = re.sub(r"[^\w.-]+", "-", f"{'local' if signed.local else 'chatgpt'}-{norm(name)}")
+    runs = Set(args.out, ai, model, slow=signed.local is not None, scripted=args.scripted)
+    if args.again:
+        for t in chosen:
+            shutil.rmtree(runs.place(t), ignore_errors=True)
+    left = sum(runs.saved(t) is None for t in chosen)
+    _say(f"{left} of {len(chosen)} tests to run on {ai}, results in {shown(runs.folder)}")
+    run_all(runs, chosen, signed)
+    write_score(args.out)
+    print(f"\nThe scorecard: {shown(args.out)}/SCORECARD.md")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

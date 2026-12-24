@@ -5,12 +5,13 @@
     uv run python -m tests.real --times 3         each one three times (a model varies)
     uv run python -m tests.real --model gpt-luna  one model instead of Auto
 
+``tests.real.all`` runs these and everything else, by itself, and keeps the scorecard.
+
 Only a ChatGPT sign-in is used, so nothing is billed per token: with an API key it stops.
 """
 
 import argparse
 import asyncio
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,16 +19,10 @@ from pathlib import Path
 import httpx2
 
 from enzo import bundled_db, logs
-from enzo.accounts.chatgpt import host_id
-from enzo.accounts.check import check_api_key
-from enzo.accounts.service import AccountsService
-from enzo.accounts.vault import open_vault
-from enzo.brain.config import load_config
-from enzo.config import Settings
-from enzo.gateway.connections import SERVICES
 from enzo.paths import data_dir, shown
-from tests.real.asks import ASKS
-from tests.real.run import Result, SharedStore, SharedVault, new_folder, report, run_ask, why_stop
+from tests.real.areas import EVERY_ASK as ASKS
+from tests.real.run import Result, new_folder, report, run_ask, why_stop
+from tests.real.signin import clear_settings, sign_in
 
 
 async def main() -> int:
@@ -41,17 +36,8 @@ async def main() -> int:
     if unknown := set(args.asks) - set(ids):
         parser.error(f"no ask {', '.join(sorted(unknown))}")
 
-    mine = Settings()
-    config = load_config(None)
-    key = mine.vault_key.get_secret_value() if mine.vault_key else None
-    store = SharedStore(
-        SharedVault(open_vault(mine.config_dir, key)), mine.config_dir / "connections.json"
-    )
-    connected = store.connections()
-    if "openai" not in connected or connected["openai"].method != "chatgpt":
-        print("✗ Sign in with ChatGPT in Enzo first (an API key would be billed per token).")
-        return 1
-    web = "tavily" in connected
+    signed = sign_in()
+    web = signed.web
     url, models = bundled_db.url_for_command(data_dir(), create=True), data_dir() / "models"
     assert url is not None
     folder = new_folder(args.out)
@@ -61,19 +47,10 @@ async def main() -> int:
     if now.exists():
         now.rename(folder / "left-by-a-killed-run")
     logs.configure(file=folder / "enzo.log", stream=None)
-    # Never a key from the shell, and none of this Enzo's own addresses or folders.
-    for name in [n for n in os.environ if n.startswith("ENZO_")]:
-        del os.environ[name]
-    os.environ["ENZO_UPDATE_CHECK"] = "off"
+    clear_settings()
 
     started, results = datetime.now(UTC), list[Result]()
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:
-
-        def accounts() -> AccountsService:
-            made = AccountsService(config, store, check_api_key, services=SERVICES)
-            made.enable_chatgpt(host_id(mine.config_dir), http)
-            return made
-
         chosen = [a for a in ASKS if not args.asks or a.id in args.asks]
         stopped: str | None = None
         for ask in chosen:
@@ -86,9 +63,10 @@ async def main() -> int:
                         ask,
                         own=now,
                         database_url=url,
-                        accounts=accounts,
+                        accounts=signed.factory(http),
                         models=models,
                         brain=args.model,
+                        brains_config=signed.brains_file,
                     )
                     now.rename(folder / (ask.id if args.times == 1 else f"{ask.id}-{n}"))
                 results.append(result)

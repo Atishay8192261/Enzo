@@ -39,6 +39,12 @@ class Say:
     new_chat: bool = False
     #: Cards the person says yes to. Any other card gets a no, and the report shows it.
     yes: tuple[str, ...] = ()
+    #: What this person knows when Enzo asks: (words to find in its question, what they answer).
+    answers: tuple[tuple[str, str], ...] = ()
+    #: The most messages they write for this one thing, before they give up on it.
+    turns: int = 3
+    #: Where they are, when not at home.
+    zone: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,15 +58,67 @@ class Wait:
 
     must: tuple[Must, ...]
     seconds: int = 300
+    #: It has to be so all this time, not only at some moment of it (nothing comes twice).
+    stays: bool = False
+
+
+@dataclass(frozen=True)
+class Later:
+    """The day comes, with nobody typing. The computer's clock is not touched: what is set to come
+    later is moved to ``ago`` minutes ago, and Enzo's own runner finds it due. With ``closed``,
+    Enzo was not running then, and is opened after."""
+
+    must: tuple[Must, ...]
+    words: str = "clock moved: what is set comes due"
+    #: ``jobs`` (reminders, tasks, briefs, panels) or ``hooks`` (watches).
+    what: str = "jobs"
+    status: str = "active"
+    ago: int = 0
+    closed: bool = False
+    seconds: int = 300
+    stays: bool = False
+
+
+@dataclass(frozen=True)
+class InApp:
+    """Something the person presses in the app instead of typing it. ``{job}``, ``{watch}``,
+    ``{panel}`` and ``{memory}`` in the path are the newest one's number."""
+
+    words: str
+    method: str
+    path: str
+    body: Mapping[str, object] | None = None
+    must: tuple[Must, ...] = ()
+
+
+@dataclass(frozen=True)
+class Change:
+    """The world changes: files of the person's (None: gone), or pages of the stand-in site."""
+
+    files: Mapping[str, str | None] = field(default_factory=dict)
+    site: Mapping[str, str] = field(default_factory=dict)
+
+
+type Step = Say | Restart | Wait | Later | InApp | Change
 
 
 @dataclass(frozen=True)
 class Ask:
     id: str
-    steps: tuple[Say | Restart | Wait, ...]
+    steps: tuple[Step, ...]
     files: Mapping[str, str] = field(default_factory=dict)
+    #: Pages of a small site on this computer; ``{site}`` in a message is its address.
+    site: Mapping[str, str] = field(default_factory=dict)
     #: Needs web search: not run when no search account is connected.
     web: bool = False
+    #: The features it is there to prove, as ``features.py`` names them ("tool:remind").
+    covers: tuple[str, ...] = ()
+    #: What else it can't run without: "browser", "bun", "chatgpt".
+    needs: tuple[str, ...] = ()
+    #: Which part of the set it belongs to (``all.py`` runs them in the order of the list).
+    group: str = "asks"
+    #: The case, in a few words, for the list.
+    what: str = ""
 
 
 def tomorrow(now: datetime) -> date:

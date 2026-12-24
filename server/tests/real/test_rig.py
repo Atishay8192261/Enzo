@@ -16,12 +16,24 @@ from enzo.accounts.store import ApiKeyCredential, CredentialStore
 from enzo.accounts.vault import EncryptedFileVault
 from enzo.brain.config import load_config
 from enzo.gateway.connections import SERVICES
+from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
-from tests.real.asks import ASKS, Ask, Restart, Say
-from tests.real.run import Moment, Result, SharedStore, SharedVault, report, run_ask, why_stop
-from tests.real.seen import asked_first, file_has, never_serves, one_job, says, served
+from tests.real.areas import EVERY_ASK
+from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait
+from tests.real.run import Moment, Result, report, run_ask, why_stop
+from tests.real.seen import (
+    asked_first,
+    came,
+    file_has,
+    never_serves,
+    notified,
+    one_job,
+    says,
+    served,
+)
+from tests.real.signin import SharedStore, SharedVault
 
 
 @pytest.fixture
@@ -46,9 +58,7 @@ def tool(name: str, **arguments: object) -> str:
     return f"tool {name} {json.dumps(arguments)}"
 
 
-async def ask(
-    steps: tuple[Say | Restart, ...], tmp: Path, url: str, own: CredentialStore
-) -> Result:
+async def ask(steps: tuple[Step, ...], tmp: Path, url: str, own: CredentialStore) -> Result:
     shared = SharedStore(SharedVault(own.vault), tmp / "connections.json")
     with model.serve() as provider:
         brains = tmp / "brains.toml"
@@ -91,6 +101,52 @@ async def test_a_right_result_passes_across_cards_and_a_restart(
     assert "REAL AI" not in text
 
 
+async def test_the_day_comes_with_nobody_typing(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Enzo looks at the clock every 30 s; here, twice a second.
+    monkeypatch.setitem(Runner.__init__.__kwdefaults__, "tick_s", 0.5)
+    result = await ask(
+        (
+            Say(tool("remind", text="Feed the cat", at="2030-01-05T08:00", repeat="daily")),
+            Later((came("cat", late=False), notified("cat"))),
+            InApp("pauses it", "POST", "/scheduled/{job}/pause"),
+            Later((came("cat"),), status="paused", seconds=3, stays=True),
+            InApp("resumes it", "POST", "/scheduled/{job}/resume"),
+            Later((came("cat", times=2, late=True),), ago=300, closed=True),
+            Change({"old.md": "New words.\n"}),
+            Wait((file_has("old.md", "new words"), notified("cat", times=2))),
+        ),
+        tmp_path,
+        database,
+        own,
+    )
+    assert result.broke is None
+    assert result.status == "PASSED", [m.musts for m in result.moments]
+    assert {"tool_calls", "brain_calls", "messages"} <= result.trace.keys()
+
+
+async def test_the_person_stays_until_it_is_done_or_gives_up(
+    tmp_path: Path, database: str, own: CredentialStore
+) -> None:
+    make = tool("create_file", path="plan.md", content="Call Ana\n")
+    result = await ask(
+        (
+            Say("What should be in it?", (file_has("plan.md", "ana"),), answers=(("in it", make),)),
+            Say("All saved.", (file_has("gone.md", "ana"),)),
+        ),
+        tmp_path,
+        database,
+        own,
+    )
+    said = [m.said for m in result.moments]
+    assert said == ["What should be in it?", make, "All saved.", "hmm i dont see it, can u check"]
+    assert result.moments[0].unfinished
+    assert not any(p for _, p in result.moments[1].musts)
+    assert result.status == "FAILED"
+    assert not result.first_try
+
+
 async def test_a_wrong_result_fails_and_says_what_was_there(
     tmp_path: Path, database: str, own: CredentialStore
 ) -> None:
@@ -99,8 +155,9 @@ async def test_a_wrong_result_fails_and_says_what_was_there(
             Say(
                 "remind me tomorrow to call",  # this model only repeats it: nothing is set
                 (one_job("one reminder", "call", at=(9, 0)), says("call")),
+                turns=1,
             ),
-            Say("Saved it to a file.", (file_has("plan.md", "call"),)),
+            Say("Saved it to a file.", (file_has("plan.md", "call"),), turns=1),
         ),
         tmp_path,
         database,
@@ -157,9 +214,9 @@ def test_only_the_model_and_web_search_of_the_persons_enzo_can_be_used(
 
 
 def test_every_ask_has_its_own_name_and_something_to_check() -> None:
-    assert len({a.id for a in ASKS}) == len(ASKS)
-    for a in ASKS:
-        assert any(m for s in a.steps if not isinstance(s, Restart) for m in s.must), a.id
+    assert len({a.id for a in EVERY_ASK}) == len(EVERY_ASK)
+    for a in EVERY_ASK:
+        assert any(m for s in a.steps if not isinstance(s, (Restart, Change)) for m in s.must), a.id
 
 
 def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:
