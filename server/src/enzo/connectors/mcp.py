@@ -226,6 +226,9 @@ class McpServer:
     #: Server-side tools that may run without asking (with the server's read-only mark too);
     #: None: every tool it marks read-only. A server the user added is pinned to what they saw.
     reads: frozenset[str] | None = None
+    #: Server-side tools that change something: they always ask (§12.3), also when the server marks
+    #: them as only reading.
+    writes: frozenset[str] = frozenset()
     #: A third party: a read's text is checked for private details like a web search, and every
     #: text a call sends is checked, whatever its field is called (§12.5, ADR 0062).
     check_reads: bool = False
@@ -697,8 +700,10 @@ class McpConnector:
             log.warning("skipped tool with an unusable name", extra={"tool": remote.name})
             return None
         notes = remote.annotations
-        read_only = bool(notes and notes.read_only_hint) and (
-            self.server.reads is None or remote.name in self.server.reads
+        read_only = (
+            bool(notes and notes.read_only_hint)
+            and remote.name not in self.server.writes
+            and (self.server.reads is None or remote.name in self.server.reads)
         )
         title = (notes.title if notes else None) or remote.title or remote.name.replace("_", " ")
         description = f"{self.server.label}: {remote.description or title}"

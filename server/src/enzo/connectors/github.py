@@ -97,6 +97,23 @@ ALLOWED = frozenset(
 )
 
 
+#: What changes something always asks, whatever GitHub marks it as.
+WRITES = frozenset(
+    {
+        "create_branch",
+        "create_or_update_file",
+        "push_files",
+        "create_repository",
+        "issue_write",
+        "add_issue_comment",
+        "create_pull_request",
+        "update_pull_request",
+        "merge_pull_request",
+        "add_reply_to_pull_request_comment",
+    }
+)
+
+
 async def pin_merge(args: dict[str, Any], call: CallFn) -> tuple[dict[str, Any], str | None]:
     """Pin a merge to the PR's current head and show what it lands (§12.3)."""
     where = {"owner": args["owner"], "repo": args["repo"], "pullNumber": args["pullNumber"]}
@@ -205,6 +222,7 @@ def github_server(install_url: str | None = None) -> McpServer:
         name="github",
         label="GitHub",
         allow=ALLOWED - {"create_repository"} if install_url else ALLOWED,
+        writes=WRITES,
         prepare={"merge_pull_request": pin_merge},
         explain=partial(explain_app_refusal, install_url) if install_url else explain_refusal,
     )
