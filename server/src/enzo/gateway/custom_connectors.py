@@ -482,6 +482,39 @@ class UserConnectors:
             raise CustomError(msg) from exc
 
 
+def _sign_in_routes(router: APIRouter, of: Callable[[Request], UserConnectors]) -> None:
+    """Signing in to a server: start, ask how it goes, cancel, and again for a saved one."""
+
+    @router.post("/sign-in")
+    async def sign_in(body: ConnectorIn, request: Request) -> SignInStarted:
+        try:
+            return await of(request).start_sign_in(_spec(body))
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.get("/sign-in/{login_id}")
+    async def sign_in_status(login_id: str, request: Request) -> SignInStatus:
+        found = of(request).sign_in_status(login_id)
+        if found is None:
+            raise HTTPException(404, "this sign-in expired: start again")
+        return found
+
+    @router.delete("/sign-in/{login_id}")
+    async def cancel_sign_in(login_id: str, request: Request) -> SignInStatus:
+        attempt = await of(request).sign_ins.cancel(login_id)
+        if attempt is None:
+            raise HTTPException(404, "this sign-in expired: start again")
+        return SignInStatus(status=attempt.status, message=attempt.message)
+
+    @router.post("/{name}/sign-in")
+    async def sign_in_again(name: str, request: Request) -> SignInStarted:
+        try:
+            started = await of(request).sign_in_again(name)
+        except CustomError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return _found(started, name)
+
+
 def custom_connector_routes(auth: params.Depends) -> APIRouter:
     router = APIRouter(prefix="/connectors", dependencies=[auth])
 
@@ -514,27 +547,7 @@ def custom_connector_routes(auth: params.Depends) -> APIRouter:
         except CustomError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @router.post("/sign-in")
-    async def sign_in(body: ConnectorIn, request: Request) -> SignInStarted:
-        try:
-            return await of(request).start_sign_in(_spec(body))
-        except CustomError as exc:
-            raise HTTPException(422, str(exc)) from exc
-
-    @router.get("/sign-in/{login_id}")
-    async def sign_in_status(login_id: str, request: Request) -> SignInStatus:
-        found = of(request).sign_in_status(login_id)
-        if found is None:
-            raise HTTPException(404, "this sign-in expired: start again")
-        return found
-
-    @router.post("/{name}/sign-in")
-    async def sign_in_again(name: str, request: Request) -> SignInStarted:
-        try:
-            started = await of(request).sign_in_again(name)
-        except CustomError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        return _found(started, name)
+    _sign_in_routes(router, of)
 
     @router.post("/{name}/check")
     async def check(name: str, request: Request) -> ConnectorOut:

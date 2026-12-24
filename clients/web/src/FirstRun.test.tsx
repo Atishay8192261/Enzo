@@ -70,6 +70,31 @@ describe("FirstRun", () => {
     expect(onAsk).toHaveBeenCalledWith(FIRST_ASKS[0]);
   });
 
+  it("cancels a ChatGPT sign-in that waits, and offers it again", async () => {
+    const tab = { opener: null, location: { href: "about:blank" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const cancelChatGPTSignIn = vi.fn(async () => ({ status: "failed", message: null }));
+    run(
+      fake({
+        chatGPTSignIn: vi.fn(async () => ({ status: "pending", message: null })),
+        cancelChatGPTSignIn,
+      } as unknown as Partial<FirstRunClient>),
+      false,
+    );
+    press("Wake Enzo up");
+    press("Skip");
+    press("Continue with ChatGPT");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByText("ChatGPT sign-in cancelled.");
+    expect(cancelChatGPTSignIn).toHaveBeenCalledExactlyOnceWith("l1");
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    open.mockRestore();
+  });
+
   it("skips the name when none is typed, and says why a name was refused", async () => {
     const callMe = vi.fn(async () => {
       throw new GatewayError("PUT /memory/name failed: HTTP 422: That name can't be used", 422);

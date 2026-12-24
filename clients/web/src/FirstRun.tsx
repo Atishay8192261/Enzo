@@ -6,7 +6,8 @@ import type { SettingsSection } from "./Settings.tsx";
 
 export type FirstRunClient = Pick<GatewayClient, "finishSetup"> &
   Partial<Pick<GatewayClient, "callMe">> &
-  Pick<AccountsClient, "startChatGPTSignIn" | "chatGPTSignIn">;
+  Pick<AccountsClient, "startChatGPTSignIn" | "chatGPTSignIn"> &
+  Partial<Pick<AccountsClient, "cancelChatGPTSignIn">>;
 
 /** The steps, in order. The sky goes from night to day as they go by. */
 const STEPS = ["hello", "name", "brain", "yours", "try"] as const;
@@ -133,7 +134,14 @@ export function FirstRun({
   const [signingIn, setSigningIn] = useState(false);
   const stop = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => () => stop.current?.abort(), []);
+  // Leaving these steps does not end a sign-in: it finishes in Enzo, only not here.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   // Each step's heading takes focus, so a screen reader hears where the user is.
   useEffect(() => {
     if (at > 0) heading.current?.focus();
@@ -194,7 +202,6 @@ export function FirstRun({
 
   const continueWithChatGPT = () => {
     const tab = blankTab();
-    stop.current?.abort();
     const abort = new AbortController();
     stop.current = abort;
     setSigningIn(true);
@@ -208,9 +215,12 @@ export function FirstRun({
       waiting: (url) =>
         setSignIn({ text: "Finish signing in with ChatGPT in the new tab.", link: url }),
     }).then((result) => {
-      if (abort.signal.aborted) return;
+      if (result.cancelled) tab?.close();
+      if (!here.current) return;
       setSigningIn(false);
-      setSignIn(result.ok ? { text: "Connected." } : { text: result.text, error: true });
+      setSignIn(
+        result.ok ? { text: "Connected." } : { text: result.text, error: !result.cancelled },
+      );
       if (result.ok) next();
     });
   };
@@ -292,6 +302,14 @@ export function FirstRun({
                   <a href={signIn.link} target="_blank" rel="noreferrer">
                     Open the sign-in page
                   </a>
+                )}
+                {signingIn && signIn.link && (
+                  <>
+                    {" · "}
+                    <button type="button" className="fr-link" onClick={() => stop.current?.abort()}>
+                      Cancel
+                    </button>
+                  </>
                 )}
               </p>
             )}

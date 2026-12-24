@@ -1,6 +1,7 @@
 """`enzo backup` / `enzo restore` (EZ-02, ADR 0068): real database, folders and archives."""
 
 import asyncio
+import contextlib
 import errno
 import fcntl
 import io
@@ -8,10 +9,13 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import stat
 import subprocess
+import sys
 import tarfile
 import threading
+import time
 from collections.abc import Iterator
 from datetime import datetime
 from hashlib import sha256
@@ -395,6 +399,268 @@ def test_restore_over_an_enzo_with_chats_needs_replace_and_backs_it_up_first(
     assert chats(database) == ["Newer chat", "Trip to Lisbon"]
 
 
+def test_a_restore_goes_over_the_read_only_goals_file(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Enzo writes Goals.md read-only. A restore stopped there with the database already replaced
+    and Memory.md not yet, so the next start forgot the very memory the restore brought back."""
+    fill(database, folders)
+    asyncio.run(_goals_file(database, folders.workspace))
+    goals = folders.workspace / "Goals.md"
+    assert goals.stat().st_mode & 0o777 == 0o400
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    (folders.workspace / "Memory.md").write_text("newer")
+    backup.restore(
+        made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+    )
+    assert "Run a 10k" in goals.read_text()
+
+
+async def _goals_file(url: str, workspace: Path) -> None:
+    store = Store.from_url(url)
+    try:
+        await Goals(store.engine, workspace).create("Learn the cello")
+    finally:
+        await store.close()
+
+
+def test_no_room_for_the_files_leaves_the_database_and_the_files_as_they_were(
+    database: str, folders: backup.Folders, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The files are all written beside their places before the database changes: a full disk
+    halfway never leaves the backup's database with today's files."""
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    asyncio.run(_add_chat(database, "Newer chat"))
+    itinerary = folders.workspace / "Documents" / "itinerary.md"
+    itinerary.write_text("Day 1: Belem\n")
+    before = sorted(p for f in (folders.workspace, folders.data) for p in f.rglob("*"))
+    real, left = shutil.copyfile, iter(range(3))
+
+    def full(src: Path, dst: Path) -> object:
+        if next(left, None) is None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(src, dst)
+
+    monkeypatch.setattr("enzo.backup.shutil.copyfile", full)
+    with pytest.raises(backup.BackupError, match=r"No space left on device.*Nothing was restored"):
+        backup.restore(
+            made.path, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[]
+        )
+    assert chats(database) == ["Newer chat", "Trip to Lisbon"]
+    assert itinerary.read_text() == "Day 1: Belem\n"
+    after = sorted(p for f in (folders.workspace, folders.data) for p in f.rglob("*"))
+    assert after == before  # no half-written copy is left behind
+
+
+#: Runs a restore in its own process and kills it (SIGKILL, as a power cut would) at one step.
+_KILLED = """
+import json, os, signal, subprocess, sys
+from pathlib import Path
+from enzo import backup
+
+archive, url, workspace, data, config, safety, event, nth = sys.argv[1:]
+left = int(nth)
+
+def die(*_):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+def hook(name, args):
+    global left
+    if name == event and any(word in str(args[0]) for word in (backup.STAGED, "psql")):
+        left -= 1
+        if left == 0:
+            die()
+
+def killed_with_psql_running(args, **options):
+    options.pop("check")
+    options.pop("capture_output")
+    child = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+    if "psql" in str(args[0]):
+        die()
+    child.wait()
+    return child
+
+if event == "psql is running":
+    real = backup._load
+    def load(*args):
+        backup.subprocess.run = killed_with_psql_running
+        real(*args)
+    backup._load = load
+else:
+    sys.addaudithook(hook)
+folders = backup.Folders(workspace=Path(workspace), data=Path(data), config=Path(config))
+backup.restore(Path(archive), url, folders, replace=True, safety_to=Path(safety), ports=[])
+"""
+
+
+@pytest.mark.parametrize(
+    ("event", "nth", "restored"),
+    [
+        ("open", 1, False),  # the first file, made and still empty
+        ("open", 8, False),
+        ("subprocess.Popen", 1, False),  # every file written, the database not touched
+        ("psql is running", 0, True),  # psql goes on without the restore, and ends its work
+        ("os.rename", 1, True),  # the database is in, no file moved yet
+        ("os.rename", 4, True),
+    ],
+)
+def test_a_restore_killed_at_any_step_is_whole_after_the_next_start(
+    event: str,
+    nth: int,
+    restored: bool,
+    database: str,
+    folders: backup.Folders,
+    tmp_path: Path,
+) -> None:
+    """The backup's database beside today's Memory.md reads as the user's own edits, and Enzo
+    forgets what that file does not list. So whatever the moment, both are the backup's, or
+    neither is."""
+    fill(database, folders)
+    memory = folders.workspace / "Memory.md"
+    memory.write_text("the backup's")
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    memory.write_text("today's")
+    (folders.workspace / "Documents" / "itinerary.md").write_text("today's")
+    asyncio.run(_add_chat(database, "Newer chat"))
+    today = _whole(database, folders)
+    where = [folders.workspace, folders.data, folders.config, tmp_path / "safety"]
+    args = [made.path, database, *where, event, nth]
+    done = subprocess.run(  # noqa: S603 - this test's own script
+        [sys.executable, "-c", _KILLED, *map(str, args)], check=False
+    )
+    assert done.returncode == -signal.SIGKILL
+    said = _settled(database, folders)
+    assert said is not None
+    assert ("finished it" in said) is restored
+    found = _whole(database, folders)
+    if restored:
+        assert found[0] == ["Trip to Lisbon"]
+        assert found[1]["Enzo/Memory.md"] == b"the backup's"
+        assert found[1]["Enzo/Documents/itinerary.md"] == b"Day 1: Alfama\n"
+    else:
+        assert found == today
+    assert not [n for n in found[1] if backup.STAGED in n or backup.PENDING in n]
+    assert backup.settle(database, folders) is None  # the start after that has nothing to do
+
+
+def _settled(url: str, folders: backup.Folders) -> str | None:
+    """As the next start does; refused while the killed restore's psql is still at work."""
+    for _ in range(100):
+        with contextlib.suppress(backup.BackupError):
+            return backup.settle(url, folders)
+        time.sleep(0.1)
+    pytest.fail("psql never ended")
+
+
+def _whole(url: str, folders: backup.Folders) -> tuple[list[str], dict[str, bytes]]:
+    files = {
+        f"{folder.name}/{p.relative_to(folder)}": p.read_bytes()
+        for folder in (folders.workspace, folders.data, folders.config)
+        for p in folder.rglob("*")
+        if p.is_file() and p.name != backup.LOCK
+    }
+    return chats(url), files
+
+
+def test_enzo_does_not_start_while_a_restore_runs(database: str, folders: backup.Folders) -> None:
+    with backup._pending(database, folders):
+        with pytest.raises(backup.BackupError, match="A restore is running"):
+            backup.settle(database, folders)
+        with (
+            pytest.raises(backup.BackupError, match="A restore is running"),
+            backup._pending(database, folders),
+        ):
+            pass
+
+
+@pytest.mark.parametrize("damage", ["not json", "5", "\xff"])
+def test_a_damaged_record_of_a_restore_never_stops_a_start_that_can_go_on(
+    damage: str, database: str, folders: backup.Folders
+) -> None:
+    record = folders.config / backup.PENDING
+    record.write_text(f"{'0' * 32}\n{damage}\n", encoding="latin-1")
+    said = backup.settle(database, folders)  # the database never got that restore's token
+    assert said is not None
+    assert "before it changed anything" in said
+    assert not record.exists()
+
+    record.write_text(f"{'0' * 32}\n{damage}\n", encoding="latin-1")
+    asyncio.run(_comment(database, "0" * 32))
+    with pytest.raises(backup.BackupError, match=r"restore\.pending\) is damaged.*Move that file"):
+        backup.settle(database, folders)
+    assert record.exists()  # the next start says it again
+
+
+async def _comment(url: str, words: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"COMMENT ON SCHEMA public IS '{words}'"))
+    finally:
+        await engine.dispose()
+
+
+def test_a_restored_file_never_runs_as_someone_else(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Read, write and run come back; setuid, setgid, sticky and writing for others do not,
+    whatever the backup says."""
+    fill(database, folders)
+    script = folders.workspace / "run.sh"
+    script.write_text("x")
+    script.chmod(0o6777)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    with tarfile.open(made.path) as tar:
+        assert tar.getmember("workspace/run.sh").mode == 0o755
+    raised = _rewrite(made.path, tmp_path / "raised.tar.gz", mode=0o7777)
+    backup.restore(
+        raised, database, folders, replace=True, safety_to=tmp_path / "safety", ports=[], trust=True
+    )
+    assert stat.S_IMODE(script.stat().st_mode) == 0o755
+
+
+def test_private_files_come_back_private(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Memory.md and People.md are the user's only: they came back readable by everyone."""
+    fill(database, folders)
+    modes = {"Memory.md": 0o600, "run.sh": 0o755, "shared.md": 0o644}
+    for name, mode in modes.items():
+        (folders.workspace / name).write_text("x")
+        (folders.workspace / name).chmod(mode)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    assert {n: (folders.workspace / n).stat().st_mode & 0o777 for n in modes} == modes
+
+
+def test_quiet_hours_and_home_come_back(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    """Quiet hours, the order of Home and the weather's place are the user's settings too."""
+    quiet, home = folders.config / "quiet.json", folders.config / "home.json"
+    quiet.write_text('{"start": "22:30", "end": "07:15", "held": 0, "days": ["sun"]}')
+    home.write_text('{"hidden": ["weather"], "layout": {"order": ["goals"], "wide": []}}')
+    kept = quiet.read_text(), home.read_text()
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    backup.restore(made.path, database, folders, ports=[])
+    assert (quiet.read_text(), home.read_text()) == kept
+
+
+def test_a_restore_says_which_day_it_brings_back(
+    database: str, folders: backup.Folders, tmp_path: Path
+) -> None:
+    fill(database, folders)
+    made = backup.make(database, folders, to=tmp_path / "backups")
+    wipe(folders, database)
+    said = " ".join(backup.restore(made.path, database, folders, ports=[]).words())
+    today = datetime.now().astimezone()
+    assert f"Enzo is as it was on {today:%-d %B %Y}" in said
+    assert "asked Enzo to forget since then is back" in said
+
+
 async def _add_chat(url: str, title: str) -> None:
     store = Store.from_url(url)
     try:
@@ -659,6 +925,7 @@ def _rewrite(
     change: dict[str, bytes] | None = None,
     add: dict[str, bytes] | None = None,
     manifest: dict[str, object] | None = None,
+    mode: int | None = None,
 ) -> Path:
     """A copy of an archive with some bytes changed, keeping its manifest unless told."""
     with tarfile.open(source, "r:gz") as src, tarfile.open(target, "w:gz") as out:
@@ -670,6 +937,7 @@ def _rewrite(
             if manifest and member.name == backup.MANIFEST:
                 data = json.dumps(json.loads(data) | manifest).encode()
             member.size = len(data)
+            member.mode = member.mode if mode is None else mode
             out.addfile(member, io.BytesIO(data))
         for name, data in (add or {}).items():
             info = tarfile.TarInfo(name)
