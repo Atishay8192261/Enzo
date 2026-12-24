@@ -12,6 +12,7 @@ A document's text is outside content: the tools that return it fence it as untru
 """
 
 import io
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ from pptx.shapes.base import BaseShape
 from pptx.shapes.graphfrm import GraphicFrame
 from pptx.shapes.group import GroupShape
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
+from pypdf.errors import PyPdfError
 
 #: Larger files are not read (a 30 MB PDF is already hundreds of pages).
 MAX_DOCUMENT_BYTES = 30_000_000
@@ -97,8 +98,17 @@ def document_text(path: Path) -> DocumentText:
     return DocumentText(title=None, text=data.decode("utf-8", errors="replace"), pages=None)
 
 
-def pdf_text(data: bytes, name: str = "the PDF", *, enough: int | None = None) -> DocumentText:
-    """``enough``: stop after the page that brings the text past this many characters."""
+def pdf_text(
+    data: bytes,
+    name: str = "the PDF",
+    *,
+    enough: int | None = None,
+    within: float | None = None,
+) -> DocumentText:
+    """``enough``: stop after the page that brings the text past this many characters.
+    ``within``: begin no page after this many seconds."""
+    started = time.monotonic()
+    late = False
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
@@ -115,12 +125,18 @@ def pdf_text(data: bytes, name: str = "the PDF", *, enough: int | None = None) -
             size += len(words)
             if enough is not None and size > enough:
                 break
+            late = within is not None and time.monotonic() - started > within
+            if late:
+                break
         title = reader.metadata.title if reader.metadata else None
     except DocumentError:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError, OSError) as exc:
+    except (PyPdfError, ValueError, KeyError, TypeError, OSError) as exc:
         msg = f"{name} is not a PDF Enzo can read ({type(exc).__name__})"
         raise DocumentError(msg) from exc
+    if late and empty == len(texts):
+        msg = f"{name} took too long to read, so Enzo stopped"
+        raise DocumentError(msg)
     if count and empty == len(texts):
         msg = (
             f"{name} has no text Enzo can read: its pages are pictures (a scan). "
@@ -128,8 +144,8 @@ def pdf_text(data: bytes, name: str = "the PDF", *, enough: int | None = None) -
         )
         raise DocumentError(msg)
     body = "\n\n".join(f"[page {i + 1}]\n{t}" for i, t in enumerate(texts) if t)
-    if len(texts) == MAX_PAGES < count:
-        body += f"\n\n[only the first {MAX_PAGES} of {count} pages were read]"
+    if (late or len(texts) == MAX_PAGES) and len(texts) < count:
+        body += f"\n\n[only the first {len(texts)} of {count} pages were read]"
     return DocumentText(title=_clean(title), text=body, pages=count, empty_pages=empty)
 
 
