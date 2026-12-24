@@ -271,7 +271,9 @@ async def main() -> int:
                 await person("Same again in the new Enzo tab (port 8788): Continue with GitHub.\n    The repositories are chosen already, so it should be one page or none.")
                 await signed_in(enzo, repos=False)
                 say(f"HE SAW {await person('Which GitHub pages came this time?') or '(nothing typed)'}")
-                say("ATIE IS DONE HERE. The rest runs by itself.")
+                say("ATIE IS DONE HERE.")
+                if not args.no_ai:
+                    await person("Mac session: press Return once no other AI test is running (the sign-in lasts 8 hours).")
                 if not args.no_ai:
                     reply, steps = await enzo.ask(args.model, f"what's going on in my github repo {args.repo or ''}? the latest commit and any open issues, short")
                     check(bool(steps) or None, "the real AI looked at GitHub itself")

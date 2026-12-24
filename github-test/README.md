@@ -2,9 +2,12 @@
 
 **State: NOT TESTED with the real GitHub or real AI.** The script ran on the cloud computer with stand-ins only, to see that it works.
 
-Atie must be there for about the first half. The rest (the real AI asks) runs alone. `ATIE IS DONE HERE` says when.
+Atie must be there for about the first half. `ATIE IS DONE HERE` says when he can go. The real AI asks then
+wait for a Return, so that they never run beside another AI test.
 
 ## 1. Set up (the Mac session, nothing of Atie's)
+
+Never close EnzoGoogleClean (ports 18875 and 15175). Building uses the computer: start it between two AI tests.
 
 ```bash
 D="$HOME/EnzoTests/github" && git clone -q -b test/github-on-mac https://github.com/Atishay8192261/Enzo "$D" && cd "$D" && git log -1 --oneline
@@ -22,12 +25,12 @@ real way back needs that port. Open it again after. Ports 8787 and 8788 must be 
 2. In the Terminal window that the Mac session opened with this command, paste it at the hidden prompt and press Return:
 
    ```bash
-   cd "$HOME/EnzoTests/github/server" && uv run python ../github-test/try_github.py --repo OWNER/NAME --other NAME_OF_A_PRIVATE_REPO_NOT_GIVEN --model MODEL --brains "/path/to/the/local/brains.toml"
+   cd "$HOME/EnzoTests/github/server" && uv run python ../github-test/try_github.py --repo Atishay8192261/Enzo --other NAME_OF_ANOTHER_PRIVATE_REPO --model MODEL --brains "/path/to/the/local/brains.toml"
    ```
 
 3. Do what the `>>>` lines say in the browser: one sign-in with one repository, then a second one on port 8788.
-4. After `ATIE IS DONE HERE`: delete the test secret on the Credentials page (the one just made, not the older one).
-   Wait for the end of the script first, because the asks may renew the sign-in.
+4. After `ATIE IS DONE HERE` he can go. Once the script has ended, he deletes the test secret on the Credentials page (the
+   newer one, not the older one): the asks may still renew the sign-in with it.
 
 The secret stays in that one program's memory. The script never prints it, writes it to no file, and checks that at the end.
 The Mac session must not read the clipboard, or take a picture of the page while the secret shows.
