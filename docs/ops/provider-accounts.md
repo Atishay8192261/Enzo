@@ -11,7 +11,7 @@ for. Design: ADR 0009.
 | OpenAI (GPT) | **Sign in with ChatGPT** (your ChatGPT plan pays, no key), or an API key (ADR 0013) |
 | xAI (Grok) | API key |
 | Moonshot (Kimi) | API key |
-| Gemini | API key, with billing on (ADR 0130) |
+| Gemini | API key, with billing on (ADR 0131) |
 
 **Gemini: use a key with billing on.** Make one at <https://aistudio.google.com/apikey>. What a free key
 sends may be read by people at Google and used to improve its products, and Google's terms say not to

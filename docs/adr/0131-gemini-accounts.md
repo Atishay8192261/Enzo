@@ -1,4 +1,4 @@
-# ADR 0130 — People can connect Gemini
+# ADR 0131 — People can connect Gemini
 
 - **Status:** Proposed (2026-12-24), for 0.4.2. Atishay asked for it that day: keep Grok and Kimi, and add Gemini. It
   waits for a real run on his key, a security review and his yes to the new words.
