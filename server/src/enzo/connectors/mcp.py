@@ -596,12 +596,17 @@ class McpConnector:
             lost = sent and last.status >= httpx2.codes.INTERNAL_SERVER_ERROR
             msg = refusal(label, "request", last, lost=lost)
             return ConnectorError(
-                self._explained(msg, name, arguments), stop=stop, outside_words=True
+                self._explained(msg, name, arguments),
+                stop=stop,
+                outside_words=True,
+                temporary=passes(last.status) and not lost,
             )
         lost = sent and not never_sent(exc)
         why = unreachable(label, exc, lost=lost)
         return ConnectorError(
-            why or f"could not reach {label} ({type(leaf(exc)).__name__})", stop=stop
+            why or f"could not reach {label} ({type(leaf(exc)).__name__})",
+            stop=stop,
+            temporary=why is not None and not lost,
         )
 
     async def _send(

@@ -412,6 +412,8 @@ class ToolRegistry:
         #: Connectors whose account is saved but cannot be used now, and why (issue #233). Every
         #: view shares it, so loading such a toolbox says why instead of "no toolbox called".
         self.unusable: dict[str, str] = {}
+        #: Connectors out of reach when their tools were listed, being tried again (ADR 0119).
+        self.trying: set[str] = set()
         for t in tools:
             self.register(t)
 

@@ -831,6 +831,7 @@ def _watcher(
         own_port=cfg.port,
         local_ok=not cfg.demo,  # the demo's computer is not the visitor's (ADR 0103)
         on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
+        trying=lambda group: group in tools.trying,
     )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
     for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
@@ -998,11 +999,14 @@ class Connectors:
                 if passes:
                     why = f"{why.rstrip('.')}. {KEEPS_TRYING}"
                     self._again.later(name, busy=busy(failed))
+                    self._registry.trying.add(name)
                 else:
                     self._again.stop(name)
+                    self._registry.trying.discard(name)
                 problem = problem or (why if not loaded else None)
             else:
                 self._again.stop(name)
+                self._registry.trying.discard(name)
             if problem is None:
                 self._registry.unusable.pop(name, None)
             else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)
