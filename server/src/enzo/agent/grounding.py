@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 
 from enzo.agent.prompt import PAST_HEADING, REPORTS_HEADING
 from enzo.brain.models import Message, TextPart, ToolResult
+from enzo.steer import last_turn, turn_starts
 from enzo.tools.cards import cards_of
 from enzo.tools.fence import unfence
 from enzo.tools.registry import ToolRegistry
@@ -52,7 +53,7 @@ _SENT = re.compile(r"^\[sent [^\]]*\]")
 def unchecked_of_turn(messages: Sequence[Message], outside: Outside) -> list[str]:
     """The prices the last turn's reply gave (from its user message on) that nothing Enzo read
     or the user wrote in the chat so far holds, as the reply wrote them, in order."""
-    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+    start = last_turn(messages)
     return _flag(_claims(messages[start:]), _known(_sources(messages, outside)))
 
 
@@ -64,7 +65,7 @@ def unchecked_per_message(history: Sequence[Message], outside: Outside) -> dict[
     out: dict[int, list[str]] = {}
     known: set[Decimal] = set()
     calls = _arguments(history)
-    starts = [i for i, m in enumerate(history) if m.role == "user"]
+    starts = turn_starts(history)
     for begin, end in zip([0, *starts], [*starts, len(history)], strict=True):
         turn = history[begin:end]
         known |= _known(_sources(turn, outside, calls))

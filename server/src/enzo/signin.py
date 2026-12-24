@@ -136,7 +136,6 @@ class SignInResume:
                     p.text,
                     TurnMeta(device="sign-in", note=note),
                     origin="signin",
-                    background=True,
                     images=p.images,
                 )
             except (ImageNotFoundError, CantSeeImagesError):
@@ -147,7 +146,6 @@ class SignInResume:
                     p.text,
                     TurnMeta(device="sign-in", note=note + NO_PICTURES),
                     origin="signin",
-                    background=True,
                 )
         except (TurnInProgressError, ConversationNotFoundError):
             log.info("signin.not_resumed", extra={"provider": p.provider})

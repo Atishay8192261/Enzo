@@ -1,7 +1,5 @@
 """Every screen of the web app, laid out by a real browser at the sizes people have."""
 
-from pathlib import Path
-
 import pytest
 from playwright.sync_api import Page, ViewportSize
 

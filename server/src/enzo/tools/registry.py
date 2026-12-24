@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import StepSays, approved_var, notify
+from enzo.steer import last_turn
 from enzo.tools.fence import fence, holds_fenced
 
 log = logging.getLogger(__name__)
@@ -479,7 +480,7 @@ class ToolRegistry:
         the brain after the user's next message too. ``local``: only a ``local_output`` tool
         (a command, a file of theirs) answered, after the user's last message. A helper's or a
         workflow step's own chat counts the same way."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        start = last_turn(messages)
         local = False
         for i, message in enumerate(messages):
             for part in message.parts:
@@ -544,7 +545,7 @@ class ToolRegistry:
         """How many steps that act on a page or app (``acts``) ran in this turn before ``call``:
         those with a result that is not a no or a "not run", then those before it in its own
         reply (a reply's calls are checked together, so each counts the ones ahead of it)."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+        start = last_turn(messages, -1)
         ran = 0
         for message in messages[start + 1 :]:
             for part in message.parts:

@@ -273,13 +273,11 @@ class Subagents:
         assert chat is not None  # noqa: S101 - only helpers with a chat are started
         try:
             if resume:
-                events = await self.service.resume(chat, background=True)
+                events = await self.service.resume(chat)
             else:
                 note = STEP_NOTE if helper.step_id is not None else helper_note(helper)
                 meta = TurnMeta(timezone=timezone, device="helper", note=note)
-                events = await self.service.send(
-                    chat, helper.brief, meta, origin="brief", background=True
-                )
+                events = await self.service.send(chat, helper.brief, meta, origin="brief")
         except Exception as exc:  # never left "working" with nothing running
             log.exception("child.start_failed", extra={"helper": helper.id})
             await self._finish(helper, "failed", f"It could not start ({type(exc).__name__}).")
@@ -471,9 +469,15 @@ class Subagents:
         """Nothing: a new message in a helper's chat is part of its work."""
 
     async def stop(self, conversation_id: uuid.UUID) -> bool:
-        """The user stopped the reply in a helper's chat: the helper is closed, its own too."""
+        """The user stopped the reply in a helper's chat: the helper is closed, its own too.
+        In their own chat, Stop ends the work it handed out with it."""
         helper = await self.store.by_chat(conversation_id)
-        if helper is None or not helper.open:
+        if helper is None:
+            working = [h for h in await self.store.open_for(conversation_id) if not h.step_id]
+            for child in working:
+                await self._stop(child, "user")
+            return bool(working)
+        if not helper.open:
             return False
         await self._stop(helper, "user")
         return True
@@ -578,7 +582,7 @@ class Subagents:
         text = f"Reports came back from {'helper' if len(reports) == 1 else 'helpers'} {names}."
         meta = TurnMeta(device="helpers", note=HANDOFF_NOTE)
         try:
-            events = await self.service.send(chat, text, meta, origin="handoff", background=True)
+            events = await self.service.send(chat, text, meta, origin="handoff")
         except (TurnInProgressError, ConversationNotFoundError):
             return  # the user is talking there: the reports ride with their message
         await _drain(events)

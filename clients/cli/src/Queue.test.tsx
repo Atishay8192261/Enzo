@@ -158,7 +158,7 @@ describe("a message sent while Enzo works (ADR 0060)", () => {
     await press(s, "ESCAPE");
     await until(s, "your waiting message goes next");
     await until(s, "Next one done.");
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", { replyOnly: true }); // helpers go on
     expect(send.mock.calls[1]?.[1]).toBe("no, a haiku instead");
   });
 

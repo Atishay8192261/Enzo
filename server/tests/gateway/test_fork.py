@@ -340,11 +340,11 @@ async def test_a_fork_is_refused_while_enzo_works_and_for_a_bad_point(store: Sto
         for turns in (0, 2):
             r = await c.post(f"/conversations/{cid}/fork", json={"turns": turns})
             assert r.status_code == 422, turns
-        svc._claimed.add(uuid.UUID(cid))  # a turn is starting here
+        svc._waiting[uuid.UUID(cid)] += 1  # a turn is about to start here
         try:
             busy = await c.post(f"/conversations/{cid}/fork", json={})
         finally:
-            svc._claimed.discard(uuid.UUID(cid))
+            svc._waiting[uuid.UUID(cid)] -= 1
         assert busy.status_code == 409
         again = (await c.post(f"/conversations/{cid}/fork", json={})).json()
         twice = await c.post(f"/conversations/{again['id']}/fork", json={})
