@@ -122,8 +122,8 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 45 | `ask cilantro old-chat after-a-restart` | the memory comes up without being named | 439 | 90k |
 | 46 | By hand: two test Enzos in one browser, ask each a question, reload both | both stay signed in and both answer | 457, issue 434 | 20k |
 | 47 | By hand, on a Wi-Fi with a sign-in page (or a proxy that answers a web page): ask, get on the real Wi-Fi, ask again | no "sign in again" | 446 | 20k |
+| 47a | `chats renamed-tool` | a stand-in mail service renames its send tool: Enzo says that nothing was done, and one mail goes out with the new name after a yes | 461 | 40k |
 
-NOT covered by any line: #461 (a service that renames a tool). It needs a stand-in service: nobody wrote that script yet.
 
 ## F. What people do every day (about 1.6M). Not needed for a merge, needed before people get it
 
