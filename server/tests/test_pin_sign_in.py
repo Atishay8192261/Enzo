@@ -255,4 +255,5 @@ def test_the_check_tag_can_never_release() -> None:
     assert [step.split("@")[0] for step in steps] == [
         "actions/checkout",
         "python3 .github/release/pin_sign_in.py --check",
+        "python3 .github/release/pin_github_secret.py --check",
     ]
