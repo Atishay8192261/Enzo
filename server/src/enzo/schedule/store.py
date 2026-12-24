@@ -509,7 +509,7 @@ class Schedule:
                 out.append(TaskStart(_job(row), due, now - due > LATE_AFTER, row.runs))
         return out
 
-    async def finish_run(
+    async def finish_run(  # noqa: PLR0913 - one run's end, keyword-only
         self,
         job_id: int,
         *,

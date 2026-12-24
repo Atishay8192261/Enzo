@@ -849,7 +849,7 @@ async def test_a_helper_that_ends_without_a_word_did_not_finish(store: Store) ->
     r = rig(
         store,
         {
-            LAPTOPS: [Message.assistant("")],
+            LAPTOPS: [Message.assistant(" ")],
             MAIN: [
                 delegate("d1", "Compare 5 laptops", f"{LAPTOPS} (A to E)."),
                 Message.assistant("A helper is on it."),
