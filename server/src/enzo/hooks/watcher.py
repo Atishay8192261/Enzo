@@ -24,7 +24,7 @@ from enzo.hooks.sources import PollError, Sources, Target
 from enzo.hooks.store import DryRun, Hook, Hooks, Stopped, Wake, WakeOutcome
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import WATCH_TITLE, Notify, silent
-from enzo.schedule.tasks import FAILED_STOPS, first_line
+from enzo.schedule.tasks import FAILED_STOPS, first_line, silent_run
 from enzo.tools.fence import fence
 from enzo.tools.registry import plain_words
 
@@ -242,7 +242,7 @@ def judge(done: TurnOutcome | None) -> tuple[WakeOutcome, str]:
         return "needs_approval", "It waits for your approval in its own chat."
     if done.stop in FAILED_STOPS:
         return "failed", summary or f"The run stopped ({done.stop})."
-    return "reported", summary or "Done."
+    return ("reported", summary) if summary else silent_run(done)
 
 
 def wake_words(hook: Hook, outcome: WakeOutcome, summary: str) -> str:
