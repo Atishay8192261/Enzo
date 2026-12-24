@@ -1750,7 +1750,7 @@ export class GatewayClient {
     const res = await this.#request("GET", "/events", undefined, signal);
     if (!res.body) throw new GatewayError("event stream has no body", res.status);
     opened?.();
-    for await (const message of parseSse(res.body)) {
+    for await (const message of this.#read(res.body, signal)) {
       if (
         !["reminder", "task", "helper", "watch", "workflow", "brief", "panel"].includes(
           message.event,
@@ -2643,9 +2643,20 @@ export class GatewayClient {
   async *#stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     const res = await this.#request("POST", path, body, signal);
     if (!res.body) throw new GatewayError("stream response has no body", res.status);
-    for await (const message of parseSse(res.body)) {
+    for await (const message of this.#read(res.body, signal)) {
       const event = toAgentEvent(message.event, message.data);
       if (event) yield event;
+    }
+  }
+
+  /** A stream's messages. The gateway going away mid-stream (the socket closed or reset) is the
+   * same as not reaching it, said plainly, never in the socket's own words (#421). */
+  async *#read(body: ReadableStream<Uint8Array>, signal?: AbortSignal) {
+    try {
+      yield* parseSse(body);
+    } catch (e: unknown) {
+      if (signal?.aborted || e instanceof GatewayError) throw e;
+      throw new GatewayUnreachableError(this.#baseUrl, e);
     }
   }
 

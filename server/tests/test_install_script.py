@@ -37,10 +37,15 @@ exit 1
 """
 
 
+# `sw_vers -productVersion`: the macOS version (nothing when FAKE_MACOS is empty).
+FAKE_SW_VERS = '#!/bin/sh\necho "${FAKE_MACOS-26.1}"\n'
+
+
 def install(tmp_path: Path, *, os_name: str, arch: str, arm64: str = "") -> list[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     fakes = {"uv": FAKE_UV, "uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL, "id": FAKE_ID}
+    fakes["sw_vers"] = FAKE_SW_VERS
     for name, body in fakes.items():
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
@@ -72,11 +77,9 @@ def test_an_apple_silicon_mac_gets_a_native_arm64_python(tmp_path: Path, arch: s
 
 @pytest.mark.parametrize(
     ("os_name", "arch", "arm64"),
-    [("Darwin", "x86_64", ""), ("Darwin", "x86_64", "0"), ("Linux", "x86_64", "")],
+    [("Linux", "x86_64", ""), ("Linux", "aarch64", "")],
 )
-def test_other_computers_get_any_python_3_13(
-    tmp_path: Path, os_name: str, arch: str, arm64: str
-) -> None:
+def test_linux_gets_any_python_3_13(tmp_path: Path, os_name: str, arch: str, arm64: str) -> None:
     asked = install(tmp_path, os_name=os_name, arch=arch, arm64=arm64)
     assert asked == ["tool install --quiet --upgrade --python 3.13 enzo-agent"]
 
@@ -104,6 +107,7 @@ def run_script(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     fakes = {"uname": FAKE_UNAME, "sysctl": FAKE_SYSCTL, "curl": FAKE_CURL, "id": FAKE_ID}
+    fakes["sw_vers"] = FAKE_SW_VERS
     if with_uv:
         fakes["uv"] = FAKE_UV
     for name, body in fakes.items():
@@ -152,6 +156,54 @@ def test_a_release_installs_its_own_version_with_its_tested_dependencies(tmp_pat
     assert asked[0].startswith("tool install --quiet --upgrade --python 3.13 --offline --no-build ")
     assert " --constraints " in asked[0]
     assert asked[0].endswith(" enzo-agent==9.8.7")
+
+
+@pytest.mark.parametrize("arm64", ["", "0"])
+def test_an_intel_mac_is_told_so_before_anything_is_downloaded(tmp_path: Path, arm64: str) -> None:
+    """0.4.1 downloaded uv and Python there, then stopped on a package with no Intel build."""
+    done, asked, fetched = run_script(
+        tmp_path, stamped("9.8.7"), FAKE_OS="Darwin", FAKE_ARCH="x86_64", FAKE_ARM64=arm64
+    )
+    assert done.returncode != 0
+    assert "Enzo needs a Mac with Apple silicon" in done.stderr
+    assert "Nothing was downloaded" in done.stderr
+    assert fetched == asked == []
+
+
+@pytest.mark.parametrize("arch", ["arm64", "x86_64"])
+@pytest.mark.parametrize("macos", ["13.7.8", "12.0"])
+def test_an_older_macos_is_told_so_before_anything_is_downloaded(
+    tmp_path: Path, macos: str, arch: str
+) -> None:
+    done, asked, fetched = run_script(
+        tmp_path,
+        stamped("9.8.7"),
+        FAKE_OS="Darwin",
+        FAKE_ARCH=arch,
+        FAKE_ARM64="1",
+        FAKE_MACOS=macos,
+    )
+    assert done.returncode != 0
+    assert f"Enzo needs macOS 14 or newer, and this Mac has {macos}." in done.stderr
+    assert fetched == asked == []
+
+
+@pytest.mark.parametrize("macos", ["14.0", "15.8.3", "26.1", "", "unknown"])
+def test_a_mac_that_can_run_enzo_or_does_not_say_its_version_installs(
+    tmp_path: Path, macos: str
+) -> None:
+    done, asked, _ = run_script(
+        tmp_path,
+        SCRIPT.read_text(),
+        FAKE_OS="Darwin",
+        FAKE_ARCH="x86_64",  # an Intel terminal under Rosetta: the hardware decides
+        FAKE_ARM64="1",
+        FAKE_MACOS=macos,
+    )
+    assert done.returncode == 0, done.stderr
+    assert asked == [
+        "tool install --quiet --upgrade --python cpython-3.13-macos-aarch64 enzo-agent"
+    ]
 
 
 def uv_calls(tmp_path: Path) -> list[str]:
