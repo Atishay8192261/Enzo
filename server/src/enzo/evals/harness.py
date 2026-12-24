@@ -59,6 +59,7 @@ from enzo.privacy import Discretion, Rules
 from enzo.redact import redact
 from enzo.schedule import FinishedTasks, Schedule
 from enzo.schedule.bus import Bus
+from enzo.search import OwnSearch
 from enzo.store.migrate import upgrade
 from enzo.store.reach import plainly
 from enzo.store.repository import Store
@@ -106,7 +107,11 @@ class TaskEnv:
 type ToolsFactory = Callable[[TaskEnv], Sequence[Tool[Any, Any]]]
 
 
-def standard_tools(http: httpx2.AsyncClient, tavily_key: Callable[[], str | None]) -> ToolsFactory:
+def standard_tools(
+    http: httpx2.AsyncClient,
+    tavily_key: Callable[[], str | None],
+    own_search: OwnSearch | None = None,
+) -> ToolsFactory:
     """The tools the gateway gives the user (minus connectors), bound to the task's workspace."""
 
     def make(env: TaskEnv) -> Sequence[Tool[Any, Any]]:
@@ -120,6 +125,7 @@ def standard_tools(http: httpx2.AsyncClient, tavily_key: Callable[[], str | None
             tracked=env.tracked,
             http=http,
             tavily_key=tavily_key,
+            own_search=own_search,
         )
 
     return make

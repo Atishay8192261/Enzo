@@ -136,9 +136,10 @@ def web_tools(
     tavily_key: KeyLookup,
     http: httpx2.AsyncClient,
     tavily_account: Callable[[], AccountSearch | None] = lambda: None,
+    search_tool: Tool[Any, Any] | None = None,
 ) -> list[Tool[Any, Any]]:
     """The web tools, bound to the user's Tavily sign-in or key (if any) and a shared HTTP
-    client."""
+    client. ``search_tool``: Enzo's own search (ADR 0128), in Tavily's place."""
 
     @tool(
         name="web_search",
@@ -177,7 +178,7 @@ def web_tools(
     async def read_page(params: ReadParams) -> Page:
         return await fetch_page(params, http=http)
 
-    return [web_search, read_page]
+    return [search_tool or web_search, read_page]
 
 
 def _search_activity(params: SearchParams) -> str:

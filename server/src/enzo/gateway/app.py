@@ -139,6 +139,7 @@ from enzo.recordings import recording_tools
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
+from enzo.search import OwnSearch
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
@@ -415,6 +416,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             on_set=runner.poke,
             index=index,
             private=(cfg.config_dir,),
+            own_search=OwnSearch(web) if cfg.search == "own" else None,
         ),
         *stored_tools(outputs),
         *image_tools(images),
