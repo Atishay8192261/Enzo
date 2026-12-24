@@ -31,8 +31,15 @@ Setup and Accounts also each had their own copy of the ChatGPT sign-in.
    Maps) has one Connect button that opens its box; where there is a sign-in, the key is behind "Use an API key instead" (for
    GitHub, "Use a token instead"). One box at a time. Nobody loses a way to connect (Atishay, 2026-12-24: "keep grok, kimi").
    "Not connected" is gone: the button beside it says the same.
+9. **Tavily is on no screen.** Atishay replaces it with Enzo's own search (ADR 0128). No card, no setup step, no `/login`
+   word. The gateway leaves it out of the accounts it lists unless it is connected, so whoever connected it can still sign
+   out. Web search goes on using it without an account, with a saved key or sign-in where there is one, until Enzo's own
+   search takes over. That change also deletes the sign-in routes and the vault code.
 
 ## Consequences
+
+- Until Enzo's own search is the default, someone who runs out of searches can only wait: there is no account to raise the
+  limit with. So points 1 to 8 can go out alone, and point 9 is best released together with the own search.
 
 - Nothing changes in the gateway: the same addresses, one-time links and checks.
 - Phone pings still open Settings: they need a choice there.

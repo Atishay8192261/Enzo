@@ -4,7 +4,7 @@
  */
 import type { ProviderConnection } from "@enzo/sdk";
 
-export type StepId = "model" | "search" | "google" | "github" | "mac";
+export type StepId = "model" | "google" | "github" | "mac";
 
 export interface StepText {
   /** In the progress line. */
@@ -25,16 +25,6 @@ export const STEPS: Record<StepId, StepText> = {
     why: "Enzo thinks with your own model account: your ChatGPT plan or your key pays, and Enzo ships no model.",
     how: [],
     fix: "Check that you copied the whole key from the provider's page, then try again.",
-  },
-  search: {
-    short: "Search",
-    title: "Web search (optional)",
-    why: "Enzo searches the web without a key, but keyless searches run out fast. A free Tavily key raises the limit.",
-    how: [
-      "1. Sign up for free and copy your API key (it starts with tvly-):",
-      "https://app.tavily.com",
-    ],
-    fix: "Copy the whole key again from app.tavily.com (API Keys), then try again.",
   },
   google: {
     short: "Google",
@@ -75,13 +65,6 @@ export const STEPS: Record<StepId, StepText> = {
   },
 };
 
-/** The search step when Enzo can sign in to Tavily (ADR 0114): no key to copy. */
-export const SEARCH_READY: StepText = {
-  ...STEPS.search,
-  why: "Enzo searches the web without an account, but those searches run out fast. A free Tavily account raises the limit.",
-  how: ["Sign in, or sign up for free, on Tavily's page in your browser."],
-};
-
 /** The Google step when a sign-in app is ready (Enzo's own, ADR 0112): nothing to set up first. */
 export const GOOGLE_READY: StepText = {
   ...STEPS.google,
@@ -91,7 +74,7 @@ export const GOOGLE_READY: StepText = {
 
 /** The steps, in order; the Mac step only where it applies. */
 export function stepsFor(mac: boolean): StepId[] {
-  const all: StepId[] = ["model", "search", "google", "github", "mac"];
+  const all: StepId[] = ["model", "google", "github", "mac"];
   return mac ? all : all.filter((s) => s !== "mac");
 }
 

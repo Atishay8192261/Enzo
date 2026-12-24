@@ -6,7 +6,6 @@ import {
   GOOGLE_PERMISSIONS_URL,
   keyHelp,
   methodName,
-  signInWithTavily,
   TAVILY_ACCOUNT_URL,
   TAVILY_MANUAL,
 } from "@enzo/chat";
@@ -15,7 +14,6 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
 import { type Notice, SignInNotice, useSignIn } from "./SignIn.tsx";
-import { blankTab, sendTo } from "./SignInTab.tsx";
 
 /** How each company writes its own name. */
 const NAMES: Record<string, string> = {
@@ -59,36 +57,11 @@ export function Accounts({
     onSignedIn: (to) => to === "google" && setNeedsGoogleClient(false),
     onGoogleSetup: () => setNeedsGoogleClient(true),
   });
-  const { rows, unread, notice, setNotice, noticeFor, busy, refresh, run, signIn } = accounts;
+  const { rows, unread, notice, noticeFor, busy, refresh, run, signIn } = accounts;
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  /** Tavily's own sign-in page in a new tab. */
-  const continueWithTavily = () => {
-    const tab = blankTab();
-    const stop = new AbortController();
-    let sent = false;
-    setNotice(null);
-    void run("tavily", async () => {
-      const result = await signInWithTavily(client, {
-        signal: stop.signal,
-        open: (url) => {
-          sendTo(tab, url);
-          sent = true;
-        },
-        waiting: (url) =>
-          setNotice({
-            text: "Finish signing in with Tavily in the new tab.",
-            link: { href: url, label: "Open the sign-in page" },
-            cancel: () => stop.abort(),
-          }),
-      });
-      if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
-      return { text: result.text, error: !result.ok && !result.cancelled };
-    });
-  };
 
   /** Back to Enzo's Google sign-in: the user's own client is forgotten, and a sign-in made with it. */
   const forgetGoogleSetup = () =>
@@ -214,16 +187,6 @@ export function Accounts({
                       onClick={signIn.chatgpt}
                     >
                       Continue with ChatGPT
-                    </button>
-                  )}
-                  {c.methods.includes("tavily") && (
-                    <button
-                      type="button"
-                      className="tavily"
-                      disabled={busy !== null}
-                      onClick={() => continueWithTavily()}
-                    >
-                      Continue with Tavily
                     </button>
                   )}
                   {signsIn(c) && (

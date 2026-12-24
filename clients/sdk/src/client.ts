@@ -1446,18 +1446,6 @@ export interface GoogleSignInStatus {
   message: string | null;
 }
 
-/** A Sign in with Tavily attempt. */
-export interface TavilySignInStart {
-  login_id: string;
-  /** A local address on the gateway that forwards to Tavily's page. */
-  url: string;
-}
-
-export interface TavilySignInStatus {
-  status: "pending" | "connected" | "failed";
-  message: string | null;
-}
-
 /**
  * A GitHub sign-in attempt: open `url` in the browser. Without one, GitHub can't come back to this
  * Enzo: show `user_code` and `verification_url` instead. Then poll by `login_id`.
@@ -2268,26 +2256,6 @@ export class GatewayClient {
   /** Forget the user's own Google client: signing in uses Enzo's again. Ends a sign-in made with it. */
   async forgetGoogleClient(): Promise<void> {
     await this.#json("DELETE", "/connections/google/client");
-  }
-
-  /** Start Sign in with Tavily (web search limits): open `url`, then poll by `login_id`. */
-  startTavilySignIn(): Promise<TavilySignInStart> {
-    return this.#json("POST", "/connections/tavily/sign-in") as Promise<TavilySignInStart>;
-  }
-
-  tavilySignIn(loginId: string): Promise<TavilySignInStatus> {
-    return this.#json(
-      "GET",
-      `/connections/tavily/sign-in/${enc(loginId)}`,
-    ) as Promise<TavilySignInStatus>;
-  }
-
-  /** The user changed their mind: the page left open in the browser then connects nothing. */
-  cancelTavilySignIn(loginId: string): Promise<TavilySignInStatus> {
-    return this.#json(
-      "DELETE",
-      `/connections/tavily/sign-in/${enc(loginId)}`,
-    ) as Promise<TavilySignInStatus>;
   }
 
   /**

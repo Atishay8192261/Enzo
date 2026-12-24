@@ -235,13 +235,10 @@ async def search(
         msg = f"could not reach the search service ({type(exc).__name__})"
         raise WebToolError(msg) from exc
     if response.status_code == 401:
-        msg = "the search service rejected the Tavily key: run /login tavily key with a new one"
+        msg = "the saved Tavily key no longer works: run /logout tavily, and search goes on"
         raise WebToolError(msg)
     if response.status_code in (429, 432, 433, 434):
-        msg = "web search limit reached" + (
-            "" if key else ": sign in to a free Tavily account with /login tavily for more searches"
-        )
-        raise WebToolError(msg)
+        raise WebToolError("web search limit reached: try again later")
     if response.status_code != 200:
         msg = f"the search service failed (HTTP {response.status_code})"
         raise WebToolError(msg)
