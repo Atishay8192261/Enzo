@@ -246,6 +246,48 @@ describe("guided setup (ADR 0048)", () => {
     expect(await until(s, "1 character")).not.toContain("1 characters");
   });
 
+  it("signs in to GitHub in one click in setup, then waits for the repositories", async () => {
+    const url = "http://127.0.0.1:8787/auth/github/gh1";
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const opened: string[] = [];
+    let now = { status: "pending" as "pending" | "connected", message: null as string | null };
+    let page: string | null = null;
+    const { client, rows, connectNow } = firstRun({
+      startGitHubSignIn: async () => ({
+        login_id: "gh1",
+        url,
+        verification_url: "",
+        user_code: "",
+        interval: 0.01,
+        expires_in: 1230,
+      }),
+      gitHubSignIn: async () => ({ ...now, install_url: page }),
+    });
+    const gh = rows.find((r) => r.provider === "github");
+    if (gh) gh.methods = ["github", "api_key"];
+    await using s = await screen(client, {
+      ready: "Set up Enzo",
+      width: 100,
+      height: 40,
+      openUrl: async (u) => {
+        opened.push(u);
+      },
+    });
+    for (const skip of ["Skip for now", "Skip", "Skip"]) await pick(s, skip);
+    await pick(s, "Continue with GitHub");
+    const waiting = await until(s, "Finish signing in with GitHub in your browser");
+    expect(waiting).toContain(url);
+    expect(waiting).not.toContain("Enter this code");
+    page = choose;
+    now = { status: "pending", message: "Signed in. One step left." };
+    expect(await until(s, "One step left.")).toContain(choose);
+    connectNow("github", "github");
+    page = null;
+    now = { status: "connected", message: "Signed in to GitHub as octocat." };
+    await until(s, "✓ GitHub: it works.", 5000);
+    expect(opened).toEqual([url]);
+  });
+
   it("offers Continue with GitHub in setup when configured, shows code and link before opening browser, and keeps PAT fallback", async () => {
     const opened: string[] = [];
     let resolvePoll: (v: {

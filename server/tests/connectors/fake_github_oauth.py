@@ -1,9 +1,12 @@
-"""An in-process fake of GitHub's OAuth device flow, rotating refresh, and GET /user."""
+"""An in-process fake of GitHub's OAuth: its sign-in page with PKCE, the device flow, rotating
+refresh, and GET /user."""
 
+import base64
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 
@@ -27,6 +30,16 @@ class IssuedGrant:
     scope: str
     revoked: bool = False
     expired_access: bool = False
+    #: From GitHub's sign-in page: renewing needs the client secret. From a code: it must not go.
+    web: bool = False
+
+
+@dataclass
+class WebCode:
+    """What GitHub remembers of an approval until the app swaps the code for tokens."""
+
+    redirect_uri: str
+    challenge: str
 
 
 class FakeGitHubOAuth:
@@ -52,6 +65,12 @@ class FakeGitHubOAuth:
         self.refreshes = 0
         #: How many accounts gave the GitHub App repositories; None: GitHub fails to say.
         self.installations: int | None = 1
+        #: The app's client secret, and the return addresses its page lists.
+        self.client_secret: str | None = None
+        self.callbacks = [f"http://127.0.0.1:{port}/auth/github/callback" for port in (8787, 8788)]
+        self.codes: dict[str, WebCode] = {}
+        #: The answer to a code from the sign-in page, instead of the real one.
+        self.exchange_error: tuple[int, dict[str, object]] | None = None
         self._seq = 0
         self._on_token_poll: object = None
 
@@ -60,6 +79,24 @@ class FakeGitHubOAuth:
 
     def transport(self) -> httpx2.MockTransport:
         return httpx2.MockTransport(self.handle)
+
+    def consent(self, url: str, *, error: str | None = None) -> dict[str, str]:
+        """The user approves (or not) on GitHub's page: what it sends back to the app's address."""
+        split = urlsplit(url)
+        assert f"{split.scheme}://{split.netloc}{split.path}" == (
+            "https://github.com/login/oauth/authorize"
+        )
+        asked = {k: v[0] for k, v in parse_qs(split.query).items()}
+        assert asked["client_id"] == self.client_id
+        assert asked["redirect_uri"] in self.callbacks
+        assert asked["code_challenge_method"] == "S256"
+        assert "client_secret" not in asked
+        if error is not None:
+            return {"error": error, "error_description": "words", "state": asked["state"]}
+        self._seq += 1
+        code = f"webcode_{self._seq:04d}"
+        self.codes[code] = WebCode(asked["redirect_uri"], asked["code_challenge"])
+        return {"code": code, "state": asked["state"]}
 
     def approve_latest(self) -> DeviceSession:
         session = list(self.sessions.values())[-1]
@@ -132,16 +169,35 @@ class FakeGitHubOAuth:
         )
 
     def _access_token(self, form: dict[str, str]) -> httpx2.Response:
-        if "client_secret" in form:
-            return httpx2.Response(400, json={"error": "invalid_request"})
         grant_type = form.get("grant_type")
+        if "code" in form:
+            return self._web_code(form)
         if grant_type == "urn:ietf:params:oauth:grant-type:device_code":
             return self._device_poll(form)
         if grant_type == "refresh_token":
             return self._refresh(form)
         return httpx2.Response(400, json={"error": "unsupported_grant_type"})
 
+    def _web_code(self, form: dict[str, str]) -> httpx2.Response:
+        if self.exchange_error is not None:
+            status, body = self.exchange_error
+            return httpx2.Response(status, json=body)
+        if self.client_secret is None or form.get("client_secret") != self.client_secret:
+            return httpx2.Response(200, json={"error": "incorrect_client_credentials"})
+        known = self.codes.pop(form["code"], None)
+        digest = hashlib.sha256(form.get("code_verifier", "").encode()).digest()
+        if (
+            known is None
+            or known.redirect_uri != form.get("redirect_uri")
+            or base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != known.challenge
+        ):
+            return httpx2.Response(200, json={"error": "bad_verification_code"})
+        grant = self._new_grant("")
+        grant.web = True
+        return httpx2.Response(200, json=self._token_payload(grant))
+
     def _device_poll(self, form: dict[str, str]) -> httpx2.Response:
+        assert "client_secret" not in form
         if callable(self._on_token_poll):
             self._on_token_poll()
         if self.poll_status is not None:
@@ -184,9 +240,15 @@ class FakeGitHubOAuth:
         if grant is None:
             # GitHub often returns HTTP 200 with error=bad_refresh_token when rotated/revoked.
             return httpx2.Response(200, json={"error": "bad_refresh_token"})
+        if grant.web:
+            if self.client_secret is None or form.get("client_secret") != self.client_secret:
+                return httpx2.Response(200, json={"error": "incorrect_client_credentials"})
+        else:
+            assert "client_secret" not in form
         # Single-use rotation: invalidate old grant and issue a new pair.
         grant.revoked = True
         rotated = self._new_grant(grant.scope)
+        rotated.web = grant.web
         return httpx2.Response(200, json=self._token_payload(rotated))
 
     def _new_grant(self, scope: str) -> IssuedGrant:

@@ -197,8 +197,8 @@ export interface CommandContext {
   signInWithTavily(): Promise<Reply>;
   /** Ask for the user's own Google client at the hidden prompt, then sign in with it. */
   ownGoogleSetup(): Reply;
-  /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
-  signInWithGitHub(): Promise<Reply>;
+  /** Sign in with GitHub in the browser. Shows the link itself, or the code to type. */
+  signInWithGitHub(code?: boolean): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
   pick(kind: PickerKind): void;
   /** Copy the last reply, or its last code block, to the clipboard. */
@@ -496,7 +496,15 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read", "google own", "google enzo", "github token", "tavily key"],
+    also: [
+      "chatgpt new",
+      "google read",
+      "google own",
+      "google enzo",
+      "github code",
+      "github token",
+      "tavily key",
+    ],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -518,15 +526,15 @@ export const COMMANDS: Record<string, Command> = {
         return ctx.signInWithGoogle("full");
       }
       const connections = await ctx.client.connections();
-      if (provider === "github" || provider === "github token") {
+      if (provider === "github" || provider === "github code" || provider === "github token") {
         const github = connections.find((c) => c.provider === "github");
         if (!github) {
           return error(
             `Unknown provider: github. Providers: ${connections.map((c) => c.provider).join(", ")}`,
           );
         }
-        if (provider === "github" && github.methods.includes("github")) {
-          return ctx.signInWithGitHub();
+        if (provider !== "github token" && github.methods.includes("github")) {
+          return ctx.signInWithGitHub(provider === "github code");
         }
         ctx.startLogin("github");
         const oauth = github.methods.includes("github")
@@ -1635,6 +1643,14 @@ export function signInWords(name: string, url: string, tip: string | null = null
 export function finishWords(name: string, url: string): string {
   return `Finish signing in with ${name} in your browser (Esc cancels). If no page opened, go to:\n${url}`;
 }
+
+/** GitHub's own page, and the way on when this computer has no browser that can come back. */
+export function gitHubWords(url: string): string {
+  return `${finishWords("GitHub", url)}\nNo browser on this computer? Press Esc, then: /login github code`;
+}
+
+/** Whether the terminal is on another computer than the user's browser: GitHub can't come back. */
+export const farFromBrowser = (): boolean => Boolean(process.env.SSH_CONNECTION);
 
 /** GitHub's code and link while the user signs in, each on a line of its own. */
 export function codeWords(code: string, url: string): string {

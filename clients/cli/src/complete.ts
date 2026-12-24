@@ -94,6 +94,9 @@ function argumentsFor(
         ...(connections.some((c) => c.sign_in_app === "yours")
           ? [["google enzo", "with Enzo's sign-in, not your own setup"] as [string, string]]
           : []),
+        ...(connections.some((c) => c.one_click)
+          ? [["github code", "type a code at GitHub, on any computer"] as [string, string]]
+          : []),
         ...(connections.some((c) => c.methods.includes("github"))
           ? [["github token", "paste a personal access token instead"] as [string, string]]
           : []),

@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr | None = None
     #: GitHub OAuth App client id for device-flow sign-in (ADR 0073). No client secret is used.
     github_client_id: str | None = None
+    #: The client secret of Enzo's own GitHub App, for a copy that ships none (ADR 0127): a build
+    #: under test. A release carries it, and people never set this.
+    github_client_secret: SecretStr | None = None
     #: The browser Enzo drives (ADR 0027). None: the installed Google Chrome, Edge or Chromium.
     browser_path: Path | None = None
     #: Show the browser window (False) or keep it hidden (True). None: shown where there is a

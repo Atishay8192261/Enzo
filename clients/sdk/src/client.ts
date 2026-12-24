@@ -1445,6 +1445,8 @@ export interface ProviderConnection {
   sign_in_app?: "enzo" | "yours" | "configured" | null;
   /** GitHub, through Enzo's own app: where the user chooses the repositories Enzo may use. */
   repositories_url?: string | null;
+  /** GitHub: signing in opens GitHub's page and comes back to Enzo, with no code to type. */
+  one_click?: boolean;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */
@@ -1492,9 +1494,14 @@ export interface TavilySignInStatus {
   message: string | null;
 }
 
-/** A GitHub browser sign-in attempt (device flow): show `user_code` and `verification_url`, then poll by `login_id`. */
+/**
+ * A GitHub sign-in attempt: open `url` in the browser. Without one, GitHub can't come back to this
+ * Enzo: show `user_code` and `verification_url` instead. Then poll by `login_id`.
+ */
 export interface GitHubSignInStart {
   login_id: string;
+  /** One click: a local address on the gateway that forwards to GitHub's page. */
+  url?: string | null;
   verification_url: string;
   user_code: string;
   interval: number;
@@ -1502,9 +1509,10 @@ export interface GitHubSignInStart {
 }
 
 export interface GitHubSignInStatus {
+  /** Still "pending" with an `install_url`: signed in, and choosing repositories in the browser. */
   status: "pending" | "connected" | "failed";
   message: string | null;
-  /** Connected, but no repository chosen yet: GitHub's page where the user picks them. */
+  /** Signed in, but no repository chosen yet: GitHub's page where the user picks them. */
   install_url?: string | null;
 }
 
@@ -2342,9 +2350,14 @@ export class GatewayClient {
     ) as Promise<TavilySignInStatus>;
   }
 
-  /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */
-  startGitHubSignIn(): Promise<GitHubSignInStart> {
-    return this.#json("POST", "/connections/github/sign-in") as Promise<GitHubSignInStart>;
+  /**
+   * Start Sign in with GitHub, then poll by `login_id`. `browser`: the user's browser runs on the
+   * computer running Enzo, so GitHub can send it back there; otherwise the answer is a code to type.
+   */
+  startGitHubSignIn(browser = false): Promise<GitHubSignInStart> {
+    return this.#json("POST", "/connections/github/sign-in", {
+      browser,
+    }) as Promise<GitHubSignInStart>;
   }
 
   gitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {

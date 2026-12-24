@@ -823,7 +823,7 @@ describe("GatewayClient", () => {
     expect(JSON.parse(String(seen[1]?.init.body))).toEqual({ access: "read" });
   });
 
-  it("starts, polls and cancels GitHub browser sign-in without bodies", async () => {
+  it("starts GitHub sign-in with a code or in the browser, then polls and cancels it", async () => {
     const seen: Seen[] = [];
     const client = new GatewayClient({
       baseUrl: "http://enzo",
@@ -856,12 +856,16 @@ describe("GatewayClient", () => {
       status: "connected",
       message: "Connected GitHub as octocat.",
     });
-    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+    await client.startGitHubSignIn(true);
+    expect([seen[0], seen[3]].map((s) => JSON.parse(String(s?.init.body)))).toEqual([
+      { browser: false },
+      { browser: true },
+    ]);
+    expect(seen.slice(0, 3).map((s) => `${s.init.method} ${s.url}`)).toEqual([
       "POST http://enzo/connections/github/sign-in",
       "POST http://enzo/connections/github/sign-in/gh%2F1",
       "DELETE http://enzo/connections/github/sign-in/gh%2F1",
     ]);
-    expect(seen[0]?.init.body).toBeUndefined();
     expect(seen[1]?.init.body).toBeUndefined();
     expect(seen[2]?.init.body).toBeUndefined();
   });
