@@ -94,7 +94,7 @@ class BrainConfig(_Strict):
 
     @model_validator(mode="after")
     def _web_search_is_known(self) -> Self:
-        if self.web_search and (self.base_url or self.provider_name not in PROVIDERS_SEARCH):
+        if self.web_search and self.provider_name not in PROVIDERS_SEARCH:
             msg = "web_search is only for Claude and OpenAI's own GPT models"
             raise ValueError(msg)
         return self
@@ -119,6 +119,12 @@ class BrainConfig(_Strict):
             msg = "context_window and max_output_tokens need limits_source (where they were read)"
             raise ValueError(msg)
         return self
+
+    @property
+    def searches_web(self) -> bool:
+        """``web_search``, at the provider's own address: a shipped model that a person's
+        brains.toml sends to another server has no such search there."""
+        return self.web_search and self.base_url is None
 
     @property
     def provider_name(self) -> str:

@@ -357,19 +357,49 @@ async def test_the_cost_is_kept_with_the_chat(store: Store) -> None:
     assert row.cost_usd == Decimal("0.01015")
 
 
+OWN = {"api": "openai-responses", "model": "m", "api_key_env": "X", "tier": "fast"}
+
+
 def test_only_a_provider_enzo_can_read_may_claim_web_search() -> None:
-    for change in ({"provider": "xai"}, {"base_url": "http://127.0.0.1:11434/v1"}):
-        with pytest.raises(ValueError, match="web_search is only for"):
-            BrainConfig.model_validate(
-                {
-                    "api": "openai-responses",
-                    "model": "m",
-                    "api_key_env": "X",
-                    "tier": "fast",
-                    "web_search": True,
-                }
-                | change
-            )
+    with pytest.raises(ValueError, match="web_search is only for"):
+        BrainConfig.model_validate({**OWN, "provider": "xai", "web_search": True})
+
+
+def moved(router: Router, *names: str) -> Router:
+    """The same router, with these shipped models sent to another server."""
+    brains = {
+        n: c.model_copy(update={"base_url": "http://127.0.0.1:1/v1"}) if n in names else c
+        for n, c in router.config.brains.items()
+    }
+    config = router.config.model_copy(update={"brains": brains})
+    return Router(config, build=router._build, available=router._available)
+
+
+def test_a_shipped_model_sent_to_another_server_still_loads() -> None:
+    """A person's own brains.toml may give a shipped model another address (a local AI, a proxy):
+    Enzo refused to start over it."""
+    brain = BrainConfig.model_validate(
+        {**OWN, "base_url": "http://127.0.0.1:11434/v1", "web_search": True}
+    )
+    assert not brain.searches_web
+
+
+async def test_a_chat_on_a_moved_model_never_searches_with_the_account() -> None:
+    accounts = Accounts("openai", answer=openai_answer())
+    brain_var.set("gpt-astra")
+    assert AccountSearch(accounts.router).suits(ASK)
+    source = AccountSearch(moved(accounts.router, "gpt-astra"))
+    assert not source.suits(ASK)
+    assert await source.find(ASK, httpx2.AsyncClient()) == []
+    assert accounts.asked == []
+
+
+async def test_a_moved_fast_model_is_never_asked_to_search() -> None:
+    accounts = Accounts("openai", answer=openai_answer())
+    brain_var.set("gpt-astra")
+    source = AccountSearch(moved(accounts.router, "gpt-luna"))
+    assert await source.find(ASK, httpx2.AsyncClient())
+    assert "gpt-6-luna" not in accounts.asked
 
 
 def test_usage_defaults_to_no_search() -> None:
