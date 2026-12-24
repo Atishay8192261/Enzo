@@ -51,7 +51,7 @@ async def seed() -> None:
         await People(store.engine, notes).note(name="Dana", facts=[fact])
         at = datetime.now(UTC) + timedelta(days=1)
         await Schedule(store.engine).schedule_task(
-            "Say good morning.", at=at, timezone="UTC", repeat="daily"
+            "Say good morning.", at=at, timezone="UTC", repeat="daily", max_runs=30
         )
         print("seeded:", await counts(store))
     finally:
