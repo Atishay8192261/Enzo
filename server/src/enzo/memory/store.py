@@ -110,6 +110,8 @@ class _Seen:
     inode: int
 
 
+#: The message speaks of the user's own life: "get me a flight", "when my sister visits".
+_OWN_LIFE = re.compile(r"\b(?:i|me|my|mine|myself|we|us|our|ours)\b", re.IGNORECASE)
 #: The ``about`` of the one memory that says what the user is called (the first run sets it).
 NAME = "name"
 #: The longest name the user can be called (the setup screen's and Memory's limit).
@@ -345,10 +347,21 @@ class Memory:
         self, query: str, limit: int = RECALL, *, mode: Literal["recall", "search"] = "search"
     ) -> list[Fact]:
         """Current memories ``query`` is about, best match first: by meaning and words once the
-        model is ready (``recall``: only close matches), else matching any word of it."""
+        model is ready (``recall``: only close matches), else matching any word of it.
+
+        An everyday ask rarely names the memory it needs ("what should I cook when my sister
+        visits?" never says peanuts), so a recall for a message about the user's own life takes
+        a looser match too, still close to the best one (ADR 0030 #8)."""
         await self.read_edits()
         if self._index is not None and self._index.by_meaning:
-            hits = await self._index.find(query, sources={"memory"}, limit=limit, mode=mode)
+            loose = mode == "recall" and _OWN_LIFE.search(query)
+            hits = await self._index.find(
+                query,
+                sources={"memory"},
+                limit=limit,
+                mode=mode,
+                floor=self._index.embedder.tuning.search_floor if loose else None,
+            )
             ranked = [h.memory_id for h in hits if h.memory_id is not None]
             found = {f.id: f for f in await self._facts(MemoryRow.id.in_(ranked))}
             return [found[i] for i in ranked if i in found]
