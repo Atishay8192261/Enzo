@@ -323,8 +323,11 @@ async def case_mine_first(enzo: Enzo) -> None:
     await until(lambda: helper.said("waits for a free place"), 10, "the helper's command waits")
     later.append(asyncio.create_task(mine.yes()))
     await asyncio.gather(*later, *(t for _, t in running))
-    began = enzo.lines()
-    check(began.index("mine") < began.index("helper"), f"mine began before the helper's: {began}")
+    # Both places can come free at once, so the order they write in says nothing: the line does.
+    check(mine.said("number 1 in line"), "mine went in front")
+    check(helper.said("number 2 in line"), "the helper's moved behind mine")
+    ended = enzo.lines("ended.txt")
+    check({"mine", "helper"} <= set(ended), f"both ended: {ended}")
 
 
 async def case_same_chat(enzo: Enzo) -> None:
