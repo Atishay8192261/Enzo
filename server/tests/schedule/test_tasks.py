@@ -293,6 +293,24 @@ async def test_a_failing_run_is_reported_and_the_task_goes_on(
     assert len(shown) == 1
 
 
+async def test_a_repeating_task_sends_no_more_than_it_needs(
+    store: Store, schedule: Schedule
+) -> None:
+    """The chat keeps every run whole; the model gets the newest two and what the others said."""
+    brain = ScriptedBrain([Message.assistant(f"Day {n}: {'sunny ' * 200}") for n in range(12)])
+    _svc, _runner, tasks, _bus, _shown = runner_for(store, brain, schedule)
+    tid = await task(schedule, repeat="hourly", max_runs=20)
+    for hour in range(8, 20):
+        await tasks.run((await schedule.claim_tasks(la(21, hour)))[0])
+    sent = brain.calls[-1].messages
+    assert sum(m.role == "user" for m in sent) == 4  # the note, two runs, this one
+    said = [m.text for m in sent if m.role == "assistant"]
+    assert [line.split(": ")[1] for line in said[0].splitlines()] == [f"Day {n}" for n in range(9)]
+    assert [s.split(":")[0] for s in said[1:]] == ["Day 9", "Day 10"]
+    chat = (await schedule.get(tid)).chat_id  # type: ignore[union-attr]
+    assert len(await store.history(chat)) == 24  # type: ignore[arg-type]
+
+
 async def test_the_runner_starts_due_tasks_and_is_busy_while_they_run(
     store: Store, schedule: Schedule
 ) -> None:
