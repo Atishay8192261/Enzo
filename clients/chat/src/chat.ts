@@ -18,6 +18,8 @@ import type {
   Used,
   WorkflowNotice,
 } from "@enzo/sdk";
+import { reasonOf } from "./present.ts";
+import { type WaitOptions, waitForSignIn } from "./signIn.ts";
 import { usedWords } from "./used.ts";
 
 /** What the chat UI needs from the gateway. A narrow interface keeps the UI testable. */
@@ -126,37 +128,33 @@ export type ConnectorsClient = Pick<
   | "startConnectorSignIn"
   | "signInAgainConnector"
   | "connectorSignIn"
+  | "cancelConnectorSignIn"
 >;
 
 /** Turning a user server's tools on or off (ADR 0062); the terminal has it. */
 export type ConnectorToolsClient = Pick<GatewayClient, "setConnectorTool">;
 
-export interface ConnectorSignInOptions {
+export interface ConnectorSignInOptions extends WaitOptions {
   /** Open the sign-in page in the user's browser (optional: the link is shown as well). */
   open?(url: string): void | Promise<void>;
   /** Show the link while waiting. */
   waiting?(url: string): void;
-  signal?: AbortSignal;
-  pollMs?: number;
-  timeoutMs?: number;
-  sleep?(ms: number): Promise<void>;
 }
 
 export type ConnectorSignInResult =
   | { ok: true; loginId: string; preview: ConnectorPreview | null }
-  | { ok: false; text: string };
+  | { ok: false; text: string; cancelled?: true };
 
 /**
  * Sign in to an MCP server (ADR 0098) from any surface: start, open the browser, then poll until
  * the gateway has the tokens and the server's tools. Never throws: the result says what happened.
  */
 export async function signInToConnector(
-  client: Pick<ConnectorsClient, "connectorSignIn">,
+  client: Pick<ConnectorsClient, "connectorSignIn"> &
+    Partial<Pick<ConnectorsClient, "cancelConnectorSignIn">>,
   start: () => Promise<ConnectorSignInStart>,
   options: ConnectorSignInOptions = {},
 ): Promise<ConnectorSignInResult> {
-  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
   try {
     const { login_id, url } = await start();
     try {
@@ -165,20 +163,18 @@ export async function signInToConnector(
       // No browser could be opened: the link shown below still works.
     }
     options.waiting?.(url);
-    while (Date.now() < deadline) {
-      if (options.signal?.aborted) return { ok: false, text: "The sign-in was cancelled." };
-      const attempt = await client.connectorSignIn(login_id);
-      if (attempt.status === "connected") {
-        return { ok: true, loginId: login_id, preview: attempt.preview };
-      }
-      if (attempt.status === "failed") {
-        return { ok: false, text: attempt.message ?? "The sign-in failed." };
-      }
-      await sleep(options.pollMs ?? 1000);
-    }
-    return { ok: false, text: "The sign-in timed out. Start again." };
+    const waited = await waitForSignIn(
+      {
+        again: "Start again.",
+        look: () => client.connectorSignIn(login_id),
+        cancel: async () => client.cancelConnectorSignIn?.(login_id),
+      },
+      options,
+    );
+    if (!waited.ok) return waited;
+    return { ok: true, loginId: login_id, preview: waited.attempt.preview };
   } catch (e: unknown) {
-    return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    return { ok: false, text: reasonOf(e) };
   }
 }
 

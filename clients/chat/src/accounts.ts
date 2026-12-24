@@ -1,11 +1,6 @@
-import {
-  type GatewayClient,
-  GatewayError,
-  type GitHubSignInStart,
-  type GoogleAccess,
-  type ProviderConnection,
-} from "@enzo/sdk";
+import type { GatewayClient, GitHubSignInStart, GoogleAccess, ProviderConnection } from "@enzo/sdk";
 import { reasonOf } from "./present.ts";
+import { type WaitOptions, waitForSignIn } from "./signIn.ts";
 
 /** What the account screens need from the gateway. */
 export type AccountsClient = Pick<
@@ -16,12 +11,15 @@ export type AccountsClient = Pick<
   | "checkConnection"
   | "startChatGPTSignIn"
   | "chatGPTSignIn"
+  | "cancelChatGPTSignIn"
   | "startGoogleSignIn"
   | "googleSignIn"
+  | "cancelGoogleSignIn"
   | "setGoogleClient"
   | "forgetGoogleClient"
   | "startTavilySignIn"
   | "tavilySignIn"
+  | "cancelTavilySignIn"
   | "startGitHubSignIn"
   | "gitHubSignIn"
   | "cancelGitHubSignIn"
@@ -47,6 +45,37 @@ export const GOOGLE_UNREVIEWED =
 export const GOOGLE_SETUP_DOC =
   "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/google.md";
 
+/** Where to make a key for an account, and why it takes one: only where it offers no sign-in. */
+export interface KeyHelp {
+  page: string;
+  why?: string;
+}
+
+const KEY_HELP: Record<string, KeyHelp> = {
+  openai: { page: "https://platform.openai.com/api-keys" },
+  anthropic: {
+    page: "https://platform.claude.com/settings/keys",
+    why: "Claude has no sign-in for other apps, so it takes a key.",
+  },
+  xai: {
+    page: "https://console.x.ai",
+    why: "xAI opens its sign-in only to chosen partners, so it takes a key.",
+  },
+  moonshot: {
+    page: "https://platform.kimi.ai/console/api-keys",
+    why: "Kimi has no public sign-in for other apps, so it takes a key.",
+  },
+  maps: {
+    page: "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/maps.md#setup",
+    why: "Google bills Maps to your own project, so it takes a key.",
+  },
+};
+
+/** How to get a key for this account, if Enzo knows. */
+export function keyHelp(provider: string): KeyHelp | null {
+  return KEY_HELP[provider] ?? null;
+}
+
 /** Whether signing in to Google uses the app Enzo ships. Not known (an error): no. */
 export async function usesEnzosGoogle(
   client: Pick<AccountsClient, "connections">,
@@ -61,7 +90,7 @@ export async function usesEnzosGoogle(
 
 /** The words while a terminal waits for Google: the link has a line of its own, never wrapped. */
 export function googleWaiting(url: string, enzos: boolean): string {
-  const finish = "Finish signing in with Google in your browser.";
+  const finish = "Finish signing in with Google in your browser (Esc cancels).";
   const own = `${GOOGLE_UNREVIEWED.replace(/\.$/, "")}: /login google own`;
   return `${enzos ? `${finish} ${own}` : finish}\nIf no page opened, go to:\n${url}`;
 }
@@ -122,20 +151,21 @@ export interface SignInResult {
   usageUrl?: string;
   /** GitHub, on success, when no repository is chosen yet: the page where the user picks them. */
   repositoriesUrl?: string;
+  /** The user changed their mind: nothing went wrong. */
+  cancelled?: true;
 }
 
-export interface SignInOptions {
+/** A client that may also cancel: every current gateway can. */
+type Can<T extends keyof AccountsClient, C extends keyof AccountsClient> = Pick<AccountsClient, T> &
+  Partial<Pick<AccountsClient, C>>;
+
+export interface SignInOptions extends WaitOptions {
   /** Add another ChatGPT account instead of signing in to the one Enzo knows. */
   newAccount?: boolean;
   /** Open the sign-in page in the user's browser. Failing is fine: the link is shown too. */
   open(url: string): void | Promise<void>;
   /** Called once the page is open, with the link to use if no browser appeared. */
   waiting?(url: string): void;
-  /** Stop waiting (e.g. the user cancelled). */
-  signal?: AbortSignal;
-  pollMs?: number;
-  timeoutMs?: number;
-  sleep?(ms: number): Promise<void>;
 }
 
 /**
@@ -143,12 +173,9 @@ export interface SignInOptions {
  * hear back from OpenAI. Never throws: the result says what happened in plain words.
  */
 export async function signInWithChatGPT(
-  client: Pick<AccountsClient, "startChatGPTSignIn" | "chatGPTSignIn">,
+  client: Can<"startChatGPTSignIn" | "chatGPTSignIn", "cancelChatGPTSignIn">,
   options: SignInOptions,
 ): Promise<SignInResult> {
-  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const pollMs = options.pollMs ?? 1000;
-  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
   try {
     const { login_id, url } = await client.startChatGPTSignIn(options.newAccount ?? false);
     try {
@@ -157,29 +184,26 @@ export async function signInWithChatGPT(
       // No browser could be opened: the link below still works.
     }
     options.waiting?.(url);
-    while (Date.now() < deadline) {
-      if (options.signal?.aborted) return { ok: false, text: "ChatGPT sign-in cancelled." };
-      await sleep(pollMs);
-      const attempt = await client.chatGPTSignIn(login_id);
-      if (attempt.status === "connected") {
-        const welcome = attempt.first_time
-          ? "You're using your ChatGPT plan: Enzo's GPT replies now count toward it. "
-          : "";
-        return {
-          ok: true,
-          text: `${welcome}${attempt.message ?? "Signed in with ChatGPT."}`,
-          usageUrl: attempt.usage_url,
-        };
-      }
-      if (attempt.status === "failed") {
-        return { ok: false, text: attempt.message ?? "ChatGPT sign-in failed." };
-      }
-    }
-    return { ok: false, text: "The ChatGPT sign-in timed out. Start again: /login chatgpt" };
+    const waited = await waitForSignIn(
+      {
+        who: "ChatGPT",
+        again: "Start again: /login chatgpt",
+        look: () => client.chatGPTSignIn(login_id),
+        cancel: async () => client.cancelChatGPTSignIn?.(login_id),
+      },
+      options,
+    );
+    if (!waited.ok) return waited;
+    const { first_time, message, usage_url } = waited.attempt;
+    const welcome = first_time
+      ? "You're using your ChatGPT plan: Enzo's GPT replies now count toward it. "
+      : "";
+    return {
+      ok: true,
+      text: `${welcome}${message ?? "Signed in with ChatGPT."}`,
+      usageUrl: usage_url,
+    };
   } catch (e: unknown) {
-    if (e instanceof GatewayError && e.status === 404) {
-      return { ok: false, text: "That ChatGPT sign-in expired. Start again: /login chatgpt" };
-    }
     return { ok: false, text: reasonOf(e) };
   }
 }
@@ -199,12 +223,9 @@ export interface GoogleSignInResult extends SignInResult {
  * for the gateway to hear back from Google. Never throws: the result says what happened.
  */
 export async function signInWithGoogle(
-  client: Pick<AccountsClient, "startGoogleSignIn" | "googleSignIn">,
+  client: Can<"startGoogleSignIn" | "googleSignIn", "cancelGoogleSignIn">,
   options: GoogleSignInOptions,
 ): Promise<GoogleSignInResult> {
-  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const pollMs = options.pollMs ?? 1000;
-  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
   try {
     const started = await client.startGoogleSignIn(options.access ?? "full");
     if (started.needs_client || !started.login_id || !started.url) {
@@ -221,22 +242,18 @@ export async function signInWithGoogle(
       // No browser could be opened: the link below still works.
     }
     options.waiting?.(url);
-    while (Date.now() < deadline) {
-      if (options.signal?.aborted) return { ok: false, text: "Google sign-in cancelled." };
-      await sleep(pollMs);
-      const attempt = await client.googleSignIn(login_id);
-      if (attempt.status === "connected") {
-        return { ok: true, text: attempt.message ?? "Signed in with Google." };
-      }
-      if (attempt.status === "failed") {
-        return { ok: false, text: attempt.message ?? "Google sign-in failed." };
-      }
-    }
-    return { ok: false, text: "The Google sign-in timed out. Start again: /login google" };
+    const waited = await waitForSignIn(
+      {
+        who: "Google",
+        again: "Start again: /login google",
+        look: () => client.googleSignIn(login_id),
+        cancel: async () => client.cancelGoogleSignIn?.(login_id),
+      },
+      options,
+    );
+    if (!waited.ok) return waited;
+    return { ok: true, text: waited.attempt.message ?? "Signed in with Google." };
   } catch (e: unknown) {
-    if (e instanceof GatewayError && e.status === 404) {
-      return { ok: false, text: "That Google sign-in expired. Start again: /login google" };
-    }
     return { ok: false, text: reasonOf(e) };
   }
 }
@@ -246,12 +263,9 @@ export async function signInWithGoogle(
  * for the gateway to hear back from Tavily. Never throws: the result says what happened.
  */
 export async function signInWithTavily(
-  client: Pick<AccountsClient, "startTavilySignIn" | "tavilySignIn">,
+  client: Can<"startTavilySignIn" | "tavilySignIn", "cancelTavilySignIn">,
   options: Omit<SignInOptions, "newAccount">,
 ): Promise<SignInResult> {
-  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const pollMs = options.pollMs ?? 1000;
-  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
   try {
     const { login_id, url } = await client.startTavilySignIn();
     try {
@@ -260,35 +274,27 @@ export async function signInWithTavily(
       // No browser could be opened: the link below still works.
     }
     options.waiting?.(url);
-    while (Date.now() < deadline) {
-      if (options.signal?.aborted) return { ok: false, text: "Tavily sign-in cancelled." };
-      await sleep(pollMs);
-      const attempt = await client.tavilySignIn(login_id);
-      if (attempt.status === "connected") {
-        return { ok: true, text: attempt.message ?? "Signed in with Tavily." };
-      }
-      if (attempt.status === "failed") {
-        return { ok: false, text: attempt.message ?? "Tavily sign-in failed." };
-      }
-    }
-    return { ok: false, text: "The Tavily sign-in timed out. Start again: /login tavily" };
+    const waited = await waitForSignIn(
+      {
+        who: "Tavily",
+        again: "Start again: /login tavily",
+        look: () => client.tavilySignIn(login_id),
+        cancel: async () => client.cancelTavilySignIn?.(login_id),
+      },
+      options,
+    );
+    if (!waited.ok) return waited;
+    return { ok: true, text: waited.attempt.message ?? "Signed in with Tavily." };
   } catch (e: unknown) {
-    if (e instanceof GatewayError && e.status === 404) {
-      return { ok: false, text: "That Tavily sign-in expired. Start again: /login tavily" };
-    }
     return { ok: false, text: reasonOf(e) };
   }
 }
 
-export interface GitHubSignInOptions {
+export interface GitHubSignInOptions extends WaitOptions {
   /** Display the code and verification link before any browser opens. */
   waiting?(started: GitHubSignInStart): void | Promise<void>;
   /** Open the verification page in the user's browser (optional: web lets the user choose). */
   open?(url: string): void | Promise<void>;
-  signal?: AbortSignal;
-  pollMs?: number;
-  timeoutMs?: number;
-  sleep?(ms: number): Promise<void>;
 }
 
 /**
@@ -296,24 +302,9 @@ export interface GitHubSignInOptions {
  * optionally open the browser, then poll until connected. Never throws.
  */
 export async function signInWithGitHub(
-  client: Pick<AccountsClient, "startGitHubSignIn" | "gitHubSignIn">,
+  client: Can<"startGitHubSignIn" | "gitHubSignIn", "cancelGitHubSignIn">,
   options: GitHubSignInOptions,
 ): Promise<SignInResult> {
-  const sleep =
-    options.sleep ??
-    ((ms: number) =>
-      new Promise<void>((resolve) => {
-        if (options.signal?.aborted) return resolve();
-        const timer = setTimeout(() => {
-          options.signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        const onAbort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-      }));
   try {
     const started = await client.startGitHubSignIn();
     await options.waiting?.(started);
@@ -324,34 +315,32 @@ export async function signInWithGitHub(
         // No browser could be opened: the visible link still works.
       }
     }
-    const pollMs = options.pollMs ?? (started.interval > 0 ? started.interval * 1000 : 1000);
-    const timeoutMs =
-      options.timeoutMs ?? (started.expires_in > 0 ? started.expires_in * 1000 : 10 * 60_000);
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (options.signal?.aborted) return { ok: false, text: "GitHub sign-in cancelled." };
-      await sleep(pollMs);
-      if (options.signal?.aborted) return { ok: false, text: "GitHub sign-in cancelled." };
-      const attempt = await client.gitHubSignIn(started.login_id);
-      if (attempt.status === "connected") {
-        const text = attempt.message ?? "Signed in with GitHub.";
-        if (!attempt.install_url) return { ok: true, text };
-        try {
-          await options.open?.(attempt.install_url);
-        } catch {
-          // No browser could be opened: the visible link still works.
-        }
-        return { ok: true, text, repositoriesUrl: attempt.install_url };
-      }
-      if (attempt.status === "failed") {
-        return { ok: false, text: attempt.message ?? "GitHub sign-in failed." };
-      }
+    const { login_id, interval, expires_in } = started;
+    const waited = await waitForSignIn(
+      {
+        who: "GitHub",
+        again: "Start again: /login github",
+        look: () => client.gitHubSignIn(login_id),
+        cancel: async () => client.cancelGitHubSignIn?.(login_id),
+        waitFirst: true,
+      },
+      {
+        ...(interval > 0 ? { pollMs: interval * 1000 } : {}),
+        ...(expires_in > 0 ? { timeoutMs: expires_in * 1000 } : {}),
+        ...options,
+      },
+    );
+    if (!waited.ok) return waited;
+    const text = waited.attempt.message ?? "Signed in with GitHub.";
+    const repositories = waited.attempt.install_url;
+    if (!repositories) return { ok: true, text };
+    try {
+      await options.open?.(repositories);
+    } catch {
+      // No browser could be opened: the visible link still works.
     }
-    return { ok: false, text: "The GitHub sign-in timed out. Start again: /login github" };
+    return { ok: true, text, repositoriesUrl: repositories };
   } catch (e: unknown) {
-    if (e instanceof GatewayError && e.status === 404) {
-      return { ok: false, text: "That GitHub sign-in expired. Start again: /login github" };
-    }
     return { ok: false, text: reasonOf(e) };
   }
 }

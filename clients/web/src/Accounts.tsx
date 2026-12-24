@@ -5,6 +5,7 @@ import {
   GITHUB_MANUAL,
   GOOGLE_PERMISSIONS_URL,
   GOOGLE_UNREVIEWED,
+  keyHelp,
   methodName,
   reasonOf,
   signInWithChatGPT,
@@ -14,8 +15,8 @@ import {
   TAVILY_ACCOUNT_URL,
   TAVILY_MANUAL,
 } from "@enzo/chat";
-import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
 import { blankTab, CopyButton, SignInLink, sendTo } from "./SignInTab.tsx";
@@ -29,7 +30,7 @@ interface Notice {
   link?: { href: string; label: string };
   /** A local sign-in address to paste into a separate browser, not a navigation link. */
   googleSignInUrl?: string;
-  /** Whether this waiting notice can be cancelled while polling. */
+  /** While waiting for a sign-in: the user changed their mind. */
   cancel?: () => void;
 }
 
@@ -86,7 +87,6 @@ export function Accounts({
   const [busy, setBusy] = useState<string | null>(null);
   /** Google asked for the user's own OAuth client: show the setup steps and where to paste it. */
   const [needsGoogleClient, setNeedsGoogleClient] = useState(false);
-  const githubAbort = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -101,26 +101,28 @@ export function Accounts({
     void refresh();
   }, [refresh]);
 
-  useEffect(() => () => githubAbort.current?.abort(), []);
-
   const continueWithChatGPT = (newAccount = false) => {
     const tab = blankTab();
+    const stop = new AbortController();
     void run("openai", async () => {
       const result = await signInWithChatGPT(client, {
         newAccount,
+        signal: stop.signal,
         open: (url) => sendTo(tab, url),
         waiting: (url) =>
           setNotice({
             text: "Finish signing in with ChatGPT in the new tab.",
             link: { href: url, label: "Open the sign-in page" },
+            cancel: () => stop.abort(),
           }),
       });
+      if (result.cancelled) tab?.close();
       return result.ok
         ? {
             text: result.text,
             link: { href: result.usageUrl ?? CHATGPT_USAGE_URL, label: "Manage usage" },
           }
-        : { text: result.text, error: true };
+        : { text: result.text, error: !result.cancelled };
     });
   };
 
@@ -128,6 +130,7 @@ export function Accounts({
   const continueWithGoogle = (row: ProviderConnection, clientFile?: string) => {
     const ready = clientFile !== undefined || row.sign_in_app != null;
     const tab = ready ? blankTab() : null;
+    const stop = new AbortController();
     let sent = false;
     setNotice(null);
     void run("google", async () => {
@@ -138,6 +141,7 @@ export function Accounts({
         throw e;
       }
       const result = await signInWithGoogle(client, {
+        signal: stop.signal,
         open: (url) => {
           sendTo(tab, url);
           sent = true;
@@ -150,9 +154,11 @@ export function Accounts({
               "No tab, or it opened inside another app? Paste this link into a regular browser on the computer running Enzo:",
             ].join(" "),
             googleSignInUrl: url,
+            cancel: () => stop.abort(),
           }),
       });
-      if (!sent) tab?.close(); // it never got a page to show
+      if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
+      if (result.cancelled) return { text: result.text };
       if (result.needsClient) {
         setNeedsGoogleClient(true);
         return withLink(result.text, "Full setup guide");
@@ -170,10 +176,12 @@ export function Accounts({
   /** Tavily's own sign-in page in a new tab. */
   const continueWithTavily = () => {
     const tab = blankTab();
+    const stop = new AbortController();
     let sent = false;
     setNotice(null);
     void run("tavily", async () => {
       const result = await signInWithTavily(client, {
+        signal: stop.signal,
         open: (url) => {
           sendTo(tab, url);
           sent = true;
@@ -182,76 +190,36 @@ export function Accounts({
           setNotice({
             text: "Finish signing in with Tavily in the new tab.",
             link: { href: url, label: "Open the sign-in page" },
+            cancel: () => stop.abort(),
           }),
       });
-      if (!sent) tab?.close(); // it never got a page to show
-      return { text: result.text, error: !result.ok };
+      if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
+      return { text: result.text, error: !result.ok && !result.cancelled };
     });
   };
 
   /** Shows the device code and verification link so the user chooses which browser opens it. */
   const continueWithGitHub = () => {
     const stop = new AbortController();
-    githubAbort.current = stop;
     setNotice({ text: "Starting GitHub sign-in…" });
     void run("github", async () => {
-      let cancelNotice: Notice | undefined;
-      try {
-        const result = await signInWithGitHub(client, {
-          signal: stop.signal,
-          waiting: ({ login_id, user_code, verification_url }) =>
-            setNotice({
-              text: "Copy this code, open GitHub, and paste it there:",
-              code: user_code,
-              link: { href: verification_url, label: "Open GitHub" },
-              cancel: () => {
-                void client.cancelGitHubSignIn(login_id).then(
-                  (attempt) => {
-                    if (attempt.status === "pending") return;
-                    const connected = attempt.status === "connected";
-                    cancelNotice = {
-                      text:
-                        attempt.message ??
-                        (connected ? "Signed in with GitHub." : "GitHub sign-in failed."),
-                      error: !connected,
-                    };
-                    stop.abort();
-                  },
-                  (error: unknown) => {
-                    if (githubAbort.current !== stop) return;
-                    if (error instanceof GatewayError && error.status === 404) {
-                      cancelNotice = {
-                        text: "That GitHub sign-in expired. Try again.",
-                        error: true,
-                      };
-                      stop.abort();
-                      return;
-                    }
-                    setNotice((current) =>
-                      current
-                        ? {
-                            ...current,
-                            text: "Could not cancel GitHub sign-in. Try again.",
-                            error: true,
-                          }
-                        : current,
-                    );
-                  },
-                );
-              },
-            }),
-        });
-        if (cancelNotice) return cancelNotice;
-        return {
-          text: result.text,
-          error: !result.ok,
-          ...(result.repositoriesUrl
-            ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
-            : {}),
-        };
-      } finally {
-        if (githubAbort.current === stop) githubAbort.current = null;
-      }
+      const result = await signInWithGitHub(client, {
+        signal: stop.signal,
+        waiting: ({ user_code, verification_url }) =>
+          setNotice({
+            text: "Copy this code, open GitHub, and paste it there:",
+            code: user_code,
+            link: { href: verification_url, label: "Open GitHub" },
+            cancel: () => stop.abort(),
+          }),
+      });
+      return {
+        text: result.text,
+        error: !result.ok && !result.cancelled,
+        ...(result.repositoriesUrl
+          ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
+          : {}),
+      };
     });
   };
 
@@ -437,6 +405,7 @@ export function Accounts({
                       })
                     }
                   />
+                  <GetAKey provider={c.provider} />
                 </>
               )}
               {c.repositories_url && c.repositories_url !== notice?.link?.href && (
@@ -554,6 +523,20 @@ export function signedOut(provider: string, out: Disconnected): Notice {
     error: true,
     link: signIn.link,
   };
+}
+
+/** Why this account takes a key, where that is so, and the page that makes one. */
+function GetAKey({ provider }: { provider: string }) {
+  const help = keyHelp(provider);
+  if (!help) return null;
+  return (
+    <small className="get-a-key">
+      {help.why && `${help.why} `}
+      <a href={help.page} target="_blank" rel="noopener noreferrer">
+        Get a key
+      </a>
+    </small>
+  );
 }
 
 function KeyForm({

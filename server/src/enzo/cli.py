@@ -31,6 +31,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from collections.abc import Callable, Iterator
@@ -469,9 +470,11 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     log = logging.getLogger("enzo.cli")
     began = time.perf_counter()
     url = os.environ.get("ENZO_DATABASE_URL")
+    watch: bundled_db.Watch | None = None
     if url is None:
         first = not bundled_db.set_up(data_dir())
         url = bundled_db.start(data_dir())
+        watch = bundled_db.Watch(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
     try:
         if (said := backups.settle(url, _backup_folders())) is not None:
@@ -507,6 +510,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
 
     app.state.always_on = service  # updated from the user's computer, never from an app
     app.state.restart = restart_soon
+    app.state.database = watch  # what the apps say while it is down
     try:
         server.run()
     except KeyboardInterrupt:
@@ -1056,15 +1060,44 @@ def _gateway(dep: record.Deployment | None = None) -> Iterator[launcher.Gateway]
         yield launcher.Gateway(launcher.url_for(own), started=False, token=token)
         return
     first = "ENZO_DATABASE_URL" not in os.environ and not bundled_db.set_up(data_dir())
-    gateway = launcher.attach(state, Settings().port, first_start=first)
+    port = Settings().port
+    gateway = launcher.attach(state, port, first_start=first)
     gateway = dataclasses.replace(gateway, token=gateway_token.known_token(state))
     previous = {sig: signal.signal(sig, _exit_on_signal) for sig in (signal.SIGHUP, signal.SIGTERM)}
+    done = threading.Event()
+    watcher = threading.Thread(target=_keep_alive, args=(state, port, done), daemon=True)
+    watcher.start()
     try:
         yield gateway
     finally:
+        done.set()
+        watcher.join(timeout=KEEP_ALIVE_EVERY_S * 2)
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-        launcher.release(state, Settings().port)
+        launcher.release(state, port)
+
+
+#: How often an open app checks that the gateway it started still runs, and how many times one
+#: app starts a crashed gateway again before it leaves it to the user (a gateway that keeps
+#: crashing would otherwise restart forever).
+KEEP_ALIVE_EVERY_S = 3.0
+KEEP_ALIVE_TRIES = 3
+
+
+def _keep_alive(state: Path, port: int, done: threading.Event) -> None:
+    """While an app is open: start the gateway again if it crashed (#421). The app shows
+    "offline · retrying" meanwhile and "Connected to Enzo again" once it answers. Nothing is
+    printed here: the terminal app owns the screen."""
+    log = logging.getLogger("enzo.cli")
+    tries = 0
+    while not done.wait(KEEP_ALIVE_EVERY_S) and tries < KEEP_ALIVE_TRIES:
+        try:
+            if launcher.revive(state, port, done):
+                tries += 1
+                log.info("gateway.revived", extra={"port": port, "try": tries})
+        except launcher.LauncherError as exc:
+            tries += 1
+            log.info("gateway.revive_failed", extra={"port": port, "error": str(exc)[:500]})
 
 
 def _service_port() -> int | None:

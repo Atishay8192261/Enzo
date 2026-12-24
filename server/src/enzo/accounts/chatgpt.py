@@ -49,6 +49,8 @@ held = held_lock
 
 log = logging.getLogger("enzo.accounts.chatgpt")
 
+_CANCELLED = "The ChatGPT sign-in was cancelled, so nothing was connected."
+
 #: The account a ChatGPT sign-in connects: GPT models, paid by the plan instead of a key.
 PROVIDER = "openai"
 ISSUER = "https://auth.openai.com"
@@ -183,6 +185,14 @@ class ChatGPTSignIn:
         self._forget_stale()
         return self._attempts.get(login_id)
 
+    def cancel(self, login_id: str) -> Attempt | None:
+        """The user changed their mind: a page left open in the browser connects nothing now."""
+        attempt = self.attempt(login_id)
+        if attempt is not None and attempt.status == "pending":
+            attempt.status, attempt.message = "failed", _CANCELLED
+            attempt.state = ""
+        return attempt
+
     def authorize_url(self, attempt: Attempt) -> str:
         """OpenAI's sign-in page for this attempt. Carries no token, only one-time values."""
         params = {
@@ -224,8 +234,7 @@ class ChatGPTSignIn:
     async def _complete(self, attempt: Attempt, params: Mapping[str, str]) -> str:
         if (error := params.get("error")) is not None:
             if error == "access_denied":
-                msg = "The ChatGPT sign-in was cancelled, so nothing was connected."
-                raise SignInError(msg)
+                raise SignInError(_CANCELLED)
             msg = f"ChatGPT sign-in failed ({_code(error)}). Nothing was connected."
             raise SignInError(msg)
         code = params.get("code")
@@ -268,6 +277,8 @@ class ChatGPTSignIn:
         # Under the renewal locks (this process's and the file one `enzo eval` shares): a
         # renewal in flight would otherwise store the old token over this sign-in, or end it.
         async with self._renewing, held(self._store.lock_path("chatgpt-renewal")):
+            if attempt.status != "pending":  # cancelled while the tokens were on their way
+                raise SignInError(_CANCELLED)
             self._store.connect(PROVIDER, credential, label=label, models=models)
         self._on_change()
         return label
