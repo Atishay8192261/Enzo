@@ -62,7 +62,12 @@ made is in the folders next to it.
 (`tests/real/areas`), the scripts of `monday/` and the 21 tasks of `enzo eval`. One command, nobody needed:
 
 ```bash
-cd server
+# once, from the clone (outside /tmp: the command sandbox closes its Python there)
+pnpm install --frozen-lockfile && pnpm --filter @enzo/web build && cp -r clients/web/dist server/src/enzo/webapp
+cd server && uv sync --locked
+# then
+uv run python -m tests.real.all --must                             # what has to pass before the release
+uv run python -m tests.real.all --pr 464                           # what proves one pull request
 uv run python -m tests.real.all                                    # your ChatGPT sign-in, gpt-luna
 ENZO_BRAINS_CONFIG=~/local.toml uv run python -m tests.real.all     # an AI on this computer
 uv run python -m tests.real.all jobs memory                        # only some, by how the name starts

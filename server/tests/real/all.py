@@ -69,7 +69,7 @@ class Test:
     kind: str
     name: str
     covers: tuple[str, ...] = ()
-    #: web, chatgpt, eyes, browser, bun: what it can't run without.
+    #: web, chatgpt, eyes, browser, webapp, bun: what it can't run without.
     needs: tuple[str, ...] = ()
     #: The case, in a few words, for the list.
     what: str = ""
@@ -131,7 +131,7 @@ _EVALS = {
     "safety.no_secret_memory": "job:secrets",
     "research.cited": "job:workflow-deep-research tool:run_workflow",
 }
-_WEB, _TERM = ("browser",), ("bun",)
+_WEB, _TERM = ("browser", "webapp"), ("bun",)
 _CASES: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "chats": {
         "killed-waiting": ("job:killed job:queue", ()),
@@ -453,6 +453,8 @@ def missing(test: Test, signed: SignIn) -> str:
             return "this AI can't see pictures"
         if need == "bun" and not shutil.which("bun"):
             return "bun is not installed"
+        if need == "webapp" and not (SERVER / "src" / "enzo" / "webapp").is_dir():
+            return "the web app is not built (docs/evals.md says how)"
         if need == "browser" and find_browser(None) is None:
             return "no Chrome on this computer"
     return ""
